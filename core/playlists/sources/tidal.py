@@ -57,7 +57,8 @@ class TidalPlaylistSource(PlaylistSource):
         tracks_raw = getattr(playlist, "tracks", None) or []
         tracks = [self._track_from_tidal(t, idx) for idx, t in enumerate(tracks_raw)]
         meta.track_count = len(tracks)
-        return PlaylistDetail(meta=meta, tracks=tracks)
+        return PlaylistDetail(meta=meta, tracks=tracks,
+                              incomplete=getattr(playlist, "incomplete", False) is True)
 
     def refresh_playlist(self, playlist_id: str) -> Optional[PlaylistDetail]:
         return self.get_playlist(playlist_id)

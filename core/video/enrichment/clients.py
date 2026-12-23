@@ -173,6 +173,19 @@ def parse_title_identity(kind, d):
     return out
 
 
+def pick_clean_backdrop(backdrops):
+    """the file_path of the best backdrop with no language (no words in it):
+    best rated, then most voted, then widest. None when there's none"""
+    clean = [b for b in backdrops or []
+             if not b.get("iso_639_1") and b.get("file_path")
+             and (b.get("width") or 0) >= 1280 and (b.get("aspect_ratio") or 1.78) >= 1.6]
+    if not clean:
+        return None
+    clean.sort(key=lambda b: (-(b.get("vote_average") or 0), -(b.get("vote_count") or 0),
+                              -(b.get("width") or 0)))
+    return clean[0]["file_path"]
+
+
 class TMDBClient:
     BASE = "https://api.themoviedb.org/3"
     IMG = "https://image.tmdb.org/t/p/original"
@@ -199,7 +212,7 @@ class TMDBClient:
             logger.exception("TMDB test failed")
             return False, "Could not reach TMDB"
 
-    def match(self, kind, title, year, known_id=None, imdb_id=None, tvdb_id=None):
+    def match(self, kind, title, year, known_id=None, imdb_id=None, tvdb_id=None, _followed=False):
         """{"id", "metadata"} for a library title, or None when TMDB can't
         say which title it is.
 
@@ -212,9 +225,12 @@ class TMDBClient:
         import requests
         tmdb_id = _int(known_id)
         meta = {}
+        by_name = False
+        other_show = None
         if tmdb_id is None:
             tmdb_id = self.find_by_ids(kind, imdb_id, tvdb_id)
         if tmdb_id is None:
+            by_name = True
             if not title:
                 return None
             tmdb_id, overview = self.search_pick(kind, title, year)
@@ -289,6 +305,17 @@ class TMDBClient:
                 if ert:
                     meta["runtime_minutes"] = ert[0]
                 meta["tvdb_id"] = _int(ext.get("tvdb_id"))
+                # a TMDB show that links another TVDB series than the row's is
+                # another show of the same name (the 1987 and 2012 TMNT, #2856):
+                # its seasons, art and episodes would land on this one. the
+                # row's tvdb id names the show unless the year says otherwise
+                theirs = meta["tvdb_id"]
+                ours = _int(tvdb_id)
+                if ours and theirs and ours != theirs:
+                    their_year = str(dr.get("first_air_date") or "")[:4]
+                    year_says_wrong = _int(year) is not None and not _years_agree(year, their_year)
+                    if by_name or year_says_wrong:
+                        other_show = (theirs, ours)
                 # The FULL season list (poster may be None) — drives both the
                 # season-poster backfill and the episode cascade (so missing
                 # episodes/seasons get represented, not just what's on the server).
@@ -307,6 +334,19 @@ class TMDBClient:
                 meta["logo_url"] = self.LOGO + logo
         except Exception:
             logger.exception("TMDB details fetch failed for %s", title or tmdb_id)
+        if other_show is not None:
+            # outside the try: a failed lookup here must fail the match (the
+            # worker retries), never fall through to the other show
+            theirs, ours = other_show
+            alt = None if _followed else self.find_by_ids(kind, None, ours)
+            if alt is not None and alt != tmdb_id:
+                logger.info("TMDB %s is TVDB %s, not the show's %s: following TVDB to TMDB %s",
+                            tmdb_id, theirs, ours, alt)
+                return self.match(kind, title, year, known_id=alt, imdb_id=imdb_id,
+                                  tvdb_id=tvdb_id, _followed=True)
+            logger.info("TMDB %s is TVDB %s, not the show's %s: no match for %s",
+                        tmdb_id, theirs, ours, title)
+            return None
         return {"id": tmdb_id, "metadata": {k: v for k, v in meta.items() if v}}
 
     def find_by_ids(self, kind, imdb_id=None, tvdb_id=None):
@@ -515,6 +555,22 @@ class TMDBClient:
         r.raise_for_status()
         logo = self._pick_logo((r.json() or {}).get("logos") or [])
         return (self.LOGO + logo) if logo else None
+
+    def clean_backdrop(self, kind, tmdb_id):
+        """the best backdrop with no words in it (TMDB marks those with no
+        language) for a movie/show, or None. the episode cards draw the title
+        logo on it, so a backdrop with the title printed in already would
+        show it twice. one light /images call"""
+        if not self.api_key or tmdb_id is None:
+            return None
+        import requests
+        path = ("/movie/" if kind == "movie" else "/tv/") + str(tmdb_id) + "/images"
+        r = requests.get(self.BASE + path,
+                         params={"api_key": self.api_key, "include_image_language": "null"},
+                         timeout=15)
+        r.raise_for_status()
+        best = pick_clean_backdrop((r.json() or {}).get("backdrops") or [])
+        return (self.IMG + best) if best else None
 
     def _fill_collection(self, out):
         """Second call: pull the films of a movie collection (franchise)."""
@@ -806,6 +862,30 @@ class TMDBClient:
         return {"overview": data.get("overview"),
                 "poster_url": (self.IMG + data["poster_path"]) if data.get("poster_path") else None,
                 "episodes": out}
+
+    def episode_groups(self, tv_id):
+        """The other orderings TMDB knows for a show (DVD, story arc, a
+        country's split...): [{id, name, type, group_count, episode_count,
+        description}]. [] without a key; raises on a TMDB error (#2861)."""
+        if not self.api_key or tv_id is None:
+            return []
+        import requests
+        r = requests.get(self.BASE + "/tv/" + str(tv_id) + "/episode_groups",
+                         params={"api_key": self.api_key}, timeout=15)
+        r.raise_for_status()
+        return [g for g in ((r.json() or {}).get("results") or []) if isinstance(g, dict) and g.get("id")]
+
+    def episode_group(self, group_id):
+        """One ordering with its seasons and the TMDB episode in each slot:
+        {id, name, type, groups: [{name, order, episodes: [{season_number,
+        episode_number, order}]}]}. Raises on a TMDB error (#2861)."""
+        if not self.api_key or not group_id:
+            return None
+        import requests
+        r = requests.get(self.BASE + "/tv/episode_group/" + str(group_id),
+                         params={"api_key": self.api_key}, timeout=15)
+        r.raise_for_status()
+        return r.json() or None
 
     def episode_detail(self, tv_id, season_number, episode_number):
         """One episode's deeper detail (guest stars + a bigger still) for the

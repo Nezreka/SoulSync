@@ -533,6 +533,7 @@
 
 .dlc-shield-ok { color: var(--success); }
 .dlc-shield-human { color: #60a5fa; }
+.dlc-shield-id { color: var(--fg-a78); }
 .dlc-shield-warn { color: var(--warning); }
 
 /* actions */
@@ -1333,6 +1334,32 @@
 .dlc-more-link:hover {
     background: var(--elev-a06);
     color: var(--text-1);
+}
+
+.dlc-more-link:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.dlc-more-link:disabled:hover {
+    background: none;
+    color: var(--fg-a60);
+}
+
+/* games: the paged history lists (51–100 of 312, newer / older) */
+.dlc-pager {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 2px 2px 0;
+}
+
+.dlc-pager-range {
+    margin-right: auto;
+    color: var(--fg-a60);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
 }
 
 /* ── motion + phone ───────────────────────────────────────────────────── */
@@ -2150,6 +2177,19 @@
 .dlc-callout p {
     margin: 2px 0 0;
     color: var(--fg-a65);
+}
+
+/* the games breaker paused every download (core/games/acq_guard.py) */
+.dlc-callout-warn {
+    align-items: center;
+    margin: 0 0 14px;
+    background: rgba(var(--warning-rgb), 0.08);
+    border-color: rgba(var(--warning-rgb), 0.3);
+    color: var(--warning);
+}
+
+.dlc-callout-warn > div {
+    flex: 1;
 }
 
 .dlc-loading,

@@ -57,8 +57,10 @@ def _shown(value) -> str:
 class UseFileTagsJob(RepairJob):
     job_id = 'use_file_tags'
     display_name = 'Use File Tags'
-    description = 'Finds albums whose file tags say something the Library does not, so the Library can follow the files'
+    description = "Takes your files' tags into SoulSync: finds albums whose files say something the Library does not"
     help_text = (
+        'Direction: your files\' tags go into SoulSync. Library Re-tag goes the other '
+        'way (SoulSync\'s info into your files); only one of the two can fix itself.\n\n'
         'For when you fixed your tags outside SoulSync and want the Library to say '
         'what the files say. Reads the tags of every file and compares them with the '
         'Library: track title, track and disc number, the album a track is on, and the '

@@ -1,7 +1,8 @@
 import '@vitejs/plugin-react/preamble';
+import '@/i18n'; // initialize i18next before the first render
 import { createRoot } from 'react-dom/client';
 
-import { mountCandidateInspectorHost } from '@/features/downloads/inspector-modal';
+import { mountJobsActivityHost } from '@/features/activity/host';
 import { mountFeaturePickerHost } from '@/features/feature-picker/host';
 import { mountHelpHost } from '@/features/help/host';
 import { mountOnboardingHost } from '@/features/onboarding/host';
@@ -11,10 +12,21 @@ import { mountSettingsHost } from '@/features/settings/host';
 import { mountPersonEditorHost } from '@/features/settings/tabs/people/editor';
 import { mountVideoLibraryTabHost } from '@/features/video-library/host';
 import { mountVideoLibraryManagerHost } from '@/features/video-manager/host';
+import { milkdrop } from '@/lib/milkdrop';
+import { installDockOutput } from '@/platform/audio-output';
 import { installErrorReporting } from '@/platform/error-reporting';
 import { bindWindowWebRouter, SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
 import { ROUTER_ROOT_ID } from '@/platform/shell/route-controllers';
-import { openDownloadTaskSearch } from '@/routes/library/-ui/interactive-search-host';
+import {
+  canSearchDownloadTask,
+  openDownloadTaskSearch,
+} from '@/routes/library/-ui/interactive-search-host';
+import {
+  dbToLinear,
+  inAlbumContext,
+  levelPrefsFrom,
+  songLevelDb,
+} from '@/routes/player/-engine/loudness';
 
 import { createAppQueryClient } from './query-client';
 import { AppRouterProvider, createAppRouter } from './router';
@@ -77,20 +89,47 @@ export async function bootstrapApp() {
 installErrorReporting();
 // before init.js's DOMContentLoaded handler, which opens it on first run
 mountOnboardingHost();
-mountCandidateInspectorHost();
-// A failed download's Interactive Search is the library's when it is for a library track.
+// #2751: the classic pages' song searches (a failed or quarantined download's
+// Search) open the one Interactive Search, in task mode.
 window.openDownloadTaskInspector = (taskId, track) => void openDownloadTaskSearch(taskId, track);
+// members don't get the action (retrying a task is an admin's)
+window.canSearchDownloadTask = canSearchDownloadTask;
 mountAddToPlaylistHost();
 mountVideoLibraryTabHost();
 mountVideoLibraryManagerHost();
 // make soulsync yours (#1909): window.openFeaturePicker
 mountFeaturePickerHost();
+window.openKometaReview = async () => {
+  const { openReview } = await import('@/features/kometa/review');
+  openReview();
+};
+// Collection Studio's On server list (#2912, #2913), inside the vanilla studio
+window.mountServerCollections = async (host, toast) => {
+  const { mount } = await import('@/features/server-collections/server-collections');
+  host.replaceChildren();
+  return mount(host, toast);
+};
+// which speakers the dock player plays through (window.SoulSyncAudioOutput)
+installDockOutput();
+// and how loud each song: /player's rules, on the same measurements
+window.SoulSyncLevelling = { dbToLinear, inAlbumContext, levelPrefsFrom, songLevelDb };
+// milkdrop, for the dock player's visuals
+window.SoulSyncMilkdrop = milkdrop;
+window.npv2SyncMilkdrop?.();
+// Collection Studio's Collections page (#2942), inside the vanilla studio too
+window.mountCollectionsGallery = async (host, studio) => {
+  const { mount } = await import('@/features/collections-gallery/collections-gallery');
+  host.replaceChildren();
+  return mount(host, studio);
+};
 // the people & permissions sheet (#2166): window.openPersonEditor
 mountPersonEditorHost();
 // the Settings tabs ported to React (SETTINGS_PORT.md): window.SoulSyncSettings
 mountSettingsHost();
 // the server activity drawer (#2155: the shell opens it for admins only)
 mountServerActivityHost();
+// the Activity drawer the bell opens (#2769): window.SoulSyncJobs
+mountJobsActivityHost();
 // the help sheet the ? button opens (scrap/help/PLAN.md): window.SoulSyncHelp
 mountHelpHost();
 void bootstrapApp();

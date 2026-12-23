@@ -70,8 +70,13 @@ CATALOGUE: Dict[str, str] = {
     'discovered_count': 'Tracks identified',
     'failed_count': 'Tracks not identified',
     'skipped_count': 'Tracks skipped',
-    'new_tracks': 'New tracks found',
-    'added_to_wishlist': 'Tracks added to the wishlist',
+    'new_tracks': 'How many new tracks were found',
+    'added_to_wishlist': 'How many of them went on the wishlist (the rest were on it already, or the artist is follow only)',
+    'releases': 'The new releases, comma separated',
+    'tracks': 'The new tracks, comma separated',
+    'releases_typed': 'The new releases with what each one is: Homecoming (Single), Kintsugi (Album)',
+    'release_type': 'What it is: Album, EP or Single; Movie, Episode, Season, Show or Video',
+    'image_url': "The cover or poster's address (Discord shows the picture, Telegram can send it as a photo)",
     'tracks_processed': 'Tracks processed',
     'tracks_found': 'Tracks found',
     'tracks_failed': 'Tracks that failed',
@@ -210,6 +215,33 @@ def library_vars_for_path(path: Any, connect: Optional[Callable[[], Any]] = None
     keys = ('lib2_file_id', 'lib2_track_id', 'musicbrainz_track_id', 'isrc', 'lib2_album_id',
             'musicbrainz_album_id', 'lib2_artist_id', 'musicbrainz_artist_id')
     return {k: str(v) for k, v in zip(keys, tuple(row), strict=True) if v not in (None, '')}
+
+
+# a first scan of an artist can find hundreds: a note names a few
+_NAMED = 10
+
+
+def _names(values) -> str:
+    seen = list(dict.fromkeys(v for v in (str(x or '').strip() for x in values) if v))
+    more = len(seen) - _NAMED
+    return ', '.join(seen[:_NAMED]) + (f' and {more} more' if more > 0 else '')
+
+
+_MUSIC_TYPES = {'album': 'Album', 'ep': 'EP', 'single': 'Single', 'compilation': 'Compilation'}
+
+
+def new_release_vars(found) -> Dict[str, str]:
+    """what a watched artist's scan found ({track, album, type, image_url}
+    each): the releases, what they are, the tracks and the first cover there is"""
+    rows = [f for f in (found or []) if isinstance(f, dict)]
+    covers = (str(f.get('image_url') or '') for f in rows)
+    said = [(str(f.get('album') or '').strip(), _MUSIC_TYPES.get(str(f.get('type') or '').lower(), ''))
+            for f in rows]
+    return {'releases': _names(f.get('album') for f in rows),
+            'releases_typed': _names(f'{name} ({kind})' if name and kind else name for name, kind in said),
+            'release_type': _names(kind for _name, kind in said),
+            'tracks': _names(f.get('track') for f in rows),
+            'image_url': next((c for c in covers if c.startswith(('http://', 'https://'))), '')}
 
 
 def import_vars(final_paths) -> Dict[str, str]:

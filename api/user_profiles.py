@@ -781,13 +781,21 @@ def delete_profile(profile_id):
 
         success = database.delete_profile(profile_id)
         if success:
-            from api.profiles import _sweep_video_profile_data
+            from api.profiles import (
+                _sweep_games_profile_data,
+                _sweep_player_profile_data,
+                _sweep_video_profile_data,
+            )
             _sweep_video_profile_data(profile_id)
+            _sweep_player_profile_data(profile_id)
+            _sweep_games_profile_data(profile_id)
             try:
                 from core import ui_features
                 ui_features.clear(database, profile_id)
             except Exception as e:  # noqa: BLE001 - a leftover pref is harmless
                 logger.debug("features clear for %s failed: %s", profile_id, e)
+            # the last profile using a side going can turn it off (#2783)
+            _sides_changed()
             # and their own sidebar weather (#2163)
             from api.sidebar_weather import forget_profile as _forget_weather
             _forget_weather(database, profile_id)
@@ -1420,7 +1428,7 @@ def get_my_listening_privacy():
 @bp.route('/api/profiles/me/listening-privacy', methods=['POST'])
 @self_only
 def set_my_listening_privacy():
-    """{share_listening: bool} / {private_session: bool} / {asked: true}.
+    """{share_listening: bool} / {share_plays: bool} / {private_session: bool} / {asked: true}.
     only the caller's own profile: nobody, an admin included, can say yes
     for someone else"""
     try:
@@ -1435,11 +1443,15 @@ def set_my_listening_privacy():
             # blends on everyone's shelf change with one person's answer
             try:
                 from api.discover_routes import invalidate_discover_shelf_cache
+                from core.player.discovery import forget_for_you
                 invalidate_discover_shelf_cache('get_for_you_mixes')
+                forget_for_you()
             except Exception as e:  # noqa: BLE001 - the cache runs out on its own
                 logger.debug(f"for-you cache drop failed: {e}")
         elif body.get('asked'):
             privacy.mark_asked(db, pid)
+        if 'share_plays' in body:
+            privacy.set_share_plays(db, pid, bool(body['share_plays']))
         if 'private_session' in body:
             privacy.set_private_session(db, pid, bool(body['private_session']))
         return jsonify({'success': True, **_listening_privacy_payload(pid)})
@@ -1710,6 +1722,16 @@ def _features_off_from(data):
     return None, None
 
 
+def _sides_changed():
+    """hiding or showing a part can turn a whole side off or on for the
+    server (#2783): its workers stop or start now, not on the next reconcile"""
+    try:
+        from core import sides
+        sides.changed()
+    except Exception as e:  # noqa: BLE001 - the reconcile catches it within a minute
+        logger.debug("sides not nudged: %s", e)
+
+
 @bp.route('/api/profiles/me/features', methods=['GET'])
 @self_only
 def get_profile_features():
@@ -1718,6 +1740,10 @@ def get_profile_features():
     try:
         db, pid = get_database(), get_current_profile_id()
         body = {'success': True, **ui_features.profile_payload(db, pid)}
+        # the sides off for the whole server (#2783): their sections leave
+        # the player's nav for everyone
+        from core import sides
+        body['sides_off'] = sides.off_sides()
         # install-wide, so only an admin sees or changes it
         if is_admin_request():
             body['background'] = ui_features.background_state(db)
@@ -1750,6 +1776,7 @@ def save_profile_features():
             if error or off is None:
                 return jsonify({'success': False, 'error': error or 'Send off, preset, purposes or reset'}), 400
             ui_features.save_off(db, profile_id, off)
+        _sides_changed()
         body = {'success': True, **ui_features.profile_payload(db, profile_id)}
         if is_admin_request():
             # hiding a part can make it hidden for everyone, the pause line
@@ -1818,6 +1845,7 @@ def set_other_profile_features(profile_id):
             ui_features.save_admin_off(db, profile_id, off)
         if has_lock:
             ui_features.admin_lock(db, profile_id, bool(data.get('locked')))
+        _sides_changed()
         _audit('features_changed', profile_id, target.get('name'))
         return jsonify({'success': True, **ui_features.admin_payload(db, profile_id)})
     except Exception as e:
@@ -1856,6 +1884,7 @@ def set_feature_defaults():
         now = ui_features.load_default(db)
         ui_features.save_default(db, now['off'] if off is None else off,
                                  bool(data['locked']) if 'locked' in data else now['locked'])
+        _sides_changed()
         _audit('feature_defaults_changed')
         return jsonify({'success': True, **ui_features.default_payload(db)})
     except Exception as e:
@@ -1875,6 +1904,12 @@ def set_feature_background():
     feature = data.get('feature')
     if feature not in ui_features.BACKGROUND_FEATURES:
         return jsonify({'success': False, 'error': 'That part has no background pause'}), 400
+    # free up space or a restore is swapping this side's files (#2783): a
+    # turn-on now would start its workers on a database that's going
+    from core import sides
+    if not data.get('paused') and sides.maintenance_running():
+        return jsonify({'success': False, 'busy': True,
+                        'error': 'Free up space or a restore is running. Try again when it finishes.'}), 409
     try:
         db = get_database()
         ui_features.set_paused(db, feature, bool(data.get('paused')))

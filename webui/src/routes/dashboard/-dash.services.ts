@@ -9,6 +9,8 @@
  *   UI component; everything computable is here).
  */
 
+import { t as i18nT } from '@/i18n';
+
 // ── /status payload slices ───────────────────────────────────────────────────
 
 export interface MetadataSourceStatus {
@@ -43,9 +45,10 @@ export function getMetadataSourceLabel(source: string | undefined): string {
   if (source === 'itunes') return 'iTunes';
   if (source === 'musicbrainz') return 'MusicBrainz';
   if (source === 'jiosaavn') return 'JioSaavn';
-  if (source === 'spotify_free') return 'Spotify (no auth)';
+  if (source === 'spotify_free')
+    return i18nT('dashboard.services.spotifyNoAuth', { defaultValue: 'Spotify (no auth)' });
   if (source === 'spotify') return 'Spotify';
-  return 'Unmapped';
+  return i18nT('dashboard.services.unmapped', { defaultValue: 'Unmapped' });
 }
 
 // ── formatRateLimitDuration (settings.js:5305) ───────────────────────────────
@@ -88,9 +91,15 @@ export function getMetadataSourcePresentation(
     const remaining = spotifyStatus.rate_limit?.remaining_seconds || 0;
     return {
       statusClass: 'rate-limited',
-      statusText: `Spotify paused — ${formatRateLimitDuration(remaining)}`,
+      statusText: i18nT('dashboard.services.spotifyPaused', {
+        defaultValue: 'Spotify paused — {{time}}',
+        time: formatRateLimitDuration(remaining),
+      }),
       dotClass: 'rate-limited',
-      dotTitle: `Spotify paused — ${formatRateLimitDuration(remaining)} remaining`,
+      dotTitle: i18nT('dashboard.services.spotifyPausedRemaining', {
+        defaultValue: 'Spotify paused — {{time}} remaining',
+        time: formatRateLimitDuration(remaining),
+      }),
       sessionActive,
     };
   }
@@ -99,9 +108,15 @@ export function getMetadataSourcePresentation(
     const remaining = spotifyStatus.post_ban_cooldown!;
     return {
       statusClass: 'rate-limited',
-      statusText: `Spotify recovering — ${formatRateLimitDuration(remaining)}`,
+      statusText: i18nT('dashboard.services.spotifyRecovering', {
+        defaultValue: 'Spotify recovering — {{time}}',
+        time: formatRateLimitDuration(remaining),
+      }),
       dotClass: 'rate-limited',
-      dotTitle: `Spotify recovering — ${formatRateLimitDuration(remaining)} cooldown`,
+      dotTitle: i18nT('dashboard.services.spotifyRecoveringCooldown', {
+        defaultValue: 'Spotify recovering — {{time}} cooldown',
+        time: formatRateLimitDuration(remaining),
+      }),
       sessionActive,
     };
   }
@@ -110,18 +125,22 @@ export function getMetadataSourcePresentation(
     return {
       statusClass: connected ? 'connected' : 'disconnected',
       // Uniform state word; the ms lives in the card's Response row (D4).
-      statusText: connected ? 'Connected' : 'Disconnected',
+      statusText: connected
+        ? i18nT('dashboard.services.connected', { defaultValue: 'Connected' })
+        : i18nT('dashboard.services.disconnected', { defaultValue: 'Disconnected' }),
       dotClass: connected ? 'connected' : 'disconnected',
-      dotTitle: connected ? sourceLabel : 'Disconnected',
+      dotTitle: connected
+        ? sourceLabel
+        : i18nT('dashboard.services.disconnected', { defaultValue: 'Disconnected' }),
       sessionActive,
     };
   }
 
   return {
     statusClass: 'disconnected',
-    statusText: 'Disconnected',
+    statusText: i18nT('dashboard.services.disconnected', { defaultValue: 'Disconnected' }),
     dotClass: 'disconnected',
-    dotTitle: 'Disconnected',
+    dotTitle: i18nT('dashboard.services.disconnected', { defaultValue: 'Disconnected' }),
     sessionActive,
   };
 }
@@ -145,7 +164,9 @@ export interface ServiceCardView {
 function responseText(statusData: { response_time?: number | null } | undefined): string {
   const rt = statusData?.response_time;
   // Response time row — populated uniformly for every service card (D4).
-  return rt !== undefined && rt !== null ? `Response: ${rt}ms` : 'Response: --';
+  return rt !== undefined && rt !== null
+    ? i18nT('dashboard.services.responseTime', { defaultValue: 'Response: {{ms}}ms', ms: rt })
+    : i18nT('dashboard.services.responseNone', { defaultValue: 'Response: --' });
 }
 
 export function metadataSourceCard(
@@ -169,7 +190,9 @@ export function genericServiceCard(statusData: GenericServiceStatus): ServiceCar
     indicatorClass: connected
       ? 'service-card-indicator connected'
       : 'service-card-indicator disconnected',
-    statusText: connected ? 'Connected' : 'Disconnected',
+    statusText: connected
+      ? i18nT('dashboard.services.connected', { defaultValue: 'Connected' })
+      : i18nT('dashboard.services.disconnected', { defaultValue: 'Disconnected' }),
     statusTextClass: connected
       ? 'service-card-status-text connected'
       : 'service-card-status-text disconnected',
@@ -198,7 +221,9 @@ export const DOWNLOAD_SOURCE_NAMES: Record<string, string> = {
 export function soulseekCard(statusData: GenericServiceStatus): ServiceCardView {
   const view = genericServiceCard(statusData);
   if (statusData?.source) {
-    view.title = DOWNLOAD_SOURCE_NAMES[statusData.source] || 'Download Source';
+    view.title =
+      DOWNLOAD_SOURCE_NAMES[statusData.source] ||
+      i18nT('dashboard.services.downloadSource', { defaultValue: 'Download Source' });
   }
   return view;
 }
@@ -279,20 +304,27 @@ export function enrichmentChips(
     if ('running' in svc) {
       if (!svc.configured) {
         statusClass = 'not-configured';
-        statusLabel = 'Set up';
+        statusLabel = i18nT('dashboard.services.statusSetUp', { defaultValue: 'Set up' });
       } else if (svc.paused) {
         statusClass = 'paused';
-        statusLabel = svc.yield_reason === 'downloads' ? 'Yielding' : 'Paused';
+        statusLabel =
+          svc.yield_reason === 'downloads'
+            ? i18nT('dashboard.services.statusYielding', { defaultValue: 'Yielding' })
+            : i18nT('dashboard.services.statusPaused', { defaultValue: 'Paused' });
       } else if (svc.running) {
         statusClass = svc.idle ? 'idle' : 'running';
-        statusLabel = svc.idle ? 'Idle' : 'Running';
+        statusLabel = svc.idle
+          ? i18nT('dashboard.services.statusIdle', { defaultValue: 'Idle' })
+          : i18nT('dashboard.services.statusRunning', { defaultValue: 'Running' });
       } else {
         statusClass = 'stopped';
-        statusLabel = 'Stopped';
+        statusLabel = i18nT('dashboard.services.statusStopped', { defaultValue: 'Stopped' });
       }
     } else {
       statusClass = svc.configured ? 'running' : 'not-configured';
-      statusLabel = svc.configured ? 'Ready' : 'Set up';
+      statusLabel = svc.configured
+        ? i18nT('dashboard.services.statusReady', { defaultValue: 'Ready' })
+        : i18nT('dashboard.services.statusSetUp', { defaultValue: 'Set up' });
     }
 
     const selector = CHIP_SETTINGS_SELECTORS[key] ?? null;
@@ -323,20 +355,42 @@ export function enrichmentChips(
     if ('running' in svc && svc.configured) {
       const c1h = svc.calls_1h || 0;
       const c24h = svc.calls_24h || 0;
-      if (c24h > 0 || c1h > 0) tooltipLines.push('Last hour: ' + c1h + ' · Last 24h: ' + c24h);
+      if (c24h > 0 || c1h > 0)
+        tooltipLines.push(
+          i18nT('dashboard.services.tooltipLastHours', {
+            defaultValue: 'Last hour: {{hour}} · Last 24h: {{day}}',
+            hour: c1h,
+            day: c24h,
+          }),
+        );
     }
     if (isSpotify && svc.daily_budget) {
       const b = svc.daily_budget;
       tooltipLines.push(
-        'Daily budget: ' + b.used + ' / ' + b.limit + (b.exhausted ? ' (exhausted)' : ''),
+        i18nT('dashboard.services.tooltipDailyBudget', {
+          defaultValue: 'Daily budget: {{used}} / {{limit}}{{exhausted}}',
+          used: b.used,
+          limit: b.limit,
+          exhausted: b.exhausted
+            ? i18nT('dashboard.services.tooltipExhaustedSuffix', {
+                defaultValue: ' (exhausted)',
+              })
+            : '',
+        }),
       );
     }
     if (selector && statusClass === 'not-configured') {
-      tooltipLines = ['Click to configure in Settings'];
+      tooltipLines = [
+        i18nT('dashboard.services.clickToConfigure', {
+          defaultValue: 'Click to configure in Settings',
+        }),
+      ];
     }
 
     const statusDisplay =
-      statusClass === 'not-configured' && selector ? 'Configure →' : statusLabel;
+      statusClass === 'not-configured' && selector
+        ? i18nT('dashboard.services.configureArrow', { defaultValue: 'Configure →' })
+        : statusLabel;
 
     chips.push({
       key,
@@ -424,11 +478,18 @@ export function visibleRateGaugeServices(jiosaavnEnabled: boolean): readonly str
 
 /** _workerStatusLabel (api-monitor.js:510), verbatim chain. */
 export function workerStatusLabel(status: string, worker: { yield_reason?: string } = {}): string {
-  if (status === 'not_configured') return 'Not configured';
-  if (status === 'paused') return worker.yield_reason === 'downloads' ? 'Yielding' : 'Paused';
-  if (status === 'idle') return 'Idle';
-  if (status === 'running') return 'Running';
-  return 'Stopped';
+  if (status === 'not_configured')
+    return i18nT('dashboard.services.statusNotConfigured', {
+      defaultValue: 'Not configured',
+    });
+  if (status === 'paused')
+    return worker.yield_reason === 'downloads'
+      ? i18nT('dashboard.services.statusYielding', { defaultValue: 'Yielding' })
+      : i18nT('dashboard.services.statusPaused', { defaultValue: 'Paused' });
+  if (status === 'idle') return i18nT('dashboard.services.statusIdle', { defaultValue: 'Idle' });
+  if (status === 'running')
+    return i18nT('dashboard.services.statusRunning', { defaultValue: 'Running' });
+  return i18nT('dashboard.services.statusStopped', { defaultValue: 'Stopped' });
 }
 
 export interface RateServicePayload {
@@ -557,8 +618,16 @@ export function eqBarFrame(prev: EqBarState, d: RateServicePayload, nowTs: numbe
       color: bridged ? '#a78bfa' : bPct < 0.7 ? '#4ade80' : bPct < 0.95 ? '#fbbf24' : '#ef4444',
       bridged,
       title: bridged
-        ? `Daily budget spent — running on Spotify Free (${b.used}/${b.limit})`
-        : `Daily API budget: ${b.used}/${b.limit}`,
+        ? i18nT('dashboard.services.budgetSpentFree', {
+            defaultValue: 'Daily budget spent — running on Spotify Free ({{used}}/{{limit}})',
+            used: String(b.used),
+            limit: b.limit,
+          })
+        : i18nT('dashboard.services.budgetDailyApi', {
+            defaultValue: 'Daily API budget: {{used}}/{{limit}}',
+            used: String(b.used),
+            limit: b.limit,
+          }),
     };
   }
 

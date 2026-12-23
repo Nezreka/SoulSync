@@ -18,7 +18,9 @@ from datetime import date
 from typing import Any, Callable, Dict, List, Optional
 
 from core.automation.deps import AutomationDeps
-from core.video.retention import episodes_to_prune, parse_retention
+from core.sides import lazy_module
+
+_retention = lazy_module("core.video.retention")   # when it runs (#2783)
 
 logger = logging.getLogger(__name__)
 
@@ -112,10 +114,10 @@ def auto_video_clean_youtube_episodes(
         deleted = freed = checked = 0
         for cid in (fetch_channels() or []):
             policy = channel_retention(cid)
-            if not parse_retention(policy):           # 'keep everything' / unset → skip
+            if not _retention.parse_retention(policy):           # 'keep everything' / unset → skip
                 continue
             checked += 1
-            prune = episodes_to_prune(fetch_episodes(cid) or [], policy, today=today)
+            prune = _retention.episodes_to_prune(fetch_episodes(cid) or [], policy, today=today)
             for ep in prune:
                 ok, size = delete_files(ep)
                 if not ok:

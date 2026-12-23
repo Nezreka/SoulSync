@@ -1,6 +1,7 @@
 """Discover's other lists as SoulSync Discovery playlists (#2566).
 
-On Repeat, Repeat Rewind and the blends (core.personalized.for_you), the mood
+On Repeat, Repeat Rewind, the blends (core.personalized.for_you) and the mixes
+of the hour, a style or an artist (core.personalized.moments), the mood
 mixes (core.discovery.moods) and each Because You Listen To shelf
 (core.discovery.bylt_store) only reached a music app as a one-off copy. as
 kinds here they show under Playlists, Add playlist, SoulSync Discovery, and
@@ -65,27 +66,36 @@ def _card(cards: List[Dict[str, Any]], key: str):
 # ── On Repeat, Repeat Rewind, blends ────────────────────────────────────────
 
 FOR_YOU = 'for_you'
-_FOR_YOU_FIXED = {'on_repeat': 'On Repeat', 'repeat_rewind': 'Repeat Rewind'}
-# blend_<profile> -> the card's own name ('Ana + Sam'), filled when listed
-_blend_names: Dict[str, str] = {}
+_FOR_YOU_FIXED = {'on_repeat': 'On Repeat', 'repeat_rewind': 'Repeat Rewind', 'moment': 'Right Now',
+                  'rediscover': 'Rediscover', 'unplayed': 'Never Played'}
+# blend_<profile> or best_<artist> -> the card's own name ('Ana + Sam'), filled when listed
+_card_names: Dict[str, str] = {}
 
 
 def _for_you_cards(deps: Any) -> List[Dict[str, Any]]:
     from core.personalized.for_you import build_for_you
-    payload = build_for_you(_database(deps), _profile_id(deps)) or {}
+    payload = build_for_you(_database(deps), _profile_id(deps), moments=False) or {}
     cards = [c for c in payload.get('mixes') or [] if isinstance(c, dict)]
     for c in cards:
         if str(c.get('key') or '').startswith('blend_') and c.get('name'):
-            _blend_names[c['key']] = c['name']
+            _card_names[c['key']] = c['name']
     return cards
 
 
 def generate_for_you(deps: Any, variant: str, config: PlaylistConfig) -> List[Track]:
-    if variant not in _FOR_YOU_FIXED and not variant.startswith('blend_'):
-        raise ValueError(f"For You variant {variant!r} is not on repeat, repeat rewind or a blend")
-    # a blend whose partner stopped sharing isn't built any more: empty, and
-    # the manager keeps nothing of theirs (the card is gone from Discover too)
-    card = _card(_for_you_cards(deps), variant)
+    from core.personalized import moments
+    if moments.is_key(variant):
+        # by its key, not off this week's shelf: a synced one keeps renewing
+        # after the shelf has moved on
+        card = moments.one(_database(deps), _profile_id(deps), variant)
+        if card and variant not in _FOR_YOU_FIXED:
+            _card_names[variant] = card['name']
+    elif variant in _FOR_YOU_FIXED or variant.startswith('blend_'):
+        # a blend whose partner stopped sharing isn't built any more: empty, and
+        # the manager keeps nothing of theirs (the card is gone from Discover too)
+        card = _card(_for_you_cards(deps), variant)
+    else:
+        raise ValueError(f"For You variant {variant!r} is no mix of Discover's")
     if not card:
         return []
     return [_mix_track(t) for t in card.get('tracks') or [] if isinstance(t, dict)][:config.limit]
@@ -96,14 +106,21 @@ def for_you_variants(deps: Any) -> List[str]:
         keys = [str(c.get('key') or '') for c in _for_you_cards(deps)]
     except Exception:  # noqa: BLE001 - the picker must still render
         return list(_FOR_YOU_FIXED)
+    from core.personalized.moments import shown
+    # these take seconds to make, so the ones Discover showed last
+    more = shown(_database(deps), _profile_id(deps))
+    _card_names.update({k: n for k, n in more.items() if k not in _FOR_YOU_FIXED})
     found = [k for k in keys if k in _FOR_YOU_FIXED or k.startswith('blend_')]
-    return found or list(_FOR_YOU_FIXED)
+    return [*found, *(k for k in more if k not in found)] or list(_FOR_YOU_FIXED)
 
 
 def for_you_label(variant: str) -> str:
     if variant in _FOR_YOU_FIXED:
         return _FOR_YOU_FIXED[variant]
-    return _blend_names.get(variant) or 'Blend'
+    if variant in _card_names:
+        return _card_names[variant]
+    from core.personalized.moments import name_of
+    return name_of(variant) or 'Blend'
 
 
 # ── mood mixes ──────────────────────────────────────────────────────────────
@@ -134,6 +151,41 @@ def mood_variants(deps: Any) -> List[str]:
 
 def mood_label(variant: str) -> str:
     return _mood_names().get(variant) or variant
+
+
+# ── sound mixes ─────────────────────────────────────────────────────────────
+
+SOUND = 'sound_mix'
+# group id -> its name, filled when listed
+_sound_names: Dict[str, str] = {}
+
+
+def generate_sound(deps: Any, variant: str, config: PlaylistConfig) -> List[Track]:
+    if not variant:
+        raise ValueError("A sound mix needs a group")
+    from core.personalized.sound_mixes import one
+    # by its group, not off this week's shelf: a synced one keeps renewing
+    # after the shelf has moved on
+    card = one(_database(deps), _profile_id(deps), variant, localize=False)
+    if not card:
+        return []
+    _sound_names[variant] = card['name']
+    return [_mix_track(t) for t in card.get('tracks') or [] if isinstance(t, dict)][:config.limit]
+
+
+def sound_variants(deps: Any) -> List[str]:
+    try:
+        from core.personalized.sound_mixes import get_or_build
+        cards = get_or_build(_database(deps), _profile_id(deps), localize=False).get('mixes') or []
+    except Exception:  # noqa: BLE001 - the picker must still render
+        return []
+    for c in cards:
+        _sound_names[str(c['key'])[len('sound_'):]] = c['name']
+    return [str(c['key'])[len('sound_'):] for c in cards]
+
+
+def sound_label(variant: str) -> str:
+    return _sound_names.get(variant) or 'Sound mix'
 
 
 # ── Because You Listen To ───────────────────────────────────────────────────
@@ -200,7 +252,8 @@ SPECS = (
     PlaylistKindSpec(
         kind=FOR_YOU,
         name_template='{variant}',
-        description="On Repeat, Repeat Rewind and your blends from Discover: songs you own, from what you play.",
+        description="On Repeat, Rediscover, a style and a decade, the best of an artist, your blends and more from "
+                    "Discover: songs you own, from what you play.",
         default_config=PlaylistConfig(limit=50, max_per_album=3, max_per_artist=3),
         generator=generate_for_you,
         variant_resolver=for_you_variants,
@@ -220,6 +273,18 @@ SPECS = (
         tags=['personalized', 'mood'],
         variant_label=mood_label,
         family='Moods',
+    ),
+    PlaylistKindSpec(
+        kind=SOUND,
+        name_template='{variant}',
+        description='The sound mixes from Discover: songs you own that belong together, new ones every week.',
+        default_config=PlaylistConfig(limit=50, max_per_album=2, max_per_artist=3),
+        generator=generate_sound,
+        variant_resolver=sound_variants,
+        requires_variant=True,
+        tags=['personalized', 'sound'],
+        variant_label=sound_label,
+        family='Sound mixes',
     ),
     PlaylistKindSpec(
         kind=BYLT,

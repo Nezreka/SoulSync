@@ -129,6 +129,17 @@ describe('the Scrobbling and Extras cards', () => {
     });
   });
 
+  it("approving songs AcoustID doesn't know is off until it's turned on (#2963)", async () => {
+    group();
+    act(() => store.hydrate({ acoustid: { enabled: true } }));
+    expect(el('acoustid-approve-unknown').checked).toBe(false);
+    fireEvent.click(el('acoustid-approve-unknown'));
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved()).toEqual({ acoustid: { approve_unknown: true } });
+    act(() => store.hydrate({ acoustid: { enabled: true, approve_unknown: true } }));
+    expect(el('acoustid-approve-unknown').checked).toBe(true);
+  });
+
   it('the Maloja and Koito buttons fill in the scrobbler address in one click', async () => {
     group();
     act(() => store.hydrate({ listenbrainz: { base_url: '' } }));

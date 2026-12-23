@@ -77,6 +77,20 @@ def notify_profile(profile_id, message: str, kind: str = "info", link: Optional[
     return journaled
 
 
+def push(profile_id, event: str, payload: dict) -> bool:
+    """an event for this profile's open pages, kept nowhere. ``event`` reaches
+    an admin's socket too when it watches that profile's room: say nothing
+    in it that isn't theirs to know"""
+    if _emitter is None:
+        return False
+    try:
+        _emitter(event, payload, f"profile:{int(profile_id)}")
+        return True
+    except Exception:  # noqa: BLE001 - whoever missed it asks again by itself
+        logger.debug("push %s failed for profile %s", event, profile_id, exc_info=True)
+        return False
+
+
 def _reset_for_tests() -> None:
     global _emitter, _journal
     _emitter = None
@@ -84,4 +98,4 @@ def _reset_for_tests() -> None:
     _listeners.clear()
 
 
-__all__ = ["notify_profile", "register_emitter", "register_journal", "register_listener"]
+__all__ = ["notify_profile", "push", "register_emitter", "register_journal", "register_listener"]

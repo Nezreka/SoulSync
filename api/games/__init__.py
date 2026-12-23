@@ -48,6 +48,13 @@ def get_games_library():
     return lib
 
 
+def peek_games_library():
+    """The shared GamesLibrary if something already opened it, else None.
+    For readers outside the games side (server activity) that must not open
+    the games database just to find nothing is playing."""
+    return _games_library
+
+
 # Art files are addressed by their cache key — the sha256 hex the art
 # cache names its files with (core/games/artcache.py). A payload never
 # carries a filesystem path to the browser, and the art route accepts
@@ -65,9 +72,24 @@ def art_key_for_path(local_path) -> str | None:
 
 
 def art_url(local_path) -> str | None:
-    """The /api/games/art URL for a recorded art file, or None."""
+    """The /api/games/art URL for a recorded art file, or None. Art used in
+    place on a collection's own mount (#2779) is 'ref:<key>' and served by
+    /api/games/media/<key>."""
+    if isinstance(local_path, str) and local_path.startswith("ref:"):
+        ref = local_path[4:]
+        return f"/api/games/media/{ref}" if _ART_KEY_RE.match(ref) else None
     key = art_key_for_path(local_path)
     return f"/api/games/art/{key}" if key else None
+
+
+def continue_art_url(item: dict) -> str | None:
+    """The art a Continue playing card shows: the cached boxart, then the
+    IGDB cover the metadata carries, then a cached title screen or snap.
+    Pops the raw path fields so no local path leaves the server."""
+    boxart = art_url(item.pop("boxart_path", None))
+    snap = art_url(item.pop("snap_path", None))
+    cover = item.pop("cover_url", None)
+    return boxart or (cover if isinstance(cover, str) and cover else None) or snap
 
 
 def json_object_body():
@@ -165,8 +187,19 @@ def game_rating_allowed(age_rating: str | None, cap: int | None) -> bool:
 
 
 _WATCH_PATHS = re.compile(
-    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave)|hls/[^/]+|chat)|art/.+)$"
+    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave|rtc)|hls/[^/]+|chat)"
+    r"|remote/sessions/?|remote/sessions/[^/]+/watch/(?:join|rtc)|art/.+)$"
 )
+
+
+_MEDIA_PATH = re.compile(r"^/media/([0-9a-f]{64})$")
+
+
+def _media_is_image(key: str) -> bool:
+    from core.games.media_refs import lookup
+
+    ref = lookup(get_games_library().db, key)
+    return bool(ref) and ref["kind"] not in ("video", "manual")
 
 
 def _games_subpath(path: str) -> str:
@@ -188,9 +221,15 @@ def create_games_blueprint() -> Blueprint:
         # watch join/leave, its streams and chat, and the art on their cards
         from flask import request
 
-        if not _WATCH_PATHS.match(_games_subpath(request.path)):
-            return games_access_gate()
-        return None
+        sub = _games_subpath(request.path)
+        if _WATCH_PATHS.match(sub):
+            return None
+        media = _MEDIA_PATH.match(sub)
+        if media and _media_is_image(media.group(1)):
+            # box art used in place shows on the same cards art does; a
+            # video or a manual needs Games access like the game itself
+            return None
+        return games_access_gate()
 
     from .actions import register_routes as reg_actions
     from .art import register_routes as reg_art
@@ -201,6 +240,8 @@ def create_games_blueprint() -> Blueprint:
     from .issues import register_routes as reg_issues
     from .jobs import register_routes as reg_jobs
     from .library import register_routes as reg_library
+    from .metadata import register_routes as reg_metadata
+    from .remote import register_routes as reg_remote
     from .saves import register_routes as reg_saves
     from .sessions import register_routes as reg_sessions
     from .setup import register_routes as reg_setup
@@ -223,6 +264,8 @@ def create_games_blueprint() -> Blueprint:
     reg_sessions(bp)
     reg_issues(bp)
     reg_jobs(bp)
+    reg_metadata(bp)
+    reg_remote(bp)
 
     @bp.errorhandler(sqlite3.OperationalError)
     def _games_db_unavailable(err):

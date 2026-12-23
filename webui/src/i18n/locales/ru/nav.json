@@ -1,0 +1,189 @@
+{
+  "nav": {
+    "audiobooks": {
+      "title": "Аудиокниги"
+    },
+    "automations": {
+      "title": "Автоматизации"
+    },
+    "charts": {
+      "title": "Чарты"
+    },
+    "chat": {
+      "title": "Чат"
+    },
+    "customize": {
+      "title": "Настроить"
+    },
+    "dashboard": {
+      "title": "Панель"
+    },
+    "discover": {
+      "pages": "Страницы Находок",
+      "title": "Находки"
+    },
+    "downloads": {
+      "title": "Загрузки"
+    },
+    "games": {
+      "automations": {
+        "title": "Автоматизации"
+      },
+      "dashboard": {
+        "title": "Панель"
+      },
+      "downloads": {
+        "title": "Загрузки"
+      },
+      "import": {
+        "title": "Импорт"
+      },
+      "issues": {
+        "title": "Проблемы"
+      },
+      "library": {
+        "title": "Библиотека"
+      },
+      "requests": {
+        "title": "Запросы"
+      },
+      "search": {
+        "title": "Поиск"
+      },
+      "settings": {
+        "title": "Настройки"
+      },
+      "tools": {
+        "title": "Инструменты"
+      },
+      "watchlist": {
+        "title": "Список просмотра"
+      },
+      "wishlist": {
+        "title": "Список желаний"
+      }
+    },
+    "help": {
+      "title": "Справка"
+    },
+    "hub": {
+      "downloads": "Загрузки",
+      "maintenance": "Обслуживание",
+      "wanted": "Желаемое"
+    },
+    "hydrabase": {
+      "title": "Hydrabase"
+    },
+    "import": {
+      "title": "Импорт"
+    },
+    "issues": {
+      "title": "Проблемы"
+    },
+    "library": {
+      "title": "Библиотека"
+    },
+    "news": {
+      "title": "Новости"
+    },
+    "player": {
+      "open": "Открыть плеер",
+      "watchListen": "Смотреть и слушать"
+    },
+    "podcasts": {
+      "title": "Подкасты"
+    },
+    "requests": {
+      "title": "Запросы"
+    },
+    "sampleStudio": {
+      "title": "Студия сэмплов"
+    },
+    "search": {
+      "title": "Поиск"
+    },
+    "section": {
+      "collect": "Собрать",
+      "find": "Найти",
+      "manage": "Управлять",
+      "system": "Система"
+    },
+    "settings": {
+      "title": "Настройки"
+    },
+    "side": {
+      "audio": "Аудио",
+      "collapse": "Свернуть панель",
+      "games": "Игры",
+      "switch": "Переключение разделов: Аудио, Видео, Игры",
+      "taglineGames": "Ретро-игры и эмуляция",
+      "taglineVideo": "Фильмы, ТВ и YouTube",
+      "video": "Видео"
+    },
+    "stats": {
+      "title": "Статистика"
+    },
+    "sync": {
+      "title": "Плейлисты"
+    },
+    "tools": {
+      "title": "Инструменты"
+    },
+    "video": {
+      "automations": {
+        "title": "Автоматизации"
+      },
+      "calendar": {
+        "title": "Календарь"
+      },
+      "chat": {
+        "title": "Чат"
+      },
+      "dashboard": {
+        "title": "Панель"
+      },
+      "discover": {
+        "title": "Находки"
+      },
+      "downloads": {
+        "title": "Загрузки"
+      },
+      "help": {
+        "title": "Справка"
+      },
+      "import": {
+        "title": "Импорт"
+      },
+      "issues": {
+        "title": "Проблемы"
+      },
+      "library": {
+        "title": "Библиотека"
+      },
+      "requests": {
+        "title": "Запросы"
+      },
+      "search": {
+        "title": "Поиск"
+      },
+      "settings": {
+        "title": "Настройки"
+      },
+      "tools": {
+        "title": "Инструменты"
+      },
+      "watchlist": {
+        "title": "Список просмотра"
+      },
+      "wishlist": {
+        "title": "Список желаний"
+      }
+    },
+    "watchlist": {
+      "title": "Список просмотра"
+    },
+    "wishlist": {
+      "title": "Список желаний"
+    }
+  }
+}

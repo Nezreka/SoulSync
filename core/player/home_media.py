@@ -57,7 +57,11 @@ def ffprobe(ff: Optional[str] = None) -> Optional[str]:
 
 
 def thumbs_dir(db: Any) -> Path:
-    base = Path(str(getattr(db, "database_path", "") or "database/video.db")).parent
+    if getattr(db, "database_path", ""):
+        base = Path(str(db.database_path)).parent
+    else:
+        from core.data_dir import video_db_path
+        base = Path(video_db_path()).parent
     d = base / "player-cache" / "home"
     d.mkdir(parents=True, exist_ok=True)
     return d

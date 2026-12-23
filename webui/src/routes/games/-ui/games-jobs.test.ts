@@ -42,7 +42,7 @@ const FOLDERS = [
     meta_files: 3,
   }),
   folder({
-    folder: 'xbox',
+    folder: 'switch',
     system: null,
     options: [],
     state: 'unsupported',
@@ -117,7 +117,7 @@ describe('collection jobs helpers (#2766 #2770 #2771 #2773)', () => {
   });
 
   it('hides empty and metadata-only folders until asked, never a new or gone one', () => {
-    expect(visible({})).toEqual(['snes', 'sfc', 'xbox', 'mystuff', 'gba', 'nes', 'psx']);
+    expect(visible({})).toEqual(['snes', 'sfc', 'switch', 'mystuff', 'gba', 'nes', 'psx']);
     expect(visible({ showEmpty: true })).toContain('megadrive');
     expect(visible({ query: 'SF' })).toEqual(['sfc']);
     expect(visible({ query: 'genesis', showEmpty: true })).toEqual(['megadrive']);
@@ -126,8 +126,8 @@ describe('collection jobs helpers (#2766 #2770 #2771 #2773)', () => {
   it('filters by mapped, unknown, unsupported, populated and changed', () => {
     expect(visible({ filter: 'selected' })).toEqual(['snes', 'sfc', 'nes', 'psx']);
     expect(visible({ filter: 'unknown' })).toEqual(['mystuff']);
-    expect(visible({ filter: 'unsupported' })).toEqual(['xbox']);
-    expect(visible({ filter: 'populated' })).toEqual(['snes', 'sfc', 'xbox', 'mystuff', 'gba']);
+    expect(visible({ filter: 'unsupported' })).toEqual(['switch']);
+    expect(visible({ filter: 'populated' })).toEqual(['snes', 'sfc', 'switch', 'mystuff', 'gba']);
     expect(visible({ filter: 'changed' })).toEqual(['nes', 'psx']);
   });
 

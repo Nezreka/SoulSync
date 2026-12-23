@@ -6,6 +6,7 @@
  * end to end before any of this was written.
  */
 
+import { t as i18nT } from '@/i18n';
 import { browserSafeImageUrl } from '@/platform/artwork-thumb';
 
 import { YOUR_ALBUMS_PAGE_SIZE } from './-discover.types';
@@ -76,7 +77,15 @@ export function yourAlbumsSubtitle(
   stats: { total?: number; owned?: number; missing?: number } | null | undefined,
 ): string | null {
   if (!stats) return null;
-  return `${stats.total ?? 0} albums · ${stats.owned ?? 0} owned · ${stats.missing ?? 0} missing`;
+  const total = stats.total ?? 0;
+  const owned = stats.owned ?? 0;
+  const missing = stats.missing ?? 0;
+  return i18nT('discover.yourAlbums.subtitle', {
+    count: total,
+    defaultValue: '{{count}} albums · {{owned}} owned · {{missing}} missing',
+    owned,
+    missing,
+  });
 }
 
 export interface Pagination {
@@ -109,7 +118,12 @@ export function yourAlbumsPagination(total: number, page: number): Pagination {
     end,
     prevDisabled: page <= 1,
     nextDisabled: page >= totalPages,
-    label: `${start}–${end} of ${total}`,
+    label: i18nT('discover.yourAlbums.paginationLabel', {
+      defaultValue: '{{start}}–{{end}} of {{total}}',
+      start,
+      end,
+      total,
+    }),
   };
 }
 

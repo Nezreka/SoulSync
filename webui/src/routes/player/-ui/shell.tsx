@@ -18,6 +18,7 @@ import { arrangeNav } from '../-lib/nav-order';
 import {
   playerSettingsQuery,
   profilesQuery,
+  currentProfileQuery,
   playerLibrariesQuery,
   watchingNowQuery,
   type PlayerAccentColor,
@@ -42,8 +43,10 @@ import { AdventureHost } from './music/sonic-adventure';
 import { NoticeHost } from './notice';
 import { NotificationBell } from './notifications';
 import { useNowPlaying } from './now-playing';
+import { PlaceSwitcher } from './place-switcher';
 import { FourKAskHost } from './playback/fourk-ask';
 import { MusicView } from './playback/music-view';
+import { ElsewhereBar, OtherBrowserHost, useElsewhere } from './playback/other-browser';
 import { usePlayerSync } from './playback/presence';
 import { ReminderBell } from './playback/reminders';
 import { ResumeAsk } from './playback/resume';
@@ -57,8 +60,10 @@ import { RatePromptHost } from './ratings/rate-prompt';
 import { RateSheetHost } from './ratings/rate-sheet';
 import { ScreensaverButton, ScreensaverHost } from './screensaver/screensaver';
 import { Search } from './search';
-import { NAV, NAV_GROUPS, useSections, type NavEntry } from './sections';
+import { NAV_GROUPS, navFor, useSections, type NavEntry } from './sections';
+import { ShareLinkHost } from './share-link';
 import { Sheet } from './sheet';
+import { ListenTogetherHost } from './social/listen-together';
 import { SendSheetHost } from './social/send-sheet';
 import { focusFirstIn, useSpatialNav } from './use-spatial-nav';
 
@@ -253,7 +258,7 @@ export function navPlaces(entries: NavEntry[], ownPages: PlayerLibrary[]): NavPl
 
 function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const sections = useSections();
-  const entries = NAV.filter((entry) => entry.visible(sections));
+  const entries = navFor(sections);
   const pathname = useRouterState({ select: (r) => r.location.pathname });
   const current = currentEntry(entries, pathname);
   const onSettings = pathname === '/player/settings' || pathname.startsWith('/player/settings/');
@@ -292,7 +297,9 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
     <nav className={s.side} aria-label="Player" data-collapsed={collapsed ? 'true' : undefined}>
       <div className={s.brand}>
         <img className={s.brandLogo} src={appURL('/static/trans2.png')} alt="" />
-        <span className={s.brandWord}>{serverName || 'SoulSync'}</span>
+        <span className={s.brandWord}>
+          <PlaceSwitcher homeName={serverName || 'SoulSync'} />
+        </span>
       </div>
       {NAV_GROUPS.map((group) => {
         const items = places.filter((p) => p.entry.group === group.id);
@@ -359,6 +366,22 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
         />
       ) : null}
       <div className={s.sideFoot}>
+        {entries
+          .filter((e) => e.group === 'foot')
+          .map((e) => (
+            <Link
+              key={e.to}
+              to={e.to}
+              className={s.managerLink}
+              data-current={current?.to === e.to ? 'true' : undefined}
+              aria-current={current?.to === e.to ? 'page' : undefined}
+              title={collapsed ? e.label : undefined}
+              data-nav
+            >
+              <span className={s.navIcon}>{e.icon}</span>
+              <span className={s.navLabel}>{e.label}</span>
+            </Link>
+          ))}
         {sections.isAdmin ? (
           <Link
             to="/player/admin-users"
@@ -467,6 +490,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
   const mainRef = useRef<HTMLElement>(null);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const { data: profiles } = useQuery(profilesQuery());
+  const { data: current } = useQuery(currentProfileQuery());
   const { data: playerSettings } = useQuery(playerSettingsQuery());
   const accentChoice = playerSettings?.settings.accent_color ?? 'emerald';
   const accentTokens = ACCENT_PALETTE[accentChoice] ?? ACCENT_PALETTE.emerald;
@@ -475,6 +499,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
   useSpatialNav(rootRef);
   usePlayerSync();
   const nowPlaying = useNowPlaying();
+  const elsewhere = useElsewhere();
   // the header sits clear over a hero at the top, and goes solid once the
   // page scrolls under it, so nothing reads through the search bar
   const [scrolled, setScrolled] = useState(false);
@@ -498,9 +523,18 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
 
   // decided once per entry, when the profile list is in
   useEffect(() => {
-    if (gate !== null || !profiles) return;
-    setGate(gateNeeded(profiles, profileId));
-  }, [profiles, profileId, gate]);
+    if (gate !== null || !profiles || !current) return;
+    setGate(
+      gateNeeded(
+        profiles,
+        profileId,
+        Date.now(),
+        globalThis.sessionStorage,
+        globalThis.localStorage,
+        !!current.login_mode,
+      ),
+    );
+  }, [profiles, current, profileId, gate]);
 
   // each page starts at the top, and a remote lands on its first control
   useEffect(() => {
@@ -537,7 +571,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       className={s.app}
       ref={rootRef}
       data-player-root
-      data-bar={nowPlaying ? 'true' : undefined}
+      data-bar={nowPlaying || elsewhere ? 'true' : undefined}
       data-side-collapsed={collapsed ? 'true' : undefined}
       style={
         {
@@ -570,7 +604,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
           <Outlet />
         </div>
       </main>
-      {nowPlaying ? <TransportBar /> : null}
+      {nowPlaying ? <TransportBar /> : elsewhere ? <ElsewhereBar {...elsewhere} /> : null}
       <VideoPlayer />
       <ResumeAsk />
       <MusicView />
@@ -583,6 +617,9 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <AdventureHost />
       <AddToVideoPlaylistHost />
       <SendSheetHost />
+      <ListenTogetherHost />
+      <OtherBrowserHost />
+      <ShareLinkHost />
       <RatePromptHost />
       <RateSheetHost />
       <ContextMenuHost />

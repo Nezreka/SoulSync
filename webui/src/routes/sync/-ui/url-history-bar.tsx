@@ -9,6 +9,8 @@
 
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { UrlHistoryEntry } from '../-sync.urls';
 
 import { readUrlHistory, writeUrlHistory } from '../-sync.url-tabs';
@@ -47,11 +49,14 @@ export function UrlHistoryBar({
   onPick: (url: string) => void;
   onRemove: (url: string) => void;
 }) {
+  const { t } = useTranslation();
   if (history.length === 0) return null;
 
   return (
     <div className="url-history-bar" id={containerId} style={{ display: 'flex' }}>
-      <span className="url-history-bar-label">Recent</span>
+      <span className="url-history-bar-label">
+        {t('sync.import.recent', { defaultValue: 'Recent' })}
+      </span>
       {history.map((h) => (
         <div key={h.url} className="url-history-pill" title={h.name} onClick={() => onPick(h.url)}>
           <span className="url-history-pill-icon">{icon}</span>

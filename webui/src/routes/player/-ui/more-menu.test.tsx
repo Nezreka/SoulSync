@@ -111,6 +111,7 @@ describe('the More menu', () => {
       'Add to playlist',
       'Download',
       'Info',
+      "Don't learn my taste from this",
       'Report an issue',
     ]);
     expect(document.activeElement).toBe(items[0]);
@@ -234,6 +235,14 @@ describe('a page’s ⋯', () => {
       within(menu())
         .getAllByRole('menuitem')
         .map((b) => b.textContent),
-    ).toEqual(['Add to video playlist', 'Download', 'Info', 'Report an issue']);
+    ).toEqual([
+      'Add to video playlist',
+      // no badge said watched: plex may hold it watched, so both ways
+      'Mark watched',
+      'Mark unwatched',
+      'Download',
+      'Info',
+      'Report an issue',
+    ]);
   });
 });

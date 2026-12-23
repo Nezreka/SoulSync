@@ -28,7 +28,8 @@ from utils.logging_config import get_logger
 logger = get_logger("video.backup_restore")
 
 def _db_path() -> str:
-    return os.environ.get("VIDEO_DATABASE_PATH", "database/video_library.db")
+    from core.data_dir import video_db_path
+    return video_db_path()
 
 
 def _pending_path(db_path: Optional[str] = None) -> str:
@@ -38,13 +39,20 @@ def _pending_path(db_path: Optional[str] = None) -> str:
 def list_backups() -> List[Dict[str, Any]]:
     """Available backups, newest first: [{name, size_bytes, created_at}].
     WAL/SHM sidecars are part of their backup, not backups themselves."""
-    from core.db_integrity import list_backups as _backup_files
+    from core.db_integrity import backup_pin, list_backups as _backup_files
     out = []
     for p in _backup_files(_db_path()):
         try:
             st = os.stat(p)
-            out.append({"name": os.path.basename(p), "size_bytes": st.st_size,
-                        "created_at": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")})
+            made = datetime.fromtimestamp(st.st_mtime)
+            row = {"name": os.path.basename(p), "size_bytes": st.st_size,
+                   "created_at": made.isoformat(timespec="seconds")}
+            # kept for good (#2783): the one made before Free up space
+            pin = backup_pin(p)
+            if pin:
+                row["pinned"] = True
+                row["label"] = f"{pin.get('reason') or 'kept'}, {made:%b} {made.day} {made.year}"
+            out.append(row)
         except OSError:
             continue
     out.sort(key=lambda b: b["name"], reverse=True)

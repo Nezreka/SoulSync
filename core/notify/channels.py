@@ -12,6 +12,7 @@ outbox reads that to decide between a retry and the dead letter list.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Dict, Iterable, Optional
 from urllib.parse import urlsplit
 
@@ -173,14 +174,82 @@ def send_pushbullet(config: Dict[str, Any], variables: Dict[str, Any], guard: bo
     _check('Pushbullet', resp, ok=(200, 201), secrets=[token])
 
 
+# telegram's own limits: a caption's text, and a photo's size
+_CAPTION_MAX = 1024
+_PHOTO_MAX = 10 * 1024 * 1024
+
+
+def _without_image_tag(message: str) -> str:
+    """the message for under a photo: ``{image_url}`` goes, with the dash or
+    bar in front of it ("{artist} - {releases} - {image_url}")"""
+    return re.sub(r'[ \t]*[-\u2013\u2014|\u00b7:,]*[ \t]*\{image_url\}', '', str(message or ''))
+
+
+def _photo_bytes(url: str, guard: bool) -> Optional[tuple]:
+    """(bytes, content type) of a cover telegram couldn't fetch itself, or
+    None. a member's note reads public addresses only."""
+    if guard:
+        from core.podcast_ingest_guard import check_url
+        if not check_url(url)[0]:
+            return None
+    try:
+        with requests.get(url, timeout=10, stream=True, allow_redirects=not guard) as resp:
+            kind = str(resp.headers.get('Content-Type') or '').split(';')[0].strip().lower()
+            if resp.status_code != 200 or not kind.startswith('image/'):
+                return None
+            body = b''
+            for part in resp.iter_content(65536):
+                body += part
+                if len(body) > _PHOTO_MAX:
+                    return None
+            return (body, kind) if body else None
+    except requests.RequestException as e:
+        logger.debug("telegram photo: %s", redact(f"{type(e).__name__}: {e}", _url_secrets(url)))
+        return None
+
+
+def _telegram(bot_token: str, method: str, **kwargs) -> bool:
+    """one Bot API call. True when it's done, False when telegram won't take
+    it as it is; raises when trying later could help."""
+    resp = post(f'https://api.telegram.org/bot{bot_token}/{method}', False, timeout=20, **kwargs)
+    status = int(getattr(resp, 'status_code', 0) or 0)
+    try:
+        if status == 200 and resp.json().get('ok'):
+            return True
+    except ValueError:
+        pass
+    text = redact(str(getattr(resp, 'text', '') or '')[:200], [bot_token])
+    if status >= 500 or status in _RETRY_STATUSES or status == 0:
+        raise NoteError(f"Telegram returned {status}: {text}", retry=True)
+    logger.debug("telegram %s: %s %s", method, status, text)
+    return False
+
+
+def _telegram_photo(bot_token: str, address: Dict[str, Any], caption: str, photo: str, guard: bool) -> bool:
+    """the cover as a real photo with the message under it. telegram fetches
+    it when it can; a cover only this server can reach is uploaded. False
+    when neither works, and the note goes out as text."""
+    fields = {**address, 'caption': caption}
+    if _telegram(bot_token, 'sendPhoto', json={**fields, 'photo': photo}):
+        return True
+    got = _photo_bytes(photo, guard)
+    if got is None:
+        return False
+    return _telegram(bot_token, 'sendPhoto', data=fields,
+                     files={'photo': ('cover', got[0], got[1])})
+
+
 def send_telegram(config: Dict[str, Any], variables: Dict[str, Any], guard: bool = False) -> None:
+    """a message, or with ``send_photo`` and a cover to show, a photo with the
+    message as its caption."""
     bot_token = str(config.get('bot_token') or '').strip()
     chat_id = str(config.get('chat_id') or '').strip()
     thread_id = str(config.get('thread_id') or '').strip()
     if not bot_token or not chat_id:
         raise ValueError("Bot token and chat ID are required for Telegram")
-    message = fill(config.get('message', '{name} completed with status: {status}'), variables)
-    payload: Dict[str, Any] = {"chat_id": chat_id, "text": message}
+    template = config.get('message', '{name} completed with status: {status}')
+    message = fill(template, variables)
+    payload: Dict[str, Any] = {"chat_id": chat_id}
     # automation steps always sent html; video connections send plain text
     parse_mode = config.get('parse_mode', 'HTML')
     if parse_mode:
@@ -190,6 +259,17 @@ def send_telegram(config: Dict[str, Any], variables: Dict[str, Any], guard: bool
             payload["message_thread_id"] = int(thread_id)
         except ValueError:
             pass  # not a number, it goes to the main chat
+    photo = str((variables or {}).get('image_url') or '').strip()
+    if config.get('send_photo') and photo.startswith(('http://', 'https://')):
+        caption = fill(_without_image_tag(template), variables).strip()
+        if len(caption) <= _CAPTION_MAX:
+            if _telegram_photo(bot_token, payload, caption, photo, guard):
+                return
+        else:       # too long for a caption: the text, with the cover large above it
+            message = caption
+            payload['link_preview_options'] = {'url': photo, 'prefer_large_media': True,
+                                               'show_above_text': True}
+    payload['text'] = message
     resp = post(f'https://api.telegram.org/bot{bot_token}/sendMessage', False,
                 json=payload, timeout=10)
     status = int(getattr(resp, 'status_code', 0) or 0)

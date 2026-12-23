@@ -288,6 +288,7 @@ const LIB_SOURCES: Array<[string, string]> = [
   ['usenet', 'Usenet'],
   ['torrent', 'Torrent'],
   ['extto', 'EXT.to'],
+  ['friend', 'Friend servers'],
 ];
 
 interface Library {

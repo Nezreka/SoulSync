@@ -335,6 +335,16 @@ describe('automationOutcome — the handler stops speaking its own dialect', () 
     ).toBe('Refreshed 3 playlists, 1 error');
   });
 
+  it('says what the smart playlists check found', () => {
+    const said = (r: object) =>
+      automationOutcome('refresh_smart_playlists', { status: 'completed', ...r })?.text;
+    expect(said({ checked: 4, changed: 2, failed: 0 })).toBe('2 smart playlists changed');
+    expect(said({ checked: 1, changed: 0, failed: 1 })).toBe(
+      "Checked 1 smart playlist, nothing changed, 1 didn't work",
+    );
+    expect(said({ checked: 0, changed: 0, failed: 0 })).toBe('No smart playlists to check');
+  });
+
   it('explains a skip instead of printing the word "reason"', () => {
     expect(
       automationOutcome('run_duplicate_cleaner', {

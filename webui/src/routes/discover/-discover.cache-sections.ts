@@ -27,6 +27,8 @@
  * would double-escape. This note exists so the omission reads as a decision.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export const ALBUM_PLACEHOLDER = '/static/placeholder-album.png';
 
 /** Section keys written into the shared store. */
@@ -62,8 +64,16 @@ export const CACHE_SECTIONS: CacheSectionDef[] = [
   {
     id: 'cache-undiscovered',
     key: 'undiscovered',
-    title: "Albums You're Missing",
-    subtitle: 'From artists you already love — one click to own them',
+    get title() {
+      return i18nT('discover.cacheSections.undiscoveredTitle', {
+        defaultValue: "Albums You're Missing",
+      });
+    },
+    get subtitle() {
+      return i18nT('discover.cacheSections.undiscoveredSubtitle', {
+        defaultValue: 'From artists you already love — one click to own them',
+      });
+    },
     endpoint: '/api/discover/undiscovered-albums',
     field: 'albums',
     itemType: 'album',
@@ -71,8 +81,16 @@ export const CACHE_SECTIONS: CacheSectionDef[] = [
   {
     id: 'cache-genre-releases',
     key: 'genre_releases',
-    title: 'New In Your Genres',
-    subtitle: 'Fresh releases from the sounds you collect',
+    get title() {
+      return i18nT('discover.cacheSections.genreReleasesTitle', {
+        defaultValue: 'New In Your Genres',
+      });
+    },
+    get subtitle() {
+      return i18nT('discover.cacheSections.genreReleasesSubtitle', {
+        defaultValue: 'Fresh releases from the sounds you collect',
+      });
+    },
     endpoint: '/api/discover/genre-new-releases',
     field: 'albums',
     itemType: 'album',
@@ -80,8 +98,16 @@ export const CACHE_SECTIONS: CacheSectionDef[] = [
   {
     id: 'cache-label-explorer',
     key: 'label_explorer',
-    title: 'More From Your Labels',
-    subtitle: 'Because you collect these labels',
+    get title() {
+      return i18nT('discover.cacheSections.labelExplorerTitle', {
+        defaultValue: 'More From Your Labels',
+      });
+    },
+    get subtitle() {
+      return i18nT('discover.cacheSections.labelExplorerSubtitle', {
+        defaultValue: 'Because you collect these labels',
+      });
+    },
     endpoint: '/api/discover/label-explorer',
     field: 'albums',
     itemType: 'album',
@@ -89,8 +115,14 @@ export const CACHE_SECTIONS: CacheSectionDef[] = [
   {
     id: 'cache-deep-cuts',
     key: 'deep_cuts',
-    title: 'Deep Cuts',
-    subtitle: 'B-sides and buried tracks from artists you know',
+    get title() {
+      return i18nT('discover.cacheSections.deepCutsTitle', { defaultValue: 'Deep Cuts' });
+    },
+    get subtitle() {
+      return i18nT('discover.cacheSections.deepCutsSubtitle', {
+        defaultValue: 'B-sides and buried tracks from artists you know',
+      });
+    },
     endpoint: '/api/discover/deep-cuts',
     field: 'tracks',
     itemType: 'track',
@@ -100,8 +132,16 @@ export const CACHE_SECTIONS: CacheSectionDef[] = [
 /** The Genre Explorer is the odd one out: pills, not cards, and inserted TOP. */
 export const GENRE_EXPLORER_SECTION = {
   id: 'cache-genre-explorer',
-  title: 'Browse Your Sound',
-  subtitle: 'Every genre in your collection, one tap deep',
+  get title() {
+    return i18nT('discover.cacheSections.genreExplorerTitle', {
+      defaultValue: 'Browse Your Sound',
+    });
+  },
+  get subtitle() {
+    return i18nT('discover.cacheSections.genreExplorerSubtitle', {
+      defaultValue: 'Every genre in your collection, one tap deep',
+    });
+  },
   endpoint: '/api/discover/genre-explorer',
   /** `_insertCacheSection(..., 'top', false)` — no `.discover-grid` wrapper. */
   position: 'top' as const,
@@ -190,7 +230,11 @@ export function genrePill(g: {
   return {
     genre: g.genre ?? '',
     explored: Boolean(g.explored),
-    countLabel: `${count} artist${count !== 1 ? 's' : ''}`,
+    countLabel: i18nT('discover.cacheSections.artistCount', {
+      count,
+      defaultValue: '{{count}} artists',
+      defaultValue_one: '{{count}} artist',
+    }),
     isNew: !g.explored,
   };
 }
@@ -219,10 +263,38 @@ export function genreDiveSubtitle(data: {
 }): string {
   const parts: string[] = [];
   const n = (arr: unknown[] | undefined) => arr?.length ?? 0;
-  if (n(data.artists)) parts.push(`${n(data.artists)} artist${n(data.artists) !== 1 ? 's' : ''}`);
-  if (n(data.tracks)) parts.push(`${n(data.tracks)} track${n(data.tracks) !== 1 ? 's' : ''}`);
-  if (n(data.albums)) parts.push(`${n(data.albums)} album${n(data.albums) !== 1 ? 's' : ''}`);
-  return parts.length ? parts.join(' · ') : GENRE_DIVE_DEFAULT_SUBTITLE;
+  if (n(data.artists)) {
+    parts.push(
+      i18nT('discover.cacheSections.diveArtistCount', {
+        count: n(data.artists),
+        defaultValue: '{{count}} artists',
+        defaultValue_one: '{{count}} artist',
+      }),
+    );
+  }
+  if (n(data.tracks)) {
+    parts.push(
+      i18nT('discover.cacheSections.diveTrackCount', {
+        count: n(data.tracks),
+        defaultValue: '{{count}} tracks',
+        defaultValue_one: '{{count}} track',
+      }),
+    );
+  }
+  if (n(data.albums)) {
+    parts.push(
+      i18nT('discover.cacheSections.diveAlbumCount', {
+        count: n(data.albums),
+        defaultValue: '{{count}} albums',
+        defaultValue_one: '{{count}} album',
+      }),
+    );
+  }
+  return parts.length
+    ? parts.join(' · ')
+    : i18nT('discover.cacheSections.genreDiveDefaultSubtitle', {
+        defaultValue: 'Genre Deep Dive',
+      });
 }
 
 /**

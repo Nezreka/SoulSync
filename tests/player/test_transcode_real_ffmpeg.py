@@ -52,7 +52,7 @@ def _facts(path):
                 "stream=index,codec_type,codec_name,profile,pix_fmt,bits_per_raw_sample,bit_rate,height,width"
                 ":format=bit_rate,duration", "-of", "json", str(path)]).stdout
     v = K.parse_probe(json.loads(out))["video"][0]
-    return {"codec": v["codec"], "bit_depth": v["bit_depth"], "profile": v["profile"]}
+    return {"codec": v["codec"], "bit_depth": v["bit_depth"], "profile": v["profile"], "pix_fmt": v["pix_fmt"]}
 
 
 def _to_file(cmd, out):
@@ -74,6 +74,10 @@ def clips(tmp_path_factory):
         "gop10": _make(d / "gop10.mkv", "testsrc2=size=640x360:rate=24:duration=40", "-c:v", "libx264",
                        "-preset", "ultrafast", "-g", "240", "-keyint_min", "240", "-sc_threshold", "0",
                        "-c:a", "ac3"),
+        "mpeg2i": _make(d / "mpeg2i.mkv", "testsrc2=size=720x480:rate=25:duration=3,setfield=tff",
+                        "-c:v", "mpeg2video", "-flags", "+ildct+ilme", "-field_order", "tt", "-c:a", "mp2"),
+        "h264_422": _make(d / "h264_422.mkv", "testsrc2=size=640x360:rate=24:duration=2", "-c:v", "libx264",
+                          "-preset", "ultrafast", "-pix_fmt", "yuv422p", "-c:a", "aac"),
     }
 
 
@@ -101,6 +105,95 @@ def test_hevc_10_bit_becomes_8_bit_h264_at_720p(clips, tmp_path):
     assert _run(_to_file(T.command(FFMPEG, clips["hevc10"], p, 0, hwaccel.CPU), out)).returncode == 0
     v = _video(_probe(out))
     assert (v["codec_name"], v["pix_fmt"], int(v["height"])) == ("h264", "yuv420p", 720)
+
+
+def test_an_interlaced_broadcast_rip_is_deinterlaced_end_to_end(clips, tmp_path):
+    """§7: an mpeg-2 broadcast recording always converts, so the old facts
+    gate never fetched its facts and it was encoded with the fields woven
+    in. planned through _plan_for on the real file, it deinterlaces, and
+    what comes out is progressive"""
+    import api.player_stream as PS
+    from core.player.playable import Source
+    src = Source("file", "video/x-matroska", path=clips["mpeg2i"], duration=3.0,
+                 extra={}, private={"video_codec": "mpeg2video", "audio_codec": "mp2", "height": 480})
+    p = PS._plan_for(src, "original")
+    assert p.deinterlace is True and p.copy_video is False
+    assert p.src_pix_fmt == "yuv420p"
+    cmd = T.command(FFMPEG, clips["mpeg2i"], p, 0, hwaccel.CPU)
+    assert "bwdif" in " ".join(cmd)
+    out = tmp_path / "o.mp4"
+    assert _run(_to_file(cmd, out)).returncode == 0
+    info = _run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,field_order",
+                 "-of", "json", str(out)]).stdout
+    assert _video(json.loads(info)).get("field_order") not in ("tt", "bb", "tb", "bt")
+
+
+def test_h264_422_pix_fmt_is_detected_and_converted_to_420_end_to_end(clips, tmp_path):
+    """§7: pix_fmt survives tracks.parse_probe -> _video_facts -> T.plan so
+    4:2:2 H.264 converts to 4:2:0 (and never requests GPU decode)"""
+    import api.player_stream as PS
+    from core.player.playable import Source
+    src = Source("file", "video/x-matroska", path=clips["h264_422"], duration=2.0,
+                 extra={}, private={"video_codec": "h264", "audio_codec": "aac", "height": 360})
+    p = PS._plan_for(src, "original")
+    assert p.src_pix_fmt == "yuv422p"
+    assert p.copy_video is False and p.deep is True
+    assert not hwaccel.can_decode("nvenc", p.src_codec, p.src_bit_depth, p.src_pix_fmt)
+    out = tmp_path / "o420.mp4"
+    assert _run(_to_file(T.command(FFMPEG, clips["h264_422"], p, 0, hwaccel.CPU), out)).returncode == 0
+    assert _video(_probe(out))["pix_fmt"] == "yuv420p"
+
+
+def _minimal_pgs_sup() -> bytes:
+    """a valid 1-event Blu-ray PGS (.sup) bitmap subtitle (4x4 white square at
+    t=0.1s), muxable with -c:s copy on any ffmpeg without a bitmap encoder"""
+    import struct
+
+    def seg(pts: int, kind: int, payload: bytes) -> bytes:
+        return b"PG" + struct.pack(">IIBH", pts, 0, kind, len(payload)) + payload
+
+    pcs = struct.pack(">HHBHBBBB", 720, 480, 0x10, 0, 0x80, 0, 0, 1) + struct.pack(">HBBHH", 0, 0, 0, 10, 10)
+    pcs_end = struct.pack(">HHBHBBBB", 720, 480, 0x10, 1, 0x00, 0, 0, 0)
+    wds = struct.pack(">BBHHHH", 1, 0, 10, 10, 4, 4)
+    pds = struct.pack(">BB", 0, 0) + struct.pack(">BBBBB", 1, 235, 128, 128, 255)
+    rle = bytes([1, 1, 1, 1, 0, 0]) * 4
+    ods = struct.pack(">HBB", 0, 0, 0xC0) + struct.pack(">I", len(rle) + 4)[1:] + struct.pack(">HH", 4, 4) + rle
+    return (
+        seg(9000, 0x16, pcs) + seg(9000, 0x17, wds) + seg(9000, 0x14, pds)
+        + seg(9000, 0x15, ods) + seg(9000, 0x80, b"")
+        + seg(90000, 0x16, pcs_end) + seg(90000, 0x80, b"")
+    )
+
+
+def test_interlaced_plus_burned_picture_subtitle_deinterlaces_before_overlay(clips, tmp_path):
+    """real-ffmpeg check that burn + deinterlace puts bwdif before overlay and
+    produces a valid progressive output stream"""
+    import api.player_stream as PS
+    from core.player.playable import Source
+    sup = tmp_path / "sub.sup"
+    sup.write_bytes(_minimal_pgs_sup())
+    sub_src = tmp_path / "mpeg2i_sub.mkv"
+    made = _run([
+        FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
+        "-i", clips["mpeg2i"], "-i", str(sup),
+        "-map", "0:v:0", "-map", "0:a:0", "-map", "1:s:0",
+        "-c:v", "copy", "-c:a", "copy", "-c:s", "copy",
+        str(sub_src),
+    ])
+    assert made.returncode == 0, made.stderr.decode("utf-8", "replace")[-400:]
+    src = Source("file", "video/x-matroska", path=str(sub_src), duration=3.0,
+                 extra={}, private={"video_codec": "mpeg2video", "audio_codec": "mp2", "height": 480})
+    p = PS._plan_for(src, "original", burn=0)
+    assert p.deinterlace is True and p.burn == 0
+    cmd = T.command(FFMPEG, str(sub_src), p, 0, hwaccel.CPU)
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert graph.index("bwdif") < graph.index("overlay")
+    out = tmp_path / "o_burn.mp4"
+    res = _run(_to_file(cmd, out))
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")[-400:]
+    info = _run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,field_order",
+                 "-of", "json", str(out)]).stdout
+    assert _video(json.loads(info)).get("field_order") not in ("tt", "bb", "tb", "bt")
 
 
 def test_hi10p_is_seen_and_converted(clips, tmp_path):
@@ -144,9 +237,9 @@ def test_a_gpu_conversion_decodes_on_the_card_and_holds_the_ceiling(gpu, clips, 
 
 def test_a_decode_the_gpu_refuses_runs_again_on_the_cpu(gpu, clips, monkeypatch):
     """tell the planner the 10-bit h264 clip is 8 bit, so the GPU is asked
-    to decode it. NVDEC can't (checked on a GTX 1080): the stream comes
-    from the CPU instead, the viewer gets bytes, and that decode is
-    remembered. a GPU that can decode it just plays it."""
+    to decode it. NVDEC can't (checked on a GTX 1080): the CPU decodes
+    instead, the GPU still encodes, the viewer gets bytes, and that decode
+    is remembered. a GPU that can decode it just plays it."""
     monkeypatch.setattr(T, "_slots", T._Slots())
     p = T.plan("h264", "aac", quality="720p", height=1080, codec_facts={"codec": "h264", "bit_depth": 8})
     job = T.build(FFMPEG, clips["hi10p"], p, 0, gpu)
@@ -156,7 +249,7 @@ def test_a_decode_the_gpu_refuses_runs_again_on_the_cpu(gpu, clips, monkeypatch)
     data = b"".join(run)
     assert data[4:8] == b"ftyp" and len(data) > 10_000
     if run.used["fell_back"]:
-        assert run.used["encoder"] == "CPU"
+        assert (run.used["encoder"], run.used["hw_decode"]) == (gpu.label, False)
         assert not hwaccel.can_decode(gpu.key, "h264", 8)
         assert hwaccel.status(None)["last_fallback"]["backend"] == gpu.key
 
@@ -195,9 +288,9 @@ def test_every_session_cuts_the_same_frames(clips, tmp_path, copy):
         # the same frame starts segment k in both (mpegts adds the same delay to both;
         # a session from 0 differs by a constant under a frame for copies, 0.13s converted)
         assert abs(a[k] - b[k]) < 0.2, (k, a, b)
-    # and each starts inside its own 6 seconds (plus mpegts' 1.4s delay)
+    # and each starts inside its own 6 seconds (muxdelay=0 keeps PTS aligned with VTT X-TIMESTAMP-MAP=MPEGTS:0)
     for k, pts in b.items():
-        assert 6 * k <= pts - 1.4 < 6 * k + 2.1, (k, pts)
+        assert 6 * k <= pts < 6 * k + 2.1, (k, pts)
 
 
 def test_a_long_gap_between_keyframes_is_converted_not_copied(clips, tmp_path, monkeypatch):
@@ -212,6 +305,103 @@ def test_a_long_gap_between_keyframes_is_converted_not_copied(clips, tmp_path, m
         assert seg3 and seg3[0] == 0x47  # an mpegts packet
         sess = HLS._sessions["real:gop10"]
         assert sess.copy is False
-        assert 18 <= _first_pts(sess.seg_path(3)) - 1.4 < 18.2
+        assert 18 <= _first_pts(sess.seg_path(3)) < 18.2
     finally:
         HLS.close_all()
+
+
+# ── Dec 16 2026: copied AC3/EAC3, and HEVC out ──────────────────────────
+
+@pytest.mark.parametrize("codec", ["ac3", "eac3"])
+def test_copied_ac3_and_eac3_make_a_stream(tmp_path, codec):
+    """a device that plays AC3/EAC3 gets it copied beside a converted
+    picture. without delay_moov ffmpeg 8 wrote nothing ("Cannot write moov
+    atom before EAC3 packets parsed")"""
+    src = _make(tmp_path / "s.mkv", "testsrc2=size=640x360:rate=24:duration=3", "-c:v", "libx264",
+                "-preset", "ultrafast", "-c:a", codec)
+    p = T.plan("vc1", codec, quality="480p", height=360, copyable=({"h264"}, {"aac", codec}))
+    assert p.copy_audio and not p.copy_video
+    out = tmp_path / "o.mp4"
+    run = _run(_to_file(T.command(FFMPEG, src, p, 0, hwaccel.CPU), out))
+    assert run.returncode == 0, run.stderr[-300:]
+    assert any(s["codec_name"] == codec for s in _probe(out)["streams"])
+
+
+def test_4k_hdr10_becomes_4k_hevc_with_its_hdr_on_the_gpu(gpu, tmp_path):
+    works, ten = hwaccel.hevc_support(FFMPEG, gpu)
+    if not (works and ten):
+        pytest.skip("this GPU doesn't make 10-bit HEVC")
+    src = _make(tmp_path / "hdr.mkv", "testsrc2=size=3840x2160:rate=24:duration=2", "-c:v", "libx265",
+                "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020",
+                "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-x265-params",
+                "log-level=error:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:"
+                "master-display=G(13250,34500)B(7500,3000)R(34000,16000)"
+                "WP(15635,16450)L(10000000,1):max-cll=1000,400", "-c:a", "aac")
+    p = T.plan("hevc", "aac", quality="original", height=2160, hdr="HDR10", hevc=True, ten_bit=True,
+               show_hdr=True, codec_facts=_facts(src), pace_key="k")
+    job = T.build(FFMPEG, src, p, 0, gpu, can_tonemap=True)
+    out = tmp_path / "o.mp4"
+    cmd = [str(tmp_path / "progress.txt") if a == T.PROGRESS_SLOT else a for a in job.cmd]
+    run = _run(_to_file(cmd, out))
+    assert run.returncode == 0, run.stderr[-500:]
+    info = json.loads(_run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=codec_name,codec_tag_string,profile,height,pix_fmt,color_transfer"
+                            ":stream_side_data=side_data_type", "-of", "json", str(out)]).stdout)
+    v = info["streams"][0]
+    assert (v["codec_name"], v["codec_tag_string"], v["profile"], int(v["height"])) == \
+        ("hevc", "hvc1", "Main 10", 2160)
+    assert v["color_transfer"] == "smpte2084"
+    kinds = {d.get("side_data_type") for d in v.get("side_data_list") or []}
+    assert "Mastering display metadata" in kinds
+    from core.player import pace
+    assert pace.out_seconds((tmp_path / "progress.txt").read_text()) > 1.5
+
+
+def test_60fps_piped_transcode_produces_two_second_keyframe_interval(tmp_path):
+    """§12b: on a 60 fps clip, time-based -force_key_frames with raised -g 240
+    produces ~2.0 s keyframe spacing, NOT 48/60 = 0.8 s."""
+    src = tmp_path / "clip60.mkv"
+    _run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+          "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=60:duration=6",
+          "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+          "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(src)])
+    plan = T.plan("mpeg2video", "aac", quality="720p")  # forces video encode
+    job = T.build(FFMPEG, str(src), plan, 0.0, hwaccel.CPU, False)
+    out = tmp_path / "out60.mp4"
+    _run(job.cmd[:-1] + [str(out)])
+    res = subprocess.run(
+        [FFPROBE, "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+         "-show_entries", "frame=pts_time", "-of", "csv=p=0", str(out)],
+        capture_output=True, text=True, check=True,
+    )
+    keys = sorted(T.parse_keyframes(res.stdout))
+    assert len(keys) >= 3, keys
+    gaps = [round(b - a, 2) for a, b in zip(keys, keys[1:])]
+    # Every interior gap should be ~2.0 s (definitely > 1.5 s, proving -g 48 = 0.8s is gone)
+    assert all(1.5 <= g <= 2.5 for g in gaps[:2]), gaps
+
+
+def test_copied_hevc_mkv_remux_gets_hvc1_tag_in_fmp4(tmp_path):
+    """§1 step 4: copying HEVC out of an MKV into fMP4 tags the output video
+    stream 'hvc1' so Safari plays it without refusing an 'hev1' tag."""
+    src = tmp_path / "hevc.mkv"
+    try:
+        _run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+              "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2",
+              "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+              "-c:v", "libx265", "-preset", "ultrafast", "-c:a", "aac", str(src)])
+    except subprocess.CalledProcessError as exc:
+        pytest.skip(f"libx265 unavailable in this ffmpeg: {exc}")
+    plan = T.plan("hevc", "aac", copyable=({"h264", "hevc"}, {"aac"}))
+    assert plan.copy_video is True and plan.copy_audio is True
+    job = T.build(FFMPEG, str(src), plan, 0.0, hwaccel.CPU, False)
+    out = tmp_path / "remux.mp4"
+    _run(job.cmd[:-1] + [str(out)])
+    tag_out = subprocess.run(
+        [FFPROBE, "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=codec_name,codec_tag_string", "-of", "json", str(out)],
+        capture_output=True, text=True, check=True,
+    )
+    v = json.loads(tag_out.stdout)["streams"][0]
+    assert v["codec_name"] == "hevc"
+    assert v.get("codec_tag_string") == "hvc1"

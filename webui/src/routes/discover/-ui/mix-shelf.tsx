@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { DiscoverSectionId } from '../-discover.layout';
 import type { DiscoverMix } from '../-discover.mixes';
 
@@ -40,6 +42,7 @@ export interface DiscoverMixCardProps {
  * play button is a sibling on top of it, so nothing is nested inside anything.
  */
 export function DiscoverMixCard({ mix, onOpen, onPlay, playing }: DiscoverMixCardProps) {
+  const { t } = useTranslation();
   const count = mixTrackCount(mix);
   const layout = mixCoverLayout(mix.tracks);
   return (
@@ -80,7 +83,9 @@ export function DiscoverMixCard({ mix, onOpen, onPlay, playing }: DiscoverMixCar
       <button type="button" className="mix-card-open" onClick={() => onOpen(mix.key)}>
         <span className="mix-card-name">{mix.title}</span>
         {mix.blurb ? <span className="mix-card-blurb">{mix.blurb}</span> : null}
-        <span className="mix-card-meta">{count} tracks</span>
+        <span className="mix-card-meta">
+          {t('discover.mixShelf.trackCount', { count, defaultValue: '{{count}} tracks' })}
+        </span>
       </button>
     </div>
   );
@@ -95,13 +100,20 @@ function MixCardPlay({
   onPlay?: (key: string) => void;
   playing?: boolean;
 }) {
+  const { t } = useTranslation();
   if (!onPlay) return null;
   return (
     <button
       type="button"
       className="mix-card-play"
-      aria-label={`Play ${mix.title}`}
-      title={`Play ${mix.title}`}
+      aria-label={t('discover.mixShelf.playMix', {
+        defaultValue: 'Play {{title}}',
+        title: mix.title,
+      })}
+      title={t('discover.mixShelf.playMix', {
+        defaultValue: 'Play {{title}}',
+        title: mix.title,
+      })}
       disabled={playing}
       aria-busy={playing || undefined}
       onClick={(e) => {

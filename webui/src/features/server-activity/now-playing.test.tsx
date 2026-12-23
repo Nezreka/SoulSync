@@ -307,3 +307,134 @@ describe('the pieces', () => {
     vi.useRealTimers();
   });
 });
+
+describe('a game stream', () => {
+  function gameSession(over: Partial<Session> = {}): Session {
+    const base = structuredClone(DATA.sessions[0]);
+    return {
+      ...base,
+      id: 'game:s1',
+      session_key: 'game:s1',
+      server: 'soulsync',
+      server_name: 'SoulSync',
+      kind: 'game',
+      activity: 'gaming',
+      state: 'playing',
+      title: 'Grand Theft Auto: San Andreas',
+      subtitle: 'PS2',
+      year: null,
+      show: null,
+      music: null,
+      book: null,
+      thumb: '/api/games/art/' + 'a'.repeat(64),
+      art: '/api/games/art/' + 'a'.repeat(64),
+      image: null,
+      backdrop: null,
+      duration_ms: 0,
+      offset_ms: 0,
+      progress_pct: 0,
+      user: 'boulder',
+      player: { ...base.player, product: 'SoulSync Games', device: 'Android TV', name: null },
+      connection: { ...base.connection, remote: false, ip: null, location: null },
+      bandwidth_kbps: 9000,
+      playback: {
+        ...base.playback,
+        method: null,
+        method_label: null,
+        video: null,
+        audio: null,
+        subtitles: null,
+        summary: { quality: null, change: null },
+      },
+      reason: null,
+      transcoder: null,
+      controls: { stop: true, message: false, stop_note: null },
+      link: { kind: 'game', id: 12, system: 'ps2', source: 'library' },
+      started_at: Date.now() / 1000 - 42 * 60,
+      game: {
+        id: 12,
+        system: 'PS2',
+        system_code: 'ps2',
+        system_name: 'Sony PlayStation 2',
+        core: 'pcsx2',
+        disc: null,
+        players: 1,
+        watchers: 2,
+        native: true,
+        slow: false,
+        stats: {
+          emu_fps: 59.9,
+          target_fps: 59.94,
+          sent_fps: 59.8,
+          encoder: 'NVENC',
+          gpu: 'NVIDIA GeForce RTX 3080',
+          bitrate_kbps: 9000,
+          frame_ms: 6.1,
+          frame_budget_ms: 16.68,
+          frames_skipped: 0,
+        },
+        line: '59.9 of 59.9 fps · sending 59.8 · NVENC · NVIDIA GeForce RTX 3080',
+      },
+      ...over,
+    };
+  }
+  const withGame = (over: Partial<Session> = {}) => {
+    const data = structuredClone(DATA);
+    data.sessions = [gameSession(over)];
+    data.summary = { ...data.summary, streams: 1, watching: 0, listening: 0, gaming: 1 };
+    return data;
+  };
+  const GTA = 'Grand Theft Auto: San Andreas';
+
+  it('shows the game, its system, who, the device and the host numbers', () => {
+    view(withGame());
+    const c = card(GTA);
+    expect(c).toHaveAttribute('aria-label', `${GTA}, playing for boulder`);
+    expect(c).toHaveTextContent('PS2');
+    expect(c).toHaveTextContent('Android TV');
+    expect(c).toHaveTextContent('59.9 of 59.9 fps');
+    expect(c).toHaveTextContent('NVENC');
+    expect(c).toHaveTextContent('9 Mbps');
+    expect(c).toHaveTextContent('On for 42m');
+    expect(c).toHaveTextContent('2 watching');
+    // a game's player isn't placed: no Home / Remote guess
+    expect(c).not.toHaveTextContent('Home');
+    expect(within(c).queryByRole('progressbar')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Server right now' })).toHaveTextContent('1 gaming');
+  });
+
+  it('says waiting for viewer and paused', () => {
+    view(withGame({ state: 'waiting' }));
+    expect(within(card(GTA)).getByText('Waiting for viewer')).toBeInTheDocument();
+  });
+
+  it('opens to the emulation and stream facts', () => {
+    view(withGame());
+    open(GTA);
+    const c = card(GTA);
+    expect(c).toHaveTextContent('Emulating59.9 of 59.9 fps');
+    expect(c).toHaveTextContent('frame 6.1 of 16.7 ms');
+    expect(c).toHaveTextContent('Sending 59.8 fps · NVENC · NVIDIA GeForce RTX 3080');
+    expect(c).toHaveTextContent('Sony PlayStation 2');
+    expect(within(c).queryByRole('button', { name: /Send message/ })).toBeNull();
+  });
+
+  it('stop saves then ends, with no message to write', async () => {
+    let body: unknown = null;
+    server.use(
+      http.post('*/api/server-activity/stop', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ ok: true, message_shown: false });
+      }),
+    );
+    const { props } = view(withGame());
+    open(GTA);
+    fireEvent.click(within(card(GTA)).getByRole('button', { name: /Stop game/ }));
+    expect(screen.getByText(/saves the game first, then ends it/)).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save and stop' }));
+    await screen.findByText(`Stopped. ${GTA} saved first, so boulder picks up where they were.`);
+    expect(body).toEqual({ session_key: 'game:s1', message: '' });
+    expect(props.onRetry).toHaveBeenCalled();
+  });
+});

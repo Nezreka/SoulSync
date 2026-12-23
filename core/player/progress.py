@@ -143,6 +143,14 @@ def ensure_schema(db: Any) -> None:
         conn.execute(
             f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_continue "
             f"ON {TABLE} (profile_id, finished, updated_at DESC)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS player_continue_dismissals (
+                profile_id INTEGER NOT NULL,
+                item_type TEXT NOT NULL,
+                item_id TEXT NOT NULL,
+                dismissed_at REAL NOT NULL,
+                PRIMARY KEY (profile_id, item_type, item_id)
+            )""")
         conn.commit()
     _ready.add(key)
 
@@ -263,6 +271,38 @@ def finish(db: Any, profile_id: int, item_type: Any, item_id: Any, duration: Any
                 finished=True, meta=meta, now=now)
 
 
+def dismiss(db: Any, profile_id: int, item_type: Any, item_id: Any) -> None:
+    """Hide this profile's card without deleting the resume point or marking it watched."""
+    kind, iid = clean_item_type(item_type), clean_item_id(item_id)
+    ensure_schema(db)
+    with db._get_connection() as conn:
+        conn.execute("""
+            INSERT INTO player_continue_dismissals (profile_id, item_type, item_id, dismissed_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(profile_id, item_type, item_id) DO UPDATE SET dismissed_at = excluded.dismissed_at
+            """, (int(profile_id), kind, iid, time.time()))
+        conn.commit()
+
+
+def dismissed_at(db: Any, profile_id: int) -> Dict[tuple, float]:
+    ensure_schema(db)
+    with db._get_connection() as conn:
+        return {(kind, iid): stamp for kind, iid, stamp in conn.execute(
+            "SELECT item_type, item_id, dismissed_at FROM player_continue_dismissals "
+            "WHERE profile_id = ? AND item_type IN ('movie', 'episode')", (int(profile_id),))}
+
+
+def visible_server_cards(items, dismissed):
+    """Dashboard show cards use the playable episode id, just like the player rail."""
+    return [row for row in items if not _hidden(
+        dismissed, ("episode" if row.get("kind") == "show" else row.get("kind"), str(row.get("id"))),
+        row.get("last_viewed_at"))]
+
+
+def _hidden(dismissed, key, viewed_at):
+    return key in dismissed and _parse_ts(viewed_at) <= dismissed[key]
+
+
 def remove(db: Any, profile_id: int, item_type: Any, item_id: Any) -> bool:
     item_type, item_id = clean_item_type(item_type), clean_item_id(item_id)
     ensure_schema(db)
@@ -359,11 +399,17 @@ def continue_list(db: Any, profile_id: int, item_types: Optional[List[str]] = No
     types = [clean_item_type(t) for t in (item_types or []) if str(t or "").strip()]
     ensure_schema(db)
     sql = (f"SELECT * FROM {TABLE} WHERE profile_id = ? AND finished = 0 "
-           f"AND position_seconds > 0")
+           f"AND position_seconds > 0 AND NOT EXISTS (SELECT 1 FROM player_continue_dismissals d "
+           f"WHERE d.profile_id = {TABLE}.profile_id AND d.item_type = {TABLE}.item_type "
+           f"AND d.item_id = {TABLE}.item_id AND d.dismissed_at >= {TABLE}.updated_at)")
     params: List[Any] = [int(profile_id)]
     if types:
         sql += " AND item_type IN (%s)" % ",".join("?" for _ in types)
         params.extend(types)
+    else:
+        # a friend's server's titles (f3_movie: core/friends/place.py) are on
+        # that friend's rail, never on this server's
+        sql += " AND item_type NOT GLOB 'f[0-9]*_*'"
     sql += " ORDER BY updated_at DESC LIMIT ?"
     params.append(clamp_limit(limit))
     with db._get_connection() as conn:
@@ -413,6 +459,7 @@ def merge_media_server_continue(
     item_types: Optional[List[str]] = None,
     limit: Any = CONTINUE_DEFAULT,
     finished_here: Optional[Dict[tuple, float]] = None,
+    dismissed: Optional[Dict[tuple, float]] = None,
 ) -> List[Dict[str, Any]]:
     """Merge Plex/Jellyfin in-progress movies and episodes (view_offset_ms > 0)
     into SoulSync's Continue Watching rail, and drop local rows that were
@@ -423,6 +470,7 @@ def merge_media_server_continue(
     brought back. a watched mark the server never took (or a later sync undid)
     kept pulling a finished episode back into the rail."""
     finished_here = finished_here or {}
+    dismissed = dismissed or {}
     if video_db is None:
         return items
     types = {clean_item_type(t) for t in (item_types or []) if str(t or "").strip()}
@@ -508,6 +556,8 @@ def merge_media_server_continue(
                     if tkey in seen_movie_titles:
                         continue
                     seen_movie_titles.add(tkey)
+                    if _hidden(dismissed, ("movie", str(mid)), viewed_at):
+                        continue
                     if finished_here.get(("movie", str(mid)), 0.0) >= _parse_ts(viewed_at):
                         continue
                     srv_ts = _parse_ts(viewed_at)
@@ -571,7 +621,7 @@ def merge_media_server_continue(
                     key = ("episode", str(eid))
                     if key in merged and merged[key][0] >= srv_ts:
                         continue
-                    if finished_here.get(key, 0.0) >= srv_ts:
+                    if _hidden(dismissed, key, srv_ts) or finished_here.get(key, 0.0) >= srv_ts:
                         continue
                     art = (
                         f"/api/video/poster/season/{season_id}?w=342"
@@ -688,7 +738,7 @@ def merge_media_server_continue(
                     if key in merged:
                         continue
                     # never offer as up next an episode already finished in the player
-                    if key in finished_here:
+                    if key in finished_here or _hidden(dismissed, key, srv_ts):
                         continue
                     dur_s = float(runtime_min * 60) if runtime_min else None
                     art = (

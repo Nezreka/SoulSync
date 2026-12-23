@@ -13,6 +13,8 @@
 
 import { useCallback, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { SourceSkipped } from '../-sync.state';
 import type { UrlTabPlaylist } from '../-sync.url-tabs';
 
@@ -67,6 +69,7 @@ export function accountImportSpec(base: AccountTabChrome['base'], p: UrlTabPlayl
 }
 
 function AccountImportTab({ chrome }: { chrome: AccountTabChrome }) {
+  const { t } = useTranslation();
   /** null = never loaded (the click-Refresh placeholder). */
   const [playlists, setPlaylists] = useState<UrlTabPlaylist[] | null>(() =>
     recallAccountPlaylists(chrome.base),
@@ -84,13 +87,25 @@ function AccountImportTab({ chrome }: { chrome: AccountTabChrome }) {
       setPlaylists(rows);
       rememberAccountPlaylists(chrome.base, rows);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'unknown error';
-      setErrorText(`❌ Error: ${message}`);
-      window.showToast?.(`Error loading ${chrome.noun} playlists: ${message}`, 'error');
+      const message =
+        error instanceof Error
+          ? error.message
+          : t('sync.tabs.unknownError', { defaultValue: 'unknown error' });
+      setErrorText(
+        t('sync.tabs.errorWithMessage', { defaultValue: '❌ Error: {{message}}', message }),
+      );
+      window.showToast?.(
+        t('sync.tabs.errorLoadingService', {
+          defaultValue: 'Error loading {{service}} playlists: {{message}}',
+          service: chrome.noun,
+          message,
+        }),
+        'error',
+      );
     } finally {
       setLoading(false);
     }
-  }, [chrome]);
+  }, [chrome, t]);
 
   const shown = (playlists ?? []).filter((p) => playlistNameMatches([p.name], query));
   const remaining = (playlists ?? []).filter(
@@ -109,7 +124,9 @@ function AccountImportTab({ chrome }: { chrome: AccountTabChrome }) {
           disabled={loading}
           onClick={() => void load()}
         >
-          {loading ? '🔄 Loading...' : '🔄 Refresh'}
+          {loading
+            ? t('sync.tabs.loading', { defaultValue: '🔄 Loading...' })
+            : t('sync.tabs.refresh', { defaultValue: '🔄 Refresh' })}
         </button>
       </div>
       <div className="playlist-scroll-container" id={chrome.containerId}>
@@ -120,7 +137,12 @@ function AccountImportTab({ chrome }: { chrome: AccountTabChrome }) {
             {loading ? chrome.loadingPlaceholder : chrome.initialPlaceholder}
           </div>
         ) : playlists.length === 0 ? (
-          <div className="playlist-placeholder">{`No ${chrome.noun} playlists found.`}</div>
+          <div className="playlist-placeholder">
+            {t('sync.tabs.noServicePlaylists', {
+              defaultValue: 'No {{service}} playlists found.',
+              service: chrome.noun,
+            })}
+          </div>
         ) : shown.length === 0 ? (
           <div className="playlist-placeholder">{noMatchText(query)}</div>
         ) : (
@@ -137,15 +159,22 @@ function AccountImportTab({ chrome }: { chrome: AccountTabChrome }) {
                 const sourceId = String(p.id);
                 const count = (p.track_count as number | undefined) ?? 0;
                 const owner = asString(p.owner);
+                const tracksText = t('sync.tabs.trackCount', {
+                  count,
+                  defaultValue_one: '{{count}} track',
+                  defaultValue_other: '{{count}} tracks',
+                });
                 return (
                   <ImportCard
                     key={sourceId}
                     id={`${chrome.cardIdPrefix}-${sourceId}`}
                     name={asString(p.name)}
-                    meta={`${count} track${count === 1 ? '' : 's'}${owner ? ` · ${owner}` : ''}`}
+                    meta={`${tracksText}${owner ? ` · ${owner}` : ''}`}
                     artUrl={playlistArtUrl(p)}
                     status={importer.statusOf(chrome.base, sourceId)}
-                    onAction={() => void importer.importOrOpen(accountImportSpec(chrome.base, p))}
+                    onAction={(to) =>
+                      void importer.importOrOpen(accountImportSpec(chrome.base, p), to)
+                    }
                     onCopy={importer.copyAsMineFor(accountImportSpec(chrome.base, p))}
                     loadPreview={importer.previewFor(accountImportSpec(chrome.base, p))}
                     copying={importer.copyingOf(chrome.base, sourceId)}
@@ -162,16 +191,26 @@ function AccountImportTab({ chrome }: { chrome: AccountTabChrome }) {
 }
 
 export function TidalTab() {
+  const { t } = useTranslation();
   return (
     <AccountImportTab
       chrome={{
         base: 'tidal',
-        title: 'Your Tidal Playlists',
+        title: t('sync.tabs.yourServicePlaylists', {
+          defaultValue: 'Your {{service}} Playlists',
+          service: 'Tidal',
+        }),
         refreshBtnId: 'tidal-refresh-btn',
         refreshBtnClass: 'tidal',
         containerId: 'tidal-playlist-container',
-        initialPlaceholder: "Click 'Refresh' to load your Tidal playlists.",
-        loadingPlaceholder: '🔄 Loading Tidal playlists...',
+        initialPlaceholder: t('sync.tabs.clickRefreshToLoad', {
+          defaultValue: "Click 'Refresh' to load your {{service}} playlists.",
+          service: 'Tidal',
+        }),
+        loadingPlaceholder: t('sync.tabs.loadingServicePlaylists', {
+          defaultValue: '🔄 Loading {{service}} playlists...',
+          service: 'Tidal',
+        }),
         noun: 'Tidal',
         cardIdPrefix: 'tidal-card',
       }}
@@ -180,16 +219,26 @@ export function TidalTab() {
 }
 
 export function QobuzTab() {
+  const { t } = useTranslation();
   return (
     <AccountImportTab
       chrome={{
         base: 'qobuz',
-        title: 'Your Qobuz Playlists',
+        title: t('sync.tabs.yourServicePlaylists', {
+          defaultValue: 'Your {{service}} Playlists',
+          service: 'Qobuz',
+        }),
         refreshBtnId: 'qobuz-refresh-btn',
         refreshBtnClass: 'qobuz',
         containerId: 'qobuz-playlist-container',
-        initialPlaceholder: "Click 'Refresh' to load your Qobuz playlists.",
-        loadingPlaceholder: '🔄 Loading Qobuz playlists...',
+        initialPlaceholder: t('sync.tabs.clickRefreshToLoad', {
+          defaultValue: "Click 'Refresh' to load your {{service}} playlists.",
+          service: 'Qobuz',
+        }),
+        loadingPlaceholder: t('sync.tabs.loadingServicePlaylists', {
+          defaultValue: '🔄 Loading {{service}} playlists...',
+          service: 'Qobuz',
+        }),
         noun: 'Qobuz',
         cardIdPrefix: 'qobuz-card',
       }}
@@ -203,16 +252,26 @@ export function QobuzTab() {
  * paste-a-link flow.
  */
 export function YTMusicTab() {
+  const { t } = useTranslation();
   return (
     <AccountImportTab
       chrome={{
         base: 'ytmusic',
-        title: 'Your YouTube Music Playlists',
+        title: t('sync.tabs.yourServicePlaylists', {
+          defaultValue: 'Your {{service}} Playlists',
+          service: 'YouTube Music',
+        }),
         refreshBtnId: 'ytmusic-refresh-btn',
         refreshBtnClass: 'ytmusic',
         containerId: 'ytmusic-playlist-container',
-        initialPlaceholder: "Click 'Refresh' to load your YouTube Music playlists.",
-        loadingPlaceholder: '🔄 Loading YouTube Music playlists...',
+        initialPlaceholder: t('sync.tabs.clickRefreshToLoad', {
+          defaultValue: "Click 'Refresh' to load your {{service}} playlists.",
+          service: 'YouTube Music',
+        }),
+        loadingPlaceholder: t('sync.tabs.loadingServicePlaylists', {
+          defaultValue: '🔄 Loading {{service}} playlists...',
+          service: 'YouTube Music',
+        }),
         noun: 'YouTube Music',
         cardIdPrefix: 'ytmusic-card',
       }}

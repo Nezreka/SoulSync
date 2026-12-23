@@ -1,12 +1,16 @@
 import { useRef, useState } from 'react';
 
-import { openDownloadTaskSearch } from '@/routes/library/-ui/interactive-search-host';
+import {
+  canSearchDownloadTask,
+  openDownloadTaskSearch,
+} from '@/routes/library/-ui/interactive-search-host';
 
 import type { AdlDownload, AdlTaskDetail } from '../-adl.types';
 import type { DlFact } from './dl-parts';
 
 import { fetchTaskDetail } from '../-adl.api';
 import {
+  ID_MATCHED_TITLE,
   downloadFailureSummary,
   formatBytes,
   formatSpeed,
@@ -76,6 +80,8 @@ function VerifShield({ dl }: { dl: AdlDownload }) {
       return (
         <DlShield kind="human" title="You verified this one. The AcoustID scanner skips it." />
       );
+    case 'id_matched':
+      return <DlShield kind="id" title={ID_MATCHED_TITLE} />;
     case 'unverified':
       return (
         <DlShield
@@ -344,6 +350,7 @@ export function AdlRow({
   // track: it's grabbed again from search, never from the inspector
   const canSearch =
     canInspect &&
+    canSearchDownloadTask() &&
     (dl.status === 'failed' || dl.status === 'not_found') &&
     !dl.is_persistent_history &&
     !dl.release_pick;

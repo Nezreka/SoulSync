@@ -179,11 +179,15 @@ def music_task_known(tasks: Iterable[Dict[str, Any]]) -> Dict[str, Dict[Any, Dic
 
 def compose_known(*, video_rows, music_tasks, audiobook_rows,
                   torrent_plugin, usenet_plugin,
-                  music_matches=lambda: []) -> Dict[str, Dict[Any, Dict[str, str]]]:
+                  music_matches=lambda: [], game_rows=lambda: []) -> Dict[str, Dict[Any, Dict[str, str]]]:
     """Every label, from getters. Best effort per source: one that fails never
     hides another's labels."""
     known: Dict[str, Dict[Any, Dict[str, str]]] = {"torrent": {}, "usenet": {}, "slskd": {}}
     parts = (
+        ("games", lambda: video_known(
+            {**row, "kind": "game", "title": row.get("game_name") or row.get("release_title")}
+            for row in game_rows()
+        )),
         ("video", lambda: video_known(video_rows())),
         ("music", lambda: music_task_known(music_tasks())),
         ("audiobook", lambda: audiobook_known(audiobook_rows())),

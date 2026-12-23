@@ -44,6 +44,10 @@ RELEASE_TAG = 'MUSICBRAINZ_RELEASE_ID'
 TITLE_SIMILARITY_THRESHOLD = 0.55
 #: snapshots one run may read again for files read before ids were kept
 MAX_FILE_READS = 2000
+#: waits before asking again about a recording MusicBrainz had no answer for
+#: (it sheds load with a 503 many times an hour). after the last one the run
+#: stops, as it did at the first failure: 11 tracks into a 500k one
+SERVER_ISSUE_WAITS = (5, 30, 120, 300)
 
 
 def _normalize(s):
@@ -132,6 +136,7 @@ class MbidMismatchDetectorJob(RepairJob):
     }
     auto_fix = False
     supports_file_scope = True
+    runs_in_slices = True
 
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
@@ -159,15 +164,24 @@ class MbidMismatchDetectorJob(RepairJob):
         run = {'seen': set(), 'done': 0, 'total': total, 'off': False}
         reads = [MAX_FILE_READS]
         walked = 0
+        changes = getattr(context, 'album_changes', None)
         while True:
             walked += len(subjects)
             if not run['off']:
                 run['off'] = self._scan_recordings(context, result, subjects, threshold, run)
             if context.check_stop():
                 break
-            self._scan_album_releases(context, result, subjects, reads)
+            if not result.unfinished:
+                self._scan_album_releases(context, result, subjects, reads)
             if context.check_stop():
                 break
+            if changes is not None and not run['off']:
+                changes.checked({s['album_id'] for s in subjects if s.get('album_id') is not None})
+            if run['off'] and context.slice_ends is not None:
+                return result   # a later turn goes on with these albums
+            if context.slice_over():
+                result.end_slice()
+                return result
             try:
                 subjects = next(parts)
             except StopIteration:
@@ -195,10 +209,19 @@ class MbidMismatchDetectorJob(RepairJob):
             run = {'seen': set(), 'done': 0, 'total': len(subjects)}
         seen = run['seen']
         client = context.mb_client or run.get('client')
+        if self._ask_in_batches(context, subjects, threshold, run, client, result):
+            return True
+        client = client or run.get('client')
         for subject in subjects:
             i = run['done']
             run['done'] = i + 1
             if context.check_stop():
+                return True
+            # a turn can end between tracks: with musicbrainz shedding load a
+            # chunk takes hours. its albums are not marked checked, so the
+            # next turn walks them again, from the answers stored so far
+            if context.slice_over():
+                result.end_slice()
                 return True
             # and on any item while musicbrainz is paused, not 99 items later
             if (i % 100 == 0 or context.waiting_on_outage()) and context.wait_if_paused():
@@ -222,9 +245,18 @@ class MbidMismatchDetectorJob(RepairJob):
                     result.stopped_early = 'MusicBrainz client not available — cannot verify MBIDs'
                     return True
             try:
-                with closing(context.db._get_connection()) as conn:
-                    answer = recording_answer(conn, int(track_id), mbid, client)
-                    conn.commit()
+                for wait in (*SERVER_ISSUE_WAITS, None):
+                    try:
+                        with closing(context.db._get_connection()) as conn:
+                            answer = recording_answer(conn, int(track_id), mbid, client)
+                            conn.commit()
+                        break
+                    except NoAnswer as exc:
+                        if wait is None or 'server issue' not in str(exc):
+                            raise
+                        logger.info("MusicBrainz gave no answer, asking again in %ss: %s", wait, exc)
+                        if context.sleep_or_stop(wait) or context.wait_if_paused():
+                            return True
             except NoAnswer as exc:
                 result.errors += 1
                 result.stopped_early = f'{exc} Verification is incomplete; retry this scan.'
@@ -241,6 +273,65 @@ class MbidMismatchDetectorJob(RepairJob):
                 self._recording_finding(
                     context, result, subject, mbid, answer.get('title'), answer.get('artist'),
                     f'MBID points to "{answer.get("title")}" by {answer.get("artist")}, expected "{title}"')
+
+    def _ask_in_batches(self, context, subjects, threshold, run, client, result=None):
+        """store MusicBrainz's answer for the ids that fit their track, a
+        hundred per request, so the walk after it only asks by itself about
+        the ones that don't. True when the run must stop. A failed or empty
+        batch is no loss: those ids are asked one by one, as before"""
+        from core.library2.mb_recordings import BATCH, NoAnswer, fetch_matching, stored_recording
+        if run.get('no_batches'):
+            return False
+        waiting, titles = {}, {}
+        with closing(context.db._get_connection()) as conn:
+            for subject in subjects:
+                track_id = subject.get('track_id')
+                mbid = str(subject.get('musicbrainz_recording_id') or '').strip()
+                if mbid and track_id not in run['seen'] and track_id not in waiting \
+                        and stored_recording(conn, int(track_id), mbid) is None:
+                    waiting[track_id], titles[track_id] = mbid, subject.get('title')
+        if waiting and client is None:
+            try:
+                from core.musicbrainz_client import MusicBrainzClient
+                client = run['client'] = MusicBrainzClient()
+            except Exception:  # noqa: BLE001 - the walk says it, and stops
+                return False
+        if not callable(getattr(client, 'get_recordings', None)):
+            return False
+        ids = list(waiting)
+        for start in range(0, len(ids), BATCH):
+            if context.check_stop() or context.wait_if_paused():
+                return True
+            if result is not None and context.slice_over():
+                result.end_slice()
+                return True
+            asked = {track_id: waiting[track_id] for track_id in ids[start:start + BATCH]}
+            if len(asked) < 3:
+                break   # a couple of ids are as quickly asked by themselves
+            for wait in (*SERVER_ISSUE_WAITS[:3], None):
+                try:
+                    with closing(context.db._get_connection()) as conn:
+                        known = fetch_matching(
+                            conn, asked, client,
+                            lambda track_id, answer: _title_matches(
+                                titles[track_id], answer.get('title'), threshold))
+                        conn.commit()
+                    if not known and len(asked) >= 20:
+                        # a mirror without the search index
+                        run['no_batches'] = True
+                        return False
+                    break
+                except NoAnswer as exc:
+                    if wait is None:
+                        # every batch after it would wait as long, minutes
+                        # each, with the other jobs queued behind
+                        logger.info("MusicBrainz refuses batches for now: asking one by one")
+                        return False
+                    logger.info("MusicBrainz gave no answer for %d ids, asking again in %ss: %s",
+                                len(asked), wait, exc)
+                    if context.sleep_or_stop(wait):
+                        return True
+        return False
 
     def _scan_album_releases(self, context, result, subjects, reads=None):
         """files of one album whose release ids disagree: the ones that are

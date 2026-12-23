@@ -1,6 +1,7 @@
 /* settings > devices, the top: can my devices get in from outside. tokens only */
 
 .hero {
+  margin-bottom: 12px;
   --tone-rgb: var(--accent-rgb);
 
   position: relative;

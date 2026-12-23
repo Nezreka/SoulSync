@@ -162,6 +162,70 @@ def register_routes(bp):
             return jsonify({"success": False, "error": "Could not save."}), 500
         return jsonify({"success": True, "series_type": st, "source": "hint-user"})
 
+    # ── packs numbered another way than TMDB (#2861) ──────────────────────────
+    def _show_tmdb_id(db, library_id):
+        conn = db._get_connection()
+        try:
+            row = conn.execute("SELECT tmdb_id FROM shows WHERE id=?", (int(library_id),)).fetchone()
+            return row[0] if row else None
+        finally:
+            conn.close()
+
+    @bp.route("/detail/show/<int:library_id>/pack-numbering", methods=["GET"])
+    def video_show_pack_numbering(library_id):
+        """{current: {id, name} | null, groups: [{id, name, type_name, seasons,
+        episodes, description}], note?}: the orders TMDB keeps for the show, and
+        the one its packs follow. groups is [] with a note when TMDB can't answer."""
+        from core.video.enrichment.clients import build_clients
+        from core.video.pack_numbering import describe_groups
+
+        from . import get_video_db
+        db = get_video_db()
+        tmdb_id = _show_tmdb_id(db, library_id)
+        current = db.show_pack_numbering(library_id)
+        cur = {"id": current.get("id"), "name": current.get("name")} if current else None
+        if not tmdb_id:
+            return jsonify({"success": True, "current": cur, "groups": [],
+                            "note": "This show has no TMDB match yet."})
+        try:
+            groups = describe_groups(build_clients(db)["tmdb"].episode_groups(tmdb_id))
+        except Exception as exc:  # noqa: BLE001 - said on the sheet
+            logger.info("TMDB episode groups for %s failed: %s", tmdb_id, exc)
+            return jsonify({"success": True, "current": cur, "groups": [],
+                            "note": "TMDB didn't answer. Try again in a minute."})
+        return jsonify({"success": True, "current": cur, "groups": groups})
+
+    @bp.route("/detail/show/<int:library_id>/pack-numbering", methods=["PUT"])
+    def video_show_pack_numbering_set(library_id):
+        """Body {group_id}: the TMDB episode group this show's packs are
+        numbered by, or null for TMDB's own numbering (admin; the suffix is
+        admin-gated for writes). The translation is read from TMDB now and
+        kept, so imports never wait on TMDB."""
+        from core.video.enrichment.clients import build_clients
+        from core.video.pack_numbering import build
+
+        from . import get_video_db
+        db = get_video_db()
+        group_id = (request.get_json(silent=True) or {}).get("group_id")
+        if not group_id:
+            if not db.set_show_pack_numbering(library_id, None):
+                return jsonify({"success": False, "error": "No such show."}), 404
+            return jsonify({"success": True, "current": None})
+        try:
+            numbering = build(build_clients(db)["tmdb"].episode_group(str(group_id)))
+        except Exception as exc:  # noqa: BLE001 - said on the sheet
+            logger.info("TMDB episode group %s failed: %s", group_id, exc)
+            return jsonify({"success": False,
+                            "error": "TMDB didn't answer. Try again in a minute."}), 502
+        if not numbering:
+            return jsonify({"success": False,
+                            "error": "That order lists no episodes on TMDB."}), 400
+        if not db.set_show_pack_numbering(library_id, numbering):
+            return jsonify({"success": False, "error": "No such show."}), 404
+        return jsonify({"success": True,
+                        "current": {"id": numbering["id"], "name": numbering["name"]},
+                        "episodes": len(numbering["map"])})
+
     @bp.route("/monitor", methods=["POST"])
     def video_set_monitor():
         from . import get_video_db
@@ -335,6 +399,17 @@ def register_routes(bp):
                               watcher=watcher.rows, member_token=watcher.token)
         if not res.get("ok"):
             return jsonify({"error": res.get("error", "not found")}), 404
+        # and the player's own place, as /api/player/watched does: a toggle
+        # here left an in-progress player row resuming a "watched" film, and
+        # a finished one keeping an "unwatched" episode checked
+        try:
+            from api.player import _is_guest, _profile, player_db
+            from core.player.watched import reset_places
+            pid = _profile()
+            if pid is not None and not _is_guest(pid):
+                reset_places(player_db(), pid, kind, item_id, watched, video_db=get_video_db())
+        except Exception:  # noqa: BLE001 - the toggle itself went through
+            logger.debug("player places not reset for %s %s", kind, item_id, exc_info=True)
         return jsonify(res)
 
     @bp.route("/detail/<kind>/<int:item_id>/history", methods=["GET"])

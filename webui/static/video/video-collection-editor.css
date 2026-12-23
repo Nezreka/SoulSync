@@ -152,9 +152,11 @@
 /* ── scroll body ─────────────────────────────────────────────────────────── */
 .vce-scroll { flex: 1; overflow-y: auto; }
 .vce-page { max-width: 1280px; margin: 0 auto; padding: 26px 24px 90px; }
+/* the collections themselves: as wide as there is room for */
+.vce-page--wide { max-width: none; padding: 20px 32px 40px; }
 .vce-loading { padding: 70px; text-align: center; color: var(--ink-3); font-size: 14px; }
 
-/* ── gallery header: stats + filters ─────────────────────────────────────── */
+/* ── stats + tabs ─────────────────────────────────────── */
 .vce-stats {
     display: flex; flex-wrap: wrap; margin-bottom: 22px;
     border: 1px solid var(--vce-line); border-radius: var(--radius-xl);
@@ -167,18 +169,6 @@
     font-variant-numeric: tabular-nums; line-height: 1.1;
 }
 .vce-stat-l { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); }
-
-/* Gallery pager — 25 collections per page, prev/next below the grid. */
-.vce-pager {
-    display: flex; align-items: center; justify-content: center; gap: 16px;
-    margin: 26px 0 8px;
-}
-.vce-pager-info {
-    font-size: 12.5px; font-weight: 700; color: var(--ink-3); font-variant-numeric: tabular-nums;
-    min-width: 96px; text-align: center;
-}
-.vce-pager .vce-btn[disabled] { opacity: .4; cursor: default; pointer-events: none; }
-.vce-filters { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
 .vce-tabs {
     display: inline-flex; gap: 3px; padding: 3px; border-radius: var(--radius-lg);
     background: var(--s1); border: 1px solid var(--vce-line);
@@ -194,24 +184,6 @@
     background: linear-gradient(180deg, rgba(var(--a), 0.95), rgba(var(--a), 0.75));
     color: #fff; box-shadow: 0 2px 10px rgba(var(--a), 0.35), inset 0 1px 0 var(--elev-a20);
 }
-.vce-search { position: relative; flex: 1; min-width: 180px; max-width: 320px; }
-.vce-search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--ink-3); pointer-events: none; }
-.vce-search input { padding-left: 35px; }
-.vce-tab-n { margin-left: 6px; font-size: 10.5px; font-weight: 800; opacity: .55; font-variant-numeric: tabular-nums; }
-.vce-sort { width: auto; min-width: 150px; font-size: 12.5px; padding: 8px 10px; }
-.vce-density {
-    flex: 0 0 auto; width: 36px; height: 36px; border-radius: 11px; cursor: pointer;
-    display: grid; place-items: center; color: var(--ink-2);
-    background: var(--s1); border: 1px solid var(--vce-line);
-    transition: color .13s ease, border-color .13s ease;
-}
-.vce-density svg { width: 16px; height: 16px; }
-.vce-density:hover { color: var(--text-1); border-color: var(--line-a20); }
-.vce-density--on { color: rgb(var(--a)); border-color: rgba(var(--a), 0.45); }
-.vce-gallery--compact { grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); gap: 12px; }
-.vce-gallery--compact .vce-card-name { font-size: 12.5px; }
-.vce-gallery--compact .vce-card-meta { font-size: 10px; }
-.vce-gallery--compact .vce-card-badges { display: none; }
 
 /* ── inputs ──────────────────────────────────────────────────────────────── */
 .vce-input {
@@ -224,119 +196,13 @@
 select.vce-input { cursor: pointer; }
 select.vce-input option { background: rgb(var(--c22-rgb)); }
 textarea.vce-input { resize: vertical; min-height: 58px; }
-
-/* ── collection cards (poster-forward: art carries the card) ─────────────── */
-.vce-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(198px, 1fr)); gap: 18px; }
-.vce-card {
-    position: relative; border-radius: var(--radius-xl); overflow: hidden; cursor: pointer;
-    border: 1px solid var(--vce-line); background: var(--s1);
-    transition: border-color var(--dur-quick) ease, transform var(--dur-quick) ease, box-shadow var(--dur-quick) ease;
-}
-.vce-card:hover {
-    border-color: rgba(var(--a), 0.55); transform: translateY(-3px);
-    box-shadow: 0 22px 44px -16px var(--shadow-a75), 0 0 0 1px rgba(var(--a), 0.12);
-}
-.vce-card-thumb { position: relative; aspect-ratio: 2 / 3; overflow: hidden; }
-.vce-card-art {
-    position: absolute; inset: 0;
-    background: linear-gradient(160deg, rgb(var(--d-191b26-rgb)), rgb(var(--c14-rgb))) center/cover;
-    background-size: cover; background-position: center;
-    transition: transform var(--dur-slowest) cubic-bezier(.2, .6, .2, 1);
-}
-.vce-card:hover .vce-card-art { transform: scale(1.045); }
 .vce-card-mono {
     position: absolute; inset: 0; display: grid; place-items: center;
     font-size: 46px; font-weight: 900; letter-spacing: -.02em; color: var(--fg-a12);
     text-transform: uppercase; user-select: none;
 }
-.vce-card-scrim {
-    position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(180deg, rgba(var(--s6-rgb), 0.28) 0%, transparent 26%, transparent 46%, rgba(var(--s6-rgb), 0.92) 100%);
-}
-.vce-card-badges { position: absolute; top: 10px; left: 10px; right: 48px; display: flex; gap: 5px; flex-wrap: wrap; }
-.vce-chip {
-    font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em;
-    background: rgba(var(--s10-rgb), 0.66); color: var(--fg-a85); padding: 3px 8px; border-radius: var(--radius-pill);
-    border: 1px solid var(--line-a14); backdrop-filter: blur(6px);
-}
-.vce-chip--warn { background: rgba(255,170,40,.22); border-color: rgba(255,170,40,.3); color: #ffcf80; }
-.vce-chip--ok { background: rgba(74,222,128,.18); border-color: rgba(74,222,128,.28); color: #7ce8a5; }
 .vce-window { display: flex; align-items: center; gap: 8px; color: var(--ink-3); }
 .vce-md { width: 84px; text-align: center; font-variant-numeric: tabular-nums; }
-/* enabled toggle (on the art) */
-.vce-toggle {
-    position: absolute; top: 10px; right: 10px; width: 34px; height: 19px; border-radius: var(--radius-pill);
-    background: rgba(var(--s10-rgb), 0.6); border: 1px solid var(--line-a24); cursor: pointer;
-    backdrop-filter: blur(6px); transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease; padding: 0;
-}
-.vce-toggle::after {
-    content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: var(--radius-circle);
-    background: var(--elev-a55); transition: left var(--dur-fast) ease, background var(--dur-fast) ease;
-}
-.vce-toggle--on { background: rgba(var(--a), 0.9); border-color: transparent; }
-.vce-toggle--on::after { left: 17px; background: var(--elev-a100); }
-/* shelf label — name/meta ON the art */
-.vce-card-body {
-    position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 13px 12px;
-    transition: opacity var(--dur-quick) ease, transform var(--dur-quick) ease;
-}
-.vce-card-name {
-    font-size: 14.5px; font-weight: 800; letter-spacing: -.01em; color: var(--text-1);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    text-shadow: 0 1px 8px var(--tshadow-a60);
-}
-.vce-card-meta {
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-    font-size: 11px; color: var(--fg-a62); margin-top: 4px;
-}
-.vce-card-sync { display: inline-flex; align-items: center; gap: 5px; color: var(--fg-a50); }
-.vce-dot { width: 6px; height: 6px; border-radius: var(--radius-circle); background: var(--elev-a25); flex: 0 0 auto; }
-.vce-dot--ok { background: var(--success); box-shadow: 0 0 7px rgba(74,222,128,.55); }
-.vce-dot--warn { background: #ffbe55; }
-/* hover actions slide up over the shelf label */
-.vce-card-acts {
-    position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 6px; padding: 11px;
-    background: linear-gradient(180deg, transparent, rgba(var(--s6-rgb), 0.94) 46%);
-    opacity: 0; transform: translateY(8px); transition: opacity var(--dur-quick) ease, transform var(--dur-quick) ease;
-}
-.vce-card:hover .vce-card-acts { opacity: 1; transform: none; }
-.vce-card:hover .vce-card-body { transform: translateY(-46px); }   /* lift the label above the actions */
-.vce-mini {
-    flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-    font: inherit; font-size: 11.5px; font-weight: 700; padding: 8px 4px; border-radius: 9px; cursor: pointer;
-    background: var(--elev-a12); border: 1px solid var(--line-a16); color: var(--text-1);
-    backdrop-filter: blur(6px); transition: background .13s ease, border-color .13s ease;
-}
-.vce-mini svg { width: 13px; height: 13px; }
-.vce-mini:hover { background: rgba(var(--a), 0.8); border-color: transparent; }
-.vce-mini--danger { flex: 0 0 auto; padding: 8px 10px; }
-.vce-mini--danger:hover { background: rgba(255,70,70,.72); }
-
-/* bulk-select mode: cards become pickable, per-card actions get out of the way */
-.vce-gallery--selecting .vce-card-acts,
-.vce-gallery--selecting .vce-toggle { display: none; }
-.vce-card-pick {
-    position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; z-index: 3;
-    display: grid; place-items: center; border-radius: var(--radius-circle);
-    background: rgba(var(--s10-rgb), 0.66); border: 1.5px solid var(--line-a35);
-    backdrop-filter: blur(6px); transition: background .13s ease, border-color .13s ease;
-}
-.vce-card-pick svg { width: 12px; height: 12px; stroke: var(--text-1); stroke-width: 3; opacity: 0; }
-.vce-card--picked { border-color: rgba(var(--a), 0.75); box-shadow: 0 0 0 2px rgba(var(--a), 0.35); }
-.vce-card--picked .vce-card-pick { background: rgb(var(--a)); border-color: rgb(var(--a)); }
-.vce-card--picked .vce-card-pick svg { opacity: 1; }
-
-/* "new collection" tile */
-.vce-card--new {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-    aspect-ratio: 2 / 3; cursor: pointer; font: inherit;
-    border: 1px dashed var(--line-a16); border-radius: var(--radius-xl);
-    color: var(--ink-2); background: transparent;
-    transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease, background var(--dur-fast) ease;
-}
-.vce-card--new:hover { color: var(--text-1); border-color: rgba(var(--a), 0.6); background: rgba(var(--a), 0.05); transform: none; box-shadow: none; }
-.vce-card--new svg { width: 26px; height: 26px; color: rgb(var(--a)); }
-.vce-card--new span { font-size: 13px; font-weight: 700; }
 
 /* ── empty state / hero ──────────────────────────────────────────────────── */
 .vce-hero {
@@ -641,9 +507,8 @@ textarea.vce-input { resize: vertical; min-height: 58px; }
 .vce-toast--err { border-color: rgba(255,80,80,.5); color: #ff9a9a; }
 
 @media (prefers-reduced-motion: reduce) {
-    .vce-overlay, .vce-card, .vce-card-art, .vce-card-body, .vce-card-acts,
+    .vce-overlay,
     .vce-pack, .vce-toast, .vce-btn, .vce-prog-fill { transition: none; }
-    .vce-card:hover .vce-card-art { transform: none; }
 }
 
 /* Admin-only launcher (parity with the overlay studio card). */
@@ -668,6 +533,25 @@ body:not(.video-admin) [data-video-collection-studio] { display: none !important
     }
     .vce-nav::-webkit-scrollbar { display: none; }
     .vce-page { padding: 18px 14px 70px; }
+    .vce-page--wide { padding: 14px 14px 40px; }
     .vce-stat { padding: 12px 16px; }
-    .vce-gallery { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 }
+/* one word of the name makes room for the close button on the first row */
+@media (max-width: 480px) {
+    .vce-brand-name span { display: none; }
+}
+
+/* ── artwork from server (#2791) + art source (#2792) ────────────────────── */
+.vce-srvart-opts { max-width: 760px; margin-bottom: 18px; }
+.vce-srvart-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.vce-srvart-row .vce-flabel { margin: 0; min-width: 92px; }
+.vce-srvart-row .vce-tab[disabled] { opacity: .4; cursor: default; }
+.vce-srvart-default { max-width: 460px; }
+.vce-srvart-out { max-width: 760px; }
+.vce-srvart-out .vce-stats { margin-bottom: 16px; }
+.vce-srvart-out .vce-entry { cursor: default; flex-wrap: wrap; }
+.vce-srvart-head { margin: 18px 0 8px; }
+.vce-srvart-pick { display: flex; gap: 8px; align-items: center; }
+.vce-srvart-pick .vce-input { flex: 1; min-width: 0; }
+.vce-srvart-active { margin: 6px 0 12px; }
+.vce-srvart-active b { color: var(--ink); font-weight: 700; }

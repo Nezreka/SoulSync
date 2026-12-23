@@ -247,6 +247,37 @@ def _files_by_mapped_path(
     return found
 
 
+def _named_track_files_at(
+    conn: Any, tracks: set, candidate_paths: set, *, config_manager: Any,
+) -> tuple:
+    """(whether these tracks have any file, the ones whose stored or resolved
+    path is one of ``candidate_paths``): ``_files_by_mapped_path`` over a
+    handful of rows"""
+    wanted = {_normal_path(path) for path in candidate_paths}
+    wanted.discard(None)
+    if not wanted:
+        return False, []
+    found: List[int] = []
+    rows: list = []
+    try:
+        from core.library2.paths import resolve_lib2_path
+
+        rows = conn.execute(
+            f"SELECT id, path FROM lib2_track_files WHERE track_id IN ({_marks(sorted(tracks))})"
+            " AND path IS NOT NULL AND path<>''"
+            " AND COALESCE(file_state,'active')<>'deleted'",
+            sorted(tracks),
+        ).fetchall()
+        for file_id, path in rows:
+            if _normal_path(path) in wanted or _normal_path(
+                    resolve_lib2_path(path, config_manager=config_manager)) in wanted:
+                found.append(int(file_id))
+    except Exception as exc:  # noqa: BLE001 - the library-wide probe still runs
+        logger.debug("named track file resolution failed: %s", exc)
+        return False, []
+    return bool(rows), found
+
+
 def _like_escape(value: str) -> str:
     """Escape LIKE wildcards so a filename containing % or _ still matches.
 
@@ -310,7 +341,21 @@ def _resolve_links(
             path_list,
         ).fetchall()
         files.update(int(row[0]) for row in rows)
-    if candidate_paths and not files and _may_have_catalogue_row(entity_type, entity_id):
+    named_track_files = False
+    if candidate_paths and not files and tracks and _may_have_catalogue_row(entity_type, entity_id):
+        # the finding named its native track: its file is among that track's
+        # few files. the library-wide probe below is a full scan of
+        # lib2_track_files (LIKE '%/name') and ran for every finding of a
+        # path-mapped library, most of a Library Re-tag pass. a track that has
+        # files and none at the job's path (a path spelled another way, e.g.
+        # the host's view of a container mount) gets no probe either: it could
+        # only link another track's file, and the track's own files are taken
+        # below ("tracks and not files")
+        named_track_files, found = _named_track_files_at(
+            conn, tracks, candidate_paths, config_manager=config_manager)
+        files.update(found)
+    if candidate_paths and not files and not named_track_files \
+            and _may_have_catalogue_row(entity_type, entity_id):
         files.update(
             _files_by_mapped_path(conn, candidate_paths, config_manager=config_manager)
         )

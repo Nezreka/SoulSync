@@ -23,6 +23,20 @@ RADIO_SOURCE_NAMES = {'lastfm': 'Last.fm', 'deezer': 'Deezer'}
 def radio_playlist_title(seed_track: str, seed_artist: str, source: str = 'lastfm') -> str:
     return f"{RADIO_SOURCE_NAMES.get(source, 'Last.fm')} Radio: {seed_track} by {seed_artist}"
 
+
+def _recording_mbid(track: Dict) -> Optional[str]:
+    for identifier in track.get('identifier', []):
+        if 'musicbrainz.org/recording/' in identifier:
+            return identifier.split('/')[-1]
+    return None
+
+
+def _song_key(recording_mbid: Optional[str], title: str, artist: str):
+    """what makes two playlist rows the same song: the recording, or the
+    name when listenbrainz doesn't know the recording"""
+    return recording_mbid or (title, artist)
+
+
 class ListenBrainzManager:
     """Manages caching of ListenBrainz data in local database"""
 
@@ -72,7 +86,14 @@ class ListenBrainzManager:
         # title (this week's and "last week's" exploration, #2291)
         cursor.execute("PRAGMA table_info(listenbrainz_playlists)")
         if "source_created" not in {r[1] for r in cursor.fetchall()}:
-            cursor.execute("ALTER TABLE listenbrainz_playlists ADD COLUMN source_created TEXT")
+            try:
+                cursor.execute("ALTER TABLE listenbrainz_playlists ADD COLUMN source_created TEXT")
+            except sqlite3.OperationalError as e:
+                # discover asks for several shelves at once: another request
+                # added it between the look and here
+                if "duplicate column" not in str(e).lower():
+                    conn.close()
+                    raise
         conn.commit()
         conn.close()
 
@@ -265,9 +286,13 @@ class ListenBrainzManager:
         if not tracks:
             logger.debug(f"Fetching full details for playlist '{title}'...")
             full_playlist = self.client.get_playlist_details(playlist_mbid)
-            if full_playlist:
-                playlist = full_playlist.get('playlist', full_playlist)
-                tracks = playlist.get('track', [])
+            if not full_playlist:
+                # a failed fetch, not an empty playlist: keep the songs we have
+                # (one we don't have yet is picked up by the next update)
+                logger.warning(f"No details for playlist '{title}', keeping what is cached")
+                return "skipped"
+            playlist = full_playlist.get('playlist', full_playlist)
+            tracks = playlist.get('track', [])
 
         track_count = len(tracks)
 
@@ -287,8 +312,16 @@ class ListenBrainzManager:
         if existing:
             db_id, db_track_count, last_updated = existing
 
-            # Skip if track count hasn't changed (playlist content likely the same)
-            if db_track_count == track_count:
+            # skip when it holds the same songs in the same order. the count
+            # alone missed one song swapped for another
+            cursor.execute("""
+                SELECT recording_mbid, track_name, artist_name FROM listenbrainz_tracks
+                WHERE playlist_id = ? ORDER BY position
+            """, (db_id,))
+            cached = [_song_key(*row) for row in cursor.fetchall()]
+            incoming = [_song_key(_recording_mbid(t), t.get('title', 'Unknown Track'),
+                                  t.get('creator', 'Unknown Artist')) for t in tracks]
+            if db_track_count == track_count and cached == incoming:
                 logger.debug(f"Playlist '{title}' unchanged, skipping")
                 # Even on the skip path, make sure the rolling-series
                 # mirror placeholder exists — otherwise users whose LB
@@ -432,13 +465,7 @@ class ListenBrainzManager:
         # First pass: extract track data
         track_data_list = []
         for idx, track in enumerate(tracks):
-            # Get recording MBID
-            recording_mbid = None
-            identifiers = track.get('identifier', [])
-            for identifier in identifiers:
-                if 'musicbrainz.org/recording/' in identifier:
-                    recording_mbid = identifier.split('/')[-1]
-                    break
+            recording_mbid = _recording_mbid(track)
 
             # Get extension data
             extension = track.get('extension', {})

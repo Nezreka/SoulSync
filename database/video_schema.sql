@@ -423,6 +423,10 @@ CREATE TABLE IF NOT EXISTS media_files (
     atmos          INTEGER,          -- Dolby Atmos audio present
     audio_languages    TEXT,         -- 'ja,en' audio track languages (NULL = not probed, '' = none tagged)
     subtitle_languages TEXT,         -- embedded subtitle tracks, same shape
+    bit_depth          INTEGER,      -- probed video bit depth (8 | 10 | 12)
+    pix_fmt            TEXT,         -- probed pixel format ('yuv420p', 'yuv420p10le', ...)
+    interlaced         INTEGER,      -- 1 when stored as interlaced fields, 0 when progressive
+    video_bitrate_kbps INTEGER,      -- probed video stream bitrate in kbps
     added_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK ((movie_id IS NOT NULL) + (episode_id IS NOT NULL) + (video_id IS NOT NULL) = 1)
 );
@@ -982,6 +986,15 @@ CREATE TABLE IF NOT EXISTS collection_definitions (
     collection_mode  TEXT,                            -- Plex library behavior: default|hide|hideItems|showItems (NULL = leave alone)
     show_on_home     INTEGER,                         -- its own row on the player home (NULL = the default, core/player/collections.placement)
     show_in_guide    INTEGER,                         -- a live channel in the tv guide (NULL = the default)
+    art_source       TEXT,                            -- follow|auto|generated|custom (NULL = the default, #2792)
+    server_art_key   TEXT,                            -- the server poster's key it was cached at (plex thumb, jellyfin tag)
+    server_art_url   TEXT,                            -- our serve url for the cached server poster (?art=server&v=hash)
+    server_art_composite INTEGER,                     -- 1 = plex's member composite, not a chosen poster
+    server_art_at    TEXT,                            -- last checked against the server
+    server_art_error TEXT,                            -- last fetch error (the cached image is kept)
+    custom_poster_url TEXT,                           -- a poster url set by hand (Custom); poster_url holds only the generated route
+    adopt_meta       TEXT,                            -- adopted: the server's sort/mode/summary/pinned as last known (JSON)
+    shelf            TEXT,                            -- the group it was put in on the collections page (NULL = worked out, #2942)
     created_at       TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -1010,6 +1023,27 @@ CREATE TABLE IF NOT EXISTS collection_sync (
     members_sig    TEXT,                             -- signature of resolved members + settings
     member_count   INTEGER NOT NULL DEFAULT 0,
     synced_at      TEXT
+);
+
+-- the media server's collections as last listed, in the order it shows them
+-- (#2942). its empty separators are read as headings, and each collection knows
+-- the one it stands under. filled whenever the server is listed for something
+-- else, or asked to. marked: somebody said it is (1) or isn't (0) a heading.
+CREATE TABLE IF NOT EXISTS collection_server_order (
+    server_source  TEXT NOT NULL,
+    server_id      TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    sort_title     TEXT,
+    section        TEXT,                             -- the library it's in (plex)
+    media_type     TEXT,
+    count          INTEGER NOT NULL DEFAULT 0,
+    smart          INTEGER NOT NULL DEFAULT 0,
+    place          INTEGER NOT NULL,
+    is_heading     INTEGER NOT NULL DEFAULT 0,
+    heading        TEXT,
+    marked         INTEGER,
+    seen_at        TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (server_source, server_id)
 );
 
 -- what each collection holds in the library, resolved ahead of time for the
@@ -1667,3 +1701,42 @@ CREATE TABLE IF NOT EXISTS video_stream_links (
 CREATE INDEX IF NOT EXISTS idx_video_stream_links_movie   ON video_stream_links(movie_id);
 CREATE INDEX IF NOT EXISTS idx_video_stream_links_episode ON video_stream_links(episode_id);
 CREATE INDEX IF NOT EXISTS idx_video_stream_links_tmdb    ON video_stream_links(kind, tmdb_id);
+
+-- ── what stops a wished title grabbing forever (#2838, core/video/acq_guard.py) ──
+-- one row per wished movie or episode, keyed like "episode:<show tmdb>:<s>:<e>":
+-- how many downloads it started, when the last one started, and why it stopped
+CREATE TABLE IF NOT EXISTS video_wish_attempts (
+    wish_key     TEXT PRIMARY KEY,
+    grabs        INTEGER NOT NULL DEFAULT 0,
+    last_grab_at REAL,
+    stopped_at   REAL,
+    stop_reason  TEXT,
+    updated_at   REAL
+);
+-- the releases already grabbed for a wish: never grabbed for it again
+CREATE TABLE IF NOT EXISTS video_wish_blocklist (
+    wish_key   TEXT NOT NULL,
+    entry      TEXT NOT NULL,             -- hash:<info hash> | rel:<release name> | slsk:<user>|<file>
+    release    TEXT,
+    reason     TEXT,
+    created_at REAL,
+    PRIMARY KEY (wish_key, entry)
+);
+-- every automatic grab, for the breaker (N grabs in M minutes pauses them)
+CREATE TABLE IF NOT EXISTS video_grab_log (
+    id       INTEGER PRIMARY KEY,
+    at       REAL NOT NULL,
+    wish_key TEXT,
+    release  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_video_grab_log_at ON video_grab_log(at);
+-- a finished download whose files couldn't be found or placed: its wish is
+-- not searched again while it waits, and its import is tried again a few times
+CREATE TABLE IF NOT EXISTS video_import_parked (
+    download_id   INTEGER PRIMARY KEY,
+    wish_keys     TEXT NOT NULL,          -- json list of the wish keys it covers
+    retries       INTEGER NOT NULL DEFAULT 0,
+    next_retry_at REAL,
+    last_error    TEXT,
+    created_at    REAL
+);

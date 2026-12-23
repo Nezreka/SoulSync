@@ -191,8 +191,10 @@ export interface BulkFixStatus {
 }
 
 /** The action a fix prompt resolves to. `null` = the user cancelled. */
-export type OrphanFixAction = 'staging' | 'delete';
-export type DeadFileFixAction = 'redownload' | 'remove';
+export type OrphanFixAction = 'staging' | 'delete' | 'index';
+/** use_live_file: the record follows the file a fallback finds, or folds into
+ *  the live copy of the same song (core/library2/dead_file_twins). */
+export type DeadFileFixAction = 'redownload' | 'remove' | 'use_live_file';
 export type AcoustidFixAction = 'retag' | 'relocate' | 'redownload' | 'delete';
 export type QualityFixAction = 'redownload' | 'delete' | 'ignore';
 export type BackfillFixAction = 'add_to_wishlist' | 'dismiss';

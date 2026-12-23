@@ -95,3 +95,30 @@ def test_a_download_counts_only_in_its_own_library(db, tmp_path, monkeypatch, sc
 
     track, _confidence = db.check_track_exists("Early Breeze", "Petit Biscuit", include_downloads=True)
     assert (track is not None) is owned
+
+
+def test_a_file_retag_made_another_song_no_longer_owns_the_old_one_2890(db, tmp_path):
+    """#2890: Retag re-homed "The Night Train"'s mp3 as "Each Time You Fall in
+    Love". The download row still said The Night Train, so the wishlist added
+    the missing song and removed it as owned every hour."""
+    from tests.lib2_seed import track
+    path = _song(tmp_path, "02 - The Night Train.mp3")
+    _record_download(db, path, "The Night Train", "Cigarettes After Sex")
+    with db._get_connection() as conn:
+        track(conn, "Cigarettes After Sex", "Cigarettes After Sex", "Each Time You Fall in Love",
+              path=str(path), track_number=2)
+        conn.commit()
+    found, _ = db.check_track_exists("The Night Train", "Cigarettes After Sex", include_downloads=True)
+    assert found is None or not str(found.id).startswith("download:")
+
+
+def test_a_file_the_library_still_files_as_that_song_stays_owned_2890(db, tmp_path):
+    from tests.lib2_seed import track
+    path = _song(tmp_path, "02 - The Night Train.mp3")
+    _record_download(db, path, "The Night Train", "Cigarettes After Sex")
+    with db._get_connection() as conn:
+        track(conn, "Cigarettes After Sex", "Cigarettes After Sex", "The Night Train",
+              path=str(path), track_number=2)
+        conn.commit()
+    found, _ = db._downloaded_file_match("The Night Train", "Cigarettes After Sex", 0.7)
+    assert found.file_path == str(path)

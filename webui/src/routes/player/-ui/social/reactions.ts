@@ -6,6 +6,8 @@
 
 import { useQuery } from '@tanstack/react-query';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { SocialHome, SocialReaction } from '../../-player.types';
 
 import { socialQuery } from '../../-player.api';
@@ -59,7 +61,7 @@ export const SHAREABLE = new Set([
 
 /** this profile's social side: null until known, and for the guest */
 export function useSocial(): SocialHome | null {
-  const q = useQuery({ ...socialQuery(), retry: false });
+  const q = useQuery({ ...socialQuery(), retry: false, enabled: !visiting() });
   return q.data?.enabled ? q.data : null;
 }
 

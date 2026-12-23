@@ -18,6 +18,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayerState } from '../../-engine/engine';
 import type { PlayItem } from '../../-engine/types';
 
@@ -115,7 +117,12 @@ function useEndRating(item: PlayItem | null, on: boolean, ended: boolean): Mode 
   return prompt.data?.ask || saidYes.has(key) ? { kind: 'ask', review } : null;
 }
 
-export function RateAtEnd({ state, small }: { state: PlayerState; small?: boolean }) {
+/** the stars at the end, for someone with a profile to give them from */
+export function RateAtEnd(props: { state: PlayerState; small?: boolean }) {
+  return visiting() ? null : <EndStars {...props} />;
+}
+
+function EndStars({ state, small }: { state: PlayerState; small?: boolean }) {
   const item = state.item;
   const mode = useEndRating(item, rateMoment(state), state.status === 'ended');
   const [changing, setChanging] = useState(false);

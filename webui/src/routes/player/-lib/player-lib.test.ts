@@ -625,6 +625,24 @@ describe('the guide, round two', () => {
     expect(numbered.filter((c) => matchesFilter(c, 'video', favs))).toHaveLength(2);
   });
 
+  it('puts the seasonal channels first and moves no other number', async () => {
+    const { numberChannels, matchesFilter } = await import('./channels');
+    const base = { blurb: '', pool: [] as GuideItem[] };
+    const numbered = numberChannels([
+      { ...base, id: 'genre-drama', name: 'Drama', kind: 'genre' },
+      { ...base, id: 'season-christmas-movies', name: 'Christmas movies', kind: 'season' },
+      { ...base, id: 'season-christmas-kids', name: 'Christmas for kids', kind: 'season' },
+    ]);
+    expect(numbered.map((c) => [c.id, c.number])).toEqual([
+      ['season-christmas-movies', 11],
+      ['season-christmas-kids', 12],
+      ['genre-drama', 101],
+    ]);
+    expect(numbered.filter((c) => matchesFilter(c, 'kids', new Set())).map((c) => c.id)).toEqual([
+      'season-christmas-kids',
+    ]);
+  });
+
   it('turns a server music channel into a music channel with album art', async () => {
     const { serverMusicChannel } = await import('./channels');
     const ch = serverMusicChannel({
@@ -774,4 +792,18 @@ describe('recently added youtube', () => {
     ]);
     expect(card.href).toBe('/player/youtube/UC1?video=abc123');
   });
+});
+
+it('targets server-only resume actions at the movie or playable episode', () => {
+  const cards = continueRails(
+    [],
+    [
+      { kind: 'movie', id: 9230, title: 'Movie' },
+      { kind: 'show', id: 44, show_id: 7, title: 'Show', reason: 'up_next' },
+    ],
+  )[0].cards;
+  expect(cards.map((c) => c.source)).toEqual([
+    { itemType: 'movie', itemId: '9230' },
+    { itemType: 'episode', itemId: '44' },
+  ]);
 });

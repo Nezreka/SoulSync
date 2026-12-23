@@ -15,6 +15,18 @@
   "keepsakes":[[8,0,417,437],[476,54,300,375],[908,50,294,388],[25,458,364,341],[424,452,403,342],[920,459,307,337],[34,817,350,430],[422,813,376,434],[909,837,311,393]],
   "lamps":[[230,10,145,860],[740,40,320,830],[1326,10,364,860]],
   "speed": 36,
+  "motion": {
+    "walkMin": 8,
+    "walkSpread": 10,
+    "pathPace": 10,
+    "paradeSlow": 9,
+    "paradeFast": 15,
+    "gullRadius": 490,
+    "gullRate": 0.14,
+    "roomStep": 5.75,
+    "roomMin": 4,
+    "roomMax": 10
+  },
   "referenceWidth": 640,
   "rooms": {
     "palace": [[15,84,8,18],[52,84,8,18],[109,56,7,13],[124,105,6,13],[150,82,6,14],[197,82,6,14],[357,58,8,17],[395,88,7,16],[376,118,8,15],[456,86,6,13],[502,64,6,11],[528,64,6,11],[578,81,8,18],[617,81,8,18],[598,113,9,16]],
@@ -45,6 +57,8 @@
     "harbor.png",
     "cirrus.png",
     "fleet.png",
+    "locals.png",
+    "parade.png",
     "light.png",
     "ridge.png",
     "estate.png",
@@ -54,6 +68,16 @@
     "headland.png",
     "inlet.png",
     "neighbors.png",
+    "seasons.png",
+    "luminaries.png",
+    "festive-gates.png",
+    "markets.png",
+    "northline.png",
+    "snowbank.png",
+    "snowline.png",
+    "revelers.png",
+    "trimmings.png",
+    "festival-streets.png",
     "promenade.png",
     "shore.png",
     "porches.png",
@@ -64,7 +88,7 @@
     "curios.png",
     "cameos.png",
     "landings.png","terraces.png",
-    "county.png","greenways.png","lamps.png","keepsakes.png","waysides.png",
+    "county.png","verges.png","greenways.png","lamps.png","keepsakes.png","waysides.png",
     "mast.png",
     "cove.png",
     "pasture.png",
@@ -100,47 +124,6 @@
       "spacing": 628
     }
   ],
-  "sea": ["reef-wreck.png", "reef-ruins.png","thalassa.png","pelagic.png","relics.png"],
-  "voyage": ["cockpit.png","starships.png","deepsky.png","relics.png","saturn.png","vf-moon-2.png","vf-giant.png","vf-blackhole.png","vm-rock-1.png","vm-rock-2.png","vm-rock-3.png"],
-  "flight": {
-    "seconds": 50,
-    "order": [0,2,1,3,1,2,0,3],
-    "worlds":["saturn","vf-moon-2","vf-giant","vf-blackhole"],
-    "fleet":[
-      {"name":"DESTROYER","rect":[0,28,768,465],"engines":[[237,267],[386,265],[534,267]]},
-      {"name":"ENTERPRISE","rect":[780,124,753,317],"engines":[[825,205],[1480,205]]},
-      {"name":"ORVILLE","rect":[0,610,767,326],"engines":[]},
-      {"name":"KRILL","rect":[771,550,765,440],"engines":[]}
-    ]
-  },
-  "visiting":[[92,0,1490,332],[166,334,1336,274],[80,610,1510,331]],
-  "imperial":[[50,50,520,535],[626,162,628,274],[18,774,605,346],[680,679,541,518]],
-  "expeditions": {
-    "seconds": 72,
-    "sea": [
-      {"name":"Sunbeam Reef","landmark":"reef","tint":"#0b989f50","visitors":[6,7,2,4]},
-      {"name":"Galleon Graveyard","landmark":"galleon","tint":"#16346078","visitors":[1,0,8]},
-      {"name":"Atlantis","landmark":"atlantis","tint":"#107c885e","visitors":[4,1,7]},
-      {"name":"Midnight Trench","landmark":"trench","tint":"#080829d6","visitors":[5,5]},
-      {"name":"Glasshouse Station","landmark":"habitat","tint":"#1c49516e","visitors":[0,1,2]},
-      {"name":"The Great Current","landmark":"current","tint":"#125a9366","visitors":[8,4,6,7]}
-    ],
-    "voyage": [
-      {"name":"Daybreak Terminal","landmark":"port","tint":"#30276b44","visitors":[0,3,1]},
-      {"name":"Ember Belt","landmark":"mine","tint":"#90383240","visitors":[2,5,2]},
-      {"name":"The Meridian","landmark":"gate","tint":"#15658846","visitors":[4,1,0]},
-      {"name":"Icebound","landmark":"ice","tint":"#18499652","visitors":[5,3,4]},
-      {"name":"Starfall Migration","landmark":"whale","tint":"#592f8244","visitors":[4,1]},
-      {"name":"Orbital Gardens","landmark":"garden","tint":"#19535740","visitors":[3,0,2]},
-      {"name":"Conservatory Docks","landmark":"biomes","tint":"#17536245","visitors":[2]},
-      {"name":"Imperial Frontier","landmark":"frontier","tint":"#15224058","visitors":[]}
-    ]
-  },
-  "thalassa":[[0,0,765,490],[776,0,760,491],[0,510,763,489],[767,512,769,486]],
-  "pelagic":[[18,14,478,279],[514,84,509,185],[1045,111,489,126],[7,333,498,350],[529,377,495,281],[1040,356,496,300],[39,724,452,263],[527,727,464,262],[1000,732,536,232]],
-  "cosmos":[[0,0,755,506],[785,0,751,498],[0,509,746,515],[752,507,784,517]],
-  "odyssey":[[6,26,498,229],[523,58,487,230],[1040,39,491,246],[9,359,500,286],[527,362,478,271],[1027,381,509,244],[84,683,342,341],[596,681,344,343],[1110,682,346,342]],
-  "relics":[[27,19,329,309],[417,5,307,332],[778,6,358,327],[1173,10,356,327],[12,351,355,306],[391,340,365,323],[799,342,315,310],[1186,339,300,325],[7,660,380,349],[416,665,322,315],[777,671,337,332],[1134,682,402,277]],
   "find": {
     "city": [
       "the ginger cat",
@@ -154,25 +137,33 @@
       "the wind-up dinosaur",
       "the orange robot",
       "the candy thief",
-      "the captain duck"
-    ],
-    "sea": [
-      "the pearl oyster",
-      "the diving helmet",
-      "the sea star",
-      "the treasure chest",
-      "the message in a bottle",
-      "the golden trident"
-    ],
-    "voyage": [
-      "the space helmet",
-      "the emerald crystals",
-      "the lunar lander",
-      "the orange robot",
-      "the golden record",
-      "the purple saucer"
+      "the captain duck",
+      "the little rocket",
+      "the honey jar",
+      "the skateboard",
+      "the brass telescope",
+      "the flower boots",
+      "the toy sailboat",
+      "the green watering can",
+      "the music box"
     ]
   },
+  "localLights": [[0.06,0.42],[0.06,0.48],[0.07,0.35],[0.07,0.36],[0.04,0.37],[0.07,0.48],[0.09,0.42],[0.06,0.4],[0.11,0.47],[0.09,0.34],[0.06,0.46],[0.05,0.25]],
+  "paradeLights": [[0.06,0.38],[0.06,0.37],[0.06,0.42],[0.07,0.4],[0.08,0.44],[0.06,0.38],[0.06,0.5],[0.07,0.37]],
+  "locals": [
+    [29,10,497,186],[557,40,693,155],
+    [31,199,521,234],[664,184,490,251],
+    [20,435,551,212],[653,435,563,218],
+    [35,653,529,214],[625,655,601,208],
+    [41,908,511,153],[642,846,571,215],
+    [27,1085,518,165],[572,1065,669,188]
+  ],
+  "parade": [
+    [41,16,573,265],[672,0,527,280],
+    [35,340,565,254],[669,345,546,251],
+    [44,640,558,281],[636,633,587,285],
+    [16,1009,598,236],[657,935,559,314]
+  ],
   "fleet": [
     [18, 135, 510, 176],
     [559, 110, 509, 202],
@@ -285,9 +276,11 @@
     [563, 1090, 493, 320]
   ],
   "sizes": {
+    "locals": [1,1.89,1.08,1.05,1.08,1.17,1.17,1.48,1,1.42,0.96,1.92],
+    "parade": [1.19,1.13,1.22,1,1.09,1.11,1.03,1.12],
     "fleet": [1, 1, 1, 1.25, 1, 1, 0.77, 1.25],
-    "commuters": [1, 0.9, 1, 1, 1.08, 0.93, 0.69, 1.38],
-    "workday": [1.12, 1.59, 1.48, 1.23, 1.5, 1.33, 1.35, 1.57],
+    "commuters": [1, 0.9, 1, 1, 1.08, 0.93, 0.69, 1.53],
+    "workday": [1.12, 1.78, 1.48, 1.23, 1.68, 1.33, 1.35, 1.57],
     "visitors": [1.12, 1, 1, 1.09, 1.04, 0.92, 1.02, 0.91]
   },
   "curios": [
@@ -298,7 +291,7 @@
     [475, 527, 530, 482],
     [1020, 608, 516, 295]
   ],
-  "curioSizes": [24, 58, 27, 33, 39, 46, 34, 39, 33, 29, 34, 31],
+  "curioSizes": [24, 58, 27, 33, 39, 46, 34, 39, 33, 29, 34, 31, 32, 29, 49, 42, 35, 38, 45, 36],
   "flotilla": [
     [16, 4, 606, 420],
     [677, 0, 532, 423],

@@ -1524,6 +1524,11 @@ class PlexClient(MediaServerBase):
                         path, {'path': path, 'favorite': False,
                                'rating': None, 'in_playlist': False})
                     entry['in_playlist'] = True
+                    held_by = entry.setdefault('playlists', [])
+                    # "All Music" holds every song: nobody put them there, so a
+                    # self-filling playlist is counted but never named
+                    if getattr(playlist, 'smart', False) is not True:
+                        held_by.append(str(getattr(playlist, 'title', '') or ''))
         except Exception as e:
             logger.warning(f"Plex curation: reading playlists failed: {e}")
 

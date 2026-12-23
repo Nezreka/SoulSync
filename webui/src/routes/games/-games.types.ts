@@ -18,6 +18,13 @@ export interface GamesAcquisitionSettings {
   seed_time_goal_hours: number;
   seed_remove_data: boolean;
   auto_clear_extracted_sets: boolean;
+  /** a stuck torrent: minutes with no metadata, then minutes dead or too slow
+   * (0 turns a rule off), the speed floor, the ETA cap and the attempt cap */
+  stall_metadata_minutes?: number;
+  stall_dead_minutes?: number;
+  stall_min_kbps?: number;
+  stall_max_eta_days?: number;
+  stall_max_attempts?: number;
 }
 
 export interface GamesPlaySettings {
@@ -27,13 +34,22 @@ export interface GamesPlaySettings {
   default_run_ahead_tier1: boolean;
   /** the stream's height: 720, 1080 or 1440 (its bitrate follows) */
   stream_resolution?: number;
+  /** PS5/PS4 & PC Remote Play LAN quality tier (1080p60 ceiling on PS5/PS4) */
+  remote_play_quality?: 'auto' | 'standard' | 'high' | 'max';
   /** 3D cores render above their console's resolution, matched to the stream */
+  high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
   /** the console's own start-up intro (the PlayStation logo), not skipped */
   console_intro?: boolean;
   turn_url: string | null;
   turn_username: string | null;
   turn_credential_configured: boolean;
+  turn_secret_configured?: boolean;
+  /** streaming through Docker's bridge network (#2852): saved, and in force (an env var fills a blank) */
+  stream_udp_ports?: string;
+  stream_advertise_address?: string;
+  stream_udp_ports_effective?: string;
+  stream_advertise_address_effective?: string;
 }
 
 export interface GamesSetup {
@@ -88,16 +104,26 @@ export interface GamesSettingsBody {
   seed_time_goal_hours?: number;
   seed_remove_data?: boolean;
   auto_clear_extracted_sets?: boolean;
+  stall_metadata_minutes?: number;
+  stall_dead_minutes?: number;
+  stall_min_kbps?: number;
+  stall_max_eta_days?: number;
+  stall_max_attempts?: number;
   cores_folder?: string;
   saves_folder?: string;
   max_concurrent_sessions?: number;
   default_run_ahead_tier1?: boolean;
   stream_resolution?: number;
+  remote_play_quality?: 'auto' | 'standard' | 'high' | 'max';
+  high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
   console_intro?: boolean;
   turn_url?: string;
   turn_username?: string;
   turn_credential?: string;
+  turn_secret?: string;
+  stream_udp_ports?: string;
+  stream_advertise_address?: string;
 }
 
 export interface GamesSystemStat {
@@ -121,6 +147,13 @@ export interface GamesRecentImport {
   game_id: number;
   game_name: string;
   system: string;
+  /** one entry per game: discs of its set filed, and how many releases
+   *  (revisions, regions) of it came in. older servers send neither */
+  discs?: number;
+  versions?: number;
+  files?: number;
+  /** boxart, else the IGDB cover, else a title screen or snap */
+  boxart_url?: string | null;
 }
 
 export interface GamesDashboard {
@@ -271,6 +304,9 @@ export interface GamesWishlistItem {
   active_download: boolean;
   last_searched_at: string | null;
   last_result: string | null;
+  /** downloads started against its budget, and why it stopped */
+  attempts?: number;
+  stopped_reason?: string | null;
   added_at: string;
   updated_at: string;
   boxart_url: string | null;
@@ -331,9 +367,40 @@ export interface GamesDownloadItem {
   verification_detail: string | null;
   filed_filename: string | null;
   seeding_status: string;
+  /** stuck or not, in plain words (core/games/stall.py describe) */
+  stall?: GamesDownloadStall | null;
+  /** which try of one search this is */
+  attempt?: number;
+  /** given up on as stalled: never grabbed again unless allowed */
+  blocklisted?: boolean;
   created_at: string;
   completed_at: string | null;
   updated_at: string;
+}
+
+/** a release blocklisted as stalled or skipped (GET downloads/blocklist) */
+export interface GamesBlockedRelease {
+  id: number;
+  game_id: number;
+  game_name: string;
+  release_title: string;
+  source: string;
+  reason: string;
+  /** you skipped it ("Try another release"), it didn't stall */
+  skipped_by_user: boolean;
+  created_at: string | null;
+}
+
+export interface GamesDownloadStall {
+  /** no_metadata | no_peers | client_stalled | slow | too_long | peer_queue |
+   * no_progress | queued | paused | gave_up */
+  kind: string;
+  /** "No peers for 32 min, trying another release in 13 min" */
+  text: string;
+  attempt: number;
+  snoozed: boolean;
+  /** "Keep waiting" makes sense (it's stuck, not held by the client) */
+  can_snooze: boolean;
 }
 
 export interface GamesDownloadJob {
@@ -367,10 +434,70 @@ export interface GamesDownloadCounts {
   verifications_failed: number;
 }
 
+/** the breaker: too many downloads started too fast pauses every games
+ * download until you resume them (core/games/acq_guard.py) */
+export interface GamesDownloadsGuard {
+  paused: boolean;
+  reason: string | null;
+  paused_at: number | null;
+  limit: number;
+  window_min: number;
+  recent_grabs: number;
+}
+
+/** one wish's attempts: downloads started against its budget, why it
+ * stopped, what it blocked */
+export interface GamesWishAttempts {
+  wishlist_id: number;
+  game_id: number;
+  game_name: string;
+  system: string;
+  status: string;
+  monitored: boolean;
+  attempts: number;
+  budget: number;
+  search_misses: number;
+  stopped_reason: string | null;
+  stopped_at: string | null;
+  last_result: string | null;
+  last_searched_at: string | null;
+  blocked_count: number;
+  active_count: number;
+}
+
+/** what failed for one wish, never tried for it again: a file, a checksum,
+ * or a Soulseek peer */
+export interface GamesWishBlock {
+  id: number;
+  kind: 'ref' | 'sha1' | 'peer';
+  label: string;
+  reason: string;
+  created_at: string | null;
+}
+
+/** what a download loop left (the cleanup only stops downloads; it reports
+ * files and touches none) */
+export interface GamesLoopCleanupReport {
+  wishlist_id: number;
+  game_name: string | null;
+  active: number;
+  cancelled: number;
+  downloads: number;
+  rewritten: Array<{ file: string; times: number }>;
+  duplicates: Array<{ sha1: string; files: string[] }>;
+  slskd_leftovers: Array<{ file: string; size: number }>;
+  slskd_leftover_bytes: number;
+}
+
 export interface GamesDownloadsResponse {
   downloads: GamesDownloadItem[];
   jobs: GamesDownloadJob[];
   counts: GamesDownloadCounts;
+  /** what the rows were paged from: downloads matching the status filter,
+   * and every job type's per-status count */
+  totals?: { downloads: number; jobs: Record<string, Record<string, number>> };
+  guard?: GamesDownloadsGuard;
+  wishes?: GamesWishAttempts[];
 }
 
 export interface GamesWatchRuleConfig {
@@ -440,6 +567,54 @@ export interface GamesCoreItem {
   version_hash: string | null;
   serialization_verified: boolean;
   installed_at: string | null;
+  /** the installed library's size on disk */
+  size_bytes?: number | null;
+  /** 'required': won't start without a Vulkan game host; 'preferred': OpenGL otherwise */
+  vulkan?: 'required' | 'preferred' | null;
+  /** whether this server's game host renders through Vulkan (null: the core doesn't care) */
+  host_vulkan?: boolean | null;
+}
+
+/** one installed build of a core; games run on the default unless held to another */
+export interface CoreVersion {
+  hash: string;
+  label: string;
+  source: 'latest' | 'stable' | 'file';
+  installed_at: string;
+  size_bytes: number;
+  is_default: boolean;
+  games: { id: number; name: string }[];
+}
+
+export interface CoreVersions {
+  core_id: string;
+  display_name: string;
+  versions: CoreVersion[];
+  /** a release being fetched */
+  job: {
+    state: 'running' | 'done' | 'failed';
+    release: string;
+    progress: number;
+    error: string | null;
+  } | null;
+}
+
+export interface CoreSetting {
+  key: string;
+  label: string;
+  /** the core's own */
+  default: string;
+  values: string[];
+}
+
+export interface CoreSettings {
+  core_id: string;
+  display_name: string;
+  settings: CoreSetting[];
+  /** what SoulSync picks by itself (the resolution, the renderer) */
+  auto: Record<string, string>;
+  /** the admin's, for every game on the emulator */
+  saved: Record<string, string>;
 }
 
 export interface GamesBiosFile {
@@ -593,6 +768,7 @@ export interface GamesSession {
   game_name: string;
   system_code: string;
   system_name: string;
+  is_2d?: boolean;
   core_id: string;
   core_version_hash: string;
   host_profile_id: number;
@@ -653,6 +829,8 @@ export interface GamesChatMessage {
 }
 
 export interface GamesImportReport {
+  moved?: number;
+  warnings?: string[];
   system: string;
   library_folder: string;
   imported: Array<{ source: string; filed_as: string }>;
@@ -743,15 +921,20 @@ export interface GamesFileSearchResponse {
 }
 
 export interface GamesImportScanItem {
+  system?: string | null;
+  relative_path?: string;
+  compatible_systems?: string[];
   filename: string;
   entry: string;
   status:
+    | 'addon'
     | 'verified'
     | 'already_owned'
     | 'bad_dump'
     | 'hack'
     | 'translation'
     | 'trained'
+    | 'sheet'
     | 'unknown';
   raw_status: string;
   reason: string;
@@ -773,6 +956,7 @@ export interface GamesImportScanPreview {
     total: number;
     verified: number;
     already_owned: number;
+    addon?: number;
     bad_dump: number;
     hack: number;
     translation: number;
@@ -882,6 +1066,8 @@ export interface GamesTitleDetail {
     core_id: string | null;
     run_ahead_frames: number | null;
     crt_shader: string | null;
+    core_version_hash?: string | null;
+    core_settings?: Record<string, string>;
   } | null;
   dat_source?: string;
   allows_set_extraction?: boolean;

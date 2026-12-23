@@ -294,6 +294,12 @@ def approve_verification_item(history_id):
             )
             conn.commit()
         tag_written = bool(on_disk) and write_verification_status(on_disk, HUMAN_VERIFIED)
+        # the right song: copies of it blocked only for a doubt (AcoustID
+        # couldn't confirm, shorter than expected) can be picked again (#2865)
+        try:
+            db.lift_soft_quarantine_blocks(row.get('artist_name') or '', row.get('title') or '')
+        except Exception as lift_exc:  # noqa: BLE001
+            logger.debug(f"[Verification] lifting doubted copies skipped: {lift_exc}")
         # F-10: the human step of the pipeline story. Fail-open — a history row
         # without acquisition correlation (ordinary library import) writes
         # nothing and never blocks the approval itself.
@@ -375,13 +381,17 @@ def _reject_review_item(db, row, history_id, reason_code="human_rejected"):
     blacklisted = _blacklist_rejected_source(db, row, on_disk)
     file_deleted = False
     if on_disk and os.path.exists(on_disk):
+        # its length first: a length the track took from this file goes with
+        # it, or every right copy is measured against the wrong song (#2865)
+        from core.audio_length import file_length_ms
+        gone_ms = file_length_ms(on_disk)
         os.remove(on_disk)
         file_deleted = True
         logger.info(f"[Verification] Deleted rejected file: {on_disk}")
         # drop its library row too. waiting for the mirror left it there
         # (only a deep scan clears it), so playlist sync kept matching a
         # file that was gone and it never went back on the wishlist (#1754)
-        db.delete_track_by_file_path(on_disk)
+        db.delete_track_by_file_path(on_disk, forget_length_ms=gone_ms)
     # F-10: journal the rejection BEFORE the row (and with it the stored
     # acquisition correlation) is deleted — afterwards there is nothing
     # left to correlate against. Fail-open as everywhere else.

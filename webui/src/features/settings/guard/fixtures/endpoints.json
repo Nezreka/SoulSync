@@ -100,6 +100,13 @@
     "success": true,
     "codes": []
   },
+  "/api/friend-servers": {
+    "success": true,
+    "available": true,
+    "fingerprint": "ae0396a668c3",
+    "friends": [],
+    "codes": []
+  },
   "/api/devices/remote-access": {
     "success": true,
     "verdict": {
@@ -317,6 +324,11 @@
   },
   "/api/library/path-mappings": {
     "mappings": [],
+    "success": true
+  },
+  "/api/library/removed-folders/count?root=%2Fguard%2Fmusic": {
+    "files": 0,
+    "root": "/guard/music",
     "success": true
   },
   "/api/logs/tail": {
@@ -4327,6 +4339,10 @@
       "video_watchlist_added"
     ]
   },
+  "/api/video/organization/hardlinks": {
+    "success": true,
+    "last": null
+  },
   "/api/video/organization": {
     "carry_subtitles": true,
     "colon_replacement": "smart",
@@ -4486,7 +4502,8 @@
   "/api/ytdlp/status": {
     "behind": true,
     "installed": "2026.11.01",
-    "latest": "2026.11.10"
+    "latest": "2026.11.10",
+    "staged": null
   },
   "/status": {
     "media_server": {

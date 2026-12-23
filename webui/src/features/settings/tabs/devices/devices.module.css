@@ -129,22 +129,6 @@
   font-weight: 600;
 }
 
-/* a small heading inside a card: the list under it */
-.subhead {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: baseline;
-  margin-top: 4px;
-  color: var(--fg-a80);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.subhead > span + span {
-  font-weight: 400;
-}
-
 /* the router's answer, with its one button */
 .portLine {
   display: flex;
@@ -183,4 +167,52 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
+}
+
+/* whether devices get in from outside, in one line over the list */
+.reach {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 12px 20px;
+  border: 1px solid var(--line-a06);
+  border-radius: var(--radius-md);
+  background: var(--elev-a03);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reach:hover {
+  border-color: var(--line-a10);
+}
+
+.reachGo {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--fg-a65);
+}
+
+.people {
+  margin: 14px 4px 0;
+  color: var(--fg-a50);
+  font-size: 13px;
+}
+
+.people button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-a80);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }

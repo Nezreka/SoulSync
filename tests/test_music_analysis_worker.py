@@ -48,7 +48,7 @@ class Settings:
         self.v[k] = val
 
 
-def make(db, analyze=None, written=None, **cfg):
+def make(db, analyze=None, written=None, root_healthy=lambda p: False, **cfg):
     seen = []
 
     def fake(path):
@@ -59,7 +59,7 @@ def make(db, analyze=None, written=None, **cfg):
         (written if written is not None else []).append((path, bpm, key))
         return True
     w = worker.MusicAnalysisWorker(db, Settings(**cfg), analyze=fake, resolve=lambda p: p,
-                                   write_tags=write, gate=lambda: None)
+                                   write_tags=write, gate=lambda: None, root_healthy=root_healthy)
     return w, seen
 
 
@@ -261,6 +261,42 @@ def test_a_file_that_cant_be_reached_isnt_a_failure_and_a_run_of_them_rests(db):
     assert {int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen} == set(tracks)
 
 
+def test_dead_records_on_a_drive_that_is_there_are_skipped_and_the_live_ones_analysed(db):
+    """Discord, Dec 17: a library with thousands of stale records (renamed
+    outside SoulSync, a server's made-up path) said "the music files aren't
+    reachable right now" forever. three missing FILES in a row are not a
+    missing drive: the library folder decides that"""
+    with db._get_connection() as conn:
+        live = [seed.track(conn, "A", "X", f"live{i}") for i in range(3)]
+        dead = [seed.track(conn, "B", "Y", f"dead{i}") for i in range(10)]
+        conn.commit()
+    files = _files(db)
+    w, seen = make(db, root_healthy=lambda p: True)
+    w._resolve = lambda p: None if any(p.endswith(f"/{t}.flac") for t in dead) else p
+    while w.step():
+        pass
+    assert w.waiting == "all caught up", "it never rested: the drive is there"
+    assert {int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen} == set(live)
+    assert w.stats["missing"] == 10 and w.stats["unreachable"] == 0
+    assert not _attempts(db).keys() & set(dead), "a missing file is not a failed song"
+    # skipped for now, looked at again on a later pass
+    assert {files[t] for t in dead} <= set(w._unreachable)
+
+
+def test_files_the_scan_already_found_missing_are_not_asked_for(db):
+    with db._get_connection() as conn:
+        tracks = [seed.track(conn, "A", "X", f"s{i}") for i in range(3)]
+        files = {r["track_id"]: r["id"] for r in conn.execute("SELECT id, track_id FROM lib2_track_files")}
+        conn.execute("UPDATE lib2_track_files SET file_state='missing_confirmed' WHERE id=?", (files[tracks[0]],))
+        conn.execute("UPDATE lib2_track_files SET file_state='missing_suspected' WHERE id=?", (files[tracks[1]],))
+        conn.commit()
+    w, seen = make(db)
+    while w.step():
+        pass
+    assert [int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen] == [tracks[2]]
+    assert w.stats["unreachable"] == 0 and w.stats["missing"] == 0
+
+
 def test_a_drive_that_goes_away_mid_song_isnt_a_failure(db):
     with db._get_connection() as conn:
         seed.track(conn, "A", "X", "s")
@@ -393,3 +429,162 @@ def test_a_song_that_cant_be_analysed_now_says_no(db):
         raise RuntimeError("ffmpeg died")
     assert worker.analyze_now(db, t, resolve=lambda p: p, analyze=boom) is False
     assert worker.analyze_now(db, t, resolve=lambda p: None, analyze=lambda p: _result()) is False
+
+
+# ── what people play, and files that were replaced ──────────────────────────
+def _played(conn, track_id, when):
+    conn.execute("INSERT INTO listening_history (title, artist, played_at, lib2_track_id) VALUES ('x', 'x', ?, ?)",
+                 (when, track_id))
+
+
+def test_songs_people_play_then_their_playlists_go_before_the_rest(db):
+    with db._get_connection() as conn:
+        songs = [seed.track(conn, "A", "Old", f"o{i}", legacy_track_id=f"srv-{i}") for i in range(6)]
+        conn.execute("INSERT INTO mirrored_playlists (id, source, source_playlist_id, name) VALUES (1, 'file', 'x', 'x')")
+        _played(conn, songs[0], "2026-12-01 10:00:00")
+        _played(conn, songs[1], "2026-12-20 10:00:00")
+        _played(conn, songs[1], "2024-01-01 10:00:00")
+        for n, (link, kind) in enumerate((("srv-2", "server"), (str(songs[3]), "library"), (None, None))):
+            conn.execute("INSERT INTO mirrored_playlist_tracks (playlist_id, position, track_name, artist_name, extra_data)"
+                         " VALUES (1, ?, 'x', 'x', ?)",
+                         (n, json.dumps({"library_track_id": link, "library_track_id_kind": kind})))
+        conn.execute("INSERT INTO mirrored_playlist_tracks (playlist_id, position, track_name, artist_name, extra_data)"
+                     " VALUES (1, 9, 'x', 'x', 'not json')")
+        conn.commit()
+    w, seen = make(db)
+    while w.step():
+        pass
+    order = [int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen]
+    assert order == [songs[1], songs[0], songs[3], songs[2], songs[5], songs[4]]
+
+
+def test_a_long_list_of_played_songs_is_worked_through_a_batch_at_a_time(db, monkeypatch):
+    monkeypatch.setattr(worker, "WANTED_BATCH", 2)
+    with db._get_connection() as conn:
+        songs = [seed.track(conn, "A", "Old", f"o{i}") for i in range(7)]
+        for i in range(5):
+            _played(conn, songs[i], f"2026-12-0{i + 1} 10:00:00")
+        conn.commit()
+    looks = []
+    real = worker.wanted_files
+    monkeypatch.setattr(worker, "wanted_files", lambda *a, **k: looks.append(1) or real(*a, **k))
+    w, seen = make(db)
+    while w.step():
+        pass
+    order = [int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen]
+    assert order == [songs[4], songs[3], songs[2], songs[1], songs[0], songs[6], songs[5]]
+    assert len(looks) == 3, "not looked up again for every song"
+
+
+def test_a_played_song_that_cant_be_reached_doesnt_hold_up_the_others(db, monkeypatch):
+    monkeypatch.setattr(worker, "WANTED_BATCH", 1)
+    with db._get_connection() as conn:
+        songs = [seed.track(conn, "A", "Old", f"o{i}") for i in range(4)]
+        _played(conn, songs[0], "2026-12-01 10:00:00")
+        _played(conn, songs[1], "2026-12-20 10:00:00")
+        conn.commit()
+    w, seen = make(db, root_healthy=lambda p: True)
+    w._resolve = lambda p: None if p.endswith(f"/{songs[1]}.flac") else p
+    for _ in range(4):
+        assert w.step()
+    order = [int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen]
+    assert order == [songs[0], songs[3], songs[2]]
+    assert not w.step()
+
+
+def _replace_file(conn, track_id, keep_old=False):
+    if not keep_old:
+        conn.execute("UPDATE lib2_track_files SET file_state = 'deleted', is_primary = 0 WHERE track_id = ?", (track_id,))
+    return conn.execute("INSERT INTO lib2_track_files (track_id, path, is_primary) VALUES (?, ?, 1)",
+                        (track_id, f"/m/better/{track_id}.flac")).lastrowid
+
+
+def test_a_song_whose_file_was_replaced_is_analysed_again(db):
+    with db._get_connection() as conn:
+        t = seed.track(conn, "A", "X", "s")
+        conn.commit()
+    w, seen = make(db)
+    assert w.step() and not w.step()
+    with db._get_connection() as conn:
+        new = _replace_file(conn, t)
+        conn.commit()
+    assert w.step() and seen[-1] == f"/m/better/{t}.flac"
+    with db._get_connection() as conn:
+        assert conn.execute("SELECT file_id FROM lib2_music_analysis WHERE track_id = ?", (t,)).fetchone()[0] == new
+    fresh, _ = make(db)
+    assert not fresh.step(), "once"
+
+
+def test_the_copy_that_plays_is_the_one_analysed_and_only_once(db):
+    with db._get_connection() as conn:
+        t = seed.track(conn, "A", "X", "s")
+        conn.commit()
+    w, _ = make(db)
+    assert w.step()
+    with db._get_connection() as conn:
+        _replace_file(conn, t, keep_old=True)   # the better copy plays now, the old one stays
+        conn.commit()
+    again, seen = make(db)
+    while again.step():
+        pass
+    assert seen == [f"/m/better/{t}.flac"]
+
+
+def test_two_copies_that_both_say_they_play_dont_take_turns(db):
+    with db._get_connection() as conn:
+        t = seed.track(conn, "A", "X", "s")
+        _replace_file(conn, t, keep_old=True)
+        conn.commit()
+        conn.execute("UPDATE lib2_track_files SET is_primary = 1")
+        conn.commit()
+        assert conn.execute("SELECT COUNT(*) FROM lib2_track_files WHERE is_primary = 1").fetchone()[0] == 2
+    w, _ = make(db)
+    assert w.step()
+    again, seen = make(db)
+    assert not again.step() and not seen
+
+
+def test_a_replacement_that_fails_gets_its_own_three_tries(db, monkeypatch):
+    with db._get_connection() as conn:
+        t = seed.track(conn, "A", "X", "s")
+        conn.commit()
+    w, _ = make(db)
+    assert w.step()
+    with db._get_connection() as conn:
+        _replace_file(conn, t)
+        conn.commit()
+
+    def boom(path):
+        raise RuntimeError("bad file")
+    clock = [time.time()]
+    monkeypatch.setattr(worker.time, "time", lambda: clock[0])
+    tries = 0
+    for _ in range(6):
+        again, _seen = make(db, analyze=boom)
+        tries += bool(again.step())
+        clock[0] += worker.RETRY_AFTER_S + 5
+    assert tries == 3
+
+
+def test_a_song_given_up_on_gets_another_go_with_a_new_file(db, monkeypatch):
+    with db._get_connection() as conn:
+        t = seed.track(conn, "A", "X", "s")
+        conn.commit()
+
+    def boom(path):
+        raise RuntimeError("bad file")
+    clock = [time.time()]
+    monkeypatch.setattr(worker.time, "time", lambda: clock[0])
+
+    def tries():
+        n = 0
+        for _ in range(5):
+            w, _seen = make(db, analyze=boom)
+            n += bool(w.step())
+            clock[0] += worker.RETRY_AFTER_S + 5
+        return n
+    assert tries() == 3
+    with db._get_connection() as conn:
+        _replace_file(conn, t)
+        conn.commit()
+    assert tries() == 3

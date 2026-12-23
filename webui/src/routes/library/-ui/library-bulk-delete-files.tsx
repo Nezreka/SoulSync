@@ -14,6 +14,7 @@ import {
   previewLibraryV2BulkFileDelete,
   type LibraryV2BulkFileDeletePreview,
 } from '../-library-v2.api';
+import { InPlaylists } from '../../artist-detail/-ui/in-playlists';
 import styles from './library-v2-page.module.css';
 
 /** past this, the word has to be typed */
@@ -114,6 +115,7 @@ export function BulkDeleteFilesDialog({
             </div>
             <p>{restoreNote(data)}</p>
             <p>The artists and their releases come off your library and every watchlist.</p>
+            <InPlaylists what={{ artist_ids: ids }} />
             {data.missing > 0 ? (
               <div className={styles.mutedNotice}>
                 {plural(data.missing, 'file')} {data.missing === 1 ? 'is' : 'are'} already gone from

@@ -12,6 +12,8 @@
  * both spellings and the store keeps exactly one.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { SyncStartResponse, SourceSyncStatusResponse } from './-sync.api';
 import type { RetryDiscoveryBaseline } from './-sync.core';
 import type { SourceVerticalConfig } from './-sync.sources';
@@ -185,7 +187,12 @@ export function applySyncStatus(
   }
   if (status === 'error' || status === 'cancelled' || payload.error) {
     const errorMsg =
-      payload.error || (status === 'cancelled' ? 'Sync cancelled' : 'Sync encountered an error');
+      payload.error ||
+      (status === 'cancelled'
+        ? i18nT('sync.state.syncCancelled', { defaultValue: 'Sync cancelled' })
+        : i18nT('sync.state.syncEncounteredError', {
+            defaultValue: 'Sync encountered an error',
+          }));
     return {
       ...state,
       phase: 'discovered',
@@ -308,7 +315,7 @@ export function applyFixedMatch(
   const rawResults = state.rawResults.slice();
   rawResults[trackIndex] = {
     ...previous,
-    status: '✅ Found',
+    status: i18nT('sync.state.statusFound', { defaultValue: '✅ Found' }),
     status_class: 'found',
     manual_match: true,
     wing_it_fallback: false,
@@ -367,7 +374,7 @@ export function applyUnmatched(
   const rawResults = state.rawResults.slice();
   rawResults[trackIndex] = {
     ...previous,
-    status: '❌ Not Found',
+    status: i18nT('sync.state.statusNotFound', { defaultValue: '❌ Not Found' }),
     status_class: 'not-found',
     spotify_track: undefined,
     spotify_artist: undefined,

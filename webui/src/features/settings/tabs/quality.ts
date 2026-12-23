@@ -8,7 +8,7 @@
  * profile shown is the save target: the active default unless a profile was
  * picked in the side panel. The server copies the default profile's values
  * into config itself (api/quality_profiles.py), so this tab never posts them
- * to /api/settings. The one plain setting here is verify_flac_decode.
+ * to /api/settings. The one plain setting here is verify_decode.
  */
 
 import type { SettingsPayload } from '../settings-store';
@@ -60,6 +60,8 @@ export interface Extras {
   deepVerify: boolean;
   /** deep verify's lossless check on its own switch; on unless turned off (#2444) */
   losslessVerify: boolean;
+  /** a longer file AcoustID can't confirm tries the next candidate; on unless turned off (#2870) */
+  rejectLongerUnconfirmed: boolean;
   replaceLower: boolean;
   lossyEnabled: boolean;
   lossyCodec: string;
@@ -190,6 +192,8 @@ export function extrasFromConfig(settings: SettingsPayload): Extras {
     downsample: settings.lossy_copy?.downsample_hires === true,
     deepVerify: settings.post_processing?.audio_completeness_check === true,
     losslessVerify: settings.post_processing?.lossless_check !== false,
+    // a profile setting only: on until the profile says otherwise
+    rejectLongerUnconfirmed: true,
     replaceLower: settings.import?.replace_lower_quality === true,
     lossyEnabled: settings.lossy_copy?.enabled === true,
     lossyCodec: codec,
@@ -212,6 +216,10 @@ export function extrasFrom(profile: ServerProfile, previous: Extras): Extras {
     // only an explicit false turns it off: a profile from before #2444 has no key
     losslessVerify:
       'lossless_verify' in profile ? profile.lossless_verify !== false : previous.losslessVerify,
+    rejectLongerUnconfirmed:
+      'reject_unconfirmed_longer' in profile
+        ? profile.reject_unconfirmed_longer !== false
+        : previous.rejectLongerUnconfirmed,
     replaceLower: flag('replace_lower_quality', previous.replaceLower),
     lossyEnabled: flag('lossy_copy_enabled', previous.lossyEnabled),
     lossyCodec: text('lossy_copy_codec', previous.lossyCodec),
@@ -254,6 +262,7 @@ export function collectBundle(ladder: Ladder, extras: Extras) {
     downsample_enabled: extras.downsample,
     deep_audio_verify: extras.deepVerify,
     lossless_verify: extras.losslessVerify,
+    reject_unconfirmed_longer: extras.rejectLongerUnconfirmed,
     replace_lower_quality: extras.replaceLower,
     lossy_copy_enabled: extras.lossyEnabled,
     lossy_copy_codec: extras.lossyCodec || 'mp3',

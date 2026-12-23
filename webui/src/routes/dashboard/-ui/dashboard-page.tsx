@@ -25,13 +25,15 @@
 import { useEffect } from 'react';
 
 import { FinishSetupCard } from '@/features/onboarding/checklist-card';
+import { useTranslation } from '@/i18n';
 import { useFeatureOn } from '@/platform/features';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import { useDashboardHeader } from '../-dash.header';
 import { ActiveDownloadsShell } from './active-downloads-shell';
 import { AlertsBand } from './alerts-band';
-import { AutomationsCard, QuickSettings } from './automations-card';
+import { AttentionBand } from './attention-band';
+import { AutomationsCard, DashboardFooter } from './automations-card';
 import { ContentBand } from './content-rails';
 import { DashboardHeaderView, QuickNavTiles } from './dashboard-header';
 import { LibraryCard } from './library-card';
@@ -44,6 +46,7 @@ import { YearReadyBanner } from './year-ready-banner';
 /** `isAdmin` decides the worker orbs, their sheet and Manage Workers: server
  *  maintenance, the admins' (#2196). */
 export function DashboardPage({ isAdmin }: { isAdmin: boolean }) {
+  const { t } = useTranslation();
   const header = useDashboardHeader({ workers: isAdmin });
   // cards for parts this profile switched off stay off the dashboard (#1909)
   const statsOn = useFeatureOn('stats');
@@ -69,6 +72,10 @@ export function DashboardPage({ isAdmin }: { isAdmin: boolean }) {
           That human is the admin: a down server or a spotify ban, with a
           jump to Settings, is nothing a member can act on (#2208). */}
       {isAdmin ? <AlertsBand /> : null}
+      {/* What waits on you: requests (#2821), downloads to review, stuck
+          imports, reported problems. Counts only what this profile can act
+          on, so it's nothing for everyone else. */}
+      <AttentionBand />
       <div className="room-top">
         {/* "Your <year> is ready", Dec 1 to Jan 15, until this profile
             hides it. Renders nothing the rest of the year. */}
@@ -94,7 +101,10 @@ export function DashboardPage({ isAdmin }: { isAdmin: boolean }) {
           wrap is what the board measures itself against). Each card renders
           nothing when its part is off or empty, and the grid closes up. */}
       <div className="room-board-wrap">
-        <section className="room-board" aria-label="Your system">
+        <section
+          className="room-board"
+          aria-label={t('dashboard.page.systemRegion', { defaultValue: 'Your system' })}
+        >
           {statsOn ? <WeeklyDigest /> : null}
           <QuickNavTiles header={header} />
           {playlistsOn ? <SyncRail /> : null}
@@ -106,9 +116,7 @@ export function DashboardPage({ isAdmin }: { isAdmin: boolean }) {
       <div className="room-shelves room-shelves--last">
         <ListeningHistoryBand />
       </div>
-      <footer className="dash-footer">
-        <QuickSettings />
-      </footer>
+      <DashboardFooter isAdmin={isAdmin} />
     </div>
   );
 }

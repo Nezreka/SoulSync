@@ -609,6 +609,8 @@ describe('the findings inbox', () => {
     expect(screen.getByText(/Nothing is deleted from disk either way/)).toBeTruthy();
     expect(document.getElementById('_dead-redownload')).not.toBeNull();
     expect(document.getElementById('_dead-remove')).not.toBeNull();
+    // a song that is on disk under another name or record: use that file
+    expect(document.getElementById('_dead-use-live')).not.toBeNull();
   });
 
   it("uses the type's own confirmation when the generic warning would be wrong", async () => {

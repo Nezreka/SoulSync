@@ -112,7 +112,7 @@ def route(monkeypatch, tmp_path):
     monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
     monkeypatch.setattr(T, "encoder", lambda ff: ("libx264", "CPU", [], ""))
     monkeypatch.setattr(T, "has_filter", lambda ff, name: True)
-    monkeypatch.setattr(T, "stream", lambda job, owner=None: iter([b"mp4"]))
+    monkeypatch.setattr(T, "stream", lambda job, owner=None, preview=False: iter([b"mp4"]))
     app = Flask(__name__)
     app.register_blueprint(PS.create_blueprint())
     return app.test_client(), state
@@ -156,3 +156,37 @@ def test_a_version_list_that_breaks_judges_the_clicked_copy(route, monkeypatch):
     monkeypatch.setattr(PI, "visible_versions", broken)
     res = client.get("/api/player/playable/movie/5?q=auto&max_h=1080")
     assert res.status_code == 200 and res.get_json()["needs_choice"]["height"] == 2160
+
+
+def test_browser_hevc_declaration_remuxes_mkv_with_full_convert_fallback(route, monkeypatch):
+    from core.player import hwaccel, transcode as T
+    client, state = route
+    state["rule"] = "allow"
+    captured = []
+    monkeypatch.setattr(T, "stream", lambda job, owner=None, preview=False: captured.append(job.cmd) or iter([b"mp4"]))
+    # Browser declaring hevc + ac3 on an HEVC MKV: remux-primary as url + full-convert fallback_url
+    res = client.get("/api/player/playable/movie/5?codecs=h264,hevc&acodecs=aac,ac3")
+    body = res.get_json()
+    assert res.status_code == 200 and body["success"]
+    assert "/api/player/transcode/movie/5" in body["url"]
+    assert "codecs=" in body["url"] and "hevc" in body["url"]
+    assert body["transcode"]["video"] == "copy"
+    assert "vcopy=0" in body["fallback_url"]
+    assert body["fallback_transcode"]["video"] == "h264"
+    # Following the remux url into /api/player/transcode copies HEVC with -tag:v hvc1
+    assert client.get(body["url"]).status_code == 200
+    remux_cmd = captured[-1]
+    assert remux_cmd[remux_cmd.index("-c:v") + 1] == "copy"
+    assert remux_cmd[remux_cmd.index("-tag:v") + 1] == "hvc1"
+    # Following fallback_url produces a genuine H.264 convert (never copy)
+    assert client.get(body["fallback_url"]).status_code == 200
+    fb_cmd = captured[-1]
+    assert fb_cmd[fb_cmd.index("-c:v") + 1] == "libx264"
+    # Kill switch off restores old behavior (no browser copyable, encodes HEVC -> H.264)
+    monkeypatch.setattr(hwaccel, "settings", lambda: {
+        "slots": 3, "gpu": "auto", "device": "auto", "four_k": "allow",
+        "speed": "balanced", "browser_remux": False, "hls_throttle": True, "cast_declarations": True,
+    })
+    off_body = client.get("/api/player/playable/movie/5?codecs=h264,hevc&acodecs=aac").get_json()
+    assert off_body["transcode"]["video"] == "h264"
+    assert "fallback_transcode" not in off_body

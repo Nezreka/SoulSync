@@ -442,6 +442,20 @@ def strip_site_tag(name: Any) -> str:
     return stripped if stripped.strip() else t
 
 
+# a release group's tag on the front: '[ToonsHub] The Apothecary Diaries S02E06',
+# '[SubsPlease] One Piece - 1071'. anime groups put it first and the title
+# read 'toonshub the apothecary diaries' (#2823). a film named in brackets
+# ('[REC] 2007', '[REC] 2') keeps it: only cut when a title starting with a
+# letter follows
+_GROUP_TAG = re.compile(r"^\s*(?:\[[^\[\]]*\]\s*[._-]?\s*)+(?=[^\W\d_])")
+
+
+def strip_group_tag(name: Any) -> str:
+    """``name`` without a leading [Group] tag (#2823), see _GROUP_TAG"""
+    t = str(name or "")
+    return _GROUP_TAG.sub("", t, count=1)
+
+
 def extract_title(release_name: Any) -> str:
     """The title portion of a release name — everything before the release year (the
     LAST year token, so 'Blade Runner 2049 2017 1080p' keeps '2049') or before the
@@ -450,7 +464,7 @@ def extract_title(release_name: Any) -> str:
     AFTER the SxxExx, and cutting only at the year would leave numbering junk in the
     title. Returns '' when the title can't be isolated (e.g. a numeric-only title
     like '2012' with no release year)."""
-    t = strip_site_tag(str(release_name or "")).strip()
+    t = strip_group_tag(strip_site_tag(str(release_name or ""))).strip()
     if not t:
         return ""
     cut = None
@@ -518,6 +532,46 @@ def _has_non_latin_letters(raw: str) -> bool:
         except ValueError:
             return True
     return False
+
+
+# a talk show's billing words around the host's name: the scene names the
+# show by the host alone ('Jimmy.Kimmel.2026.12.15', 'Seth.Meyers.2026.12.15')
+_DAILY_PREFIXES = (
+    "the tonight show starring", "the tonight show with", "the late show with",
+    "the late late show with", "late late show with", "late night with",
+    "last week tonight with", "the daily show with", "real time with",
+    "the late show starring", "tonight with", "the show with",
+)
+_DAILY_SUFFIXES = ("live!", "live")
+
+
+def daily_short_names(want_title: Any) -> list:
+    """The short names the scene uses for a daily (talk) show (#2797):
+    'Jimmy Kimmel Live!' is 'Jimmy Kimmel', 'Late Night with Seth Meyers' is
+    'Seth Meyers', 'The Tonight Show Starring Jimmy Fallon' is 'Jimmy
+    Fallon'. Only a name of two words or more counts, so a short name is a
+    host's full name, never one first name another show shares. The titles
+    themselves are not in the list."""
+    items = [want_title] if isinstance(want_title, str) else list(want_title or [])
+    out = []
+    for raw in items:
+        text = re.sub(r"\s+", " ", str(raw or "")).strip()
+        low = text.lower()
+        short = text
+        for prefix in _DAILY_PREFIXES:
+            if low.startswith(prefix + " "):
+                short = text[len(prefix) + 1:]
+                break
+        low = short.lower()
+        for suffix in _DAILY_SUFFIXES:
+            if low.endswith(" " + suffix):
+                short = short[:-(len(suffix) + 1)]
+                break
+        short = short.strip(" :-,")
+        if len(short.split()) >= 2 and normalize_title(short) != normalize_title(text) \
+                and short not in out:
+            out.append(short)
+    return out
 
 
 def acceptable_titles(want_title: Any) -> set:

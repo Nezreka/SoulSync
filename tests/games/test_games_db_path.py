@@ -18,20 +18,24 @@ def test_new_install_goes_beside_the_music_db(monkeypatch, tmp_path):
     assert default_path().replace("\\", "/") == "/app/data/games_library.db"
 
 
-def test_an_existing_db_at_the_old_default_is_kept(monkeypatch, tmp_path):
+def test_a_db_at_the_old_default_is_not_used_where_it_is(monkeypatch, tmp_path):
+    """the old default is the app folder on a native install, which an update
+    replaces: one found there is moved at start (core/data_dir.py), and the
+    path is always the data folder's"""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "database").mkdir()
     (tmp_path / "database" / "games_library.db").write_bytes(b"")
     monkeypatch.delenv("GAMES_DATABASE_PATH", raising=False)
     monkeypatch.setenv("DATABASE_PATH", "/app/data/music_library.db")
-    assert default_path() == games_database._DEFAULT_DB_PATH
+    assert default_path().replace("\\", "/") == "/app/data/games_library.db"
 
 
-def test_no_env_at_all_uses_the_old_default(monkeypatch, tmp_path):
+def test_no_env_at_all_is_the_working_folders_database_dir(monkeypatch, tmp_path):
+    """a plain checkout: DATABASE_PATH unset means database/, as before"""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("GAMES_DATABASE_PATH", raising=False)
     monkeypatch.delenv("DATABASE_PATH", raising=False)
-    assert default_path() == games_database._DEFAULT_DB_PATH
+    assert default_path() == str(tmp_path / "database" / "games_library.db")
 
 
 def test_the_image_sets_the_games_path_in_the_data_volume():

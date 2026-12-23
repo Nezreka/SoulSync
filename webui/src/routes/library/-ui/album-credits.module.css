@@ -1,0 +1,75 @@
+/* An album's credits, under its tracks */
+.credits {
+  margin: 28px 0 8px;
+}
+
+.title {
+  margin: 0 0 14px;
+  color: var(--text-1);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 24px;
+}
+
+.groupTitle {
+  margin: 0 0 8px;
+  color: var(--fg-a65);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.people {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.person {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.name {
+  color: var(--text-1);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.name:hover {
+  text-decoration: underline;
+}
+
+.name:focus-visible,
+.more:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+
+.about {
+  color: var(--fg-a65);
+  font-size: 12px;
+}
+
+.more {
+  margin-top: 8px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--fg-a65);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.more:hover {
+  color: var(--text-1);
+}

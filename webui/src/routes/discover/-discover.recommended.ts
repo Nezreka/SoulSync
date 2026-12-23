@@ -15,6 +15,8 @@
  * the layout — the user should see both react.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { FeedbackEntity } from './-discover.api';
 
 import {
@@ -72,9 +74,21 @@ export const RECOMMENDED_SECTIONS: Record<
     sectionEl: '#recommended-artists-section',
     contentEl: '#recommended-artists-carousel',
     fetchUrl: '/api/discover/similar-artists',
-    loadingMessage: 'Finding recommendations...',
-    emptyMessage: 'No recommendations yet — let the Similar Artists worker run',
-    errorMessage: 'Failed to load recommendations',
+    get loadingMessage() {
+      return i18nT('discover.recommended.loadingRecommendations', {
+        defaultValue: 'Finding recommendations...',
+      });
+    },
+    get emptyMessage() {
+      return i18nT('discover.recommended.emptyRecommendations', {
+        defaultValue: 'No recommendations yet — let the Similar Artists worker run',
+      });
+    },
+    get errorMessage() {
+      return i18nT('discover.recommended.errorRecommendations', {
+        defaultValue: 'Failed to load recommendations',
+      });
+    },
     hideWhenEmpty: true,
   },
   listening: {
@@ -82,9 +96,22 @@ export const RECOMMENDED_SECTIONS: Record<
     sectionEl: '#listening-recs-section',
     contentEl: '#listening-recs-carousel',
     fetchUrl: '/api/discover/listening-recommendations',
-    loadingMessage: 'Reading your listening...',
-    emptyMessage: 'Play more music and run a watchlist scan to see picks based on your listening',
-    errorMessage: 'Failed to load listening recommendations',
+    get loadingMessage() {
+      return i18nT('discover.recommended.loadingListening', {
+        defaultValue: 'Reading your listening...',
+      });
+    },
+    get emptyMessage() {
+      return i18nT('discover.recommended.emptyListening', {
+        defaultValue:
+          'Play more music and run a watchlist scan to see picks based on your listening',
+      });
+    },
+    get errorMessage() {
+      return i18nT('discover.recommended.errorListening', {
+        defaultValue: 'Failed to load listening recommendations',
+      });
+    },
     hideWhenEmpty: true,
   },
   further: {
@@ -92,9 +119,21 @@ export const RECOMMENDED_SECTIONS: Record<
     sectionEl: '#further-out',
     contentEl: '#further-out-carousel',
     fetchUrl: '/api/discover/further-out',
-    loadingMessage: 'Looking a step further out...',
-    emptyMessage: 'Nothing further out yet: it builds from your recommendations',
-    errorMessage: 'Failed to load further out',
+    get loadingMessage() {
+      return i18nT('discover.recommended.loadingFurtherOut', {
+        defaultValue: 'Looking a step further out...',
+      });
+    },
+    get emptyMessage() {
+      return i18nT('discover.recommended.emptyFurtherOut', {
+        defaultValue: 'Nothing further out yet: it builds from your recommendations',
+      });
+    },
+    get errorMessage() {
+      return i18nT('discover.recommended.errorFurtherOut', {
+        defaultValue: 'Failed to load further out',
+      });
+    },
     hideWhenEmpty: true,
   },
 };
@@ -313,7 +352,12 @@ export function recWatchlistNextState(
 ): { watching: boolean; label: string } | null {
   if (!data?.success) return null;
   const watching = !wasWatching;
-  return { watching, label: watching ? REC_WATCH_ON_LABEL : REC_WATCH_ADD_LABEL };
+  return {
+    watching,
+    label: watching
+      ? i18nT('discover.recommended.watchOn', { defaultValue: 'Watching' })
+      : i18nT('discover.recommended.watchAdd', { defaultValue: 'Add to Watchlist' }),
+  };
 }
 
 /**
@@ -352,7 +396,11 @@ export const REC_MODAL_ADD_ALL = 'Add All to Watchlist';
 
 /** `${n} artist${n !== 1 ? 's' : ''}` (818) — plural at zero, like the batch footer. */
 export function recModalCountLabel(count: number): string {
-  return `${count} artist${count !== 1 ? 's' : ''}`;
+  return i18nT('discover.recommended.modalCount', {
+    count,
+    defaultValue: '{{count}} artists',
+    defaultValue_one: '{{count}} artist',
+  });
 }
 
 /** At most three genre tags per card (840). */

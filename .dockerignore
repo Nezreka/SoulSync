@@ -31,6 +31,8 @@ webui/.vite/
 webui/node_modules/
 webui/test-results/
 webui/static/dist/
+# the image builds soul city's pack in its own stage (Dockerfile roku-city-*)
+webui/static/screensaver/roku/
 
 # Virtual environments
 venv/

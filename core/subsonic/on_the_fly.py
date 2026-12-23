@@ -398,6 +398,10 @@ def register_track(
                 created_at = MAX(subsonic_otf_tracks.created_at, excluded.created_at),
                 cover_url = COALESCE(NULLIF(subsonic_otf_tracks.cover_url, ''), excluded.cover_url),
                 release_year = COALESCE(subsonic_otf_tracks.release_year, excluded.release_year),
+                -- a song first listed without its place (top songs) takes it
+                -- from the album that lists it later; it never healed (#2866)
+                track_number = COALESCE(subsonic_otf_tracks.track_number, excluded.track_number),
+                disc_number = COALESCE(subsonic_otf_tracks.disc_number, excluded.disc_number),
                 provider = COALESCE(subsonic_otf_tracks.provider, excluded.provider),
                 provider_id = COALESCE(subsonic_otf_tracks.provider_id, excluded.provider_id),
                 artists = COALESCE(NULLIF(subsonic_otf_tracks.artists, ''), excluded.artists),
@@ -512,31 +516,51 @@ def lookup_library_ids(conn, artist_name: str, album_name: str = "") -> Dict[str
     out: Dict[str, int] = {}
     if conn is None:
         return out
-    a = str(artist_name or "").strip().lower()
-    al = str(album_name or "").strip().lower()
-    if a:
+    raw_artist = str(artist_name or "").strip()
+    raw_album = str(album_name or "").strip()
+    if raw_artist:
         try:
-            row = conn.execute(
-                "SELECT id FROM lib2_artists WHERE LOWER(name) = ? LIMIT 1", (a,)
-            ).fetchone()
+            # SQLite LOWER() folds only A-Z, so LOWER(name) = 'пилОт'.lower()
+            # misses ПилОт. The catalogue name_key is the folded form.
+            if raw_artist.isascii():
+                row = conn.execute(
+                    "SELECT id FROM lib2_artists WHERE LOWER(name) = ? LIMIT 1",
+                    (raw_artist.lower(),),
+                ).fetchone()
+            else:
+                from core.text.normalize import artist_name_key
+                key = artist_name_key(raw_artist)
+                row = conn.execute(
+                    "SELECT id FROM lib2_artists WHERE name_key = ? LIMIT 1",
+                    (key,),
+                ).fetchone() if key else None
             if row:
                 out["artist_id"] = int(row["id"])
         except Exception as exc:  # noqa: BLE001
-            logger.debug("library artist lookup skipped for %r: %s", a, exc)
-    if al:
+            logger.debug("library artist lookup skipped for %r: %s", raw_artist, exc)
+    if raw_album:
         try:
             # only an album of the artist that matched: by title alone an
             # unowned "Greatest Hits" linked to your Queen one (#2436)
             row = None
-            if "artist_id" in out:
+            if "artist_id" in out and raw_album.isascii():
                 row = conn.execute(
                     "SELECT id FROM lib2_albums WHERE primary_artist_id = ? AND LOWER(title) = ? LIMIT 1",
-                    (out["artist_id"], al),
+                    (out["artist_id"], raw_album.lower()),
                 ).fetchone()
+            elif "artist_id" in out:
+                wanted = raw_album.casefold()
+                for candidate in conn.execute(
+                    "SELECT id, title FROM lib2_albums WHERE primary_artist_id = ?",
+                    (out["artist_id"],),
+                ):
+                    if str(candidate["title"] or "").casefold() == wanted:
+                        row = candidate
+                        break
             if row:
                 out["album_id"] = int(row["id"])
         except Exception as exc:  # noqa: BLE001
-            logger.debug("library album lookup skipped for %r: %s", al, exc)
+            logger.debug("library album lookup skipped for %r: %s", raw_album, exc)
     return out
 
 
@@ -691,6 +715,10 @@ def _best_candidate(
     sped-up or english version unless the song itself says so"""
     entries = list(entries)
     want_t = _fold(title)
+    # the upload often leaves out the song's featuring credit: "Sunset Kiss"
+    # for "Sunset Kiss (feat. Polyphia)" on the artist's own channel (#2884)
+    from core.musicbrainz_service import strip_featuring_credit
+    bare_t = _fold(strip_featuring_credit(title))
     # a collab's credit ("Daft Punk, Pharrell Williams") matches on any of its
     # names: a Topic upload carries only the first (#2437)
     names = [n for n in (_fold(x) for x in re.split(r",|&|\bfeat\.?\b|\bft\.?\b|\bx\b", str(artist or ""), flags=re.I)) if n]
@@ -698,21 +726,25 @@ def _best_candidate(
     for e in entries:
         got_t = _fold(e.get("title"))
         where = got_t + " " + _fold(e.get("channel") or e.get("uploader"))
+        use_t = want_t
         if want_t and want_t not in got_t:
-            continue
+            if not (bare_t and bare_t != want_t and bare_t in got_t):
+                continue
+            use_t = bare_t      # the live/cover check below reads this title
         if names and not any(n in where for n in names):
             exact_length = bool(duration_ms and e.get("duration")) and \
                 abs(float(e["duration"]) - duration_ms / 1000.0) <= 2.0
             if strict_artist or not exact_length:
                 continue
         # whole words only: "live" isn't in "oliver", "cover" isn't in "discovery"
-        title_words, want_words = _words(got_t), _words(want_t)
+        title_words, want_words = _words(got_t), _words(use_t)
         if any(w in title_words and w not in want_words for w in _ODD_TAKES if " " not in w) \
-                or any(w in got_t and w not in want_t for w in _ODD_TAKES if " " in w):
+                or any(w in got_t and w not in use_t for w in _ODD_TAKES if " " in w):
             continue
         if not want_t and not (duration_ms and e.get("duration")):
             continue            # nothing to go by: a title that folds to nothing needs the length
-        score = 1.0
+        # an upload with the whole title, credit and all, beats one without
+        score = 1.0 if use_t == want_t else 0.75
         dur = e.get("duration")
         if duration_ms and dur:
             diff = abs(float(dur) - duration_ms / 1000.0)
@@ -1205,6 +1237,62 @@ def maybe_prune(db, cfg_get: Callable[..., Any]) -> None:
         logger.debug("lazy otf prune failed: %s", exc)
 
 
+def primary_twin(row: Dict[str, Any], *, timeout_s: float = _DEFAULT_SEARCH_TIMEOUT_S) -> Optional[Dict[str, Any]]:
+    """the same song on the primary metadata source, for a catalogue
+    (deezer) song when the primary is another source (#2868). deezer
+    romanises names the primary keeps in their own script (彩糸乃七 is
+    "Saishinonana" there), and a wish with deezer's names filed the song
+    under a second artist. the same title, within 2 s, and the same artist or
+    album; None when there's no such song, or more than one, or no answer in
+    time (the deezer names stand then, as before)"""
+    if str(row.get("provider") or "").strip().lower() != "deezer":
+        return None
+    title = str(row.get("title") or "").strip()
+    length = int(row.get("duration_ms") or 0)
+    if not title or length <= 0:
+        return None
+
+    def _run() -> Optional[Dict[str, Any]]:
+        from core.library2.song_search import fold
+        from core.metadata.registry import get_client_for_source, get_primary_source
+        from core.search.sources import search_kind
+        primary = get_primary_source()
+        if not primary or primary == "deezer":
+            return None
+        client = get_client_for_source(primary)
+        if client is None:
+            return None
+        want_artists = {fold(a) for a in (row_artists(row) or [row.get("artist") or ""]) if a}
+        want_album = fold(row.get("album") or "")
+        hits = []
+        for item in search_kind(client, title, "tracks", primary, limit=20) or []:
+            if not isinstance(item, dict) or fold(item.get("name") or item.get("title")) != fold(title):
+                continue
+            if abs(int(item.get("duration_ms") or 0) - length) > 2000:
+                continue
+            album_val = item.get("album")
+            album = str(album_val.get("name") or "") if isinstance(album_val, dict) else str(album_val or "")
+            names = artist_names(item.get("artists")) or [str(item.get("artist") or "")]
+            if not ({fold(n) for n in names} & want_artists or (want_album and fold(album) == want_album)):
+                continue
+            hits.append({"artists": [n for n in names if n], "album": album,
+                         "provider": str(item.get("source") or primary).strip().lower(),
+                         "provider_id": str(item.get("id") or "") or None})
+        # the same recording listed twice (single and album) still names one artist
+        if not hits or len({tuple(h["artists"]) for h in hits}) != 1:
+            return None
+        return hits[0]
+
+    fut = _search_pool.submit(_run)
+    try:
+        return fut.result(timeout=max(0.5, float(timeout_s)))
+    except FuturesTimeoutError:
+        logger.debug("primary twin lookup timed out for %r", title)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("primary twin lookup failed for %r: %s", title, exc)
+    return None
+
+
 def default_otf_search(
     query: str,
     limit: int = 10,
@@ -1236,14 +1324,18 @@ def default_otf_search(
                 client = get_client_for_source(src)
                 if client is None:
                     continue
-                items = search_kind(client, q, "tracks", src) or []
+                # as many as the page needs, with room for the duplicates
+                # search_unowned drops: the search stopped at 10 (#2867)
+                items = search_kind(client, q, "tracks", src, limit=min(50, limit + 10)) or []
             except Exception as exc:  # noqa: BLE001
                 logger.debug("otf catalogue search failed on %s: %s", src, exc)
                 continue
             if not items:
                 continue
             out: List[Dict[str, Any]] = []
-            for item in items[:limit]:
+            # all of them: search_unowned drops duplicates and stops at its
+            # limit. cut here first, a duplicate left the page short
+            for item in items:
                 if not isinstance(item, dict):
                     continue
                 title = str(item.get("name") or item.get("title") or "").strip()

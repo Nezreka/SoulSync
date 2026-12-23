@@ -19,6 +19,8 @@ import {
   groupWeight,
   healthBand,
   healthBandLabel,
+  isAutoFixType,
+  isSafeType,
   jobFilterOptions,
   libraryHealth,
   fixAllSafePlan,
@@ -29,6 +31,7 @@ import {
   sparklinePoints,
   visibleGroups,
 } from './-tools.groups';
+import parity from './fix-kinds-parity.json';
 
 const group = (over: Partial<FindingGroup> = {}): FindingGroup => ({
   finding_type: 'orphan_file',
@@ -421,6 +424,8 @@ describe('the blurbs', () => {
     'fake_lossless',
     'album_needs_enrichment',
     'album_release_year_mismatch',
+    'provider_id_mismatch',
+    'misfiled_song_repair',
   ];
 
   it('covers every finding type', () => {
@@ -549,5 +554,86 @@ describe('jobFilterOptions (#2113)', () => {
       'Quality Profile Audit',
       'Track Number Repair',
     ]);
+  });
+});
+
+// #2789: safe means one thing on both sides. the rows come from
+// core/repair_fix_kinds.py (tests/repair/test_fix_kinds_2789.py checks them)
+describe('fix kinds parity', () => {
+  const rows = parity.rows as unknown as Array<FindingTypeInfo & { side: string; safe: boolean }>;
+
+  it('has every music type the server classifies', () => {
+    expect(rows.filter((row) => row.side === 'music').length).toBeGreaterThan(40);
+  });
+
+  it.each(rows.map((row) => [row.side, row.type, row] as const))(
+    "isSafeType's own rule agrees with the server for %s %s",
+    (_side, _type, row) => {
+      // with no verdict sent, the page's fallback rule must say the same
+      const { safe, ...flags } = row;
+      expect(isSafeType({ ...flags, label: row.type, verb: 'Fix' })).toBe(safe);
+      // and the verdict wins when it is sent
+      expect(isSafeType({ ...row, label: row.type, verb: 'Fix' })).toBe(safe);
+    },
+  );
+});
+
+describe('isAutoFixType', () => {
+  it('follows the switch when the server sends one, else safe', () => {
+    expect(isAutoFixType(info({ acquires: true, auto_fix: true }))).toBe(true);
+    expect(isAutoFixType(info({ writes_tags: true, safe: true, auto_fix: false }))).toBe(false);
+    expect(isAutoFixType(info({ moves_files: true }))).toBe(false);
+    expect(isAutoFixType(info({}))).toBe(true);
+    expect(isAutoFixType(info({ fixable: false, auto_fix: true }))).toBe(false);
+    expect(isAutoFixType(undefined)).toBe(false);
+  });
+});
+
+describe('fixAllSafePlan with types switched on (#2789)', () => {
+  const catalog = new Map([
+    ['missing_lyrics', info({ type: 'missing_lyrics', label: 'Missing Lyrics', safe: true })],
+    [
+      'quality_below_cutoff',
+      info({
+        type: 'quality_below_cutoff',
+        label: 'Below Cutoff',
+        acquires: true,
+        safe: false,
+        auto_fix: true,
+      }),
+    ],
+    [
+      'path_mismatch',
+      info({ type: 'path_mismatch', label: 'Path Mismatch', moves_files: true, safe: false }),
+    ],
+    [
+      'artist_merge_doubt',
+      info({ type: 'artist_merge_doubt', label: 'Merge Doubt', needs_decision: true }),
+    ],
+  ]);
+  const lookup = (type: string) => catalog.get(type);
+  const groups = [
+    group({ finding_type: 'missing_lyrics', pending: 4 }),
+    group({ finding_type: 'quality_below_cutoff', pending: 3 }),
+    group({ finding_type: 'path_mismatch', pending: 2 }),
+    group({ finding_type: 'artist_merge_doubt', pending: 1 }),
+  ];
+
+  it('takes what fixes itself and names the risky ones outright', () => {
+    const plan = fixAllSafePlan(groups, lookup);
+    expect(plan.total).toBe(7);
+    expect(plan.chosen).toEqual(['Below Cutoff']);
+    expect(plan.message).toContain(
+      'You set Below Cutoff to fix automatically, so this also starts downloads for it.',
+    );
+    expect(plan.message).not.toContain('Path Mismatch');
+    expect(plan.message).not.toContain('Merge Doubt');
+    expect(safeFixablePending(groups, lookup)).toBe(7);
+  });
+
+  it('says safe when only safe types are in it', () => {
+    const plan = fixAllSafePlan([groups[0]], lookup);
+    expect(plan.chosen).toEqual([]);
+    expect(plan.message).toContain('nothing is downloaded');
   });
 });

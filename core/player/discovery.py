@@ -28,8 +28,10 @@ logger = get_logger("player.discovery")
 
 SECTIONS: Tuple[Tuple[str, str], ...] = (
     ("made", "Made for you"),
+    ("sounds", "Sounds of your library"),
     ("fresh", "New for you"),
     ("picks", "Picks"),
+    ("people", "People here"),
     ("listenbrainz", "ListenBrainz"),
 )
 
@@ -322,8 +324,8 @@ def _daily(db: Any, pid: int) -> List[Dict[str, Any]]:
 
 
 def _moods(db: Any, pid: int) -> List[Dict[str, Any]]:
-    from core.discovery.moods import CURATED_KEY
-    payload = _stored_payload(db, pid, CURATED_KEY) or {}
+    from core.discovery.moods import CURATED_KEY, localized
+    payload = localized(_stored_payload(db, pid, CURATED_KEY) or {})
     out = []
     for mix in payload.get("mixes") or []:
         m = re.match(r"^mood_([a-z0-9_]+)$", str(mix.get("key") or ""))
@@ -332,6 +334,20 @@ def _moods(db: Any, pid: int) -> List[Dict[str, Any]]:
             out.append(_card("mood-" + m.group(1).replace("_", "-"), mix.get("name") or m.group(1).title(),
                              mix.get("subtitle") or "", "made", tracks, owned=True,
                              updated_at=payload.get("generated_at")))
+    return out
+
+
+def _sounds(db: Any, pid: int) -> List[Dict[str, Any]]:
+    """the sound mixes, as the discover side last drew them"""
+    from core.personalized.sound_mixes import CURATED_KEY, localized
+    payload = _stored_payload(db, pid, CURATED_KEY) or {}
+    out = []
+    for mix in localized(payload.get("mixes") or []):
+        m = re.match(r"^sound_([a-z0-9]+)$", str(mix.get("key") or ""))
+        tracks = [t for t in mix.get("tracks") or [] if isinstance(t, dict)]
+        if m and tracks:
+            out.append(_card(f"sound-{m.group(1)}", mix.get("name") or "Sound mix", mix.get("subtitle") or "",
+                             "sounds", tracks, owned=True, updated_at=payload.get("generated_at")))
     return out
 
 
@@ -404,6 +420,12 @@ def _listenbrainz(db: Any, pid: int, only: Optional[int] = None) -> List[Dict[st
 
 # ── made from listening history (on open) ────────────────────────────────
 
+def _people(db: Any, pid: int, only: Optional[str] = None) -> List[Dict[str, Any]]:
+    """what other people here play, for the ones who chose to show it"""
+    from core.player.people import playlists
+    return [_card(key, name, blurb, "people", tracks) for key, name, blurb, tracks in playlists(db, pid, only)]
+
+
 def _has_history(db: Any, pid: int) -> bool:
     from core.listening_scope import listening_owner
     try:
@@ -444,79 +466,161 @@ _FOR_YOU = {
 # the for-you mixes as they were last opened here, so the shelf can show them
 _FOR_YOU_TTL = 1800.0
 _for_you_seen: Dict[Any, Tuple[float, Dict[str, Any]]] = {}
+# and the whole shelf of them, per profile and language. discover's own copy
+# runs out after half an hour and its warmer can be late: the shelf went from 22
+# mixes to 14 until somebody opened discover. shown until there's a newer one
+_for_you_shelves: Dict[Any, Tuple[float, Dict[str, Dict[str, Any]]]] = {}
+# "tuesday evening" is for the hour it was made in
+_MOMENT_TTL = 3600.0
+
+
+_for_you_said = [0]     # goes up when they're forgotten
 
 
 def _forget_for_you() -> None:
+    _for_you_said[0] += 1
     _for_you_seen.clear()
+    _for_you_shelves.clear()
+
+
+#: somebody stopped sharing their listening: no blend with them stays on a shelf
+forget_for_you = _forget_for_you
 
 
 def _for_you_card(key: str, name: str, blurb: str, tracks: List[Dict[str, Any]], when: Any = None):
     return _card(key, name, blurb, "made", tracks, owned=True, updated_at=when)
 
 
-_FOR_YOU_WARMING: set[tuple[str, int]] = set()
+_FOR_YOU_WARMING: set[tuple[str, int, str]] = set()
 
 
-def _warm_for_you_bg(db: Any, pid: int) -> None:
-    """Build On Repeat / Repeat Rewind in a background thread so list_for stays instant."""
+def _warm_for_you_bg(db: Any, pid: int, lang: str) -> None:
+    """make the for-you mixes in a background thread so list_for stays instant.
+    the reader's language rides along: a thread has no request of its own"""
     import threading
-    key = (_db_key(db), int(pid))
+    key = (_db_key(db), int(pid), lang)
     if key in _FOR_YOU_WARMING:
         return
     _FOR_YOU_WARMING.add(key)
 
     def _run() -> None:
         try:
-            for k in ("on-repeat", "repeat-rewind"):
-                try:
-                    _for_you_open(db, pid, k)
-                except Exception:  # noqa: BLE001 - optional mix
-                    logger.debug("for-you bg warm %s failed", k, exc_info=True)
+            from core.personalized.for_you import build_for_you, localized
+            said = _for_you_said[0]
+            cards = _mix_cards({"mixes": localized(build_for_you(db, pid)["mixes"], lang)})
+            # somebody stopped sharing while these were made: a blend with
+            # them would be back on the shelf
+            if said == _for_you_said[0]:
+                _keep_shelf(db, pid, lang, cards)
+        except Exception:  # noqa: BLE001 - optional mixes
+            logger.debug("for-you bg warm failed", exc_info=True)
         finally:
             _FOR_YOU_WARMING.discard(key)
 
     threading.Thread(target=_run, daemon=True, name=f"for-you-warm-{pid}").start()
 
 
-def _for_you_shelf(db: Any, pid: int) -> List[Dict[str, Any]]:
-    """on repeat, repeat rewind and blends, as the discover page last served
-    them (its warmer keeps that answer per profile) or as last opened here.
-    never blocks the shelf: warms in the background if cold."""
+def _mix_cards(body: Any) -> Dict[str, Dict[str, Any]]:
+    """discover's for-you answer as cards, by key"""
+    cards = {}
+    for mix in (body or {}).get("mixes") or []:
+        key = str(mix.get("key") or "").replace("_", "-")
+        tracks = [t for t in mix.get("tracks") or [] if isinstance(t, dict)]
+        if key and tracks:
+            cards[key] = _for_you_card(key, mix.get("name") or key, mix.get("subtitle") or "", tracks)
+    return cards
+
+
+def _keep_shelf(db: Any, pid: int, lang: str, cards: Dict[str, Dict[str, Any]]) -> None:
+    if len(_for_you_shelves) >= 64:
+        _for_you_shelves.pop(next(iter(_for_you_shelves)), None)
+    _for_you_shelves[(_db_key(db), int(pid), lang)] = (time.monotonic(), cards)
+
+
+def _on_discover(pid: int, lang: str) -> Dict[str, Dict[str, Any]]:
+    """the mixes the discover page serves this profile right now in this
+    language, or the ones its warmer kept on disk from before a restart. {}
+    when it has none"""
     import sys
-    cards: Dict[str, Dict[str, Any]] = {}
     dr = sys.modules.get("api.discover_routes")
     cache = getattr(dr, "_DISCOVER_SHELF_CACHE", None) if dr else None
-    if isinstance(cache, dict):
+    if not isinstance(cache, dict):
+        return {}
+
+    def served() -> Dict[str, Dict[str, Any]]:
         now = time.time()
         for k, v in list(cache.items()):
             try:
-                if k[0] != "get_for_you_mixes" or k[2] != pid or v[0] <= now or v[1][1] != 200:
-                    continue
-                body = json.loads(v[1][0])
+                if (k[0] == "get_for_you_mixes" and k[2] == pid and k[4] == lang
+                        and v[0] > now and v[1][1] == 200):
+                    return _mix_cards(json.loads(v[1][0]))
             except Exception:  # noqa: BLE001 - not a shape we know
                 continue
-            for mix in body.get("mixes") or []:
-                key = str(mix.get("key") or "").replace("_", "-")
-                tracks = [t for t in mix.get("tracks") or [] if isinstance(t, dict)]
-                if key and tracks:
-                    cards[key] = _for_you_card(key, mix.get("name") or key, mix.get("subtitle") or "", tracks)
-            break
+        return {}
+
+    cards = served()
+    if not cards:
+        try:
+            if dr._kept_shelf(dr.shelf_key("get_for_you_mixes", "/api/discover/for-you?", pid,
+                                           dr._discover_taste_key(), lang)):
+                return served()
+        except Exception:  # noqa: BLE001 - outside a request, or nothing kept
+            logger.debug("no kept for-you mixes", exc_info=True)
+    return cards
+
+
+def _for_you_shelf(db: Any, pid: int) -> List[Dict[str, Any]]:
+    """on repeat, repeat rewind, blends and the rest, as the discover page last
+    served them (its warmer keeps that answer per profile) or as last made or
+    opened here. never blocks the shelf: older ones are made again in the
+    background and shown until then."""
+    from core.i18n import request_language
     dbk = _db_key(db)
-    for (d, p, key), (at, card) in list(_for_you_seen.items()):
-        if d == dbk and p == pid and time.monotonic() - at < _FOR_YOU_TTL:
+    lang = request_language()
+    cards = _on_discover(pid, lang)
+    if cards:
+        _keep_shelf(db, pid, lang, cards)
+    else:
+        at, kept = _for_you_shelves.get((dbk, int(pid), lang), (None, {}))
+        age = time.monotonic() - at if at is not None else None
+        cards = {k: c for k, c in kept.items() if k != "moment" or age < _MOMENT_TTL}
+        if age is None or age >= _FOR_YOU_TTL:
+            _warm_for_you_bg(db, pid, lang)
+        if not cards and lang != "en":
+            # named in english for the moment it takes to make them in theirs
+            cards = _on_discover(pid, "en")
+    cards = dict(cards)
+    for (d, p, key, said), (at, card) in list(_for_you_seen.items()):
+        if d == dbk and p == pid and said == lang and time.monotonic() - at < _FOR_YOU_TTL:
             cards.setdefault(key, card)
-    if "on-repeat" not in cards or "repeat-rewind" not in cards:
-        _warm_for_you_bg(db, pid)
-    order = {"on-repeat": 0, "repeat-rewind": 1}
-    return sorted(cards.values(), key=lambda c: (order.get(c["key"], 2), c["key"]))
+    order = {"moment": 0, "on-repeat": 1, "repeat-rewind": 2, "rediscover": 3}
+    return sorted(cards.values(), key=lambda c: (order.get(c["key"], 4), c["key"]))
 
 
-def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
+def _moment_key(key: str) -> Optional[str]:
+    """this shelf's key ("era-1990-trip-hop") as core/personalized/moments.py
+    writes it, None when it isn't one of its mixes"""
+    from core.personalized.moments import is_key
+    own = re.sub(r"^era-(\d{4})-", r"era_\1_", re.sub(r"^best-", "best_", key))
+    return own if is_key(own) else None
+
+
+def _for_you_open(db: Any, pid: int, key: str, *, lang: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """one for-you mix, made now off listening history"""
+    from core.i18n import request_language
     from core.listening_scope import listening_owner
     from core.personalized import for_you as F
+    lang = lang or request_language()
     owner = listening_owner(db, pid)
     m = re.match(r"^blend-(\d+)$", key)
+    if _moment_key(key):
+        from core.personalized.moments import one
+        made = one(db, pid, _moment_key(key))
+        if not made:
+            return None
+        word = F.localized([made], lang=lang)[0]
+        card = _for_you_card(key, word["name"], word["subtitle"], word["tracks"])
+        return _keep_for_you(db, pid, key, card, lang)
     if key not in _FOR_YOU and not m:
         return None
     if m:
@@ -541,13 +645,22 @@ def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         return None
     if m:
         them = names.get(other, "Someone")
-        name, blurb = f"{names.get(int(pid), 'You')} + {them}", f"A blend of what you and {them} play"
+        me = names.get(int(pid), "You")
+        name, blurb = f"{me} + {them}", f"A blend of what you and {them} play"
+        spec = {"kind": "blend", "me": me, "them": them}
     else:
         name, blurb = _FOR_YOU[key]
-    card = _for_you_card(key, name, blurb, [_owned_row(r) for r in rows])
+        spec = F.spec_of(key.replace("-", "_"))
+    word = F.localized([{"name": name, "subtitle": blurb, "i18n": spec}], lang=lang)[0]
+    return _keep_for_you(db, pid, key,
+                         _for_you_card(key, word["name"], word["subtitle"], [_owned_row(r) for r in rows]),
+                         lang)
+
+
+def _keep_for_you(db: Any, pid: int, key: str, card: Dict[str, Any], lang: str) -> Dict[str, Any]:
     if len(_for_you_seen) >= 64:
         _for_you_seen.pop(next(iter(_for_you_seen)))
-    _for_you_seen[(_db_key(db), int(pid), key)] = (time.monotonic(), card)
+    _for_you_seen[(_db_key(db), int(pid), key, lang)] = (time.monotonic(), card)
     return card
 
 
@@ -631,10 +744,11 @@ def _flow_tiles(db: Any, pid: int, *, hide_explicit: bool = False) -> List[str]:
     clean = " AND COALESCE(t.explicit, 0) = 0" if hide_explicit else ""
     try:
         owner = listening_owner(db, pid)
+        from core.personalized.left_out import plays_from
         with db._get_connection() as conn:
             rows = conn.execute(
                 "SELECT t.album_id, COUNT(*) AS n FROM ("
-                " SELECT lib2_track_id, played_at FROM listening_history"
+                f" SELECT lib2_track_id, played_at FROM {plays_from(conn)}"
                 " WHERE profile_id = ? AND lib2_track_id IS NOT NULL"
                 " ORDER BY played_at DESC LIMIT 500) h"
                 " JOIN lib2_tracks t ON t.id = h.lib2_track_id"
@@ -662,10 +776,12 @@ _FAMILIES: Tuple[Tuple[str, Callable[[Any, int], List[Dict[str, Any]]]], ...] = 
     ("daily-", _daily),
     ("for-you", _for_you_shelf),
     ("mood-", _moods),
+    ("sound-", _sounds),
     ("curated-", _curated),
     ("listening-mix", _listening_mix),
     ("seasonal-", _seasonal),
     ("picks-", _picks),
+    ("person-", _people),
     ("lb-", _listenbrainz),
 )
 
@@ -739,7 +855,7 @@ def _find(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         if not _has_history(db, pid):
             return None
         card = _card("flow", "Flow", "Your songs, nonstop", "made", _flow_tracks(db, pid), owned=True)
-    elif key in _FOR_YOU or key.startswith("blend-"):
+    elif key in _FOR_YOU or key.startswith("blend-") or _moment_key(key):
         card = _for_you_open(db, pid, key)
     elif key.startswith("lb-"):
         try:
@@ -747,6 +863,8 @@ def _find(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         except ValueError:
             return None
         card = next(iter(_listenbrainz(db, pid, only=only)), None)
+    elif key.startswith("person-"):
+        card = next(iter(_people(db, pid, only=key)), None)
     else:
         card = None
         for prefix, family in _FAMILIES:

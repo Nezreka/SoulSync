@@ -759,8 +759,10 @@ function refreshMusicRequestsBadge() {
             const admin = !!(typeof currentProfile !== 'undefined' && currentProfile
                 && (currentProfile.is_admin || currentProfile.id === 1));
             const n = admin ? (d.pending || 0) : (d.updates || 0);
-            badge.textContent = n > 99 ? '99+' : String(n);
+            badge.textContent = String(n);
             badge.classList.toggle('hidden', !n);
+            // waiting on this profile to answer: amber, and the dashboard row (#2821)
+            window.reportRequestsPending?.('music', (admin || d.moderator) ? (d.pending || 0) : 0);
             // nothing waiting and nothing on the way = no button (#2593)
             if (nav) nav.classList.toggle('nav-idle', !(d.pending || d.updates || d.active));
         })
@@ -961,14 +963,24 @@ function initializeWebSocket() {
 
     // Soulseek chat push (badges + PM toasts live in chat.js; guard: the
     // module owns all chat state, core.js only routes the events)
+    // the React chat page (webui/src/routes/chat) listens for the same pushes
+    // as window events, the way the other ported pages do
+    function _chatToReact(name, d) {
+        try { window.dispatchEvent(new CustomEvent(name, { detail: d })); } catch (e) { /* old browser */ }
+    }
     socket.on('chat:room_message', function (d) {
         if (window.ChatPage && ChatPage.onRoomMessages) ChatPage.onRoomMessages(d);
+        _chatToReact('ss:chat-room-message', d);
     });
     socket.on('chat:unread', function (d) {
         if (window.ChatPage && ChatPage.onUnread) ChatPage.onUnread(d);
+        _chatToReact('ss:chat-unread', d);
     });
     socket.on('chat:room_protocol', function (d) {
+        // chat.js answers the room's bus off the page (share offers, an
+        // opponent's game); the page, while it's up, from the window event
         if (window.ChatPage && ChatPage.onRoomProtocol) ChatPage.onRoomProtocol(d);
+        _chatToReact('ss:chat-room-protocol', d);
     });
 
     // Phase 2 event listeners (dashboard pollers)
@@ -1001,6 +1013,8 @@ function initializeWebSocket() {
     socket.on('enrichment:soulid', (data) => updateSoulIDStatusFromData(data));
     socket.on('enrichment:listening-stats', () => { }); // Status only, no UI update needed
     socket.on('library:changed', (data) => window.dispatchEvent(new CustomEvent('ss:library-changed', { detail: data })));
+    // the player: one of your browsers drives another (-engine/driven.ts)
+    socket.on('player:remote', (data) => window.dispatchEvent(new CustomEvent('ss:player-remote', { detail: data })));
     socket.on('repair:progress', (data) => { qaSignal('tools'); updateRepairJobProgressFromData(data); if (typeof updateMusicRepairTask === 'function') updateMusicRepairTask(data); });
     // Server Activity live push — feed the open drawer (Tautulli replacement)
     socket.on('activity:update', (data) => {
@@ -1113,6 +1127,9 @@ function initializeWebSocket() {
     socket.on('collections:sync', (data) => { if (typeof updateCollectionSyncTask === 'function') updateCollectionSyncTask(data); });
     socket.on('collections:artwork', (data) => { if (typeof updateCollectionArtTask === 'function') updateCollectionArtTask(data); });
     socket.on('video:bulk', (data) => { if (typeof updateVideoBulkTask === 'function') updateVideoBulkTask(data); });
+    // a job started, changed or finished somewhere (#2769): the bell and an
+    // open Activity drawer read their own list again; the nudge carries nothing
+    socket.on('jobs:changed', () => { window.dispatchEvent(new CustomEvent('ss:jobs-changed')); });
     // the video tools page is React now (/tools?media=video): hand the frame
     // over the same ss: seam the music maintenance hero listens on.
     socket.on('video:repair:progress', (data) => { window.dispatchEvent(new CustomEvent('ss:video-repair-progress', { detail: data })); });

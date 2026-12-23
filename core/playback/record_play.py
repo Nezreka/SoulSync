@@ -24,6 +24,7 @@ def record_play(db: Any, profile_id: Optional[int], track: Dict[str, Any], *, pl
                 context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """{"play_id": id|None, "private": bool, "skipped": bool}."""
     from core.listening_scope import listening_owner
+    from core.personalized.left_out import context_of
     from core.personalized.listening_privacy import in_private_session, private_context
     from core.playback.play_log import build_play_event
 
@@ -34,6 +35,7 @@ def record_play(db: Any, profile_id: Optional[int], track: Dict[str, Any], *, pl
         return {"play_id": None, "private": True, "skipped": True}
     owner = listening_owner(db, profile_id)
     event["profile_id"] = owner
+    event["context"] = context_of(context)
     play_id = db.record_web_player_play(event)
     if eligible and play_id:
         try:
@@ -45,12 +47,16 @@ def record_play(db: Any, profile_id: Optional[int], track: Dict[str, Any], *, pl
 
 
 def now_playing(db: Any, config_manager: Any, profile_id: Optional[int], track: Dict[str, Any],
-                context: Optional[Dict[str, Any]] = None) -> int:
+                context: Optional[Dict[str, Any]] = None, *, beats: bool = False) -> int:
     """tell this profile's scrobble accounts what started. never during a
     private session, or from a playlist that doesn't count plays. how many
-    account sets were queued."""
+    account sets were queued. ``beats``: the player says where it is every
+    few seconds (core/player/presence.py), so there's nothing to remember."""
     from core.personalized.listening_privacy import in_private_session, private_context
     from core.playback.now_playing import queue_now_playing
+    if not beats:
+        from core.playback import playing
+        playing.say(profile_id, track, context=context)
     if in_private_session(db, profile_id) or private_context(db, profile_id, context):
         return 0
     return queue_now_playing(db, config_manager, profile_id, track)

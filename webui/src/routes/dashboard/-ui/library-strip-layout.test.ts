@@ -103,10 +103,4 @@ describe('the library strip wraps instead of clipping', () => {
     // a later or more specific `nowrap` would silently undo it.
     expect(values).not.toContain('nowrap');
   });
-
-  it('styles the review badge and the group divider it renders', () => {
-    expect(css).toMatch(/\.library-status-btn-badge\s*\{/);
-    expect(css).toMatch(/\.library-status-btn-attention\s*\{/);
-    expect(css).toMatch(/\.library-status-divider\s*\{/);
-  });
 });

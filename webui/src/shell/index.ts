@@ -34,9 +34,9 @@ import {
   unblockEntry,
 } from './blocklist';
 import { installBuildCheck } from './build-check';
-import { patchChatMessages } from './chat-morph';
 import { refreshDiscoverInboxBadge, startDiscoverInboxBadge } from './discover-inbox-badge';
 import { installFeatures } from './features';
+import { askForSeekableFlac } from './flac-seek';
 import { initGuestSignIn } from './guest-signin';
 import {
   _handoffLibrarySearchToEnhancedSearch,
@@ -65,6 +65,7 @@ import {
   saveMyAccountToken,
 } from './my-accounts';
 import { installMyPermissions } from './my-permissions';
+import { installNavBadges, reportRequestsPending } from './nav-badges';
 import { initOidcOnlyAdmin, refreshOidcOnlySettingsStatus } from './oidc-only';
 import { initOidcAdminStatus, initOidcSignIn } from './oidc-signin';
 import {
@@ -161,10 +162,10 @@ export const SHELL_WINDOW_EXPORTS = {
   _mlmSaveMatch,
   _mlmDeleteMatch,
   // server-activity.js (ported aug 26): self-assigns window.ServerActivity
-  // chat.js renderMessages patches the list instead of rebuilding it (sept 24)
-  patchChatMessages,
   // the Discover inbox badge (sept 26)
   refreshDiscoverInboxBadge,
+  // the sidebar's count badges: requests waiting on you go amber (#2821)
+  reportRequestsPending,
   // the sidebar weather line + particle scene (oct 6)
   initSidebarWeather,
   // re-runnable boot, called from settings.js after a location/enabled change
@@ -202,11 +203,15 @@ installStepUp();
 window.addEventListener('ss:webui-profile-context-changed', () => void initProxyLink());
 // a tab left open across a server update offers a reload (never forces one)
 installBuildCheck();
+// before anything plays: safari needs its flac in an mp4 to seek in it
+askForSeekableFlac();
 // window.SoulSyncPerms (#2166): what this profile may do, from the server
 installMyPermissions();
 // the Settings page's keyboard, and password managers kept off its fields
 startSettingsShell();
 startDiscoverInboxBadge();
+// sidebar counts read 18,467, not a squeezed 18467 (#2822)
+installNavBadges();
 initSidebarWeather();
 const onReady = () => {
   initWeatherPreviewSettings();

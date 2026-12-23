@@ -17,7 +17,7 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -437,8 +437,14 @@ def list_quarantine_entries(
 def get_quarantine_entry_context(quarantine_dir: str, entry_id: str) -> Dict[str, Any]:
     """The sidecar's embedded pipeline ``context`` dict for one entry.
     Returns {} for thin/legacy sidecars, missing entries or read errors."""
-    _, sidecar_path = _resolve_entry_paths(quarantine_dir, entry_id)
-    if not sidecar_path or not os.path.isfile(sidecar_path):
+    # an id is a file name in the folder, never a path (it comes from a url)
+    if not entry_id or os.path.basename(entry_id) != entry_id or entry_id in ('.', '..'):
+        return {}
+    # the sidecar's name is the id. looking the audio file up as well lists
+    # the whole folder, and the usenet monitor asks for every entry in it:
+    # 750 entries were 750 listings of 1,500 names per cycle
+    sidecar_path = os.path.join(quarantine_dir, f"{entry_id}.json")
+    if not os.path.isfile(sidecar_path):
         return {}
     try:
         with open(sidecar_path, encoding="utf-8") as f:
@@ -448,6 +454,46 @@ def get_quarantine_entry_context(quarantine_dir: str, entry_id: str) -> Dict[str
     except Exception as exc:
         logger.debug("quarantine context read failed for %s: %s", entry_id, exc)
         return {}
+
+
+# reduced contexts per folder: {folder: {entry id: ((mtime_ns, size), reduced)}}
+_reduced_contexts: Dict[str, Dict[str, Tuple[Tuple[int, int], Any]]] = {}
+
+
+def list_reduced_contexts(quarantine_dir: str,
+                          reduce: Callable[[Dict[str, Any]], Any]) -> List[Dict[str, Any]]:
+    """``[{"id", "context": reduce(context)}]`` for every quarantined file,
+    newest first like :func:`list_quarantine_entries`.
+
+    For a caller that asks again and again and needs a little of each context:
+    a sidecar is parsed once and again only when its mtime or size changes.
+    Pass the same ``reduce`` for a folder each time; what it returned is kept."""
+    if not quarantine_dir or not os.path.isdir(quarantine_dir):
+        _reduced_contexts.pop(str(quarantine_dir), None)
+        return []
+    kept = _reduced_contexts.get(str(quarantine_dir), {})
+    fresh: Dict[str, Tuple[Tuple[int, int], Any]] = {}
+    entries: List[Dict[str, Any]] = []
+    for name in os.listdir(quarantine_dir):
+        if not name.endswith(_QUARANTINE_SUFFIX):
+            continue
+        entry_id = _entry_id_from_filename(name)
+        try:
+            st = os.stat(os.path.join(quarantine_dir, f"{entry_id}.json"))
+            stamp: Optional[Tuple[int, int]] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            stamp = None
+        hit = kept.get(entry_id)
+        if stamp is not None and hit is not None and hit[0] == stamp:
+            reduced = hit[1]
+        else:
+            reduced = reduce(get_quarantine_entry_context(quarantine_dir, entry_id))
+        if stamp is not None:
+            fresh[entry_id] = (stamp, reduced)
+        entries.append({"id": entry_id, "context": reduced})
+    _reduced_contexts[str(quarantine_dir)] = fresh
+    entries.sort(key=lambda e: e["id"], reverse=True)
+    return entries
 
 
 def _extract_context_thumb(ctx: Dict[str, Any]) -> str:
@@ -640,7 +686,14 @@ def get_quarantine_entry_stream_info(
     return file_path, extension
 
 
-def _move_with_retry(src: str, dst: str, attempts: int = 4, delay: float = 0.4) -> bool:
+def _move_with_retry(
+    src: str,
+    dst: str,
+    attempts: int = 4,
+    delay: float = 0.4,
+    *,
+    error_out: Optional[List[str]] = None,
+) -> bool:
     """Move a file, retrying briefly on transient OS locks.
 
     On Windows a still-open read handle (e.g. the in-app quarantine preview
@@ -659,7 +712,82 @@ def _move_with_retry(src: str, dst: str, attempts: int = 4, delay: float = 0.4) 
             if i < attempts - 1:
                 time.sleep(delay)
     logger.error("move failed after %d attempts: %s -> %s: %s", attempts, src, dst, last_exc)
+    if error_out is not None and last_exc is not None:
+        error_out.append(str(last_exc))
     return False
+
+
+def approve_quarantine_entry_detailed(
+    quarantine_dir: str,
+    entry_id: str,
+    restore_dir: str,
+) -> Tuple[Optional[Tuple[str, Dict[str, Any], str]], Optional[str], int]:
+    """Like :func:`approve_quarantine_entry`, plus the failure reason and HTTP status.
+
+    Returns ``(result, error_message, status_code)`` where ``result`` is
+    ``(restored_file_path, context, trigger)`` on success (``error_message`` is
+    ``None``, ``status_code`` is ``200``), or ``result is None`` with the
+    specific cause so the API does not report a missing file or failed move as
+    a legacy thin sidecar.
+    """
+    file_path, sidecar_path = _resolve_entry_paths(quarantine_dir, entry_id)
+    if not file_path or not sidecar_path:
+        logger.warning("approve: entry %s missing file or sidecar", entry_id)
+        return (
+            None,
+            "Quarantined file or metadata sidecar not found (it may have already been processed or deleted).",
+            404,
+        )
+
+    try:
+        with open(sidecar_path, encoding="utf-8") as f:
+            sidecar = json.load(f)
+    except Exception as exc:
+        logger.error("approve: sidecar read failed for %s: %s", entry_id, exc)
+        return None, f"Could not read quarantine metadata sidecar: {exc}", 500
+
+    context = sidecar.get("context")
+    if not isinstance(context, dict):
+        logger.info("approve: entry %s has thin sidecar (no context) — caller should recover-to-staging", entry_id)
+        return (
+            None,
+            "Cannot one-click approve — entry has thin sidecar (no embedded context). Use 'Recover to Staging' instead.",
+            400,
+        )
+
+    trigger = str(sidecar.get("trigger", "unknown"))
+
+    original_name = sidecar.get("original_filename") or _restore_filename(os.path.basename(file_path))
+    os.makedirs(restore_dir, exist_ok=True)
+    restored_path = os.path.join(restore_dir, original_name)
+    restored_path = _ensure_unique_path(restored_path)
+
+    move_errors: List[str] = []
+    if not _move_with_retry(file_path, restored_path, error_out=move_errors):
+        logger.error("approve: failed to restore %s -> %s (file may still be in use)",
+                     file_path, restored_path)
+        detail = move_errors[-1] if move_errors else "file may still be in use"
+        return None, f"Could not restore quarantined file to {restore_dir} ({detail}).", 500
+
+    try:
+        os.remove(sidecar_path)
+    except OSError as exc:
+        logger.warning("approve: failed to remove sidecar %s: %s", sidecar_path, exc)
+
+    # NOTE approve does NOT unblock the source, on purpose.
+    #
+    # it's tempting: the user looked at the file and said import it, so calling
+    # it bad afterwards feels wrong. but work through both outcomes. if the
+    # re-import lands, the track is in the library and nobody searches for it
+    # again, so the block never costs anything. if it doesn't land, the track is
+    # still wanted, and the block is the only thing making the next search pick
+    # a DIFFERENT source instead of the same broken file.
+    #
+    # that second case is the bug TheHomeGuy reported, he approved the same
+    # songs about five times. unblocking here would leave it exactly as it was.
+    # the block is one specific (uploader, file), not the uploader, so nothing
+    # else that person shares is affected.
+    return (restored_path, context, trigger), None, 200
 
 
 def approve_quarantine_entry(
@@ -683,54 +811,10 @@ def approve_quarantine_entry(
           — caller should fall back to `recover_to_staging` instead)
         - the file move fails
     """
-    file_path, sidecar_path = _resolve_entry_paths(quarantine_dir, entry_id)
-    if not file_path or not sidecar_path:
-        logger.warning("approve: entry %s missing file or sidecar", entry_id)
-        return None
-
-    try:
-        with open(sidecar_path, encoding="utf-8") as f:
-            sidecar = json.load(f)
-    except Exception as exc:
-        logger.error("approve: sidecar read failed for %s: %s", entry_id, exc)
-        return None
-
-    context = sidecar.get("context")
-    if not isinstance(context, dict):
-        logger.info("approve: entry %s has thin sidecar (no context) — caller should recover-to-staging", entry_id)
-        return None
-
-    trigger = str(sidecar.get("trigger", "unknown"))
-
-    original_name = sidecar.get("original_filename") or _restore_filename(os.path.basename(file_path))
-    os.makedirs(restore_dir, exist_ok=True)
-    restored_path = os.path.join(restore_dir, original_name)
-    restored_path = _ensure_unique_path(restored_path)
-
-    if not _move_with_retry(file_path, restored_path):
-        logger.error("approve: failed to restore %s -> %s (file may still be in use)",
-                     file_path, restored_path)
-        return None
-
-    try:
-        os.remove(sidecar_path)
-    except OSError as exc:
-        logger.warning("approve: failed to remove sidecar %s: %s", sidecar_path, exc)
-
-    # NOTE approve does NOT unblock the source, on purpose.
-    #
-    # it's tempting: the user looked at the file and said import it, so calling
-    # it bad afterwards feels wrong. but work through both outcomes. if the
-    # re-import lands, the track is in the library and nobody searches for it
-    # again, so the block never costs anything. if it doesn't land, the track is
-    # still wanted, and the block is the only thing making the next search pick
-    # a DIFFERENT source instead of the same broken file.
-    #
-    # that second case is the bug TheHomeGuy reported, he approved the same
-    # songs about five times. unblocking here would leave it exactly as it was.
-    # the block is one specific (uploader, file), not the uploader, so nothing
-    # else that person shares is affected.
-    return restored_path, context, trigger
+    result, _error, _status = approve_quarantine_entry_detailed(
+        quarantine_dir, entry_id, restore_dir
+    )
+    return result
 
 
 def recover_to_staging(

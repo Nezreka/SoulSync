@@ -68,3 +68,31 @@ describe('#2548: shift ranges in a moving window', () => {
     expect(screen.getByText('6 selected')).toBeTruthy();
   });
 });
+/**
+ * follow-up to #2788: a search lists wishlisted and enriched tracks with no
+ * file. a shift range or "Select shown" must never take one: the bulk delete
+ * that follows acts on whatever is selected.
+ */
+describe('unowned search hits stay out of a selection', () => {
+  it('skips them in a shift range and in Select shown', () => {
+    server.use(
+      http.get('*/api/library/v2/ui-preferences', () => HttpResponse.json({ success: true })),
+    );
+    const client = createTestQueryClient();
+    const unowned = (n: number) =>
+      ({ ...song(n), file_path: '', file_ids: [], format: '', copies: 0 }) as LibrarySong;
+    const songs = [song(1), unowned(2), unowned(3), song(4)];
+    render(
+      <QueryClientProvider client={client}>
+        <LibrarySongList songs={songs} isAdmin onChanged={() => {}} search={SEARCH} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByLabelText('Select Song 1'));
+    fireEvent.click(screen.getByLabelText('Select Song 4'), { shiftKey: true });
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    fireEvent.click(screen.getByText('Deselect shown'));
+    fireEvent.click(screen.getByLabelText('Select Song 1'));
+    fireEvent.click(screen.getByText('Select shown'));
+    expect(screen.getByText('2 selected')).toBeTruthy();
+  });
+});

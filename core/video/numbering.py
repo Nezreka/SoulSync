@@ -284,6 +284,31 @@ def regroup_season(db: Any, tvdb_id: Any, season: int, episodes: Sequence[Dict[s
 _RUN_FORMATS = ("", "TV", "TV_SHORT", "ONA")
 
 
+# how many episodes past the aired ones TMDB may already list for an entry
+# that is still airing (about one cour announced ahead)
+OPEN_TAIL_AHEAD = 13
+
+
+def _open_tail(row: Dict[str, Any], leftover: int) -> bool:
+    """the last entry of a split has no AniList count because it's still
+    airing or not out yet, and the episodes TMDB has for it fit that: at least
+    the ones already aired, at most a cour more."""
+    if _int_or_none(row.get("episodes")) or leftover <= 0:
+        return False
+    if str(row.get("status") or "").upper() not in ("RELEASING", "NOT_YET_RELEASED"):
+        return False
+    nxt = _int_or_none(row.get("next_episode"))
+    aired = max(0, nxt - 1) if nxt else 0
+    return aired <= leftover <= aired + OPEN_TAIL_AHEAD
+
+
+def _int_or_none(v: Any) -> Optional[int]:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def anilist_regroup(season: int, episodes: Sequence[Dict[str, Any]],
                     entries: Sequence[Dict[str, Any]]):
     """split one lumped TMDB season by the AniList entries it holds.
@@ -302,7 +327,8 @@ def anilist_regroup(season: int, episodes: Sequence[Dict[str, Any]],
       here and there (Tokyo Revengers, Re:Zero). the counts are believed when
       something bears them out: a map entry further on that starts exactly
       where the counts say, or the counts ending exactly on the season's last
-      episode.
+      episode, or ending where the next entry starts when that entry is
+      still airing and TMDB holds only its first few episodes (Mashle).
     - an entry that starts past the season's last episode hasn't reached TMDB
       yet (The Apothecary Diaries' next cour). it is left out, and no longer
       keeps the seasons before it from splitting.
@@ -373,8 +399,15 @@ def anilist_regroup(season: int, episodes: Sequence[Dict[str, Any]],
             break
         counted.append((start, row))
     if usable:
-        last_count = _n(counted[-1][1].get("episodes"))
-        if last_count and counted[-1][0] + last_count == total:
+        last = counted[-1]
+        last_count = _n(last[1].get("episodes"))
+        if last_count and last[0] + last_count == total:
+            borne_out = True
+        elif not borne_out and len(counted) > 1 and _open_tail(last[1], total - last[0]):
+            # the newest entry is still airing or not out yet, so AniList has
+            # no count for it, but every one before it does and they end where
+            # TMDB's extra episodes begin (Mashle: 12 + 12, then TMDB already
+            # lists the third season's first episode as S1E25)
             borne_out = True
     runs = counted if (usable and borne_out and len(counted) > 1) else None
 

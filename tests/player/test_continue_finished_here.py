@@ -115,3 +115,11 @@ def test_up_next_never_offers_an_episode_finished_here(tmp_path):
     finished = {("episode", "242745"): FINISHED}
     items = progress.merge_media_server_continue([], vdb, None, ["episode"], 50, finished_here=finished)
     assert ("episode", "242745") not in _ids(items)
+
+
+def test_dismissed_server_resume_stays_hidden_until_new_playback(tmp_path):
+    vdb = _video_db(tmp_path, ep_viewed_at="2026-11-27 22:00:00", movie_viewed_at="2026-11-27 22:00:00")
+    keys = {("movie", "7311"), ("episode", "242745")}
+    for stamp, expected in [(FINISHED, set()), (FINISHED - 86400, keys)]:
+        hidden = dict.fromkeys(keys, stamp)
+        assert _ids(progress.merge_media_server_continue([], vdb, None, [], 50, dismissed=hidden)) == expected

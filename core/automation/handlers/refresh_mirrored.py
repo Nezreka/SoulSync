@@ -13,7 +13,8 @@ source, leaving the handler responsible only for:
 - the Spotify-public → authenticated-Spotify fallback (uses the
   ``spotify`` adapter when the user is signed in so the mirror keeps
   album art),
-- the Tidal-not-authenticated skip log type (vs error),
+- a source that's gone, private or signed out: said once, kept on the
+  playlist for the card, and not asked again every run,
 - preserving existing per-track ``extra_data`` on tracks that survive
   the refresh, and
 - emitting the ``playlist_changed`` automation event when the track
@@ -29,7 +30,8 @@ from core.automation.deps import AutomationDeps
 from core.profile_context import get_background_profile
 from core.playlists.source_refs import URL_BACKED_SOURCES, require_refresh_url
 from core.playlists.sources import PlaylistDetail, to_mirror_track_dict
-from core.playlists import auto_identify
+from core.personalized import recipe_playlist
+from core.playlists import auto_identify, smart, source_state
 from core.playlists.user_playlists import has_upstream
 from core.playlists.sources.base import (
     SOURCE_SPOTIFY,
@@ -111,7 +113,9 @@ def auto_refresh_mirrored(config: Dict[str, Any], deps: AutomationDeps) -> Dict[
     else:
         return {'status': 'error', 'reason': 'No playlist specified'}
 
-    refreshed, errors = _refresh_playlists(playlists, db, deps, auto_id, skip_discovery)
+    # a click on Refresh asks now, whatever the last runs found
+    refreshed, errors = _refresh_playlists(playlists, db, deps, auto_id, skip_discovery,
+                                           look_now=bool(config.get('user_initiated')))
     # the pipeline puts these in its result, so a run that refreshed nothing
     # doesn't read as a clean one (#2147)
     return {'status': 'completed', 'refreshed': str(refreshed), 'errors': str(len(errors)),
@@ -171,6 +175,7 @@ def _refresh_playlists(
     deps: AutomationDeps,
     auto_id: Optional[str],
     skip_discovery: bool,
+    look_now: bool = False,
 ) -> tuple:
     """Refresh these mirrors; returns (refreshed count, error messages)."""
     # Filter out mirrors that can't be refreshed (nothing upstream to pull).
@@ -179,10 +184,13 @@ def _refresh_playlists(
     refreshed = 0
     errors: List[str] = []
     last_read: Dict[str, float] = {}
+    missing = _MissingSources(playlists, db, deps, auto_id, errors, look_now)
     for idx, pl in enumerate(playlists):
         try:
             source = pl.get('source', '')
             source_id = pl.get('source_playlist_id', '')
+            if missing.leaves_out(pl):
+                continue
             _pace(source, last_read)
             deps.update_progress(
                 auto_id,
@@ -191,7 +199,17 @@ def _refresh_playlists(
                 current_item=pl.get('name', ''),
             )
 
-            detail = _fetch_detail(source, source_id, pl, deps, auto_id)
+            if smart.is_smart(pl):
+                refreshed += _refill(smart.refresh, pl, db, deps, auto_id, errors)
+                continue
+            if recipe_playlist.recipe_of(pl):
+                refreshed += _refill(recipe_playlist.refresh, pl, db, deps, auto_id, errors)
+                continue
+
+            with source_state.watch() as heard:
+                detail = _fetch_detail(source, source_id, pl, deps, auto_id)
+            if detail is None and missing.keeps(pl, heard.get('kind')):
+                continue
             if detail is None:
                 # _fetch_detail already logged the specific failure;
                 # mark the playlist as a generic refresh error so the
@@ -203,6 +221,11 @@ def _refresh_playlists(
                     log_type='error',
                 )
                 continue
+
+            # the songs that didn't load would leave the mirror, with their
+            # matches, and come back as new ones the next time
+            if detail.incomplete:
+                raise ValueError("only part of it loaded, so your songs were kept. it's read again next time")
 
             # Sources that return MB-metadata-only tracks (LB, Last.fm)
             # mark them ``needs_discovery=True``. Hand them to the
@@ -245,6 +268,101 @@ def _refresh_playlists(
                 log_type='error',
             )
     return refreshed, errors
+
+
+class _MissingSources:
+    """the playlists of one run whose own service won't hand them over.
+
+    each is told once and kept on its row for the card. a gone one rests for
+    days instead of failing every run, and an account that's signed out is one
+    line for all its playlists. their songs stay either way."""
+
+    def __init__(self, playlists: List[Dict[str, Any]], db: Any, deps: AutomationDeps,
+                 auto_id: Optional[str], errors: List[str], look_now: bool):
+        self._playlists, self._db, self._deps = playlists, db, deps
+        self._auto_id, self._errors, self._look_now = auto_id, errors, look_now
+        self._signed_out: set = set()
+
+    def leaves_out(self, pl: Dict[str, Any]) -> bool:
+        """nothing to ask this time"""
+        source = pl.get('source')
+        if source in self._signed_out:
+            return self.keeps(pl, source_state.SIGNED_OUT)
+        state = pl.get('source_problem')
+        if self._look_now or not source_state.resting(state):
+            return False
+        self._log(f'"{pl.get("name", "")}": {source_state.words(state["kind"], source)["text"]}, '
+                  'looking again another day', 'skip')
+        return True
+
+    def keeps(self, pl: Dict[str, Any], kind: Optional[str]) -> bool:
+        """False when nobody knows why it brought nothing: a plain failed read"""
+        source = pl.get('source')
+        if source not in source_state.NAMES:
+            return False
+        if not kind:
+            adapter = self._deps.playlist_source_registry and \
+                self._deps.playlist_source_registry.get_source(source)
+            if not adapter or not adapter.needs_sign_in():
+                return False
+            kind = source_state.SIGNED_OUT
+        old = pl.get('source_problem') or {}
+        new = old.get('kind') != kind
+        try:
+            self._db.set_mirrored_playlist_source_problem(pl['id'], source_state.looked(old, kind))
+        except Exception as exc:  # noqa: BLE001 - the run goes on, only the card won't know
+            self._deps.logger.debug(f"source problem of {pl.get('id')} not kept: {exc}")
+        name, text = pl.get('name', ''), source_state.words(kind, source)['text']
+        if kind == source_state.SIGNED_OUT:
+            self._tell_signed_out(source, text)
+            if self._look_now:
+                self._errors.append(f'{name}: {text}')
+        elif new or self._look_now:
+            self._errors.append(f'{name}: {text}')
+            self._log(f'"{name}": {text}. Its songs stay', 'error')
+            if new:
+                _tell(text, f'"{name}" keeps its songs')
+        else:
+            self._log(f'"{name}": still {text[0].lower()}{text[1:]}', 'skip')
+        return True
+
+    def _tell_signed_out(self, source: str, text: str) -> None:
+        if source in self._signed_out:
+            return
+        self._signed_out.add(source)
+        mine = [p for p in self._playlists if p.get('source') == source]
+        which = f'"{mine[0].get("name", "")}"' if len(mine) == 1 else f'{len(mine)} playlists'
+        self._log(f"{text}: {which} can't be refreshed until then",
+                  'error' if self._look_now else 'skip')
+        if not any((p.get('source_problem') or {}).get('kind') == source_state.SIGNED_OUT for p in mine):
+            _tell(text, f"{which} can't be refreshed until then")
+
+    def _log(self, line: str, kind: str) -> None:
+        self._deps.update_progress(self._auto_id, log_line=line, log_type=kind)
+
+
+def _tell(title: str, text: str) -> None:
+    from core.runtime_state import add_activity_item
+    add_activity_item('', title, text)
+
+
+def _refill(refresh, pl: Dict[str, Any], db: Any, deps: AutomationDeps, auto_id: Optional[str],
+            errors: List[str]) -> int:
+    """one that fills itself: a smart playlist by its rules, a kept mix by its
+    recipe. nothing upstream is read, and no song fitting a smart playlist any
+    more is an empty playlist, not a failed read"""
+    name = pl.get('name', '')
+    got = refresh(db, pl)
+    if got.get('waiting') is not None:
+        deps.update_progress(auto_id, log_line=f'"{name}": waiting, your library is still being read', log_type='skip')
+        return 0
+    if got.get('problem'):
+        errors.append(f"{name}: {got['problem']}")
+        deps.update_progress(auto_id, log_line=f'"{name}": {got["problem"]}', log_type='error')
+        return 0
+    said = (f"{got['added']} in, {got['removed']} out" if got['changed'] else 'no change') + f" ({got['count']} songs)"
+    deps.update_progress(auto_id, log_line=f'"{name}": {said}', log_type='success')
+    return 1
 
 
 def _pace(source: str, last_read: Dict[str, float]) -> None:
@@ -332,10 +450,14 @@ def _fetch_detail(
         detail = _try_spotify_authed_for_public(playlist_input, deps)
         if detail is not None:
             return detail
+        source_state.forget()  # the public page may still have it
 
     # Tidal not-authed: soft-skip with a 'skip' log line, not an error.
     if source == SOURCE_TIDAL:
         tidal_source = registry.get_source(SOURCE_TIDAL)
+        if tidal_source is not None and tidal_source.needs_sign_in():
+            source_state.note(source_state.SIGNED_OUT)
+            return None
         if tidal_source is None or not tidal_source.is_authenticated():
             deps.logger.warning(
                 f"Tidal not authenticated — skipping refresh for '{pl.get('name', '')}'"
@@ -413,6 +535,14 @@ def _commit_refresh(
     old_ids = {t.get('source_track_id') for t in old_tracks if t.get('source_track_id')}
     new_ids = {t.get('source_track_id') for t in tracks if t.get('source_track_id')}
 
+    # #1656's rule, for refreshes too: an empty list over a mirror with songs
+    # is what a failed read looks like. keep the songs, count it as an error
+    if old_tracks and not tracks:
+        raise ValueError(
+            f"the source came back empty, so your {len(old_tracks)} songs were kept. "
+            "if the playlist really is empty, delete the mirror and add it again"
+        )
+
     # Preserve existing extra_data (matched_data + discovery state)
     # for tracks that still exist in the refreshed snapshot, unless
     # the adapter already provided fresh extra_data for that track.
@@ -433,8 +563,11 @@ def _commit_refresh(
         description=pl.get('description'),
         owner=pl.get('owner'),
         image_url=(mirror_kwargs or {}).get('source_image_url') or pl.get('image_url'),
+        **({'refill_of': pl['id']} if pl.get('id') else {}),
         **(mirror_kwargs or {}),
     )
+    if saved_id is None and pl.get('id') and not db.get_mirrored_playlist(pl['id']):
+        return 0        # deleted while its source was read: it stays deleted
     if identify and saved_id:
         auto_identify.request_if_unmatched(saved_id, tracks)
 

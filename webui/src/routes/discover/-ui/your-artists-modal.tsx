@@ -1,10 +1,10 @@
+import { useTranslation } from '@/i18n';
+
 import type { YourArtist } from '../-discover.your-artists';
 import type { ArtistsModalSort, ArtistsModalState } from '../-discover.your-artists-actions';
 import type { SourceLogos } from './your-artists-shelf';
 
 import {
-  ARTISTS_MODAL_EMPTY,
-  ARTISTS_MODAL_ERROR,
   ARTISTS_MODAL_FILTERS,
   ARTISTS_MODAL_SORTS,
   artistsModalPager,
@@ -59,6 +59,7 @@ export function YourArtistsModal({
   onOpenInfo,
   onToggleWatchlist,
 }: YourArtistsModalProps) {
+  const { t } = useTranslation();
   const pager = artistsModalPager(total ?? 0, state.page);
 
   return (
@@ -72,9 +73,13 @@ export function YourArtistsModal({
       <div className="ya-modal">
         <div className="ya-modal-header">
           <div>
-            <h2 className="ya-modal-title">Your Artists</h2>
+            <h2 className="ya-modal-title">
+              {t('discover.yourArtists.title', { defaultValue: 'Your Artists' })}
+            </h2>
             <p className="ya-modal-subtitle" id="ya-modal-subtitle">
-              {total === null ? 'Loading...' : artistsModalSubtitle(total)}
+              {total === null
+                ? t('discover.yourArtists.loading', { defaultValue: 'Loading...' })
+                : artistsModalSubtitle(total)}
             </p>
           </div>
           <button type="button" className="watch-all-close" onClick={onClose}>
@@ -86,7 +91,9 @@ export function YourArtistsModal({
             type="text"
             id="ya-modal-search"
             className="ya-modal-search"
-            placeholder="Search artists..."
+            placeholder={t('discover.yourArtists.searchPlaceholder', {
+              defaultValue: 'Search artists...',
+            })}
             value={state.search}
             onChange={(e) => onFilter({ search: e.target.value })}
           />
@@ -120,12 +127,16 @@ export function YourArtistsModal({
           {phase === 'loading' ? (
             <div className="cache-health-loading">
               <div className="watch-all-loading-spinner" />
-              <div>Loading...</div>
+              <div>{t('discover.yourArtists.loading', { defaultValue: 'Loading...' })}</div>
             </div>
           ) : phase === 'error' ? (
-            <div className="failed-mb-empty">{ARTISTS_MODAL_ERROR}</div>
+            <div className="failed-mb-empty">
+              {t('discover.yourArtists.modalError', { defaultValue: 'Failed to load' })}
+            </div>
           ) : artists.length === 0 ? (
-            <div className="failed-mb-empty">{ARTISTS_MODAL_EMPTY}</div>
+            <div className="failed-mb-empty">
+              {t('discover.yourArtists.modalEmpty', { defaultValue: 'No artists found' })}
+            </div>
           ) : (
             <div className="ya-modal-grid">
               {artists.map((artist) => (
@@ -152,7 +163,7 @@ export function YourArtistsModal({
                 disabled={pager.prevDisabled}
                 onClick={() => onPage(state.page - 1)}
               >
-                Prev
+                {t('discover.yourArtists.prevPage', { defaultValue: 'Prev' })}
               </button>
               <span>{pager.label}</span>
               <button
@@ -161,7 +172,7 @@ export function YourArtistsModal({
                 disabled={pager.nextDisabled}
                 onClick={() => onPage(state.page + 1)}
               >
-                Next
+                {t('discover.yourArtists.nextPage', { defaultValue: 'Next' })}
               </button>
             </div>
           )}

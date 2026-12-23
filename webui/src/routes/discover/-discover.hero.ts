@@ -9,6 +9,8 @@
  * reimplementation of them.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { RecommendedArtist } from './-discover.recommended';
 import type { DiscoverHeroArtist } from './-discover.types';
 
@@ -48,7 +50,9 @@ export function heroPopularityClass(popularity: number): 'high' | 'medium' | 'lo
 /** the band in words, beside the meter: numbers need reading, words don't. */
 export function heroPopularityWords(popularity: number): string {
   const band = heroPopularityClass(popularity);
-  return band === 'high' ? 'Well known' : band === 'medium' ? 'Rising' : 'Under the radar';
+  if (band === 'high') return i18nT('discover.hero.popularityHigh', { defaultValue: 'Well known' });
+  if (band === 'medium') return i18nT('discover.hero.popularityMedium', { defaultValue: 'Rising' });
+  return i18nT('discover.hero.popularityLow', { defaultValue: 'Under the radar' });
 }
 
 /** At most three genre tags — `artist.genres.slice(0, 3)`, line 492. */
@@ -69,7 +73,9 @@ export function heroGenres(artist: DiscoverHeroArtist | null | undefined): strin
 export const HERO_WATCHLIST_ICON = '👁️';
 
 export function heroWatchlistLabel(isWatching: boolean): string {
-  return isWatching ? 'Watching...' : 'Add to Watchlist';
+  return isWatching
+    ? i18nT('discover.hero.watchlistWatching', { defaultValue: 'Watching...' })
+    : i18nT('discover.hero.watchlistAdd', { defaultValue: 'Add to Watchlist' });
 }
 
 /**
@@ -112,12 +118,18 @@ export const HERO_LOADING_SUBTITLE =
   'Warming up your recommendations — the first visit after a restart takes a few seconds.';
 export const HERO_EMPTY_TITLE = 'No Recommendations Yet';
 export const HERO_EMPTY_SUBTITLE = 'Run a watchlist scan to generate personalized recommendations';
-/** The watchlist fallback: nothing recommended these, so say what they are. */
+/** The watchlist fallback: nothing recommended these, so say what they are.
+ *  The UI reads `discover.hero.watchlistSubtitle`; this is the English the tests assert. */
 export const HERO_WATCHLIST_SUBTITLE = 'On your watchlist';
 
 // ── Interactions ────────────────────────────────────────────────────────────
 
-/** Watch-All button copy and states — watchAllHeroArtists (599), checkAll (1200). */
+/**
+ * Watch-All button copy and states — watchAllHeroArtists (599), checkAll (1200).
+ *
+ * The UI resolves these through `discover.hero.watchAll*`; the constants stay
+ * as the English source the tests assert against, not for new call sites.
+ */
 export const WATCH_ALL_IDLE = 'Watch All';
 export const WATCH_ALL_BUSY = 'Adding...';
 export const WATCH_ALL_DONE = 'All Watched';
@@ -139,9 +151,23 @@ export interface WatchAllState {
  * disables too (607) so a double-click cannot fire two batch adds.
  */
 export function watchAllState(phase: WatchAllPhase): WatchAllState {
-  if (phase === 'done') return { label: WATCH_ALL_DONE, disabled: true, allWatched: true };
-  if (phase === 'busy') return { label: WATCH_ALL_BUSY, disabled: true, allWatched: false };
-  return { label: WATCH_ALL_IDLE, disabled: false, allWatched: false };
+  if (phase === 'done')
+    return {
+      label: i18nT('discover.hero.watchAllDone', { defaultValue: 'All Watched' }),
+      disabled: true,
+      allWatched: true,
+    };
+  if (phase === 'busy')
+    return {
+      label: i18nT('discover.hero.watchAllBusy', { defaultValue: 'Adding...' }),
+      disabled: true,
+      allWatched: false,
+    };
+  return {
+    label: i18nT('discover.hero.watchAllIdle', { defaultValue: 'Watch All' }),
+    disabled: false,
+    allWatched: false,
+  };
 }
 
 /**
@@ -186,7 +212,10 @@ export function heroIndicators(count: number, currentIndex: number): HeroIndicat
   return Array.from({ length: count }, (_, index) => ({
     index,
     active: index === currentIndex,
-    ariaLabel: `Go to slide ${index + 1}`,
+    ariaLabel: i18nT('discover.hero.goToSlide', {
+      defaultValue: 'Go to slide {{number}}',
+      number: index + 1,
+    }),
   }));
 }
 
@@ -237,7 +266,8 @@ export function heroIds(artist: DiscoverHeroArtist): Record<string, string> {
   return ids;
 }
 
-/** the see-all modal's title when the hero opened it. */
+/** The see-all modal's title when the hero opened it. The UI reads
+ *  `discover.hero.picksTitle`; the constant is the English the tests assert. */
 export const HERO_PICKS_TITLE = 'Picked for you';
 
 /**

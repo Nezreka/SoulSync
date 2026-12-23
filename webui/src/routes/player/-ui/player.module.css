@@ -150,6 +150,7 @@
 }
 
 .brandWord {
+  min-width: 0;
   white-space: nowrap;
 }
 
@@ -364,10 +365,12 @@
     border-color var(--dur-base) ease;
 }
 
+/* solid once the page moves: at 86% with a blur, a page heading scrolled
+   under it showed through and read as the search bar sitting on top of it
+   (#2671, Settings) */
 .header[data-scrolled='true'] {
   border-bottom-color: var(--pl-line);
-  background: rgba(var(--pl-ink-rgb), 0.86);
-  backdrop-filter: blur(calc(var(--u) * 1.2)) saturate(1.4);
+  background: var(--pl-bg);
 }
 
 .page {
@@ -1606,6 +1609,23 @@
 
 .artImg[data-loaded='true'] {
   opacity: 1;
+}
+
+/* a picture the wrong shape for its card (a poster on a wide card, #2819):
+   whole, over a soft blur of itself, never stretched or cut */
+.artImg[data-fit='contain'] {
+  position: relative;
+  object-fit: contain;
+}
+
+.artBlur {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(calc(var(--u) * 1.4)) brightness(0.55) saturate(1.15);
+  transform: scale(1.15);
 }
 
 /* no artwork: the title, quietly, instead of a stock picture */

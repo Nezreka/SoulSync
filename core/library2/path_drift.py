@@ -116,6 +116,7 @@ def match_drifted_filename(
     *,
     expected_size: Optional[int] = None,
     size_of: Optional[Callable[[str], Optional[int]]] = None,
+    converted: bool = False,
 ) -> DriftMatch:
     """Pick the one file in ``listing`` that is plausibly ``stored_name``.
 
@@ -152,6 +153,25 @@ def match_drifted_filename(
         if same_size:
             size_matched.append(os.path.basename(name))
 
+    if not qualified and converted:
+        # converted in place: 'Song.flac' gone, 'Song.opus' there under the
+        # very same name (#2864, people who keep a lossy copy to save room).
+        # only the exact name in another audio format, and only one of them:
+        # 'Song.opus' and 'Song.mp3' both there is left for a person to pick.
+        # only for a caller that checks no other row owns it: SoulSync's own
+        # lossy copy sits beside its FLAC as a row of its own, never this one
+        want_stem = os.path.splitext(os.path.basename(stored_name))[0].casefold()
+        copies = sorted(
+            os.path.basename(name) for name in listing
+            if os.path.splitext(os.path.basename(name))[0].casefold() == want_stem
+            and os.path.splitext(name)[1].lower() in AUDIO_EXTENSIONS
+            and os.path.splitext(name)[1].lower() != want_ext)
+        if len(copies) == 1:
+            return DriftMatch(status="proposed", basename=copies[0],
+                              reason="same name, converted")
+        if len(copies) > 1:
+            return DriftMatch(status="ambiguous", reason="several converted copies",
+                              alternatives=tuple(copies))
     if not qualified:
         return DriftMatch(status="no_candidate", reason="no plausible file in directory")
     if len(qualified) == 1:
@@ -312,6 +332,7 @@ def scan_path_drift(
                     os.path.getsize(os.path.join(_dir, name))
                     if os.path.exists(os.path.join(_dir, name)) else None
                 ),
+                converted=True,
             )
             entry["reason"] = match.reason
             entry["alternatives"] = list(match.alternatives)
@@ -333,6 +354,33 @@ def scan_path_drift(
 
         return {"checked": checked, "truncated": truncated,
                 "proposals": proposals, "unresolved": unresolved}
+
+
+def _refresh_converted_facts(conn, file_id: int, target: str) -> None:
+    """A file converted in place (#2864): the row's format, size, bitrate and
+    tier described the old file. They are read from the new one; what can't
+    be read is cleared, never left saying FLAC for an Opus file."""
+    from core.imports.file_ops import probe_audio_quality
+    from core.library2.status import quality_tier
+    q = None
+    try:
+        q = probe_audio_quality(target)
+    except Exception as exc:  # noqa: BLE001 - the repoint stands without the facts
+        logger.debug("converted file probe failed (%s): %s", target, exc)
+    fmt = str(getattr(q, "format", "") or os.path.splitext(target)[1].lstrip(".")).lower()
+    bitrate = getattr(q, "bitrate", None)
+    bit_depth = getattr(q, "bit_depth", None)
+    try:
+        size = os.path.getsize(target)
+    except OSError:
+        size = None
+    conn.execute(
+        """UPDATE lib2_track_files
+              SET format=?, bitrate=?, sample_rate=?, bit_depth=?, size=?, quality_tier=?,
+                  content_hash=NULL, acquired_quality_json=NULL, profile_rank=NULL
+            WHERE id=?""",
+        (fmt, bitrate, getattr(q, "sample_rate", None), bit_depth, size,
+         quality_tier(fmt, bitrate, bit_depth), int(file_id)))
 
 
 def apply_path_drift_fix(
@@ -382,6 +430,8 @@ def apply_path_drift_fix(
                 WHERE id=?""",
             (proposed_stored, int(file_id)),
         )
+        if os.path.splitext(stored)[1].lower() != os.path.splitext(target)[1].lower():
+            _refresh_converted_facts(conn, int(file_id), target)
         if str(row["file_state"] or "active") in ("missing_suspected",
                                                   "missing_confirmed"):
             from core.library2.track_files import set_file_state
@@ -459,6 +509,102 @@ def reconcile_imported_path_drift(
     return stats
 
 
+def _tail(path: Any) -> Tuple[str, ...]:
+    return tuple(part for part in str(path or "").replace("\\", "/").split("/") if part)[-2:]
+
+
+def found_by_fallback(stored: Any, found: Any) -> bool:
+    """Whether a stored path resolved to a file whose album folder or file
+    name is not the one it names. A path that differs only above the album
+    folder is a mount or root (``path_repoint``'s job), not this."""
+    return bool(stored) and bool(found) and _tail(stored) != _tail(found)
+
+
+def same_song_spelled_otherwise(stored: Any, found: Any) -> bool:
+    """the found file is the record's own song under its own album folder,
+    spelled another way: the colon dropped, the dash after the number gone.
+    a file under another album folder, or another numbered title, is only
+    the resolver's guess for today and never written into the record
+    (a fallback finds New/01.flac for Old/01.flac by its name alone)"""
+    from core.library.path_resolver import _numbered, _same_album_folder
+    a = str(stored or "").replace("\\", "/").rstrip("/").split("/")
+    b = str(found or "").replace("\\", "/").rstrip("/").split("/")
+    if len(a) < 2 or len(b) < 2 or not _same_album_folder(b[-2], a[-2]):
+        return False
+    want = _numbered(os.path.splitext(a[-1])[0])
+    return want is not None and want == _numbered(os.path.splitext(b[-1])[0])
+
+
+def follow_found_paths(database, rows: Sequence[Dict[str, Any]], *,
+                       config_manager: Any = None) -> Dict[int, str]:
+    """Point records at the file the resolver found for them by a fallback.
+
+    A record of ``FS3: VIRTUA CLOUDS 3/04 - Title.mp3`` (a media server's
+    made-up path, or a file renamed outside SoulSync) whose file the resolver
+    finds as ``FS3 VIRTUA CLOUDS 3/04 Title.mp3`` names that file from now
+    on: every later lookup is the path itself, not a walk through the
+    artist's folders, and a playback, a delete or a retag acts on what was
+    found (Discord, Dec 17). The record keeps its id, so plays, ratings and
+    playlists stay where they are.
+
+    ``rows`` carry ``id``, ``path`` and ``_found`` (where it resolved). The
+    new path keeps the record's own spelling (its root, its separators) when
+    that spelling finds the same file, else it is the found path. Never when
+    another record holds that path. Nothing on disk is touched.
+    ``{file id: new path}``; never raises."""
+    moved: Dict[int, str] = {}
+    if not rows:
+        return moved
+    try:
+        # the disk first, with no connection open (a slow share never holds one)
+        wanted = []
+        for row in rows:
+            stored, found = str(row.get("path") or ""), str(row.get("_found") or "")
+            if (not found_by_fallback(stored, found)
+                    or not same_song_spelled_otherwise(stored, found)
+                    or not os.path.isfile(found)):
+                continue
+            target = found
+            for spelling in _paths._path_where_found(stored, found):
+                if spelling in (found, found.replace("\\", "/")):
+                    continue
+                real = (_paths.resolve_lib2_path(spelling, config_manager)
+                        if config_manager is not None else _paths.resolve_lib2_path(spelling))
+                try:
+                    if real and os.path.samefile(real, found):
+                        target = spelling
+                        break
+                except OSError:
+                    continue
+            if target != stored:
+                wanted.append((int(row["id"]), stored, target, found))
+        # two records that found one file: which one is it is a question
+        seen: Dict[str, int] = {}
+        for *_rest, found in wanted:
+            key = os.path.normcase(os.path.realpath(found))
+            seen[key] = seen.get(key, 0) + 1
+        wanted = [w for w in wanted if seen[os.path.normcase(os.path.realpath(w[3]))] == 1]
+        if not wanted:
+            return moved
+        with closing(database._get_connection()) as conn:
+            for file_id, stored, target, _found in wanted:
+                if _claimed_by_other_row(conn, file_id, target):
+                    continue
+                conn.execute(
+                    "UPDATE lib2_track_files SET path=?, missing_scan_count=0, missing_since=NULL,"
+                    " updated_at=CURRENT_TIMESTAMP WHERE id=? AND path=?",
+                    (target, file_id, stored))
+                moved[file_id] = target
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001 - a scan never fails on this
+        logger.error("following found files failed: %s", exc, exc_info=True)
+        return {}
+    if moved:
+        logger.info("Library scan: %d record(s) now name the file found for them "
+                    "(renamed outside SoulSync, or a server's made-up path)", len(moved))
+    return moved
+
+
 def _storage_unreachable(database, file_ids, config_manager) -> bool:
     """Whether the storage under these rows is down, not merely the files gone."""
     with closing(database._get_connection()) as conn:
@@ -473,6 +619,8 @@ __all__ = [
     "DEFAULT_LIMIT",
     "DriftMatch",
     "apply_path_drift_fix",
+    "follow_found_paths",
+    "found_by_fallback", "same_song_spelled_otherwise",
     "has_drift_candidate",
     "match_drifted_filename",
     "reconcile_imported_path_drift",

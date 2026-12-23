@@ -69,6 +69,11 @@ export interface WishlistTracksResponse {
   /** stored_rows minus what `tracks` contains — 0 when nothing was dropped. */
   hidden_rows?: number;
   duplicates_found?: number;
+  /** every match of the category and filters, across all pages (#2690) */
+  total?: number;
+  /** where this page starts and how many rows it holds */
+  offset?: number;
+  returned?: number;
   error?: string;
 }
 

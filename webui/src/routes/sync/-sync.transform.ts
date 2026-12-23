@@ -26,7 +26,11 @@
  * renaming them would force a translation layer at every seam.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { SyncSourceId } from './-sync.sources';
+
+const unknown = () => i18nT('sync.transform.unknown', { defaultValue: 'Unknown' });
 
 /** A row in the shape the shared discovery modal renders. */
 export interface DiscoveryRow {
@@ -106,24 +110,24 @@ export function sourceTrackFields(
   if (objectField) {
     const t = r[objectField] as { name?: string; artists?: string[] } | undefined;
     return {
-      track: t ? (t.name ?? 'Unknown') : 'Unknown',
-      artist: t ? (t.artists ? t.artists.join(', ') : 'Unknown') : 'Unknown',
+      track: t ? (t.name ?? unknown()) : unknown(),
+      artist: t ? (t.artists ? t.artists.join(', ') : unknown()) : unknown(),
     };
   }
   if (source === 'beatport') {
     return {
-      track: r.beatport_track ? (r.beatport_track.title ?? 'Unknown') : 'Unknown',
-      artist: r.beatport_track ? (r.beatport_track.artist ?? 'Unknown') : 'Unknown',
+      track: r.beatport_track ? (r.beatport_track.title ?? unknown()) : unknown(),
+      artist: r.beatport_track ? (r.beatport_track.artist ?? unknown()) : unknown(),
     };
   }
   if (source === 'listenbrainz') {
     return {
-      track: r.lb_track || r.track_name || 'Unknown',
-      artist: r.lb_artist || r.artist_name || 'Unknown',
+      track: r.lb_track || r.track_name || unknown(),
+      artist: r.lb_artist || r.artist_name || unknown(),
     };
   }
   // youtube + mirrored: the backend already speaks the modal format.
-  return { track: r.yt_track || 'Unknown', artist: r.yt_artist || 'Unknown' };
+  return { track: r.yt_track || unknown(), artist: r.yt_artist || unknown() };
 }
 
 /**
@@ -196,7 +200,13 @@ export function toDiscoveryRow(
     index: preferAuthoritativeIndex && r.index !== undefined ? r.index : positionIndex,
     yt_track: track,
     yt_artist: artist,
-    status: isWingIt ? '🎯 Wing It' : isError ? '❌ Error' : isFound ? '✅ Found' : '❌ Not Found',
+    status: isWingIt
+      ? i18nT('sync.transform.statusWingIt', { defaultValue: '🎯 Wing It' })
+      : isError
+        ? i18nT('sync.transform.statusError', { defaultValue: '❌ Error' })
+        : isFound
+          ? i18nT('sync.transform.statusFound', { defaultValue: '✅ Found' })
+          : i18nT('sync.transform.statusNotFound', { defaultValue: '❌ Not Found' }),
     status_class: isWingIt ? 'wing-it' : isError ? 'error' : isFound ? 'found' : 'not-found',
     spotify_track: r.spotify_data ? (r.spotify_data.name ?? '-') : r.spotify_track || '-',
     spotify_artist: spotifyArtistText(r),

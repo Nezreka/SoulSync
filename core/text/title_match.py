@@ -105,6 +105,44 @@ def titles_plausibly_same(
     return not ta.isdisjoint(tb)
 
 
+# "(with Justin Bieber)" names a guest, the way "(feat. Justin Bieber)" does.
+# only in brackets: "Dancing with Myself" is a title. and a bracket that opens
+# with "with" is as often the song's own words ("(with or without you)"), so
+# one that goes on with a small word no act is called by is left alone, and so
+# is one naming another recording ("(with strings)", "(with X, live)").
+_WITH_GROUP = re.compile(r"\s*[\(\[]\s*with\s+([^\)\]]+)[\)\]]", re.IGNORECASE)
+_WITH_TITLE_WORDS = frozenset({
+    "or", "and", "a", "an", "no", "all", "my", "your", "our", "his", "her", "their", "its",
+    "i", "me", "you", "u", "ya", "him", "it", "us", "them", "mine", "yours", "ours",
+    "myself", "yourself", "himself", "herself", "this", "that", "these", "those", "every",
+    "everything", "everyone", "everybody", "someone", "somebody", "nobody", "nothing",
+    "just", "only", "so", "such",
+})
+_WITH_TITLE_PHRASE = re.compile(r"^love(?:$|\s+(?:from|to)\b)", re.IGNORECASE)
+_WITH_ACT_PHRASE = re.compile(r"^(?:a boogie|a tribe called quest|all time low)\b", re.IGNORECASE)
+_WITH_VERSION = re.compile(
+    r"\b(?:live|remix|rmx|(?<!little )mix|acoustic|unplugged|instrumental|demo|version|edit|extended"
+    r"|remaster(?:ed)?|karaoke|orchestra|symphony|philharmonic|choir|strings|quartet)\b"
+    r"|^(?:full |live )?(?:band|piano|guitar|drums|vocals?|intro|outro|rap|commentary)$",
+    re.IGNORECASE)
+
+
+def strip_with_credits(title: str) -> str:
+    """``title`` without its bracketed "(with X)" guest credits."""
+    def _drop(match: re.Match) -> str:
+        name = match.group(1).strip()
+        first = name.split()[0].strip("\"',") if name else ""
+        # "(with the lights on)" is a title, "(with The Weeknd)" a guest
+        title_words = (first.casefold() in _WITH_TITLE_WORDS or first == "the"
+                       or bool(_WITH_TITLE_PHRASE.search(name)))
+        if not name or _WITH_VERSION.search(name) or (title_words and not _WITH_ACT_PHRASE.search(name)):
+            return match.group(0)
+        return ""
+
+    out = _WITH_GROUP.sub(_drop, title or "").strip()
+    return out or (title or "")
+
+
 _QUALIFIER_RE = re.compile(r"[\(\[]([^\)\]]*)[\)\]]")
 
 
@@ -156,7 +194,7 @@ _VERSION_MARKER_TOKENS = frozenset({
     "sessions", "mono", "stereo", "duet", "rework", "dub", "vip", "single",
     "radio", "alt", "alternate", "alternative", "take", "edition", "orchestral",
     "symphonic", "piano", "acapella", "cappella", "nightcore", "vocal",
-    "clean", "explicit",
+    "clean", "explicit", "arrangement", "arranged", "arrange",
     # Distinct-track qualifiers — '(Interlude)' etc. are SEPARATE short tracks
     # that share the base name with the full song; never treat as subtitles.
     "interlude", "intro", "outro", "skit", "freestyle", "medley", "snippet",

@@ -593,8 +593,15 @@ class DeezerWorker:
         # data is get_artist_info's spotify-shaped dict: nb_fan is followers.total
         raw = data.get('_raw_data') or {}
         fans = (data.get('followers') or {}).get('total') or raw.get('nb_fan')
+        # and the picture is in images / _raw_data, never at the top. deezer
+        # sends a grey silhouette for an artist without one: that is no picture
+        from core.metadata.artwork import is_placeholder_image_url
+        picture = data.get('picture_xl') or raw.get('picture_xl') or next(
+            (image.get('url') for image in data.get('images') or [] if isinstance(image, dict) and image.get('url')), None)
+        if is_placeholder_image_url(picture):
+            picture = None
         self._write('artist', artist_id, data.get('id'),
-                    backfill={'image_url': data.get('picture_xl')},
+                    backfill={'image_url': picture},
                     # deezer fans, shown as fans (core.library2.artist_about)
                     payload={'fans': int(fans) if fans else None})
 
@@ -642,6 +649,11 @@ class DeezerWorker:
         bpm = data.get('bpm') if full_data else None
         if bpm and bpm > 0:
             backfill['bpm'] = float(bpm)
+        # the same record names the isrc, and it was dropped (#2952)
+        from core.library2.tag_cache import plausible_isrc
+        isrc = plausible_isrc(data.get('isrc'))
+        if isrc:
+            backfill['isrc'] = isrc
         self._write('track', track_id, search_data.get('id'), backfill=backfill,
                     # every artist on the track; only the full record has them
                     credits=(full_data or {}).get('contributors'))

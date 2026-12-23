@@ -8,6 +8,8 @@
  * track on it will call addToUserPlaylist, not just the playlists page.
  */
 
+import { dateLocale, getLanguage, t as i18nT } from '@/i18n';
+
 export const USER_PLAYLIST_SOURCE = 'soulsync';
 
 /** what a page hands over. artist + title is the whole contract; album and
@@ -29,21 +31,65 @@ export interface UserPlaylistTrack {
 /** #2550: a song to add, from the playlist's artists and the ones like them */
 export interface SuggestedTrack extends UserPlaylistTrack {
   in_library: boolean;
+  /** why it's suggested: "Sounds like Teardrop", "Similar to Air" */
+  reason?: string | null;
+}
+
+export interface PlaylistSuggestions {
+  tracks: SuggestedTrack[];
+  based_on: string[];
+  from_listening: boolean;
+  /** there's another page */
+  more: boolean;
 }
 
 export async function fetchPlaylistSuggestions(
   playlistId: number,
-): Promise<{ tracks: SuggestedTrack[]; based_on: string[]; from_listening: boolean }> {
+  page = 0,
+): Promise<PlaylistSuggestions> {
   const data = await send<{
     tracks?: SuggestedTrack[];
     based_on?: string[];
     from_listening?: boolean;
-  }>(`/api/user-playlists/${playlistId}/suggestions`);
+    more?: boolean;
+  }>(`/api/user-playlists/${playlistId}/suggestions${page ? `?page=${page}` : ''}`);
   return {
     tracks: data.tracks ?? [],
     based_on: data.based_on ?? [],
     from_listening: Boolean(data.from_listening),
+    more: Boolean(data.more),
   };
+}
+
+export interface FlowOrder {
+  /** the playlist's 1-based positions, in the order they flow */
+  order: number[];
+  /** how many of its songs have been listened to so far */
+  analysed: number;
+  total: number;
+  /** longer than an order can be worked out for */
+  too_long: boolean;
+}
+
+/** the order a playlist's songs follow each other best in, by sound, key and
+ *  tempo. nothing is saved by asking */
+export async function fetchFlowOrder(playlistId: number): Promise<FlowOrder> {
+  const data = await send<Partial<FlowOrder>>(`/api/mirrored-playlists/${playlistId}/flow-order`);
+  return {
+    order: data.order ?? [],
+    analysed: data.analysed ?? 0,
+    total: data.total ?? 0,
+    too_long: Boolean(data.too_long),
+  };
+}
+
+/** puts a saved order back: which position each song is at now, by where it was */
+export function undoOrder(order: readonly number[]): number[] {
+  const back: number[] = [];
+  order.forEach((was, i) => {
+    back[was - 1] = i + 1;
+  });
+  return back;
 }
 
 export interface UserPlaylistSummary {
@@ -74,7 +120,7 @@ export interface AddTracksResult {
   track_count: number;
 }
 
-async function send<T>(url: string, init?: RequestInit): Promise<T> {
+export async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   let data: (T & { error?: string }) | null = null;
   try {
@@ -83,17 +129,51 @@ async function send<T>(url: string, init?: RequestInit): Promise<T> {
     data = null;
   }
   if (!response.ok || !data || data.error) {
-    throw new Error(data?.error || `Request failed (${response.status})`);
+    throw new Error(
+      data?.error ||
+        i18nT('common.playlists.requestFailed', {
+          defaultValue: 'Request failed ({{status}})',
+          status: response.status,
+        }),
+    );
   }
   return data;
 }
 
-function json(method: string, body: unknown): RequestInit {
+export function json(method: string, body: unknown): RequestInit {
   return {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   };
+}
+
+// made once per language: a new one for each of a few thousand rows is most of
+// drawing them
+let dayFormat: Intl.DateTimeFormat | null = null;
+let dayLanguage = '';
+
+/** the day a song joined its playlist ("Dec 12, 2026"), stored in utc. nothing
+ *  for one from before SoulSync kept it. */
+export function addedLabel(addedAt: string | null | undefined): string {
+  if (!addedAt) return '';
+  const iso = addedAt.trim().replace(' ', 'T');
+  const day = new Date(/(?:Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : `${iso}Z`);
+  if (Number.isNaN(day.getTime())) return '';
+  return dayFormatter().format(day);
+}
+
+function dayFormatter(): Intl.DateTimeFormat {
+  const language = getLanguage();
+  if (!dayFormat || dayLanguage !== language) {
+    dayFormat = new Intl.DateTimeFormat(dateLocale(language), {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+    dayLanguage = language;
+  }
+  return dayFormat;
 }
 
 /** the fixed source id of a profile's Liked Songs (core/playlists/user_playlists). */
@@ -103,13 +183,6 @@ export function isLikedPlaylist(
   row: { source?: string | null; source_playlist_id?: string | null } | null | undefined,
 ): boolean {
   return row?.source === USER_PLAYLIST_SOURCE && row?.source_playlist_id === LIKED_SOURCE_ID;
-}
-
-/** Liked Songs first, everything else in the order it was in. */
-export function pinLikedFirst<
-  T extends { source?: string | null; source_playlist_id?: string | null },
->(rows: readonly T[]): T[] {
-  return [...rows.filter((r) => isLikedPlaylist(r)), ...rows.filter((r) => !isLikedPlaylist(r))];
 }
 
 export function isUserPlaylist(row: { source?: string | null } | null | undefined): boolean {
@@ -323,6 +396,39 @@ export function playlistRole(row: { my_role?: string | null } | null | undefined
 /** shared with you by someone else */
 export function isSharedWithMe(row: { my_role?: string | null } | null | undefined): boolean {
   return playlistRole(row) !== 'owner';
+}
+
+/** a playlist as a list lidarr can follow (core/playlists/lidarr_feed.py) */
+export type LidarrFeed =
+  | { on: false }
+  | {
+      on: true;
+      /** the link's path, secret included */
+      path: string;
+      songs: 'missing' | 'all';
+      read_at: string | null;
+      artists: number;
+      /** artists musicbrainz hasn't been asked about yet */
+      waiting: number;
+      /** credits musicbrainz can't place */
+      unknown: string[];
+    };
+
+const feedUrl = (playlistId: number) => `/api/mirrored-playlists/${playlistId}/lidarr-feed`;
+
+export async function fetchLidarrFeed(playlistId: number): Promise<LidarrFeed> {
+  return send(feedUrl(playlistId));
+}
+
+export async function saveLidarrFeed(
+  playlistId: number,
+  change: { songs?: 'missing' | 'all'; new_link?: true },
+): Promise<LidarrFeed> {
+  return send(feedUrl(playlistId), json('POST', change));
+}
+
+export async function removeLidarrFeed(playlistId: number): Promise<LidarrFeed> {
+  return send(feedUrl(playlistId), { method: 'DELETE' });
 }
 
 export async function fetchPlaylistSharing(playlistId: number): Promise<PlaylistSharing> {

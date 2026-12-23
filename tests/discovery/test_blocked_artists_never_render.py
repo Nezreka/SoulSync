@@ -300,6 +300,7 @@ NOT_A_SURFACE = {
     '/api/discover/diagnose',
     '/api/discover/artist-blacklist',        # the block list itself
     '/api/discover/feedback',                # what you answered, listed back to you
+    '/api/discover/left-out',                # what you keep out of your taste, listed back to you
     '/api/discover/inbox/counts',            # one number, for the nav badge
     '/api/discover/your-artists/sources',
     '/api/discover/your-albums/sources',
@@ -347,6 +348,7 @@ NOT_A_SURFACE = {
     # by test_blocked_artists_are_never_in_a_mix)
     '/api/discover/recipes',
     '/api/discover/recipes/<int:recipe_id>/keep',  # returns a playlist id, no rows
+    '/api/discover/recipes/<int:recipe_id>/playlist',  # the same
     '/api/discover/artist-map/perf',  # 204 debug sink for the map's render timings
     '/api/discover/your-artists/refresh',  # "refresh started" ack for a background refresh
     '/api/discover/your-albums/refresh',  # "refresh started" ack for a background refresh

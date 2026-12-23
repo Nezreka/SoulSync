@@ -1583,7 +1583,16 @@ function ShowView({
     <div className={s.tab} data-layout="page">
       {page.hero ? createPortal(line, page.hero) : line}
       <Attention issues={issues} />
-      <Extras kind="show" id={data.id} extras={data.extras} />
+      <Extras
+        kind="show"
+        id={data.id}
+        extras={data.extras}
+        specials={data.seasons
+          .filter((se) => se.season_number === 0)
+          .flatMap((se) => se.episodes)
+          .filter((ep) => !ep.has_file)}
+        onFiled={reload}
+      />
       {page.foot ? createPortal(folders, page.foot) : folders}
       {dialogs}
       <TitleDialogs

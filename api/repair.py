@@ -10,6 +10,7 @@ every handler already answers that case itself.
 
 from __future__ import annotations
 
+import threading
 import time
 
 from flask import Blueprint, jsonify, request
@@ -670,6 +671,28 @@ def repair_finding_types():
         logger.error(f"Error getting finding type catalog: {e}")
         return jsonify({'error': str(e)}), 500
 
+@bp.route('/api/repair/auto-fix', methods=['POST'])
+@admin_only
+def repair_set_auto_fix():
+    """#2789: switch one finding type's "Fix automatically". body
+    {finding_type, auto_fix}. a decision or a destructive type can't be
+    switched on (400). answers with the catalog as it is now"""
+    try:
+        if _repair_worker() is None:
+            return jsonify({'success': False, 'error': 'Repair worker not initialized'}), 400
+        data = request.get_json(silent=True) or {}
+        finding_type = str(data.get('finding_type') or '').strip()
+        on = data.get('auto_fix')
+        if not finding_type or not isinstance(on, bool):
+            return jsonify({'success': False, 'error': 'finding_type and auto_fix (true or false) are required'}), 400
+        result = _repair_worker().set_auto_fix(finding_type, on)
+        if not result.get('success'):
+            return jsonify(result), 400
+        return jsonify({**result, 'types': _repair_worker().get_finding_type_catalog()}), 200
+    except Exception as e:
+        logger.error(f"Error switching auto-fix: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
 @bp.route('/api/repair/cache-health', methods=['GET'])
 @requires("music.access")
 def repair_cache_health():
@@ -827,6 +850,140 @@ def repair_bulk_fix_stop():
     except Exception as e:
         logger.error(f"Error stopping bulk fix: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
+
+# ── Path Mismatch moves (#2829): what a group fix would move, the journal
+# of what fixes moved, undo, and moving back what older runs took out of a
+# library. One job at a time in a background thread, polled through status.
+
+_moves_lock = threading.Lock()
+_moves_state = {'status': 'idle', 'action': None, 'checked': 0, 'total': 0,
+                'result': None, 'error': None, 'stop': False}
+
+
+def _moves_public():
+    with _moves_lock:
+        return {k: v for k, v in _moves_state.items() if k != 'stop'}
+
+
+def _moves_start(action, work):
+    with _moves_lock:
+        if _moves_state['status'] == 'running':
+            return jsonify({'success': False, 'error': 'A move job is already running'}), 409
+        _moves_state.update(status='running', action=action, checked=0, total=0,
+                            result=None, error=None, stop=False)
+
+    def progress(done, total):
+        with _moves_lock:
+            _moves_state['checked'], _moves_state['total'] = int(done), int(total)
+
+    def should_stop():
+        with _moves_lock:
+            return bool(_moves_state['stop'])
+
+    def run():
+        try:
+            result = work(progress, should_stop)
+            with _moves_lock:
+                _moves_state.update(status='done', result=result)
+        except Exception as exc:  # noqa: BLE001 - shown where it was asked
+            logger.error("path move %s failed: %s", action, exc, exc_info=True)
+            with _moves_lock:
+                _moves_state.update(status='error', error=str(exc))
+
+    threading.Thread(target=run, daemon=True, name=f'PathMoves-{action}').start()
+    return jsonify({'success': True, 'action': action})
+
+
+def _moves_db():
+    worker = _repair_worker()
+    return worker.db if worker is not None else None
+
+
+@bp.route('/api/repair/path-mismatch/scope', methods=['POST'])
+@admin_only
+def repair_path_mismatch_scope():
+    """Counts by source and destination folder for the findings a Path
+    Mismatch group fix would take. Read only."""
+    worker = _repair_worker()
+    if worker is None:
+        return jsonify({'error': 'Repair worker not initialized'}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify(worker.path_mismatch_scope(
+            job_id=data.get('job_id') or None, severity=data.get('severity') or None,
+            finding_ids=data.get('ids') or None)), 200
+    except Exception as e:  # noqa: BLE001
+        logger.error("Error reading path mismatch scope: %s", e, exc_info=True)
+        return jsonify({'error': str(e)}), 500
+
+
+@bp.route('/api/repair/path-moves', methods=['GET'])
+@admin_only
+def repair_path_moves():
+    """The journal's batches, newest first, and the move job's state."""
+    from core.library.path_moves import list_batches
+    db = _moves_db()
+    if db is None:
+        return jsonify({'error': 'Repair worker not initialized'}), 400
+    return jsonify({'batches': list_batches(db), 'job': _moves_public()}), 200
+
+
+@bp.route('/api/repair/path-moves/status', methods=['GET'])
+@admin_only
+def repair_path_moves_status():
+    return jsonify(_moves_public()), 200
+
+
+@bp.route('/api/repair/path-moves/<batch_id>/undo', methods=['POST'])
+@admin_only
+def repair_path_moves_undo(batch_id):
+    from core.library.path_moves import list_batches, undo_batch
+    db = _moves_db()
+    if db is None:
+        return jsonify({'error': 'Repair worker not initialized'}), 400
+    if batch_id not in {b['batch_id'] for b in list_batches(db, limit=500)}:
+        return jsonify({'success': False, 'error': 'No such batch'}), 404
+    worker = _repair_worker()
+    return _moves_start('undo', lambda progress, _stop: undo_batch(
+        db, batch_id, config_manager=getattr(worker, '_config_manager', None),
+        progress=progress))
+
+
+@bp.route('/api/repair/path-moves/past', methods=['GET'])
+@admin_only
+def repair_path_moves_past():
+    """Files older Path Mismatch fixes moved out of a library folder, from
+    the fixed findings. Read only."""
+    from core.library.path_moves import past_moves
+    db = _moves_db()
+    if db is None:
+        return jsonify({'error': 'Repair worker not initialized'}), 400
+    try:
+        return jsonify(past_moves(db, getattr(_repair_worker(), '_config_manager', None))), 200
+    except Exception as e:  # noqa: BLE001
+        logger.error("Error reading past path moves: %s", e, exc_info=True)
+        return jsonify({'error': str(e)}), 500
+
+
+@bp.route('/api/repair/path-moves/past/restore', methods=['POST'])
+@admin_only
+def repair_path_moves_restore():
+    """Move those back, each checked again. ``from_roots`` narrows it to
+    files that came out of these folders."""
+    from core.library.path_moves import restore_past_moves
+    db = _moves_db()
+    if db is None:
+        return jsonify({'error': 'Repair worker not initialized'}), 400
+    data = request.get_json(silent=True) or {}
+    roots = data.get('from_roots')
+    if roots is not None and (not isinstance(roots, list)
+                              or not all(isinstance(r, str) and r for r in roots)):
+        return jsonify({'success': False, 'error': 'from_roots must be a list of folders'}), 400
+    worker = _repair_worker()
+    return _moves_start('restore', lambda progress, stop: restore_past_moves(
+        db, getattr(worker, '_config_manager', None), from_roots=roots,
+        progress=progress, should_stop=stop))
+
 
 @bp.route('/api/repair/findings/bulk', methods=['POST'])
 @admin_only

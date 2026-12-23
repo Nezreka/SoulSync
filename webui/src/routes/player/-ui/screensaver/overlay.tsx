@@ -13,8 +13,16 @@ import { continueQuery } from '../../-player.api';
 import { ChevronIcon, MoonIcon, SoundIcon, SoundOffIcon, XIcon } from '../icons';
 import { AmbientAudio } from './audio';
 import { SceneRenderer } from './engine';
+import { FrameStats } from './frame-stats';
 import { holidayFor } from './holidays';
-import { loadImage, loadScenes, playbackScene, playbackImages, type SceneDef } from './scenes';
+import {
+  loadImage,
+  loadScenes,
+  playbackScene,
+  playbackImages,
+  seasonalArt,
+  type SceneDef,
+} from './scenes';
 import { arrangements, readScore, rememberScore } from './scores';
 import s from './screensaver.module.css';
 import { closeScreensaver, IDLE_CHOICES, type ScreensaverPrefs } from './store';
@@ -31,18 +39,28 @@ export function ScreensaverOverlay({
 }) {
   const client = useContext(QueryClientContext);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // the dev frame-time readout: ?ssfps=1 on the player or the apps' embed
+  const fpsRef = useRef<HTMLPreElement>(null);
+  const [showFps] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('ssfps') === '1',
+  );
   const rendererRef = useRef<SceneRenderer | null>(null);
   const audioRef = useRef<AmbientAudio | null>(null);
   const [scenes, setScenes] = useState<SceneDef[] | null>(null);
   const [images, setImages] = useState<Map<string, HTMLImageElement> | null>(null);
   const [weather, setWeather] = useState<LocalWeather | null>(null);
   const [strip, setStrip] = useState(true);
+  // Choose one calendar for loading and playback, even across midnight.
+  const [holiday] = useState(() => holidayFor(new Date()));
   const stripTimer = useRef(0);
   const stripRef = useRef<HTMLDivElement>(null);
 
   const sceneAt = useCallback(
     (list: SceneDef[]) => {
-      const at = list.findIndex((sc) => sc.id === prefs.sceneId);
+      const id = prefs.sceneId === 'sea' || prefs.sceneId === 'voyage' ? 'toybox' : prefs.sceneId;
+      const at = list.findIndex((sc) => sc.id === id);
       return at >= 0 ? at : 0;
     },
     [prefs.sceneId],
@@ -67,7 +85,7 @@ export function ScreensaverOverlay({
     let gone = false;
     const map = new Map<string, HTMLImageElement>();
     void Promise.all(
-      [...new Set(playbackImages(next))].map(async (f) => {
+      [...new Set(playbackImages(next, holiday))].map(async (f) => {
         try {
           map.set(f, await loadImage(f));
         } catch {
@@ -83,7 +101,7 @@ export function ScreensaverOverlay({
     return () => {
       gone = true;
     };
-  }, [scenes, sceneAt]);
+  }, [scenes, sceneAt, holiday]);
 
   // the sky outside, read once per open and refreshed while it stays
   // up; null (not set up, disabled, unreachable) leaves the saver
@@ -125,10 +143,26 @@ export function ScreensaverOverlay({
     if (!canvas || !scene || !images) return;
     const renderer = new SceneRenderer(canvas);
     rendererRef.current = renderer;
+    const stats = showFps ? new FrameStats() : null;
+    renderer.setProbe(stats);
+    const readout = stats
+      ? window.setInterval(() => {
+          if (!fpsRef.current) return;
+          const { divisor, density } = renderer.pacer;
+          fpsRef.current.textContent =
+            stats.report() +
+            `\npace 1/${divisor}  density ${density}  canvas ${canvas.width}x${canvas.height}`;
+        }, 500)
+      : 0;
     renderer.resize();
     // the season is fixed by the local date at open; it filters the
     // cast (the sleigh, the bats) and dresses the scenes that take it
-    renderer.setHoliday(holidayFor(new Date()));
+    // If a seasonal download failed, keep the complete ordinary route.
+    renderer.setHoliday(
+      scene.id === 'city' && !seasonalArt(holiday).every((file) => images.has(file))
+        ? null
+        : holiday,
+    );
     // a fresh seed per open: the skyline, the jitter rolls and the
     // sprite variants re-roll every time the saver starts, instead of
     // every user getting the one skyline the default seed rolls
@@ -193,11 +227,12 @@ export function ScreensaverOverlay({
     });
     ro.observe(canvas);
     return () => {
+      window.clearInterval(readout);
       ro.disconnect();
       renderer.stop();
       rendererRef.current = null;
     };
-  }, [scene, images, client]);
+  }, [scene, images, client, showFps, holiday]);
 
   // the strip and the pointer show on any movement and hide together after
   // a few still seconds (#2714). never while the pointer rests on the strip
@@ -233,7 +268,7 @@ export function ScreensaverOverlay({
     if (!prefs.audio || !scene?.audio || !selected) return;
     const audio = new AmbientAudio();
     audioRef.current = audio;
-    audio.start(selected.audio, choice === 'Rotate' ? scores : [selected], scene.id === 'voyage');
+    audio.start(selected.audio, choice === 'Rotate' ? scores : [selected]);
     return () => {
       audio.stop();
       audioRef.current = null;
@@ -306,6 +341,7 @@ export function ScreensaverOverlay({
       }}
     >
       <canvas ref={canvasRef} className={s.canvas} />
+      {showFps && <pre ref={fpsRef} className={s.fps} />}
       <div
         ref={stripRef}
         className={s.strip}

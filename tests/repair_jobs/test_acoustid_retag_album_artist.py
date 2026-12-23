@@ -110,7 +110,8 @@ def test_a_collaboration_files_under_the_artist_the_library_knows(tmp_path):
             "SELECT ar.name, t.track_artist FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id"
             " JOIN lib2_albums al ON al.id=t.album_id JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
             " WHERE f.path=?", (str(f),)).fetchone()
-    assert row[0] == '€URO TRA$H'
+    # the file stays on its album (#2890); the track carries the whole credit
+    assert row[0] == 'ARTBAT'
     assert row[1] == '€URO TRA$H & Almanac'
 
 
@@ -124,3 +125,47 @@ def test_lead_artist_keeps_a_band_with_an_ampersand(tmp_path):
         assert _acoustid_lead_artist(conn, 'Yoko Ono', ['Yoko Ono']) == 'Yoko Ono'
         # the library has ARTBAT: a credit naming it files there
         assert _acoustid_lead_artist(conn, 'ARTBAT & Third Son', ['ARTBAT', 'Third Son']) == 'ARTBAT'
+
+
+# #2890: Retag filed the song under a new "single" named after it, which had no
+# cover, gathered unrelated tracklists, and Path Mismatch then moved the file
+# out of its album folder.
+
+def test_retag_keeps_the_file_on_its_album_2890(tmp_path):
+    from core.repair_worker import RepairWorker
+    from tests.lib2_seed import track
+
+    db, f, tid = _seeded(tmp_path, artist='Emile Mosseri', album='Minari', title='Intro')
+    with db._get_connection() as conn:
+        album = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (tid,)).fetchone()[0]
+        listed = track(conn, 'Emile Mosseri', 'Minari', 'Jacob and the Stone', track_number=3)
+        conn.commit()
+        albums_before = conn.execute("SELECT COUNT(*) FROM lib2_albums").fetchone()[0]
+
+    res = RepairWorker(db)._fix_acoustid_mismatch(
+        'track', f'lib2:{tid}', str(f),
+        {'_fix_action': 'retag', 'acoustid_title': 'Jacob and the Stone',
+         'acoustid_artist': 'Emile Mosseri'})
+    assert res['success'] is True, res
+    with db._get_connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM lib2_albums").fetchone()[0] == albums_before
+        now = conn.execute("SELECT track_id FROM lib2_track_files WHERE path=?", (str(f),)).fetchone()[0]
+        assert now == listed == res['library_v2_rehomed_track_id']
+        assert conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (now,)).fetchone()[0] == album
+
+
+def test_retag_of_a_song_its_album_doesnt_list_joins_that_album_2890(tmp_path):
+    from core.repair_worker import RepairWorker
+
+    db, f, tid = _seeded(tmp_path, artist='Nas', album='Illmatic', title='Illmatic')
+    with db._get_connection() as conn:
+        album = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (tid,)).fetchone()[0]
+    res = RepairWorker(db)._fix_acoustid_mismatch(
+        'track', f'lib2:{tid}', str(f),
+        {'_fix_action': 'retag', 'acoustid_title': 'The World Is Yours', 'acoustid_artist': 'Nas'})
+    assert res['success'] is True, res
+    with db._get_connection() as conn:
+        row = conn.execute("SELECT album_id, title FROM lib2_tracks WHERE id=?",
+                           (res['library_v2_rehomed_track_id'],)).fetchone()
+        assert tuple(row) == (album, 'The World Is Yours')
+        assert conn.execute("SELECT COUNT(*) FROM lib2_albums WHERE title='The World Is Yours'").fetchone()[0] == 0

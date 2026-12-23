@@ -12,6 +12,8 @@
  * 9370-9401 (shortcuts) and 10043-10081 (context menu).
  */
 
+import { t as i18nT } from '@/i18n';
+
 import {
   type ArtMapIsland,
   type ArtMapNode,
@@ -89,16 +91,30 @@ export function artMapPanelModel(): ArtMapPanelModel {
   const hue = isl ? isl.hue : 270;
 
   return {
-    title: artMap._mapTitle || 'Artist Map',
+    title:
+      artMap._mapTitle ||
+      i18nT('discover.artistMap.mapTitleDefault', { defaultValue: 'Artist Map' }),
     island: isl,
     hue,
     scopeTotal,
     scopeWatch,
     coveragePct,
     stats: [
-      miniStat('Artists', scopeTotal, hue),
-      miniStat('Watchlist', scopeWatch),
-      miniStat(isl ? 'Genre' : 'Genres', isl ? '1' : islands.length || 1),
+      miniStat(
+        i18nT('discover.artistMap.statArtists', { defaultValue: 'Artists' }),
+        scopeTotal,
+        hue,
+      ),
+      miniStat(
+        i18nT('discover.artistMap.statWatchlist', { defaultValue: 'Watchlist' }),
+        scopeWatch,
+      ),
+      miniStat(
+        isl
+          ? i18nT('discover.artistMap.statGenre', { defaultValue: 'Genre' })
+          : i18nT('discover.artistMap.statGenres', { defaultValue: 'Genres' }),
+        isl ? '1' : islands.length || 1,
+      ),
     ],
     topArtists: scope
       .slice()
@@ -134,7 +150,9 @@ export function artMapWatchButton(n: ArtMapNode): ArtMapWatchButton {
   const watched = artMapIsWatched(n);
   return {
     watched,
-    label: watched ? '★ On watchlist' : '☆ Watchlist',
+    label: watched
+      ? i18nT('discover.artistMap.watchButtonOn', { defaultValue: '★ On watchlist' })
+      : i18nT('discover.artistMap.watchButtonOff', { defaultValue: '☆ Watchlist' }),
     background: watched ? 'rgba(192,132,252,0.3)' : 'rgba(192,132,252,0.12)',
     borderColor: `rgba(192,132,252,${watched ? '0.55' : '0.35'})`,
   };
@@ -179,7 +197,9 @@ export function artMapArtistCard(node: ArtMapNode): ArtMapArtistCard {
     popularity: Math.max(0, Math.min(100, Math.round(node.popularity || 0))),
     genres: (node.genres || []).slice(0, 5),
     best: artMapNodeBest(node),
-    typeLabel: isOwned(node) ? 'On watchlist' : 'Discovered',
+    typeLabel: isOwned(node)
+      ? i18nT('discover.artistMap.cardTypeOnWatchlist', { defaultValue: 'On watchlist' })
+      : i18nT('discover.artistMap.cardTypeDiscovered', { defaultValue: 'Discovered' }),
     imageUrl: node.image_url || '',
     hasBitmap: !!artMap.images[node.id as string],
     watch: artMapWatchButton(node),
@@ -292,8 +312,17 @@ export function artMapTooltip(node: ArtMapNode): ArtMapTooltip {
   return {
     name: node.name,
     genres: (node.genres || []).slice(0, 3),
-    badge: node.type === 'watchlist' ? '★ Watchlist' : '',
-    connectionText: conn ? `${conn} connection${conn === 1 ? '' : 's'}` : '',
+    badge:
+      node.type === 'watchlist'
+        ? i18nT('discover.artistMap.tooltipWatchBadge', { defaultValue: '★ Watchlist' })
+        : '',
+    connectionText: conn
+      ? i18nT('discover.artistMap.tooltipConnections', {
+          count: conn,
+          defaultValue: '{{count}} connections',
+          defaultValue_one: '{{count}} connection',
+        })
+      : '',
     connections: conn,
     imageUrl: node.image_url || '',
     hasBitmap: !!artMap.images[node.id as string],
@@ -362,7 +391,10 @@ export function artMapContextMenu(
     hasId,
     bestId,
     bestSource,
-    watchLabel: node.type === 'watchlist' ? 'On Watchlist' : 'Add to Watchlist',
+    watchLabel:
+      node.type === 'watchlist'
+        ? i18nT('discover.artistMap.contextWatchOn', { defaultValue: 'On Watchlist' })
+        : i18nT('discover.artistMap.contextWatchAdd', { defaultValue: 'Add to Watchlist' }),
   };
 }
 
@@ -370,16 +402,80 @@ export function artMapContextMenu(
 
 /** The shortcuts modal's rows, in order (9387-9396). */
 export const ARTMAP_SHORTCUTS: { keys: string[]; action: string }[] = [
-  { keys: ['Esc'], action: 'Close map' },
-  { keys: ['+', '-'], action: 'Zoom in / out' },
-  { keys: ['F'], action: 'Fit to view' },
-  { keys: ['S'], action: 'Focus search' },
-  { keys: ['H'], action: 'Toggle similar artists' },
-  { keys: ['Scroll'], action: 'Zoom at cursor' },
-  { keys: ['Click'], action: 'Artist info' },
-  { keys: ['Right-click'], action: 'Context menu' },
-  { keys: ['Drag'], action: 'Pan around' },
-  { keys: ['Hover 1s'], action: 'Show connections' },
+  {
+    keys: ['Esc'],
+    get action() {
+      return i18nT('discover.artistMap.shortcutClose', { defaultValue: 'Close map' });
+    },
+  },
+  {
+    keys: ['+', '-'],
+    get action() {
+      return i18nT('discover.artistMap.shortcutZoom', { defaultValue: 'Zoom in / out' });
+    },
+  },
+  {
+    keys: ['F'],
+    get action() {
+      return i18nT('discover.artistMap.shortcutFit', { defaultValue: 'Fit to view' });
+    },
+  },
+  {
+    keys: ['S'],
+    get action() {
+      return i18nT('discover.artistMap.shortcutSearch', { defaultValue: 'Focus search' });
+    },
+  },
+  {
+    keys: ['H'],
+    get action() {
+      return i18nT('discover.artistMap.shortcutToggleSimilar', {
+        defaultValue: 'Toggle similar artists',
+      });
+    },
+  },
+  {
+    get keys() {
+      return [i18nT('discover.artistMap.shortcutKeyScroll', { defaultValue: 'Scroll' })];
+    },
+    get action() {
+      return i18nT('discover.artistMap.shortcutZoomCursor', { defaultValue: 'Zoom at cursor' });
+    },
+  },
+  {
+    get keys() {
+      return [i18nT('discover.artistMap.shortcutKeyClick', { defaultValue: 'Click' })];
+    },
+    get action() {
+      return i18nT('discover.artistMap.shortcutArtistInfo', { defaultValue: 'Artist info' });
+    },
+  },
+  {
+    get keys() {
+      return [i18nT('discover.artistMap.shortcutKeyRightClick', { defaultValue: 'Right-click' })];
+    },
+    get action() {
+      return i18nT('discover.artistMap.shortcutContextMenu', { defaultValue: 'Context menu' });
+    },
+  },
+  {
+    get keys() {
+      return [i18nT('discover.artistMap.shortcutKeyDrag', { defaultValue: 'Drag' })];
+    },
+    get action() {
+      return i18nT('discover.artistMap.shortcutPan', { defaultValue: 'Pan around' });
+    },
+  },
+  {
+    get keys() {
+      return [i18nT('discover.artistMap.shortcutKeyHover', { defaultValue: 'Hover 1s' })];
+    },
+    get action() {
+      return i18nT('discover.artistMap.shortcutConnections', {
+        defaultValue: 'Show connections',
+      });
+    },
+  },
 ];
 
 /** The mobile bottom sheet's transform (6334/6357). */

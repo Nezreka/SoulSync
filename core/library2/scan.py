@@ -68,7 +68,7 @@ def _file_rows_in_scope(
             chunk = ids[start:start + 500]
             marks = ",".join("?" for _ in chunk)
             rows.extend(conn.execute(
-                f"""SELECT id, track_id, path, size, file_state, missing_scan_count
+                f"""SELECT id, track_id, path, size, file_state, missing_scan_count, source
                       FROM lib2_track_files
                      WHERE id IN ({marks}) AND path IS NOT NULL AND path <> ''
                        AND COALESCE(file_state,'active')<>'deleted'""",
@@ -91,7 +91,7 @@ def _file_rows_in_scope(
             marks = ",".join("?" for _ in chunk)
             rows.extend(conn.execute(
                 f"""SELECT tf.id, tf.track_id, tf.path, tf.size, tf.file_state,
-                             tf.missing_scan_count
+                             tf.missing_scan_count, tf.source
                       FROM lib2_track_files tf
                    JOIN lib2_tracks t ON t.id = tf.track_id
                    WHERE t.album_id IN ({marks}) AND tf.path IS NOT NULL AND tf.path <> ''
@@ -100,7 +100,7 @@ def _file_rows_in_scope(
             ).fetchall())
         return rows
     return conn.execute(
-        """SELECT id, track_id, path, size, file_state, missing_scan_count
+        """SELECT id, track_id, path, size, file_state, missing_scan_count, source
              FROM lib2_track_files WHERE path IS NOT NULL AND path <> ''
               AND COALESCE(file_state,'active')<>'deleted'"""
     ).fetchall()
@@ -523,6 +523,15 @@ def _rescan_loop(database, rows, total, *, progress, stats, manual: bool = False
         moved = repoint_scanned(database, relocated)
         if moved:
             stats["paths_relocated"] = stats.get("paths_relocated", 0) + len(moved)
+        # found by a fallback, under another album folder or file name (a
+        # rename outside SoulSync, a server's made-up path): the record names
+        # the file it found from now on (path_drift.follow_found_paths)
+        from core.library2.path_drift import follow_found_paths, found_by_fallback
+        followed = follow_found_paths(database, [
+            row for row in relocated if int(row["id"]) not in moved
+            and found_by_fallback(row["path"], row.get("_found"))])
+        if followed:
+            stats["path_repointed"] += len(followed)
     if not unresolved:
         return
     repointed, ambiguous, still_missing = _reconcile_drifted_paths(
@@ -563,6 +572,7 @@ def _probe_rows(database, rows, total, *, progress, stats,
             unresolved.append(row)
             continue
         if relocated is not None and path != row["path"]:
+            row["_found"] = path
             relocated.append(row)
 
         stats["scanned"] += 1
@@ -686,6 +696,17 @@ def _reconcile_drifted_paths(database, rows, *, stats, repair: bool):
     return repointed, ambiguous, [r for r in rows if int(r["id"]) not in done]
 
 
+def _made_up_server_path(row) -> bool:
+    """A relative path from Navidrome: built from the tags
+    (``Artist/Album/01-02 - Title.mp3``) while the player's "Report Real
+    Path" is off, never a place on disk. Its absence says nothing about the
+    song, so an unattended scan must not confirm it gone and have the song
+    downloaded again."""
+    path = str(row.get("path") or "")
+    return row.get("source") == "navidrome" and not path.startswith(("/", "\\")) \
+        and path[1:2] != ":"
+
+
 def _observe_missing(database, rows, *, stats, manual: bool, ambiguous,
                      presence=None, confirmed=None, confirmed_gone: bool = False,
                      outage_guard: bool = True, confirm_missing: bool = True) -> None:
@@ -714,6 +735,27 @@ def _observe_missing(database, rows, *, stats, manual: bool, ambiguous,
             stats["moved_records"] = stats.get("moved_records", 0) + len(settled)
             stats["missing"] += len(settled)
             rows = [row for row in rows if int(row["id"]) not in settled]
+    if rows:
+        # the same song is on disk under another track of the same album
+        # (a new server id adopted it as a second track) or the track has
+        # another live file: the record is settled onto it, one clear twin
+        # only, never on a drive that is away (core/library2/dead_file_twins)
+        try:
+            from core.library2.dead_file_twins import settle_unambiguous
+            # confirmed_gone: a person said the folder is gone on purpose
+            # (#2827, a removed library folder), so its root being away is
+            # the expected state, not an outage. the twin still has to be
+            # on disk to be folded onto
+            twins = settle_unambiguous(
+                database, rows,
+                root_healthy=(lambda _path: True) if confirmed_gone else None)
+        except Exception as exc:  # noqa: BLE001 - the ordinary lifecycle still runs
+            logger.error("dead-file twin settle failed during rescan: %s", exc, exc_info=True)
+            twins = {}
+        if twins:
+            stats["dead_twins_settled"] = stats.get("dead_twins_settled", 0) + len(twins)
+            stats["missing"] += len(twins)
+            rows = [row for row in rows if int(row["id"]) not in twins]
 
     # a file already confirmed missing is a known miss, not news of an outage:
     # a library someone emptied and confirmed would otherwise read as a
@@ -738,7 +780,8 @@ def _observe_missing(database, rows, *, stats, manual: bool, ambiguous,
             "root_healthy": confirmed_gone or (
                 not mass and missing_path_root_is_healthy(row["path"])),
             "allow_confirm": (confirm_missing or confirmed_gone)
-                             and int(row["id"]) not in ambiguous,
+                             and int(row["id"]) not in ambiguous
+                             and (manual or not _made_up_server_path(row)),
             "force_confirm": bool(manual),
         }))
         if len(pending) >= _OBSERVATION_FLUSH_BATCH:

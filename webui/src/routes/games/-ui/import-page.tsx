@@ -4,7 +4,7 @@
  * Parity with Music (/import) and Video Import:
  *   - PageHeader with Refresh + Settings gear link to Settings → Library → Folders → Games
  *   - Status strip showing library folder readiness, DAT catalog counts, and unverified queue
- *   - Staging & Dry-Run Hash Scan toolbar: explicit System selector (no fake auto-detect),
+ *   - Staging & Dry-Run Hash Scan toolbar: automatic detection or a specific catalog,
  *     Preview scan (read-only DAT checksum verification), and Import verified primary button
  *   - Filterable file verdict inbox (All, Verified, Already owned, Skipped / Unverified, Failed)
  *   - Needs Attention queue backed by game_unverified_files with Wishlist & Dismiss actions
@@ -42,6 +42,7 @@ import {
 import { formatBytes } from '../-games.format';
 import { CollectionSetup } from './collection-setup';
 import styles from './games-import.module.css';
+import { ImportMatch } from './import-match';
 import { IndexJobPanel } from './index-job-panel';
 import { useActiveGamesJobs } from './use-games-jobs';
 
@@ -74,7 +75,10 @@ const DEFAULT_SYSTEMS: Array<{ code: string; name: string }> = [
   { code: 'segacd', name: 'Sega CD' },
   { code: 'psx', name: 'Sony PlayStation' },
   { code: 'ps2', name: 'Sony PlayStation 2' },
+  { code: 'ps3', name: 'Sony PlayStation 3' },
   { code: 'psp', name: 'PlayStation Portable' },
+  { code: 'xbox', name: 'Microsoft Xbox' },
+  { code: 'xbox360', name: 'Microsoft Xbox 360' },
 ];
 
 function RefreshIcon() {
@@ -133,17 +137,22 @@ function FolderIcon() {
   );
 }
 
-function scanStatusBadge(status: GamesImportScanItem['status']): {
+export function scanStatusBadge(status: GamesImportScanItem['status']): {
   label: string;
   tone: 'success' | 'warning' | 'danger' | 'neutral';
 } {
   switch (status) {
+    case 'addon':
+      return { label: 'Add-on', tone: 'success' };
     case 'verified':
       return { label: 'Verified match', tone: 'success' };
+    case 'sheet':
+      // a .cue whose tracks all verified: it files beside them
+      return { label: 'Goes with its tracks', tone: 'success' };
     case 'already_owned':
       return { label: 'Already owned', tone: 'neutral' };
     case 'bad_dump':
-      return { label: 'Bad dump', tone: 'danger' };
+      return { label: 'Different copy', tone: 'warning' };
     case 'hack':
       return { label: 'ROM hack', tone: 'warning' };
     case 'translation':
@@ -151,7 +160,7 @@ function scanStatusBadge(status: GamesImportScanItem['status']): {
     case 'trained':
       return { label: 'Trained', tone: 'warning' };
     default:
-      return { label: 'Unknown hash', tone: 'danger' };
+      return { label: 'Needs review', tone: 'warning' };
   }
 }
 
@@ -159,7 +168,7 @@ export function GamesImportPage() {
   const queryClient = useQueryClient();
   const [folder, setFolder] = useState('');
   const [customFolderOpen, setCustomFolderOpen] = useState(false);
-  const [system, setSystem] = useState('snes');
+  const [system, setSystem] = useState('auto');
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [scanPreview, setScanPreview] = useState<GamesImportScanPreview | null>(null);
   const [importReport, setImportReport] = useState<GamesImportReport | null>(null);
@@ -202,7 +211,12 @@ export function GamesImportPage() {
   // leaving the page stops following the scan; it keeps running on the server
   useEffect(() => () => scanStop.current?.abort(), []);
   const scanMut = useMutation({
-    mutationFn: (override?: { folder: string; system: string; silent?: boolean }) => {
+    mutationFn: (override?: {
+      folder: string;
+      system: string;
+      silent?: boolean;
+      afterImport?: boolean;
+    }) => {
       scanStop.current?.abort();
       const ctl = new AbortController();
       const stop = new AbortController();
@@ -222,11 +236,11 @@ export function GamesImportPage() {
     onSettled: () => setScanJob(null),
     onSuccess: (preview, vars) => {
       setScanPreview(preview);
-      setImportReport(null);
+      if (!vars?.afterImport) setImportReport(null);
       setFilter('all');
       if (!vars?.silent) {
         window.showToast?.(
-          `Scanned ${preview.counts.total} file(s): ${preview.counts.verified} ready to file.`,
+          `Scanned ${preview.counts.total} file(s): ${preview.counts.verified + (preview.counts.addon ?? 0)} ready to file.`,
           'info',
         );
       }
@@ -246,10 +260,12 @@ export function GamesImportPage() {
     onSuccess: (report) => {
       setImportReport(report);
       setScanPreview(null);
+      if (report.counts.skipped)
+        scanMut.mutate({ folder: activeFolder, system, afterImport: true });
       setFilter('all');
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.(
-        `Imported ${report.counts.imported} verified ROM(s).`,
+        `Imported ${report.counts.imported} game file(s).`,
         report.counts.imported > 0 ? 'success' : 'info',
       );
     },
@@ -307,10 +323,19 @@ export function GamesImportPage() {
   const filteredScanItems = useMemo(() => {
     const items = scanPreview?.items ?? [];
     if (filter === 'all') return items;
-    if (filter === 'verified') return items.filter((i) => i.status === 'verified');
+    if (filter === 'verified')
+      return items.filter(
+        (i) => i.status === 'verified' || i.status === 'addon' || i.status === 'sheet',
+      );
     if (filter === 'already_owned') return items.filter((i) => i.status === 'already_owned');
     if (filter === 'skipped') {
-      return items.filter((i) => i.status !== 'verified' && i.status !== 'already_owned');
+      return items.filter(
+        (i) =>
+          i.status !== 'verified' &&
+          i.status !== 'addon' &&
+          i.status !== 'sheet' &&
+          i.status !== 'already_owned',
+      );
     }
     return [];
   }, [scanPreview, filter]);
@@ -397,11 +422,15 @@ export function GamesImportPage() {
             <Button
               size="sm"
               variant="secondary"
-              disabled={syncDatMut.isPending}
+              disabled={syncDatMut.isPending || system === 'auto'}
               title={`Download or refresh the No-Intro / Redump DAT catalog for ${system.toUpperCase()}`}
               onClick={() => syncDatMut.mutate(true)}
             >
-              {syncDatMut.isPending ? 'Syncing DAT…' : `Sync ${system.toUpperCase()} DAT`}
+              {syncDatMut.isPending
+                ? 'Syncing DAT…'
+                : system === 'auto'
+                  ? 'Select a system to sync'
+                  : `Sync ${system.toUpperCase()} DAT`}
             </Button>
             <button
               type="button"
@@ -515,7 +544,7 @@ export function GamesImportPage() {
               selected={mode === 'organize'}
               onClick={() => setMode('organize')}
               title="Organize new games into my library"
-              description="SoulSync verifies each file in your Import folder, then copies the verified ones into your library folder, named and sorted its way. Needs a library folder SoulSync can write to."
+              description="Move new games from the Import folder into your library. Review uncertain matches before you file them."
             />
             <OptionCard
               selected={mode === 'connect'}
@@ -536,9 +565,11 @@ export function GamesImportPage() {
                     : 'Scan & verify a ROM folder'}
                 </h2>
                 <p className={styles.panelSub}>
-                  {configuredImportFolder && !customFolderOpen
-                    ? 'Pick the console system for the ROMs in your Import folder — SoulSync hashes every file against that system’s DAT and files only exact verified matches.'
-                    : 'Pick the exact console system — SoulSync hashes every file against that system’s DAT and files only exact verified matches.'}
+                  Auto-detect checks all installed catalogs. Bulk import accepts only exact matches.{' '}
+                  {configuredImportFolder && activeFolder === configuredImportFolder
+                    ? 'New files move out of the Import folder after the library copy is checked.'
+                    : 'Files from other folders are copied and the originals stay in place.'}{' '}
+                  Review other games below and choose a match to import them as unverified.
                 </p>
               </div>
 
@@ -578,7 +609,10 @@ export function GamesImportPage() {
                       className={styles.input}
                       type="text"
                       value={folder}
-                      onChange={(e) => setFolder(e.target.value)}
+                      onChange={(e) => {
+                        setFolder(e.target.value);
+                        setScanPreview(null);
+                      }}
                       placeholder="/path/to/roms"
                       aria-label="Folder to import from"
                     />
@@ -593,9 +627,14 @@ export function GamesImportPage() {
                     id="games-import-system"
                     className={styles.select}
                     value={system}
-                    onChange={(e) => setSystem(e.target.value)}
+                    onChange={(e) => {
+                      setSystem(e.target.value);
+                      setScanPreview(null);
+                      setImportReport(null);
+                    }}
                     aria-label="System"
                   >
+                    <option value="auto">Auto-detect system</option>
                     {systemOptions.map((s) => (
                       <option key={s.code} value={s.code}>
                         {s.name} ({s.code.toUpperCase()})
@@ -689,8 +728,14 @@ export function GamesImportPage() {
               <section className={styles.stack}>
                 <div className={styles.statsRow}>
                   <div className={styles.statCard}>
-                    <span className={styles.statValue}>{scanPreview.counts.verified}</span>
-                    <span className={styles.statLabel}>Verified ready to file</span>
+                    <span className={styles.statValue}>
+                      {scanPreview.counts.verified + (scanPreview.counts.addon ?? 0)}
+                    </span>
+                    <span className={styles.statLabel}>
+                      {scanPreview.counts.addon
+                        ? 'Games and add-ons ready'
+                        : 'Verified ready to file'}
+                    </span>
                   </div>
                   <div className={styles.statCard}>
                     <span className={styles.statValue}>{scanPreview.counts.already_owned}</span>
@@ -698,11 +743,11 @@ export function GamesImportPage() {
                   </div>
                   <div className={styles.statCard}>
                     <span className={styles.statValue}>{skippedScanCount}</span>
-                    <span className={styles.statLabel}>Held back (unverified)</span>
+                    <span className={styles.statLabel}>Needs review</span>
                   </div>
                   <div className={styles.statCard}>
                     <span className={styles.statValue}>{scanPreview.counts.total}</span>
-                    <span className={styles.statLabel}>Total ROM entries scanned</span>
+                    <span className={styles.statLabel}>Total entries scanned</span>
                   </div>
                 </div>
 
@@ -711,9 +756,13 @@ export function GamesImportPage() {
                     {(
                       [
                         ['all', 'All', scanPreview.counts.total],
-                        ['verified', 'Verified', scanPreview.counts.verified],
+                        [
+                          'verified',
+                          scanPreview.counts.addon ? 'Ready to file' : 'Verified',
+                          scanPreview.counts.verified + (scanPreview.counts.addon ?? 0),
+                        ],
                         ['already_owned', 'Already owned', scanPreview.counts.already_owned],
-                        ['skipped', 'Held back', skippedScanCount],
+                        ['skipped', 'Needs review', skippedScanCount],
                       ] as Array<[InboxFilter, string, number]>
                     ).map(([key, label, count]) => (
                       <button
@@ -728,14 +777,18 @@ export function GamesImportPage() {
                       </button>
                     ))}
                   </div>
-                  {scanPreview.counts.verified > 0 ? (
+                  {scanPreview.counts.verified + (scanPreview.counts.addon ?? 0) > 0 ? (
                     <Button
                       variant="primary"
                       disabled={importMut.isPending || !libraryReady}
                       onClick={() => importMut.mutate()}
                     >
-                      File {scanPreview.counts.verified} verified ROM
-                      {scanPreview.counts.verified === 1 ? '' : 's'}
+                      {scanPreview.counts.addon
+                        ? 'Import games and add-ons'
+                        : 'File ' +
+                          scanPreview.counts.verified +
+                          ' verified ROM' +
+                          (scanPreview.counts.verified === 1 ? '' : 's')}
                     </Button>
                   ) : null}
                 </div>
@@ -750,7 +803,11 @@ export function GamesImportPage() {
                 ) : (
                   <div className={styles.list}>
                     {filteredScanItems.map((item, idx) => {
-                      const badge = scanStatusBadge(item.status);
+                      const badge =
+                        item.relative_path && item.game_id
+                          ? { label: 'Likely match', tone: 'warning' as const }
+                          : scanStatusBadge(item.status);
+                      const code = item.system ?? scanPreview.system;
                       return (
                         <div key={`${item.filename}-${item.entry}-${idx}`} className={styles.row}>
                           <Badge tone={badge.tone}>{badge.label}</Badge>
@@ -760,7 +817,7 @@ export function GamesImportPage() {
                                 <Link
                                   to="/games/$system/$titleId"
                                   params={{
-                                    system: scanPreview.system,
+                                    system: code,
                                     titleId: String(item.game_id),
                                   }}
                                   style={{ color: 'inherit', textDecoration: 'none' }}
@@ -770,16 +827,36 @@ export function GamesImportPage() {
                               ) : (
                                 item.entry || item.filename
                               )}
+                              {code !== 'auto' ? (
+                                <Badge tone="neutral">
+                                  {systemOptions.find((s) => s.code === code)?.name ??
+                                    code.toUpperCase()}
+                                </Badge>
+                              ) : null}
                               {item.region ? <Badge tone="neutral">{item.region}</Badge> : null}
                               {item.header_stripped ? (
                                 <Badge tone="neutral">512B header stripped</Badge>
                               ) : null}
                             </div>
                             <div className={styles.rowSub}>
-                              <span>File: {item.entry || item.filename}</span>
+                              <span>File: {item.relative_path || item.entry || item.filename}</span>
                               {item.size ? <span>· {formatBytes(item.size)}</span> : null}
                               <span>· {item.reason}</span>
                             </div>
+                            {item.relative_path && item.sha1 ? (
+                              <ImportMatch
+                                key={item.relative_path + item.sha1}
+                                item={item}
+                                folder={activeFolder}
+                                system={scanPreview.system}
+                                systems={systemOptions}
+                                disabled={busy || !libraryReady}
+                                onDone={() => {
+                                  void queryClient.invalidateQueries({ queryKey: ['games'] });
+                                  scanMut.mutate({ folder: activeFolder, system });
+                                }}
+                              />
+                            ) : null}
                           </div>
                           <div className={styles.rowActions}>
                             {item.sha1 ? (
@@ -799,9 +876,13 @@ export function GamesImportPage() {
             {importReport ? (
               <section className={styles.stack}>
                 <Notice tone={importReport.counts.failed > 0 ? 'warning' : 'success'}>
-                  Imported <strong>{importReport.counts.imported}</strong> verified ROM(s) ·{' '}
+                  Imported <strong>{importReport.counts.imported}</strong> game file(s) ·{' '}
                   <strong>{importReport.counts.already_present}</strong> already owned ·{' '}
                   <strong>{importReport.counts.skipped}</strong> skipped (unverified)
+                  {importReport.moved ? <span> · {importReport.moved} originals moved</span> : null}
+                  {importReport.warnings?.map((message) => (
+                    <div key={message}>{message}</div>
+                  ))}
                   {importReport.counts.failed > 0 ? (
                     <>
                       {' '}
@@ -866,10 +947,10 @@ export function GamesImportPage() {
 
         <section className={styles.stack}>
           <div className={styles.panelHead}>
-            <h2 className={styles.panelTitle}>Needs attention · Unverified ROMs</h2>
+            <h2 className={styles.panelTitle}>Previously flagged files</h2>
             <p className={styles.panelSub}>
-              Loose or hash-mismatched files are tracked here separately — they never count as owned
-              until replaced by a DAT-verified dump.
+              These older reports are separate from your current scan. Use Preview scan above to
+              match a file.
             </p>
           </div>
 
@@ -877,7 +958,7 @@ export function GamesImportPage() {
             <Skeleton style={{ height: 100, borderRadius: 12 }} />
           ) : unverifiedItems.length === 0 ? (
             <div className={styles.empty}>
-              <h3 className={styles.emptyTitle}>Import inbox is clean</h3>
+              <h3 className={styles.emptyTitle}>No previous reports</h3>
               <p className={styles.emptySub}>
                 No loose or unverified ROM files need attention. Point the scanner above at any ROM
                 folder to preview DAT hashes before filing.

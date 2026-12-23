@@ -30,6 +30,7 @@ import {
   vdlFmtRuntime,
   vdlLangLabel,
   vdlFmtSize,
+  vdlFrom,
   vdlFmtSpeed,
   vdlFmtViews,
   vdlGroupKey,
@@ -47,6 +48,7 @@ import {
   vdlRowType,
   vdlStatusOf,
 } from '../-vdl.helpers';
+import { vdlImportNote, vdlPackFacts, vdlTransferLine } from '../-vdl.import-note';
 import { DlButton, DlIcon, DlLead, DlMore, DlSheet, copyText } from './dl-parts';
 
 /* ── shared actions ────────────────────────────────────────────────────── */
@@ -157,14 +159,14 @@ function rowSub(
   }
   if (status === 'downloading' && clampPct(d.progress) === 0 && !d.speed_bps) {
     // nothing has moved yet: "0 MB of 0.9 GB" read as stalled, not starting
-    return { text: ['Connecting', d.username, d.source].filter(Boolean).join(' · '), tone: 'live' };
+    return { text: ['Connecting', vdlFrom(d)].filter(Boolean).join(' · '), tone: 'live' };
   }
   if (vdlIsActive(status)) {
     const pct = clampPct(d.progress);
     const got = d.size_bytes
       ? `${vdlFmtSize((d.size_bytes * pct) / 100)} of ${vdlFmtSize(d.size_bytes)}`
       : '';
-    return { text: [d.username, d.source, got].filter(Boolean).join(' · '), tone: 'live' };
+    return { text: [vdlFrom(d), got].filter(Boolean).join(' · '), tone: 'live' };
   }
   const channel = vdlRowType(d) === 'youtube' ? ctx.channel || ctx.channel_title : '';
   if (status === 'completed') {
@@ -595,6 +597,7 @@ function VdlSheet({
   const target = openTarget(d);
   const peer = ctx.peer;
   const backups = vdlBackups(d);
+  const note = vdlImportNote(d.import_note);
   const availability = peer
     ? [
         peer.slots != null ? (peer.slots > 0 ? 'free slot' : 'no free slot') : '',
@@ -614,7 +617,7 @@ function VdlSheet({
       ]
     : [
         ['Release', d.release_title || '', { mono: true }],
-        ['Source', [d.username, d.source].filter(Boolean).join(' · ')],
+        ['Source', vdlFrom(d)],
         ['Format', [d.resolution, d.codec].filter(Boolean).join(' · ')],
         ['Target', d.quality_label || ''],
         ['Languages', vdlLangLabel(d.release_langs)],
@@ -624,6 +627,9 @@ function VdlSheet({
         ['Attempts', Number(d.attempts) > 1 ? `${d.attempts}` : ''],
         [vdlRowType(d) === 'movie' ? 'Director' : 'Creator', m.director || ''],
         ['Path', d.dest_path || '', { mono: true, copy: d.dest_path || undefined }],
+        // how it went in (#2763) and, for a pack, what went where (#2764)
+        ['Placed', vdlTransferLine(note)],
+        ...vdlPackFacts(note).map(([k, v]): DlFact => [k, v]),
       ];
 
   const needsImport = d.status === 'import_failed' && canImport;

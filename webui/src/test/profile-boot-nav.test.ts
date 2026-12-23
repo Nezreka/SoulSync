@@ -352,3 +352,55 @@ describe('#2154 the video side lands on a page the member has', () => {
     });
   });
 });
+
+describe('#2783 a link into a side that is off for the server stays put', () => {
+  type SideWin = Window & {
+    SOULSYNC_SIDES_OFF?: string[];
+    _switchAppSide?: (side: string, opts?: { force?: boolean }) => void;
+  };
+  const w = window as SideWin;
+  afterEach(() => {
+    delete w.SOULSYNC_SIDES_OFF;
+  });
+
+  // the shell moves the sidebar to music when a side is off; the page there
+  // says it's turned off, so the link must not be sent home
+  function openThenMoveToMusic(path: string, off: string[]) {
+    vi.useFakeTimers();
+    w.SOULSYNC_SIDES_OFF = off;
+    window.history.replaceState(null, '', path);
+    loadNav(ADMIN);
+    const router = { navigateToPage: vi.fn() };
+    (window as { SoulSyncWebRouter?: unknown }).SoulSyncWebRouter = router;
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    new Function(SIDE)();
+    vi.runAllTimers();
+    router.navigateToPage.mockClear();
+    w._switchAppSide!('music', { force: true });
+    vi.runAllTimers();
+    return router;
+  }
+
+  it('games off: /games stays, under the music sidebar', () => {
+    const router = openThenMoveToMusic('/games', ['games']);
+    expect(document.body.getAttribute('data-side')).toBe('music');
+    expect(window.location.pathname).toBe('/games');
+    expect(router.navigateToPage).not.toHaveBeenCalled();
+  });
+
+  it('games only hidden, not off: it goes home like before', () => {
+    const router = openThenMoveToMusic('/games', []);
+    expect(router.navigateToPage).toHaveBeenCalledWith('dashboard');
+  });
+
+  it('video off: a video page link stays', () => {
+    openThenMoveToMusic('/video-library', ['video']);
+    expect(document.body.getAttribute('data-side')).toBe('music');
+    expect(window.location.pathname).toBe('/video-library');
+  });
+
+  it('video only hidden, not off: the video url is dropped like before', () => {
+    openThenMoveToMusic('/video-library', []);
+    expect(window.location.pathname).toBe('/');
+  });
+});

@@ -5,6 +5,7 @@
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
@@ -133,6 +134,18 @@ export function GamesToolsPage() {
               </span>
             ) : null}
           </div>
+        </section>
+
+        <section className={styles.fieldGroup}>
+          <h3 className={styles.fieldGroupTitle}>Bring in existing metadata</h3>
+          <p className={styles.fieldGroupSub}>
+            Reuse what Batocera, EmulationStation, ES-DE or RomM already scraped: titles,
+            descriptions, artwork, videos and manuals, previewed against your library first. The
+            source priority, bulk locks and the gaps count are there too.
+          </p>
+          <Link className={styles.button} to="/games/metadata">
+            Open
+          </Link>
         </section>
 
         <section className={styles.fieldGroup}>

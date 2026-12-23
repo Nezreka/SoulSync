@@ -285,6 +285,10 @@ def listing(db, video_conn, *, now: Optional[_dt.datetime] = None) -> List[Dict[
     genres = {"movie": _genres(video_conn, "movie", [a["id"] for a in live if a["kind"] == "movie"]),
               "episode": _genres(video_conn, "episode", list({a["show_id"] for a in live
                                                               if a["kind"] == "episode"}))}
+    # the card's picture by its shape (#2819): a premiere airs on a wide card
+    from core.player import card_art
+    art = card_art.lookup(video_conn, [a["id"] for a in live if a["kind"] == "movie"],
+                          [a["id"] for a in live if a["kind"] == "episode"])
     out = []
     for a in live:
         key = "%s:%s" % (a["kind"], a["id"])
@@ -298,7 +302,8 @@ def listing(db, video_conn, *, now: Optional[_dt.datetime] = None) -> List[Dict[
         out.append({"key": key, "kind": a["kind"], "id": a["id"], "show_id": a.get("show_id"),
                     "title": a["title"], "subtitle": sub, "seconds": a["seconds"],
                     "at": slots[key], "homes": homes(a, g), "has_poster": a["has_poster"],
-                    "rating": a.get("rating")})
+                    "rating": a.get("rating"),
+                    "landscape_url": (art.get((a["kind"], str(a["id"]))) or {}).get("landscape_url")})
     # two at the same time air back to back in this order: a show's episodes in their own
     order = {"%s:%s" % (a["kind"], a["id"]): (a.get("season") or 0, a.get("episode") or 0) for a in live}
     out.sort(key=lambda p: (p["at"], p["title"] or "", order[p["key"]], p["key"]))

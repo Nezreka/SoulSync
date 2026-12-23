@@ -1,0 +1,143 @@
+/* the mix editor: the smart playlist editor's look, plus what only a mix has */
+.pair {
+  display: grid;
+  gap: 16px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+/* its 220px is a width, for a row */
+.field > div {
+  flex: none;
+}
+.field > span {
+  color: var(--text-2);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---------- where the songs come from ---------- */
+.shares {
+  display: grid;
+  gap: 14px;
+}
+.share {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 12px;
+  color: var(--text-2);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.share output {
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+.share i {
+  grid-column: 1 / -1;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-style: normal;
+  font-weight: 400;
+}
+.share input {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--accent-light);
+  cursor: pointer;
+}
+.off,
+.off output {
+  color: var(--text-3);
+}
+
+/* ---------- when ---------- */
+.days {
+  display: flex;
+  gap: 4px;
+}
+.days button {
+  min-width: 44px;
+  height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a08);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.days button:hover {
+  color: var(--text-1);
+}
+.days button[aria-pressed='true'] {
+  background: var(--text-1);
+  color: var(--bg-primary);
+}
+
+/* ---------- the songs ---------- */
+.headButtons {
+  flex-direction: row;
+}
+.others {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.others:hover {
+  background: var(--elev-a08);
+  color: var(--text-1);
+}
+.others:disabled {
+  color: var(--fg-a40);
+  cursor: not-allowed;
+}
+.note {
+  margin: 0 10px 8px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.remove {
+  margin-right: auto;
+  height: 40px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.remove:hover,
+.armed {
+  color: var(--danger-light);
+}
+
+@media (max-width: 768px) {
+  .days {
+    flex-wrap: wrap;
+  }
+}

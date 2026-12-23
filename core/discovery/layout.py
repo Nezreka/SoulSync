@@ -25,11 +25,12 @@ ZONE_LABELS = {
     'tools': 'Explore & Build',
 }
 
-# All 25 sections, in default page order (zone by zone, matching the page).
+# All 26 sections, in default page order (zone by zone, matching the page).
 SECTION_IDS = (
     # for-you: the most personal rows lead, then the dial and its targets
     'your-mixes-section',
     'mood-mixes-section',
+    'sound-mixes-section',
     'adv-wave',
     'listening-recs-section',
     'recommended-artists-section',
@@ -63,6 +64,7 @@ _IDS = frozenset(SECTION_IDS)
 DEFAULT_ZONE = {
     'your-mixes-section': 'for-you',
     'mood-mixes-section': 'for-you',
+    'sound-mixes-section': 'for-you',
     'adv-wave': 'for-you',
     'listening-recs-section': 'for-you',
     'recommended-artists-section': 'for-you',

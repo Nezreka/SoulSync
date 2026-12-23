@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { apiClient } from '@/app/api-client';
 import { DialogFrame } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import styles from './note-sonar.module.css';
@@ -105,14 +106,16 @@ export type SonarView = {
   note: Note;
 };
 
-const CLOSED: SonarView = {
-  open: false,
-  phase: 'closed',
-  title: 'Identify a song',
-  status: 'Ready when you are.',
-  error: false,
-  note: null,
-};
+function closedView(): SonarView {
+  return {
+    open: false,
+    phase: 'closed',
+    title: i18nT('search.noteSonar.title', { defaultValue: 'Identify a song' }),
+    status: i18nT('search.noteSonar.ready', { defaultValue: 'Ready when you are.' }),
+    error: false,
+    note: null,
+  };
+}
 
 function isAbort(error: unknown): boolean {
   const name = (error as { name?: string } | null)?.name;
@@ -166,19 +169,35 @@ export async function fetchListenStatus(signal?: AbortSignal): Promise<Readiness
       message?: string;
     };
     if (!response.ok) {
-      return { ok: false, reason: body.message || `The recogniser answered ${response.status}.` };
+      return {
+        ok: false,
+        reason:
+          body.message ||
+          i18nT('search.noteSonar.recogniserAnswered', {
+            defaultValue: 'The recogniser answered {{status}}.',
+            status: response.status,
+          }),
+      };
     }
     return {
       ok: body.available === true,
-      reason: body.reason || 'Song identification is unavailable on this server.',
+      reason:
+        body.reason ||
+        i18nT('search.noteSonar.unavailableServer', {
+          defaultValue: 'Song identification is unavailable on this server.',
+        }),
     };
   } catch (error) {
     const stopped = isAbort(error) || (error as { name?: string })?.name === 'TimeoutError';
     return {
       ok: false,
       reason: stopped
-        ? 'The readiness check was cancelled.'
-        : 'The recogniser status could not be checked.',
+        ? i18nT('search.noteSonar.readinessCancelled', {
+            defaultValue: 'The readiness check was cancelled.',
+          })
+        : i18nT('search.noteSonar.recogniserStatusFailed', {
+            defaultValue: 'The recogniser status could not be checked.',
+          }),
     };
   }
 }
@@ -197,7 +216,13 @@ async function postClip(form: FormData, signal: AbortSignal): Promise<IdentifyPa
   });
   const body = (await response.json().catch(() => ({}))) as IdentifyPayload;
   if (!response.ok || body.success === false) {
-    throw new Error(body.message || `The server answered ${response.status}.`);
+    throw new Error(
+      body.message ||
+        i18nT('search.noteSonar.serverAnswered', {
+          defaultValue: 'The server answered {{status}}.',
+          status: response.status,
+        }),
+    );
   }
   return body;
 }
@@ -315,7 +340,7 @@ function createSonar(hooks: SonarHooks) {
     abort: null as AbortController | null,
     readyAbort: null as AbortController | null,
   };
-  let view = CLOSED;
+  let view = closedView();
 
   const emit = (patch: Partial<SonarView>) => {
     view = { ...view, ...patch };
@@ -331,11 +356,18 @@ function createSonar(hooks: SonarHooks) {
   }
 
   /** a fresh sheet in the given phase */
-  function reset(phase: Phase, status = 'Ready when you are.') {
+  function reset(phase: Phase, status?: string) {
     s.peak = 0;
     s.chunks = [];
     resetMeter();
-    emit({ open: true, phase, status, error: false, title: 'Identify a song', note: null });
+    emit({
+      open: true,
+      phase,
+      status: status ?? i18nT('search.noteSonar.ready', { defaultValue: 'Ready when you are.' }),
+      error: false,
+      title: i18nT('search.noteSonar.title', { defaultValue: 'Identify a song' }),
+      note: null,
+    });
   }
 
   function abortRequest() {
@@ -394,7 +426,12 @@ function createSonar(hooks: SonarHooks) {
 
   function fail(message: string) {
     s.busy = false;
-    emit({ phase: 'failed', status: message, error: true, title: 'No identification' });
+    emit({
+      phase: 'failed',
+      status: message,
+      error: true,
+      title: i18nT('search.noteSonar.noIdentification', { defaultValue: 'No identification' }),
+    });
   }
 
   function open() {
@@ -405,15 +442,27 @@ function createSonar(hooks: SonarHooks) {
     teardown();
     s.busy = false;
     if (!micUsable()) {
-      reset('nomic', 'The microphone needs a secure address (https).');
+      reset(
+        'nomic',
+        i18nT('search.noteSonar.micNeedsHttps', {
+          defaultValue: 'The microphone needs a secure address (https).',
+        }),
+      );
       emit({ note: { kind: 'http' } });
       return;
     }
-    reset('preflight', 'Checking the recogniser…');
+    reset(
+      'preflight',
+      i18nT('search.noteSonar.checkingRecogniser', { defaultValue: 'Checking the recogniser…' }),
+    );
     void checkReadiness().then((ready) => {
       if (!isCurrent(op) || view.phase !== 'preflight') return;
       if (!ready.ok) {
-        const reason = ready.reason || 'Song identification is unavailable.';
+        const reason =
+          ready.reason ||
+          i18nT('search.noteSonar.unavailable', {
+            defaultValue: 'Song identification is unavailable.',
+          });
         emit({
           phase: 'unavailable',
           status: reason,
@@ -422,7 +471,10 @@ function createSonar(hooks: SonarHooks) {
         });
         return;
       }
-      emit({ phase: 'ready', status: 'Ready when you are.' });
+      emit({
+        phase: 'ready',
+        status: i18nT('search.noteSonar.ready', { defaultValue: 'Ready when you are.' }),
+      });
     });
   }
 
@@ -438,7 +490,11 @@ function createSonar(hooks: SonarHooks) {
 
   function startListening() {
     if (!micUsable()) {
-      fail('This browser cannot record audio. Try uploading a clip.');
+      fail(
+        i18nT('search.noteSonar.browserCannotRecord', {
+          defaultValue: 'This browser cannot record audio. Try uploading a clip.',
+        }),
+      );
       return;
     }
     if (s.busy) return;
@@ -446,12 +502,20 @@ function createSonar(hooks: SonarHooks) {
     abortRequest();
     abortReadiness();
     teardown();
-    reset('starting', 'Checking the recogniser…');
+    reset(
+      'starting',
+      i18nT('search.noteSonar.checkingRecogniser', { defaultValue: 'Checking the recogniser…' }),
+    );
     s.busy = true;
     void checkReadiness().then((ready) => {
       if (!isCurrent(op) || view.phase !== 'starting') return;
       if (!ready.ok) {
-        fail(ready.reason || 'Song identification is unavailable.');
+        fail(
+          ready.reason ||
+            i18nT('search.noteSonar.unavailable', {
+              defaultValue: 'Song identification is unavailable.',
+            }),
+        );
         return;
       }
       requestMic(op);
@@ -462,16 +526,37 @@ function createSonar(hooks: SonarHooks) {
     const err = error as { name?: string; message?: string } | null;
     const name = err?.name;
     if (name === 'NotAllowedError' || name === 'SecurityError') {
-      fail('Microphone access was refused. Allow it for this site, or upload a clip.');
+      fail(
+        i18nT('search.noteSonar.micAccessRefused', {
+          defaultValue: 'Microphone access was refused. Allow it for this site, or upload a clip.',
+        }),
+      );
     } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-      fail('No microphone was found. Upload a clip instead.');
+      fail(
+        i18nT('search.noteSonar.micNotFound', {
+          defaultValue: 'No microphone was found. Upload a clip instead.',
+        }),
+      );
     } else {
-      fail(`The microphone could not be opened: ${err?.message || name || 'unknown error'}`);
+      const detail =
+        err?.message ||
+        name ||
+        i18nT('search.noteSonar.unknownError', { defaultValue: 'unknown error' });
+      fail(
+        i18nT('search.noteSonar.micOpenFailed', {
+          defaultValue: 'The microphone could not be opened: {{error}}',
+          error: detail,
+        }),
+      );
     }
   }
 
   function requestMic(op: number) {
-    emit({ status: 'Waiting for the microphone…' });
+    emit({
+      status: i18nT('search.noteSonar.waitingMic', {
+        defaultValue: 'Waiting for the microphone…',
+      }),
+    });
     let request: Promise<MediaStream>;
     try {
       request = navigator.mediaDevices.getUserMedia({
@@ -516,7 +601,11 @@ function createSonar(hooks: SonarHooks) {
       console.error('[listen] MediaRecorder refused:', error);
       stopTracks(stream);
       s.stream = null;
-      fail('This browser could not record audio. Try uploading a clip.');
+      fail(
+        i18nT('search.noteSonar.browserCouldNotRecord', {
+          defaultValue: 'This browser could not record audio. Try uploading a clip.',
+        }),
+      );
       return;
     }
 
@@ -530,7 +619,9 @@ function createSonar(hooks: SonarHooks) {
       if (!isCurrent(op) || s.recorder !== recorder) return;
       const message =
         (event as Event & { error?: { message?: string } }).error?.message ||
-        'The recording stopped unexpectedly.';
+        i18nT('search.noteSonar.recordingStoppedUnexpectedly', {
+          defaultValue: 'The recording stopped unexpectedly.',
+        });
       teardown();
       fail(message);
     };
@@ -541,11 +632,18 @@ function createSonar(hooks: SonarHooks) {
     } catch (error) {
       console.error('[listen] start failed:', error);
       teardown();
-      fail('The recording could not be started. Try again.');
+      fail(
+        i18nT('search.noteSonar.recordingStartFailed', {
+          defaultValue: 'The recording could not be started. Try again.',
+        }),
+      );
       return;
     }
 
-    emit({ phase: 'listening', status: 'Listening…' });
+    emit({
+      phase: 'listening',
+      status: i18nT('search.noteSonar.listening', { defaultValue: 'Listening…' }),
+    });
     window.clearTimeout(s.timer);
     s.timer = window.setTimeout(() => {
       if (isCurrent(op) && view.phase === 'listening') stopRecording();
@@ -559,7 +657,15 @@ function createSonar(hooks: SonarHooks) {
     const tick = () => {
       if (!isCurrent(op) || view.phase !== 'listening') return;
       const remain = Math.ceil(total - (Date.now() - start) / 1000);
-      emit({ status: remain > 0 ? `Listening… ${remain}s` : 'Listening…' });
+      emit({
+        status:
+          remain > 0
+            ? i18nT('search.noteSonar.listeningCountdown', {
+                defaultValue: 'Listening… {{seconds}}s',
+                seconds: remain,
+              })
+            : i18nT('search.noteSonar.listening', { defaultValue: 'Listening…' }),
+      });
       s.countdown = remain > 0 ? window.setTimeout(tick, 500) : 0;
     };
     tick();
@@ -613,13 +719,20 @@ function createSonar(hooks: SonarHooks) {
     window.clearTimeout(s.countdown);
     s.timer = 0;
     s.countdown = 0;
-    emit({ phase: 'identifying', status: 'Identifying…' });
+    emit({
+      phase: 'identifying',
+      status: i18nT('search.noteSonar.identifying', { defaultValue: 'Identifying…' }),
+    });
     try {
       recorder.stop(); // onstop finishes the clip
     } catch (error) {
       console.error('[listen] stop failed:', error);
       teardown();
-      fail('The recording could not be stopped. Try again.');
+      fail(
+        i18nT('search.noteSonar.recordingStopFailed', {
+          defaultValue: 'The recording could not be stopped. Try again.',
+        }),
+      );
     }
   }
 
@@ -635,23 +748,32 @@ function createSonar(hooks: SonarHooks) {
       blob = new Blob(s.chunks, { type });
     } catch {
       teardown();
-      fail('The recording could not be read. Try again.');
+      fail(
+        i18nT('search.noteSonar.recordingReadFailed', {
+          defaultValue: 'The recording could not be read. Try again.',
+        }),
+      );
       return;
     }
     const peak = s.peak;
     teardown();
     if (!isCurrent(op)) return;
     if (!blob.size) {
-      fail('Nothing was recorded. Check the microphone and try again.');
+      fail(
+        i18nT('search.noteSonar.nothingRecorded', {
+          defaultValue: 'Nothing was recorded. Check the microphone and try again.',
+        }),
+      );
       return;
     }
     if (peak < SILENCE_RMS) {
       emit({
         note: {
           kind: 'plain',
-          text:
-            'That clip was almost silent — the microphone may be muted, ' +
-            'or the volume too low for the recogniser to hear the song.',
+          text: i18nT('search.noteSonar.almostSilent', {
+            defaultValue:
+              'That clip was almost silent — the microphone may be muted, or the volume too low for the recogniser to hear the song.',
+          }),
         },
       });
     }
@@ -668,7 +790,7 @@ function createSonar(hooks: SonarHooks) {
     abortRequest();
     abortReadiness();
     teardown();
-    reset('identifying', 'Identifying…');
+    reset('identifying', i18nT('search.noteSonar.identifying', { defaultValue: 'Identifying…' }));
     const form = new FormData();
     form.append('audio', file, file.name || 'clip');
     submitForm(form, op);
@@ -679,7 +801,10 @@ function createSonar(hooks: SonarHooks) {
     const ctrl = new AbortController();
     s.abort = ctrl;
     s.busy = true;
-    emit({ phase: 'identifying', status: 'Identifying…' });
+    emit({
+      phase: 'identifying',
+      status: i18nT('search.noteSonar.identifying', { defaultValue: 'Identifying…' }),
+    });
 
     postClip(form, ctrl.signal).then(
       (payload) => {
@@ -693,7 +818,12 @@ function createSonar(hooks: SonarHooks) {
         if (s.abort === ctrl) s.abort = null;
         s.busy = false;
         console.error('[listen] identification failed:', error);
-        fail((error as Error)?.message || 'The identification failed.');
+        fail(
+          (error as Error)?.message ||
+            i18nT('search.noteSonar.identificationFailed', {
+              defaultValue: 'The identification failed.',
+            }),
+        );
       },
     );
   }
@@ -701,7 +831,12 @@ function createSonar(hooks: SonarHooks) {
   function settled(payload: IdentifyPayload) {
     const ident = payload.identification;
     if (!ident) {
-      fail(payload.message || 'The song was not recognised.');
+      fail(
+        payload.message ||
+          i18nT('search.noteSonar.notRecognised', {
+            defaultValue: 'The song was not recognised.',
+          }),
+      );
       return;
     }
     const query = payload.query || [ident.artist, ident.title].filter(Boolean).join(' ');
@@ -726,6 +861,7 @@ type Action = { label: string; kind?: 'primary' | 'ghost'; upload?: boolean; run
  * server says the recogniser isn't there.
  */
 export function NoteSonar({ onSearch }: { onSearch: (query: string) => void }) {
+  const { t } = useTranslation();
   const status = useQuery({
     queryKey: ['listen-status'],
     queryFn: ({ signal }) => fetchListenStatus(signal),
@@ -734,7 +870,7 @@ export function NoteSonar({ onSearch }: { onSearch: (query: string) => void }) {
   });
   const available = status.data?.ok === true;
 
-  const [view, setView] = useState<SonarView>(CLOSED);
+  const [view, setView] = useState<SonarView>(() => closedView());
   const [dragging, setDragging] = useState(false);
   const barsRef = useRef<Array<HTMLElement | null>>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -746,9 +882,17 @@ export function NoteSonar({ onSearch }: { onSearch: (query: string) => void }) {
       render: setView,
       bars: () => barsRef.current.filter((bar): bar is HTMLElement => bar !== null),
       identified: (ident, payload, query) => {
-        const who = ident.artist ? `${ident.artist} — ` : '';
-        const owned = payload.in_library ? ' (already in your library)' : '';
-        const message = `Identified: ${who}${ident.title ?? ''}${owned}`;
+        const title = ident.title ?? '';
+        const name = ident.artist ? `${ident.artist} — ${title}` : title;
+        const message = payload.in_library
+          ? i18nT('search.noteSonar.identifiedOwned', {
+              defaultValue: 'Identified: {{name}} (already in your library)',
+              name,
+            })
+          : i18nT('search.noteSonar.identified', {
+              defaultValue: 'Identified: {{name}}',
+              name,
+            });
         if (typeof window.showToast === 'function') window.showToast(message, 'success');
         else console.log('[listen]', message);
         // the song's own analysis box first, the search only if that can't open
@@ -807,8 +951,12 @@ export function NoteSonar({ onSearch }: { onSearch: (query: string) => void }) {
           type="button"
           className={styles.mic}
           id="listen-mic-btn"
-          title="Identify a song playing nearby (Shazam)"
-          aria-label="Identify the song playing nearby"
+          title={t('search.noteSonar.micTitle', {
+            defaultValue: 'Identify a song playing nearby (Shazam)',
+          })}
+          aria-label={t('search.noteSonar.micAria', {
+            defaultValue: 'Identify the song playing nearby',
+          })}
           onClick={() => sonar.open()}
         >
           <span className={styles.mark} style={markStyle} aria-hidden="true" />
@@ -825,7 +973,7 @@ export function NoteSonar({ onSearch }: { onSearch: (query: string) => void }) {
         <button
           type="button"
           className={styles.close}
-          aria-label="Close"
+          aria-label={t('search.noteSonar.close', { defaultValue: 'Close' })}
           onClick={() => sonar.close()}
         >
           ×
@@ -833,7 +981,11 @@ export function NoteSonar({ onSearch }: { onSearch: (query: string) => void }) {
         <button
           type="button"
           className={clsx(styles.orb, listening && styles.orbListening)}
-          aria-label={listening ? 'Stop and identify' : undefined}
+          aria-label={
+            listening
+              ? t('search.noteSonar.stopAndIdentify', { defaultValue: 'Stop and identify' })
+              : undefined
+          }
           aria-hidden={listening ? undefined : true}
           tabIndex={listening ? 0 : -1}
           onClick={() => {
@@ -863,7 +1015,12 @@ export function NoteSonar({ onSearch }: { onSearch: (query: string) => void }) {
             ))}
           </div>
         ) : null}
-        <p className={styles.disclosure}>{DISCLOSURE}</p>
+        <p className={styles.disclosure}>
+          {t('search.noteSonar.disclosure', {
+            defaultValue:
+              'Your clip is sent to Shazam, a third-party service from Apple, to be identified. SoulSync does not keep the clip.',
+          })}
+        </p>
         <div className={styles.actions}>
           {actions.map((action) => (
             <button
@@ -882,18 +1039,23 @@ export function NoteSonar({ onSearch }: { onSearch: (query: string) => void }) {
         </div>
         {view.note?.kind === 'http' ? (
           <div className={styles.note}>
-            Browsers refuse microphone capture on a plain <code>http://</code> address. Over https —
-            this server&apos;s own https address, for example — the microphone opens here. Until
-            then a clip you already have can be identified instead.
+            {t('search.noteSonar.httpNoteBefore', {
+              defaultValue: 'Browsers refuse microphone capture on a plain',
+            })}{' '}
+            <code>http://</code>{' '}
+            {t('search.noteSonar.httpNoteAfter', {
+              defaultValue:
+                "address. Over https — this server's own https address, for example — the microphone opens here. Until then a clip you already have can be identified instead.",
+            })}
           </div>
         ) : view.note?.kind === 'plain' ? (
           <div className={styles.note}>{view.note.text}</div>
         ) : null}
         {showAlt ? (
           <div className={styles.alt}>
-            or{' '}
+            {t('search.noteSonar.or', { defaultValue: 'or' })}{' '}
             <button type="button" className={styles.altLink} onClick={chooseFile}>
-              upload a clip
+              {t('search.noteSonar.uploadLink', { defaultValue: 'upload a clip' })}
             </button>
           </div>
         ) : null}
@@ -902,7 +1064,7 @@ export function NoteSonar({ onSearch }: { onSearch: (query: string) => void }) {
           type="file"
           accept="audio/*,video/*"
           hidden
-          aria-label="Audio clip"
+          aria-label={t('search.noteSonar.audioClip', { defaultValue: 'Audio clip' })}
           onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = '';
@@ -920,30 +1082,56 @@ function actionsFor(
   sonar: ReturnType<typeof createSonar>,
   chooseFile: () => void,
 ): Action[] {
-  const cancel: Action = { label: 'Cancel', kind: 'ghost', run: () => sonar.close() };
-  const closeIt: Action = { label: 'Close', kind: 'ghost', run: () => sonar.close() };
+  const cancel: Action = {
+    label: i18nT('search.noteSonar.cancel', { defaultValue: 'Cancel' }),
+    kind: 'ghost',
+    run: () => sonar.close(),
+  };
+  const closeIt: Action = {
+    label: i18nT('search.noteSonar.close', { defaultValue: 'Close' }),
+    kind: 'ghost',
+    run: () => sonar.close(),
+  };
+  const uploadClip = i18nT('search.noteSonar.uploadClip', { defaultValue: 'Upload a clip' });
   switch (phase) {
     case 'nomic':
-      return [{ label: 'Upload a clip', kind: 'primary', upload: true, run: chooseFile }];
+      return [{ label: uploadClip, kind: 'primary', upload: true, run: chooseFile }];
     case 'unavailable':
-      return [{ label: 'Upload a clip', kind: 'primary', upload: true, run: chooseFile }, closeIt];
+      return [{ label: uploadClip, kind: 'primary', upload: true, run: chooseFile }, closeIt];
     case 'ready':
       return [
-        { label: 'Start listening', kind: 'primary', run: () => sonar.startListening() },
-        { label: 'Upload a clip', upload: true, run: chooseFile },
+        {
+          label: i18nT('search.noteSonar.startListening', { defaultValue: 'Start listening' }),
+          kind: 'primary',
+          run: () => sonar.startListening(),
+        },
+        { label: uploadClip, upload: true, run: chooseFile },
       ];
     case 'preflight':
     case 'starting':
       return [cancel];
     case 'listening':
-      return [{ label: 'Identify now', kind: 'primary', run: () => sonar.stopRecording() }, cancel];
+      return [
+        {
+          label: i18nT('search.noteSonar.identifyNow', { defaultValue: 'Identify now' }),
+          kind: 'primary',
+          run: () => sonar.stopRecording(),
+        },
+        cancel,
+      ];
     case 'failed':
       return [
         ...(usable
-          ? [{ label: 'Try again', kind: 'primary' as const, run: () => sonar.startListening() }]
+          ? [
+              {
+                label: i18nT('search.noteSonar.tryAgain', { defaultValue: 'Try again' }),
+                kind: 'primary' as const,
+                run: () => sonar.startListening(),
+              },
+            ]
           : []),
         {
-          label: 'Upload a clip',
+          label: uploadClip,
           kind: usable ? undefined : ('primary' as const),
           upload: true,
           run: chooseFile,

@@ -90,7 +90,7 @@ def _folders(tmp_path):
     from datetime import datetime, timedelta, timezone
     downloads = tmp_path / 'downloads'
     (downloads / 'ss_quarantine').mkdir(parents=True)
-    qfile = downloads / 'ss_quarantine' / 'bad.flac'
+    qfile = downloads / 'ss_quarantine' / '20200101_120000_bad.flac.quarantined'   # quarantined years ago
     qfile.write_bytes(b'')
     transfer = tmp_path / 'Transfer'
     root = transfer / '.deleted'
@@ -129,7 +129,7 @@ class TestHandler:
         # narrated under the automation's id, one line per half
         assert all(line['automation_id'] == 42 for line in lines)
         said = [line['log_line'] for line in lines if 'log_line' in line]
-        assert said == ['Quarantine: removed 1 item(s)',
+        assert said == ['Quarantine: removed 1 item(s) older than 7 day(s), kept 0',
                         'Recycle bin: purged 1 file(s) older than 7 day(s)']
 
     def test_keep_forever_empties_the_bin(self, tmp_path):
@@ -197,7 +197,7 @@ class TestHandler:
         real_remove = os.remove
 
         def _remove(p):
-            if p.endswith('bad.flac'):
+            if p.endswith('bad.flac.quarantined'):
                 raise PermissionError('locked')
             real_remove(p)
         monkeypatch.setattr(core_cleanup.os, 'remove', _remove)
@@ -286,3 +286,17 @@ def test_a_user_who_switched_it_on_stays_on_across_restarts(engine, db):
     engine.ensure_system_automations()
     assert db.get_automation(row['id'])['enabled']
     assert db.get_automation(row['id'])['id'] == row['id']   # and not re-created
+
+
+def test_the_quarantine_keep_window_comes_from_config(tmp_path):
+    """quarantine.keep_days reaches the sweep: today's file stays, 0 empties all."""
+    from datetime import datetime
+    deps, lines, qfile, binned = _deps_for(tmp_path)
+    fresh = qfile.parent / (datetime.now().strftime('%Y%m%d_%H%M%S') + '_waiting.flac.quarantined')
+    fresh.write_bytes(b'')
+    out = auto_library_cleanup({'_automation_id': 1}, deps)
+    assert out['quarantine_removed'] == 1 and fresh.exists() and not qfile.exists()
+
+    deps.config_manager._values['quarantine.keep_days'] = 0
+    out = auto_library_cleanup({'_automation_id': 1}, deps)
+    assert out['quarantine_removed'] == 1 and not fresh.exists()

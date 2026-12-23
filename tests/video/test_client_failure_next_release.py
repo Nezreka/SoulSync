@@ -111,7 +111,7 @@ def test_another_episode_has_its_own_count(db):
 
 def test_nothing_left_to_grab_is_announced(db, monkeypatch):
     dl = _row(db)
-    monkeypatch.setattr(monitor, "_search_again_now", lambda db_, dl_, wait=False: False)
+    monkeypatch.setattr(monitor, "_search_again_now", lambda db_, dl_, wait=False, automatic=False: False)
     assert monitor._next_release_now(db, dl, "Aborted · trying the next release") is False
 
     error = db.get_video_download(dl["id"])["error"]
@@ -121,7 +121,7 @@ def test_nothing_left_to_grab_is_announced(db, monkeypatch):
 
 def test_a_grabbed_replacement_is_quiet(db, monkeypatch):
     dl = _row(db)
-    monkeypatch.setattr(monitor, "_search_again_now", lambda db_, dl_, wait=False: True)
+    monkeypatch.setattr(monitor, "_search_again_now", lambda db_, dl_, wait=False, automatic=False: True)
     assert monitor._next_release_now(db, dl, "Aborted · trying the next release") is True
     assert db.published == []
 
@@ -152,7 +152,8 @@ def test_a_stalled_torrent_is_a_failed_release_too(db, monkeypatch):
     # the tick hands both the client's "failed" and a stall to the same path
     import inspect
     src = inspect.getsource(monitor._tick)
-    assert src.count('client_failure=dl.get("source") in ("torrent", "usenet")') == 2
+    assert src.count('client_failure=dl.get("source") in CLIENT_SOURCES') == 2
+    assert {"torrent", "usenet"} <= set(monitor.CLIENT_SOURCES)
 
 
 def test_a_replaced_release_leaves_the_client_with_its_files(db):
@@ -247,6 +248,8 @@ def test_the_search_ranks_items_under_the_given_profile(monkeypatch, db):
     import core.video.numbering as numbering
     monkeypatch.setattr(numbering, "annotate", lambda items: items)
     ran = []
+    # the fake batch never releases the in-flight marks: keep them to this test
+    monkeypatch.setattr(ws, "_inflight", set())
     monkeypatch.setattr(ws, "_run_batch", lambda todo, media_type, **k: ran.extend(todo) or 1)
     db.add_episodes_to_wishlist(1399, "Show", [{"season_number": 1, "episode_number": 2}])
     ws.manual_search("episode", 1399, season_number=1, episode_number=2, wait=True,

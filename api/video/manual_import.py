@@ -310,6 +310,8 @@ def register_routes(bp):
         patch = run_import(row, src, fs=fs, settings=settings,
                            force=True, override=override, recycle=discarder(db, settings),
                            plan=plan)
+        from core.video.hardlinks import remember
+        remember(db, patch.get("_hardlink"))
         try:
             db.update_video_download(dl_id, **patch)
         except Exception:
@@ -447,3 +449,39 @@ def register_routes(bp):
         if why:
             return jsonify({"success": False, "error": why}), 409
         return jsonify({"success": True, "status": "importing"})
+
+    # ── "I have this" for a file SoulSync hasn't indexed (#2793): register a
+    #    file in a library folder where it is, or import one from the import or
+    #    download folders as this title. core.video.locate_file does the work.
+    def _locate_call(fn, *args):
+        from . import get_video_db
+        from core.video.locate_file import LocateError
+        try:
+            return jsonify({"success": True, **fn(get_video_db(), *args)})
+        except LocateError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
+        except OSError as e:
+            logger.warning("locate file: %s", e)
+            return jsonify({"success": False, "error": "SoulSync can't read that file or folder."}), 400
+
+    @bp.route("/import/locate/browse", methods=["GET"])
+    def video_locate_browse():
+        from core.video import locate_file
+        a = request.args
+        return _locate_call(locate_file.browse, str(a.get("kind") or ""),
+                            str(a.get("purpose") or "locate"), str(a.get("path") or ""))
+
+    @bp.route("/import/locate/preview", methods=["POST"])
+    def video_locate_preview():
+        from core.video import locate_file
+        return _locate_call(locate_file.preview, request.get_json(silent=True) or {})
+
+    @bp.route("/import/locate/register", methods=["POST"])
+    def video_locate_register():
+        from core.video import locate_file
+        return _locate_call(locate_file.register, request.get_json(silent=True) or {})
+
+    @bp.route("/import/locate/import", methods=["POST"])
+    def video_locate_import():
+        from core.video import locate_file
+        return _locate_call(locate_file.start_import, request.get_json(silent=True) or {})

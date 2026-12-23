@@ -36,8 +36,8 @@ _mp4_guard.install()
 logger = logging.getLogger("tag_writer")
 
 # Write support is deliberately narrower than read support.
-SUPPORTED_EXTENSIONS = {'.mp3', '.aiff', '.aif', '.flac', '.ogg', '.oga', '.opus', '.m4a', '.mp4'}
-# WAV remains read-only; AIFF uses the existing ID3 writers and the shared
+SUPPORTED_EXTENSIONS = {'.mp3', '.aiff', '.aif', '.flac', '.ogg', '.oga', '.opus', '.m4a', '.mp4', '.dsf', '.dff'}
+# WAV remains read-only; AIFF and DSD use the existing ID3 writers and the shared
 # container-aware atomic save helper.
 READABLE_EXTENSIONS = SUPPORTED_EXTENSIONS | {'.wav'}
 
@@ -656,13 +656,15 @@ def guard_placeholder_overwrite(db_val: Any, file_val: Any) -> Any:
     """#800 guard: never replace a real file value with a placeholder.
 
     Returns ``None`` (skip the write → preserve the file's value) ONLY when the
-    DB value is a placeholder/empty AND the file already holds a real,
+    DB value is a placeholder/empty (or an album folder's name, #2930) AND the file already holds a real,
     non-placeholder value. Otherwise returns ``db_val`` unchanged — so a
     legitimate value still writes, including a genuine ``Various Artists`` album
     artist on a real compilation (there the file has no conflicting real value,
     so the guard doesn't fire).
     """
-    if is_placeholder_meta(db_val) and not is_placeholder_meta(file_val):
+    from core.text.release_folder import names_a_release
+    if ((is_placeholder_meta(db_val) or names_a_release(db_val))
+            and not (is_placeholder_meta(file_val) or names_a_release(file_val))):
         return None
     return db_val
 

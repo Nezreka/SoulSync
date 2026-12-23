@@ -19,6 +19,7 @@ from core.automation.handlers.scan_watchlist_podcasts import auto_scan_watchlist
 from core.automation.handlers.scan_library import auto_scan_library
 from core.automation.handlers.refresh_mirrored import auto_refresh_mirrored
 from core.automation.handlers.refresh_recipes import auto_refresh_mix_recipes
+from core.automation.handlers.refresh_smart_playlists import auto_refresh_smart_playlists
 from core.automation.handlers.sync_playlist import auto_sync_playlist
 from core.automation.handlers.sync_downloaded_playlists import auto_sync_downloaded_playlists
 from core.automation.handlers.discover_playlist import auto_discover_playlist
@@ -169,6 +170,11 @@ def register_all(deps: AutomationDeps) -> None:
     engine.register_action_handler(
         'refresh_mirrored',
         lambda config: auto_refresh_mirrored(config, deps),
+    )
+    # smart playlists checked on any trigger (core/playlists/smart.py)
+    engine.register_action_handler(
+        'refresh_smart_playlists',
+        lambda config: auto_refresh_smart_playlists(config, deps),
     )
     # mix recipes renewed on any trigger (core/personalized/recipes.py)
     engine.register_action_handler(

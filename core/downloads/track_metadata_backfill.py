@@ -125,6 +125,49 @@ def _backfill_album_context(
                 album_context['image_url'] = first['url']
 
 
+def _one_track_guess(album_context: Dict[str, Any]) -> bool:
+    """an album context that says one track: built from the song. none (0)
+    is "not known", and a credit the caller had then stays its own"""
+    try:
+        return int(album_context.get('total_tracks') or 0) == 1
+    except (TypeError, ValueError):
+        return False
+
+
+def _replace_one_track_guess(album_context: Dict[str, Any], album: Dict[str, Any]) -> None:
+    """the real album over a context built from one song of it: its credit,
+    its track count, its type and genres. only when the album has more than
+    one song (a real single stays as it was)"""
+    try:
+        total = int(album.get('total_tracks') or 0)
+    except (TypeError, ValueError):
+        total = 0
+    if total <= 1:
+        return
+    album_context['total_tracks'] = total
+    if album.get('album_type') and not album_context.get('album_type_locked'):
+        album_context['album_type'] = album['album_type']
+        album_context.pop('_album_type_known', None)
+    artists = album.get('artists')
+    if isinstance(artists, list) and artists and not _various_off(artists):
+        album_context['artists'] = artists
+    if album.get('genres') and not album_context.get('genres'):
+        album_context['genres'] = album['genres']
+    logger.info("[Context] Album context was built from one song; the album %r has %d tracks "
+                "by %s (#2785)", album_context.get('name'), total,
+                ", ".join(str(a.get('name') if isinstance(a, dict) else a) for a in artists or []))
+
+
+def _various_off(artists: list) -> bool:
+    """is this the album's various artists credit, with compilation detection
+    turned off? then the song keeps its own album artist, as everywhere else
+    that setting reaches (#2785)"""
+    from core.imports.compilation import VARIOUS_ARTIST_NAMES, _detect_enabled
+    names = {str(a.get('name') if isinstance(a, dict) else a or '').strip().casefold()
+             for a in artists}
+    return bool(names) and names <= set(VARIOUS_ARTIST_NAMES) and not _detect_enabled()
+
+
 # Placeholder album ids used when no real source album id is known — never queryable.
 _SENTINEL_ALBUM_IDS = {'explicit_album', 'from_sync_modal', ''}
 
@@ -166,7 +209,12 @@ def backfill_album_context_from_source(
     # no album credit counts as lean here too (#1385), but only here: the
     # spotify track-details hydrate keeps its own trigger, so this never adds
     # spotify calls
-    if not _album_is_lean(album_context) and album_context.get('artists'):
+    # a one-track album is how a single song's download describes the album
+    # it came from when nobody looked: "Aladdin (Original Motion Picture
+    # Soundtrack)" by the singer, 1 track, a single. the album itself says
+    # who it is by and how many songs it has (#2785)
+    one_track_guess = _one_track_guess(album_context)
+    if not _album_is_lean(album_context) and album_context.get('artists') and not one_track_guess:
         return False
     # the album id belongs to the source the track came from. a deezer search
     # result on a spotify-primary install carries a deezer album id, asking the
@@ -185,6 +233,8 @@ def backfill_album_context_from_source(
     if not isinstance(album, dict):
         return False
     before = album_context.get('release_date')
+    if one_track_guess:
+        _replace_one_track_guess(album_context, album)
     _backfill_album_context(album_context, {'album': album})
     if album_context.get('release_date') and album_context.get('release_date') != before:
         logger.info(

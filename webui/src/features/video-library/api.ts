@@ -155,6 +155,19 @@ export function setEpisodesMonitored(
   });
 }
 
+/** file one of a show's extras as one of its specials (#2857): the file moves
+ * through the importer as S00E<episode> */
+export function fileExtraAsSpecial(
+  showId: number,
+  key: string,
+  episode: number,
+): Promise<{ success: boolean; message: string; episode: number }> {
+  return send(`/api/video/detail/show/${showId}/extras/${encodeURIComponent(key)}/special`, {
+    method: 'POST',
+    body: JSON.stringify({ episode }),
+  });
+}
+
 /** the padlock: automation leaves a locked title and its files alone */
 export function setPadlock(
   kind: TitleKind,

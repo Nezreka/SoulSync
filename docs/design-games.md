@@ -223,7 +223,11 @@ step as any other source. Games-specific steps:
   also settles the v1 4:4:4 question: WebRTC H.264 here is 4:2:0; there
   is no 4:4:4 path for browser clients.)
 - **Input**: clients send gamepad state (Gamepad API on desktop/web,
-  native controllers on Android). Keyboard mapping on desktop. Per-profile
+  native controllers on Android). Keyboard mapping on desktop. A core that
+  takes a keyboard says so (`keyboard` in the host's stats): the client then
+  sends `{"type":"key","vk","down","mods"}` on the input channel, the same
+  message a PC's bridge takes, and the host plugs a keyboard into the last
+  free port (`services/emu_host/src/game_keyboard.hpp`). Per-profile
   controller profiles. **Rumble flows back**: the libretro rumble
   interface's weak/strong motor events are sent to the driving client
   over the same DataChannel (Chromium `vibrationActuator`, native
@@ -287,6 +291,40 @@ step as any other source. Games-specific steps:
 - **Concurrency governance**: max concurrent sessions setting; when the
   cap is hit, new sessions queue or refuse with a plain message. Session
   CPU cost is surfaced on the dashboard.
+- **Stream rate control (Dec 16)**: the client reports loss (after NACK)
+  and round trip once a second; the host's RateController holds through
+  2-10% loss, cuts on heavy loss or a rising queue, climbs back to the
+  rate that last worked in under 10 s (and, once a squeezed link is past
+  what worked by a quarter for 5 s, climbs x1.25 a second instead of 8%
+  a step), floor 300 kbps; below 1.5 Mbps for 3 s the stream drops to two
+  thirds of its height, below 700 kbps for 3 s more to half height at
+  half the frame rate, and steps back up as the link recovers. A standing
+  queue only cuts when the receiver got 70% of what was sent; a high flat
+  round trip with far less arriving is a new path (wifi to LTE) and the
+  round trip's base starts again. A new peer starts with nothing learnt from
+  the last. The encoder gets the target in ~25% steps: a raise at most once
+  per 2 s on NVENC, a cut at most once per 0.5 s.
+- **HLS sound has no holes (Dec 16)**: fMP4 lays samples end to end, so a
+  stall's jump in the sound's timestamps left it that far behind the
+  picture (7.2 s seen). The AAC track starts at the first frame's instant
+  (silence up to the first sound), a stall's gap is filled with silence,
+  and past 10 s the playlist starts again (a new init.mp4 after a
+  discontinuity, a new AAC encoder).
+  - **Follow-up, option (a): bitrate changes without an IDR on NVENC.**
+    FFmpeg's `reconfig_encoder` (nvenc.c, around lines 2864-2866) sets
+    `resetEncoder` and `forceIDR` on every bitrate change, so each change
+    is an IDR; today's steps and the 2 s spacing keep that rare and the
+    one-frame VBV keeps those IDRs small. NVENC itself can change average
+    and max bitrate in place (`nvEncReconfigureEncoder` with
+    `resetEncoder = 0, forceIDR = 0`) when the encoder reports
+    `NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE`. The fix is a small patch to
+    our FFmpeg build (or a direct NVENC session): check that cap once,
+    reconfigure without reset/IDR when only the rate changed, and keep the
+    reset for size or codec changes. Then the 2 s spacing can go and the
+    controller's target can be applied every report.
+  - AMF can't change bitrate on an open encoder and QSV's change drains
+    and resets the session (untested here): both keep the configured
+    bitrate and the HUD says "fixed".
 
 ## 7. Saves and save states
 
@@ -556,3 +594,8 @@ their own phase.
 *End of plan v2 — frozen as the build order Dec 12, 2026. Remaining
 unknowns are the §12 open items and the LRPS2 headless-GPU spike; none
 of them block P0–P2.*
+
+*Operational references: see `Support/LATENCY-MEASUREMENT.md` for F9 HUD
+frame arrival-to-display metrics, 240 fps camera Latency Test instructions,
+`SOULSYNC_EMU_ZERO_COPY=1` NVIDIA CUDA/GL capture A/B benchmarking, and PS5
+Remote Play `remote_play_quality` / WebHID DualSense notes.*

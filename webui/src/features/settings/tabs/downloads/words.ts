@@ -85,6 +85,9 @@ export const SOURCE_LOOK: Record<string, SourceLook> = {
   },
   usenet: { name: 'Usenet', icon: 'news', brand: '108, 140, 255', group: 'Through your indexers' },
   extto: { name: 'External', icon: 'link', brand: '155, 123, 255', group: 'External site' },
+  // asked after every other source by itself, once a friend is searched
+  // (Settings > Devices); in the order only to come sooner
+  friend: { name: 'Friend servers', icon: 'link', brand: '120, 200, 160', group: 'Linked servers' },
   prowlarr: { name: 'Prowlarr', icon: 'search', brand: '255, 176, 32', group: 'Indexers' },
 };
 

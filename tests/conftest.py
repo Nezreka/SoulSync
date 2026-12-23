@@ -75,6 +75,14 @@ for _var, _mark in (('SOULSYNC_PLAYLIST_COVER_DIR', 'soulsync-test-covers-'),
     if _XDIST_WORKER and _mark in _os.environ.get(_var, ''):
         _os.environ.pop(_var, None)
 
+# the app folder's database/ is where an older version kept its data, and
+# core/data_dir.py moves what it finds there into the data folder at start
+# (and refuses to make a database empty while one sits there). in a checkout
+# that folder may be a developer's LIVE data, and the suite's data folder is a
+# temp dir: no old places at all, ever. tests of the move set their own.
+_os.environ['SOULSYNC_LEGACY_DATA_DIRS'] = ''
+_os.environ['SOULSYNC_LEGACY_APP_DIRS'] = ''
+
 if not _os.environ.get('SOULSYNC_TEST_DB_READY'):
     _TEST_DB_DIR = _tempfile.mkdtemp(prefix='soulsync-testdb-')
     _os.environ['DATABASE_PATH'] = _os.path.join(_TEST_DB_DIR, 'test_music_library.db')
@@ -180,8 +188,12 @@ import core.settings  # noqa: E402,F401
 def _games_saves_in_a_temp_folder(tmp_path_factory, monkeypatch):
     """a games library with no saves folder set wrote its saves under the
     repo's own config/games_saves: every test gets a temp one instead"""
+    import core.data_dir as _data_dir
     import core.games.saves as _saves
-    monkeypatch.setattr(_saves, "DEFAULT_SAVES_DIR", str(tmp_path_factory.mktemp("games_saves")))
+    folder = str(tmp_path_factory.mktemp("games_saves"))
+    monkeypatch.setattr(_saves, "DEFAULT_SAVES_DIR", folder)
+    # the default is the data folder's games_saves now (core/data_dir.py)
+    monkeypatch.setattr(_data_dir, "games_saves_dir", lambda: folder)
 
 
 @pytest.fixture(autouse=True)
@@ -1317,6 +1329,9 @@ def _fresh_fold_index():
     # naming never asks musicbrainz in tests; the tests of that ask turn it on
     from core.imports import artist_facts as _artist_facts
     saved_online, _artist_facts.ONLINE_LOOKUP = _artist_facts.ONLINE_LOOKUP, False
+    # nor does a mix look up who its seeds are like
+    from core.personalized import recipe_circle as _recipe_circle
+    saved_circle, _recipe_circle.ONLINE = _recipe_circle.ONLINE, False
     _artist_facts.clear_cache()
     # the library's name for a download's artist (#2165) is cached for 30s;
     # one test's library must not name the next test's download
@@ -1338,6 +1353,7 @@ def _fresh_fold_index():
     MusicDatabase._OWNED_GENRES_TTL = saved_genres_ttl
     metadata_cache._TOUCH_FLUSH_SECONDS = saved_touch
     _artist_facts.ONLINE_LOOKUP = saved_online
+    _recipe_circle.ONLINE = saved_circle
 
 
 def _open_databases():
@@ -1454,6 +1470,22 @@ def _inert_video_enrichment_engine():
     with eng_mod._lock:
         eng_mod._engine = engine
     yield engine
+
+
+def pytest_collectstart(collector):
+    """mark the video download monitor started before any test file imports.
+
+    a file that imports web_server at module level boots the side workers
+    during collection, before the session fixture below runs, and that started
+    a real monitor thread in the test process (#2783: test_side_routes and
+    test_sides_routes). collection is the first point every file passes.
+    """
+    if getattr(collector.config, "_soulsync_monitor_inert", False):
+        return
+    import core.video.download_monitor as monitor
+    with monitor._lock:
+        monitor._started = True
+    collector.config._soulsync_monitor_inert = True
 
 
 @pytest.fixture(autouse=True, scope='session')

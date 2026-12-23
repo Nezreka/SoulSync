@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import json
 import random
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from core.personalized import recipe_library
 from core.personalized import recipes as R
+from core.personalized.recipe_library import Library, Pool
 from core.personalized.recipes import Recipe, build_mix, quotas, replace_failing
 from database.music_database import MusicDatabase
+
+
+@pytest.fixture(autouse=True)
+def _all_the_time_it_needs(monkeypatch):
+    """a save answers without its songs when the build takes longer than this.
+    on a busy machine every test that looks at them did"""
+    monkeypatch.setattr(R, 'BUILD_WAIT', 60.0)
 
 
 def T(artist, title='x', **kw):
@@ -143,10 +154,10 @@ def test_a_failing_track_is_swapped_in_place_for_a_reserve_track():
 
 @pytest.fixture(autouse=True)
 def _fresh_library_rows():
-    # the library read is shared for two minutes; every test starts clean
-    R._LIBRARY_ROWS.clear()
+    # the artists are read once for two minutes; every test starts clean
+    recipe_library._kept.clear()
     yield
-    R._LIBRARY_ROWS.clear()
+    recipe_library._kept.clear()
 
 
 @pytest.fixture()
@@ -441,6 +452,77 @@ def test_the_recipe_routes(client, db):
     assert client.get('/api/discover/recipes').get_json()['mixes'] == []
 
 
+@pytest.fixture()
+def slow_build(monkeypatch):
+    """a build that waits for you, on a big library"""
+    go = threading.Event()
+    real = R.generate
+
+    def generate(*a, **k):
+        assert go.wait(20)
+        return real(*a, **k)
+
+    monkeypatch.setattr(R, 'generate', generate)
+    monkeypatch.setattr(R, 'BUILD_WAIT', 0.05)
+    yield go
+    go.set()
+
+
+def _wait_built(rid):
+    deadline = time.time() + 20
+    while R.is_building(1, rid) and time.time() < deadline:
+        time.sleep(0.01)
+    assert not R.is_building(1, rid)
+
+
+def test_a_slow_build_never_holds_up_the_save(client, db, slow_build):
+    """the browser gave up after 10 seconds, the save looked failed, and trying
+    again made a second copy"""
+    body = {'name': 'Prog', 'seeds': ['Tool'], 'length': 10,
+            'mix': {'library': 0.5, 'discovery': 0.5, 'trending': 0}}
+    made = client.post('/api/discover/recipes', json=body).get_json()
+    assert made['success'] and made['mix']['building'] and made['mix']['tracks'] == []
+    rid = made['mix']['recipe_id']
+
+    # the list says so too, and doesn't start a second build to answer
+    [listed] = client.get('/api/discover/recipes').get_json()['mixes']
+    assert (listed['name'], listed['building'], listed['tracks']) == ('Prog', True, [])
+
+    slow_build.set()
+    _wait_built(rid)
+    [listed] = client.get('/api/discover/recipes').get_json()['mixes']
+    assert not listed['building'] and set(_names(listed['tracks'])) == {'Tool', 'Soen'}
+
+
+def test_an_edited_mix_keeps_its_songs_while_it_rebuilds(client, db, slow_build):
+    slow_build.set()
+    body = {'name': 'Prog', 'seeds': ['Tool'], 'length': 10,
+            'mix': {'library': 0.5, 'discovery': 0.5, 'trending': 0}}
+    rid = client.post('/api/discover/recipes', json=body).get_json()['mix']['recipe_id']
+    _wait_built(rid)
+    slow_build.clear()
+    upd = client.put(f'/api/discover/recipes/{rid}', json={
+        **body, 'mix': {'library': 1, 'discovery': 0, 'trending': 0}}).get_json()
+    assert upd['success'] and upd['mix']['building']
+    [listed] = client.get('/api/discover/recipes').get_json()['mixes']
+    assert listed['building'] and set(_names(listed['tracks'])) == {'Tool', 'Soen'}
+    slow_build.set()
+    _wait_built(rid)
+    [listed] = client.get('/api/discover/recipes').get_json()['mixes']
+    assert not listed['building'] and _names(listed['tracks']) == ['Tool']
+
+
+def test_a_recipe_that_fails_to_build_is_still_saved(client, db, monkeypatch):
+    """it is in the list already, so the save has to say yes"""
+    real = R.generate
+    monkeypatch.setattr(R, 'generate', lambda *a, **k: 1 / 0)
+    made = client.post('/api/discover/recipes', json={'name': 'Prog', 'seeds': ['Tool']}).get_json()
+    assert made['success'] and not made['mix']['building']
+    monkeypatch.setattr(R, 'generate', real)
+    [listed] = client.get('/api/discover/recipes').get_json()['mixes']
+    assert _names(listed['tracks'])
+
+
 def test_a_new_block_takes_its_tracks_out_of_a_listed_mix(client, db):
     client.post('/api/discover/recipes', json={
         'name': 'Prog', 'seeds': ['Tool'], 'length': 10,
@@ -486,20 +568,20 @@ def test_deep_cuts_skip_the_song_you_always_play(db):
 
 
 def test_deep_cuts_prefer_the_less_popular_from_discovery(db):
-    rows = R._pool_rows(db, 1)
+    pool = Pool(db, 1)
     deep = Recipe.from_dict({'name': 'x', 'genres': ['progressive metal'], 'deep_cuts': True})
     plain = Recipe.from_dict({'name': 'x', 'genres': ['progressive metal']})
-    got = [t['artists'][0]['name'] for t in R.discovery_pool(db, deep, 1, [], set(), rows, random.Random(0))]
+    got = [t['artists'][0]['name'] for t in R.discovery_pool(db, deep, [], set(), pool, random.Random(0))]
     assert got == ['Soen', 'Karnivool']   # popularity 40 before 90
-    assert len(R.discovery_pool(db, plain, 1, [], set(), rows, random.Random(0))) == 2
+    assert len(R.discovery_pool(db, plain, [], set(), pool, random.Random(0))) == 2
 
 
 def test_new_releases_are_the_last_sixty_days_newest_first(db):
-    rows = R._pool_rows(db, 1)
+    pool = Pool(db, 1)
     r = Recipe.from_dict({'name': 'x', 'genres': ['progressive metal', 'pop'], 'mix': {'new_releases': 1}})
-    got = R.new_releases_pool(r, set(), rows, [], today='2022-02-15')
+    got = R.new_releases_pool(r, set(), pool, [], today='2022-02-15')
     assert [t['artists'][0]['name'] for t in got] == ['Taylor Swift']   # 2022-01-01 only
-    assert R.new_releases_pool(r, set(), rows, [], today='2030-01-01') == []
+    assert R.new_releases_pool(r, set(), pool, [], today='2030-01-01') == []
 
 
 def test_recent_listening_brings_artists_you_play_but_not_the_songs(db):
@@ -539,12 +621,26 @@ def test_recent_or_charts_alone_make_a_recipe_but_nothing_doesnt():
 
 def test_weekday_and_hour_are_kept_only_where_they_mean_something():
     r = Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'schedule': 'weekly', 'weekday': 4, 'hour': 9})
-    assert (r.weekday, r.hour) == (4, 9)
+    assert (r.weekdays, r.hour) == ([4], 9)
     r = Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'schedule': 'daily', 'weekday': 4, 'hour': 7})
-    assert (r.weekday, r.hour) == (None, 7)
+    assert (r.weekdays, r.hour) == ([], 7)
     r = Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'schedule': 'manual', 'hour': 7})
     assert r.hour is None
-    assert Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'weekday': 9, 'hour': 30}).weekday is None
+    assert Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'weekday': 9, 'hour': 30}).weekdays == []
+
+
+def test_a_recipe_can_renew_on_several_days():
+    r = Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'weekdays': [4, 0, 4, 9, 'x'], 'hour': 9})
+    assert r.weekdays == [0, 4]
+    assert r.to_dict()['weekday'] == 0, "an app that knows one day still gets one"
+    # an app that knows only one day sends one back
+    assert Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'weekday': 3}).weekdays == [3]
+    wed = datetime(2026, 12, 2, 12, 0).astimezone()
+    due = R.last_due(wed, 'weekly', [0, 4], 9)
+    assert (due.weekday(), due.day, due.hour) == (0, 30, 9), "monday is nearer than last friday"
+    early = datetime(2026, 11, 30, 8, 0).astimezone()          # monday, before nine
+    due = R.last_due(early, 'weekly', [0, 4], 9)
+    assert (due.weekday(), due.day) == (4, 27), "today's hasn't come yet"
 
 
 def test_a_daily_hour_renews_once_that_hour_passes():
@@ -557,9 +653,9 @@ def test_a_daily_hour_renews_once_that_hour_passes():
 
 def test_a_weekday_renews_on_that_day():
     wed = datetime(2026, 12, 2, 12, 0).astimezone()   # a wednesday
-    due = R.last_due(wed, 'weekly', 4, 9)               # friday 9:00
+    due = R.last_due(wed, 'weekly', [4], 9)               # friday 9:00
     assert due.weekday() == 4 and due < wed and (wed - due).days == 5
-    assert R.last_due(wed, 'weekly', None, 9) is None
+    assert R.last_due(wed, 'weekly', [], 9) is None
 
 
 def test_a_set_day_drives_staleness(db):
@@ -578,7 +674,8 @@ def test_a_recipe_saved_before_the_upgrades_is_not_treated_as_edited(db):
     rid = _make(db, seeds=['Tool'])
     payload = R.get_or_build(db, 1, rid)
     old_shape = {k: v for k, v in payload['recipe'].items()
-                 if k not in ('exclude_tags', 'deep_cuts', 'weekday', 'hour')}
+                 if k not in ('exclude_tags', 'deep_cuts', 'weekday', 'weekdays', 'hour', 'sounds_like',
+                              'bpm_from', 'bpm_to')}
     old_shape['mix'] = {k: v for k, v in old_shape['mix'].items() if k in ('library', 'discovery', 'trending')}
     payload = dict(payload, recipe=old_shape)
     assert not R.is_stale(payload, R.get_recipe(db, 1, rid), R._fingerprints(db, 1))
@@ -653,14 +750,14 @@ def test_release_radar_has_your_own_artists_new_music(db):
                      "'spotify', '{}')")
         conn.commit()
     r = Recipe.from_dict({'name': 'Radar', 'seeds': ['Tool', 'Deftones'], 'mix': {'new_releases': 1}})
-    got = R.new_releases_pool(r, {'tool', 'deftones'}, R._pool_rows(db, 1), ['tool', 'deftones'],
-                              today='2026-12-02', library=R._library_rows(db, 1))
+    got = R.new_releases_pool(r, {'tool', 'deftones'}, Pool(db, 1), ['tool', 'deftones'],
+                              today='2026-12-02', lib=Library(db, 1))
     names = [(t['artists'][0]['name'], t['name']) for t in got]
     assert names[0] == ('Deftones', 'Deftones new'), "newest first, an owned artist the recipe is about"
     assert ('Tool', 'Tool 0') in names, "your own new album counts"
     # an owned artist the recipe isn't about stays out of the pool's side
     other = Recipe.from_dict({'name': 'x', 'seeds': ['Tool'], 'mix': {'new_releases': 1}})
-    got = R.new_releases_pool(other, {'tool', 'deftones'}, R._pool_rows(db, 1), ['tool'], today='2026-12-02')
+    got = R.new_releases_pool(other, {'tool', 'deftones'}, Pool(db, 1), ['tool'], today='2026-12-02')
     assert all(t['artists'][0]['name'] != 'Deftones' for t in got)
 
 
@@ -706,10 +803,10 @@ def test_a_set_hour_keeps_its_wall_clock_across_daylight_saving():
     try:
         # the sunday after the nov 1 2026 fall-back, asking for saturday 06:00
         now = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
-        due = R.last_due(now, 'weekly', 5, 6)
+        due = R.last_due(now, 'weekly', [5], 6)
         assert due.astimezone(timezone.utc).hour == 10, "saturday oct 31 was still EDT: 06:00 is 10:00 utc, not 11"
         assert due.astimezone().hour == 6
-        summer = R.last_due(datetime(2026, 7, 6, 12, 0, tzinfo=timezone.utc), 'weekly', 5, 6)
+        summer = R.last_due(datetime(2026, 7, 6, 12, 0, tzinfo=timezone.utc), 'weekly', [5], 6)
         assert summer.astimezone(timezone.utc).hour == 10 and summer.astimezone().hour == 6
     finally:
         if old is None:
@@ -733,3 +830,297 @@ def test_a_non_admin_automation_cannot_renew_another_profiles_recipes(db, monkey
     monkeypatch.setattr(H, 'is_admin_profile', lambda pid, database=None: True)
     assert H.auto_refresh_mix_recipes({'profile_id': 1}, Deps())['profile_id'] == 1
     assert calls == [2, 1]
+
+
+# ---------------------------------------------------------------------------
+# a renewed mix is a new one
+# ---------------------------------------------------------------------------
+
+def _shelf(db, artists, songs=3, genres='["krautrock"]', year=1974, first=100):
+    """``artists`` owned artists with ``songs`` songs each: {name: [track ids]}"""
+    out = {}
+    with db._get_connection() as conn:
+        for n, name in enumerate(artists):
+            aid = first + n
+            conn.execute("INSERT INTO lib2_artists (id, name, name_key, genres) VALUES (?,?,?,?)",
+                         (aid, name, name.lower(), genres))
+            conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id, year, origin) "
+                         "VALUES (?,?,?,?,'library')", (aid * 10, f'{name} LP', aid, year))
+            for t in range(songs):
+                tid = conn.execute("INSERT INTO lib2_tracks (title, album_id) VALUES (?,?)",
+                                   (f'{name} song {t}', aid * 10)).lastrowid
+                conn.execute("INSERT INTO lib2_track_files (track_id, path, is_primary) VALUES (?,?,1)",
+                             (tid, f'/m/{aid}-{t}.flac'))
+                out.setdefault(name, []).append(tid)
+        conn.commit()
+    return out
+
+
+def _songs(payload):
+    return [t['name'] for t in payload['tracks']]
+
+
+ONLY_LIBRARY = {'library': 1, 'discovery': 0, 'trending': 0}
+
+
+def test_a_renewed_mix_has_other_artists_when_there_are_enough(db):
+    _shelf(db, [f'K{i}' for i in range(20)])
+    rid = _make(db, genres=['krautrock'], mix=ONLY_LIBRARY)
+    first = R.get_or_build(db, 1, rid)
+    second = R.get_or_build(db, 1, rid, force=True)
+    assert len(first['tracks']) == len(second['tracks']) == 10
+    assert not set(_names(first['tracks'])) & set(_names(second['tracks']))
+
+
+def test_the_same_artists_come_back_with_another_song(db):
+    _shelf(db, [f'K{i}' for i in range(10)], songs=3)
+    rid = _make(db, genres=['krautrock'], mix=ONLY_LIBRARY)
+    seen = []
+    for _ in range(3):
+        got = R.get_or_build(db, 1, rid, force=True)
+        assert len(got['tracks']) == 10, "resting songs never leave a mix short"
+        assert not set(_songs(got)) & set(seen), "a song from the last mixes"
+        seen += _songs(got)
+    # three songs each and the fourth mix: it repeats rather than shrinks
+    assert len(R.get_or_build(db, 1, rid, force=True)['tracks']) == 10
+
+
+def test_the_seeds_are_in_every_mix(db):
+    _shelf(db, [f'K{i}' for i in range(20)])
+    rid = _make(db, seeds=['K3'], genres=['krautrock'], mix=ONLY_LIBRARY)
+    got = [R.get_or_build(db, 1, rid, force=True) for _ in range(3)]
+    theirs = [next(t['name'] for t in p['tracks'] if t['artists'][0]['name'] == 'K3') for p in got]
+    assert len(set(theirs)) == 3, "with another song of theirs each time"
+
+
+def test_what_trends_moves_on_too(db):
+    with db._get_connection() as conn:
+        for i in range(20):
+            conn.execute("INSERT INTO discovery_pool (spotify_track_id, track_name, artist_name, album_name, popularity,"
+                         " release_date, artist_genres, profile_id, source, track_data_json) "
+                         "VALUES (?,?,?,'Al',?,'2020-01-01','[\"zouk\"]',1,'spotify','{}')",
+                         (f'z{i}', f'Z{i} hit', f'Z{i}', 90 - i))
+        conn.commit()
+    rid = _make(db, genres=['zouk'], mix={'library': 0, 'discovery': 0, 'trending': 1})
+    first, second = (_songs(R.get_or_build(db, 1, rid, force=True)) for _ in range(2))
+    assert first == [f'Z{i} hit' for i in range(10)]
+    assert second == [f'Z{i} hit' for i in range(10, 20)]
+
+
+def test_blocking_an_artist_takes_them_out_and_leaves_the_rest_alone(db):
+    _shelf(db, [f'K{i}' for i in range(30)])
+    rid = _make(db, genres=['krautrock'], mix=ONLY_LIBRARY)
+    R.get_or_build(db, 1, rid)
+    before = R.get_or_build(db, 1, rid, force=True)
+    gone = _names(before['tracks'])[4]
+    db.add_blocklist_entry(1, 'artist', gone)
+    after = R.get_or_build(db, 1, rid)
+    assert gone not in _names(after['tracks']) and len(after['tracks']) == 10
+    assert set(_songs(before)) - set(_songs(after)) == {f'{gone} song {n}' for n in range(3)} & set(_songs(before))
+
+
+def test_an_edit_is_not_a_renewal(db):
+    _shelf(db, [f'K{i}' for i in range(30)])
+    rid = _make(db, genres=['krautrock'], mix=ONLY_LIBRARY)
+    before = R.get_or_build(db, 1, rid, force=True)
+    R.save_recipe(db, 1, Recipe.from_dict({'name': 'Prog', 'genres': ['krautrock'], 'mix': ONLY_LIBRARY,
+                                           'length': 12}), rid)
+    after = R.get_or_build(db, 1, rid)
+    assert len(after['tracks']) == 12
+    # and one more genre only adds to it
+    R.save_recipe(db, 1, Recipe.from_dict({'name': 'Prog', 'genres': ['krautrock', 'pop'], 'mix': ONLY_LIBRARY,
+                                           'length': 100}), rid)
+    assert set(_songs(before)) <= set(_songs(R.get_or_build(db, 1, rid)))
+    assert set(_songs(before)) <= set(_songs(after)), "two songs longer, not twelve new ones"
+
+
+def test_a_renewal_by_the_clock_is_a_new_mix(db):
+    _shelf(db, [f'K{i}' for i in range(20)])
+    rid = _make(db, genres=['krautrock'], mix=ONLY_LIBRARY)
+    first = R.get_or_build(db, 1, rid)
+    old = dict(first, generated_at=(R._now() - timedelta(days=8)).isoformat(timespec='seconds'))
+    R._store(db, 1, rid, old)
+    second = R.get_or_build(db, 1, rid)
+    assert second['generated_at'] != old['generated_at']
+    assert not set(_names(first['tracks'])) & set(_names(second['tracks']))
+
+
+# ---------------------------------------------------------------------------
+# which library songs it reads
+# ---------------------------------------------------------------------------
+
+def test_an_artist_without_genres_is_read_by_the_albums(db):
+    _shelf(db, ['Nameless'], genres='[]')
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_albums SET genres = '[\"krautrock\"]' WHERE title = 'Nameless LP'")
+        conn.commit()
+    r = Recipe.from_dict({'name': 'x', 'genres': ['krautrock']})
+    assert _names(R.library_pool(db, r, 1, [], random.Random(0))) == ['Nameless']
+
+
+def test_a_song_on_a_compilation_counts_for_who_sings_it(db):
+    with db._get_connection() as conn:
+        conn.execute("INSERT INTO lib2_artists (id, name, name_key, genres) VALUES (50, 'Various Artists', 'various', '[]')")
+        conn.execute("INSERT INTO lib2_artists (id, name, name_key, genres) VALUES (51, 'Guest', 'guest', '[\"zouk\"]')")
+        conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id, year, origin) VALUES (500, 'Now 1', 50, 1999, 'library')")
+        tid = conn.execute("INSERT INTO lib2_tracks (title, album_id) VALUES ('One off', 500)").lastrowid
+        conn.execute("INSERT INTO lib2_track_files (track_id, path, is_primary) VALUES (?, '/m/now.flac', 1)", (tid,))
+        conn.execute("INSERT INTO lib2_track_artists (track_id, artist_id, role, position) VALUES (?, 51, 'primary', 0)", (tid,))
+        conn.commit()
+    r = Recipe.from_dict({'name': 'x', 'genres': ['zouk']})
+    got = R.library_pool(db, r, 1, [], random.Random(0))
+    assert [(t['artists'][0]['name'], t['library_track_id']) for t in got] == [('Guest', tid)]
+
+
+def test_an_artist_with_no_song_here_is_never_read(db):
+    with db._get_connection() as conn:
+        conn.execute("INSERT INTO lib2_artists (id, name, name_key, genres) VALUES (60, 'Ghost', 'ghost', '[\"zouk\"]')")
+        conn.commit()
+    assert 'Ghost' not in [a.name for a in Library(db, 1).artists()]
+
+
+def test_it_stops_reading_once_there_is_enough(db, monkeypatch):
+    _shelf(db, [f'K{i}' for i in range(30)])
+    monkeypatch.setattr(R, '_ARTISTS_AT_ONCE', 5)
+    asked = []
+    real = Library.by_artists
+    monkeypatch.setattr(Library, 'by_artists', lambda self, ids: real(self, asked.append(list(ids)) or asked[-1]))
+    r = Recipe.from_dict({'name': 'x', 'genres': ['krautrock']})
+    assert len(R.library_pool(db, r, 1, [], random.Random(0), need=8)) == 10
+    assert len(asked) == 2
+
+
+def test_a_profile_that_may_not_hear_explicit_songs_gets_none(db, monkeypatch):
+    from core import profile_visibility as V
+    ids = _shelf(db, ['K0'])['K0']
+    monkeypatch.setattr(V, 'checker_for', lambda conn, pid, database: (lambda asked: {ids[2]}))
+    r = Recipe.from_dict({'name': 'x', 'genres': ['krautrock']})
+    assert [t['library_track_id'] for t in R.library_pool(db, r, 1, [], random.Random(0))] == [ids[2]]
+
+
+# ---------------------------------------------------------------------------
+# tempo, and songs it should sound like
+# ---------------------------------------------------------------------------
+
+def test_tempo_uses_what_was_heard_before_the_tag(db):
+    ids = _shelf(db, ['Slow', 'Fast', 'Unknown', 'Edge'], songs=1)
+    with db._get_connection() as conn:
+        from core.analysis.music_analysis import ensure_tables
+        ensure_tables(db)
+        conn.execute("UPDATE lib2_tracks SET bpm = 175 WHERE id = ?", (ids['Slow'][0],))    # the tag is wrong
+        heard = "INSERT INTO lib2_music_analysis (track_id, bpm, analyzed_at) VALUES (?, ?, '2026-12-01')"
+        conn.execute(heard, (ids['Slow'][0], 88))
+        conn.execute("UPDATE lib2_tracks SET bpm = 172 WHERE id = ?", (ids['Fast'][0],))
+        conn.execute(heard, (ids['Edge'][0], 180.4))
+        conn.commit()
+    r = Recipe.from_dict({'name': 'Run', 'bpm_from': 180, 'bpm_to': 170})
+    assert (r.bpm_from, r.bpm_to) == (170, 180)
+    assert set(_names(R.library_pool(db, r, 1, [], random.Random(0)))) == {'Fast', 'Edge'}
+    # nor is it given up to fill the mix
+    rid = _make(db, bpm_from=250, mix=ONLY_LIBRARY)
+    assert R.get_or_build(db, 1, rid)['tracks'] == []
+
+
+def _sounding(monkeypatch, scores):
+    from core.analysis import sonic
+    from core.radio import smart
+    monkeypatch.setattr(smart, 'analyse_missing', lambda *a, **k: None)
+    monkeypatch.setattr(sonic, 'match', lambda database, seeds, **k: [
+        {'track_id': t, 'score': s, 'because': 0} for t, s in scores.items() if t not in seeds])
+
+
+def test_songs_it_should_sound_like_lead_the_library(db, monkeypatch):
+    ids = _shelf(db, ['Near', 'Nearer', 'Far', 'Pop'], songs=2)
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_artists SET genres = '[\"pop\"]' WHERE name = 'Pop'")
+        conn.commit()
+    _sounding(monkeypatch, {ids['Near'][1]: 0.6, ids['Nearer'][0]: 0.8, ids['Nearer'][1]: 0.9, ids['Pop'][0]: 0.95,
+                            ids['Far'][0]: 0.05})
+    r = Recipe.from_dict({'name': 'x', 'genres': ['krautrock'], 'sounds_like': [1]})
+    got = R.library_pool(db, r, 1, ['tool'], random.Random(0))
+    assert [t['library_track_id'] for t in got] == [ids['Nearer'][1], ids['Near'][1]]
+
+
+def test_before_anything_was_listened_to_their_artists_stand_in(db, monkeypatch):
+    _sounding(monkeypatch, {})
+    with db._get_connection() as conn:
+        tid = conn.execute("SELECT id FROM lib2_tracks WHERE title = 'Tool 0'").fetchone()[0]
+    rid = _make(db, sounds_like=[tid], mix={'library': 0.5, 'discovery': 0.5})
+    payload = R.get_or_build(db, 1, rid)
+    assert set(_names(payload['tracks'])) == {'Tool', 'Soen'}      # and the ones like them
+    assert payload['explanation']['seeds'][0]['name'] == 'Tool'
+
+
+def test_songs_that_are_gone_dont_open_it_to_the_whole_library(db, monkeypatch):
+    _sounding(monkeypatch, {})
+    rid = _make(db, sounds_like=[99999], mix=ONLY_LIBRARY)
+    assert R.get_or_build(db, 1, rid)['tracks'] == []
+
+
+def test_sound_and_tempo_are_kept_and_make_a_recipe():
+    r = Recipe.from_dict({'name': 'x', 'sounds_like': [5, '6', 5, 'no', -1, 7, 8, 9, 10]})
+    assert r.sounds_like == [5, 6, 7, 8, 9]
+    assert Recipe.from_dict(r.to_dict()) == r
+    assert Recipe.from_dict({'name': 'x', 'bpm_from': 120, 'bpm_to': 9000}).bpm_to is None
+
+
+def test_the_preview_and_playlist_routes(client, db):
+    body = {'seeds': ['Tool'], 'length': 10, 'mix': {'library': 0.5, 'discovery': 0.5}, 'seed': 'abc'}
+    shown = client.post('/api/discover/recipes/preview', json=body).get_json()['mix']
+    assert set(_names(shown['tracks'])) == {'Tool', 'Soen'} and set(shown) == {'tracks', 'counts', 'broadened'}
+    assert client.get('/api/discover/recipes').get_json()['mixes'] == []
+    assert client.post('/api/discover/recipes/preview', json={'mix': {'library': 1}}).status_code == 400
+    # a blocked artist is in no answer, the preview's either
+    db.add_blocklist_entry(1, 'artist', 'Soen')
+    shown = client.post('/api/discover/recipes/preview', json=body).get_json()['mix']
+    assert _names(shown['tracks']) == ['Tool']
+
+    rid = client.post('/api/discover/recipes', json={'name': 'Prog', **body}).get_json()['mix']['recipe_id']
+    assert client.delete(f'/api/discover/recipes/{rid}/playlist').status_code == 404
+    pid = client.post(f'/api/discover/recipes/{rid}/playlist').get_json()['playlist_id']
+    assert db.get_mirrored_playlist(pid)['name'] == 'Prog'
+    assert client.get('/api/discover/recipes').get_json()['mixes'][0]['playlist_id'] == pid
+    assert client.post(f'/api/discover/recipes/{rid}/refresh').get_json()['mix']['playlist_id'] == pid
+    assert client.delete(f'/api/discover/recipes/{rid}/playlist').get_json() == {'success': True, 'playlist_id': pid}
+    assert client.get('/api/discover/recipes').get_json()['mixes'][0]['playlist_id'] is None
+    assert client.post('/api/discover/recipes/999/playlist').status_code == 400
+
+
+def test_the_card_says_what_it_had_to_loosen(client, db):
+    made = client.post('/api/discover/recipes', json={
+        'name': 'x', 'genres': ['metal'], 'year_from': 2021, 'year_to': 2022, 'length': 10,
+        'mix': {'library': 1}}).get_json()['mix']
+    assert made['broadened'] == ['year_range'] and made['tracks']
+
+
+def test_what_was_previewed_is_what_is_saved(client, db):
+    """a new mix, then "show me others" while changing it"""
+    _shelf(db, [f'K{i}' for i in range(40)])
+    body = {'name': 'Kosmische', 'genres': ['krautrock'], 'length': 10, 'mix': ONLY_LIBRARY, 'seed': 'first'}
+    shown = client.post('/api/discover/recipes/preview', json=body).get_json()['mix']['tracks']
+    made = client.post('/api/discover/recipes', json=body).get_json()['mix']
+    assert _names(made['tracks']) == _names(shown)
+    edit = {**body, 'recipe_id': made['recipe_id']}
+    others = client.post('/api/discover/recipes/preview', json={**edit, 'seed': 'second'}).get_json()['mix']['tracks']
+    assert _names(others) != _names(shown)
+    # nothing else changed, and it's still another draw
+    again = client.put(f"/api/discover/recipes/{made['recipe_id']}", json={**body, 'seed': 'second'}).get_json()['mix']
+    assert _names(again['tracks']) == _names(others)
+    # and without one it stays as it is
+    del body['seed']
+    kept = client.put(f"/api/discover/recipes/{made['recipe_id']}", json={**body, 'name': 'Other'}).get_json()['mix']
+    assert _names(kept['tracks']) == _names(others)
+
+
+def test_the_card_names_the_songs_it_sounds_like(client, db):
+    with db._get_connection() as conn:
+        tid = conn.execute("SELECT id FROM lib2_tracks WHERE title = 'Tool 1'").fetchone()[0]
+    made = client.post('/api/discover/recipes', json={
+        'name': 'x', 'sounds_like': [tid, 987654], 'length': 10}).get_json()['mix']
+    assert made['sounds'] == [{'id': tid, 'title': 'Tool 1', 'artist': 'Tool'}]
+
+
+def test_a_seed_may_be_an_id_you_have(db):
+    """"related artists" took one, and that's the same list now"""
+    got = R.generate(db, 1, 1, Recipe.from_dict({'name': 'x', 'seeds': ['sp-tool'], 'length': 10}))
+    assert 'Tool' in _names(got['tracks']) and 'Soen' in _names(got['tracks'])

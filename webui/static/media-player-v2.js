@@ -250,6 +250,7 @@ function npv2ThemeList() {
         { id: 'warp', name: 'Warp', blurb: 'Starfield at light speed' },
         { id: 'nebula', name: 'Nebula', blurb: 'Drifting deep-space clouds' },
         { id: 'bloom', name: 'Bloom', blurb: 'Beat rings expanding out' },
+        { id: 'milkdrop', name: 'MilkDrop', blurb: 'The Winamp classic, 470 presets' },
         { id: 'none', name: 'Off', blurb: 'Just the ambient glow' },
     ];
 }
@@ -1922,6 +1923,19 @@ const NPV2_PAINT = {
         }
     },
 
+    // --- MilkDrop: its own engine (webui/src/lib/milkdrop), aurora until it's there ---
+    milkdrop(ctx, w, h, S) {
+        const under = () => NPV2_PAINT.aurora(ctx, w, h, S);
+        if (!window.SoulSyncMilkdrop) return under();
+        window.SoulSyncMilkdrop.paint(ctx, w, h, S, under);
+        // it fills the whole picture, often in white: behind the player's words
+        // it's darker, on its own it isn't
+        if (!npv2VisualsModeOn()) {
+            ctx.fillStyle = 'rgba(0,0,0,0.35)';
+            ctx.fillRect(0, 0, w, h);
+        }
+    },
+
     // --- Bloom: beat rings expanding from center --------------------------------------
     bloom(ctx, w, h, S) {
         const q = npv2Q(S);
@@ -2045,7 +2059,7 @@ const NPV2 = {
     reduceMotion: false,    // slow the visuals down for sensitive viewers
     speed: 1,
     loop: { mode: 'off', a: 0, b: 0 },
-    eq: { attached: false, bands: null, comp: null, on: false, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preset: 'Flat', normalize: false },
+    eq: { attached: false, level: null, bands: null, comp: null, fade: null, on: false, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preset: 'Flat', normalize: false, compress: false },
     wake: false,
     wakeLock: null,
     tab: 'queue',
@@ -2118,6 +2132,7 @@ const NPV2_VIZ = {
     pal: { r: 29, g: 185, b: 84 },
     pal2: { r: 185, g: 84, b: 29 }, // accent palette: channel-rotated
     q: 1,           // quality factor for particle counts
+    calm: false,    // less motion was asked for
 };
 
 function npv2IdleSynth(S, t) {
@@ -2214,6 +2229,7 @@ function npv2VizFrame(now) {
     // energy scaled by the user's visual energy; capped in reduce-motion
     S.energy = Math.min(1, S.energy * NPV2.vizEnergy);
     if (NPV2.reduceMotion) S.energy = Math.min(S.energy, 0.45);
+    S.calm = NPV2.reduceMotion;
     // the beat envelope is set AND decayed once, in npv2ReadAudio (spectral
     // flux, or the bass fallback without the dedicated analyser). a second
     // bass-threshold pass here re-fired on any steady loud bassline and
@@ -2501,6 +2517,47 @@ function npv2SetTheme(id, opts) {
     if (!opts || !opts.silent) npv2Toast('Visuals: ' + (meta ? meta.name : next), 'info');
     npv2SyncVisualBtn();
     npv2SyncVisualsHeader();
+    npv2SyncMilkdrop();
+}
+
+// milkdrop's row under the visuals: the preset showing, the ones around it,
+// favourites, and how often it changes
+function npv2SyncMilkdrop() {
+    const row = document.getElementById('np-v2-milkdrop');
+    const md = window.SoulSyncMilkdrop;
+    if (!row) return;
+    const on = NPV2.theme === 'milkdrop' && !!md;
+    row.classList.toggle('hidden', !on);
+    if (!on) return;
+    if (!NPV2.milkdropWired) {
+        NPV2.milkdropWired = true;
+        md.subscribe(npv2SyncMilkdrop);
+        const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+        on('np-v2-milkdrop-prev', 'click', md.previous);
+        on('np-v2-milkdrop-next', 'click', md.next);
+        on('np-v2-milkdrop-fav', 'click', md.toggleFavourite);
+        on('np-v2-milkdrop-only', 'change', (e) => md.setOnlyFavourites(e.target.checked));
+        on('np-v2-milkdrop-every', 'change', (e) => {
+            const v = e.target.value;
+            md.setEvery(v === 'song' ? v : Number(v));
+        });
+    }
+    const m = md.getState();
+    const set = (id, fn) => { const el = document.getElementById(id); if (el) fn(el); };
+    const failed = m.status === 'failed';
+    set('np-v2-milkdrop-name', (el) => {
+        el.textContent = failed ? "It doesn't run here: it needs WebGL 2." : (m.name || 'Loading…');
+    });
+    set('np-v2-milkdrop-fav', (el) => {
+        el.textContent = m.favourite ? '♥' : '♡';
+        el.title = m.favourite ? 'Remove from favourites' : 'Add to favourites';
+        el.setAttribute('aria-pressed', m.favourite ? 'true' : 'false');
+        el.disabled = failed || !m.name;
+    });
+    set('np-v2-milkdrop-prev', (el) => { el.disabled = failed; });
+    set('np-v2-milkdrop-next', (el) => { el.disabled = failed; });
+    set('np-v2-milkdrop-every', (el) => { el.value = String(m.every); });
+    set('np-v2-milkdrop-only', (el) => { el.checked = m.onlyFavourites; el.disabled = !m.favourites; });
 }
 
 function npv2CycleTheme(skipOff) {
@@ -2870,20 +2927,23 @@ function npv2AttachAudioGraph() {
             bq.gain.value = 0;
             return bq;
         });
+        const level = AC.createGain();
         const comp = AC.createDynamicsCompressor();
-        comp.threshold.value = 0;   // transparent until normalization is on
+        comp.threshold.value = 0;   // transparent until compression is on
         comp.ratio.value = 1;
         comp.attack.value = 0.003;
         comp.release.value = 0.25;
-        // Rewire: source -> bands -> compressor -> analyser -> destination.
+        // Rewire: source -> level -> bands -> compressor -> analyser -> destination.
         // v1 connected source->analyser directly; disconnect() with no args
         // drops only that edge (it has no other outgoing connections).
         src.disconnect();
-        src.connect(bands[0]);
+        src.connect(level);
+        level.connect(bands[0]);
         for (let i = 0; i < bands.length - 1; i++) bands[i].connect(bands[i + 1]);
         bands[bands.length - 1].connect(comp);
         comp.connect(analyser);
         NPV2.eq.attached = true;
+        NPV2.eq.level = level;
         NPV2.eq.bands = bands;
         NPV2.eq.comp = comp;
         npv2ApplyEq();
@@ -2905,16 +2965,97 @@ function npv2ApplyEq() {
             E.bands[i].gain.value = E.on ? npv2ClampDb(E.gains[i]) : 0;
         }
         if (E.comp) {
-            E.comp.threshold.value = E.normalize ? -18 : 0;
-            E.comp.ratio.value = E.normalize ? 4 : 1;
+            E.comp.threshold.value = E.compress ? -18 : 0;
+            E.comp.ratio.value = E.compress ? 4 : 1;
         }
     } catch (e) {}
+}
+
+// ---------------------------------------------------------------------------
+// Volume levelling: each song at the gain its file was measured to need, by
+// /player's rules (src/routes/player/-engine/loudness.ts, through window)
+// ---------------------------------------------------------------------------
+
+const npv2Loudness = new Map();   // library song id -> its gains, null: not measured
+let npv2LevelPrefs = null;        // {at, prefs}: the profile's target and mode
+
+// the dB a song plays at, by its place in the queue: songs of an album played
+// in order keep their differences
+function npv2LevelDb(track) {
+    const rules = window.SoulSyncLevelling;
+    if (!NPV2.eq.normalize || !rules || !track) return 0;
+    const id = npRadioTrackId(track);
+    const at = npQueue.findIndex((t) => npRadioTrackId(t) === id);
+    const items = (at < 0 ? [] : npQueue.slice(Math.max(0, at - 1), at + 2)).map((t) => ({
+        type: 'track',
+        id: String(npRadioTrackId(t)),
+        parentId: t.lib2_album_id ? String(t.lib2_album_id) : undefined,
+        trackNumber: t.track_number,
+        discNumber: t.disc_number,
+    }));
+    const inAlbum = rules.inAlbumContext({ items, index: at > 0 ? 1 : 0, shuffle: npShuffleOn });
+    const prefs = npv2LevelPrefs ? npv2LevelPrefs.prefs : rules.levelPrefsFrom(null);
+    // switched on here, whatever /player does
+    return rules.songLevelDb(npv2Loudness.get(Number(id)), prefs.mode === 'off' ? { ...prefs, mode: 'smart' } : prefs, inAlbum);
+}
+
+// at once before a song plays, a glide while it does
+function npv2SetLevel(node, track, glide) {
+    if (!node) return;
+    const db = npv2LevelDb(track);
+    const now = node.context.currentTime;
+    const gain = db ? window.SoulSyncLevelling.dbToLinear(db) : 1;
+    node.gain.cancelScheduledValues(now);
+    node.gain.setValueAtTime(glide ? node.gain.value : gain, now);
+    if (glide) node.gain.setTargetAtTime(gain, now, 0.12);
+}
+
+async function npv2LoadLoudness(tracks) {
+    const ids = tracks.map((t) => Number(npRadioTrackId(t))).filter((id) => id > 0 && !npv2Loudness.get(id));
+    const jobs = [];
+    if (ids.length) {
+        jobs.push(fetch('/api/player/loudness?ids=' + ids.join(',')).then((r) => r.json()).then((data) => {
+            Object.keys(data.tracks || {}).forEach((id) => npv2Loudness.set(Number(id), data.tracks[id]));
+        }));
+    }
+    // changed in /player's settings meanwhile: heard within a minute
+    if (!npv2LevelPrefs || Date.now() - npv2LevelPrefs.at > 60000) {
+        jobs.push(fetch('/api/player/settings').then((r) => r.json()).then((data) => {
+            npv2LevelPrefs = { at: Date.now(), prefs: window.SoulSyncLevelling.levelPrefsFrom(data.settings) };
+        }));
+    }
+    await Promise.allSettled(jobs);
+}
+
+async function npv2LevelTrack(track, glide = false) {
+    if (!NPV2.eq.normalize || !window.SoulSyncLevelling || !track) return;
+    npInitVisualizer();
+    if (!npv2AttachAudioGraph()) return;
+    npv2SetLevel(NPV2.eq.level, track, glide);
+    const next = npNextUp();
+    await npv2LoadLoudness([track, next && npQueue[next.index]].filter(Boolean));
+    if (currentTrack === track) npv2SetLevel(NPV2.eq.level, track, true);
+}
+
+// crossfade's second element, onto the same equalizer and at its own song's level
+function npv2LevelFade(el, track) {
+    const E = NPV2.eq;
+    if (!E.attached) return;
+    try {
+        if (!E.fade) {
+            E.fade = npAudioContext.createGain();
+            npAudioContext.createMediaElementSource(el).connect(E.fade);
+            E.fade.connect(E.bands[0]);
+        }
+        npv2SetLevel(E.fade, track, false);
+    } catch (e) { /* it plays on its own, as loud as it is */ }
 }
 
 function npv2LoadEqSettings() {
     const E = NPV2.eq;
     E.on = npv2Get('eq-on', '0') === '1';
     E.normalize = npv2Get('eq-normalize', '0') === '1';
+    E.compress = npv2Get('eq-compress', '0') === '1';
     E.preset = npv2Get('eq-preset', 'Flat') || 'Flat';
     try {
         const saved = JSON.parse(npv2Get('eq-gains', '[]') || '[]');
@@ -2931,6 +3072,7 @@ function npv2PersistEq() {
     const E = NPV2.eq;
     npv2Set('eq-on', E.on ? '1' : '0');
     npv2Set('eq-normalize', E.normalize ? '1' : '0');
+    npv2Set('eq-compress', E.compress ? '1' : '0');
     npv2Set('eq-preset', E.preset);
     npv2Set('eq-gains', JSON.stringify(E.gains));
 }
@@ -2971,11 +3113,20 @@ function npv2SetEqOn(on) {
 
 function npv2SetNormalize(on) {
     NPV2.eq.normalize = !!on;
+    npv2PersistEq();
+    npv2RenderEqUI();
+    if (on) void npv2LevelTrack(currentTrack, true);
+    else npv2SetLevel(NPV2.eq.level, null, true);
+    npv2Toast(on ? 'Volume levelling on' : 'Volume levelling off', 'info');
+}
+
+function npv2SetCompress(on) {
+    NPV2.eq.compress = !!on;
     npv2AttachAudioGraph();
     npv2ApplyEq();
     npv2PersistEq();
     npv2RenderEqUI();
-    npv2Toast(on ? 'Loudness normalization on' : 'Loudness normalization off', 'info');
+    npv2Toast(on ? 'Compression on' : 'Compression off', 'info');
 }
 
 function npv2SyncEqBtn() {
@@ -3142,7 +3293,10 @@ function npv2QueuePlayNext(idx) {
         // Final home is cur+1; account for the removal shift when idx < cur+1.
         let to = idx <= cur ? cur : cur + 1;
         if (to >= npQueue.length) to = npQueue.length - 1;
+        if (typeof npAskNext === 'function') npAskNext(npQueue[idx]);
         npReorderQueue(idx, to);
+        // already in that place: nothing was drawn again, but shuffle's next changed
+        if (idx === to && typeof npUpdateUpNext === 'function') npUpdateUpNext();
         npv2Toast('Queued to play next', 'success');
     } catch (e) {}
 }
@@ -3151,10 +3305,16 @@ function npv2ClearPlayed() {
     try {
         if (typeof npQueue === 'undefined' || typeof npQueueIndex === 'undefined') return;
         if (typeof renderNpQueue !== 'function') return;
-        if (npQueueIndex > 0) {
-            const n = npQueueIndex;
-            npQueue.splice(0, n);
-            npQueueIndex = 0;
+        // what really played: under shuffle, or after a jump down the list, the
+        // rows above this one may not have
+        const now = npQueue[npQueueIndex];
+        const played = new Set(npPlayed.map((p) => p.track));
+        played.delete(now);
+        const left = npQueue.filter((track) => !played.has(track));
+        const n = npQueue.length - left.length;
+        if (n > 0) {
+            npQueue.splice(0, npQueue.length, ...left);
+            npQueueIndex = npQueue.indexOf(now);
             renderNpQueue();
             if (typeof updateNpPrevNextButtons === 'function') updateNpPrevNextButtons();
             npv2Toast('Cleared ' + n + ' played track' + (n === 1 ? '' : 's'), 'success');
@@ -3304,6 +3464,7 @@ function npv2RenderDetails() {
             ['Bitrate', t && t.bitrate ? t.bitrate + ' kbps' : '—'],
             ['Sample rate', t && t.sample_rate ? (Number(t.sample_rate) / 1000).toFixed(1) + ' kHz' : '—'],
             ['Speed', npv2FormatSpeed(NPV2.speed)],
+            ['Volume levelling', NPV2.eq.normalize ? npv2LevelDb(t).toFixed(1) + ' dB' : 'Off'],
             ['Source', (t && (t.source || t.metadata_source)) || (t && t.is_library ? 'Library' : '—')],
             ['File', (t && (t.file_path || t.filename)) || '—'],
         ];
@@ -3381,7 +3542,76 @@ function npv2SelectTab(name) {
         }
         if (name === 'history') npv2RenderHistory();
         if (name === 'details') npv2RenderDetails();
+        if (name === 'settings') { npv2ShowOutputs(); void npv2ShowMissingSongs(); }
     } catch (e) {}
+}
+
+// songs that aren't in the library: the same setting /player has
+async function npv2ShowMissingSongs() {
+    try {
+        const data = await (await fetch('/api/player/settings')).json();
+        document.getElementById('np-v2-missing-toggle').checked = data.settings?.play_missing_songs !== false;
+    } catch (e) {}
+}
+
+async function npv2SetMissingSongs(on) {
+    try {
+        const response = await fetch('/api/player/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ play_missing_songs: on }),
+        });
+        if (!(await response.json()).success) throw new Error('not saved');
+        npMissing = new WeakMap();   // what was turned down is looked for again
+        npPrepareMissing();
+    } catch (e) {
+        document.getElementById('np-v2-missing-toggle').checked = !on;
+        npv2Toast("Couldn't save that", 'error');
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Output device: the picker both players share (src/platform/audio-output.ts)
+// ---------------------------------------------------------------------------
+
+function npv2ShowOutputs() {
+    const out = window.SoulSyncAudioOutput;
+    const sel = document.getElementById('np-v2-output');
+    if (!out || !sel || !out.canPickOutput()) return;
+    document.getElementById('np-v2-output-row').classList.remove('hidden');
+    if (!sel.dataset.wired) {
+        sel.dataset.wired = '1';
+        sel.addEventListener('change', () => void npv2PickOutput(sel.value));
+        out.subscribeOutput(npv2RenderOutputs);
+    }
+    npv2RenderOutputs();
+    void out.refreshOutputs();
+}
+
+function npv2RenderOutputs() {
+    const sel = document.getElementById('np-v2-output');
+    const { chosen, missing, outputs, more } = window.SoulSyncAudioOutput.outputState();
+    const all = chosen && !outputs.some((o) => o.id === chosen.id) ? [...outputs, chosen] : outputs;
+    const rows = [['', 'Default output']];
+    all.forEach((o) => rows.push([o.id, missing && o.id === chosen.id ? o.label + ' (not connected)' : o.label]));
+    if (more) rows.push(['more', more === 'ask' ? 'Choose another…' : 'Show all outputs…']);
+    sel.replaceChildren(...rows.map(([value, label]) => new Option(label, value)));
+    sel.value = chosen ? chosen.id : '';
+    document.getElementById('np-v2-output-note').textContent = more === 'allow'
+        ? 'To show all of them your browser asks for the microphone. Nothing is recorded.'
+        : 'The speakers or headphones this browser plays through.';
+}
+
+async function npv2PickOutput(id) {
+    const out = window.SoulSyncAudioOutput;
+    const { chosen, outputs, more } = out.outputState();
+    const output = id ? outputs.find((o) => o.id === id) || chosen : null;
+    if (id === 'more') {
+        if (!(await out.moreOutputs()) && more === 'allow') npv2Toast("Your browser didn't allow it", 'info');
+    } else if (!(await out.chooseOutput(output))) {
+        npv2Toast("Couldn't play on " + (output ? output.label : 'the default output'), 'error');
+    }
+    npv2RenderOutputs();
 }
 
 // ---------------------------------------------------------------------------
@@ -3447,6 +3677,8 @@ function npv2RenderEqUI() {
         if (tgl) tgl.checked = E.on;
         const norm = document.getElementById('np-v2-normalize-toggle');
         if (norm) norm.checked = E.normalize;
+        const compress = document.getElementById('np-v2-compress-toggle');
+        if (compress) compress.checked = E.compress;
         const preset = document.getElementById('np-v2-eq-preset');
         if (preset) {
             if (!preset.options.length) {
@@ -3538,7 +3770,7 @@ function npv2OnTrackChanged(track) {
         if (NPV2.vizAutocycle === 'track' && npv2ModalOpen() && NPV2.bgOn) npv2CycleTheme(true);
         // The Web Audio context is created lazily on first play; if EQ was
         // switched on before that, this is where the graph finally exists.
-        if (NPV2.eq.on || NPV2.eq.normalize) npv2AttachAudioGraph();
+        if (NPV2.eq.on || NPV2.eq.compress) npv2AttachAudioGraph();
         // Palette follows the album-art glow v1 extracts (may lag one frame).
         setTimeout(npv2RefreshPalette, 350);
     } catch (e) {}
@@ -3666,6 +3898,8 @@ function npv2WireTransport() {
     bindToggle('np-v2-bg-toggle', (on) => npv2SetBgOn(on));
     bindToggle('np-v2-eq-toggle', (on) => npv2SetEqOn(on));
     bindToggle('np-v2-normalize-toggle', (on) => npv2SetNormalize(on));
+    bindToggle('np-v2-compress-toggle', (on) => npv2SetCompress(on));
+    bindToggle('np-v2-missing-toggle', (on) => void npv2SetMissingSongs(on));
     bindToggle('np-v2-wake-toggle', (on) => npv2SetWake(on));
     bindToggle('np-v2-reduce-motion', (on) => npv2SetReduceMotion(on));
 
@@ -3780,8 +4014,10 @@ function npv2HandleKeys(event) {
         return;
     }
     if (!npv2ModalOpen()) return;
-    const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (document.activeElement && document.activeElement.isContentEditable)) return;
+    // the same rules as the player's own keys (media-player.js). altgr is how
+    // some keyboards type [ and ]
+    if ((event.ctrlKey || event.metaKey || event.altKey) && !event.getModifierState?.('AltGraph')) return;
+    if (npFieldTakesKey(document.activeElement, event.key)) return;
     switch (event.key) {
         case 'l':
         case 'L':
@@ -3804,6 +4040,13 @@ function npv2HandleKeys(event) {
         case 'V':
             event.preventDefault();
             if (event.shiftKey) npv2PrevTheme(); else npv2CycleTheme();
+            break;
+        case 'h':
+        case 'H':
+            // milkdrop's own key: the next preset, shift for the one before
+            if (NPV2.theme !== 'milkdrop' || !window.SoulSyncMilkdrop) return;
+            event.preventDefault();
+            if (event.shiftKey) window.SoulSyncMilkdrop.previous(); else window.SoulSyncMilkdrop.next();
             break;
         case 'f':
         case 'F':
@@ -3839,6 +4082,7 @@ function npv2Init() {
         npv2LoadEqSettings();
 
         npv2BuildThemePicker();
+        npv2SyncMilkdrop();
         npv2BuildEqUI();
         npv2RenderEqUI();
         npv2WireTransport();
@@ -3859,6 +4103,7 @@ function npv2Init() {
         } catch (e) {}
 
         npv2WatchTrackTitle();
+        window.addEventListener('ss:now-playing', (e) => void npv2LevelTrack(e.detail));
         npv2WatchModal();
         npv2MiniInit();
         npv2WatchQueue();
@@ -3888,13 +4133,13 @@ function npv2Init() {
 
         // The Web Audio graph only exists after v1 builds it on first play;
         // keep trying (cheaply) until the EQ chain is attached. Only needed
-        // when EQ/normalize was persisted on; the toggle handlers attach
+        // when EQ/compression was persisted on; the toggle handlers attach
         // directly when the user switches it on later.
         let eqPollTries = 0;
         const eqPoll = setInterval(() => {
             try {
                 eqPollTries++;
-                if (NPV2.eq.attached || (!NPV2.eq.on && !NPV2.eq.normalize) || eqPollTries > 60) {
+                if (NPV2.eq.attached || (!NPV2.eq.on && !NPV2.eq.compress) || eqPollTries > 60) {
                     clearInterval(eqPoll);
                     return;
                 }

@@ -8,23 +8,42 @@ import type { PlayItem } from '../-engine/types';
 import type { PlaylistDetail, PlaylistSong, PlaylistSummary, SongRef } from '../-player.api';
 
 import { albumArtwork, remoteImage } from './images';
+import { missingItemId } from './missing-songs';
 
 /** what a queue needs of a song: a playlist's, or a discovery playlist's */
 export type PlayableSong = Pick<
   PlaylistSong,
-  'title' | 'artist' | 'album' | 'album_id' | 'duration_ms' | 'image_url' | 'track_id'
+  | 'title'
+  | 'artist'
+  | 'album'
+  | 'album_id'
+  | 'duration_ms'
+  | 'image_url'
+  | 'track_id'
+  | 'unplayable'
 >;
 
-/** the songs this profile can play, in order, as a queue */
+/** a song goes in a queue: it's in the library, or (``missing``) found online when it plays.
+ *  one hidden for this profile never does */
+export function songPlays(x: PlayableSong, missing: boolean): boolean {
+  if (x.track_id !== null) return true;
+  return missing && x.unplayable === 'missing' && !!x.title && !!x.artist;
+}
+
+/** the songs this profile can play, in order, as a queue. ``missing``: with
+ *  the ones that aren't in the library (usePlaysMissing) */
 export function playlistItems(
-  p: Pick<PlaylistDetail, 'id' | 'name'> & { songs: readonly PlayableSong[] },
+  p: Pick<PlaylistDetail, 'id' | 'name'> & { songs: readonly PlayableSong[]; mixKey?: string },
   back = `/player/music/playlist/${p.id}`,
+  missing = false,
 ): PlayItem[] {
   return p.songs
-    .filter((x): x is PlayableSong & { track_id: number } => x.track_id !== null)
+    .filter((x) => songPlays(x, missing))
     .map((x) => ({
       type: 'track' as const,
-      id: String(x.track_id),
+      ...(x.track_id === null
+        ? { id: missingItemId(x.title, x.artist), missing: true }
+        : { id: String(x.track_id) }),
       title: x.title,
       subtitle: x.artist || undefined,
       artwork: albumArtwork(x.album_id) ?? remoteImage(x.image_url),
@@ -35,6 +54,7 @@ export function playlistItems(
       // a real playlist (not a discover one, id 0): the server checks its
       // "don't count plays" switch when the song is logged
       ...(p.id ? { playlistId: p.id } : {}),
+      ...(p.mixKey ? { mixKey: p.mixKey } : {}),
     }));
 }
 
@@ -49,6 +69,23 @@ export function songFromItem(item: PlayItem): SongRef | null {
     duration_ms: item.duration ? Math.round(item.duration * 1000) : null,
     lib2_track_id: Number.isInteger(id) && id > 0 ? id : null,
   };
+}
+
+export type SongSort = 'order' | 'added' | 'title' | 'artist' | 'album' | 'length';
+
+/** a playlist's songs in another order. ties keep the playlist's own */
+export function sortSongs(songs: PlaylistSong[], sort: SongSort): PlaylistSong[] {
+  if (sort === 'order') return songs;
+  const text = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+  const by: Record<Exclude<SongSort, 'order'>, (a: PlaylistSong, b: PlaylistSong) => number> = {
+    // newest first; the ones nobody kept a date for go last
+    added: (a, b) => (b.added_at ?? '').localeCompare(a.added_at ?? ''),
+    title: (a, b) => text(a.title, b.title),
+    artist: (a, b) => text(a.artist, b.artist) || text(a.album, b.album),
+    album: (a, b) => text(a.album, b.album),
+    length: (a, b) => a.duration_ms - b.duration_ms,
+  };
+  return [...songs].sort(by[sort]);
 }
 
 /** a playlist song as the routes take it */
@@ -85,6 +122,8 @@ const SOURCES: Record<string, string> = {
   listenbrainz: 'ListenBrainz',
   lastfm: 'Last.fm',
   soundcloud: 'SoundCloud',
+  soulsync_smart: 'your rules',
+  soulsync_mix: 'your mix',
   file: 'a file',
   m3u: 'a file',
 };

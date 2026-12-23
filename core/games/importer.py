@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
+from core.games.cue_sheets import STATUS_SHEET
+from core.games.cue_sheets import attach as attach_sheets
 from core.games.hashing import KEPT_CONTAINERS, SNES_HEADER_SIZE, extract_7z_member, hash_stream
 from core.games.scanner import STATUS_VERIFIED, ScanResult, scan_folder
 from database.games_database import GamesDatabase
@@ -27,10 +29,15 @@ logger = get_logger("games_importer")
 class ImportReport:
     """What an import did, in full — nothing is silently dropped."""
 
+    moved: list[Path] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     imported: list[tuple[Path, Path]] = field(default_factory=list)
     already_present: list[Path] = field(default_factory=list)
     skipped: list[ScanResult] = field(default_factory=list)
     failed: list[tuple[ScanResult, str]] = field(default_factory=list)
+    # the games this run filed for the first time: their details and art are
+    # looked up right after, not when the library page next lists them
+    new_game_ids: list[int] = field(default_factory=list)
 
 
 def _destination(library_root: Path, rom_name: str) -> Path:
@@ -90,7 +97,7 @@ def _file_verified_content(result: ScanResult, library_root: Path) -> Path:
     """
     dest = _destination(library_root, _canonical_filename(result))
     if dest.exists():
-        return dest
+        raise FileExistsError("A file already exists at the destination.")
     try:
         _extract(result, dest)
     except Exception:
@@ -187,6 +194,101 @@ def _library_copy_hashes(result: ScanResult, dest: Path):
     return copy_hashes
 
 
+def finish_moves(report, root, snapshots, keep):
+    """Remove only unchanged inbox originals after every copy was recorded."""
+    for path in dict.fromkeys(src for src, _ in report.imported):
+        if path in keep or path not in snapshots:
+            continue
+        try:
+            before = snapshots[path]
+            if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+                raise ValueError("outside the import folder")
+            after = path.stat()
+            if (not before or not before.st_ino or not after.st_ino
+                    or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) !=
+                    (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)):
+                raise ValueError("file changed during import")
+            path.unlink()
+            report.moved.append(path)
+        except (OSError, ValueError) as exc:
+            report.warnings.append(f"Kept {path.name}: {exc}")
+
+
+def _move_candidates(results):
+    snapshots = {}
+    keep = set()
+    members = {}
+    for row in results:
+        path = row.path
+        if row.status not in (STATUS_VERIFIED, STATUS_SHEET) or row.container_format == "7z":
+            keep.add(path)
+            continue
+        if row.entry_index is not None:
+            members.setdefault(path, set()).add(row.entry_index)
+        if path not in snapshots:
+            try:
+                snapshots[path] = path.stat()
+            except OSError:
+                keep.add(path)
+    # A ZIP can include things the scanner omits, including manuals.
+    for path, scanned in members.items():
+        try:
+            with zipfile.ZipFile(path) as archive:
+                if scanned != {i for i, item in enumerate(archive.infolist()) if not item.is_dir()}:
+                    keep.add(path)
+        except (OSError, zipfile.BadZipFile):
+            keep.add(path)
+    return snapshots, keep
+
+
+def _file_sheet(sheet: ScanResult, filed_at: dict, report: ImportReport, keep: set) -> None:
+    """File a cue sheet beside its tracks, naming them as they were filed.
+    Only when every track is in the library in one folder; otherwise the
+    sheet stays where it is and the report says why."""
+    from core.games.cue_sheets import read_text, rewrite, track_names
+
+    tracks = sheet.sheet_tracks or []
+    dests = [filed_at.get(t.path) for t in tracks]
+    if not tracks or any(d is None for d in dests):
+        keep.add(sheet.path)
+        report.warnings.append(f"Kept {sheet.path.name}: not every track it names was filed.")
+        return
+    folders = {d.parent for d in dests}
+    if len(folders) != 1:
+        keep.add(sheet.path)
+        report.warnings.append(f"Kept {sheet.path.name}: its tracks were filed in different folders.")
+        return
+    text = read_text(sheet.path)
+    names = track_names(text) if text else []
+    if len(names) != len(dests):
+        keep.add(sheet.path)
+        report.warnings.append(f"Kept {sheet.path.name}: it could not be read again.")
+        return
+    renames = {n.replace("\\", "/").rsplit("/", 1)[-1].lower(): d.name for n, d in zip(names, dests, strict=True)}
+    folder = folders.pop()
+    stem = sheet.game_name or dests[0].stem
+    if "/" in stem or "\\" in stem or stem in (".", ".."):
+        stem = dests[0].stem
+    dest = folder / f"{stem}.cue"
+    body = rewrite(text, renames)
+    try:
+        if dest.exists():
+            keep.add(sheet.path)
+            if dest.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") == body.replace("\r\n", "\n"):
+                report.already_present.append(dest)
+            else:
+                report.warnings.append(f"Kept {sheet.path.name}: a different {dest.name} is already in the library.")
+            return
+        tmp = dest.with_name(dest.name + ".part")
+        tmp.write_text(body, encoding="utf-8", newline="")
+        tmp.replace(dest)
+    except OSError as exc:
+        keep.add(sheet.path)
+        report.failed.append((sheet, f"could not file the cue sheet: {exc}"))
+        return
+    report.imported.append((sheet.path, dest))
+
+
 def import_folder(
     db: GamesDatabase,
     source_folder: str | Path,
@@ -194,6 +296,7 @@ def import_folder(
     system: str = "snes",
     *,
     exclusions=None,
+    move=False,
 ) -> ImportReport:
     """Scan a source folder and file every verified dump into the library.
 
@@ -207,10 +310,38 @@ def import_folder(
     library_root.mkdir(parents=True, exist_ok=True)
     report = ImportReport()
     seen_chds: set[tuple[int | None, Path]] = set()
-    for result in scan_folder(db, source_folder, system, exclusions=exclusions):
+    from core.games.addons import base_scanned, register
+
+    results = scan_folder(db, source_folder, system, exclusions=exclusions)
+    # a .cue goes with its tracks when they all verified as one game
+    attach_sheets(results, STATUS_VERIFIED)
+    snapshots, keep = _move_candidates(results) if move else ({}, set())
+    sheets: list[ScanResult] = []
+    filed_at: dict[Path, Path] = {}   # each verified track -> where it sits in the library
+    for result in results:
+        code = result.system or system
+        if result.status == STATUS_SHEET:
+            sheets.append(result)
+            continue
+        if result.status == "addon":
+            try:
+                dest = register(db, result.path, code, library_root)
+                report.imported.append((result.path, dest))
+            except (ValueError, OSError) as exc:
+                report.failed.append((result, str(exc)))
+            continue
+        if result.status == STATUS_VERIFIED:
+            base_scanned(db, code, result.game_id, result.path)
         if result.status != STATUS_VERIFIED:
             report.skipped.append(result)
             continue
+        if move and result.rom_id:
+            current = db.owned_file_for_rom(result.rom_id)
+            if current and Path(current["path"]).is_file():
+                keep.add(result.path)
+                report.already_present.append(Path(current["path"]))
+                filed_at[result.path] = Path(current["path"])
+                continue
         if result.container_format in KEPT_CONTAINERS:
             chd_key = (result.game_id, result.path)
             if chd_key in seen_chds:
@@ -219,6 +350,7 @@ def import_folder(
         try:
             dest = _destination(library_root, _canonical_filename(result))
             if dest.exists():
+                keep.add(result.path)
                 copy_hashes = _library_copy_hashes(result, dest)
                 if copy_hashes is None:
                     # Something sits at the canonical path but is not
@@ -231,15 +363,31 @@ def import_folder(
                     )))
                     continue
                 report.already_present.append(dest)
+                filed_at[result.path] = dest
                 _record_owned(db, result, dest, copy_hashes)
                 continue
             _file_verified_content(result, library_root)
         except Exception as error:  # per-file isolation: report, never abort
+            keep.add(result.path)
             logger.warning("Import of %s failed: %s", result.path, error)
             report.failed.append((result, str(error)))
             continue
         report.imported.append((result.path, dest))
+        filed_at[result.path] = dest
         _record_owned(db, result, dest)
+        if result.game_id and result.game_id not in report.new_game_ids:
+            report.new_game_ids.append(int(result.game_id))
+        if move:
+            owned = db.owned_file_for_rom(result.rom_id) if result.rom_id else None
+            if not owned or Path(owned["path"]) != dest:
+                keep.add(result.path)
+                report.warnings.append(f"Kept {result.path.name}: library ownership was not recorded.")
+    for sheet in sheets:
+        _file_sheet(sheet, filed_at, report, keep)
+    if move:
+        finish_moves(report, Path(source_folder), snapshots, keep)
+        for path in {src for src, _ in report.imported} & keep:
+            report.warnings.append(f"Kept {path.name}: the entire source could not be safely moved.")
     logger.info(
         "Import from %s: %d imported, %d already present, %d skipped, %d failed",
         source_folder, len(report.imported), len(report.already_present),

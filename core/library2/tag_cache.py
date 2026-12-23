@@ -7,7 +7,7 @@ import math
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from utils.logging_config import get_logger
 
@@ -362,7 +362,8 @@ def _precache_max_workers(config_manager, default: int = 3) -> int:
         return default
 
 
-def precache_tag_cache(database, config_manager, *, progress=None) -> Dict[str, int]:
+def precache_tag_cache(database, config_manager, *, progress=None,
+                       wait: Optional[Callable[[], Any]] = None) -> Dict[str, int]:
     """Populate ``tags_json`` (has_replaygain/has_lyrics/etc.) for files the
     importer just seeded but never read.
 
@@ -376,6 +377,9 @@ def precache_tag_cache(database, config_manager, *, progress=None) -> Dict[str, 
     thousands of tracks doesn't block import on a serial file-by-file loop.
     Only never-scanned files (``tags_json`` still at its default) are
     touched, so re-running after a real scan is a no-op.
+
+    ``wait`` (the background preparation's governor gate) runs before each
+    file, before its connection opens: a pause never holds a transaction.
     """
     from core.library2.paths import resolve_lib2_path
 
@@ -403,6 +407,8 @@ def precache_tag_cache(database, config_manager, *, progress=None) -> Dict[str, 
         progress("tags", 0, total)
 
     def _read_one(file_id: int, raw_path: str) -> bool:
+        if wait is not None:
+            wait()
         path = resolve_lib2_path(raw_path)
         if not path:
             return False

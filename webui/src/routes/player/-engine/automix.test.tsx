@@ -193,7 +193,8 @@ describe('Wave 2 AutoMix rules', () => {
     expect(pin?.getAttribute('title')).toContain('DJ mix');
   });
 
-  it('reorders upcoming queue via PlayerEngine.flowQueue while pinning the playing track', async () => {
+  /** an engine whose server orders a queue the way ``flowOrder`` says */
+  function flowEngine(flowOrder: EngineDeps['flowOrder']) {
     class MiniMedia {
       currentTime = 0;
       duration = 200;
@@ -223,12 +224,6 @@ describe('Wave 2 AutoMix rules', () => {
       }
     }
 
-    const flowOrder = vi.fn(async (ids: readonly string[], seedId: string) => {
-      expect(seedId).toBe('10');
-      expect(ids).toEqual(['10', '20', '30', '40']);
-      return ['10', '40', '20', '30'];
-    });
-
     const store = new Map<string, string>();
     const deps: EngineDeps = {
       createMedia: (_k: MediaKind) => new MiniMedia() as unknown as HTMLMediaElement,
@@ -249,7 +244,16 @@ describe('Wave 2 AutoMix rules', () => {
       clearInterval: () => undefined,
     };
 
-    const engine = new PlayerEngine(deps);
+    return new PlayerEngine(deps);
+  }
+
+  it('reorders upcoming queue via PlayerEngine.flowQueue while pinning the playing track', async () => {
+    const flowOrder = vi.fn(async (ids: readonly string[], seedId: string) => {
+      expect(seedId).toBe('10');
+      expect(ids).toEqual(['10', '20', '30', '40']);
+      return ['10', '40', '20', '30'];
+    });
+    const engine = flowEngine(flowOrder);
     const podcast: PlayItem = {
       type: 'podcast_episode',
       id: 'pod-1',
@@ -271,5 +275,52 @@ describe('Wave 2 AutoMix rules', () => {
       'pod-1',
     ]);
     expect(engine.getState().queue.index).toBe(0);
+  });
+
+  it('keeps every copy of a song queued twice, the playing one included', async () => {
+    // the server names each song once
+    const engine = flowEngine(async () => ['10', '30', '20']);
+    const again = makeTrack('20');
+    engine.playItems([makeTrack('10'), again, makeTrack('30'), again, makeTrack('10')]);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(await engine.flowQueue()).toBe(true);
+    expect(engine.getState().queue.items.map((q) => q.id)).toEqual(['10', '30', '20', '20', '10']);
+  });
+
+  describe('while the order is on its way', () => {
+    async function waiting() {
+      let land!: (ids: string[]) => void;
+      const engine = flowEngine(() => new Promise((r) => (land = r)));
+      engine.playItems(['10', '20', '30', '40'].map((id) => makeTrack(id)));
+      await new Promise((r) => setTimeout(r, 0));
+      const done = engine.flowQueue();
+      const ids = () => engine.getState().queue.items.map((q) => q.id);
+      return { engine, ids, answer: () => (land(['10', '40', '30', '20']), done) };
+    }
+
+    it('songs added stay, and a play next stays next', async () => {
+      const { engine, ids, answer } = await waiting();
+      engine.append([makeTrack('90')]);
+      engine.playNext([makeTrack('91')]);
+      expect(await answer()).toBe(true);
+      expect(ids()).toEqual(['10', '91', '40', '30', '20', '90']);
+    });
+
+    it('a song taken out stays out, and the one playing by then stays where it is', async () => {
+      const { engine, ids, answer } = await waiting();
+      engine.remove(3);
+      engine.jump(1);
+      expect(await answer()).toBe(true);
+      expect(ids()).toEqual(['10', '20', '30']);
+      expect(engine.getState().queue.index).toBe(1);
+    });
+
+    it('another queue keeps its own order', async () => {
+      const { engine, ids, answer } = await waiting();
+      engine.playItems(['50', '20', '30', '40'].map((id) => makeTrack(id)));
+      expect(await answer()).toBe(false);
+      expect(ids()).toEqual(['50', '20', '30', '40']);
+    });
   });
 });

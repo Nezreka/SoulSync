@@ -10,18 +10,15 @@
  *   also follow. this card never writes the data-video-scan-* nodes that
  *   file still looks for: a vanilla writer inside a react tree is the trap
  *   the music tools port hit. it reads status on its own poll instead.
- * - studios, backups and rename are admin-only on the server, so they are
+ * - studios and rename are admin-only on the server, so they are
  *   not shown to anyone else rather than shown and left to 403.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { DownloadGlyph } from '@/components/primitives';
-
 import type {
   HeldRemoval,
   RenamePreview,
-  VideoBackupList,
   VideoLibraryStats,
   VideoMediaTarget,
   VideoScanLibrary,
@@ -32,14 +29,10 @@ import type {
 import { timeAgo } from '../-tools.core';
 import {
   applyRenames,
-  backupSizeLabel,
-  cancelVideoRestore,
   confirmHeldRemoval,
-  createVideoBackup,
   fetchHeldRemovals,
   fetchRenamePreviewStatus,
   fetchServerScanStatus,
-  fetchVideoBackups,
   fetchVideoLibraryStats,
   fetchVideoScanLibraries,
   fetchVideoScanStatus,
@@ -50,10 +43,8 @@ import {
   requestServerScan,
   scanCountsLabel,
   serverLabel,
-  stageVideoRestore,
   startRenamePreview,
   stopVideoScan,
-  videoBackupDownloadUrl,
 } from '../-video-tools.api';
 import heldCss from './held-removals.module.css';
 import { ToolCard, ToolProgress } from './tool-card';
@@ -485,119 +476,6 @@ export function VideoServerScanCard() {
         />
       }
     />
-  );
-}
-
-// ── Backups ──────────────────────────────────────────────────────────────────
-
-export function VideoBackupsCard() {
-  const [list, setList] = useState<VideoBackupList | null>(null);
-  const [creating, setCreating] = useState(false);
-
-  const load = useCallback(async () => {
-    const next = await fetchVideoBackups();
-    if (next) setList(next);
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const create = useCallback(async () => {
-    setCreating(true);
-    try {
-      const result = await createVideoBackup();
-      if (result?.success) {
-        toast('Backup created', 'success');
-        void load();
-      } else {
-        toast(result?.error || 'Backup failed', 'error');
-      }
-    } catch {
-      toast('Backup failed', 'error');
-    } finally {
-      setCreating(false);
-    }
-  }, [load]);
-
-  const restore = useCallback(
-    async (name: string) => {
-      const confirmed = await window.showConfirmDialog?.({
-        title: 'Restore this backup?',
-        message:
-          'On the next restart, the video database is swapped for this backup. Your current database is set aside (kept), so this can be undone.',
-        confirmText: 'Stage restore',
-        destructive: true,
-      });
-      if (!confirmed) return;
-      const result = await stageVideoRestore(name);
-      if (result?.success) {
-        toast('Restore staged. Restart SoulSync to apply', 'success');
-        void load();
-      } else {
-        toast(result?.error || 'Could not stage the restore', 'error');
-      }
-    },
-    [load],
-  );
-
-  const cancelRestore = useCallback(async () => {
-    await cancelVideoRestore();
-    void load();
-  }, [load]);
-
-  return (
-    <ToolCard
-      id="video-backups-card"
-      icon="backup"
-      title="Backups"
-      helpTool="video-backups"
-      info="Verified snapshots of the video database (wishlist, watchlist, history, settings). The nightly automation keeps a rolling set. Restore stages a swap for the next restart, and your current database is set aside, never deleted."
-      controls={
-        <button type="button" disabled={creating} onClick={() => void create()}>
-          {creating ? 'Backing up…' : 'Back up now'}
-        </button>
-      }
-    >
-      {list?.pending_restore ? (
-        <div className="vbk-pending">
-          A restore is staged. It applies on the next restart.
-          <button type="button" className="vbk-cancel" onClick={() => void cancelRestore()}>
-            Cancel
-          </button>
-        </div>
-      ) : null}
-      <div className="vbk-list">
-        {list === null ? null : list.backups.length ? (
-          list.backups.map((backup) => (
-            <div className="vbk-row" key={backup.name}>
-              <span className="vbk-name">
-                {(backup.created_at || '').replace('T', ' ')} · {backupSizeLabel(backup.size_bytes)}
-              </span>
-              <a
-                className="vbk-btn"
-                href={videoBackupDownloadUrl(backup.name)}
-                title="Download this backup"
-                aria-label="Download this backup"
-              >
-                <DownloadGlyph />
-              </a>
-              <button
-                type="button"
-                className="vbk-btn vbk-btn--restore"
-                onClick={() => void restore(backup.name)}
-              >
-                Restore
-              </button>
-            </div>
-          ))
-        ) : (
-          <div className="vbk-empty">
-            No backups yet. The nightly automation makes them, or hit "Back up now".
-          </div>
-        )}
-      </div>
-    </ToolCard>
   );
 }
 

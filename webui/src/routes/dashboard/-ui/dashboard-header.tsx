@@ -23,11 +23,14 @@ import type { CSSProperties, ReactNode } from 'react';
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { HeaderPill, HeaderPillId } from '../-dash.header';
 
 import { orbSheetAction, useDashboardHeader } from '../-dash.header';
 import { countBusyWorkers, greetingForHour, heroNumbers } from '../-dash.hello';
 import { lastDbStats, subscribeDbStats } from '../-dash.library';
+import { dateLocale } from '../-dash.locale';
 import {
   loadTilePictures,
   type TilePicture,
@@ -443,6 +446,79 @@ const ORBS: OrbChrome[] = [
 
 const HIDDEN: CSSProperties = { display: 'none' };
 
+/** Translation keys for each orb's button title and tooltip header; the
+ *  English defaults stay in ORBS. */
+const ORB_TEXT_KEYS: Record<HeaderPillId, { buttonTitle: string; headerText: string }> = {
+  musicbrainz: {
+    buttonTitle: 'dashboard.header.orb.musicbrainz.buttonTitle',
+    headerText: 'dashboard.header.orb.musicbrainz.headerText',
+  },
+  audiodb: {
+    buttonTitle: 'dashboard.header.orb.audiodb.buttonTitle',
+    headerText: 'dashboard.header.orb.audiodb.headerText',
+  },
+  deezer: {
+    buttonTitle: 'dashboard.header.orb.deezer.buttonTitle',
+    headerText: 'dashboard.header.orb.deezer.headerText',
+  },
+  jiosaavn: {
+    buttonTitle: 'dashboard.header.orb.jiosaavn.buttonTitle',
+    headerText: 'dashboard.header.orb.jiosaavn.headerText',
+  },
+  spotify: {
+    buttonTitle: 'dashboard.header.orb.spotify.buttonTitle',
+    headerText: 'dashboard.header.orb.spotify.headerText',
+  },
+  itunes: {
+    buttonTitle: 'dashboard.header.orb.itunes.buttonTitle',
+    headerText: 'dashboard.header.orb.itunes.headerText',
+  },
+  lastfm: {
+    buttonTitle: 'dashboard.header.orb.lastfm.buttonTitle',
+    headerText: 'dashboard.header.orb.lastfm.headerText',
+  },
+  genius: {
+    buttonTitle: 'dashboard.header.orb.genius.buttonTitle',
+    headerText: 'dashboard.header.orb.genius.headerText',
+  },
+  bandcamp: {
+    buttonTitle: 'dashboard.header.orb.bandcamp.buttonTitle',
+    headerText: 'dashboard.header.orb.bandcamp.headerText',
+  },
+  tidal: {
+    buttonTitle: 'dashboard.header.orb.tidal.buttonTitle',
+    headerText: 'dashboard.header.orb.tidal.headerText',
+  },
+  qobuz: {
+    buttonTitle: 'dashboard.header.orb.qobuz.buttonTitle',
+    headerText: 'dashboard.header.orb.qobuz.headerText',
+  },
+  discogs: {
+    buttonTitle: 'dashboard.header.orb.discogs.buttonTitle',
+    headerText: 'dashboard.header.orb.discogs.headerText',
+  },
+  amazon: {
+    buttonTitle: 'dashboard.header.orb.amazon.buttonTitle',
+    headerText: 'dashboard.header.orb.amazon.headerText',
+  },
+  similar_artists: {
+    buttonTitle: 'dashboard.header.orb.similarArtists.buttonTitle',
+    headerText: 'dashboard.header.orb.similarArtists.headerText',
+  },
+  hydrabase: {
+    buttonTitle: 'dashboard.header.orb.hydrabase.buttonTitle',
+    headerText: 'dashboard.header.orb.hydrabase.headerText',
+  },
+  repair: {
+    buttonTitle: 'dashboard.header.orb.repair.buttonTitle',
+    headerText: 'dashboard.header.orb.repair.headerText',
+  },
+  soulid: {
+    buttonTitle: 'dashboard.header.orb.soulid.buttonTitle',
+    headerText: 'dashboard.header.orb.soulid.headerText',
+  },
+};
+
 function Orb({
   chrome,
   pill,
@@ -459,6 +535,8 @@ function Orb({
   // The shared enrich-worker* classes carry the look every orb has in common
   // (style.css); the per-worker classes next to them carry each worker's
   // colours and are the worker-orbs.js / test hooks.
+  const { t } = useTranslation();
+  const orbKeys = ORB_TEXT_KEYS[chrome.id];
   const buttonClass = pill.stateClass
     ? `enrich-worker-btn ${chrome.buttonClass} ${pill.stateClass}`
     : `enrich-worker-btn ${chrome.buttonClass}`;
@@ -474,7 +552,7 @@ function Orb({
       <button
         className={buttonClass}
         id={chrome.buttonId}
-        title={chrome.buttonTitle}
+        title={t(orbKeys.buttonTitle, { defaultValue: chrome.buttonTitle })}
         onClick={onClick}
       >
         {'src' in chrome.logo ? (
@@ -498,11 +576,11 @@ function Orb({
       <div className={`enrich-worker-tooltip ${chrome.tooltipClass}`} id={chrome.tooltipId}>
         <div className={`enrich-worker-tooltip-content ${chrome.contentClass}`}>
           <div className={`enrich-worker-tooltip-header ${chrome.headerClass}`}>
-            {chrome.headerText}
+            {t(orbKeys.headerText, { defaultValue: chrome.headerText })}
           </div>
           <div className={`enrich-worker-tooltip-body ${chrome.bodyClass}`} id={chrome.bodyId}>
             <div className="tooltip-status">
-              Status:{' '}
+              {t('dashboard.header.statusLabel', { defaultValue: 'Status:' })}{' '}
               <span
                 id={chrome.statusId}
                 style={pill.statusColor ? { color: pill.statusColor } : undefined}
@@ -533,6 +611,8 @@ function Orb({
  * fetches of their own), each a shortcut to the library.
  */
 function HeroIntro({ library }: { library?: ReactNode }) {
+  // subscribing here re-renders the greeting and the date on a language switch
+  const { i18n } = useTranslation();
   const stats = useSyncExternalStore(subscribeDbStats, lastDbStats);
 
   // The active profile's name, mirrored by init.js (set before the app
@@ -547,8 +627,9 @@ function HeroIntro({ library }: { library?: ReactNode }) {
 
   const greeting = greetingForHour(new Date().getHours());
   const numbers = heroNumbers(stats);
-  // The date eyebrow above the greeting — the quiet editorial kicker.
-  const today = new Date().toLocaleDateString('en-US', {
+  // The date eyebrow above the greeting — the quiet editorial kicker. Reads the
+  // language off the subscribed i18n instance so a switch repaints it.
+  const today = new Date().toLocaleDateString(dateLocale(i18n.language), {
     weekday: 'long',
     month: 'long',
     day: 'numeric',
@@ -606,6 +687,7 @@ function HeroIntro({ library }: { library?: ReactNode }) {
  * phone, where there is no hover, a tap opens the worker's sheet (#2180). */
 function OrbStage({ header }: { header: DashboardHeaderState }) {
   const { pills, repairBadge, onOrbClick, jiosaavnVisible, hydrabaseVisible } = header;
+  const { t } = useTranslation();
   const busy = countBusyWorkers(pills);
   const stage = useRef<HTMLDivElement | null>(null);
   const sheet = useWorkerSheet(stage);
@@ -633,18 +715,28 @@ function OrbStage({ header }: { header: DashboardHeaderState }) {
         <button
           className="em-manage-btn"
           id="manage-enrichment-btn"
-          title="Manage enrichment workers — stats, unmatched items, manual matching"
+          title={t('dashboard.header.manageWorkersTitle', {
+            defaultValue: 'Manage enrichment workers — stats, unmatched items, manual matching',
+          })}
           onClick={() => window.openEnrichmentManager?.()}
         >
           <span className="em-manage-btn-icon">
             <img src="/static/trans2.png" alt="SoulSync" className="em-manage-btn-logo" />
           </span>
-          <span className="em-manage-btn-label">Manage Workers</span>
+          <span className="em-manage-btn-label">
+            {t('dashboard.header.manageWorkers', { defaultValue: 'Manage Workers' })}
+          </span>
         </button>
       </div>
       <div className="orb-stage-caption" aria-live="polite">
         <span className={busy > 0 ? 'orb-stage-dot orb-stage-dot--busy' : 'orb-stage-dot'}></span>
-        {busy === 0 ? 'Workers resting' : busy === 1 ? '1 worker busy' : `${busy} workers busy`}
+        {busy === 0
+          ? t('dashboard.header.workersResting', { defaultValue: 'Workers resting' })
+          : t('dashboard.header.workersBusy', {
+              count: busy,
+              defaultValue_one: '{{count}} worker busy',
+              defaultValue_other: '{{count}} workers busy',
+            })}
       </div>
       <WorkerSheet
         button={sheet.button}
@@ -779,18 +871,15 @@ function TileNewest({
 /** "Nov 9" for a release date; nothing when it will not parse. */
 function shortDate(iso: string): string {
   const day = new Date(`${iso.slice(0, 10)}T12:00:00`);
-  return Number.isNaN(day.getTime())
-    ? ''
-    : day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (Number.isNaN(day.getTime())) return '';
+  return day.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' });
 }
-
-const things = (n: number, one: string, many: string) =>
-  `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 /** Watchlist + wishlist, as two quiet count tiles in the rail. The ids,
  * handlers and badges are the old header quick-nav's (the tour anchors
  * #watchlist-button, the wishlist keeps init.js's in-flight fast path). */
 export function QuickNavTiles({ header }: { header: DashboardHeaderState }) {
+  const { t } = useTranslation();
   const { watchlist, wishlistCount } = header;
   const wishlistClass =
     wishlistCount === null
@@ -827,28 +916,47 @@ export function QuickNavTiles({ header }: { header: DashboardHeaderState }) {
           >
             {watchlist.count}
           </span>
-          <span className="hero-btn-label">Artists watched</span>
+          <span className="hero-btn-label">
+            {t('dashboard.header.artistsWatched', { defaultValue: 'Artists watched' })}
+          </span>
           {watchlist.countdown ? (
-            <span className="dash-tile-sub">next scan in {watchlist.countdown}</span>
+            <span className="dash-tile-sub">
+              {t('dashboard.header.nextScanIn', {
+                defaultValue: 'next scan in {{time}}',
+                time: watchlist.countdown,
+              })}
+            </span>
           ) : null}
         </span>
         <TileFactRows
           rows={[
-            [facts.watchlist.releasedMonth, 'released something this month'],
+            [
+              facts.watchlist.releasedMonth,
+              t('dashboard.header.releasedSomethingMonth', {
+                defaultValue: 'released something this month',
+              }),
+            ],
             [
               facts.watchlist.releasesMonth,
-              facts.watchlist.releasesMonth === 1
-                ? 'new release this month'
-                : 'new releases this month',
+              t('dashboard.header.newReleasesMonth', {
+                count: facts.watchlist.releasesMonth,
+                defaultValue_one: 'new release this month',
+                defaultValue_other: 'new releases this month',
+              }),
             ],
-            [facts.watchlist.addedWeek, 'added to the watchlist this week'],
+            [
+              facts.watchlist.addedWeek,
+              t('dashboard.header.addedWatchlistWeek', {
+                defaultValue: 'added to the watchlist this week',
+              }),
+            ],
           ]}
         />
         {newestRelease ? (
           <TileNewest
-            lead="Newest release:"
+            lead={t('dashboard.header.newestRelease', { defaultValue: 'Newest release:' })}
             title={newestRelease.album}
-            rest={`${newestRelease.artist ? ` by ${newestRelease.artist}` : ''}${releaseDay ? `, ${releaseDay}` : ''}`}
+            rest={`${newestRelease.artist ? t('dashboard.header.byArtist', { defaultValue: ' by {{artist}}', artist: newestRelease.artist }) : ''}${releaseDay ? t('dashboard.header.dateSuffix', { defaultValue: ', {{date}}', date: releaseDay }) : ''}`}
             image={newestRelease.image_url}
           />
         ) : null}
@@ -874,12 +982,25 @@ export function QuickNavTiles({ header }: { header: DashboardHeaderState }) {
           >
             {wishlistCount ?? 0}
           </span>
-          <span className="hero-btn-label">On your wishlist</span>
+          <span className="hero-btn-label">
+            {t('dashboard.header.onWishlist', { defaultValue: 'On your wishlist' })}
+          </span>
           {wishlistCount && facts.wishlist.albums > 0 ? (
             <span className="dash-tile-from">
-              from {things(facts.wishlist.albums, 'release', 'releases')}
+              {t('dashboard.header.fromLabel', { defaultValue: 'from' })}{' '}
+              {t('dashboard.header.fromReleases', {
+                count: facts.wishlist.albums,
+                formatted: facts.wishlist.albums.toLocaleString(),
+                defaultValue_one: '{{formatted}} release',
+                defaultValue_other: '{{formatted}} releases',
+              })}
               {facts.wishlist.artists > 0
-                ? ` by ${things(facts.wishlist.artists, 'artist', 'artists')}`
+                ? t('dashboard.header.byArtists', {
+                    count: facts.wishlist.artists,
+                    formatted: facts.wishlist.artists.toLocaleString(),
+                    defaultValue_one: ' by {{formatted}} artist',
+                    defaultValue_other: ' by {{formatted}} artists',
+                  })
                 : ''}
             </span>
           ) : null}
@@ -889,21 +1010,43 @@ export function QuickNavTiles({ header }: { header: DashboardHeaderState }) {
             rows={[
               [
                 facts.wishlist.kinds.album,
-                facts.wishlist.kinds.album === 1 ? 'album track' : 'album tracks',
+                t('dashboard.header.albumTracks', {
+                  count: facts.wishlist.kinds.album,
+                  defaultValue_one: 'album track',
+                  defaultValue_other: 'album tracks',
+                }),
               ],
               [
                 facts.wishlist.kinds.single,
-                facts.wishlist.kinds.single === 1 ? 'single' : 'singles',
+                t('dashboard.header.singles', {
+                  count: facts.wishlist.kinds.single,
+                  defaultValue_one: 'single',
+                  defaultValue_other: 'singles',
+                }),
               ],
-              [facts.wishlist.kinds.ep, facts.wishlist.kinds.ep === 1 ? 'from an EP' : 'from EPs'],
+              [
+                facts.wishlist.kinds.ep,
+                t('dashboard.header.fromEps', {
+                  count: facts.wishlist.kinds.ep,
+                  defaultValue_one: 'from an EP',
+                  defaultValue_other: 'from EPs',
+                }),
+              ],
             ]}
           />
         ) : null}
         {wishlistCount && newestWish ? (
           <TileNewest
-            lead="Newest wish:"
+            lead={t('dashboard.header.newestWish', { defaultValue: 'Newest wish:' })}
             title={newestWish.name}
-            rest={newestWish.artist ? ` by ${newestWish.artist}` : ''}
+            rest={
+              newestWish.artist
+                ? t('dashboard.header.byArtist', {
+                    defaultValue: ' by {{artist}}',
+                    artist: newestWish.artist,
+                  })
+                : ''
+            }
             image={newestWish.image_url}
           />
         ) : null}

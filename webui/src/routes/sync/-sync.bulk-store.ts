@@ -10,6 +10,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import {
   bulkSummary,
   runInTurn,
@@ -123,10 +125,26 @@ export function dismissBulkRun(): void {
 export function bulkPillLabel(run: BulkRunState): string {
   if (run.running) return bulkSummary(run);
   const count = (s: string) => run.items.filter((i) => i.state === s).length;
-  const bits = [`${count('done')} synced`];
-  if (count('failed')) bits.push(`${count('failed')} failed`);
-  if (count('stopped')) bits.push(`${count('stopped')} not started`);
-  return `Done · ${bits.join(', ')}`;
+  const bits = [
+    i18nT('sync.bulk.pillSynced', { defaultValue: '{{count}} synced', count: count('done') }),
+  ];
+  if (count('failed')) {
+    bits.push(
+      i18nT('sync.bulk.pillFailed', { defaultValue: '{{count}} failed', count: count('failed') }),
+    );
+  }
+  if (count('stopped')) {
+    bits.push(
+      i18nT('sync.bulk.pillNotStarted', {
+        defaultValue: '{{count}} not started',
+        count: count('stopped'),
+      }),
+    );
+  }
+  return i18nT('sync.bulk.pillDone', {
+    defaultValue: 'Done · {{summary}}',
+    summary: bits.join(', '),
+  });
 }
 
 export function useBulkRun(): BulkStoreState {

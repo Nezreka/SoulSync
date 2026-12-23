@@ -49,7 +49,7 @@ _LIVE_STATUS = {
 _FORMAT_LABELS = {
     '.flac': 'FLAC', '.mp3': 'MP3', '.m4a': 'AAC', '.aac': 'AAC', '.ogg': 'OGG',
     '.opus': 'OPUS', '.wav': 'WAV', '.wma': 'WMA', '.aiff': 'AIFF', '.aif': 'AIFF',
-    '.ape': 'APE',
+    '.ape': 'APE', '.alac': 'ALAC', '.oga': 'OGG', '.wv': 'WavPack', '.dsf': 'DSD', '.dff': 'DSD',
 }
 
 
@@ -70,6 +70,43 @@ def derive_status(history_status: Optional[str], live_status: Optional[str], in_
     if history_status:
         return _HISTORY_STATUS.get(history_status, history_status)
     return 'waiting' if in_staging else 'imported'
+
+
+# what the inbox lists under Needs attention, in the worker's words
+_STUCK_HISTORY = ('pending_review', 'needs_identification', 'failed', 'partial')
+_STUCK_SCAN_LIMIT = 500
+
+
+def _still_in_import(path: str) -> bool:
+    """is there anything left where the import found it? an emptied folder
+    is one somebody already dealt with."""
+    try:
+        if os.path.isdir(path):
+            with os.scandir(path) as entries:
+                return next(entries, None) is not None
+        return os.path.exists(path)
+    except OSError:
+        return False
+
+
+def count_stuck_imports(database: Any) -> int:
+    """imports that wait for someone: each folder's newest history row when it
+    needs a look and its files are still there. an indexed read and one stat
+    per stuck folder, never a walk of the import folder, so the dashboard can
+    ask often. files the worker hasn't looked at yet aren't counted."""
+    marks = ','.join('?' * len(_STUCK_HISTORY))
+    conn = database._get_connection()
+    try:
+        rows = conn.cursor().execute(
+            f"SELECT h.folder_path FROM auto_import_history h WHERE h.status IN ({marks}) "
+            "AND NOT EXISTS (SELECT 1 FROM auto_import_history n "
+            "WHERE n.folder_path = h.folder_path AND n.id > h.id) "
+            "ORDER BY h.id DESC LIMIT ?",
+            (*_STUCK_HISTORY, _STUCK_SCAN_LIMIT),
+        ).fetchall()
+    finally:
+        conn.close()
+    return sum(1 for row in rows if row[0] and _still_in_import(row[0]))
 
 
 def _parse_match(raw: Any) -> Optional[Dict[str, Any]]:

@@ -75,6 +75,15 @@ def _resolved(folder: str) -> str:
         return str(folder)
 
 
+def invalidate_previews(folder: str) -> None:
+    """An import changed ownership and may have moved files out of the inbox."""
+    root = _resolved(folder)
+    with _lock:
+        for key, job in list(_jobs.items()):
+            if job.folder == root and job.status == "done":
+                del _jobs[key]
+
+
 def start_preview(library, folder: str, system: str, *, reuse_done: bool = False) -> ScanJob:
     """the running scan of this folder + system (+ exclusions), or a new one.
     ``reuse_done`` also returns one that finished in the last few minutes

@@ -28,6 +28,7 @@ from core.settings import config_manager
 from core.async_utils import run_blocking
 
 # Import Soulseek data structures for drop-in replacement compatibility
+from core.playlists import source_state
 from core.download_plugins.types import TrackResult, AlbumResult, DownloadStatus
 from core.quality.source_map import quality_from_qobuz, quality_tier_for_source
 
@@ -626,6 +627,8 @@ class QobuzClient(DownloadSourcePlugin):
                 return None
             elif resp.status_code != 200:
                 self._last_refused_status = resp.status_code
+                if endpoint == 'playlist/get':
+                    source_state.note_status(resp.status_code)
                 # which id was refused: "album/get returned 400" alone can't
                 # be chased. ids only, never the signature or tokens
                 asked = {k: v for k, v in (params or {}).items()
@@ -1177,7 +1180,8 @@ class QobuzClient(DownloadSourcePlugin):
             # Stamp the Qobuz track id so a pasted-link manual search can float the
             # exact track to the top (#932). Without this the bubble never matched
             # and the linked track stayed buried among fuzzy lookalikes.
-            _source_metadata={'source': 'qobuz', 'track_id': str(track.get('id') or '')},
+            _source_metadata={'source': 'qobuz', 'track_id': str(track.get('id') or ''),
+                              'isrc': track.get('isrc')},
         )
 
         # Stamp real API quality so the global ranker sees actual
@@ -1342,7 +1346,8 @@ class QobuzClient(DownloadSourcePlugin):
             # Build output filename
             safe_name = re.sub(r'[<>:"/\\|?*]', '_', display_name)
             out_filename = f"{safe_name}.{extension}"
-            out_path = self.download_path / out_filename
+            from core.downloads.own_path import own_download_path
+            out_path = own_download_path(self.download_path / out_filename, download_id)
 
             # Check for shutdown
             if self.shutdown_check and self.shutdown_check():

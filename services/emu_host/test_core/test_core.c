@@ -6,7 +6,31 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
+/* measurement modes, picked by SOULSYNC_TEST_CORE_MODE (unset: the animated
+ * gradient and a 440 Hz tone, as before):
+ *   latency  dark screen, full green while B is held: press-to-screen ground truth
+ *   av       dark and silent, then every 120 frames one white frame and a 1 kHz
+ *            click in that same frame's sound: audio/video offset
+ *   busy     a scrolling field of random 8x8 tiles: detailed and moving, the
+ *            way a game is (keyframe sizes against the frames between them)
+ * and, with any mode:
+ *   SOULSYNC_TEST_CORE_DUPE=1     every other frame is a dupe (video_cb NULL)
+ *   SOULSYNC_TEST_CORE_SLOW_MS=n  each frame takes n ms (an emulator below full speed)
+ *   SOULSYNC_TEST_CORE_KEYBOARD=1 takes a keyboard, and says on stderr what's typed */
+enum { MODE_DEFAULT = 0, MODE_LATENCY, MODE_AV, MODE_BUSY };
+static int g_mode = MODE_DEFAULT;
+static int g_dupe = 0;
+static int g_slow_ms = 0;
+static uint32_t g_rng = 0x12345678u;
 
 static retro_environment_t        g_env   = NULL;
 static retro_video_refresh_t      g_video = NULL;
@@ -35,6 +59,13 @@ struct core_state {
 };
 
 static struct core_state g_state;
+
+static void on_key(bool down, unsigned code, uint32_t character, uint16_t mods) {
+    fprintf(stderr, "test key %s %u '%c' mods %u state %d\n", down ? "down" : "up", code,
+            character >= 32 && character < 127 ? (char)character : '.', (unsigned)mods,
+            g_input ? g_input(3, RETRO_DEVICE_KEYBOARD, 0, code) : -1);
+    fflush(stderr);
+}
 
 static bool disk_set_eject(bool ejected) {
     g_state.ejected = ejected ? 1u : 0u;
@@ -80,11 +111,26 @@ void retro_init(void) {
     memset(g_sram, 0, sizeof(g_sram));
     g_state.box_x = FB_W / 2;
     g_state.box_y = FB_H / 2;
+    {
+        const char *m = getenv("SOULSYNC_TEST_CORE_MODE");
+        g_mode = !m ? MODE_DEFAULT : !strcmp(m, "latency") ? MODE_LATENCY
+               : !strcmp(m, "av") ? MODE_AV : !strcmp(m, "busy") ? MODE_BUSY : MODE_DEFAULT;
+        const char *d = getenv("SOULSYNC_TEST_CORE_DUPE");
+        g_dupe = d && d[0] == '1';
+        const char *w = getenv("SOULSYNC_TEST_CORE_SLOW_MS");
+        g_slow_ms = w ? atoi(w) : 0;
+    }
     if (g_env) {
+        bool dupe = true;
+        g_env(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe);
         enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
         g_env(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
         g_env(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &g_rumble);
         g_env(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &g_disk_cb);
+        if (getenv("SOULSYNC_TEST_CORE_KEYBOARD")) {
+            struct retro_keyboard_callback kb = { on_key };
+            g_env(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &kb);
+        }
     }
 }
 
@@ -110,6 +156,16 @@ void retro_get_system_av_info(struct retro_system_av_info *info) {
 void retro_run(void) {
     if (g_poll) g_poll();
     if (g_input) {
+        if (getenv("SOULSYNC_TEST_P2_AXES")) {
+            static int reported = 0;
+            int x = g_input(1, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X);
+            int y = g_input(1, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y);
+            if (!reported && (x || y)) {
+                fprintf(stderr, "test P2 right stick %d %d\n", x, y);
+                fflush(stderr);
+                reported = 1;
+            }
+        }
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT))  g_state.box_x -= 2;
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT)) g_state.box_x += 2;
         if (g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP))    g_state.box_y -= 2;
@@ -127,6 +183,50 @@ void retro_run(void) {
     g_sram[0] = (uint8_t)(g_state.frame & 0xFFu);
     g_sram[1] = (uint8_t)(g_state.disc_index & 0xFFu);
 
+    if (g_slow_ms > 0) {
+        /* a busy wait, not a sleep: a sleep's length depends on the OS timer */
+#ifdef _WIN32
+        LARGE_INTEGER f, a, b;
+        QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&a);
+        do { QueryPerformanceCounter(&b); } while ((b.QuadPart - a.QuadPart) * 1000 < (LONGLONG)g_slow_ms * f.QuadPart);
+#else
+        struct timespec a, b;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        do { clock_gettime(CLOCK_MONOTONIC, &b); }
+        while ((b.tv_sec - a.tv_sec) * 1000.0 + (b.tv_nsec - a.tv_nsec) / 1e6 < g_slow_ms);
+#endif
+    }
+    if (g_mode != MODE_DEFAULT) {
+        int pressed = g_input && g_input(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B);
+        int flash = g_mode == MODE_AV && (g_state.frame % 120u) == 0u;
+        uint32_t fill = g_mode == MODE_LATENCY ? (pressed ? 0x00FF00u : 0x202020u)
+                      : flash ? 0xFFFFFFu : 0x202020u;
+        for (int i = 0; i < FB_W * FB_H; ++i) {
+            if (g_mode == MODE_BUSY) {
+                /* tile (x+scroll)/8, y/8 hashed to a color */
+                uint32_t tx = (uint32_t)((i % FB_W) + (int)g_state.frame * 2) / 8u, ty = (uint32_t)(i / FB_W) / 8u;
+                uint32_t h = (tx * 73856093u) ^ (ty * 19349663u) ^ g_rng;
+                h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+                g_fb[i] = h & 0xFFFFFFu;
+            } else {
+                g_fb[i] = fill;
+            }
+        }
+        if (g_video) {
+            if (g_dupe && (g_state.frame & 1u)) g_video(NULL, FB_W, FB_H, 0);
+            else g_video(g_fb, FB_W, FB_H, FB_W * sizeof(uint32_t));
+        }
+        for (int i = 0; i < SAMPLES_PER_FRAME; ++i) {
+            /* the click: a 1 kHz square wave for the whole flash frame */
+            int16_t v = flash ? (((i / 24) & 1) ? 20000 : -20000) : 0;
+            g_pcm[i * 2] = v;
+            g_pcm[i * 2 + 1] = v;
+        }
+        if (g_audio) g_audio(g_pcm, SAMPLES_PER_FRAME);
+        return;
+    }
+
     /* Animated gradient + player box */
     for (int y = 0; y < FB_H; ++y) {
         for (int x = 0; x < FB_W; ++x) {
@@ -141,7 +241,8 @@ void retro_run(void) {
         }
     }
     if (g_video) {
-        g_video(g_fb, FB_W, FB_H, FB_W * sizeof(uint32_t));
+        if (g_dupe && (g_state.frame & 1u)) g_video(NULL, FB_W, FB_H, 0);
+        else g_video(g_fb, FB_W, FB_H, FB_W * sizeof(uint32_t));
     }
 
     /* 440 Hz stereo sine wave */

@@ -18,6 +18,7 @@ import {
 } from 'react';
 
 import { Skeleton } from '@/components/primitives';
+import { useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import {
@@ -48,6 +49,7 @@ import s from './shows.module.css';
 const FILTERS: (ShowReason | 'all')[] = ['all', 'watchlist', 'library', 'listened', 'recommended'];
 
 export function ShowsPage() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const q = useQuery(showsQuery());
   const data = q.data;
@@ -67,29 +69,49 @@ export function ShowsPage() {
     mutationFn: saveArea,
     onSuccess: (res) => {
       if (!res.success) {
-        window.showToast?.(res.error || "Couldn't save that area", 'error');
+        window.showToast?.(
+          res.error || t('shows.page.saveFailed', { defaultValue: "Couldn't save that area" }),
+          'error',
+        );
         return;
       }
       applySavedArea(qc, res);
     },
-    onError: () => window.showToast?.("Couldn't save that area", 'error'),
+    onError: () =>
+      window.showToast?.(
+        t('shows.page.saveFailed', { defaultValue: "Couldn't save that area" }),
+        'error',
+      ),
   });
   const retry = useMutation({
     mutationFn: refreshShows,
     onSuccess: (res) => {
       if (!res.success) {
-        window.showToast?.(res.error || "Couldn't start the search", 'error');
+        window.showToast?.(
+          res.error || t('shows.page.startFailed', { defaultValue: "Couldn't start the search" }),
+          'error',
+        );
         return;
       }
       qc.setQueryData<ShowsPayload>(SHOWS_KEY, (old) => (old ? { ...old, refreshing: true } : old));
       void qc.invalidateQueries({ queryKey: SHOWS_KEY });
     },
-    onError: () => window.showToast?.("Couldn't start the search", 'error'),
+    onError: () =>
+      window.showToast?.(
+        t('shows.page.startFailed', { defaultValue: "Couldn't start the search" }),
+        'error',
+      ),
   });
   const setRadius = (km: number) => {
     if (area) save.mutate({ ...area, country_code: area.country_code ?? '', radius_km: km });
   };
-  const within = area ? `within ${area.radius_km} km of ${placeName(area.label)}` : '';
+  const searchingLabel = area
+    ? t('shows.page.searchingWithin', {
+        radius: area.radius_km,
+        place: placeName(area.label),
+        defaultValue: 'Looking for concerts within {{radius}} km of {{place}}…',
+      })
+    : '';
 
   return (
     <div className={s.page} data-testid="shows-page">
@@ -104,12 +126,16 @@ export function ShowsPage() {
             strokeLinejoin="round"
           />
         </svg>
-        Discover
+        {t('shows.page.backToDiscover', { defaultValue: 'Discover' })}
       </a>
       <header className={s.head}>
         <div>
-          <h1 className={s.h1}>Upcoming concerts</h1>
-          <p className={s.lede}>Your artists on stage near you, soonest first.</p>
+          <h1 className={s.h1}>{t('shows.page.title', { defaultValue: 'Upcoming concerts' })}</h1>
+          <p className={s.lede}>
+            {t('shows.page.lede', {
+              defaultValue: 'Your artists on stage near you, soonest first.',
+            })}
+          </p>
         </div>
         {state === 'list' ? (
           <a
@@ -118,33 +144,42 @@ export function ShowsPage() {
             download="upcoming-concerts.ics"
           >
             <CalendarIcon />
-            Add all to calendar
+            {t('shows.page.addAllToCalendar', { defaultValue: 'Add all to calendar' })}
           </a>
         ) : null}
       </header>
 
       {area && !editing && state !== 'loading' ? (
-        <div className={s.areaBar} role="group" aria-label="Your area">
+        <div
+          className={s.areaBar}
+          role="group"
+          aria-label={t('shows.page.yourArea', { defaultValue: 'Your area' })}
+        >
           <button
             type="button"
             className={s.placeBtn}
             onClick={() => setEditing(true)}
-            title="Change your area"
+            title={t('shows.page.changeArea', { defaultValue: 'Change your area' })}
           >
             <PinIcon />
             <span className={s.placeLabel}>{area.label}</span>
-            <span className={s.placeChange}>Change</span>
+            <span className={s.placeChange}>
+              {t('shows.page.change', { defaultValue: 'Change' })}
+            </span>
           </button>
           <label className={s.radiusInline}>
             <select
               value={area.radius_km}
               disabled={save.isPending}
-              aria-label="How far you’ll go"
+              aria-label={t('shows.page.howFar', { defaultValue: 'How far you’ll go' })}
               onChange={(e) => setRadius(Number(e.target.value))}
             >
               {radiusOptions(area.radius_km).map((r) => (
                 <option key={r} value={r}>
-                  Within {r} km
+                  {t('shows.page.withinRadius', {
+                    radius: r,
+                    defaultValue: 'Within {{radius}} km',
+                  })}
                 </option>
               ))}
             </select>
@@ -152,22 +187,26 @@ export function ShowsPage() {
           {data?.refreshing && state === 'list' ? (
             <span className={s.live} role="status">
               <span className={s.liveDot} aria-hidden="true" />
-              Checking for new dates…
+              {t('shows.page.checkingDates', { defaultValue: 'Checking for new dates…' })}
             </span>
           ) : null}
         </div>
       ) : null}
 
       {state === 'loading' ? (
-        <ShowsSkeleton label="Loading your concerts…" />
+        <ShowsSkeleton
+          label={t('shows.page.loading', { defaultValue: 'Loading your concerts…' })}
+        />
       ) : state === 'load-failed' ? (
         <Notice
           tone="error"
-          title="Couldn’t load your concerts"
-          body="SoulSync didn’t answer. Check that it’s running and try again."
+          title={t('shows.page.loadFailedTitle', { defaultValue: 'Couldn’t load your concerts' })}
+          body={t('shows.page.loadFailedBody', {
+            defaultValue: 'SoulSync didn’t answer. Check that it’s running and try again.',
+          })}
           action={
             <button type="button" className={s.btnPrimary} onClick={() => void q.refetch()}>
-              Try again
+              {t('shows.page.tryAgain', { defaultValue: 'Try again' })}
             </button>
           }
         />
@@ -192,21 +231,24 @@ export function ShowsPage() {
       ) : state === 'no-key' ? (
         <Notice
           tone="setup"
-          title="Add a Ticketmaster key"
-          body="Concerts come from Ticketmaster. A free key goes in Settings, Connections, the Concerts service. Your area is saved, so shows turn up as soon as the key is in."
+          title={t('shows.page.addKeyTitle', { defaultValue: 'Add a Ticketmaster key' })}
+          body={t('shows.page.addKeyBody', {
+            defaultValue:
+              'Concerts come from Ticketmaster. A free key goes in Settings, Connections, the Concerts service. Your area is saved, so shows turn up as soon as the key is in.',
+          })}
           action={
             <a className={s.btnPrimary} href={appURL(KEY_SETTINGS_PATH)} data-key-settings="">
-              Open Settings
+              {t('shows.page.openSettings', { defaultValue: 'Open Settings' })}
             </a>
           }
         />
       ) : state === 'searching' ? (
-        <ShowsSkeleton label={`Looking for concerts ${within}…`} />
+        <ShowsSkeleton label={searchingLabel} />
       ) : state === 'failed' ? (
         <Notice
           tone="error"
-          title="Ticketmaster didn’t answer"
-          body={data?.error || 'The search failed.'}
+          title={t('shows.page.failedTitle', { defaultValue: 'Ticketmaster didn’t answer' })}
+          body={data?.error || t('shows.page.failedBody', { defaultValue: 'The search failed.' })}
           action={
             <button
               type="button"
@@ -214,7 +256,9 @@ export function ShowsPage() {
               disabled={retry.isPending}
               onClick={() => retry.mutate()}
             >
-              {retry.isPending ? 'Trying…' : 'Try again'}
+              {retry.isPending
+                ? t('shows.page.trying', { defaultValue: 'Trying…' })
+                : t('shows.page.tryAgain', { defaultValue: 'Try again' })}
             </button>
           }
         />
@@ -229,18 +273,24 @@ export function ShowsPage() {
         <>
           {data?.error ? (
             <div className={s.staleNote} role="status">
-              The last search didn’t come through, so these are from before.
+              {t('shows.page.staleNote', {
+                defaultValue: 'The last search didn’t come through, so these are from before.',
+              })}
               <button
                 type="button"
                 className={s.link}
                 disabled={retry.isPending}
                 onClick={() => retry.mutate()}
               >
-                Try again
+                {t('shows.page.tryAgain', { defaultValue: 'Try again' })}
               </button>
             </div>
           ) : null}
-          <div className={s.pills} role="group" aria-label="Show">
+          <div
+            className={s.pills}
+            role="group"
+            aria-label={t('shows.page.filterAria', { defaultValue: 'Show' })}
+          >
             {FILTERS.map((f) =>
               f === 'all' || counts[f] ? (
                 <button
@@ -249,7 +299,9 @@ export function ShowsPage() {
                   aria-pressed={filter === f}
                   onClick={() => setFilter(f)}
                 >
-                  {f === 'all' ? 'All' : REASON_LABELS[f]}
+                  {f === 'all'
+                    ? t('shows.page.filterAll', { defaultValue: 'All' })
+                    : REASON_LABELS[f]}
                   <span className={s.count}>{counts[f] ?? 0}</span>
                 </button>
               ) : null,
@@ -268,6 +320,7 @@ function radiusOptions(current: number): number[] {
 }
 
 function ShowGroups({ shows, grouped }: { shows: Show[]; grouped: boolean }) {
+  const { t } = useTranslation();
   if (!grouped) {
     return (
       <ol className={s.list}>
@@ -282,9 +335,13 @@ function ShowGroups({ shows, grouped }: { shows: Show[]; grouped: boolean }) {
   return (
     <>
       {yours.length ? (
-        <section className={s.group} aria-label="Your artists">
+        <section
+          className={s.group}
+          aria-label={t('shows.page.groupYours', { defaultValue: 'Your artists' })}
+        >
           <h2 className={s.groupTitle}>
-            Your artists <span className={s.groupCount}>{yours.length}</span>
+            {t('shows.page.groupYours', { defaultValue: 'Your artists' })}{' '}
+            <span className={s.groupCount}>{yours.length}</span>
           </h2>
           <ol className={s.list}>
             {yours.map((sh) => (
@@ -294,9 +351,13 @@ function ShowGroups({ shows, grouped }: { shows: Show[]; grouped: boolean }) {
         </section>
       ) : null}
       {more.length ? (
-        <section className={s.group} aria-label="More you might like">
+        <section
+          className={s.group}
+          aria-label={t('shows.page.groupMore', { defaultValue: 'More you might like' })}
+        >
           <h2 className={s.groupTitle}>
-            More you might like <span className={s.groupCount}>{more.length}</span>
+            {t('shows.page.groupMore', { defaultValue: 'More you might like' })}{' '}
+            <span className={s.groupCount}>{more.length}</span>
           </h2>
           <ol className={s.list}>
             {more.map((sh) => (
@@ -310,6 +371,7 @@ function ShowGroups({ shows, grouped }: { shows: Show[]; grouped: boolean }) {
 }
 
 function ShowRow({ show }: { show: Show }) {
+  const { t } = useTranslation();
   const d = dateParts(show.date);
   const time =
     show.datetime.length > 10 && show.datetime.endsWith('Z')
@@ -339,7 +401,12 @@ function ShowRow({ show }: { show: Show }) {
         <div className={s.artist}>{lead}</div>
         <div className={s.sub}>
           {[show.venue, show.city].filter(Boolean).join(', ')}
-          {show.km != null ? ` · ${Math.round(show.km)} km away` : ''}
+          {show.km != null
+            ? t('shows.page.kmAway', {
+                km: Math.round(show.km),
+                defaultValue: ' · {{km}} km away',
+              })
+            : ''}
           {time ? ` · ${time}` : ''}
         </div>
         {show.title && show.title !== lead ? (
@@ -366,14 +433,17 @@ function ShowRow({ show }: { show: Show }) {
           className={s.iconBtn}
           href={appURL(showIcsHref(show.id))}
           download={`${lead || 'concert'}.ics`}
-          aria-label={`Add ${lead} to your calendar`}
-          title="Add to calendar"
+          aria-label={t('shows.page.addOneAria', {
+            artist: lead,
+            defaultValue: 'Add {{artist}} to your calendar',
+          })}
+          title={t('shows.page.addToCalendar', { defaultValue: 'Add to calendar' })}
         >
           <CalendarIcon />
         </a>
         {show.url ? (
           <a className={s.tickets} href={show.url} target="_blank" rel="noreferrer noopener">
-            Tickets
+            {t('shows.page.tickets', { defaultValue: 'Tickets' })}
           </a>
         ) : null}
       </div>
@@ -438,14 +508,27 @@ function NoShows({
   saving: boolean;
   onWider: (km: number) => void;
 }) {
+  const { t } = useTranslation();
   const wider = widerRadius(area.radius_km);
   const others = eventsInArea
-    ? ` Ticketmaster lists ${eventsInArea} other ${eventsInArea === 1 ? 'concert' : 'concerts'} there.`
+    ? t('shows.page.othersInArea', {
+        count: eventsInArea,
+        defaultValue: ' Ticketmaster lists {{count}} other concerts there.',
+        defaultValue_one: ' Ticketmaster lists {{count}} other concert there.',
+      })
     : '';
   return (
     <Notice
-      title={`Nothing from your artists within ${area.radius_km} km`}
-      body={`None of the artists you watch, own, play or are recommended has a date near ${placeName(area.label)} in the next year.${others}`}
+      title={t('shows.page.noneTitle', {
+        radius: area.radius_km,
+        defaultValue: 'Nothing from your artists within {{radius}} km',
+      })}
+      body={t('shows.page.noneBody', {
+        place: placeName(area.label),
+        others,
+        defaultValue:
+          'None of the artists you watch, own, play or are recommended has a date near {{place}} in the next year.{{others}}',
+      })}
       action={
         wider ? (
           <button
@@ -454,7 +537,12 @@ function NoShows({
             disabled={saving}
             onClick={() => onWider(wider)}
           >
-            {saving ? 'Looking…' : `Look within ${wider} km`}
+            {saving
+              ? t('shows.page.looking', { defaultValue: 'Looking…' })
+              : t('shows.page.lookWithin', {
+                  radius: wider,
+                  defaultValue: 'Look within {{radius}} km',
+                })}
           </button>
         ) : undefined
       }
@@ -477,6 +565,7 @@ function AreaPicker({
   onForget: () => void;
   onCancel?: () => void;
 }) {
+  const { t } = useTranslation();
   const [text, setText] = useState('');
   const [places, setPlaces] = useState<Place[] | null>(null);
   const [looking, setLooking] = useState(false);
@@ -488,9 +577,9 @@ function AreaPicker({
 
   // look the place up as they type (after a short pause)
   useEffect(() => {
-    const t = text.trim();
+    const query = text.trim();
     setLookupFailed(false);
-    if (t.length < 2) {
+    if (query.length < 2) {
       setPlaces(null);
       setLooking(false);
       return;
@@ -498,7 +587,7 @@ function AreaPicker({
     let live = true;
     setLooking(true);
     const timer = setTimeout(() => {
-      findPlaces(t)
+      findPlaces(query)
         .then((res) => {
           if (!live) return;
           if (!res.success) setLookupFailed(true);
@@ -544,35 +633,58 @@ function AreaPicker({
 
   const typed = text.trim();
   const status = saving
-    ? 'Saving your area…'
+    ? t('shows.page.statusSaving', { defaultValue: 'Saving your area…' })
     : looking
-      ? `Looking up “${typed}”…`
+      ? t('shows.page.statusLookingUp', {
+          place: typed,
+          defaultValue: 'Looking up “{{place}}”…',
+        })
       : lookupFailed
-        ? 'Couldn’t look that up right now. Try again in a moment.'
+        ? t('shows.page.statusLookupFailed', {
+            defaultValue: 'Couldn’t look that up right now. Try again in a moment.',
+          })
         : places && !places.length
-          ? `No place called “${typed}”. Try a city name or a different postal code.`
+          ? t('shows.page.statusNoPlace', {
+              place: typed,
+              defaultValue:
+                'No place called “{{place}}”. Try a city name or a different postal code.',
+            })
           : places?.length
-            ? 'Pick your place, or press Enter for the first one.'
+            ? t('shows.page.statusPickPlace', {
+                defaultValue: 'Pick your place, or press Enter for the first one.',
+              })
             : '';
 
   return (
-    <section className={s.picker} aria-label="Pick your area">
+    <section
+      className={s.picker}
+      aria-label={t('shows.page.pickArea', { defaultValue: 'Pick your area' })}
+    >
       <div className={s.pickerHead}>
         <span className={s.pickerIcon} aria-hidden="true">
           <PinIcon />
         </span>
         <div>
-          <h2 className={s.pickerTitle}>{current ? 'Change your area' : 'Where are you?'}</h2>
+          <h2 className={s.pickerTitle}>
+            {current
+              ? t('shows.page.changeArea', { defaultValue: 'Change your area' })
+              : t('shows.page.whereAreYou', { defaultValue: 'Where are you?' })}
+          </h2>
           <p className={s.pickerNote}>
-            A city or postal code. Only what you type is looked up, never your location.
+            {t('shows.page.pickerNote', {
+              defaultValue:
+                'A city or postal code. Only what you type is looked up, never your location.',
+            })}
           </p>
         </div>
       </div>
       {!configured ? (
         <p className={s.pickerWarn} role="note">
-          Concerts also need a Ticketmaster key.{' '}
+          {t('shows.page.alsoNeedsKey', {
+            defaultValue: 'Concerts also need a Ticketmaster key.',
+          })}{' '}
           <a href={appURL(KEY_SETTINGS_PATH)} className={s.link}>
-            Add one in Settings
+            {t('shows.page.addKeyLink', { defaultValue: 'Add one in Settings' })}
           </a>
         </p>
       ) : null}
@@ -581,8 +693,10 @@ function AreaPicker({
           className={s.input}
           type="search"
           value={text}
-          placeholder={current?.label || 'Portland, or 97201'}
-          aria-label="City or postal code"
+          placeholder={
+            current?.label || t('shows.page.placeholder', { defaultValue: 'Portland, or 97201' })
+          }
+          aria-label={t('shows.page.cityOrPostal', { defaultValue: 'City or postal code' })}
           aria-describedby="shows-place-status"
           autoFocus
           disabled={saving}
@@ -592,12 +706,15 @@ function AreaPicker({
         <select
           className={s.radiusSelect}
           value={radius}
-          aria-label="How far you’ll go"
+          aria-label={t('shows.page.howFar', { defaultValue: 'How far you’ll go' })}
           onChange={(e) => setRadius(Number(e.target.value))}
         >
           {radiusOptions(radius).map((r) => (
             <option key={r} value={r}>
-              Within {r} km
+              {t('shows.page.withinRadius', {
+                radius: r,
+                defaultValue: 'Within {{radius}} km',
+              })}
             </option>
           ))}
         </select>
@@ -607,7 +724,11 @@ function AreaPicker({
         {status}
       </p>
       {places?.length ? (
-        <ul className={s.places} role="listbox" aria-label="Places">
+        <ul
+          className={s.places}
+          role="listbox"
+          aria-label={t('shows.page.placesList', { defaultValue: 'Places' })}
+        >
           {places.map((p, i) => (
             <li key={`${p.lat},${p.lon}`}>
               <button
@@ -620,7 +741,9 @@ function AreaPicker({
               >
                 <PinIcon />
                 <span className={s.placeOption}>{p.label}</span>
-                {i === active ? <kbd className={s.kbd}>Enter</kbd> : null}
+                {i === active ? (
+                  <kbd className={s.kbd}>{t('shows.page.enterKey', { defaultValue: 'Enter' })}</kbd>
+                ) : null}
               </button>
             </li>
           ))}
@@ -630,12 +753,12 @@ function AreaPicker({
         <div className={s.pickerActions}>
           {current ? (
             <button type="button" className={s.linkDanger} disabled={saving} onClick={onForget}>
-              Forget my area
+              {t('shows.page.forgetArea', { defaultValue: 'Forget my area' })}
             </button>
           ) : null}
           {onCancel ? (
             <button type="button" className={s.btn} onClick={onCancel}>
-              Cancel
+              {t('shows.page.cancel', { defaultValue: 'Cancel' })}
             </button>
           ) : null}
         </div>

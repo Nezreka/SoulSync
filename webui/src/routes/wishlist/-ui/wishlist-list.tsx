@@ -196,6 +196,7 @@ export function WishlistList({
   onGrabArtist,
   zoned = false,
   onRetryIds,
+  failingTotal,
 }: {
   /** Keyed by LOWERCASED artist name — buildArtistImageMap's contract. */
   artistImages: Map<string, string>;
@@ -215,8 +216,11 @@ export function WishlistList({
   onGrabArtist?: (group: WishlistArtistGroup) => void;
   /** split the artists into the nebula's trouble zones, sort applying inside each. */
   zoned?: boolean;
-  /** a zone's retry button: clear the backoff on its stuck tracks. */
+  /** a zone's retry button: search for its stuck tracks again. */
   onRetryIds?: (ids: string[]) => void;
+  /** every stuck track on the page. a zone holding them all has no button of
+   *  its own, the banner's does the same */
+  failingTotal?: number;
 }) {
   const [sort, setSort] = useState<WishlistListSort>('failing');
   const zones = useMemo<WishlistZone[] | null>(
@@ -383,15 +387,6 @@ export function WishlistList({
             type="button"
             className="wl-chip"
             disabled={selected.size === 0 || bulkBusy}
-            title="Clear the retry clock on the selected failing tracks"
-            onClick={() => void runBulk('retry')}
-          >
-            Retry
-          </button>
-          <button
-            type="button"
-            className="wl-chip"
-            disabled={selected.size === 0 || bulkBusy}
             title="Clear the selection"
             onClick={() => setSelected(new Set())}
           >
@@ -424,6 +419,7 @@ export function WishlistList({
             <ListZoneHead
               zone={zoneStarts.get(group.name)!}
               onRetryIds={onRetryIds}
+              failingTotal={failingTotal}
               busy={bulkBusy}
             />
           ) : null}
@@ -518,10 +514,12 @@ export function WishlistList({
 function ListZoneHead({
   zone,
   onRetryIds,
+  failingTotal,
   busy,
 }: {
   zone: WishlistZone;
   onRetryIds?: (ids: string[]) => void;
+  failingTotal?: number;
   busy: boolean;
 }) {
   return (
@@ -531,10 +529,10 @@ function ListZoneHead({
       sub={zone.sub}
       className="wl-list-zone"
       action={
-        onRetryIds && zone.stuckIds.length > 0
+        onRetryIds && zone.stuckIds.length > 0 && zone.stuckIds.length !== failingTotal
           ? {
               label: zone.stuckIds.length === 1 ? 'Retry now' : `Retry all ${zone.stuckIds.length}`,
-              title: 'Clear the retry backoff so the next pass tries these again',
+              title: 'Search for these again now',
               disabled: busy,
               onClick: () => onRetryIds(zone.stuckIds),
             }

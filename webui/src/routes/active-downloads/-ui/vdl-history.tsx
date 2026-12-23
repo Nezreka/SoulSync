@@ -21,6 +21,7 @@ import {
   vdlDayKey,
   vdlDayLabel,
   vdlFmtHistorySize,
+  vdlFrom,
   vdlFmtWhen,
   vdlHistoryOutcome,
   vdlPad2,
@@ -115,8 +116,10 @@ function HistoryRow({
     (item.outcome === 'failed' || item.outcome === 'import_failed') &&
     item.username &&
     item.filename &&
-    item.source !== 'youtube';
-  const canBlockUploader = Boolean(item.username) && item.source !== 'youtube';
+    item.source !== 'youtube' &&
+    item.source !== 'friend';
+  const canBlockUploader =
+    Boolean(item.username) && item.source !== 'youtube' && item.source !== 'friend';
 
   const dl = (label: string, val?: string | number | null) =>
     val ? (
@@ -167,7 +170,7 @@ function HistoryRow({
       {open ? (
         <div className="vdh-detail" onClick={stop}>
           {dl('Release', item.release_title)}
-          {dl('Source', [item.source, item.username].filter(Boolean).join(' · '))}
+          {dl('Source', vdlFrom(item))}
           {dl('Codec', [item.resolution, item.video_codec].filter(Boolean).join(' · '))}
           {dl('Size', vdlFmtHistorySize(item.size_bytes))}
           {dl('Grabbed', vdlFmtWhen(item.grabbed_at))}

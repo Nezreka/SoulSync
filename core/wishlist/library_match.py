@@ -297,6 +297,7 @@ def find_owned_match(music_database, track_name: str, artists: Any, album: Optio
     # failed, and uses the existing album/candidate queries.
     if strict_identity and require_album and album and names and rejected_match:
         try:
+            from core.library2.guest_versions import is_other_song
             albums = music_database.search_albums(
                 title=_strip_metadata_annotations(album), artist='', limit=500, server_source=active_server)
             album_ids = [candidate.id for candidate in albums
@@ -313,6 +314,8 @@ def find_owned_match(music_database, track_name: str, artists: Any, album: Optio
                     if _source and _source != active_server:
                         continue
                     if contains_staging_segment(getattr(candidate, 'file_path', None) or ''):
+                        continue
+                    if is_other_song(music_database, track_name, candidate):
                         continue
                     for artist_name in names:
                         if _strict_identity_matches(candidate, track_name, artist_name, album, True,

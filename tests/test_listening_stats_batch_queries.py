@@ -293,6 +293,27 @@ class TestEnrichStatsItems:
         assert cache["top_tracks"][0]["image_url"].startswith("/api/image-cache/fixed::")
         assert any("al1" in str(s) for s in seen)
 
+    def test_cyrillic_album_and_track_keep_their_ids(self, db, worker):
+        """A chart row lowercased in Python must still find Этажи and Сибирь."""
+        _insert_track(db, "t1", "Сибирь", "a1", "ПилОт", "al1", "Этажи")
+
+        cache = {
+            "top_albums": [
+                {"name": "Этажи", "artist": "Molchat Doma"},
+                {"name": "этажи", "artist": "ПилОт"},
+            ],
+            "top_tracks": [
+                {"name": "Сибирь", "artist": "ПилОт"},
+                {"name": "сибирь", "artist": "ПилОт"},
+            ],
+        }
+        worker._enrich_stats_items(cache)
+
+        assert cache["top_albums"][0]["id"] == _ids["al1"]
+        assert cache["top_albums"][1]["id"] == _ids["al1"]
+        assert cache["top_tracks"][0]["id"] == _ids["t1"]
+        assert cache["top_tracks"][1]["id"] == _ids["t1"]
+
     def test_unknown_entries_left_untouched(self, db, worker):
         _insert_track(db, "t1", "Real", "a1", "Real Band", "al1", "Real Album")
 

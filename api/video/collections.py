@@ -16,7 +16,18 @@ SoulSync-managed movie/show collections. Admin-only (gated in __init__.py).
     GET    /api/video/collections/server          -> {collections:[...]}    (all ON the server)
     POST   /api/video/collections/server/delete   -> {ok,total}             (start bulk cleanup job)
     GET    /api/video/collections/server/delete/status -> job state         (polling fallback)
-    POST   /api/video/collections/server/adopt    -> {ok,adopted,skipped}   (manage existing collections)
+    POST   /api/video/collections/server/adopt    -> {ok,total}             (manage existing collections, in the background)
+    GET    /api/video/collections/server/adopt/status -> the adopt job's state
+    POST   /api/video/collections/bulk            -> {ok,updated}           (many into a group, or on/off)
+    GET    /api/video/collections/order           -> {server,collections}   (the server's own order + headings)
+    POST   /api/video/collections/order/refresh   -> {ok,count}
+    PUT    /api/video/collections/headings        -> {ok}                   (say what is a heading)
+    POST   /api/video/collections/kometa/folder   -> {ok,files}             (YAML of a Kometa folder, for the review)
+    GET    /api/video/collections/artwork/default -> {default}              (adopted collections' art source)
+    PUT    /api/video/collections/artwork/default -> {ok,default}
+    POST   /api/video/collections/artwork/server/preview -> {ok,items,counts} (what a refresh would do)
+    POST   /api/video/collections/artwork/server/refresh -> {ok}             (start the refresh job)
+    GET    /api/video/collections/artwork/server/status  -> job state        (polling fallback)
     POST   /api/video/collections/preview         -> {ok,count,sample,...}  (live preview)
     POST   /api/video/collections/<id>/sync       -> {ok,...}               (Sync now, one)
     POST   /api/video/collections/sync            -> {ok,started}           (start sync-all job)
@@ -33,7 +44,12 @@ logger = get_logger("video_api.collections")
 
 _UPDATABLE = ("name", "kind", "media_type", "definition", "poster_url", "summary",
               "sort_order", "sync_mode", "pinned", "wishlist_missing", "enabled",
-              "window_start", "window_end", "collection_mode")
+              "window_start", "window_end", "collection_mode", "art_source",
+              "custom_poster_url", "shelf")
+
+# where a collection's art comes from (core/video/collections/server_art.py);
+# "default" clears the override
+_ART_SOURCES = ("default", "follow", "auto", "generated", "custom")
 
 _MODES = ("", "default", "hide", "hideItems", "showItems")
 
@@ -92,12 +108,18 @@ def register_routes(bp):
             except Exception:   # noqa: BLE001 - a heal-nicety must never block the list
                 logger.debug("franchise backfill kick failed", exc_info=True)
             rows = db.list_collection_definitions(with_definition=True)
+            from core.video.collections.shelves import SHELVES, put_on_shelves
+            put_on_shelves(rows, db.collection_name_hints())
+            from core.video.collections.server_art import enrich, get_default
+            art_default = get_default(db)
             for r in rows:
+                enrich(r, art_default)
                 # Only meaningful when a window is set; None = not seasonal.
                 r["in_season"] = in_season(r) if (r.get("window_start") and r.get("window_end")) else None
                 _with_placement(r)
                 r.pop("definition", None)   # the gallery is light rows, the editor GETs the full one
-            return jsonify({"collections": rows})
+            return jsonify({"collections": rows,
+                            "shelves": [{"id": i, "title": t} for i, t in SHELVES]})
         except Exception:
             logger.exception("list collections failed")
             return jsonify({"collections": [], "error": "Failed to load collections"}), 500
@@ -119,12 +141,15 @@ def register_routes(bp):
                 window_end=_clean_md(d.get("window_end")),
                 collection_mode=(d.get("collection_mode") if d.get("collection_mode") in _MODES else None),
                 show_on_home=_placement_in(d, "show_on_home"),
-                show_in_guide=_placement_in(d, "show_in_guide"))
+                show_in_guide=_placement_in(d, "show_in_guide"),
+                custom_poster_url=d.get("custom_poster_url") or None, shelf=d.get("shelf"))
             if cid is None:
                 return jsonify({"ok": False, "error": "Could not create collection"}), 500
+            if d.get("art_source") in _ART_SOURCES and d.get("art_source") != "default":
+                get_video_db().update_collection_definition(cid, art_source=d["art_source"])
             # Art is default-on: a poster-less collection gets its collage
             # rendered off-request (regenerate any time from the editor).
-            if not d.get("poster_url"):
+            if not d.get("poster_url") and not d.get("custom_poster_url"):
                 _generate_posters_async([cid])
             return jsonify({"ok": True, "id": cid})
         except Exception:
@@ -134,21 +159,29 @@ def register_routes(bp):
     @bp.route("/collections/<int:cid>", methods=["GET"])
     def collections_get(cid):
         from . import get_video_db
-        c = get_video_db().get_collection_definition(cid)
+        from core.video.collections.server_art import enrich, get_default
+        db = get_video_db()
+        c = db.get_collection_definition(cid)
         if not c:
             return jsonify({"error": "not found"}), 404
-        return jsonify({"collection": _with_placement(c)})
+        ledger = db.get_collection_sync(cid) or {}
+        c["linked"] = bool(ledger.get("server_id"))
+        return jsonify({"collection": _with_placement(enrich(c, get_default(db)))})
 
     @bp.route("/collections/<int:cid>", methods=["PUT"])
     def collections_update(cid):
         from . import get_video_db
         d = request.get_json(silent=True) or {}
         fields = {k: d[k] for k in _UPDATABLE if k in d}
+        if "shelf" in fields and fields["shelf"] is None:
+            fields["shelf"] = ""        # back to the group it's worked out to be in
         for w in ("window_start", "window_end"):
             if w in fields:
                 fields[w] = _clean_md(fields[w])
         if "collection_mode" in fields and fields["collection_mode"] not in _MODES:
             fields.pop("collection_mode")
+        if "art_source" in fields and fields["art_source"] not in _ART_SOURCES:
+            return jsonify({"ok": False, "error": "unknown artwork source"}), 400
         for key in _PLACEMENT:
             v = _placement_in(d, key)
             if v is not None:
@@ -168,7 +201,78 @@ def register_routes(bp):
         from core.video.collections.sync import forget_fed
         db.delete_collection_sync(cid)
         forget_fed(db, cid)
-        return jsonify({"ok": db.delete_collection_definition(cid)})
+        ok = db.delete_collection_definition(cid)
+        if ok:
+            # its cached art goes with it: the generated poster and the
+            # server poster (an id can be reused by the next collection)
+            from core.video.collections import poster_gen, server_art
+            try:
+                poster_gen.poster_path(cid).unlink(missing_ok=True)
+            except OSError:
+                logger.debug("removing the generated poster of %s failed", cid, exc_info=True)
+            server_art.forget(cid)
+        return jsonify({"ok": ok})
+
+    @bp.route("/collections/bulk", methods=["POST"])
+    def collections_bulk():
+        """One change to many: {ids, shelf} puts them in a group ("" or null
+        takes them out again), {ids, enabled} turns them on or off."""
+        from . import get_video_db
+        d = request.get_json(silent=True) or {}
+        try:
+            ids = [int(i) for i in d.get("ids") or []]
+        except (TypeError, ValueError):
+            ids = []
+        fields = {}
+        if "shelf" in d:
+            fields["shelf"] = d["shelf"] or ""
+        if isinstance(d.get("enabled"), bool):
+            fields["enabled"] = d["enabled"]
+        if not ids or not fields:
+            return jsonify({"ok": False, "error": "ids and a change are required"}), 400
+        try:
+            return jsonify({"ok": True, "updated": get_video_db().update_collection_definitions(ids, **fields)})
+        except Exception:
+            logger.exception("changing %s collections failed", len(ids))
+            return jsonify({"ok": False, "error": "Could not change them"}), 500
+
+    # ── the server's own order and headings (#2942) ───────────────────────────
+    @bp.route("/collections/order", methods=["GET"])
+    def collections_order():
+        """The server's collections in its order, as last listed, with the ones
+        read as headings."""
+        from . import get_video_db
+        from core.video.collections.sync import get_collection_source
+        src = get_collection_source()
+        rows = get_video_db().list_server_collection_order(src.server_name) if src else []
+        return jsonify({"server": src.server_name if src else None, "collections": rows})
+
+    @bp.route("/collections/order/refresh", methods=["POST"])
+    def collections_order_refresh():
+        from . import get_video_db
+        from core.video.collections.shelves import refresh_order
+        from core.video.collections.sync import get_collection_source
+        src = get_collection_source()
+        if src is None or not hasattr(src, "list_collections"):
+            return jsonify({"ok": False, "error": "No video server configured (or it can't do collections)"}), 400
+        try:
+            return jsonify({"ok": True, "count": refresh_order(get_video_db(), src)})
+        except Exception:
+            logger.exception("reading the server's collection order failed")
+            return jsonify({"ok": False, "error": "Could not read collections from the server"}), 502
+
+    @bp.route("/collections/headings", methods=["PUT"])
+    def collections_heading():
+        """{server_id, heading: true | false | null}: say whether one of the
+        server's collections is a heading. null goes by how it looks again."""
+        from . import get_video_db
+        from core.video.collections.sync import get_collection_source
+        d = request.get_json(silent=True) or {}
+        src = get_collection_source()
+        if src is None or not d.get("server_id") or not isinstance(d.get("heading"), (bool, type(None))):
+            return jsonify({"ok": False, "error": "server_id and heading are required"}), 400
+        return jsonify({"ok": get_video_db().mark_collection_heading(
+            src.server_name, str(d["server_id"]), d.get("heading"))})
 
     @bp.route("/collections/<int:cid>/duplicate", methods=["POST"])
     def collections_duplicate(cid):
@@ -178,7 +282,8 @@ def register_routes(bp):
         if nid is None:
             return jsonify({"ok": False, "error": "Could not duplicate"}), 500
         copy = db.get_collection_definition(nid) or {}
-        if not copy.get("poster_url"):     # a hand-set url stays, generated art re-renders
+        if not copy.get("poster_url") and not copy.get("custom_poster_url"):
+            # a hand-set url stays, generated art re-renders
             _generate_posters_async([nid])
         return jsonify({"ok": True, "id": nid})
 
@@ -316,10 +421,12 @@ def register_routes(bp):
     def collections_poster(cid):
         from flask import Response
         from core.video.collections.poster_gen import read_poster
-        data = read_poster(cid)
+        from core.video.collections.server_art import image_mimetype, read_server_art
+        server = request.args.get("art") == "server"
+        data = read_server_art(cid) if server else read_poster(cid)
         if not data:
-            return jsonify({"error": "no generated poster"}), 404
-        resp = Response(data, content_type="image/jpeg")
+            return jsonify({"error": "no server poster" if server else "no generated poster"}), 404
+        resp = Response(data, content_type=(image_mimetype(data) if server else None) or "image/jpeg")
         # Immutable-friendly: the URL carries a content hash (?v=), so a
         # regenerate lands on a fresh URL and this can cache hard.
         resp.headers["Cache-Control"] = "public, max-age=604800"
@@ -483,7 +590,7 @@ def register_routes(bp):
     # ── portability: export / import definitions (community sharing) ──────────
     _PORTABLE = ("name", "kind", "media_type", "definition", "summary", "sort_order",
                  "sync_mode", "pinned", "wishlist_missing", "window_start", "window_end",
-                 "collection_mode", "show_on_home", "show_in_guide")
+                 "collection_mode", "show_on_home", "show_in_guide", "shelf")
 
     @bp.route("/collections/export", methods=["GET"])
     def collections_export():
@@ -537,7 +644,8 @@ def register_routes(bp):
                 collection_mode=(row.get("collection_mode")
                                  if row.get("collection_mode") in _MODES else None),
                 show_on_home=_placement_in(row, "show_on_home"),
-                show_in_guide=_placement_in(row, "show_in_guide"))
+                show_in_guide=_placement_in(row, "show_in_guide"),
+                shelf=row.get("shelf"))
             if cid is not None:
                 existing.add((mt, name.casefold()))
                 imported.append({"id": cid, "name": name})
@@ -560,6 +668,8 @@ def register_routes(bp):
         except Exception:
             logger.exception("list server collections failed")
             return jsonify({"ok": False, "error": "Could not read collections from the server"}), 502
+        # it's listed anyway: the page's order and headings come from this
+        get_video_db().remember_server_collections(src.server_name, cols)
         managed = {}
         for s in get_video_db().list_collection_syncs():
             if s.get("server_source") == src.server_name and s.get("server_id"):
@@ -603,17 +713,110 @@ def register_routes(bp):
 
     @bp.route("/collections/server/adopt", methods=["POST"])
     def collections_server_adopt():
-        """Bring existing server collections under SoulSync management (the
-        Kometa migration path): membership snapshot + ledger binding. Append
-        sync mode + the server's own poster are kept — adoption changes who
-        manages the collection, not what it looks like."""
+        """START bringing existing server collections under SoulSync management
+        (the Kometa migration path): membership snapshot + ledger binding.
+        Append sync mode + the server's own poster are kept — adoption changes
+        who manages the collection, not what it looks like.
+
+        A background job like the delete above (#2939): {ok, total} at once,
+        progress on 'collections:adopt' and at .../adopt/status, which keeps
+        what was left alone and why when it's done. 409 while one is running."""
         from . import get_video_db
-        from core.video.collections.server_cleanup import adopt_collections
+        from core.video.collections.server_cleanup import start_adopt
         d = request.get_json(silent=True) or {}
         items = d.get("items") or []
         if not isinstance(items, list) or not items:
             return jsonify({"ok": False, "error": "items are required"}), 400
-        r = adopt_collections(get_video_db(), items)
+        r = start_adopt(get_video_db(), items)
+        if not r.get("ok"):
+            return jsonify(r), (409 if "already being" in (r.get("error") or "") else 400)
+        return jsonify(r)
+
+    @bp.route("/collections/server/adopt/status", methods=["GET"])
+    def collections_server_adopt_status():
+        from core.video.collections.server_cleanup import adopt_status
+        return jsonify(adopt_status())
+
+    # ── artwork from the server (#2791) + the art source default (#2792) ─────
+    def _art_opts(d):
+        ids = d.get("ids")
+        if ids is not None:
+            if not isinstance(ids, list):
+                return None
+            try:
+                ids = [int(i) for i in ids]
+            except (TypeError, ValueError):
+                return None
+        flt = d.get("filter") if d.get("filter") in ("all", "missing", "generated") else "all"
+        mt = d.get("media_type") if d.get("media_type") in ("movie", "show") else None
+        return {"ids": ids, "filter": flt, "media_type": mt,
+                "include_custom": bool(d.get("include_custom"))}
+
+    @bp.route("/collections/kometa/folder", methods=["POST"])
+    def collections_kometa_folder():
+        """the YAML of a Kometa folder on the server, keys blanked, for the
+        read-only review (core/video/collections/kometa_folder.py)"""
+        from core.video.collections.kometa_folder import FolderError, read_folder
+        d = request.get_json(silent=True) or {}
+        try:
+            resp = jsonify({"ok": True, **read_folder(str(d.get("path") or ""))})
+        except FolderError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        except Exception:
+            logger.exception("reading a kometa folder failed")
+            return jsonify({"ok": False, "error": "Could not read that folder"}), 500
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @bp.route("/collections/artwork/default", methods=["GET"])
+    def collections_art_default_get():
+        from . import get_video_db
+        from core.video.collections.server_art import get_default
+        return jsonify({"default": get_default(get_video_db())})
+
+    @bp.route("/collections/artwork/default", methods=["PUT"])
+    def collections_art_default_put():
+        """The art source adopted collections use when they have no override.
+        Display only: nothing is uploaded to the server."""
+        from . import get_video_db
+        from core.video.collections.server_art import set_default
+        d = request.get_json(silent=True) or {}
+        if not set_default(get_video_db(), d.get("default")):
+            return jsonify({"ok": False, "error": "default must be follow, auto or generated"}), 400
+        return jsonify({"ok": True, "default": d.get("default")})
+
+    @bp.route("/collections/artwork/server/preview", methods=["POST"])
+    def collections_server_art_preview():
+        """What a refresh would do, from one listing of the server (no image
+        downloads, no writes)."""
+        from . import get_video_db
+        from core.video.collections.server_art import preview
+        opts = _art_opts(request.get_json(silent=True) or {})
+        if opts is None:
+            return jsonify({"ok": False, "error": "ids must be a list of collection ids"}), 400
+        r = preview(get_video_db(), **opts)
         if not r.get("ok"):
             return jsonify(r), 400
         return jsonify(r)
+
+    @bp.route("/collections/artwork/server/refresh", methods=["POST"])
+    def collections_server_art_refresh():
+        """START the one-way refresh: re-cache each linked collection's server
+        poster in the background (batched, live 'collections:server-art'
+        progress, GET .../status as the fallback). Never writes to the server,
+        never touches members or definitions."""
+        from . import get_video_db
+        from core.video.collections.server_art import start_refresh
+        opts = _art_opts(request.get_json(silent=True) or {})
+        if opts is None:
+            return jsonify({"ok": False, "error": "ids must be a list of collection ids"}), 400
+        r = start_refresh(get_video_db(), **opts)
+        if not r.get("ok"):
+            busy = "already running" in (r.get("error") or "")
+            return jsonify(r), (409 if busy else 400)
+        return jsonify(r)
+
+    @bp.route("/collections/artwork/server/status", methods=["GET"])
+    def collections_server_art_status():
+        from core.video.collections.server_art import status
+        return jsonify(status(with_results=request.args.get("results") == "1"))

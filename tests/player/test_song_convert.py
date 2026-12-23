@@ -467,6 +467,122 @@ def test_a_song_that_cant_be_converted_answers_503(client, songs, tmp_path, monk
     assert res.status_code == 503 and res.get_json()["error"] == "convert_failed"
 
 
+# ── flac for apple's browsers: the same sound in an mp4 ───────────────────
+
+@pytest.fixture
+def flac(tmp_path, client, monkeypatch):
+    path = _make(tmp_path / "song.flac", "-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24",
+                 rate=96000)
+    before = P.resolve
+    monkeypatch.setattr(P, "resolve", lambda t, i, part=None: Source(
+        "file", "audio/flac", path=path, duration=SECONDS) if i == "flac" else before(t, i, part))
+    return path
+
+
+def _sound(path):
+    out = subprocess.run([FFMPEG, "-v", "error", "-i", str(path), "-map", "0:a", "-c:a", "pcm_s32le", "-f", "md5",
+                          "-"], capture_output=True, text=True, timeout=60).stdout
+    assert out.startswith("MD5=")
+    return out
+
+
+def test_what_goes_in_an_mp4_for_a_browser_that_cant_seek_in_flac():
+    boxed = SC.seekable(SC.NATIVE, ".FLAC")
+    assert (boxed.target, boxed.copy, boxed.optional, boxed.mime) == ("fmp4", True, True, "audio/mp4")
+    # what would have become a flac is made in the mp4 at once, and is still needed
+    alac = SC.seekable(SC.plan_from(".m4a", F("alac", 24)), ".m4a")
+    assert (alac.target, alac.copy, alac.bits, alac.optional) == ("fmp4", False, 24, False)
+    for ext, facts in ((".mp3", None), (".m4a", F("aac")), (".wma", F("wmav2")), (".opus", None)):
+        plain = SC.plan_from(ext, facts)
+        assert SC.seekable(plain, ext) == plain
+
+
+@real
+def test_safari_gets_the_same_sound_with_an_index_in_front(client, flac):
+    client.set_cookie("ss_flac", "mp4")
+    body = client.get("/api/player/playable/track/flac").get_json()
+    assert body["url"] == "/api/player/stream/track/flac?convert=1&flac=mp4" and body["mime"] == "audio/mp4"
+    # nothing is converted, so nobody is told it is
+    assert "converted" not in body
+    whole = client.get(body["url"])
+    assert whole.status_code == 200 and whole.headers["Content-Type"].startswith("audio/mp4")
+    assert whole.data.index(b"moov") < whole.data.index(b"mdat") and b"fLaC" in whole.data
+    part = client.get(body["url"], headers={"Range": "bytes=100-199"})
+    assert part.status_code == 206 and part.data == whole.data[100:200]
+    out = SC.look(flac, mp4=True).out
+    assert _probe(out)["codec"] == "flac" and _probe(out)["bits"] == 24 and _probe(out)["rate"] == 96000
+    assert _sound(out) == _sound(flac)
+
+
+@real
+def test_an_app_can_ask_for_it_without_the_cookie(client, flac):
+    assert client.get("/api/player/playable/track/flac?flac=mp4").get_json()["mime"] == "audio/mp4"
+    assert client.get("/api/player/stream/track/flac?convert=1&flac=mp4").mimetype == "audio/mp4"
+
+
+@real
+def test_every_other_browser_still_gets_the_flac_itself(client, flac, cache):
+    body = client.get("/api/player/playable/track/flac").get_json()
+    assert body["url"] == "/api/player/stream/track/flac"
+    with open(flac, "rb") as fh:
+        whole = fh.read()
+    assert client.get("/api/player/stream/track/flac?convert=1").data == whole
+    # and the plain address is always the file, whoever asks
+    client.set_cookie("ss_flac", "mp4")
+    assert client.get("/api/player/stream/track/flac").data == whole
+    assert cache == []
+
+
+@real
+def test_a_song_safari_cant_play_goes_straight_into_the_mp4(client, songs, cache):
+    client.set_cookie("ss_flac", "mp4")
+    body = client.get("/api/player/playable/track/aiff").get_json()
+    assert body["converted"]["to"] == "FLAC" and body["mime"] == "audio/mp4"
+    assert client.get(body["url"]).mimetype == "audio/mp4"
+    assert cache == [songs["aiff"]]
+    # an aac or an mp3 is left alone
+    assert client.get("/api/player/playable/track/mp3").get_json()["url"] == "/api/player/stream/track/mp3"
+
+
+@real
+def test_a_flac_that_cant_be_wrapped_plays_as_it_is(client, tmp_path, cache, monkeypatch):
+    bad = tmp_path / "odd.flac"
+    bad.write_bytes(b"ID3" + os.urandom(2000))
+    monkeypatch.setattr(P, "resolve", lambda t, i, part=None: Source("file", "audio/flac", path=str(bad)))
+    client.set_cookie("ss_flac", "mp4")
+    res = client.get("/api/player/stream/track/x?convert=1&flac=mp4")
+    assert res.status_code == 200 and res.data == bad.read_bytes() and res.mimetype == "audio/flac"
+    assert SC.for_browser(str(bad), mp4=True) == (str(bad), None)
+
+
+@real
+def test_a_chromecast_never_gets_the_mp4(client, flac, monkeypatch):
+    import api.player_stream as S
+    monkeypatch.setattr(S, "_cast_lan_http_origin", lambda: None)
+    monkeypatch.setattr(S, "_connect_tls_kind", lambda: "")
+    import core.permission_store as ps
+    monkeypatch.setattr(ps, "context_for", lambda db, pid: {"is_admin": True, "perms": None})
+    import database.music_database as mdb
+    monkeypatch.setattr(mdb, "get_database", lambda: None)
+    client.set_cookie("ss_flac", "mp4")
+    tok = client.post("/api/player/cast-token", json={"item_type": "track", "item_id": "flac"}).get_json()
+    assert tok["content_type"] == "audio/flac"
+    tok = client.post("/api/player/cast-token", json={"item_type": "track", "item_id": "alac"}).get_json()
+    assert tok["content_type"] == "audio/flac"
+
+
+def test_a_flac_is_offered_as_it_is_without_ffmpeg(tmp_path, monkeypatch):
+    import api.player_stream as S
+    path = tmp_path / "song.flac"
+    path.write_bytes(b"fLaC")
+    monkeypatch.setattr(SC, "available", lambda: False)
+    app = Flask(__name__)
+    with app.test_request_context("/?flac=mp4"):
+        out = {"url": "/x"}
+        S._offer_song_conversion(out, Source("file", "audio/flac", path=str(path)))
+    assert out == {"url": "/x"}
+
+
 def test_playable_says_when_there_is_no_ffmpeg(tmp_path, monkeypatch):
     import api.player_stream as S
     from core.player import transcode as T

@@ -11,8 +11,11 @@
  * `-discover.listenbrainz-cache.ts`.
  */
 
+import { t as i18nT } from '@/i18n';
+
+import type { DiscoverMix } from './-discover.mixes';
+
 import { cleanArtistName } from './-discover.helpers';
-import { MIX_ACTION_DOWNLOAD, MIX_ACTION_SYNC, type DiscoverMix } from './-discover.mixes';
 
 export const LB_CREATED_FOR_URL = '/api/discover/listenbrainz/created-for';
 export const LB_USER_PLAYLISTS_URL = '/api/discover/listenbrainz/user-playlists';
@@ -22,9 +25,33 @@ export type LbTabId = 'recommendations' | 'user' | 'collaborative';
 
 /** The three tabs, in order, with their labels verbatim (3415-3417). */
 export const LB_TABS: { id: LbTabId; label: string; url: string }[] = [
-  { id: 'recommendations', label: '🎁 Recommendations', url: LB_CREATED_FOR_URL },
-  { id: 'user', label: '📚 Your Playlists', url: LB_USER_PLAYLISTS_URL },
-  { id: 'collaborative', label: '🤝 Collaborative', url: LB_COLLABORATIVE_URL },
+  {
+    id: 'recommendations',
+    get label() {
+      return i18nT('discover.listenbrainz.tabRecommendations', {
+        defaultValue: '🎁 Recommendations',
+      });
+    },
+    url: LB_CREATED_FOR_URL,
+  },
+  {
+    id: 'user',
+    get label() {
+      return i18nT('discover.listenbrainz.tabYourPlaylists', {
+        defaultValue: '📚 Your Playlists',
+      });
+    },
+    url: LB_USER_PLAYLISTS_URL,
+  },
+  {
+    id: 'collaborative',
+    get label() {
+      return i18nT('discover.listenbrainz.tabCollaborative', {
+        defaultValue: '🤝 Collaborative',
+      });
+    },
+    url: LB_COLLABORATIVE_URL,
+  },
 ];
 
 export const LB_DEFAULT_TAB: LbTabId = 'recommendations';
@@ -35,7 +62,14 @@ export const LB_CONNECT_TITLE = 'Connect ListenBrainz';
 
 /** `Playlists for ${username}` / the anonymous fallback (3497). */
 export function lbSubtitle(username: string | null | undefined): string {
-  return username ? `Playlists for ${username}` : 'Playlists from ListenBrainz';
+  return username
+    ? i18nT('discover.listenbrainz.subtitleFor', {
+        defaultValue: 'Playlists for {{username}}',
+        username,
+      })
+    : i18nT('discover.listenbrainz.subtitleAnonymous', {
+        defaultValue: 'Playlists from ListenBrainz',
+      });
 }
 
 /**
@@ -75,11 +109,42 @@ export function lbFirstActiveTab(hasData: Record<string, boolean>): LbTabId | nu
  * to the end (3568) so the recognised groups lead.
  */
 export const LB_GROUP_MATCHERS: { needle: string; group: string }[] = [
-  { needle: 'weekly jams', group: 'Weekly Jams' },
-  { needle: 'weekly exploration', group: 'Weekly Exploration' },
-  { needle: 'top discoveries', group: 'Top Discoveries' },
-  { needle: 'top missed recordings', group: 'Top Missed Recordings' },
-  { needle: 'daily jams', group: 'Daily Jams' },
+  {
+    needle: 'weekly jams',
+    get group() {
+      return i18nT('discover.listenbrainz.groupWeeklyJams', { defaultValue: 'Weekly Jams' });
+    },
+  },
+  {
+    needle: 'weekly exploration',
+    get group() {
+      return i18nT('discover.listenbrainz.groupWeeklyExploration', {
+        defaultValue: 'Weekly Exploration',
+      });
+    },
+  },
+  {
+    needle: 'top discoveries',
+    get group() {
+      return i18nT('discover.listenbrainz.groupTopDiscoveries', {
+        defaultValue: 'Top Discoveries',
+      });
+    },
+  },
+  {
+    needle: 'top missed recordings',
+    get group() {
+      return i18nT('discover.listenbrainz.groupTopMissedRecordings', {
+        defaultValue: 'Top Missed Recordings',
+      });
+    },
+  },
+  {
+    needle: 'daily jams',
+    get group() {
+      return i18nT('discover.listenbrainz.groupDailyJams', { defaultValue: 'Daily Jams' });
+    },
+  },
 ];
 
 export const LB_OTHER_GROUP = 'Other';
@@ -198,17 +263,31 @@ export function lbMixKey(tabId: string, identifier: string): string {
 export function lbPlaylistMix(playlist: Record<string, unknown>, tabId: string): DiscoverMix {
   const d = lbPlaylistData(playlist);
   const identifier = lbIdentifier(playlist);
-  const title = (d.title as string) || 'Untitled Playlist';
+  const title =
+    (d.title as string) ||
+    i18nT('discover.listenbrainz.untitledPlaylist', { defaultValue: 'Untitled Playlist' });
   const creator = (d.creator as string) || 'ListenBrainz';
   return {
     key: lbMixKey(tabId, identifier),
     title,
-    subtitle: `by ${creator}`,
+    subtitle: i18nT('discover.listenbrainz.byCreator', {
+      defaultValue: 'by {{creator}}',
+      creator,
+    }),
     trackCount: lbTrackCount(playlist),
     statusBase: lbStatusBase(identifier),
     actions: [
-      { label: MIX_ACTION_DOWNLOAD, closeFirst: true, onclick: `lb-download:${identifier}` },
-      { label: MIX_ACTION_SYNC, primary: true, isSync: true, onclick: `lb-sync:${identifier}` },
+      {
+        label: i18nT('discover.mixes.actionDownload', { defaultValue: 'Download' }),
+        closeFirst: true,
+        onclick: `lb-download:${identifier}`,
+      },
+      {
+        label: i18nT('discover.mixes.actionSync', { defaultValue: 'Sync' }),
+        primary: true,
+        isSync: true,
+        onclick: `lb-sync:${identifier}`,
+      },
     ],
   };
 }
@@ -251,8 +330,12 @@ export function lbTrackRows(tracks: Record<string, unknown>[]): LbTrackRow[] {
     const sec = Math.floor((ms % 60000) / 1000);
     return {
       position: index + 1,
-      name: (track.track_name as string) || 'Unknown Track',
-      artist: cleanArtistName(track.artist_name as string) || 'Unknown Artist',
+      name:
+        (track.track_name as string) ||
+        i18nT('discover.listenbrainz.unknownTrack', { defaultValue: 'Unknown Track' }),
+      artist:
+        cleanArtistName(track.artist_name as string) ||
+        i18nT('discover.listenbrainz.unknownArtist', { defaultValue: 'Unknown Artist' }),
       album: (track.album_name as string) || '',
       cover: (track.album_cover_url as string) || LB_PLACEHOLDER_IMAGE,
       duration: ms > 0 ? `${min}:${sec.toString().padStart(2, '0')}` : '',
@@ -262,7 +345,12 @@ export function lbTrackRows(tracks: Record<string, unknown>[]): LbTrackRow[] {
 
 /** `by ${creator} • ${n} track${n !== 1 ? 's' : ''}` (3832). */
 export function lbTrackCountLabel(creator: string, count: number): string {
-  return `by ${creator} • ${count} track${count !== 1 ? 's' : ''}`;
+  return i18nT('discover.listenbrainz.trackCountLabel', {
+    count,
+    defaultValue: 'by {{creator}} • {{count}} tracks',
+    defaultValue_one: 'by {{creator}} • {{count}} track',
+    creator,
+  });
 }
 
 /**

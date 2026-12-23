@@ -32,7 +32,11 @@ _ARG_KEYS = {
     "enqueue": ("item_type", "item_id", "title", "subtitle", "artwork", "parent_id", "part"),
     "seek": ("ms",),
     "seek_by": ("ms",),
+    # browsers only (core/player/browsers.py): a paired screen isn't sent these
+    "volume": ("percent",),
+    "jump": ("index", "item_id"),
 }
+_NUMBERS = ("ms", "position_ms", "percent", "index")
 
 
 class RemoteError(ValueError):
@@ -55,13 +59,15 @@ def _clean_args(action: str, args: Any) -> Dict[str, Any]:
         if key not in args or args[key] is None:
             continue
         v = args[key]
-        if key in ("ms", "position_ms"):
+        if key in _NUMBERS:
             try:
                 v = int(v)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise RemoteError(f"{key} must be a whole number") from None
-            if key == "position_ms" and v < 0:
+            if key in ("position_ms", "percent", "index") and v < 0:
                 v = 0
+            if key == "percent":
+                v = min(v, 100)
         else:
             v = str(v)[:300]
         out[key] = v
@@ -69,12 +75,17 @@ def _clean_args(action: str, args: Any) -> Dict[str, Any]:
         raise RemoteError(f"{action} needs an item_type and an item_id")
     if action in ("seek", "seek_by") and "ms" not in out:
         raise RemoteError(f"{action} needs ms")
+    if action == "volume" and "percent" not in out:
+        raise RemoteError("volume needs a percent")
+    if action == "jump" and not ("index" in out and out.get("item_id")):
+        raise RemoteError("jump needs an index and an item_id")
     return out
 
 
-def send(device_id: str, action: str, args: Any = None, *, now: Optional[float] = None) -> Dict[str, Any]:
+def send(device_id: str, action: str, args: Any = None, *, now: Optional[float] = None,
+         actions: frozenset = ACTIONS) -> Dict[str, Any]:
     """put a command in ``device_id``'s inbox and wake its wait"""
-    if action not in ACTIONS:
+    if action not in actions:
         raise RemoteError(f"unknown action {action!r}")
     cmd = {"id": uuid.uuid4().hex[:12], "action": action, "args": _clean_args(action, args),
            "at": now if now is not None else time.time()}
@@ -85,13 +96,19 @@ def send(device_id: str, action: str, args: Any = None, *, now: Optional[float] 
     return {k: cmd[k] for k in ("id", "action", "args")}
 
 
-def _take(device_id: str, now: float) -> List[Dict[str, Any]]:
+def _take(device_id: str, now: float, ttl: float = COMMAND_TTL) -> List[Dict[str, Any]]:
     q = _inbox.get(device_id)
     if not q:
         return []
-    fresh = [c for c in q if now - c["at"] <= COMMAND_TTL]
+    fresh = [c for c in q if now - c["at"] <= ttl]
     q.clear()
     return [{k: c[k] for k in ("id", "action", "args")} for c in fresh]
+
+
+def take(device_id: str, *, ttl: float = COMMAND_TTL, now: Optional[float] = None) -> List[Dict[str, Any]]:
+    """what waits in this inbox, at once: for one that doesn't wait on it"""
+    with _cond:
+        return _take(str(device_id), now if now is not None else time.time(), ttl)
 
 
 def wait(device_id: str, seconds: float = MAX_WAIT, *, clock=time.time) -> List[Dict[str, Any]]:
@@ -140,4 +157,5 @@ def _reset_for_tests() -> None:
         _waiting = 0
 
 
-__all__ = ["ACTIONS", "MAX_WAITERS", "ONLINE_SECONDS", "RemoteError", "forget", "online", "send", "wait"]
+__all__ = ["ACTIONS", "MAX_WAITERS", "ONLINE_SECONDS", "RemoteError", "forget", "online", "send",
+           "take", "wait"]

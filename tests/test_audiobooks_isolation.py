@@ -34,6 +34,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 # Every module in the subsystem.
 _ALL_MODULES = (
     "core/audiobook_client.py",
+    "core/audiobook_language.py",
     "core/audiobook_database.py",
     "core/audiobook_download_monitor.py",
     "core/audiobook_events.py",
@@ -50,7 +51,7 @@ _ALL_MODULES = (
 )
 
 # The ones that must never touch an indexer or a download client at all.
-_CATALOGUE_MODULES = ("core/audiobook_client.py",)
+_CATALOGUE_MODULES = ("core/audiobook_client.py", "core/audiobook_language.py")
 
 # Music-side state. Reaching any of this is how an isolated feature stops being
 # isolated, and it is what actually broke podcasts.
@@ -168,7 +169,13 @@ def test_the_catalogue_client_spends_no_shared_search_slot(relative_path):
 def test_release_search_goes_through_the_shared_prowlarr_client():
     # Not its own HTTP client: the shared one is what carries the throttle, and
     # an audiobook wishlist drain must not be able to out-shout a music one.
-    assert "core.prowlarr_client" in _imports("core/audiobook_release_search.py")
+    # it goes through IndexerClient (Prowlarr plus Jackett, #2860), which is
+    # the shared Prowlarr client underneath
+    assert "core.indexer_client" in _imports("core/audiobook_release_search.py")
+    assert "core.prowlarr_client" in _imports("core/indexer_client.py")
+    from core.indexer_client import IndexerClient
+    from core.prowlarr_client import ProwlarrClient
+    assert issubclass(IndexerClient, ProwlarrClient)
 
 
 def test_grabs_go_through_the_shared_download_clients():
@@ -263,9 +270,12 @@ def test_registering_audiobooks_does_not_disturb_podcasts():
 
 def test_web_server_registers_the_blueprint():
     # A blueprint nobody registers is a feature that silently does not exist.
+    # registered through core.side_routes (#2783): the real blueprint when
+    # audiobooks is on, its routes as proxies when it's off
     source = (_ROOT / "web_server.py").read_text(encoding="utf-8", errors="ignore")
-    assert "create_audiobooks_blueprint" in source
-    assert "app.register_blueprint(_create_audiobooks_blueprint())" in source
+    assert '"audiobooks"' in source and "_side_routes.register_side(app, _side" in source
+    from core.side_routes import BLUEPRINTS
+    assert BLUEPRINTS["audiobooks"] == [("api.audiobooks:create_audiobooks_blueprint", None)]
 
 
 # ---------------------------------------------------------------------------
@@ -383,9 +393,12 @@ def test_boot_starts_only_the_download_monitor():
     automation. Boot starts the first and not the second.
     """
     source = (_ROOT / "web_server.py").read_text(encoding="utf-8", errors="ignore")
-    assert "_ensure_audiobook_downloads()" in source
+    # started through core.sides (#2783): only while audiobooks is on
+    assert '_sides.register("audiobooks", "audiobook download monitor", _start_audiobook_monitor' in source
+    starter = source.split("def _start_audiobook_monitor():", 1)[1].split("\n\n", 1)[0]
+    assert "ensure_started()" in starter
     assert "_ensure_audiobook_wishlist" not in source
-    assert "_ensure_audiobook_downloads(force=True)" not in source
+    assert "ensure_started(force=True)" not in source
 
 
 # ---------------------------------------------------------------------------

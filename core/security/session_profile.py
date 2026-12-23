@@ -83,6 +83,12 @@ def is_open_profile_path(path: str, method: str) -> bool:
     method = (method or 'GET').upper()
     if path.startswith('/api/invite/') and method in ('GET', 'POST'):
         return True
+    # a one-time share link: its page, and what its token opens
+    # (core/player/share_links.py checks it)
+    if re.match(r'^/share/[\w-]+$', path) and method in ('GET', 'HEAD'):
+        return True
+    if path.startswith('/api/shared/') and method in ('GET', 'HEAD', 'POST'):
+        return True
     # the signed stream routes (chromecast's cast-stream/cast-hls and the
     # header-less player's token-stream): the HMAC ?ct= token in the url is
     # the credential, scoped to one profile, one item and one part. a player
@@ -111,10 +117,28 @@ def is_open_profile_path(path: str, method: str) -> bool:
     # and the tunnel check fetch it with no profile (api/remote_access.py)
     if method == 'GET' and path == '/api/devices/whoami':
         return True
+    # a header-less player on a friend's title: the friend's own signed ?ct=
+    # token is the credential (api/friend_place.py visit_by_token)
+    if method in ('GET', 'HEAD') and re.match(r'^/api/friends/\d+/api/player/token-', path or ''):
+        return True
+    # another SoulSync server: linking with a code, or a linked friend saying
+    # hello. each request is signed by that server's key and the route checks
+    # it, and only answers on the connect port (api/friend_servers.py)
+    if method == 'POST' and path in ('/api/friend-servers/peer/link', '/api/friend-servers/peer/contact',
+                                     '/api/friend-servers/peer/unlink'):
+        return True
     # the video calendar's iCal feed: calendar apps fetch it with no cookie, and
     # the token in the path is the credential (the route refuses unknown ones)
     from core.video.calendar_feed import is_feed_path
     if is_feed_path(path, method):
+        return True
+    # a playlist lidarr follows: the same, its secret is in the path
+    from core.playlists.lidarr_feed import is_feed_path as is_playlist_feed_path
+    if is_playlist_feed_path(path, method):
+        return True
+    # what a profile plays, for the helper next to its Discord: the same
+    from core.playback.discord_status import is_link_path as is_discord_path
+    if is_discord_path(path, method):
         return True
     return method == 'GET' and re.fullmatch(r'/api/profiles/\d+/avatar', path or '') is not None
 

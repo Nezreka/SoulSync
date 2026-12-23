@@ -9,6 +9,10 @@
 
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
+import { dateLocale } from '../-dash.locale';
+
 interface DigestDay {
   date: string;
   day: string;
@@ -48,15 +52,30 @@ interface WeeklyDigestData {
 function dayTime(hours: number): string {
   const minutes = Math.round(hours * 60);
   if (minutes <= 0) return '';
-  return minutes >= 60
-    ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`
-    : `${minutes}m`;
+  if (minutes >= 60) {
+    const hours = i18nT('dashboard.time.hoursShort', {
+      defaultValue: '{{count}}h',
+      count: Math.floor(minutes / 60),
+    });
+    return minutes % 60
+      ? `${hours} ${i18nT('dashboard.time.minutesShort', { defaultValue: '{{count}}m', count: minutes % 60 })}`
+      : hours;
+  }
+  return i18nT('dashboard.time.minutesShort', { defaultValue: '{{count}}m', count: minutes });
 }
 
 /** The same, short enough to sit over a bar on a phone: "2.6h", "36m". */
 function dayTimeShort(hours: number): string {
   if (hours * 60 < 0.5) return '0';
-  return hours >= 1 ? `${hours.toFixed(1).replace(/\.0$/, '')}h` : `${Math.round(hours * 60)}m`;
+  return hours >= 1
+    ? i18nT('dashboard.time.hoursShort', {
+        defaultValue: '{{count}}h',
+        count: Number(hours.toFixed(1).replace(/\.0$/, '')),
+      })
+    : i18nT('dashboard.time.minutesShort', {
+        defaultValue: '{{count}}m',
+        count: Math.round(hours * 60),
+      });
 }
 
 /** This week against the one before it, in words. Null with nothing to compare. */
@@ -66,10 +85,27 @@ export function weekTrend(
 ): { text: string; tone: 'up' | 'down' | 'same' } | null {
   if (!previousMs || previousMs <= 0) return null;
   const diff = timeMs - previousMs;
-  if (Math.abs(diff) < 5 * 60000) return { text: 'about the same as last week', tone: 'same' };
+  if (Math.abs(diff) < 5 * 60000) {
+    return {
+      text: i18nT('dashboard.digest.trendSame', { defaultValue: 'about the same as last week' }),
+      tone: 'same',
+    };
+  }
   return diff > 0
-    ? { text: `${formatHours(diff)} more than last week`, tone: 'up' }
-    : { text: `${formatHours(-diff)} less than last week`, tone: 'down' };
+    ? {
+        text: i18nT('dashboard.digest.trendUp', {
+          defaultValue: '{{hours}} more than last week',
+          hours: formatHours(diff),
+        }),
+        tone: 'up',
+      }
+    : {
+        text: i18nT('dashboard.digest.trendDown', {
+          defaultValue: '{{hours}} less than last week',
+          hours: formatHours(-diff),
+        }),
+        tone: 'down',
+      };
 }
 
 /** A cover that hides itself when it will not load. */
@@ -85,12 +121,18 @@ function formatHours(timeMs: number): string {
   const totalMinutes = Math.round(timeMs / 60000);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+  if (hours > 0) {
+    const h = i18nT('dashboard.time.hoursShort', { defaultValue: '{{count}}h', count: hours });
+    const m = i18nT('dashboard.time.minutesShort', { defaultValue: '{{count}}m', count: minutes });
+    return `${h} ${m}`;
+  }
+  return i18nT('dashboard.time.minutesShort', { defaultValue: '{{count}}m', count: minutes });
 }
 
 function formatRange(start: string, end: string): string {
+  const locale = dateLocale();
   const fmt = (iso: string) =>
-    new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', {
+    new Date(`${iso}T12:00:00`).toLocaleDateString(locale, {
       month: 'short',
       day: 'numeric',
     });
@@ -98,6 +140,7 @@ function formatRange(start: string, end: string): string {
 }
 
 export function WeeklyDigest() {
+  const { t } = useTranslation();
   const [digest, setDigest] = useState<WeeklyDigestData | null>(null);
   const [artFailed, setArtFailed] = useState(false);
 
@@ -130,21 +173,27 @@ export function WeeklyDigest() {
     <section
       className="weekly-digest"
       data-card="weekly-digest"
-      aria-label="This week in your library"
+      aria-label={t('dashboard.digest.aria', { defaultValue: 'This week in your library' })}
     >
       <div className="wd-head">
-        <span className="wd-kicker">This week</span>
+        <span className="wd-kicker">
+          {t('dashboard.digest.kicker', { defaultValue: 'This week' })}
+        </span>
         <span className="wd-range">{formatRange(digest.start_date, digest.end_date)}</span>
         <button type="button" className="wd-link" onClick={openStats}>
-          Full stats
+          {t('dashboard.digest.fullStats', { defaultValue: 'Full stats' })}
         </button>
       </div>
       <div className="wd-body">
         <div className="wd-lead">
           <span className="wd-num">{formatHours(digest.time_ms)}</span>
           <span className="wd-label">
-            listened across {digest.tracks_played.toLocaleString()} track
-            {digest.tracks_played === 1 ? '' : 's'}
+            {t('dashboard.digest.listenedAcross', {
+              count: digest.tracks_played,
+              formatted: digest.tracks_played.toLocaleString(),
+              defaultValue_one: 'listened across {{formatted}} track',
+              defaultValue_other: 'listened across {{formatted}} tracks',
+            })}
           </span>
           {trend ? <span className={`wd-trend wd-trend--${trend.tone}`}>{trend.text}</span> : null}
         </div>
@@ -158,8 +207,16 @@ export function WeeklyDigest() {
               day.hours > 0 ? '' : 'wd-bar-col--none',
             ];
             const said = time
-              ? `${time}${day.tracks ? `, ${day.tracks} ${day.tracks === 1 ? 'play' : 'plays'}` : ''}${day.album ? `, mostly ${day.album}` : ''}`
-              : 'Nothing played';
+              ? `${time}${
+                  day.tracks
+                    ? `, ${t('dashboard.digest.playsCount', {
+                        count: day.tracks,
+                        defaultValue_one: '{{count}} play',
+                        defaultValue_other: '{{count}} plays',
+                      })}`
+                    : ''
+                }${day.album ? `, ${t('dashboard.digest.mostly', { defaultValue: 'mostly {{album}}', album: day.album })}` : ''}`
+              : t('dashboard.digest.nothingPlayed', { defaultValue: 'Nothing played' });
             return (
               <span className={classes.filter(Boolean).join(' ')} key={day.date} title={said}>
                 <span className="wd-val">{dayTimeShort(day.hours)}</span>
@@ -178,8 +235,13 @@ export function WeeklyDigest() {
         </div>
       </div>
       {repeats.length ? (
-        <div className="wd-repeat" aria-label="On repeat this week">
-          <p className="wd-repeat-title">On repeat</p>
+        <div
+          className="wd-repeat"
+          aria-label={t('dashboard.digest.onRepeatAria', { defaultValue: 'On repeat this week' })}
+        >
+          <p className="wd-repeat-title">
+            {t('dashboard.digest.onRepeat', { defaultValue: 'On repeat' })}
+          </p>
           {repeats.map((album) => (
             <div className="wd-repeat-row" key={`${album.name}|${album.artist ?? ''}`}>
               <Cover src={album.image_url} className="wd-repeat-art" />
@@ -188,7 +250,11 @@ export function WeeklyDigest() {
                 {album.artist ? <span>{album.artist}</span> : null}
               </span>
               <span className="wd-repeat-plays">
-                {album.play_count} {album.play_count === 1 ? 'play' : 'plays'}
+                {t('dashboard.digest.playsCount', {
+                  count: album.play_count,
+                  defaultValue_one: '{{count}} play',
+                  defaultValue_other: '{{count}} plays',
+                })}
               </span>
             </div>
           ))}
@@ -205,14 +271,26 @@ export function WeeklyDigest() {
                 onError={() => setArtFailed(true)}
               />
             ) : null}
-            <b>{digest.top_artist}</b>top artist
+            <b>{digest.top_artist}</b>
+            {t('dashboard.digest.topArtist', { defaultValue: 'top artist' })}
           </span>
         )}
         <span className="wd-chip">
-          <b>{digest.discoveries}</b>new discover{digest.discoveries === 1 ? 'y' : 'ies'}
+          <b>{digest.discoveries}</b>
+          {t('dashboard.digest.newDiscoveries', {
+            count: digest.discoveries,
+            defaultValue_one: 'new discovery',
+            defaultValue_other: 'new discoveries',
+          })}
         </span>
         <span className="wd-chip">
-          <b>{digest.streak_days}-day</b>streak
+          <b>
+            {t('dashboard.digest.streakDays', {
+              defaultValue: '{{count}}-day',
+              count: digest.streak_days,
+            })}
+          </b>
+          {t('dashboard.digest.streakLabel', { defaultValue: 'streak' })}
         </span>
       </div>
     </section>

@@ -22,6 +22,7 @@ import {
 import { useLocalJobs, type LocalJob } from '../-lib/offline-jobs';
 import { DownloadSheet } from './download-sheet';
 import d from './download-sheet.module.css';
+import { homeOnly } from './home-only';
 import { CheckIcon, DownloadIcon } from './icons';
 import { styles as s } from './kit';
 
@@ -85,7 +86,9 @@ export function buttonState(
   return { tone: 'idle', label: 'Download' };
 }
 
-export function DownloadButton({
+export const DownloadButton = homeOnly(DownloadButtonHere);
+
+function DownloadButtonHere({
   type,
   id,
   title,

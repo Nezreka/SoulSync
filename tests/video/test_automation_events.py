@@ -129,7 +129,8 @@ def test_movie_wish_fires_once_and_refresh_upserts_stay_silent(db, events):
     db.add_movie_to_wishlist(603, "The Matrix", year=1999)    # refresh
     assert _types(events) == ["video_wishlist_item_added"]
     # the wishlist's own profile owns it (#2166 follow-up 25)
-    assert events[0][1] == {"kind": "movie", "title": "The Matrix", "count": 1, "_event_owner": 1}
+    assert events[0][1] == {"kind": "movie", "title": "The Matrix", "count": 1, "year": 1999,
+                            "release_type": "Movie", "_event_owner": 1}
 
 
 def test_list_events_belong_to_the_profile_whose_list_it_is(db, events):
@@ -153,7 +154,8 @@ def test_youtube_wish_counts_only_new_rows(db, events):
     db.add_videos_to_wishlist(chan, vids)
     db.add_videos_to_wishlist(chan, vids)                     # all refresh → silent
     assert _types(events) == ["video_wishlist_item_added"]
-    assert events[0][1] == {"kind": "youtube", "title": "Veritasium", "count": 2, "_event_owner": 1}
+    assert events[0][1] == {"kind": "youtube", "title": "Veritasium", "count": 2,
+                            "release_type": "Video", "_event_owner": 1}
 
 
 def test_watchlist_follow_and_unfollow_fire_once(db, events):
@@ -162,7 +164,7 @@ def test_watchlist_follow_and_unfollow_fire_once(db, events):
     db.remove_from_watchlist("show", 100)
     db.remove_from_watchlist("show", 100)                     # already muted → silent
     assert _types(events) == ["video_watchlist_added", "video_watchlist_removed"]
-    assert events[1][1] == {"kind": "show", "title": "Severance", "_event_owner": 1}
+    assert events[1][1] == {"kind": "show", "title": "Severance", "release_type": "Show", "_event_owner": 1}
 
 
 def test_mute_of_something_never_followed_is_not_an_unfollow(db, events):

@@ -22,6 +22,7 @@ import { Card, Choices, Row, useSaved } from './kit';
 import p from './settings.module.css';
 
 const SLOTS = [1, 2, 3, 4, 6, 8];
+const REMOTE_MBPS = [0, 4, 8, 12, 20, 40];
 const CACHE_GB = [1, 2, 5, 10, 20, 50];
 
 /** "1.2 GB" / "340 MB" */
@@ -140,6 +141,22 @@ export function ConvertingSection() {
           value={s.four_k ?? 'ask'}
           disabled={save.isPending}
           onPick={(four_k) => save.mutate({ four_k })}
+        />
+      </Row>
+      <Row
+        stacked
+        label="Remote streaming cap"
+        help="Maximum video bitrate for viewers outside your home network. Unlimited lets remote players pick based on their own connection speed."
+      >
+        <Choices
+          label="Remote streaming cap"
+          options={withNow(REMOTE_MBPS, s.remote_bitrate_mbps ?? 0).map((n) => ({
+            value: n,
+            label: n === 0 ? 'Unlimited' : `${n} Mbps`,
+          }))}
+          value={s.remote_bitrate_mbps ?? 0}
+          disabled={save.isPending}
+          onPick={(remote_bitrate_mbps) => save.mutate({ remote_bitrate_mbps })}
         />
       </Row>
       <Row

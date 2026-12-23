@@ -18,7 +18,7 @@ export function refreshDiscoverInboxBadge(): void {
     .then((d) => {
       if (!d?.success) return;
       const n = d.unread ?? 0;
-      badge.textContent = n > 99 ? '99+' : String(n);
+      badge.textContent = String(n);
       badge.classList.toggle('hidden', !n);
     })
     .catch(() => {

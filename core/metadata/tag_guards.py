@@ -12,6 +12,8 @@ import re
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.text.release_folder import names_a_release
+
 # Minimum plausible recorded music year (Edison phonograph 1877).
 MIN_PLAUSIBLE_YEAR = 1877
 
@@ -87,7 +89,10 @@ def is_placeholder_value(field: str, value: Any) -> bool:
         return all(is_placeholder_value(fname, v) for v in value)
     text = normalize_unicode_nfc(str(value)).strip()
     stripped = text.strip("[]<>").strip().casefold()
-    return stripped in PLACEHOLDER_STRINGS
+    if stripped in PLACEHOLDER_STRINGS:
+        return True
+    # an album folder's name is no artist: never written over the file's own (#2930)
+    return fname in ("artist", "album_artist", "albumartist") and names_a_release(text)
 
 
 def is_valid_release_date(value: Any, *, max_year: Optional[int] = None) -> bool:

@@ -1,6 +1,8 @@
 import { QueryClientContext, useQuery } from '@tanstack/react-query';
 import { useContext, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { addGenreBlock, fetchGenreBlocks, removeGenreBlock } from '../-discover.api';
 
 export const GENRE_BLOCKS_KEY = ['discover-genre-blocks'] as const;
@@ -13,6 +15,7 @@ export const GENRE_BLOCKS_HINT =
  * discovery avoids. Type one or pick from the genres your library uses most.
  */
 export function BlockedGenres() {
+  const { t } = useTranslation();
   const queryClient = useContext(QueryClientContext);
   const query = useQuery({ queryKey: GENRE_BLOCKS_KEY, queryFn: fetchGenreBlocks });
   const [draft, setDraft] = useState('');
@@ -36,22 +39,45 @@ export function BlockedGenres() {
         // shelves, mixes and recipes rebuild without it
         void queryClient?.invalidateQueries({ queryKey: ['discover'] });
       })
-      .catch(() => window.showToast?.("Couldn't change it. Try again in a moment.", 'error'))
+      .catch(() =>
+        window.showToast?.(
+          t('discover.blockedGenres.changeFailed', {
+            defaultValue: "Couldn't change it. Try again in a moment.",
+          }),
+          'error',
+        ),
+      )
       .finally(() => setBusy(false));
   };
   const block = (genre: string) => {
     const g = genre.trim();
-    if (g) change(() => addGenreBlock(g), `${g} won't be recommended`);
+    if (g)
+      change(
+        () => addGenreBlock(g),
+        t('discover.blockedGenres.blockedToast', {
+          genre: g,
+          defaultValue: "{{genre}} won't be recommended",
+        }),
+      );
   };
 
   return (
     <section
       className="discover-blacklist-modal-list"
       data-genre-blocks=""
-      aria-label="Blocked genres"
+      aria-label={t('discover.blockedGenres.blockedGenres', {
+        defaultValue: 'Blocked genres',
+      })}
     >
-      <h3 className="discover-blacklist-name">Blocked genres</h3>
-      <p className="discover-blacklist-date">{GENRE_BLOCKS_HINT}</p>
+      <h3 className="discover-blacklist-heading">
+        {t('discover.blockedGenres.blockedGenres', { defaultValue: 'Blocked genres' })}
+      </h3>
+      <p className="discover-blacklist-hint">
+        {t('discover.blockedGenres.hint', {
+          defaultValue:
+            'Never recommended: mixes, recipes, stations and shelves skip them. A genre takes its sub-genres too (metal takes black metal). Music you own stays.',
+        })}
+      </p>
       <form
         className="discover-blacklist-modal-search"
         onSubmit={(e) => {
@@ -61,8 +87,10 @@ export function BlockedGenres() {
       >
         <input
           type="text"
-          aria-label="Genre to block"
-          placeholder="Type a genre to block..."
+          aria-label={t('discover.blockedGenres.genreToBlock', { defaultValue: 'Genre to block' })}
+          placeholder={t('discover.blockedGenres.placeholder', {
+            defaultValue: 'Type a genre to block...',
+          })}
           autoComplete="off"
           value={draft}
           disabled={busy}
@@ -70,26 +98,41 @@ export function BlockedGenres() {
         />
       </form>
       {offered.length > 0 && (
-        <div className="dbl-search-results" role="group" aria-label="Genres to pick from">
+        <div
+          className="discover-genre-picks"
+          role="group"
+          aria-label={t('discover.blockedGenres.genresToPick', {
+            defaultValue: 'Genres to pick from',
+          })}
+        >
           {offered.map((g) => (
             <button
               key={g}
               type="button"
-              className="dbl-search-item"
+              className="discover-genre-pick"
+              title={t('discover.blockedGenres.blockGenre', {
+                defaultValue: 'Block {{genre}}',
+                genre: g,
+              })}
               disabled={busy}
               onClick={() => block(g)}
             >
-              <span className="dbl-search-name">{g}</span>
-              <span className="dbl-search-action">Block</span>
+              {g}
             </button>
           ))}
         </div>
       )}
       {query.isError ? (
-        <div className="discover-blacklist-empty">Couldn&apos;t load the blocked genres</div>
+        <div className="discover-blacklist-empty">
+          {t('discover.blockedGenres.loadFailed', {
+            defaultValue: "Couldn't load the blocked genres",
+          })}
+        </div>
       ) : blocked.length === 0 ? (
         <div className="discover-blacklist-empty">
-          {query.isPending ? 'Loading...' : 'No blocked genres'}
+          {query.isPending
+            ? t('discover.blockedGenres.loading', { defaultValue: 'Loading...' })
+            : t('discover.blockedGenres.empty', { defaultValue: 'No blocked genres' })}
         </div>
       ) : (
         blocked.map((g) => (
@@ -98,10 +141,24 @@ export function BlockedGenres() {
             <button
               type="button"
               className="discover-blacklist-remove"
-              title={`Unblock ${g}`}
-              aria-label={`Unblock ${g}`}
+              title={t('discover.blockedGenres.unblockGenre', {
+                genre: g,
+                defaultValue: 'Unblock {{genre}}',
+              })}
+              aria-label={t('discover.blockedGenres.unblockGenre', {
+                genre: g,
+                defaultValue: 'Unblock {{genre}}',
+              })}
               disabled={busy}
-              onClick={() => change(() => removeGenreBlock(g), `${g} can be recommended again`)}
+              onClick={() =>
+                change(
+                  () => removeGenreBlock(g),
+                  t('discover.blockedGenres.unblockedToast', {
+                    genre: g,
+                    defaultValue: '{{genre}} can be recommended again',
+                  }),
+                )
+              }
             >
               ✕
             </button>

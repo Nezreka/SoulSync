@@ -80,10 +80,15 @@ class Session:
     # the paired device beating, when one is: "play on" reads what a screen
     # it drives is playing (api/player_remote.py)
     device_id: Optional[str] = None
+    # the playlist or mix it came from: a playlist that doesn't count plays
+    # says nothing outside (core/playback/playing.py)
+    context: Optional[Dict[str, Any]] = None
+    # its scrobble accounts know about this one
+    told: bool = False
 
 
 # what visible_to never hands a member
-PRIVATE_FIELDS = ("session", "shared", "ip", "client", "stream", "device_id")
+PRIVATE_FIELDS = ("session", "shared", "ip", "client", "stream", "device_id", "context", "told")
 
 _sessions: Dict[Tuple[int, str], Session] = {}
 # admin orders waiting for a screen's next beat
@@ -198,7 +203,9 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
             client={**(client or {}), **told},
             # a beat that doesn't say how it plays keeps what the last one said
             stream=stream or (old.stream if same and old else {}),
-            device_id=str(device_id) if device_id is not None else None)
+            device_id=str(device_id) if device_id is not None else None,
+            context=body.get("context") if isinstance(body.get("context"), dict) else None,
+            told=bool(same and old and old.told))
         _sessions[key] = s
         if len(_sessions) > MAX_SESSIONS:
             _sweep(t)
@@ -214,6 +221,18 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
         except Exception:  # noqa: BLE001 - the beat matters more
             logger.debug("couldn't report a stall", exc_info=True)
     return s
+
+
+def newly_heard(s: Optional[Session]) -> bool:
+    """a song that has really started and nobody was told about yet: true
+    once per song and screen. one skipped straight past never counts"""
+    if s is None or s.item_type != "track" or not s.playing or s.position < 1:
+        return False
+    with _lock:
+        if s.told:
+            return False
+        s.told = True
+        return True
 
 
 def stop(profile_id: int, session: str) -> bool:

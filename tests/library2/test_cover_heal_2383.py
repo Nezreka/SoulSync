@@ -199,3 +199,34 @@ def test_only_a_404_or_410_marks_a_link_gone(monkeypatch, status, gone):
     monkeypatch.setattr(requests, "get", lambda *a, **k: _R())
     assert artwork._download_remote_artwork(CAA) is None
     assert (CAA in artwork._gone_urls) is gone
+
+
+def _held_by(lib, checks, required, diff=None, image_url=None):
+    from core.library2.validation import finding_verified
+    lib.conn.execute("UPDATE lib2_albums SET image_url=?", (image_url,))
+    tags = {'_validation': {'checks': checks}}
+    finding = {'finding_type': 'library_retag',
+               'details': {'required_fields': required, 'validation': {'checks': checks},
+                           'diff': diff or []}}
+    return finding_verified(lib.conn, finding, [{'tags_json': json.dumps(tags), 'track_id': lib.track}])
+
+
+def test_the_library_picture_row_closes_when_there_is_no_picture_anywhere_2890(lib):
+    """#2890: 49327, 49534, 49535 also required artwork_database, so the
+    #2383 exemption didn't reach them"""
+    checks = {'cover': 'missing', 'artwork_sidecar': 'missing', 'artwork_database': 'missing'}
+    assert _held_by(lib, checks, ['artwork_database', 'artwork_sidecar', 'cover']) is not False
+    assert _held_by(lib, checks, ['artwork_database'], image_url=NEW) is False
+
+
+def test_a_field_the_library_has_no_value_for_doesnt_hold_it_open_2890(lib):
+    """#2890: 49893's only remaining check was total_tracks: unknown"""
+    checks = {'title': 'correct', 'total_tracks': 'unknown'}
+    assert _held_by(lib, checks, ['title', 'total_tracks']) is not False
+    # a value the fix had to write still has to be there
+    diff = [{'file_key': 'total_tracks', 'changed': True, 'db_value': 12, 'file_value': None}]
+    assert _held_by(lib, checks, ['title', 'total_tracks'], diff=diff) is False
+    # nor while the edition is one it can't tell apart
+    assert _held_by(lib, {**checks, 'edition': 'unknown'}, ['title', 'total_tracks']) is False
+    # and any other unknown field still holds it
+    assert _held_by(lib, {'title': 'unknown'}, ['title']) is False

@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Any, Dict, Mapping, Optional
 
-from core.library2.provider_attempts import DEFAULT_RETRY_AFTER_DAYS
+from core.library2.provider_attempts import DEFAULT_RETRY_AFTER_DAYS, on_attempt
 from core.library2.sql_util import ANY_OWNER, owned_sql
 from core.library2.artist_credit_gate import worker_credit_ready_sql
 
@@ -172,6 +172,11 @@ def invalidate_pending_cache():
     """Identity preparation can release existing rows without inserting one."""
     _NEW_IDLE.clear()
     _NEW_CURSOR.clear()
+    # the released rows change the totals: recount them at the next read, but
+    # never sooner than PROGRESS_SNAPSHOT_TTL after the last pass
+    with _progress_lock:
+        for snap in _progress_snapshots.values():
+            snap["dirty"] = True
 
 
 def _new_fingerprint(conn, entity_type: str, service: str) -> tuple:
@@ -401,7 +406,7 @@ def status_counts(conn, service: str, entity_type: str, *,
 # the status page asks for all 15 services at once while the status loop asks
 # again every few seconds. one pass for all services is ~30s, so it runs in the
 # background and readers get the last snapshot (Oct 31 2026)
-PROGRESS_SNAPSHOT_TTL = 120.0
+PROGRESS_SNAPSHOT_TTL = 300.0
 _progress_lock = threading.Lock()
 _progress_snapshots: Dict[str, Dict[str, Any]] = {}  # db file -> {"at", "data", "refreshing"}
 # the first compute per library, while it runs: at start every status call
@@ -523,6 +528,11 @@ def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
             conn.execute(f"CREATE TEMP TABLE {name}(id INTEGER PRIMARY KEY)")
         conn.execute("INSERT INTO temp.lib2_q_unresolved "
                      f"SELECT a.id FROM lib2_artists a WHERE {held_from_workers_sql('a')}")
+        # nearly always empty once identity preparation has run: then nothing is
+        # held, and the track pass skips an album read per track (312k on a
+        # 363k-track library) that could only ever answer "not held"
+        held_any = conn.execute(
+            "SELECT 1 FROM temp.lib2_q_unresolved LIMIT 1").fetchone() is not None
         # end the read after every step: the temp tables stay (they belong to
         # the connection), and a pass kept as one transaction held its read
         # snapshot for up to 20 minutes on a busy library, so no checkpoint
@@ -531,14 +541,18 @@ def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
         for entity_type in ENTITY_ORDER:
             table = _TABLES[entity_type]
             ids = f"temp.lib2_q_{entity_type}"
+            ready = f"AND {_READY_FROM_TEMP[entity_type]} " if held_any else ""
             conn.execute(
                 f"INSERT INTO {ids} SELECT e.id FROM {table} e "
                 f"WHERE {owned_sql(entity_type, 'e', scope=ANY_OWNER)} "
-                f"AND {_READY_FROM_TEMP[entity_type]} AND {_unlocked(entity_type, 'e')}")
+                f"{ready}AND {_unlocked(entity_type, 'e')}")
             _end_read(conn)
             total = int(conn.execute(f"SELECT COUNT(*) FROM {ids}").fetchone()[0] or 0)
+            # only picks the cheaper way to count below, both give the same
+            # numbers: the highest id is one index seek where COUNT(*) walked a
+            # whole index (1.9s on 363k tracks, every pass)
             rows_in_table = int(conn.execute(
-                f"SELECT COUNT(*) FROM {table}").fetchone()[0] or 0)
+                f"SELECT MAX(id) FROM {table}").fetchone()[0] or 0)
             tally: Dict[tuple, list] = {}
 
             def add(rows, sign, tally=tally):
@@ -656,7 +670,81 @@ _SNAPSHOT_TTL_MAX = 1800.0
 
 def _snapshot_ttl(snap: Dict[str, Any]) -> float:
     cost = float(snap.get("cost") or 0.0)
+    if snap.get("dirty"):
+        # rows were released since the last pass: recount soon, not right away
+        return PROGRESS_SNAPSHOT_TTL
     return max(PROGRESS_SNAPSHOT_TTL, min(_SNAPSHOT_TTL_MAX, cost * _SNAPSHOT_COST_FACTOR))
+
+
+def _in_universe(conn, entity_type: str, entity_id: int) -> bool:
+    """the one row is in the population the pass counted: owned, credit
+    ready, not locked. seeks from the row's own id, never a scan"""
+    table = _TABLES[entity_type]
+    return conn.execute(
+        f"SELECT 1 FROM {table} e WHERE e.id = ? "
+        f"AND {owned_sql(entity_type, 'e', scope=ANY_OWNER)} "
+        f"AND {worker_credit_ready_sql(entity_type)} AND {_unlocked(entity_type, 'e')}",
+        (int(entity_id),)).fetchone() is not None
+
+
+def _due_flags(conn, attempted_at, windows: tuple) -> tuple:
+    """per retry window, is an attempt made at ``attempted_at`` (None: now)
+    past it. the same comparison the pass makes, so the two never disagree"""
+    if not windows:
+        return ()
+    cells = ", ".join("COALESCE(?, CURRENT_TIMESTAMP) <= datetime('now', ?)" for _ in windows)
+    params: list = []
+    for days in windows:
+        params += [attempted_at, f"-{int(days)} days"]
+    row = conn.execute(f"SELECT {cells}", params).fetchone()
+    return tuple(bool(value) for value in row)
+
+
+def _note_attempt(conn, entity_type: str, entity_id: int, service: str,
+                  old_status: Optional[str], old_at: Any,
+                  new_status: str, new_at: Any) -> None:
+    """Advance the shared snapshot by one finished item.
+
+    The pass recounts every attempt in the catalogue (40s on a 363k-track
+    library, Dec 16 2026), so between passes the counts moved only when the
+    next one ran. Each recorded attempt now moves them itself: a first answer
+    is one more processed, a repeat moves the item between statuses, and the
+    past-the-window counts follow the old and new attempt times. Rows outside
+    the counted population are left out, as the pass leaves them out."""
+    if PROGRESS_SNAPSHOT_TTL <= 0:
+        return
+    key = _db_file(conn)
+    with _progress_lock:
+        snap = _progress_snapshots.get(key)
+        data = snap.get("data") if snap else None
+        entry = data.get(entity_type) if isinstance(data, dict) else None
+        if not entry or "attempts" not in entry:
+            return
+        windows = tuple(entry.get("windows", ()))
+    if not _in_universe(conn, entity_type, entity_id):
+        return
+    old_due = _due_flags(conn, old_at, windows) if old_status else ()
+    new_due = _due_flags(conn, new_at, windows)
+    service = str(service).strip().lower()
+    with _progress_lock:
+        by_status = entry["attempts"].setdefault(service, {})
+        if old_status:
+            slot = by_status.get(old_status)
+            if slot is not None:
+                slot["n"] = max(0, int(slot["n"]) - 1)
+                for days, due in zip(windows, old_due, strict=True):
+                    if due:
+                        slot["due"][days] = max(0, int(slot["due"].get(days, 0)) - 1)
+        else:
+            entry["processed"][service] = int(entry["processed"].get(service, 0)) + 1
+        slot = by_status.setdefault(new_status, {"n": 0, "due": {days: 0 for days in windows}})
+        slot["n"] = int(slot["n"]) + 1
+        for days, due in zip(windows, new_due, strict=True):
+            if due:
+                slot["due"][days] = int(slot["due"].get(days, 0)) + 1
+
+
+on_attempt(_note_attempt)
 
 
 def _progress_snapshot(conn) -> Dict[str, Dict[str, Any]]:

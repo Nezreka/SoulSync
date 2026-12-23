@@ -19,6 +19,8 @@ import {
   channelMatches,
   specFromRule,
   marathonItems,
+  marathonSeasons,
+  type FullShow,
   type Channel,
   type PeopleTitles,
   type SavedChannel,
@@ -48,14 +50,9 @@ import {
   TONE_LABEL,
   type CategoryTone,
 } from './-lib/live-marks';
+import { mergeIntoBlocks, programsInWindow, type GuideProgram } from './-lib/schedule';
 import {
-  hashSeed,
-  mergeIntoBlocks,
-  programsInWindow,
-  type GuideItem,
-  type GuideProgram,
-} from './-lib/schedule';
-import {
+  favoritesNowQuery,
   favoritesQuery,
   guideChannelsQuery,
   personTitlesQuery,
@@ -65,12 +62,13 @@ import {
   musicChannelsQuery,
   playlistQuery,
   saveFavorites,
-  songsQuery,
+  seededSongsQuery,
   playlistsQuery,
   studioCollectionsQuery,
   guideCatalogQuery,
   guideCommercialsQuery,
   guidePremieresQuery,
+  guideSeasonsQuery,
 } from './-player.api';
 import { ChannelForm } from './-ui/guide-form';
 import { GuideDetail, GuideGrid, OnNow, type Picked } from './-ui/guide-grid';
@@ -85,6 +83,7 @@ import { notifyError } from './-ui/notice';
 import { setLineup } from './-ui/playback/tuner';
 import { useSections } from './-ui/sections';
 import { ConfirmSheet } from './-ui/sheet';
+import { YourChannels } from './-ui/your-channels';
 
 type GuideView = 'grid' | 'now';
 
@@ -116,15 +115,11 @@ function useNow(everyMs = 10_000): number {
   return now;
 }
 
-/** the music channel's pool: one page of the library, a different page each day */
+/** the music channel's pool: songs from all over the library, others each day */
 function useMusicPool(enabled: boolean) {
-  const probe = useQuery({ ...songsQuery({ limit: 1 }), enabled });
-  const total = probe.data?.pagination?.total_count ?? 0;
-  const pages = Math.max(1, Math.ceil(total / MUSIC_POOL));
-  const page = (hashSeed(`music|${new Date().toDateString()}`) % pages) + 1;
   const songs = useQuery({
-    ...songsQuery({ limit: MUSIC_POOL, page }),
-    enabled: enabled && total > 0,
+    ...seededSongsQuery(`music|${new Date().toDateString()}`, MUSIC_POOL),
+    enabled,
   });
   return useMemo(
     () =>
@@ -172,6 +167,8 @@ function useFavorites() {
       if (ctx?.before) queryClient.setQueryData(favoritesQuery().queryKey, ctx.before);
       notifyError("Couldn't save your favorites")(e);
     },
+    // home's Favorite channels row follows
+    onSettled: () => queryClient.invalidateQueries({ queryKey: favoritesNowQuery().queryKey }),
   });
   const list = favorites.data ?? [];
   const set = useMemo(() => new Set(list), [list]);
@@ -226,9 +223,11 @@ function GuidePage() {
   const lineupQ = useQuery(lineupQuery());
   const commConfigQ = useQuery(guideCommercialsQuery());
   const premieresQ = useQuery({ ...guidePremieresQuery(), enabled: sections.video });
+  const seasonsQ = useQuery({ ...guideSeasonsQuery(), enabled: sections.video });
   const queryClient = useQueryClient();
   const [making, setMaking] = useState<SavedChannel | 'new' | null>(null);
   const [editingLineup, setEditingLineup] = useState(false);
+  const [listingMade, setListingMade] = useState(false);
   const [removing, setRemoving] = useState<SavedChannel | null>(null);
   const madeList = useMemo(
     () => [...(made.data?.server ?? []), ...(made.data?.mine ?? [])],
@@ -261,9 +260,17 @@ function GuidePage() {
     });
   }, [made.data, profileId]);
 
-  // a marathon channel airs every episode of its show, in order
+  // a marathon channel airs every episode of its show, in order; a picked
+  // show airs every episode too (the catalog only samples them)
   const marathonShows = useMemo(
-    () => [...new Set(madeList.map((c) => c.spec.show).filter((x): x is number => !!x))],
+    () => [
+      ...new Set([
+        ...madeList.map((c) => c.spec.show).filter((x): x is number => !!x),
+        ...madeList.flatMap((c) =>
+          (c.spec.picks ?? []).filter((p) => p.type === 'show').map((p) => Number(p.id)),
+        ),
+      ]),
+    ],
     [madeList],
   );
   const marathonDetails = useQueries({
@@ -271,10 +278,15 @@ function GuidePage() {
   });
   const marathonKey = marathonDetails.map((q) => q.dataUpdatedAt).join(',');
   const marathons = useMemo(() => {
-    const map = new Map<number, { title: string; episodes: GuideItem[] }>();
+    const map = new Map<number, FullShow>();
     marathonShows.forEach((id, i) => {
       const show = marathonDetails[i]?.data;
-      if (show) map.set(id, { title: show.title, episodes: marathonItems(show) });
+      if (show)
+        map.set(id, {
+          title: show.title,
+          episodes: marathonItems(show),
+          seasons: marathonSeasons(show),
+        });
     });
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -374,6 +386,7 @@ function GuidePage() {
           name: p.name,
           songs: playlistData.current[i]?.data?.songs ?? [],
         })),
+        seasons: seasonsQ.data ?? [],
         musicChannels: musicChannels.data ?? [],
         made: madeList,
         marathons,
@@ -386,6 +399,7 @@ function GuidePage() {
       cat,
       studioCols.data,
       musicPool,
+      seasonsQ.data,
       musicChannels.data,
       playlistKey,
       madeList,
@@ -703,6 +717,9 @@ function GuidePage() {
           <button type="button" className={s.btn} onClick={() => setEditingLineup(true)} data-nav>
             Your lineup
           </button>
+          <button type="button" className={s.btn} onClick={() => setListingMade(true)} data-nav>
+            Your channels
+          </button>
           <button type="button" className={s.btnPrimary} onClick={() => setMaking('new')} data-nav>
             Make a channel
           </button>
@@ -842,6 +859,24 @@ function GuidePage() {
         />
       ) : null}
 
+      {listingMade ? (
+        <YourChannels
+          made={madeList}
+          channels={lined.map((c) => ({ ...c, number: numbers.get(c.id) }))}
+          canEditServer={!!made.data?.can_edit_server}
+          onEdit={(c) => {
+            setListingMade(false);
+            setMaking(c);
+          }}
+          onRemove={(c) => setRemoving(c)}
+          onMake={() => {
+            setListingMade(false);
+            setMaking('new');
+          }}
+          onClose={() => setListingMade(false)}
+        />
+      ) : null}
+
       {editingLineup ? (
         <LineupEditor
           channels={lined.map((c) => ({ ...c, number: numbers.get(c.id) }))}
@@ -967,10 +1002,10 @@ function GuidePage() {
           </Empty>
         ) : null}
 
-        {hasLive && (filter === 'music' || filter === 'kids') ? (
+        {hasLive && filter === 'music' ? (
           <div className={s.guideNote} role="status">
-            Live TV channels aren&apos;t in Music or Kids. They show under All, Favorites and Movies
-            &amp; TV.
+            Live TV channels aren&apos;t in Music. They show under All, Favorites, Movies &amp; TV
+            and, for kids stations, Kids.
           </div>
         ) : null}
 

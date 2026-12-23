@@ -1379,6 +1379,8 @@
         if (!b) return;
         b.textContent = n;
         b.classList.toggle('hidden', !n);
+        // waiting on this profile to answer: amber, and the dashboard row (#2821)
+        if (window.reportRequestsPending) window.reportRequestsPending('video', state.moderator ? n : 0);
         var nav = b.closest('.nav-button');
         if (!nav) return;
         if (active === undefined) {
@@ -2049,7 +2051,11 @@
     function pollBadge() {
         fetch('/api/video/requests/counts', { headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) { if (d && d.success) setBadge(d.pending || 0, d.active || 0); })
+            .then(function (d) {
+                if (!d || !d.success) return;
+                state.moderator = !!d.moderator;
+                setBadge(d.pending || 0, d.active || 0);
+            })
             .catch(function () { /* non-critical */ });
     }
 

@@ -113,6 +113,7 @@ function BookPage() {
                 kind: 'audiobook',
                 page: true,
                 id: book.asin,
+                watched: !!saved.data?.[asin]?.finished,
                 title: book.title,
                 subtitle: book.author ?? null,
                 download: { type: 'audiobook', id: book.asin },

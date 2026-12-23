@@ -121,7 +121,7 @@ def _backup_db_at(db_path: str, deps: AutomationDeps, automation_id) -> Dict[str
     try:
         # one backup or restore at a time; a restore in progress is waited for
         with backup_lock:
-            safe_backup(db_path, backup_path)
+            safe_backup(db_path, backup_path, gentle=True)
     except DBIntegrityError as integ:
         deps.logger.error("Auto-backup refused — DB integrity check failed: %s", integ)
         # said where an admin will see it, not only in the log: a damaged
@@ -176,7 +176,8 @@ def auto_backup_video_database(config: Dict[str, Any], deps: AutomationDeps) -> 
     """Hot SQLite backup of the VIDEO database (``VIDEO_DATABASE_PATH`` /
     video_library.db). Same logic as the music backup but a different DB file —
     the two can't share one backup, so this is a video-specific action."""
-    db_path = os.environ.get('VIDEO_DATABASE_PATH', 'database/video_library.db')
+    from core.data_dir import video_db_path
+    db_path = video_db_path()
     return _backup_db_at(db_path, deps, config.get('_automation_id'))
 
 

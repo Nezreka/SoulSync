@@ -228,6 +228,25 @@ def rank_candidate(aq: AudioQuality, targets: List[QualityTarget]) -> Tuple[int,
     return (len(targets), aq.tier_score())
 
 
+#: a fifth more bitrate, before a file is swapped for one of the same lossy
+#: codec. 139 -> 153 kbps opus is a difference nobody hears, and each swap can
+#: go wrong (#2957). 128 -> 160, 160 -> 192 and 256 -> 320 are still upgrades
+MIN_LOSSY_GAIN = 0.2
+_LOSSY_FORMATS = frozenset({"mp3", "aac", "opus", "ogg", "wma"})
+
+
+def is_small_lossy_gain(old: AudioQuality, new: AudioQuality) -> bool:
+    """the same lossy codec, and not enough more bitrate to be worth a swap.
+    False when a bitrate is unknown: nothing can be said then."""
+    fmt = str(getattr(old, "format", "") or "").lower()
+    if fmt not in _LOSSY_FORMATS or str(getattr(new, "format", "") or "").lower() != fmt:
+        return False
+    before, after = getattr(old, "bitrate", None), getattr(new, "bitrate", None)
+    if not before or not after:
+        return False
+    return float(after) < float(before) * (1 + MIN_LOSSY_GAIN)
+
+
 def satisfies_a_target_on_stated_facts(
     aq, targets, *, unproven_resolution_ok: bool = True,
 ) -> bool:

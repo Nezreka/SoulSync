@@ -140,6 +140,8 @@ describe('processModalStatusUpdate with a batch cancelled on the server', () => 
             youtube: [],
             console: { debug() {}, log() {}, warn() {}, error() {} },
             _patchOverlayActive() {},
+            queueMicrotask,
+            refreshWhenReadyButton() {},
             updatePlaylistCardUI(id) { ctx.cards.push(id); },
             updateYouTubeCardPhase(hash, phase) { ctx.youtube.push([hash, phase]); },
             updateMirroredCardPhase() {},

@@ -44,6 +44,8 @@ logger = get_logger("library2.monitor_sync")
 # tracks per committed batch of a full wanted recompute (the quality-profile
 # refresh uses the same size)
 _RECOMPUTE_BATCH = 2000
+#: tracks whose mirrors are queued in one transaction
+_MIRROR_BATCH = 50
 
 
 # ---------------------------------------------------------------------------
@@ -1129,13 +1131,22 @@ def reconcile_artist_watchlist(
                     stats["unmirrorable"] += 1
 
         if affected_tracks:
+            # a few tracks per transaction: building every payload in the one
+            # that changed the flags held the write lock ~45s for 53 artists.
+            # cut short here, the rest is the track reconcile's, which derives
+            # it again from the flags
+            conn.commit()
             track_ids = sorted(affected_tracks)
-            recompute_wanted(conn, profile_id=profile_id, track_ids=track_ids)
-            track_ops = enqueue_projected_tracks(
-                conn, track_ids, profile_id=profile_id, user_initiated=False,
-            )
-            outbox_ids.extend(track_ops)
-            stats["track_mirrors"] = len(track_ops)
+            for start in range(0, len(track_ids), _MIRROR_BATCH):
+                chunk = track_ids[start:start + _MIRROR_BATCH]
+                recompute_wanted(conn, profile_id=profile_id, track_ids=chunk)
+                conn.commit()
+                track_ops = enqueue_projected_tracks(
+                    conn, chunk, profile_id=profile_id, user_initiated=False,
+                )
+                conn.commit()
+                outbox_ids.extend(track_ops)
+                stats["track_mirrors"] += len(track_ops)
         conn.commit()
         if outbox_ids:
             drain(db, ids=outbox_ids)
@@ -1337,7 +1348,10 @@ def reconcile_track_wishlist(
         # run on a 200k-track library.
         # Profile edits change which copy of a multi-file track is primary.
         from core.library2.track_files import rank_files_by_profile
-        rank_files_by_profile(conn)
+        # committed as it goes: the upgrade pass below reads every wanted track
+        # with a file (minutes on 1.2M), and one changed rank left uncommitted
+        # here held the write lock through all of it
+        rank_files_by_profile(conn, commit=True)
         # #2060: a track with NO file is put back whenever it is wanted. One
         # that HAS a file below its quality target used to be put back the
         # same way, every hour, and the wishlist's own "already in your
@@ -1347,6 +1361,15 @@ def reconcile_track_wishlist(
         # back on the Wishlist each hour and no upgrade ever came of it.
         queueable = _tracks_without_file(conn, wanted)
         adds = [t for t in wanted if t not in wishlisted_set and t in queueable]
+        # the wishlist's sweep already found these under another row: asking
+        # for them again only has it look each one up and drop it once more
+        from core.library2.owned_elsewhere import still_owned
+        have = still_owned(conn, adds, shared_intent_profiles(conn, profile_id))
+        if have:
+            adds = [t for t in adds if t not in have]
+            stats["owned_elsewhere"] = len(have)
+            logger.info("wishlist reconcile (profile %s): %d track(s) without a file are in "
+                        "the library under another row and not asked for", profile_id, len(have))
         # Upgrades are asked for a few at a time and remembered, so a track is
         # tried again only after a wait that grows while nothing better turns
         # up, and a try that found nothing steps aside (upgrade_attempts).
@@ -1361,6 +1384,7 @@ def reconcile_track_wishlist(
                 conn.execute(
                     f"DELETE FROM wishlist_tracks WHERE id IN ({','.join('?' for _ in chunk)})",
                     chunk)
+                conn.commit()  # not held through the pass below
             stats["upgrades_withdrawn"] = len(expired)
             if expired:
                 logger.info(

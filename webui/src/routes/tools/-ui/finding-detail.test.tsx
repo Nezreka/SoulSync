@@ -442,3 +442,49 @@ describe('FindingDetail split artists correction (#2150)', () => {
     expect(screen.queryByRole('button', { name: 'Edit split' })).toBeNull();
   });
 });
+
+describe('#2794: a re-tag finding can go the other way', () => {
+  const retag = (status = 'pending') =>
+    ({
+      id: 11,
+      job_id: 'library_retag',
+      finding_type: 'library_retag',
+      severity: 'info',
+      status,
+      entity_type: 'track',
+      entity_id: 'lib2:5',
+      title: 'Tags behind: Pink',
+      description: '',
+      details: {},
+    }) as unknown as RepairFinding;
+
+  it('asks, then sends use_file_tags', async () => {
+    const onFixAction = vi.fn();
+    const confirm = vi.fn().mockResolvedValue(true);
+    window.showConfirmDialog = confirm as typeof window.showConfirmDialog;
+    render(
+      <FindingDetail
+        finding={retag()}
+        onKeepDuplicate={vi.fn()}
+        onApplyCoverArt={vi.fn()}
+        onFixAction={onFixAction}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Use file tags instead' }));
+    await vi.waitFor(() => expect(onFixAction).toHaveBeenCalled());
+    expect(String(confirm.mock.calls[0][0].message)).toContain('The file is not changed');
+    expect(onFixAction).toHaveBeenCalledWith(expect.objectContaining({ id: 11 }), 'use_file_tags');
+  });
+
+  it('is not offered on a settled finding', () => {
+    render(
+      <FindingDetail
+        finding={retag('resolved')}
+        onKeepDuplicate={vi.fn()}
+        onApplyCoverArt={vi.fn()}
+        onFixAction={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Use file tags instead' })).toBeNull();
+  });
+});

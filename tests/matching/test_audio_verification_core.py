@@ -125,3 +125,84 @@ def test_empty_expected_artist_does_not_fail():
     out = evaluate("Some Track", "", [_rec("Some Track", "Whoever")],
                    fingerprint_score=0.95)
     assert out.decision == Decision.PASS
+
+
+@pytest.mark.parametrize("title,expected_artist,acoustid_artist", [
+    ("On & On", "Cartoon", "Jéja, Cartoon & Daniel Levi"),
+    ("You", "Regard", "Regard, Troye Sivan & Tate McRae"),
+    ("i'm so tired...", "Lauv", "Lauv & Troye Sivan"),
+    ("Heartbreak Anthem", "Galantis", "Galantis, David Guetta & Little Mix"),
+    # Hostile: band containing '&' inside a larger collab credit stays intact
+    ("Thing Called Love", "Above & Beyond", "Above & Beyond, Mat Zo, Richard Bedford & Justine Suissa"),
+])
+def test_multi_artist_credit_passes_without_aliases(title, expected_artist, acoustid_artist):
+    # Multi-artist credit splitting must run even when no aliases exist and
+    # must not pay for a MusicBrainz alias lookup when the credit already matches.
+    alias_calls = []
+    out = evaluate(
+        title, expected_artist,
+        [_rec(title, acoustid_artist)],
+        fingerprint_score=0.95,
+        aliases_provider=lambda: alias_calls.append(1) or [],
+    )
+    assert out.decision == Decision.PASS
+    assert out.artist_sim == 1.0
+    assert alias_calls == []
+
+
+def test_multi_artist_credit_does_not_pass_wrong_artist_or_wrong_version():
+    # Hostile: multi-artist credit that does NOT contain expected artist still fails.
+    wrong_artist = evaluate(
+        "Suited", "Shekhinah",
+        [_rec("Suited", "Pepe Ahlqvist & The Rolling Tumbleweed")],
+        fingerprint_score=0.95,
+    )
+    assert wrong_artist.decision == Decision.FAIL
+
+    # Version gate still rejects instrumental/live mismatches on collabs.
+    wrong_version = evaluate(
+        "On & On", "Cartoon",
+        [_rec("On & On (Instrumental)", "Jéja, Cartoon & Daniel Levi")],
+        fingerprint_score=0.95,
+    )
+    assert wrong_version.decision == Decision.FAIL
+
+
+def test_multi_artist_credit_combines_with_cross_script_aliases():
+    out = evaluate(
+        "YAMANAIAME", "Hiroyuki Sawano",
+        [_rec("YAMANAIAME", "澤野弘之, Aimer")],
+        fingerprint_score=0.95,
+        aliases_provider=lambda: ["澤野弘之"],
+    )
+    assert out.decision == Decision.PASS
+    assert out.artist_sim == 1.0
+
+
+# follow-up to #2788: a name in a multi-artist credit that comes close but not
+# close enough no longer raises the artist score. on the aliases path it used
+# to, and that kept these correct files at SKIP. none may become a FAIL (a
+# quarantine that is never retried); nothing here may become a PASS either.
+@pytest.mark.parametrize("expected_artist, credit", [
+    ("Adele", "Glee Cast, Lea Michele, Naya Rivera & Adele Adkins"),
+    ("Beyonce", "Jay-Z, Kendrick Lamar, Pharrell Williams & Beyonce Knowles Carter"),
+    ("Taylor", "Ed Sheeran, Future, Kendrick Lamar & Taylor Swift Band"),
+])
+def test_near_miss_credit_on_the_aliases_path_stays_skip(expected_artist, credit):
+    out = evaluate(
+        "Someone Like You", expected_artist,
+        [_rec("Someone Like You", credit)],
+        fingerprint_score=0.95,
+        aliases_provider=lambda: ["\u30a2\u30c7\u30eb"],
+    )
+    assert out.decision == Decision.SKIP
+
+
+def test_a_credit_with_no_near_name_still_fails_on_the_aliases_path():
+    out = evaluate(
+        "Someone Like You", "Coldplay",
+        [_rec("Someone Like You", "Khalil Turk, Ahmad Zahir & Googoosh")],
+        fingerprint_score=0.95,
+        aliases_provider=lambda: ["\u30b3\u30fc\u30eb\u30c9\u30d7\u30ec\u30a4"],
+    )
+    assert out.decision == Decision.FAIL

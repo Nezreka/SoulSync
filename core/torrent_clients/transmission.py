@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import base64
 import threading
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import requests as http_requests
 
 from core.settings import config_manager
 from core.async_utils import run_control
-from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
+from core.torrent_clients.base import AdoptedRef, TorrentStatus, normalize_client_url, tracker_host
 from core.torrent_clients.status_board import (
     SharedClient, board_of, chunks, forget_torrent, shared_client)
 from utils.logging_config import get_logger
@@ -244,7 +244,25 @@ class TransmissionAdapter:
         torrent = data.get('torrent-added') or data.get('torrent-duplicate')
         if not torrent:
             return None
-        return str(torrent.get('hashString') or '') or None
+        found = str(torrent.get('hashString') or '')
+        if found and not data.get('torrent-added'):
+            return AdoptedRef(found)   # it was there before this add
+        return found or None
+
+    async def list_files(self, torrent_id: str) -> Optional[List[str]]:
+        """every file of this torrent, as paths under its save folder
+        (its own top folder first, the way it sits on disk), or None when
+        the client can't say. how a finished torrent whose folder isn't
+        named like the torrent is still found (#2824)"""
+        return await run_control(self._list_files_sync, torrent_id)
+
+    def _list_files_sync(self, torrent_id: str) -> Optional[List[str]]:
+        data = self._rpc('torrent-get', {'ids': [torrent_id], 'fields': ['files']})
+        torrents = (data or {}).get('torrents') if isinstance(data, dict) else None
+        if not isinstance(torrents, list) or not torrents:
+            return None
+        return [str(f.get('name')) for f in (torrents[0].get('files') or [])
+                if isinstance(f, dict) and f.get('name')]
 
     async def set_wanted_files(self, torrent_id: str, keep: List[str], *,
                                only: bool = True) -> bool:
@@ -285,6 +303,12 @@ class TransmissionAdapter:
 
     def _get_status_sync(self, torrent_id: str) -> Optional[TorrentStatus]:
         return board_of(self).get(torrent_id)
+
+    async def get_status_checked(self, torrent_id: str) -> Tuple[Optional[TorrentStatus], bool]:
+        return await run_control(self._get_status_checked_sync, torrent_id)
+
+    def _get_status_checked_sync(self, torrent_id: str) -> Tuple[Optional[TorrentStatus], bool]:
+        return board_of(self).query(torrent_id)
 
     def _fetch_many_sync(self, ids: List[str]) -> Optional[List[TorrentStatus]]:
         """One torrent-get for every watched hash (the board's fetch); None
@@ -332,7 +356,7 @@ class TransmissionAdapter:
         'hashString', 'name', 'status', 'percentDone', 'totalSize',
         'downloadedEver', 'rateDownload', 'rateUpload', 'peersSendingToUs',
         'peersGettingFromUs', 'eta', 'downloadDir', 'errorString', 'labels',
-        'trackers',
+        'trackers', 'addedDate', 'isPrivate',
     ]
 
     def _parse_status(self, item: dict) -> TorrentStatus:
@@ -358,6 +382,9 @@ class TransmissionAdapter:
             category=_first_label(item.get('labels')),
             tracker=tracker_host(item.get('trackers')),
             paused=status_code == 0,
+            added_on=float(item['addedDate']) if isinstance(item.get('addedDate'), (int, float))
+            and item['addedDate'] > 0 else None,
+            private=item['isPrivate'] if isinstance(item.get('isPrivate'), bool) else None,
         )
 
     async def remove(self, torrent_id: str, delete_files: bool = False) -> bool:

@@ -22,18 +22,38 @@ from core.connect import device_tokens as T  # noqa: E402
 
 # endpoint -> mark. the whole allow-list: add here only with the route
 OPTED_IN = {
+    # a friend's place, visited from the app (api/friend_place.py): the list
+    # of places this profile may visit, and the visit itself, which only reaches
+    # what the friend shares and this profile was let in to
+    # between two servers: 404 to everyone but a linked friend's (api/friend_copies.py)
+    "friend_copies.copy_shelf": A.PLAYBACK,
+    "friend_copies.copy_file": A.PLAYBACK,
+    # an admin's phone or tv copies a friend's title here (admin checked inside)
+    "friend_copies.friend_copying": A.PLAYBACK,
+    "friend_copies.friend_copy": A.PLAYBACK,
+    "friend_place.my_friends": A.PLAYBACK,
+    "friend_place.visit": A.PLAYBACK,
+    "friend_place.shared_here": A.PLAYBACK,
     # the apps' screensaver web view (its static files: /static/dist and
     # /static/screensaver only, see test_the_screensaver_page_loads_whole)
     "screensaver_embed": A.PLAYBACK,
+    # soul city's pack for the tv apps (/static/screensaver/roku/<file>)
+    "screensaver_roku_pack": A.PLAYBACK,
     "devices.device_me": A.PICK,
     "devices.device_pick_list": A.PICK,
+    "devices.device_pick_avatar": A.PICK,
     "devices.device_pick_profile": A.PICK,
+    # login mode: the device signs in as an account, at its pick or to switch (#2846)
+    "devices.device_sign_in": A.PICK,
     # music apps: every Subsonic method is one route; the methods themselves
     # are pinned in tests/subsonic/test_methods.py
     "subsonic.rest": A.PLAYBACK,
     # the player's playback (core/player/playable.py): a music app plays
     # tracks through these, as its profile
     "player_stream.playable": A.PLAYBACK,
+    # the tv home's hero preview: which clip a resting card plays
+    "player_video_playlists_api.player_hero_preview": A.PLAYBACK,
+    "player_video_playlists_api.player_hero_preview_youtube": A.PLAYBACK,
     "player_stream.stream": A.PLAYBACK,
     "player_stream.transcode": A.PLAYBACK,
     "player_stream.transcode_start": A.PLAYBACK,
@@ -75,6 +95,15 @@ OPTED_IN = {
     "player.get_watchlist": A.PLAYBACK,
     "player.add_to_watchlist": A.PLAYBACK,
     "player.remove_from_watchlist": A.PLAYBACK,
+    # the watchlist kept in step with the profile's own plex / jellyfin / emby (#2845)
+    "player.watchlist_sync_status": A.PLAYBACK,
+    "player.watchlist_sync_enabled": A.PLAYBACK,
+    "player.watchlist_sync_plex_pin": A.PLAYBACK,
+    "player.watchlist_sync_plex_check": A.PLAYBACK,
+    "player.watchlist_sync_connect": A.PLAYBACK,
+    "player.watchlist_sync_update": A.PLAYBACK,
+    "player.watchlist_sync_disconnect": A.PLAYBACK,
+    "player.watchlist_sync_run": A.PLAYBACK,
     "player.get_home_layout": A.PLAYBACK,
     "player.put_home_layout": A.PLAYBACK,
     "player.reset_home_layout": A.PLAYBACK,
@@ -120,6 +149,9 @@ OPTED_IN = {
     "player.keyword_titles": A.PLAYBACK,
     "player.player_playlists": A.PLAYBACK,
     "player.player_playlist": A.PLAYBACK,
+    # pinned playlists and the profile's own order of them
+    "player.player_pin_playlist": A.PLAYBACK,
+    "player.player_order_playlists": A.PLAYBACK,
     "user_playlists.add_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.remove_matching_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.like_songs": A.PLAYBACK,
@@ -132,8 +164,21 @@ OPTED_IN = {
     "player.artist_top_tracks": A.PLAYBACK,
     # radio from a song (core/player/radio.py): the app's Start radio
     "player.music_track_radio": A.PLAYBACK,
+    # and from an album, an artist or a playlist
+    "player.music_set_radio": A.PLAYBACK,
     # a sonic adventure between two songs (the app's Sonic adventure)
     "player.music_sonic_adventure": A.PLAYBACK,
+    # a song played on a tv or phone is a play, like one in the browser: its
+    # own history, and its own scrobbles once it has counted
+    "library_log_play": A.PLAYBACK,
+    "library_log_play_eligible": A.PLAYBACK,
+    # songs of a queue that aren't in the library (api/player_missing.py)
+    "player_missing.find_missing_song": A.PLAYBACK,
+    "player_missing.missing_song_audio": A.PLAYBACK,
+    # don't learn my taste from this: the profile's own list
+    "discover_routes.list_left_out": A.PLAYBACK,
+    "discover_routes.add_left_out": A.PLAYBACK,
+    "discover_routes.remove_left_out": A.PLAYBACK,
     "player.get_player_settings": A.PLAYBACK,
     "player.put_player_settings": A.PLAYBACK,
     "player.presence_beat": A.PLAYBACK,
@@ -153,14 +198,26 @@ OPTED_IN = {
     "player.test_notification": A.PLAYBACK,
     "player.guide_channels": A.PLAYBACK,
     "player.add_guide_channel": A.PLAYBACK,
+    # what a channel being made would air: saves nothing (the tv apps' editor)
+    "player.preview_guide_channel": A.PLAYBACK,
     "player.edit_guide_channel": A.PLAYBACK,
     "player.remove_guide_channel": A.PLAYBACK,
     "player.get_guide_lineup": A.PLAYBACK,
     "player.guide_schedule": A.PLAYBACK,
+    # home's Favorite channels row: what's on the profile's favorites now
+    "player.guide_favorites_now": A.PLAYBACK,
     "player.put_guide_lineup": A.PLAYBACK,
     "player.guide_watched": A.PLAYBACK,
     # the evening's premieres: server-decided, every device shows the same
     "player.guide_premieres": A.PLAYBACK,
+    # the holiday channels, from what this profile sees. when they're on
+    # (/guide/seasons/config) is a setting and stays the web's
+    "player.guide_seasons": A.PLAYBACK,
+    # the phone's Share a one-time link: behind the "share.links" permission,
+    # and only a profile's own links (an admin's list has everyone's, titles only)
+    "share_links.list_links": A.PLAYBACK,
+    "share_links.create_link": A.PLAYBACK,
+    "share_links.end_link": A.PLAYBACK,
     "player.guide_people": A.PLAYBACK,
     "player.guide_person": A.PLAYBACK,
     "player.guide_reminders": A.PLAYBACK,
@@ -189,6 +246,7 @@ OPTED_IN = {
     # read-only browse, detail, and artwork GET routes used by /player
     "video_api.video_poster": A.PLAYBACK,
     "video_api.video_backdrop": A.PLAYBACK,
+    "video_api.video_show_banner": A.PLAYBACK,
     "video_api.video_show_detail": A.PLAYBACK,
     "video_api.video_movie_detail": A.PLAYBACK,
     # a title not in the library, opened from the apps: the page you request
@@ -212,6 +270,10 @@ OPTED_IN = {
     "player_remote.remote_targets": A.PLAYBACK,
     "player_remote.remote_inbox": A.PLAYBACK,
     "player_remote.remote_command": A.PLAYBACK,
+    # its own profile's browsers, nobody else's (core/player/browsers.py)
+    "player_remote.remote_browsers": A.PLAYBACK,
+    "player_remote.remote_browser": A.PLAYBACK,
+    "player_remote.remote_browser_command": A.PLAYBACK,
     # one music queue across devices (api/player_queue.py): the app continues from here
     "player_queue.save_queue": A.PLAYBACK,
     "player_queue.queue_elsewhere": A.PLAYBACK,
@@ -259,6 +321,8 @@ OPTED_IN = {
     "games_api.games_favorite": A.PLAYBACK,
     "games_api.games_player_catalog": A.PLAYBACK,
     "games_api.games_art": A.PLAYBACK,
+    # art and media used in place on a collection's own folders (#2779)
+    "games_api.games_media_file": A.PLAYBACK,
     "games_api.games_sessions_list": A.PLAYBACK,
     "games_api.games_session_start": A.PLAYBACK,
     "games_api.games_session_get": A.PLAYBACK,
@@ -269,16 +333,35 @@ OPTED_IN = {
     "games_api.games_session_save_state": A.PLAYBACK,
     "games_api.games_session_load_state": A.PLAYBACK,
     "games_api.games_session_telemetry": A.PLAYBACK,
+    "games_api.games_session_ping": A.PLAYBACK,  # the app's latency ping, behind stream access
     "games_api.games_session_preflight_start": A.PLAYBACK,
+    "games_api.games_session_return_control": A.PLAYBACK,
     "games_api.games_session_coop_join": A.PLAYBACK,
     "games_api.games_session_coop_leave": A.PLAYBACK,
     "games_api.games_session_watch_join": A.PLAYBACK,
+    "games_api.games_session_watch_rtc": A.PLAYBACK,
     "games_api.games_session_watch_leave": A.PLAYBACK,
     "games_api.games_session_webrtc_config": A.PLAYBACK,
     "games_api.games_session_webrtc_offer": A.PLAYBACK,
     "games_api.games_session_webrtc_ice": A.PLAYBACK,
     "games_api.games_session_hls_manifest": A.PLAYBACK,
     "games_api.games_session_hls_segment": A.PLAYBACK,
+    "games_api.games_session_ping": A.PLAYBACK,
+    # playing a paired console: refused inside the route unless it's shared with
+    # the device's profile (or that's an admin's) and the server allows it
+    # (remote_driver)
+    "games_api.games_remote_player": A.PLAYBACK,
+    "games_api.games_remote_player_state": A.PLAYBACK,
+    "games_api.games_remote_app_art": A.PLAYBACK,
+    "games_api.games_remote_host_apps": A.PLAYBACK,
+    "games_api.games_remote_session_start": A.PLAYBACK,
+    "games_api.games_remote_session_detail": A.PLAYBACK,
+    "games_api.games_remote_session_ice_config": A.PLAYBACK,
+    "games_api.games_remote_session_offer": A.PLAYBACK,
+    "games_api.games_remote_session_ice": A.PLAYBACK,
+    "games_api.games_remote_session_end": A.PLAYBACK,
+    "games_api.games_remote_session_watch_join": A.PLAYBACK,
+    "games_api.games_remote_session_watch_rtc": A.PLAYBACK,
     "audiobooks_api.library": A.PLAYBACK,
     "audiobooks_api.library_cover": A.PLAYBACK,
     "audiobooks_api.library_about": A.PLAYBACK,
@@ -297,6 +380,7 @@ OPTED_IN = {
     "links.link_action_web": A.PLAYBACK,
     "devices.device_switch_profiles": A.PLAYBACK,
     "devices.device_switch_profile": A.PLAYBACK,
+    "devices.device_sign_out": A.PLAYBACK,
     "player_stream.create_cast_token": A.PLAYBACK,
     "player.list_watch_parties": A.PLAYBACK,
     "player.create_watch_party": A.PLAYBACK,
@@ -306,6 +390,8 @@ OPTED_IN = {
     "player.update_watch_party_state": A.PLAYBACK,
     "player.post_watch_party_chat": A.PLAYBACK,
     "player.delete_watch_party": A.PLAYBACK,
+    "player_listening.add_party_songs": A.PLAYBACK,
+    "player_listening.change_party_song": A.PLAYBACK,
     "player.collection_poster": A.PLAYBACK,
     # an admin's phone or tv switches a collection's home row and channel (admin checked inside)
     "player.collection_placement": A.PLAYBACK,
@@ -362,6 +448,8 @@ OPTED_IN = {
     "live_tv.live_diagnostics": A.PLAYBACK,
     "live_tv.live_guide_sources": A.PLAYBACK,
     "live_tv.live_dvr_recordings_list": A.PLAYBACK,
+    # which sides run: the apps hide an off side's tabs (#2783)
+    "sides_api.sides_state": A.PLAYBACK,
 }
 
 IGNORED = {"HEAD", "OPTIONS"}
@@ -414,10 +502,24 @@ def test_the_allow_list_is_exactly_the_marked_routes():
     assert _marks(web_server.app) == OPTED_IN
 
 
+# a paired PS5 or PC played from the tv: open to any profile it's shared with,
+# so none is an admin route. each asks api/games/remote.remote_driver first
+# (tests/games/test_remote_play_on_devices.py, test_remote_play_sharing.py)
 def test_no_admin_route_opts_in():
     from core.permissions import declared_access
-    for ep in OPTED_IN:
-        assert declared_access(web_server.app.view_functions[ep]) not in (("admin", None),), ep
+    assert not {ep for ep in OPTED_IN if declared_access(web_server.app.view_functions[ep]) == ("admin", None)}
+
+
+def test_remote_play_turns_devices_away_with_the_switch_off(tokens, monkeypatch):
+    """the real app, the real gate: the admin's own device token"""
+    from core.games.settings import GamesSettings
+    monkeypatch.setattr(GamesSettings, "remote_play_devices", property(lambda self: False))
+    client = web_server.app.test_client()
+    for method, path in (("GET", "/api/games/remote/hosts/x/apps"), ("POST", "/api/games/remote/hosts/x/sessions"),
+                         ("GET", "/api/games/remote/hosts/x/apps/1/art"),
+                         ("GET", "/api/games/remote/sessions/remote-x"), ("POST", "/api/games/remote/sessions/remote-x/end")):
+        r = client.open(path, method=method, headers={"X-Device-Token": tokens["admin"]}, json={})
+        assert r.status_code == 403, (path, r.get_data(as_text=True))
 
 
 def _refused(client, token, method, path):

@@ -13,6 +13,7 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { sendSettings } from './video-save';
 import { videoShown } from './video-shown';
 
 export const ORG_URL = '/api/video/organization';
@@ -646,19 +647,19 @@ function createVideoOrganization() {
     return loading;
   }
 
-  async function save(silent = false): Promise<void> {
-    try {
-      const r = await fetch(ORG_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(orgBody(state.form, state.order, echo)),
-      });
-      const d = r.ok ? ((await r.json()) as Org | null) : null;
-      if (d) set({ org: d });
-      if (!silent) toast('Library organization saved', 'success');
-    } catch {
-      // ignore
+  /** a refused save says why, even from the Save button (#2847) */
+  async function save(silent = false): Promise<boolean> {
+    const { error, data } = await sendSettings<Org>(
+      ORG_URL,
+      orgBody(state.form, state.order, echo),
+    );
+    if (error !== null) {
+      toast(`Couldn't save library organization: ${error}`, 'error');
+      return false;
     }
+    if (data) set({ org: data });
+    if (!silent) toast('Library organization saved', 'success');
+    return true;
   }
 
   function stopPoll() {

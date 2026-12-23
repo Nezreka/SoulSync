@@ -3,77 +3,48 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   backingEdgeAlpha,
   backingFeather,
-  blinkAlpha,
-  buildFieldCycle,
   buildKitbashCycle,
-  buildReefCycle,
   clockDrift,
-  dartOffset,
   enforceGap,
   fadeAlpha,
-  FIELD_ITEM_CAP,
-  FIELD_REPEAT_DEALS,
-  type FieldItem,
-  type FieldRegionOpt,
-  flapScale,
   heroExited,
-  heroRectAt,
-  jellyPulse,
   jitterScale,
   jitterTint,
   JITTER_TINTS,
   type KitDistrictOpt,
   type KitPartSize,
-  type ReefItem,
-  type ReefZoneOpt,
   kitPartHeight,
   kitRoofDrawWidth,
   kitStackTotal,
   kitWashStops,
   layerGrade,
   layerSize,
-  makeDimples,
   makeMist,
-  makeMotes,
   makeRain,
   makeSnow,
-  meteorAlpha,
   mirrorTiles,
   mixHex,
   nextSpawnWait,
   pickArtIndex,
-  REEF_ITEM_CAP,
-  rectsOverlap,
   SceneRenderer,
-  SCHOOL_SPACING,
-  schoolLength,
   seededRandom,
   skyAt,
   spriteGrade,
   spawnFirework,
-  spawnMeteor,
   startOffset,
-  splitRingedPlanet,
   spriteSize,
   spriteStep,
   starDim,
-  stepDimples,
   stepFirework,
-  stepMeteor,
   stepMist,
-  stepMotes,
   stepRain,
   stepSnow,
-  swimOffset,
-  tentacleShape,
-  tentacleSway,
   tileFadeWidth,
   tileStarts,
   variantTiles,
-  wobbleAngle,
   wrapOffset,
 } from './engine';
-import { MAX_SCENE_DIM, SCENE_HEIGHT, type SceneDef } from './scenes';
+import { SCENE_HEIGHT, type SceneDef } from './scenes';
 
 describe('tiling', () => {
   it('keeps an offset inside one tile', () => {
@@ -472,52 +443,6 @@ describe('the renderer', () => {
   });
 });
 
-describe('the ringed planet split', () => {
-  function stubCtx() {
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      drawImage: () => {},
-      beginPath: () => {},
-      ellipse: () => {},
-      clip: () => {},
-      fill: () => {},
-      fillRect: () => {},
-      globalCompositeOperation: 'source-over',
-      globalAlpha: 1,
-      fillStyle: '',
-      // the browser throws on a zero-size read; so does this
-      getImageData: (_x: number, _y: number, w: number, h: number) => {
-        if (!w || !h) throw new Error('IndexSizeError');
-        return { data: new Uint8ClampedArray(w * h * 4) };
-      },
-    } as unknown as CanvasRenderingContext2D);
-  }
-
-  it('survives art that decoded to zero size', () => {
-    stubCtx();
-    const img = { naturalWidth: 0, width: 0, naturalHeight: 0, height: 0 } as HTMLImageElement;
-    const parts = splitRingedPlanet(img);
-    expect(parts.disc.width).toBe(1);
-    expect(parts.ring.height).toBe(1);
-    expect(parts.front.width).toBe(1);
-  });
-
-  it('splits art at its real size', () => {
-    stubCtx();
-    const img = {
-      naturalWidth: 100,
-      width: 100,
-      naturalHeight: 80,
-      height: 80,
-    } as HTMLImageElement;
-    const parts = splitRingedPlanet(img);
-    expect(parts.disc.width).toBe(100);
-    expect(parts.ring.height).toBe(80);
-    // the ring's shadow twin ships at the same size
-    expect(parts.shadow.width).toBe(100);
-    expect(parts.shadow.height).toBe(80);
-  });
-});
-
 describe('variant tiling', () => {
   it('cycles the art instead of mirroring it', () => {
     expect(variantTiles(0, [100, 60], 300)).toEqual([
@@ -612,33 +537,6 @@ describe('rare visitors', () => {
   });
 });
 
-describe('shooting stars', () => {
-  it('spawns in the upper sky, moving down and sideways', () => {
-    const rand = seededRandom(9);
-    for (let i = 0; i < 20; i++) {
-      const m = spawnMeteor(rand, 1920);
-      expect(m.x).toBeGreaterThanOrEqual(1920 * 0.15);
-      expect(m.x).toBeLessThanOrEqual(1920 * 0.85);
-      expect(m.y).toBeGreaterThanOrEqual(SCENE_HEIGHT * 0.05);
-      expect(m.y).toBeLessThanOrEqual(SCENE_HEIGHT * 0.3);
-      expect(m.vy).toBeGreaterThan(0);
-      expect(Math.abs(m.vx)).toBeGreaterThan(0);
-      expect(m.life).toBeGreaterThan(0);
-    }
-  });
-
-  it('brightens then burns out over its life', () => {
-    const m = spawnMeteor(() => 0.5, 1920);
-    expect(meteorAlpha(m)).toBe(0);
-    const mid = stepMeteor(m, m.life / 2);
-    expect(mid).not.toBeNull();
-    expect(meteorAlpha(mid!)).toBeCloseTo(1);
-    expect(mid!.x).not.toBe(m.x);
-    expect(stepMeteor(m, m.life)).toBeNull();
-    expect(stepMeteor(m, m.life * 2)).toBeNull();
-  });
-});
-
 describe('the sky by the hour', () => {
   const scene: SceneDef = {
     id: 'skytest',
@@ -724,10 +622,6 @@ describe('weather particles', () => {
     const drop = [{ x: 100, y: SCENE_HEIGHT + 50, len: 20, speed: 1000 }];
     stepRain(drop, 0.01, 1920, () => 0.5);
     expect(drop[0].y).toBe(-20);
-    // the sea's rain recycles at its surface band, not the seabed
-    const seaDrop = [{ x: 100, y: SCENE_HEIGHT * 0.5 + 30, len: 20, speed: 1000 }];
-    stepRain(seaDrop, 0.01, 1920, () => 0.5, SCENE_HEIGHT * 0.5);
-    expect(seaDrop[0].y).toBe(-20);
   });
 
   it('snow drifts down slowly and wraps to the top', () => {
@@ -743,16 +637,6 @@ describe('weather particles', () => {
     expect(flake[0].x).toBe(480);
   });
 
-  it('dimples bloom and respawn somewhere new', () => {
-    const dimples = makeDimples(() => 0.5, 4);
-    expect(dimples).toHaveLength(4);
-    const d = dimples[0];
-    expect(d.age).toBeCloseTo(0.7);
-    stepDimples(dimples, d.life, () => 0.1);
-    expect(d.age).toBe(0);
-    expect(d.fx).toBe(0.1);
-  });
-
   it('precipitation all but hides the city stars; other skies keep them', () => {
     // rain and snow are cloud cover: the star field drops to a whisper
     expect(starDim('rain', 'city')).toBe(0.15);
@@ -761,10 +645,8 @@ describe('weather particles', () => {
     expect(starDim('clear', 'city')).toBe(1);
     expect(starDim('wind', 'city')).toBe(1);
     expect(starDim(null, 'city')).toBe(1);
-    // the voyage is above weather, and the sea has no stars to dim
-    expect(starDim('rain', 'voyage')).toBe(1);
-    expect(starDim('snow', 'voyage')).toBe(1);
-    expect(starDim('rain', 'sea')).toBe(1);
+    // no other scene has weather
+    expect(starDim('rain', 'toybox')).toBe(1);
     expect(starDim('rain', undefined)).toBe(1);
   });
 
@@ -791,73 +673,6 @@ describe('the seeded layout', () => {
 });
 
 describe('real animation', () => {
-  it('the swim-bend is zero at the head, fullest at the tail, and bounded', () => {
-    for (let p = 0; p < 20; p++) {
-      const phase = p * 0.7;
-      expect(swimOffset(0, phase, 6)).toBe(0);
-      for (let f = 0; f <= 10; f++) {
-        expect(Math.abs(swimOffset(f / 10, phase, 6))).toBeLessThanOrEqual(6);
-      }
-    }
-    // over a phase sweep the tail reaches the full amplitude, and
-    // sweeps wider than the middle of the body ever does
-    let tailMax = 0;
-    let midMax = 0;
-    for (let q = 0; q < 40; q++) {
-      tailMax = Math.max(tailMax, Math.abs(swimOffset(1, q * 0.4, 6)));
-      midMax = Math.max(midMax, Math.abs(swimOffset(0.5, q * 0.4, 6)));
-    }
-    expect(tailMax).toBeGreaterThan(5.5);
-    expect(midMax).toBeLessThanOrEqual(3);
-    expect(tailMax).toBeGreaterThan(midMax);
-    // and the wave travels: the same body point moves as phase advances
-    expect(swimOffset(0.8, 0, 6)).not.toBeCloseTo(swimOffset(0.8, 1.3, 6), 1);
-  });
-
-  it('the jelly pulse contracts early in the cycle, then glides', () => {
-    expect(jellyPulse(0).contract).toBe(0);
-    expect(jellyPulse(0.275).contract).toBeCloseTo(1, 1);
-    expect(jellyPulse(0.55).contract).toBe(0);
-    expect(jellyPulse(0.9).contract).toBe(0);
-    for (let c = 0; c < 40; c++) {
-      const { contract } = jellyPulse(c / 40);
-      expect(contract).toBeGreaterThanOrEqual(0);
-      expect(contract).toBeLessThanOrEqual(1);
-    }
-    // the cycle wraps cleanly
-    expect(jellyPulse(1.275).contract).toBeCloseTo(jellyPulse(0.275).contract);
-  });
-
-  it('tentacles lag the bell: shortest at the lagged contraction peak', () => {
-    // the bell peaks at 0.275; with the default 0.12 lag the
-    // tentacles reach their shortest at 0.275 + 0.12
-    const atPeak = tentacleShape(0.275 + 0.12);
-    const onGlide = tentacleShape(0.85);
-    expect(atPeak.scaleY).toBeCloseTo(0.82, 2);
-    expect(atPeak.scaleY).toBeLessThan(onGlide.scaleY);
-    // and without the lag the same moment would read longer — the
-    // lag is really in the math, not just in the comment
-    expect(tentacleShape(0.275 + 0.12, 0).scaleY).toBeGreaterThan(atPeak.scaleY);
-    for (let c = 0; c < 40; c++) {
-      const s = tentacleShape(c / 40);
-      expect(s.scaleY).toBeGreaterThanOrEqual(0.82 - 1e-9);
-      expect(s.scaleY).toBeLessThanOrEqual(1.05 + 1e-9);
-      expect(s.scaleX).toBeGreaterThanOrEqual(0.92 - 1e-9);
-      expect(s.scaleX).toBeLessThanOrEqual(1.04 + 1e-9);
-      // looser on the glide means more room to sway
-      expect(s.swayAmp).toBeGreaterThanOrEqual(2.5);
-      expect(s.swayAmp).toBeLessThanOrEqual(7);
-    }
-    expect(onGlide.swayAmp).toBeGreaterThan(atPeak.swayAmp);
-  });
-
-  it('tentacle sway anchors at the bell and frees at the tips', () => {
-    expect(tentacleSway(0, 1.1, 5)).toBe(0);
-    for (let f = 0; f <= 10; f++) {
-      expect(Math.abs(tentacleSway(f / 10, f * 0.9, 5))).toBeLessThanOrEqual(5);
-    }
-  });
-
   it('the looming fade is gone at the edges and full mid-crossing', () => {
     expect(fadeAlpha(0)).toBe(0);
     expect(fadeAlpha(1)).toBe(0);
@@ -866,52 +681,6 @@ describe('real animation', () => {
     expect(fadeAlpha(3)).toBe(0);
     expect(fadeAlpha(0.25)).toBeGreaterThan(fadeAlpha(0.05));
     expect(fadeAlpha(0.75)).toBeGreaterThan(fadeAlpha(0.95));
-  });
-
-  it('wobble, flap and blink stay in their bounds', () => {
-    for (let i = 0; i < 30; i++) {
-      expect(Math.abs(wobbleAngle(i * 37, 0.4, 0.07))).toBeLessThanOrEqual(0.07);
-      const fs = flapScale(i * 0.3, 1.1, 1);
-      expect(fs).toBeGreaterThanOrEqual(0.78);
-      expect(fs).toBeLessThanOrEqual(1.22);
-      expect([0.07, 1]).toContain(blinkAlpha(i * 0.31, 0.2));
-    }
-  });
-
-  it('the dart goes out, hovers, and comes home within its range', () => {
-    const period = 6.5;
-    expect(dartOffset(0, period, 1)).toBeCloseTo(0);
-    // mid-burst it is most of the way out
-    expect(dartOffset(2.9, period, 1)).toBeGreaterThan(0.8);
-    // hovering out at the range (plus its small hover wiggle)
-    expect(Math.abs(dartOffset(3.6, period, 1))).toBeGreaterThan(0.9);
-    expect(Math.abs(dartOffset(3.6, period, 1))).toBeLessThanOrEqual(1.05);
-    // home again by the cycle's end, and the other direction mirrors
-    expect(Math.abs(dartOffset(5.6, period, 1))).toBeLessThanOrEqual(0.07);
-    expect(dartOffset(2.9, period, -1)).toBeLessThan(-0.8);
-    for (let t = 0; t < 130; t++) {
-      expect(Math.abs(dartOffset(t * 0.1, period, 1))).toBeLessThanOrEqual(1.05);
-    }
-  });
-
-  it('motes drift and wrap; near motes are the big soft ones', () => {
-    const rand = seededRandom(11);
-    const far = makeMotes(rand, 40, 1920, SCENE_HEIGHT, false);
-    const near = makeMotes(rand, 10, 1920, SCENE_HEIGHT, true);
-    expect(far).toHaveLength(40);
-    for (const m of far) expect(m.r).toBeLessThanOrEqual(1.9);
-    for (const m of near) expect(m.r).toBeGreaterThanOrEqual(2.2);
-    // a mote at the right edge wraps to the left, never leaves the field
-    const edge = [{ x: 1925, y: 100, r: 1, speed: 30, phase: 0 }];
-    stepMotes(edge, 0.5, 1920, SCENE_HEIGHT);
-    expect(edge[0].x).toBe(-6);
-    for (let i = 0; i < 200; i++) stepMotes(far, 0.25, 1920, SCENE_HEIGHT);
-    for (const m of far) {
-      expect(m.x).toBeGreaterThanOrEqual(-6);
-      expect(m.x).toBeLessThanOrEqual(1926);
-      expect(m.y).toBeGreaterThanOrEqual(-6);
-      expect(m.y).toBeLessThanOrEqual(SCENE_HEIGHT + 6);
-    }
   });
 
   it('a firework rises, bursts once, and burns out', () => {
@@ -1676,407 +1445,6 @@ describe('visitors, holidays and the season', () => {
   });
 });
 
-describe('the reef cycle', () => {
-  const parts: KitPartSize[] = [
-    { w: 400, h: 300 },
-    { w: 500, h: 260 },
-    { w: 360, h: 420 },
-    { w: 620, h: 240 },
-    { w: 300, h: 300 },
-    { w: 480, h: 380 },
-  ];
-  const scatter: KitPartSize[] = [
-    { w: 200, h: 80 },
-    { w: 180, h: 110 },
-  ];
-  const zones: ReefZoneOpt[] = [
-    { name: 'shallows', minLength: 1200, maxLength: 1800, light: 0.5, scale: 0.85 },
-    { name: 'reef', minLength: 1600, maxLength: 2200 },
-    {
-      name: 'shipwreck',
-      minLength: 1700,
-      maxLength: 2200,
-      light: -0.25,
-      parts: [0, 3],
-      gap: { minLength: 1000, maxLength: 1300, art: 'sea-wreck.png' },
-    },
-    { name: 'abyss', minLength: 1300, maxLength: 1900, light: -0.85, density: 0.45, parts: [0, 1] },
-  ];
-  const roll = (seed: number) =>
-    buildReefCycle(
-      parts,
-      scatter,
-      { minWidth: 180, maxWidth: 400, signature: new Set([2]), zones },
-      seededRandom(seed),
-    );
-
-  it('rolls a long cycle of clusters with no repeated neighbours', () => {
-    const cycle = roll(7);
-    expect(cycle.width).toBeGreaterThanOrEqual(6000);
-    expect(cycle.items.length).toBeGreaterThan(15);
-    for (let i = 1; i < cycle.items.length; i++) {
-      expect(cycle.items[i].part).not.toBe(cycle.items[i - 1].part);
-    }
-    // and not across the seam either
-    expect(cycle.items[cycle.items.length - 1].part).not.toBe(cycle.items[0].part);
-    // every height is its part's aspect at the rolled width
-    for (const it of cycle.items) {
-      const p = parts[it.part];
-      expect(it.h).toBeCloseTo((it.w * p.h) / p.w, 5);
-      expect(it.light).toBeGreaterThanOrEqual(-1);
-      expect(it.light).toBeLessThanOrEqual(1);
-    }
-  });
-
-  it('is deterministic: the same seed rolls the same reef', () => {
-    expect(roll(11)).toEqual(roll(11));
-    expect(roll(11).items.map((i) => i.part)).not.toEqual(roll(12).items.map((i) => i.part));
-  });
-
-  it('lays zones in passes, never back to back, easing the light', () => {
-    const cycle = roll(7);
-    const names = cycle.segments.map((s) => s.zone);
-    expect(names).toContain('shipwreck');
-    expect(names).toContain('abyss');
-    for (let i = 1; i < names.length; i++) expect(names[i]).not.toBe(names[i - 1]);
-    // the abyss's items sit darker than the shallows' items: the
-    // eased light follows the zone it was rolled in
-    const segAt = (x: number) => cycle.segments.find((s) => x >= s.x && x < s.x + s.w);
-    const abyssItems = cycle.items.filter((it) => segAt(it.x)?.zone === 'abyss');
-    const shallowItems = cycle.items.filter((it) => segAt(it.x)?.zone === 'shallows');
-    expect(abyssItems.length).toBeGreaterThan(0);
-    expect(shallowItems.length).toBeGreaterThan(0);
-    const mean = (xs: ReefItem[]) => xs.reduce((a, b) => a + b.light, 0) / xs.length;
-    expect(mean(abyssItems)).toBeLessThan(-0.25);
-    expect(mean(shallowItems)).toBeGreaterThan(0.15);
-  });
-
-  it('keeps the wreck gap open: a guaranteed place, clear of clusters', () => {
-    const cycle = roll(7);
-    expect(cycle.opens.length).toBeGreaterThanOrEqual(1);
-    for (const open of cycle.opens) {
-      expect(open.art).toBe('sea-wreck.png');
-      expect(open.w).toBeGreaterThanOrEqual(1000);
-      for (const it of cycle.items) {
-        expect(it.x + it.w <= open.x || it.x >= open.x + open.w).toBe(true);
-      }
-    }
-    // the wreck zone flanks its gap with its own themed subset
-    const seg = cycle.segments.find((s) => s.zone === 'shipwreck')!;
-    const flank = cycle.items.filter(
-      (it) => it.x >= seg.x && it.x < seg.x + seg.w && (it.part === 0 || it.part === 3),
-    );
-    expect(flank.length).toBeGreaterThan(0);
-  });
-
-  it('keeps signature parts a screen apart', () => {
-    const cycle = roll(3);
-    const sightings = cycle.items.filter((it) => it.part === 2).map((it) => it.x);
-    for (let i = 1; i < sightings.length; i++) {
-      expect(sightings[i] - sightings[i - 1]).toBeGreaterThanOrEqual(2200 - 500);
-    }
-  });
-
-  it('survives degenerate pools without hanging', () => {
-    const empty = buildReefCycle([], scatter, { minWidth: 10, maxWidth: 20 }, seededRandom(1));
-    expect(empty.width).toBe(1);
-    expect(empty.items).toHaveLength(0);
-    const single = buildReefCycle(
-      [parts[0]],
-      [],
-      { minWidth: 100, maxWidth: 120 },
-      seededRandom(1),
-    );
-    expect(single.width).toBeGreaterThanOrEqual(6000);
-    expect(single.items.every((it) => it.part === 0)).toBe(true);
-  });
-});
-
-describe('the field cycle', () => {
-  const parts: KitPartSize[] = [
-    { w: 640, h: 400 },
-    { w: 640, h: 480 },
-    { w: 640, h: 640 },
-    { w: 512, h: 380 },
-    { w: 640, h: 500 },
-    { w: 640, h: 560 },
-    { w: 512, h: 360 },
-    { w: 512, h: 420 },
-  ];
-  const regions: FieldRegionOpt[] = [
-    {
-      name: 'nebula',
-      minLength: 500,
-      maxLength: 680,
-      parts: [0, 1, 4, 3],
-      light: 0.25,
-      tint: '#5a3fae',
-      density: 0.8,
-    },
-    {
-      name: 'giant',
-      minLength: 1250,
-      maxLength: 1500,
-      parts: [2, 5],
-      light: 0.05,
-      gap: {
-        minLength: 900,
-        maxLength: 1100,
-        art: 'giant.png',
-        y: 0.44,
-        beacons: [{ x: 0.5, y: 0.5 }],
-      },
-    },
-    { name: 'belt', minLength: 520, maxLength: 700, parts: [6, 7], density: 0.9 },
-    {
-      name: 'deep',
-      minLength: 1100,
-      maxLength: 1300,
-      parts: [4, 0, 1],
-      light: -0.75,
-      density: 0.3,
-      gap: { minLength: 800, maxLength: 1000, art: 'hole.png', y: 0.46 },
-    },
-  ];
-  const roll = (seed: number) =>
-    buildFieldCycle(
-      parts,
-      {
-        minWidth: 140,
-        maxWidth: 320,
-        bandTop: 54,
-        bandBottom: 1026,
-        signature: new Set([4]),
-        spin: new Set([6, 7]),
-        regions,
-        cycleMin: 3400,
-      },
-      seededRandom(seed),
-    );
-
-  it('rolls a long cycle of floating parts with no repeated neighbours', () => {
-    const cycle = roll(7);
-    expect(cycle.width).toBeGreaterThanOrEqual(3400);
-    expect(cycle.items.length).toBeGreaterThan(8);
-    for (let i = 1; i < cycle.items.length; i++) {
-      expect(cycle.items[i].part).not.toBe(cycle.items[i - 1].part);
-    }
-    // and not across the seam either
-    expect(cycle.items[cycle.items.length - 1].part).not.toBe(cycle.items[0].part);
-    for (const it of cycle.items) {
-      const p = parts[it.part];
-      expect(it.h).toBeCloseTo((it.w * p.h) / p.w, 5);
-      // every part floats whole inside the band
-      expect(it.y - it.h / 2).toBeGreaterThanOrEqual(54 - 0.01);
-      expect(it.y + it.h / 2).toBeLessThanOrEqual(1026 + 0.01);
-      expect(it.light).toBeGreaterThanOrEqual(-1);
-      expect(it.light).toBeLessThanOrEqual(1);
-    }
-  });
-
-  it('is deterministic: the same seed rolls the same field', () => {
-    expect(roll(11)).toEqual(roll(11));
-    expect(roll(11).items.map((i) => i.part)).not.toEqual(roll(12).items.map((i) => i.part));
-  });
-
-  it('lays regions in passes, never back to back, easing the light', () => {
-    const cycle = roll(7);
-    const names = cycle.segments.map((s) => s.region);
-    expect(names).toContain('giant');
-    expect(names).toContain('deep');
-    for (let i = 1; i < names.length; i++) expect(names[i]).not.toBe(names[i - 1]);
-    const segAt = (x: number) => cycle.segments.find((s) => x >= s.x && x < s.x + s.w);
-    const deepItems = cycle.items.filter((it) => segAt(it.x)?.region === 'deep');
-    const nebulaItems = cycle.items.filter((it) => segAt(it.x)?.region === 'nebula');
-    expect(nebulaItems.length).toBeGreaterThan(0);
-    const mean = (xs: FieldItem[]) => xs.reduce((a, b) => a + b.light, 0) / xs.length;
-    if (deepItems.length) expect(mean(deepItems)).toBeLessThan(-0.2);
-    expect(mean(nebulaItems)).toBeGreaterThan(0.05);
-  });
-
-  it('keeps the hero gaps open: guaranteed places, clear of parts', () => {
-    const cycle = roll(7);
-    const arts = cycle.opens.map((o) => o.art);
-    expect(arts).toContain('giant.png');
-    expect(arts).toContain('hole.png');
-    for (const open of cycle.opens) {
-      expect(open.w).toBeGreaterThanOrEqual(800);
-      // the hero floats at its own height, in scene units
-      expect(open.y).toBeGreaterThan(0);
-      expect(open.y).toBeLessThan(1080);
-      for (const it of cycle.items) {
-        expect(it.x + it.w <= open.x || it.x >= open.x + open.w).toBe(true);
-      }
-    }
-    const giant = cycle.opens.find((o) => o.art === 'giant.png')!;
-    expect(giant.beacons).toHaveLength(1);
-    expect(giant.y).toBeCloseTo(0.44 * 1080, 5);
-  });
-
-  it('tumbles only the parts marked for it', () => {
-    const cycle = roll(7);
-    for (const it of cycle.items) {
-      if (it.part === 6 || it.part === 7) expect(it.spin).not.toBe(0);
-      else expect(it.spin).toBe(0);
-    }
-  });
-
-  it('keeps signature parts a long scroll apart', () => {
-    const cycle = roll(3);
-    const sightings = cycle.items.filter((it) => it.part === 4).map((it) => it.x);
-    for (let i = 1; i < sightings.length; i++) {
-      expect(sightings[i] - sightings[i - 1]).toBeGreaterThanOrEqual(2200 - 600);
-    }
-  });
-
-  it('deals the belt without replacement: no rock comes straight back around', () => {
-    // the v4 voyage shipped the same asteroid twice side by side:
-    // the roller only avoided the immediate neighbour, so a part
-    // could reappear inside its own cluster. the pool is now
-    // dealt like a deck: after each appearance a part sits out
-    // the next FIELD_REPEAT_DEALS deals, so at least that many
-    // other rocks stand between two sightings of the same one
-    const rocks: KitPartSize[] = Array.from({ length: 8 }, (_, i) => ({
-      w: 512,
-      h: 360 + i * 24,
-    }));
-    for (const seed of [3, 7, 12, 21, 42]) {
-      const cycle = buildFieldCycle(
-        rocks,
-        {
-          minWidth: 80,
-          maxWidth: 260,
-          bandTop: 65,
-          bandBottom: 1015,
-          cycleMin: 3200,
-          regions: [
-            {
-              name: 'belt',
-              minLength: 3000,
-              maxLength: 3400,
-              parts: [0, 1, 2, 3, 4, 5, 6, 7],
-              density: 0.95,
-            },
-          ],
-        },
-        seededRandom(seed),
-      );
-      expect(cycle.items.length).toBeGreaterThan(12);
-      const lastSeen = new Map<number, number>();
-      cycle.items.forEach((it, idx) => {
-        const prev = lastSeen.get(it.part);
-        if (prev !== undefined) {
-          expect(idx - prev).toBeGreaterThan(FIELD_REPEAT_DEALS);
-        }
-        lastSeen.set(it.part, idx);
-      });
-    }
-  });
-
-  it('the depth rule geometry: a hero footprint and what meets it', () => {
-    // a 1000-wide open centered at y 475 with 4:3 art stands
-    // 750 tall: its footprint runs 100..850 up the frame
-    const hero = heroRectAt(200, 1000, 475, 1200, 900);
-    expect(hero).toEqual({ x: 200, y: 100, w: 1000, h: 750 });
-    // a part box crossing the disc meets it; one parked clear
-    // above the rings does not, and edges merely touching pass
-    expect(rectsOverlap({ x: 300, y: 400, w: 120, h: 120 }, hero)).toBe(true);
-    expect(rectsOverlap({ x: 300, y: 0, w: 120, h: 90 }, hero)).toBe(false);
-    expect(rectsOverlap({ x: 80, y: 400, w: 120, h: 120 }, hero)).toBe(false);
-    expect(rectsOverlap({ x: 300, y: 850, w: 120, h: 120 }, hero)).toBe(false);
-  });
-
-  it('survives degenerate pools and sliver widths without hanging', () => {
-    const empty = buildFieldCycle(
-      [],
-      { minWidth: 10, maxWidth: 20, bandTop: 0, bandBottom: 1080 },
-      seededRandom(1),
-    );
-    expect(empty.width).toBe(1);
-    expect(empty.items).toHaveLength(0);
-    const single = buildFieldCycle(
-      [parts[0]],
-      { minWidth: 100, maxWidth: 120, bandTop: 0, bandBottom: 1080, cycleMin: 3000 },
-      seededRandom(1),
-    );
-    expect(single.width).toBeGreaterThanOrEqual(3000);
-    expect(single.items.every((it) => it.part === 0)).toBe(true);
-    // sliver widths at full density: the cap, not the cycle length,
-    // is what stops the fill — the reef's hang lesson
-    const capped = buildFieldCycle(
-      parts,
-      {
-        minWidth: 0.001,
-        maxWidth: 0.002,
-        bandTop: 0,
-        bandBottom: 1080,
-        cycleMin: 3400,
-        regions: [{ name: 'dense', minLength: 3000, maxLength: 3400, density: 1 }],
-      },
-      seededRandom(3),
-    );
-    expect(capped.items.length).toBe(FIELD_ITEM_CAP);
-  });
-
-  it('a hostile roll cannot stack the multipliers past the scene bound', () => {
-    // the cleaner's width cap (8192), a region's top scale (1.8)
-    // and the spin diagonal stack multiplicatively: unclamped, one
-    // item would measure ~14,700 wide and ask the scratch canvas
-    // for a ~20,800² backing. the roll clamps to the scene bound
-    // instead — the M1 fix — so no item a manifest can describe
-    // ever measures past it in either dimension
-    const parts: KitPartSize[] = [
-      { w: 100, h: 100 },
-      { w: 100, h: 40 },
-    ];
-    const cycle = buildFieldCycle(
-      parts,
-      {
-        minWidth: MAX_SCENE_DIM,
-        maxWidth: MAX_SCENE_DIM,
-        bandTop: 0,
-        bandBottom: 1080,
-        cycleMin: 3400,
-        regions: [
-          {
-            name: 'huge',
-            minLength: 3000,
-            maxLength: 3400,
-            scale: 1.8,
-            density: 1,
-            parts: [0, 1],
-          },
-        ],
-      },
-      seededRandom(3),
-    );
-    expect(cycle.items.length).toBeGreaterThan(0);
-    for (const it of cycle.items) {
-      expect(it.w).toBeLessThanOrEqual(MAX_SCENE_DIM);
-      expect(it.h).toBeLessThanOrEqual(MAX_SCENE_DIM);
-      // and the diagonal the draw path boxes it in stays bounded
-      // by the same scene cap the scratch canvas clamps to
-      expect(Math.hypot(it.w, it.h)).toBeGreaterThan(0);
-    }
-  });
-});
-
-describe('the bait school ribbon', () => {
-  it('measures the ribbon, not the fish', () => {
-    expect(schoolLength(1, 34)).toBe(34);
-    expect(schoolLength(26, 34)).toBe(25 * SCHOOL_SPACING + 34);
-    expect(schoolLength(0, 34)).toBe(34);
-  });
-
-  it('wraps by ribbon length in the sprite step', () => {
-    const len = schoolLength(26, 34);
-    // a school whose tail has not cleared the right edge has not left
-    expect(spriteStep(1920 + len / 2 - 10, -30, 0.1, len, 1920)).not.toBe(1920 + len / 2);
-    const wrapped = spriteStep(-len / 2 - 40, -30, 0.1, len, 1920);
-    expect(wrapped).toBe(1920 + len / 2);
-  });
-});
-
 describe('the v4 fix round', () => {
   it('feather math: full strength inside the feather, nothing at the edge', () => {
     // the feather runs 12% of the smaller dimension
@@ -2136,7 +1504,13 @@ describe('the v4 fix round', () => {
           image: '',
           speed: 3,
           height: 300,
-          reef: { parts: ['a.png', 'b.png', 'c.png'], minWidth: 200, maxWidth: 300 },
+          kitbash: {
+            bases: ['a.png'],
+            mids: ['b.png'],
+            roofs: ['c.png'],
+            minWidth: 200,
+            maxWidth: 300,
+          },
         },
       ],
       sprites: [],
@@ -2219,56 +1593,6 @@ describe('the v4 fix round', () => {
     // the second bell def found its first look already on screen
     // and dealt the other one instead
     expect(bells[1].img).toBe(bellA);
-  });
-
-  it('the reef roller caps its items and terminates on sliver widths', () => {
-    // a caller that bypasses the cleaner's floors entirely: widths
-    // a thousandth of a unit would need millions of clusters to
-    // fill a cycle — the cap stops the roll instead
-    const cycle = buildReefCycle(parts6, [], { minWidth: 0.001, maxWidth: 0.002 }, seededRandom(3));
-    expect(cycle.items.length).toBeLessThanOrEqual(REEF_ITEM_CAP);
-    const zoned = buildReefCycle(
-      parts6,
-      [],
-      {
-        minWidth: 0.001,
-        maxWidth: 0.002,
-        zones: [{ name: 'z', minLength: 500, maxLength: 600 }],
-      },
-      seededRandom(3),
-    );
-    expect(zoned.items.length).toBeLessThanOrEqual(REEF_ITEM_CAP);
-  });
-
-  it('reef clusters fit their band unless flagged tall', () => {
-    const tallParts: KitPartSize[] = [
-      { w: 400, h: 900 }, // aspect 2.25: a fan that wants to tower
-      { w: 400, h: 300 },
-      { w: 500, h: 350 },
-    ];
-    const capped = buildReefCycle(
-      tallParts,
-      [],
-      { minWidth: 300, maxWidth: 400, heightCap: 500 },
-      seededRandom(5),
-    );
-    for (const it of capped.items) {
-      expect(it.h).toBeLessThanOrEqual(500 + 1e-9);
-      // the cap preserves aspect: height is still width x aspect
-      const p = tallParts[it.part];
-      expect(it.h).toBeCloseTo((it.w * p.h) / p.w, 5);
-    }
-    // the flagged part keeps its reach
-    const exempt = buildReefCycle(
-      tallParts,
-      [],
-      { minWidth: 300, maxWidth: 400, heightCap: 500, tall: new Set([0]) },
-      seededRandom(5),
-    );
-    expect(exempt.items.some((it) => it.part === 0 && it.h > 500)).toBe(true);
-    for (const it of exempt.items) {
-      if (it.part !== 0) expect(it.h).toBeLessThanOrEqual(500 + 1e-9);
-    }
   });
 
   it('cycleMin shortens a kitbash cycle to minutes, not most of an hour', () => {

@@ -4,6 +4,8 @@ stops that release being grabbed again."""
 
 from __future__ import annotations
 
+import time
+
 from core.games.service import GamesLibrary
 
 
@@ -75,7 +77,12 @@ def test_a_download_the_client_lost_closes_when_owned_or_fails_after_the_wait(li
         st = conn.execute("SELECT status FROM game_download_jobs WHERE id = ?", (job["id"],)).fetchone()[0]
     assert st == "failed"
     # past the wait, a lost download that isn't owned fails (and retries)
-    acq._progress_marks[b["id"]] = (-1.0, "gone", -1e9)
+    # (the clock is on the row: gone for three hours of watching, past the
+    # two-hour wait, in a process that's been up a while)
+    now = time.time()
+    db.update_download(b["id"], {"progress_at": now - 3 * 3600, "progress_mark": -1.0,
+                                 "stuck_kind": "gone", "clock_unit": "pct", "last_checked_at": now})
+    acq._first_poll_at = now - 3600
     acq.poll_active_downloads()
     assert db.get_download(b["id"])["status"] != "downloading"
 

@@ -33,7 +33,7 @@ def locate(item_id: str) -> Source:
                       "dynamic_range": None, "runtime_seconds": duration},
              "title": row.get("user_title") or row.get("title")}
     private = {"video_codec": row.get("video_codec"), "audio_codec": row.get("audio_codec"),
-               "height": row.get("height"), "dynamic_range": None}
+               "height": row.get("height"), "width": row.get("width"), "dynamic_range": None}
     local = home_media.local_path(db, row)
     if local:
         return Source("file", mime_for(local), path=local, duration=duration, verdict=verdict,

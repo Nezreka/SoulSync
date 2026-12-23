@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   buildLine,
   canSavePicks,
@@ -42,6 +44,7 @@ function say(message: string, kind: 'success' | 'error' | 'info') {
 }
 
 export function StarterBanner() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [gone, setGone] = useState(false);
@@ -77,7 +80,12 @@ export function StarterBanner() {
       for (const key of FED_SHELVES) void queryClient.invalidateQueries({ queryKey: [...key] });
     }
     if (build.state === 'done' && lastDone.current > 0 && lastDone.current < build.total) {
-      say('Your first picks are in. Scroll down to see them.', 'success');
+      say(
+        i18nT('discover.starterBanner.picksIn', {
+          defaultValue: 'Your first picks are in. Scroll down to see them.',
+        }),
+        'success',
+      );
     }
     lastDone.current = build.state === 'running' ? build.done : -1;
   }, [data?.build, queryClient]);
@@ -105,7 +113,12 @@ export function StarterBanner() {
     setGone(true);
     if (!(await dismissStarter())) {
       setGone(false);
-      say("Couldn't hide that. Try again.", 'error');
+      say(
+        i18nT('discover.starterBanner.hideFailed', {
+          defaultValue: "Couldn't hide that. Try again.",
+        }),
+        'error',
+      );
       return;
     }
     queryClient.setQueryData(STARTER_KEY, { ...data, dismissed: true, show_banner: false });
@@ -113,16 +126,30 @@ export function StarterBanner() {
 
   return (
     <>
-      <section className="dsc-starter" aria-label="Make Discover yours">
+      <section
+        className="dsc-starter"
+        aria-label={t('discover.starterBanner.makeYours', { defaultValue: 'Make Discover yours' })}
+      >
         <div className="dsc-starter-glow" aria-hidden="true" />
         <div className="dsc-starter-main">
-          <span className="dsc-pulse-eyebrow">Make Discover yours</span>
+          <span className="dsc-pulse-eyebrow">
+            {t('discover.starterBanner.makeYours', { defaultValue: 'Make Discover yours' })}
+          </span>
           <h2 className="dsc-starter-title">
-            {building ? 'Your first picks are on the way' : 'Tell SoulSync what you love'}
+            {building
+              ? t('discover.starterBanner.buildingTitle', {
+                  defaultValue: 'Your first picks are on the way',
+                })
+              : t('discover.starterBanner.tellTitle', {
+                  defaultValue: 'Tell SoulSync what you love',
+                })}
           </h2>
           <p className="dsc-starter-lede">
             {line ??
-              "Until it knows your taste, Discover shows what's trending. Each of these makes it yours."}
+              t('discover.starterBanner.lede', {
+                defaultValue:
+                  "Until it knows your taste, Discover shows what's trending. Each of these makes it yours.",
+              })}
           </p>
           {building ? (
             <div
@@ -131,7 +158,9 @@ export function StarterBanner() {
               aria-valuemin={0}
               aria-valuemax={data.build.total || 1}
               aria-valuenow={data.build.done}
-              aria-label="Building your first picks"
+              aria-label={t('discover.starterBanner.buildingAria', {
+                defaultValue: 'Building your first picks',
+              })}
             >
               <span
                 style={{
@@ -176,7 +205,11 @@ export function StarterBanner() {
               <span style={{ ['--starter-fill' as string]: `${fill * 100}%` }} />
             </span>
             <span className="dsc-starter-meter-label">
-              {Math.min(data.seeds, data.threshold)} of {data.threshold} artists known
+              {t('discover.starterBanner.seedsKnown', {
+                defaultValue: '{{known}} of {{threshold}} artists known',
+                known: Math.min(data.seeds, data.threshold),
+                threshold: data.threshold,
+              })}
             </span>
           </div>
         </div>
@@ -184,8 +217,8 @@ export function StarterBanner() {
           <button
             type="button"
             className="dsc-starter-dismiss"
-            aria-label="Hide this"
-            title="Not now"
+            aria-label={t('discover.starterBanner.hideAria', { defaultValue: 'Hide this' })}
+            title={t('discover.starterBanner.notNow', { defaultValue: 'Not now' })}
             onClick={() => void dismiss()}
           >
             ×
@@ -221,6 +254,7 @@ export interface ArtistPickerProps {
  * first build at once.
  */
 export function ArtistPicker({ alreadyPicked = [], onClose, onSaved }: ArtistPickerProps) {
+  const { t } = useTranslation();
   const [genre, setGenre] = useState(0);
   const [typed, setTyped] = useState('');
   const [query, setQuery] = useState('');
@@ -230,8 +264,8 @@ export function ArtistPicker({ alreadyPicked = [], onClose, onSaved }: ArtistPic
 
   // search as you type, without a request per keystroke
   useEffect(() => {
-    const t = setTimeout(() => setQuery(typed.trim()), 300);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setQuery(typed.trim()), 300);
+    return () => clearTimeout(timer);
   }, [typed]);
 
   useEffect(() => {
@@ -261,10 +295,22 @@ export function ArtistPicker({ alreadyPicked = [], onClose, onSaved }: ArtistPic
     const result = await savePicks(selected);
     setSaving(false);
     if (!result.success || !result.build) {
-      say(result.error || 'Could not save your picks', 'error');
+      say(
+        result.error ||
+          i18nT('discover.starterBanner.saveFailed', {
+            defaultValue: 'Could not save your picks',
+          }),
+        'error',
+      );
       return;
     }
-    say(`Saved ${selected.length} artists. Building your first picks now.`, 'success');
+    say(
+      i18nT('discover.starterBanner.savedPicks', {
+        count: selected.length,
+        defaultValue: 'Saved {{count}} artists. Building your first picks now.',
+      }),
+      'success',
+    );
     onSaved(result.build);
   };
 
@@ -277,17 +323,32 @@ export function ArtistPicker({ alreadyPicked = [], onClose, onSaved }: ArtistPic
         className="dsc-picker"
         role="dialog"
         aria-modal="true"
-        aria-label="Pick artists you love"
+        aria-label={t('discover.starterBanner.pickTitle', {
+          defaultValue: 'Pick artists you love',
+        })}
       >
         <header className="dsc-picker-head">
           <div>
-            <span className="dsc-pulse-eyebrow">Make Discover yours</span>
-            <h2>Pick artists you love</h2>
+            <span className="dsc-pulse-eyebrow">
+              {t('discover.starterBanner.makeYours', { defaultValue: 'Make Discover yours' })}
+            </span>
+            <h2>
+              {t('discover.starterBanner.pickTitle', { defaultValue: 'Pick artists you love' })}
+            </h2>
             <p>
-              Choose {MIN_PICKS} or more. Discover builds your first picks from them right away.
+              {t('discover.starterBanner.chooseMin', {
+                defaultValue:
+                  'Choose {{min}} or more. Discover builds your first picks from them right away.',
+                min: MIN_PICKS,
+              })}
             </p>
           </div>
-          <button type="button" className="dsc-picker-close" aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            className="dsc-picker-close"
+            aria-label={t('discover.starterBanner.close', { defaultValue: 'Close' })}
+            onClick={onClose}
+          >
             ×
           </button>
         </header>
@@ -297,13 +358,23 @@ export function ArtistPicker({ alreadyPicked = [], onClose, onSaved }: ArtistPic
             ref={searchRef}
             type="search"
             className="dsc-picker-search"
-            placeholder="Search for an artist"
-            aria-label="Search for an artist"
+            placeholder={t('discover.starterBanner.searchArtist', {
+              defaultValue: 'Search for an artist',
+            })}
+            aria-label={t('discover.starterBanner.searchArtist', {
+              defaultValue: 'Search for an artist',
+            })}
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
           />
           {!query ? (
-            <div className="dsc-picker-genres" role="tablist" aria-label="Popular by genre">
+            <div
+              className="dsc-picker-genres"
+              role="tablist"
+              aria-label={t('discover.starterBanner.popularByGenre', {
+                defaultValue: 'Popular by genre',
+              })}
+            >
               {genres.map((g) => (
                 <button
                   key={g.id}
@@ -322,11 +393,24 @@ export function ArtistPicker({ alreadyPicked = [], onClose, onSaved }: ArtistPic
 
         <div className="dsc-picker-grid" aria-busy={artists.isPending}>
           {artists.isPending ? (
-            <p className="dsc-picker-note">Loading artists…</p>
+            <p className="dsc-picker-note">
+              {t('discover.starterBanner.loadingArtists', { defaultValue: 'Loading artists…' })}
+            </p>
           ) : artists.isError ? (
-            <p className="dsc-picker-note">Couldn't load artists. Try another genre or search.</p>
+            <p className="dsc-picker-note">
+              {t('discover.starterBanner.loadArtistsFailed', {
+                defaultValue: "Couldn't load artists. Try another genre or search.",
+              })}
+            </p>
           ) : (artists.data?.artists ?? []).length === 0 ? (
-            <p className="dsc-picker-note">No artists found{query ? ` for "${query}"` : ''}.</p>
+            <p className="dsc-picker-note">
+              {query
+                ? t('discover.starterBanner.noArtistsFor', {
+                    defaultValue: 'No artists found for "{{query}}".',
+                    query,
+                  })
+                : t('discover.starterBanner.noArtists', { defaultValue: 'No artists found.' })}
+            </p>
           ) : (
             (artists.data?.artists ?? []).map((artist) => {
               const key = pickKey(artist);
@@ -339,7 +423,13 @@ export function ArtistPicker({ alreadyPicked = [], onClose, onSaved }: ArtistPic
                   className={`dsc-picker-artist${on ? ' is-on' : ''}`}
                   aria-pressed={on}
                   disabled={had}
-                  title={had ? 'Already picked' : undefined}
+                  title={
+                    had
+                      ? t('discover.starterBanner.alreadyPicked', {
+                          defaultValue: 'Already picked',
+                        })
+                      : undefined
+                  }
                   onClick={() => setSelected((s) => togglePick(s, artist))}
                 >
                   <span className="dsc-picker-art">
@@ -380,7 +470,11 @@ export function ArtistPicker({ alreadyPicked = [], onClose, onSaved }: ArtistPic
             disabled={!canSavePicks(total) || !selected.length || saving}
             onClick={() => void save()}
           >
-            {saving ? 'Saving…' : 'Build my Discover'}
+            {saving
+              ? t('discover.starterBanner.saving', { defaultValue: 'Saving…' })
+              : t('discover.starterBanner.buildMyDiscover', {
+                  defaultValue: 'Build my Discover',
+                })}
           </button>
         </footer>
       </div>

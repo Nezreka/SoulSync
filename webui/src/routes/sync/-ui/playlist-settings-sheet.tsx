@@ -11,6 +11,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { MirroredPlaylistRow } from '../-sync.mirrored';
 
 import {
@@ -19,12 +21,14 @@ import {
   rotationSummary,
   type RotationPreview,
 } from '../-sync.rotation';
+import { useLeftOut } from '../../../features/left-out/left-out';
 import {
   fetchPlaylistWishlistCount,
   isUserPlaylist,
   LIKED_SOURCE_ID,
   removePlaylistWishlist,
 } from '../../../features/playlists/user-playlists';
+import { isMadeHere } from '../../../features/smart-playlists/smart-playlists';
 import styles from './playlists.module.css';
 
 export interface PlaylistSettingsSheetProps {
@@ -67,6 +71,45 @@ export interface PlaylistSettingsSheetProps {
   onClose: () => void;
 }
 
+/** its plays count, they just don't shape what you're recommended. not with
+ *  "don't count plays" on: then there is nothing left to keep out */
+function TasteRow({
+  playlistId,
+  name,
+  silent,
+}: {
+  playlistId: number;
+  name: string;
+  silent: boolean;
+}) {
+  const { t } = useTranslation();
+  const taste = useLeftOut({ kind: 'playlist', name, key: playlistId });
+  if (!taste.offered) return null;
+  return (
+    <div className={styles.row}>
+      <div className={styles.rowText}>
+        <div className={styles.rowTitle}>{taste.label}</div>
+        <div className={styles.rowDesc}>
+          {t('sync.playlist.tasteRowDesc', {
+            defaultValue:
+              "Songs you play from here still count in your history, stats and scrobbles. They don't shape your mixes, radio or recommendations",
+          })}
+        </div>
+      </div>
+      <label className={styles.switch}>
+        <input
+          type="checkbox"
+          aria-label={taste.label}
+          checked={taste.out || silent}
+          disabled={taste.busy || silent}
+          onChange={() => void taste.toggle()}
+        />
+        <span />
+      </label>
+    </div>
+  );
+}
+
 export function PlaylistSettingsSheet({
   row,
   name,
@@ -92,6 +135,7 @@ export function PlaylistSettingsSheet({
   onDelete,
   onClose,
 }: PlaylistSettingsSheetProps) {
+  const { t } = useTranslation();
   const own = isUserPlaylist(row);
   const [draft, setDraft] = useState(row.custom_name ?? '');
   // what was last saved from here: a rename then a clear in one sitting must
@@ -174,19 +218,40 @@ export function PlaylistSettingsSheet({
   }, [showWish, rowId]);
   const removeWish = async () => {
     const ok = await window.showConfirmDialog?.({
-      title: `Remove ${wishCount} songs from your wishlist?`,
-      message: `Every song "${name}" put on your wishlist comes off it, and its syncs won't add them again for a while. Songs that already downloaded stay.`,
-      confirmText: 'Remove',
+      title: t('sync.playlist.removeFromWishlistTitle', {
+        defaultValue: 'Remove {{count}} songs from your wishlist?',
+        count: wishCount,
+        hasCount: true,
+      }),
+      message: t('sync.playlist.removeFromWishlistMessage', {
+        defaultValue:
+          'Every song "{{name}}" put on your wishlist comes off it, and its syncs won\'t add them again for a while. Songs that already downloaded stay.',
+        name,
+      }),
+      confirmText: t('sync.playlist.remove', { defaultValue: 'Remove' }),
       destructive: true,
     });
     if (!ok) return;
     setWishBusy(true);
     try {
       const removed = await removePlaylistWishlist(rowId);
-      window.showToast?.(`Removed ${removed} songs from your wishlist`, 'success');
+      window.showToast?.(
+        t('sync.playlist.removedFromWishlist', {
+          defaultValue: 'Removed {{count}} songs from your wishlist',
+          count: removed,
+          hasCount: true,
+        }),
+        'success',
+      );
       setWishCount(await fetchPlaylistWishlistCount(rowId));
     } catch (err) {
-      window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      window.showToast?.(
+        t('sync.playlist.errorPrefix', {
+          defaultValue: 'Error: {{message}}',
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        'error',
+      );
     } finally {
       setWishBusy(false);
     }
@@ -198,7 +263,7 @@ export function PlaylistSettingsSheet({
       <button
         type="button"
         className={styles.scrim}
-        aria-label="Close settings"
+        aria-label={t('sync.playlist.closeSettings', { defaultValue: 'Close settings' })}
         tabIndex={-1}
         onClick={onClose}
       />
@@ -206,11 +271,16 @@ export function PlaylistSettingsSheet({
         className={`playlist-settings-sheet ${styles.sheet}`}
         role="dialog"
         aria-modal="true"
-        aria-label={`Settings for ${name}`}
+        aria-label={t('sync.playlist.settingsFor', {
+          defaultValue: 'Settings for {{name}}',
+          name,
+        })}
       >
         <div className={styles.sheetHead}>
           <div>
-            <h2 className={styles.sheetTitle}>Settings</h2>
+            <h2 className={styles.sheetTitle}>
+              {t('sync.playlist.settings', { defaultValue: 'Settings' })}
+            </h2>
             <p className={styles.sheetSub}>{name}</p>
           </div>
           <button
@@ -221,21 +291,30 @@ export function PlaylistSettingsSheet({
               onClose();
             }}
           >
-            Done
+            {t('sync.playlist.done', { defaultValue: 'Done' })}
           </button>
         </div>
 
         <div className={styles.group}>
           <div className={styles.row}>
             <div className={styles.rowText}>
-              <div className={styles.rowTitle}>Name</div>
+              <div className={styles.rowTitle}>
+                {t('sync.playlist.name', { defaultValue: 'Name' })}
+              </div>
               <div className={styles.rowDesc}>
-                {own ? 'Shown here and on your server' : `Leave blank to use “${row.name ?? ''}”`}
+                {own
+                  ? t('sync.playlist.nameShownHereAndServer', {
+                      defaultValue: 'Shown here and on your server',
+                    })
+                  : t('sync.playlist.nameLeaveBlank', {
+                      defaultValue: 'Leave blank to use “{{name}}”',
+                      name: row.name ?? '',
+                    })}
               </div>
             </div>
             <input
               className={styles.field}
-              aria-label="Name"
+              aria-label={t('sync.playlist.name', { defaultValue: 'Name' })}
               value={draft}
               placeholder={row.name ?? ''}
               onChange={(e) => setDraft(e.target.value)}
@@ -248,29 +327,43 @@ export function PlaylistSettingsSheet({
           {onGenerateCover ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Cover art</div>
-                <div className={styles.rowDesc}>A new cover from its genres and mood</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.coverArt', { defaultValue: 'Cover art' })}
+                </div>
+                <div className={styles.rowDesc}>
+                  {t('sync.playlist.coverArtDesc', {
+                    defaultValue: 'A new cover from its genres and mood',
+                  })}
+                </div>
               </div>
               <button type="button" className={styles.link} onClick={onGenerateCover}>
-                Generate cover art
+                {t('sync.playlist.generateCoverArt', { defaultValue: 'Generate cover art' })}
               </button>
             </div>
           ) : null}
           {onUploadCover ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Your own cover</div>
-                <div className={styles.rowDesc}>A JPG, PNG or WebP from this device</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.yourOwnCover', { defaultValue: 'Your own cover' })}
+                </div>
+                <div className={styles.rowDesc}>
+                  {t('sync.playlist.yourOwnCoverDesc', {
+                    defaultValue: 'A JPG, PNG or WebP from this device',
+                  })}
+                </div>
               </div>
               {/* the cover menu on the playlist had this; Settings, where the
                   other two cover actions are, did not */}
               <label className={styles.link}>
-                Upload artwork
+                {t('sync.playlist.uploadArtwork', { defaultValue: 'Upload artwork' })}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   hidden
-                  aria-label="Upload artwork"
+                  aria-label={t('sync.playlist.uploadArtwork', {
+                    defaultValue: 'Upload artwork',
+                  })}
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = '';
@@ -284,16 +377,24 @@ export function PlaylistSettingsSheet({
             <div className={styles.row}>
               <div className={styles.rowText}>
                 <div className={styles.rowTitle}>
-                  {row.source_image_url ? 'Original cover' : 'Your cover'}
+                  {row.source_image_url
+                    ? t('sync.playlist.originalCover', { defaultValue: 'Original cover' })
+                    : t('sync.playlist.yourCover', { defaultValue: 'Your cover' })}
                 </div>
                 <div className={styles.rowDesc}>
                   {row.source_image_url
-                    ? 'Put back the cover it came with'
-                    : 'Back to the collage of its songs'}
+                    ? t('sync.playlist.restoreOriginalDesc', {
+                        defaultValue: 'Put back the cover it came with',
+                      })
+                    : t('sync.playlist.removeCoverDesc', {
+                        defaultValue: 'Back to the collage of its songs',
+                      })}
                 </div>
               </div>
               <button type="button" className={styles.link} onClick={onRestoreCover}>
-                {row.source_image_url ? 'Restore original' : 'Remove cover'}
+                {row.source_image_url
+                  ? t('sync.playlist.restoreOriginal', { defaultValue: 'Restore original' })
+                  : t('sync.playlist.removeCover', { defaultValue: 'Remove cover' })}
               </button>
             </div>
           ) : null}
@@ -301,20 +402,31 @@ export function PlaylistSettingsSheet({
 
         {onTogglePrivatePlays && !row.is_request_list ? (
           <>
-            <div className={styles.groupLabel}>Listening</div>
+            <div className={styles.groupLabel}>
+              {t('sync.playlist.listening', { defaultValue: 'Listening' })}
+            </div>
             <div className={styles.group}>
+              <TasteRow playlistId={row.id} name={name} silent={Boolean(row.private_plays)} />
               <div className={styles.row}>
                 <div className={styles.rowText}>
-                  <div className={styles.rowTitle}>Don&apos;t count plays from this playlist</div>
+                  <div className={styles.rowTitle}>
+                    {t('sync.playlist.dontCountPlays', {
+                      defaultValue: "Don't count plays from this playlist",
+                    })}
+                  </div>
                   <div className={styles.rowDesc}>
-                    For sleep or kids playlists. Songs you play from here stay out of your history,
-                    stats, mixes and scrobbles
+                    {t('sync.playlist.dontCountPlaysDesc', {
+                      defaultValue:
+                        'For sleep or kids playlists. Songs you play from here stay out of your history, stats, mixes and scrobbles',
+                    })}
                   </div>
                 </div>
                 <label className={styles.switch}>
                   <input
                     type="checkbox"
-                    aria-label="Don't count plays from this playlist"
+                    aria-label={t('sync.playlist.dontCountPlays', {
+                      defaultValue: "Don't count plays from this playlist",
+                    })}
                     checked={Boolean(row.private_plays)}
                     onChange={(e) => onTogglePrivatePlays(e.target.checked)}
                   />
@@ -325,13 +437,21 @@ export function PlaylistSettingsSheet({
           </>
         ) : null}
 
-        <div className={styles.groupLabel}>Syncing</div>
+        <div className={styles.groupLabel}>
+          {t('sync.playlist.syncing', { defaultValue: 'Syncing' })}
+        </div>
         <div className={styles.group}>
           <div className={styles.row}>
             <div className={styles.rowText}>
-              <div className={styles.rowTitle}>Schedule</div>
+              <div className={styles.rowTitle}>
+                {t('sync.playlist.schedule', { defaultValue: 'Schedule' })}
+              </div>
               <div className={styles.rowDesc}>
-                {onSchedule ? scheduleLabel : 'Auto-Sync cannot refresh this source'}
+                {onSchedule
+                  ? scheduleLabel
+                  : t('sync.playlist.autoSyncCannotRefresh', {
+                      defaultValue: 'Auto-Sync cannot refresh this source',
+                    })}
               </div>
             </div>
             {onSchedule ? (
@@ -340,37 +460,65 @@ export function PlaylistSettingsSheet({
                 className={styles.link}
                 onClick={(e) => onSchedule(e.currentTarget)}
               >
-                Change
+                {t('sync.playlist.change', { defaultValue: 'Change' })}
               </button>
             ) : (
-              <span className={styles.rowDesc}>Can’t be scheduled</span>
+              <span className={styles.rowDesc}>
+                {t('sync.playlist.cantBeScheduled', { defaultValue: 'Can’t be scheduled' })}
+              </span>
             )}
           </div>
           <div className={styles.row}>
             <div className={styles.rowText}>
-              <div className={styles.rowTitle}>Sync mode</div>
+              <div className={styles.rowTitle}>
+                {t('sync.playlist.syncMode', { defaultValue: 'Sync mode' })}
+              </div>
               <div className={styles.rowDesc}>
-                What happens on your server when the source changes
+                {t('sync.playlist.syncModeDesc', {
+                  defaultValue: 'What happens on your server when the source changes',
+                })}
               </div>
             </div>
             <select
               className={styles.field}
-              aria-label="Sync mode"
+              aria-label={t('sync.playlist.syncMode', { defaultValue: 'Sync mode' })}
               value={row.sync_mode ?? ''}
               onChange={(e) => onSetSyncMode(e.target.value)}
             >
-              <option value="">Use global setting</option>
-              <option value="reconcile">Reconcile (match the source)</option>
-              <option value="append">Append only (never remove tracks)</option>
-              <option value="replace">Replace (delete and recreate)</option>
+              <option value="">
+                {t('sync.playlist.syncModeGlobal', { defaultValue: 'Use global setting' })}
+              </option>
+              <option value="reconcile">
+                {t('sync.playlist.syncModeReconcile', {
+                  defaultValue: 'Reconcile (match the source)',
+                })}
+              </option>
+              <option value="append">
+                {t('sync.playlist.syncModeAppend', {
+                  defaultValue: 'Append only (never remove tracks)',
+                })}
+              </option>
+              <option value="replace">
+                {t('sync.playlist.syncModeReplace', {
+                  defaultValue: 'Replace (delete and recreate)',
+                })}
+              </option>
             </select>
           </div>
           {showWish && wishCount > 0 ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>On your wishlist from this playlist</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.onWishlistFromPlaylist', {
+                    defaultValue: 'On your wishlist from this playlist',
+                  })}
+                </div>
                 <div className={styles.rowDesc}>
-                  {wishCount} {wishCount === 1 ? 'song' : 'songs'} its syncs added, still waiting
+                  {t('sync.playlist.wishlistWaiting', {
+                    count: wishCount,
+                    defaultValue_one: '{{count}} song its syncs added, still waiting',
+                    defaultValue_other: '{{count}} songs its syncs added, still waiting',
+                  })}
                 </div>
               </div>
               <button
@@ -379,24 +527,38 @@ export function PlaylistSettingsSheet({
                 disabled={wishBusy}
                 onClick={() => void removeWish()}
               >
-                {wishBusy ? 'Removing' : 'Remove them'}
+                {wishBusy
+                  ? t('sync.playlist.removing', { defaultValue: 'Removing' })
+                  : t('sync.playlist.removeThem', { defaultValue: 'Remove them' })}
               </button>
             </div>
           ) : null}
           {onToggleAutoSync && !row.is_request_list ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Sync with all my playlists</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.syncWithAll', {
+                    defaultValue: 'Sync with all my playlists',
+                  })}
+                </div>
                 <div className={styles.rowDesc}>
                   {row.auto_sync === 0 || row.auto_sync === false
-                    ? 'Left out: this mirror was made when you identified the playlist. Turn on to sync it, and get its missing songs, with the rest'
-                    : 'Sync all playlists includes this one, and wishlists its missing songs'}
+                    ? t('sync.playlist.leftOutDesc', {
+                        defaultValue:
+                          'Left out: this mirror was made when you identified the playlist. Turn on to sync it, and get its missing songs, with the rest',
+                      })
+                    : t('sync.playlist.syncWithAllDesc', {
+                        defaultValue:
+                          'Sync all playlists includes this one, and wishlists its missing songs',
+                      })}
                 </div>
               </div>
               <label className={styles.switch}>
                 <input
                   type="checkbox"
-                  aria-label="Sync with all my playlists"
+                  aria-label={t('sync.playlist.syncWithAll', {
+                    defaultValue: 'Sync with all my playlists',
+                  })}
                   checked={!(row.auto_sync === 0 || row.auto_sync === false)}
                   onChange={(e) => onToggleAutoSync(e.target.checked)}
                 />
@@ -407,16 +569,24 @@ export function PlaylistSettingsSheet({
           {onToggleKeepServerEdits && own && !row.is_request_list ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Keep changes made in your music apps</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.keepServerEdits', {
+                    defaultValue: 'Keep changes made in your music apps',
+                  })}
+                </div>
                 <div className={styles.rowDesc}>
-                  Songs added to or removed from this playlist on your server come back here on the
-                  next sync, instead of being undone
+                  {t('sync.playlist.keepServerEditsDesc', {
+                    defaultValue:
+                      'Songs added to or removed from this playlist on your server come back here on the next sync, instead of being undone',
+                  })}
                 </div>
               </div>
               <label className={styles.switch}>
                 <input
                   type="checkbox"
-                  aria-label="Keep changes made in your music apps"
+                  aria-label={t('sync.playlist.keepServerEdits', {
+                    defaultValue: 'Keep changes made in your music apps',
+                  })}
                   checked={Boolean(row.keep_server_edits)}
                   onChange={(e) => onToggleKeepServerEdits(e.target.checked)}
                 />
@@ -426,28 +596,40 @@ export function PlaylistSettingsSheet({
           ) : null}
         </div>
 
-        <div className={styles.groupLabel}>Downloads</div>
+        <div className={styles.groupLabel}>
+          {t('sync.playlist.downloads', { defaultValue: 'Downloads' })}
+        </div>
         <div className={styles.group}>
           {profileHtml ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Quality profile</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.qualityProfile', { defaultValue: 'Quality profile' })}
+                </div>
               </div>
               <span className={styles.profileSlot} dangerouslySetInnerHTML={profileMarkup} />
             </div>
           ) : null}
           <div className={styles.row}>
             <div className={styles.rowText}>
-              <div className={styles.rowTitle}>Organize by playlist</div>
+              <div className={styles.rowTitle}>
+                {t('sync.playlist.organizeByPlaylist', {
+                  defaultValue: 'Organize by playlist',
+                })}
+              </div>
               <div className={styles.rowDesc}>
-                Downloads go into a folder named after this playlist. Missed tracks download
-                directly instead of going to the wishlist
+                {t('sync.playlist.organizeByPlaylistDesc', {
+                  defaultValue:
+                    'Downloads go into a folder named after this playlist. Missed tracks download directly instead of going to the wishlist',
+                })}
               </div>
             </div>
             <label className={styles.switch}>
               <input
                 type="checkbox"
-                aria-label="Organize by playlist"
+                aria-label={t('sync.playlist.organizeByPlaylist', {
+                  defaultValue: 'Organize by playlist',
+                })}
                 checked={Boolean(row.organize_by_playlist)}
                 onChange={(e) => onToggleOrganize(e.target.checked)}
               />
@@ -457,10 +639,14 @@ export function PlaylistSettingsSheet({
           {canRotate ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Rotating</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.rotating', { defaultValue: 'Rotating' })}
+                </div>
                 <div className={styles.rowDesc}>
-                  Removes a song this playlist downloaded once it leaves the playlist. Songs you
-                  played, favourited or still have in another playlist stay
+                  {t('sync.playlist.rotatingDesc', {
+                    defaultValue:
+                      'Removes a song this playlist downloaded once it leaves the playlist. Songs you played, favourited or still have in another playlist stay',
+                  })}
                 </div>
                 {rotationLine ? (
                   <div className={styles.rowNote} data-testid="rotation-summary">
@@ -471,7 +657,7 @@ export function PlaylistSettingsSheet({
                   <div className={styles.rowNote} data-testid="rotation-status">
                     {rotationState}{' '}
                     <a className={styles.rowNoteLink} href="/tools?job=expired_download_cleaner">
-                      Cleaner settings
+                      {t('sync.playlist.cleanerSettings', { defaultValue: 'Cleaner settings' })}
                     </a>
                   </div>
                 ) : null}
@@ -479,7 +665,7 @@ export function PlaylistSettingsSheet({
               <label className={styles.switch}>
                 <input
                   type="checkbox"
-                  aria-label="Rotating"
+                  aria-label={t('sync.playlist.rotating', { defaultValue: 'Rotating' })}
                   checked={Boolean(row.rotating)}
                   onChange={(e) => onToggleRotating?.(e.target.checked)}
                 />
@@ -490,18 +676,22 @@ export function PlaylistSettingsSheet({
           {onToggleCurated && !own ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Arrange it yourself</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.arrangeYourself', { defaultValue: 'Arrange it yourself' })}
+                </div>
                 <div className={styles.rowDesc}>
-                  Add songs from your library or by name, put them anywhere and reorder the list.
-                  Refreshing keeps your songs and your order, and still brings in what the source
-                  adds. Your server playlist follows this order in any sync mode; with Append only,
-                  songs you add on the server stay next to the song they followed
+                  {t('sync.playlist.arrangeYourselfDesc', {
+                    defaultValue:
+                      'Add songs from your library or by name, put them anywhere and reorder the list. Refreshing keeps your songs and your order, and still brings in what the source adds. Your server playlist follows this order in any sync mode; with Append only, songs you add on the server stay next to the song they followed',
+                  })}
                 </div>
               </div>
               <label className={styles.switch}>
                 <input
                   type="checkbox"
-                  aria-label="Arrange it yourself"
+                  aria-label={t('sync.playlist.arrangeYourself', {
+                    defaultValue: 'Arrange it yourself',
+                  })}
                   checked={Boolean(row.curated)}
                   onChange={(e) => onToggleCurated(e.target.checked)}
                 />
@@ -512,16 +702,24 @@ export function PlaylistSettingsSheet({
           {onToggleKeepRemoved && !own && row.curated ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Keep songs the source drops</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.keepSourceDrops', {
+                    defaultValue: 'Keep songs the source drops',
+                  })}
+                </div>
                 <div className={styles.rowDesc}>
-                  A song that leaves the source, or goes missing from its catalogue, stays here
-                  until you remove it
+                  {t('sync.playlist.keepSourceDropsDesc', {
+                    defaultValue:
+                      'A song that leaves the source, or goes missing from its catalogue, stays here until you remove it',
+                  })}
                 </div>
               </div>
               <label className={styles.switch}>
                 <input
                   type="checkbox"
-                  aria-label="Keep songs the source drops"
+                  aria-label={t('sync.playlist.keepSourceDrops', {
+                    defaultValue: 'Keep songs the source drops',
+                  })}
                   checked={Boolean(row.keep_removed)}
                   onChange={(e) => onToggleKeepRemoved(e.target.checked)}
                 />
@@ -532,17 +730,24 @@ export function PlaylistSettingsSheet({
           {onToggleUncatalogued ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Find uncatalogued tracks</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.findUncatalogued', {
+                    defaultValue: 'Find uncatalogued tracks',
+                  })}
+                </div>
                 <div className={styles.rowDesc}>
-                  Searches for bootlegs, edits and unofficial remixes by this playlist&apos;s own
-                  artist and title when no catalog has them. A file is only taken when its name says
-                  it is that exact version, and it is tagged from the playlist
+                  {t('sync.playlist.findUncataloguedDesc', {
+                    defaultValue:
+                      "Searches for bootlegs, edits and unofficial remixes by this playlist's own artist and title when no catalog has them. A file is only taken when its name says it is that exact version, and it is tagged from the playlist",
+                  })}
                 </div>
               </div>
               <label className={styles.switch}>
                 <input
                   type="checkbox"
-                  aria-label="Find uncatalogued tracks"
+                  aria-label={t('sync.playlist.findUncatalogued', {
+                    defaultValue: 'Find uncatalogued tracks',
+                  })}
                   checked={Boolean(row.allow_uncatalogued)}
                   onChange={(e) => onToggleUncatalogued(e.target.checked)}
                 />
@@ -553,15 +758,24 @@ export function PlaylistSettingsSheet({
           {spotifyRequest && onToggleAutoRemove ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Auto-remove fulfilled</div>
+                <div className={styles.rowTitle}>
+                  {t('sync.playlist.autoRemoveFulfilled', {
+                    defaultValue: 'Auto-remove fulfilled',
+                  })}
+                </div>
                 <div className={styles.rowDesc}>
-                  Removes a track from the Spotify playlist once it’s in your library
+                  {t('sync.playlist.autoRemoveFulfilledDesc', {
+                    defaultValue:
+                      'Removes a track from the Spotify playlist once it’s in your library',
+                  })}
                 </div>
               </div>
               <label className={styles.switch}>
                 <input
                   type="checkbox"
-                  aria-label="Auto-remove fulfilled"
+                  aria-label={t('sync.playlist.autoRemoveFulfilled', {
+                    defaultValue: 'Auto-remove fulfilled',
+                  })}
                   checked={Boolean(row.auto_remove_fulfilled)}
                   onChange={onToggleAutoRemove}
                 />
@@ -571,17 +785,28 @@ export function PlaylistSettingsSheet({
           ) : null}
         </div>
 
-        {!own && onEditSource ? (
+        {!own && !isMadeHere(row) && onEditSource ? (
           <>
-            <div className={styles.groupLabel}>Source</div>
+            <div className={styles.groupLabel}>
+              {t('sync.playlist.source', { defaultValue: 'Source' })}
+            </div>
             <div className={styles.group}>
               <div className={styles.row}>
                 <div className={styles.rowText}>
-                  <div className={styles.rowTitle}>{sourceLabel} playlist</div>
-                  <div className={styles.rowDesc}>The playlist this one follows</div>
+                  <div className={styles.rowTitle}>
+                    {t('sync.playlist.sourcePlaylist', {
+                      defaultValue: '{{source}} playlist',
+                      source: sourceLabel,
+                    })}
+                  </div>
+                  <div className={styles.rowDesc}>
+                    {t('sync.playlist.sourcePlaylistDesc', {
+                      defaultValue: 'The playlist this one follows',
+                    })}
+                  </div>
                 </div>
                 <button type="button" className={styles.link} onClick={onEditSource}>
-                  Edit source link
+                  {t('sync.playlist.editSourceLink', { defaultValue: 'Edit source link' })}
                 </button>
               </div>
             </div>
@@ -595,7 +820,7 @@ export function PlaylistSettingsSheet({
               className={`${styles.link} ${styles.linkQuiet}`}
               onClick={onClear}
             >
-              Clear &amp; re-identify
+              {t('sync.playlist.clearReidentify', { defaultValue: 'Clear & re-identify' })}
             </button>
           ) : (
             <span />
@@ -605,7 +830,9 @@ export function PlaylistSettingsSheet({
             className={`${styles.link} ${styles.linkDanger}`}
             onClick={onDelete}
           >
-            {own ? 'Delete playlist' : 'Delete mirror'}
+            {own
+              ? t('sync.playlist.deletePlaylist', { defaultValue: 'Delete playlist' })
+              : t('sync.playlist.deleteMirror', { defaultValue: 'Delete mirror' })}
           </button>
         </div>
       </div>

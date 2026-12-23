@@ -18,6 +18,16 @@ def test_the_defaults_are_1080p_enhanced_with_the_intro(tmp_path):
     assert play["stream_resolution"] == 1080 and play["console_intro"] is True
 
 
+def test_high_quality_is_opt_in_and_reversible(tmp_path):
+    s = _lib(tmp_path).settings
+    assert not s.play_settings()["high_quality_stream"]
+    for height, kbps in [(720, 16000), (1080, 35000), (1440, 55000)]:
+        s.update({"stream_resolution": height, "high_quality_stream": True})
+        assert s.stream_bitrate_kbps == kbps
+    s.update({"high_quality_stream": False})
+    assert s.stream_bitrate_kbps == 25000
+
+
 def test_each_quality_has_its_bitrate(tmp_path):
     s = _lib(tmp_path).settings
     s.update({"stream_resolution": 720})

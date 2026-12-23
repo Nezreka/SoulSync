@@ -83,12 +83,17 @@ def test_load_recovers_from_corrupt_json():
 
 
 # ── yt-dlp format mapping (what the downloader passes through) ────────────────
-def test_format_selection_default_caps_to_1080_sdr_60fps_mp4():
+def test_format_selection_default_steers_avc1_mp4a_with_height_gate_and_capped_tail():
     sel = format_selection(default_profile())
-    assert sel["format"] == "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"
+    parts = sel["format"].split("/")
+    # leads with height-gated avc1+mp4a (height>720 and height<=1080)
+    assert parts[0] == "bv*[height<=1080][height>720][vcodec^=avc1][dynamic_range^=?SDR]+ba[acodec^=mp4a]"
+    assert parts[1] == "bv*[height<=1080][height>720][vcodec^=avc1][dynamic_range^=?SDR]+ba"
+    # no uncapped best fallback tail anywhere in the chain
+    assert "bv*+ba" not in parts and "b" not in parts
+    assert any(p.startswith("wv*[height>1080]") for p in parts)
     assert sel["merge_output_format"] == "mp4"
-    # default: any-codec (no vcodec pref), prefer the cap res, 60fps, SDR
-    assert sel["format_sort"] == ["res:1080", "fps", "hdr:SDR"]
+    assert sel["format_sort"] == ["res:1080", "vcodec:h264", "acodec:m4a", "fps", "hdr:SDR"]
 
 
 def test_format_selection_best_has_no_height_cap():
@@ -98,20 +103,68 @@ def test_format_selection_best_has_no_height_cap():
     assert sel["format_sort"] == ["res"]          # no codec/fps/sdr prefs → just highest res
 
 
-def test_format_selection_codec_pref_leads_the_sort():
-    sel = format_selection({"max_resolution": "2160p", "video_codec": "av1",
+def test_format_selection_2160p_and_mkv_are_unsteered():
+    sel = format_selection({"max_resolution": "2160p", "video_codec": "vp9",
                             "container": "mkv", "prefer_60fps": True, "allow_hdr": False})
-    assert sel["format"].startswith("bv*[height<=2160]")
-    assert sel["format_sort"] == ["vcodec:av1", "res:2160", "fps", "hdr:SDR"]
+    assert sel["format"].startswith("bv*[height<=2160][dynamic_range^=?SDR]+ba/")
+    assert "vcodec^=avc1" not in sel["format"]
+    assert "bv*+ba" not in sel["format"].split("/")
+    assert sel["format_sort"] == ["res:2160", "vcodec:vp9", "fps", "hdr:SDR"]
     assert sel["merge_output_format"] == "mkv"
+    # 2160p MP4 with any codec is also unsteered (YouTube serves no h264 above 1080p)
+    sel_4k_mp4 = format_selection({"max_resolution": "2160p", "video_codec": "any",
+                                   "container": "mp4", "prefer_60fps": True, "allow_hdr": False})
+    assert "vcodec^=avc1" not in sel_4k_mp4["format"]
+    assert "vcodec:h264" not in sel_4k_mp4["format_sort"]
 
 
-def test_format_selection_allow_hdr_drops_the_sdr_rank():
+def test_format_selection_allow_hdr_drops_sdr_filter_and_rank():
     sel = format_selection({"max_resolution": "1080p", "video_codec": "any",
                             "prefer_60fps": True, "allow_hdr": True})
     assert "hdr:SDR" not in sel["format_sort"]
+    assert "dynamic_range" not in sel["format"]
 
 
 def test_format_selection_normalizes_garbage_input():
-    # a junk profile still yields a valid default selection (never raises)
-    assert format_selection("nope")["format"] == "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"
+    assert format_selection("nope") == format_selection(default_profile())
+
+
+def test_yt_dlp_selector_picks_avc1_at_ceiling_and_falls_back_to_1080p_vp9_over_720p_avc1():
+    import pytest
+    yt_dlp = pytest.importorskip("yt_dlp")
+    sel_dict = format_selection(default_profile())
+    ydl = yt_dlp.YoutubeDL({"quiet": True, "format_sort": sel_dict["format_sort"]})
+    selector = ydl.build_format_selector(sel_dict["format"])
+
+    base = [
+        {"format_id": "v720_avc", "url": "https://x/1", "vcodec": "avc1.64001f", "acodec": "none",
+         "height": 720, "ext": "mp4", "dynamic_range": "SDR"},
+        {"format_id": "v1080_vp9", "url": "https://x/2", "vcodec": "vp09.00.40", "acodec": "none",
+         "height": 1080, "ext": "webm", "dynamic_range": "SDR"},
+        {"format_id": "v1080_hdr", "url": "https://x/3", "vcodec": "vp09.02.51", "acodec": "none",
+         "height": 1080, "ext": "webm", "dynamic_range": "HDR10"},
+        {"format_id": "a_mp4a", "url": "https://x/4", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a"},
+        {"format_id": "a_opus", "url": "https://x/5", "vcodec": "none", "acodec": "opus", "ext": "webm"},
+    ]
+    # Load-bearing regression fixture: avc1 only up to 720p, VP9 at 1080p, ceiling 1080 -> MUST pick 1080p VP9
+    picked_no_1080_avc = [f["format_id"] for f in selector({"formats": base, "incomplete_formats": False})]
+    assert picked_no_1080_avc[0].startswith("v1080_vp9+")
+
+    # When 1080p avc1 exists, picks 1080p avc1 + mp4a AAC
+    with_1080_avc = base + [
+        {"format_id": "v1080_avc", "url": "https://x/6", "vcodec": "avc1.640028", "acodec": "none",
+         "height": 1080, "ext": "mp4", "dynamic_range": "SDR"},
+    ]
+    picked_avc = [f["format_id"] for f in selector({"formats": with_1080_avc, "incomplete_formats": False})]
+    assert picked_avc == ["v1080_avc+a_mp4a"]
+
+    # When only above-cap formats exist (1440p and 4320p), picks closest (1440p), never 8K
+    above_only = [
+        {"format_id": "v1440", "url": "https://x/7", "vcodec": "av01.0.12M", "acodec": "none",
+         "height": 1440, "ext": "mp4", "dynamic_range": "SDR"},
+        {"format_id": "v4320", "url": "https://x/8", "vcodec": "av01.0.16M", "acodec": "none",
+         "height": 4320, "ext": "mp4", "dynamic_range": "SDR"},
+        base[3],
+    ]
+    picked_above = [f["format_id"] for f in selector({"formats": above_only, "incomplete_formats": False})]
+    assert picked_above == ["v1440+a_mp4a"]

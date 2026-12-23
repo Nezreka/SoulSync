@@ -4,6 +4,8 @@
  * built-in + bundled AutoEQ headphone presets, and anti-clipping preamp.
  */
 
+import { canPickOutput } from '@/platform/audio-output';
+
 import {
   applyEqPreset,
   effectivePreampDb,
@@ -48,7 +50,12 @@ export function EqPanel({ onClose }: { onClose: () => void }) {
       </div>
 
       <div className={s.eqRow}>
-        <div className={s.eqDevices} role="tablist" aria-label="Device profile">
+        <div
+          className={s.eqDevices}
+          role="tablist"
+          aria-label="Device profile"
+          title={canPickOutput() ? 'Each output remembers the profile you pick for it' : undefined}
+        >
           {EQ_DEVICES.map((d) => (
             <button
               key={d.id}

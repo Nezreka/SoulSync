@@ -20,6 +20,8 @@
  * one place that should own it.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** A track row as the discover endpoints return it (several shapes, see below). */
 export interface DiscoverTrackLike {
   track_data_json?: Record<string, unknown> | null;
@@ -91,13 +93,13 @@ export function normalizeTrack(track: DiscoverTrackLike): NormalizedTrack {
       (td.track_name as string) ||
       (td.title as string) ||
       track.track_name ||
-      'Unknown Track',
+      i18nT('discover.helpers.unknownTrack', { defaultValue: 'Unknown Track' }),
     artist:
       (a0 && ((a0 as { name?: string }).name || (a0 as unknown as string))) ||
       (td.artist_name as string) ||
       track.artist_name ||
       (typeof td.artist === 'string' ? td.artist : '') ||
-      'Unknown Artist',
+      i18nT('discover.helpers.unknownArtist', { defaultValue: 'Unknown Artist' }),
     album: (album && album.name) || (td.album_name as string) || track.album_name || '',
     cover:
       (album && album.images && album.images[0] && album.images[0].url) ||

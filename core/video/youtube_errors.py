@@ -13,6 +13,7 @@ from core.youtube_errors import (           # noqa: F401 - explicit for linters
     BLOCKED,
     COOKIES,
     DISK,
+    FILE_IN_USE,
     GONE,
     NOT_YET,
     POSTPROCESS,

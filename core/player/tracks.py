@@ -17,6 +17,7 @@ big file or a sleeping drive. later asks are instant.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import hashlib
 import json
 import os
@@ -37,8 +38,28 @@ BROWSER_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac"}
 # ffprobe's field_order for a picture stored as two fields
 INTERLACED_ORDERS = {"tt", "bb", "tb", "bt"}
 
-_probe_cache: Dict[Any, Dict[str, Any]] = {}
+_PROBE_CACHE_MAX = 2000
+PROBE_LOCAL_TIMEOUT = 60
+PROBE_RELAY_TIMEOUT = 20
+_probe_cache: OrderedDict[Any, Dict[str, Any]] = OrderedDict()
 _probe_lock = threading.Lock()
+
+
+def _lru_put(cache: Any, key: Any, value: Any, max_size: int) -> None:
+    """insert into a bounded OrderedDict (or dict), evicting the oldest ~10% at the cap"""
+    if key in cache:
+        if hasattr(cache, "move_to_end"):
+            cache.move_to_end(key)
+        else:
+            cache.pop(key, None)
+    cache[key] = value
+    if len(cache) > max_size:
+        drop = max(1, max_size // 10)
+        for _ in range(min(drop, len(cache) - 1)):
+            if hasattr(cache, "popitem") and isinstance(cache, OrderedDict):
+                cache.popitem(last=False)
+            else:
+                cache.pop(next(iter(cache)), None)
 
 
 def file_key(path: Optional[str], fallback: Any) -> Any:
@@ -80,11 +101,27 @@ def parse_probe(data: Dict[str, Any]) -> Dict[str, Any]:
                          "kind": "image" if codec in IMAGE_CODECS else
                                  "text" if codec in TEXT_CODECS else "unknown"})
         elif kind == "video" and not disp.get("attached_pic"):
+            dv_extra: Dict[str, Any] = {}
+            for sd in st.get("side_data_list") or []:
+                if not isinstance(sd, dict):
+                    continue
+                stype = str(sd.get("side_data_type") or "").lower()
+                if "dovi" in stype or "dolby vision" in stype:
+                    prof = _num(sd.get("dv_profile"))
+                    if prof is not None:
+                        dv_extra["dv_profile"] = prof
+                    if sd.get("dv_bl_signal_compatibility_id") is not None:
+                        try:
+                            dv_extra["dv_bl_compat"] = int(sd["dv_bl_signal_compatibility_id"])
+                        except (TypeError, ValueError):
+                            pass
             video.append({"codec": codec, "profile": st.get("profile") or None,
                           "width": _num(st.get("width")), "height": _num(st.get("height")),
                           "fps": _fps(st.get("avg_frame_rate") or st.get("r_frame_rate")),
-                          "bit_depth": _bit_depth(st), "transfer": st.get("color_transfer") or None,
+                          "bit_depth": _bit_depth(st), "pix_fmt": st.get("pix_fmt") or None,
+                          "transfer": st.get("color_transfer") or None,
                           "bitrate": _num(st.get("bit_rate")),
+                          **dv_extra,
                           # broadcast recordings (1080i hdtv): copied into the
                           # converter's mp4 they stutter on a tv, so they're
                           # deinterlaced instead (transcode.plan). only said when true
@@ -115,14 +152,17 @@ def _fps(rate: Any) -> Optional[float]:
 
 
 def _bit_depth(st: Dict[str, Any]) -> Optional[int]:
-    """from the stream's own count, else its pixel format (yuv420p10le: 10)"""
+    """from the stream's own count, else its pixel format (yuv420p10le, p010le: 10)"""
     raw = _num(st.get("bits_per_raw_sample"))
     if raw:
         return raw
-    m = re.search(r"p(\d{2})(?:le|be)$", str(st.get("pix_fmt") or ""))
+    pix = str(st.get("pix_fmt") or "").lower()
+    if not pix:
+        return None
+    m = re.match(r"^p[024](\d{2})(?:le|be)?$", pix) or re.search(r"(?:p|gray)(\d{1,2})(?:le|be)?$", pix)
     if m:
         return int(m.group(1))
-    return 8 if st.get("pix_fmt") else None
+    return 8
 
 
 _LANG_IN_NAME = re.compile(r"\.([a-z]{2,3}(?:-[a-z]{2,4})?)(?:\.(forced|sdh|cc|hi))*$", re.I)
@@ -204,16 +244,20 @@ def probe(ffprobe: str, source: str, key: Any) -> Dict[str, List[Dict[str, Any]]
     """the source's own tracks, kept per ``key``. can't read it: none."""
     with _probe_lock:
         hit = _probe_cache.get(key)
+        if hit is not None and hasattr(_probe_cache, "move_to_end"):
+            _probe_cache.move_to_end(key)
     if hit is not None:
         return hit
     cmd = [ffprobe, "-v", "error", "-show_entries",
            "stream=index,codec_type,codec_name,profile,channels,channel_layout,bit_rate,sample_rate,"
            "width,height,avg_frame_rate,r_frame_rate,pix_fmt,bits_per_raw_sample,color_transfer,field_order"
+           ":stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id"
            ":stream_tags=language,title:stream_disposition=default,forced,hearing_impaired,attached_pic"
            ":format=format_name,bit_rate,duration"
            ":chapter=start_time,end_time:chapter_tags=title", "-of", "json", source]
+    timeout = PROBE_RELAY_TIMEOUT if "://" in str(source) else PROBE_LOCAL_TIMEOUT
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=60).stdout  # noqa: S603 - our own argv
+        out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout).stdout  # noqa: S603 - our own argv
         data = json.loads(out or "{}")
         tracks = parse_probe(data)
         tracks["chapters"] = parse_chapters(data)
@@ -222,16 +266,17 @@ def probe(ffprobe: str, source: str, key: Any) -> Dict[str, List[Dict[str, Any]]
                        exc_info=True)
         return {"audio": [], "subtitles": []}
     with _probe_lock:
-        if len(_probe_cache) > 2000:
-            _probe_cache.clear()
-        _probe_cache[key] = tracks
+        _lru_put(_probe_cache, key, tracks, _PROBE_CACHE_MAX)
     return tracks
 
 
 def cached(key: Any) -> Optional[Dict[str, Any]]:
     """a probe already made for ``key``, never a new one"""
     with _probe_lock:
-        return _probe_cache.get(key)
+        hit = _probe_cache.get(key)
+        if hit is not None and hasattr(_probe_cache, "move_to_end"):
+            _probe_cache.move_to_end(key)
+        return hit
 
 
 def cached_like(file_name: str, size: Any) -> Optional[Dict[str, Any]]:

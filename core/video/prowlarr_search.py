@@ -41,8 +41,9 @@ def _categories(scope: str) -> List[int]:
 
 
 def _client():
-    from core.prowlarr_client import ProwlarrClient
-    return ProwlarrClient()
+    # prowlarr and/or jackett (#2860)
+    from core.indexer_client import IndexerClient
+    return IndexerClient()
 
 
 def is_configured() -> bool:
@@ -111,6 +112,14 @@ def _as_int(v: Any) -> Optional[int]:
         return None
 
 
+def _daily_date(series_type: Any, air_date: Any) -> Optional[Tuple[int, str, str]]:
+    """(year, 'MM', 'DD') for a daily show's air date, else None"""
+    if str(series_type or "").lower() != "daily":
+        return None
+    m = re.match(r"^((?:19|20)\d{2})-(\d{2})-(\d{2})", str(air_date or ""))
+    return (int(m.group(1)), m.group(2), m.group(3)) if m else None
+
+
 # extra names one search may add (see build_strategies)
 _MAX_ALT_TITLES = 4   # english + original, and up to two regional names (#2367)
 
@@ -162,6 +171,11 @@ def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = 
             # numbering, so searching it only finds the wrong one
             season, episode, s_i, e_i = alt_s, alt_e, alt_s, alt_e
         q_s, q_e = (alt_s, alt_e) if (tvdb and alt_s is not None) else (s_i, e_i)
+        daily_date = _daily_date(series_type, air_date)
+        if daily_date:
+            # newznab's daily form (Sonarr's): season is the year, ep is
+            # month/day. TMDB's S25E51 names nothing the scene uses (#2797)
+            q_s, q_e = daily_date[0], "%s/%s" % (daily_date[1], daily_date[2])
         extra = []
         if q_s is not None:
             extra.append(("season", q_s))
@@ -169,6 +183,9 @@ def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = 
             extra.append(("ep", q_e))
         if tvdb:
             extra.append(("tvdbid", tvdb))
+        if tmdb and daily_date:
+            # an indexer that knows the show by its TMDB id needs no name at all
+            extra.append(("tmdbid", tmdb))
         if imdb:
             extra.append(("imdbid", imdb))
         strat.append(("tvsearch", t, extra))
@@ -205,6 +222,15 @@ def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = 
             extra.append(("imdbid", imdb))
         strat.append(("tvsearch", t, extra))
         strat.append(("search", t, []))
+
+    # a daily show's short scene names ('Jimmy Kimmel' for 'Jimmy Kimmel
+    # Live!'), one dated text query each, on top of the other names (#2797)
+    if scope == "episode" and _daily_date(series_type, air_date):
+        from core.video.release_parse import daily_short_names
+        for short in daily_short_names([title, *list(alt_titles or [])])[:_MAX_ALT_TITLES]:
+            strat.append(("search", build_query("episode", search_words(short), season=season,
+                                                episode=episode, air_date=air_date,
+                                                series_type=series_type), []))
 
     # the title's other names: one scene-formatted text query each
     for other in list(alt_titles or [])[:_MAX_ALT_TITLES]:
@@ -353,4 +379,15 @@ def prowlarr_search(scope: str, title: Any, *, year: Any = None, season: Any = N
 
     if not hits and errors:
         return {"configured": True, "error": errors[0], "hits": []}
+    # each hit's indexer priority, the one Prowlarr keeps (#2858): it ranks
+    # equal releases, after the deadline (a cached listing, never a search cost)
+    priorities = {}
+    if hits:
+        try:
+            priorities = _client().indexer_priorities() or {}
+        except Exception as e:  # noqa: BLE001 - the order is a nicety, the hits aren't
+            logger.debug("prowlarr indexer priorities unavailable: %s", e)
+    for hit in hits.values():
+        if hit.get("indexer_id") in priorities:
+            hit["indexer_priority"] = priorities[hit["indexer_id"]]
     return {"configured": True, "hits": list(hits.values())}

@@ -210,6 +210,30 @@ def test_player_catalog_owned_only_profile_isolated_and_path_free(tmp_path):
     assert [c["game_id"] for c in resp2.get_json()["continue_playing"]] == [mk_id]
     assert dash2.status_code == 200
     assert [c["game_id"] for c in dash2.get_json()["continue_playing"]] == [mk_id]
+    blank = dash2.get_json()["continue_playing"][0]
+    assert blank["boxart_url"] is None
+    assert not {"boxart_path", "snap_path", "cover_url"} & set(blank)
+
+    # no cached boxart: a cached title screen fills the card, and the IGDB
+    # cover the record carries beats it
+    snap_key = "b" * 64
+    snap_file = tmp_path / "art" / f"{snap_key}.png"
+    snap_file.write_bytes(b"png")
+    with lib.db.connect() as conn:
+        conn.execute(
+            "INSERT INTO game_art (game_id, kind, source, local_path) VALUES (?, 'title_screen', 'libretro', ?)",
+            (mk_id, str(snap_file)),
+        )
+        conn.commit()
+    with patch("api.games.get_games_library", return_value=lib):
+        dash3 = app_p2.test_client().get("/api/games/dashboard")
+    assert dash3.get_json()["continue_playing"][0]["boxart_url"] == f"/api/games/art/{snap_key}"
+    lib.db.upsert_metadata(mk_id, {"cover_url": "https://images.igdb.com/mk.jpg"})
+    with patch("api.games.get_games_library", return_value=lib):
+        dash4 = app_p2.test_client().get("/api/games/dashboard")
+        cont4 = app_p2.test_client().get("/api/games/continue-playing")
+    assert dash4.get_json()["continue_playing"][0]["boxart_url"] == "https://images.igdb.com/mk.jpg"
+    assert cont4.get_json()["items"][0]["boxart_url"] == "https://images.igdb.com/mk.jpg"
 
 
 def test_player_catalog_enforces_access_and_rating_cap(tmp_path):

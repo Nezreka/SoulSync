@@ -943,8 +943,15 @@ def rehome_releases(database: Any, conn: Any, *, lookups: int = 0, changed_only:
     totals: Dict[str, int] = {}
     track_ids: List[int] = []
     asked = scope == []   # nothing changed: no pass, only the marks
+    followed: List[int] = []
+    # one transaction a release, its follow-up with it: 376 merges in one
+    # held the write lock for over 20 minutes, and a restart undid them all
+    conn.commit()
     while scope != []:
-        stats = rehome_track_lead_releases(conn, album_ids=scope)
+        stats = rehome_track_lead_releases(
+            conn, album_ids=scope, commit_each=True,
+            on_moved=lambda moved: followed.append(queue_findings_followup(
+                conn, moved, reason="release_back_under_album_artist")))
         track_ids += stats.pop("track_ids", None) or []
         waiting = stats.pop("waiting", None) or []
         _remember_rehome_again(conn, scope, [*(stats.pop("held", None) or []), *waiting])
@@ -956,8 +963,7 @@ def rehome_releases(database: Any, conn: Any, *, lookups: int = 0, changed_only:
             break
         scope, asked = waiting, True
     if track_ids:
-        totals["files_followed_up"] = queue_findings_followup(
-            conn, track_ids, reason="release_back_under_album_artist")
+        totals["files_followed_up"] = sum(followed)
     _mark_done(cursor, full)
     conn.executemany("INSERT OR REPLACE INTO lib2_upgrade_repairs(name, applied_at) VALUES(?, ?)",
                      [(name, mark) for name, mark in marks.items() if mark])

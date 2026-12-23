@@ -38,6 +38,15 @@ describe('finding prompts', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('an orphan can be added where it is (#2794)', async () => {
+    render(<Harness open={(p) => p.promptOrphan()} />);
+    fireEvent.click(screen.getByText('open'));
+    const dialog = screen.getByRole('dialog', { name: 'Orphan File Action' });
+    expect(dialog.textContent).toContain('nothing written');
+    fireEvent.click(screen.getByRole('button', { name: 'Add where it is' }));
+    await waitFor(() => expect(screen.getByTestId('result').textContent).toBe('index'));
+  });
+
   it('a group re-tag offers to fill, and replacing is the quieter second choice', async () => {
     render(<Harness open={(p) => p.promptRetag(83574, 0, true)} />);
     fireEvent.click(screen.getByText('open'));

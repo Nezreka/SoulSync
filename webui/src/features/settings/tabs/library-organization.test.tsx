@@ -146,6 +146,16 @@ describe('the rules', () => {
     );
   });
 
+  it('an album template may name the disc by its format with $media', () => {
+    const errors = (album_path: string) =>
+      templateErrors({ file_organization: { templates: { album_path } } });
+    expect(errors('$albumartist/$album ($year)/$media $disc/$track - $title')).toEqual([]);
+    expect(errors('$albumartist/$album/${media} ${disc}/$track - $title')).toEqual([]);
+    expect(errors('$albumartist/$album/$Media $disc/$track - $title')).toEqual([
+      'Variable "$Media" should be lowercase: "$media"',
+    ]);
+  });
+
   it('the playlist file naming rule: a file name with $title, empty is off', () => {
     const err = (playlist_item: string) =>
       playlistItemError({ file_organization: { templates: { playlist_item } } });

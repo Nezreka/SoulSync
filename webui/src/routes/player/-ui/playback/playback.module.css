@@ -26,6 +26,11 @@
   color: var(--pl-text);
 }
 
+.ctl:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .ctl[aria-pressed='true'],
 .ctl[data-active='true'] {
   color: var(--accent-light-ink);
@@ -639,6 +644,10 @@ a.nowTitle:hover {
   margin: 0;
   font-size: calc(var(--u) * 1.15);
   font-weight: 700;
+}
+
+.queueTogether {
+  margin-left: auto;
 }
 
 .queueLabel {
@@ -1355,14 +1364,59 @@ a.nowTitle:hover {
 }
 
 /* the video is being converted: says so quietly, what and how on hover */
-.convertBadge {
+/* the quality badges: picture, hdr, sound, how it plays. glass over any
+   picture, quiet type, colour only where it means something */
+.qualityBadges {
+  display: flex;
   flex: none;
-  padding: calc(var(--u) * 0.2) calc(var(--u) * 0.6);
-  border: 1px solid var(--line-a25);
-  border-radius: var(--radius-pill);
-  color: var(--pl-text-2);
-  font-size: calc(var(--u) * 0.75);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: calc(var(--u) * 0.35);
+  max-width: 50%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qualityBadge {
+  padding: calc(var(--u) * 0.22) calc(var(--u) * 0.6);
+  border: 1px solid var(--white-a18);
+  border-radius: var(--radius-sm);
+  background: var(--black-a45);
+  backdrop-filter: blur(10px);
+  color: var(--white-a90);
+  font-size: calc(var(--u) * 0.72);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px var(--tshadow-a50);
+}
+
+/* lifted toward white: a light theme's darker gold still reads on the glass */
+.qualityBadge[data-tone='hdr'] {
+  border-color: rgba(var(--gold-rgb), 0.55);
+  color: color-mix(in srgb, var(--gold), white 25%);
+}
+
+.qualityBadge[data-tone='atmos'] {
+  border-color: rgba(var(--accent-light-rgb), 0.55);
+  color: color-mix(in srgb, var(--accent-light), white 25%);
+}
+
+.qualityBadge[data-tone='direct'] {
+  color: var(--white-a65);
   font-weight: 600;
+}
+
+.qualityBadge[data-tone='converted'] {
+  border-color: rgba(var(--accent-light-rgb), 0.45);
+  /* the tint sits on the same dark glass: it reads over a bright sky too */
+  background:
+    linear-gradient(rgba(var(--accent-light-rgb), 0.2), rgba(var(--accent-light-rgb), 0.2)),
+    var(--black-a55);
+  color: var(--white-a90);
   cursor: help;
 }
 

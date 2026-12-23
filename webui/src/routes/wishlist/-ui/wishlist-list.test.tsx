@@ -5,16 +5,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ParsedWishlistTrack, WishlistArtistGroup } from '../-wishlist.types';
 
-import { openWishlistInspector } from '../../../features/downloads/inspector-modal';
+import { openWishlistSearch } from '../../library/-ui/interactive-search-host';
 import { WishlistList } from './wishlist-list';
 
-vi.mock('../../../features/downloads/inspector-modal', () => ({
-  openWishlistInspector: vi.fn(),
+vi.mock('../../library/-ui/interactive-search-host', () => ({
+  openWishlistSearch: vi.fn(),
 }));
 
 afterEach(() => {
   cleanup();
-  vi.mocked(openWishlistInspector).mockClear();
+  vi.mocked(openWishlistSearch).mockClear();
   delete window._navigateToArtistFromWishlist;
 });
 
@@ -139,14 +139,16 @@ describe('WishlistList', () => {
     fireEvent.click(screen.getAllByTitle('Expand')[0]);
     fireEvent.click(screen.getAllByTitle('Expand')[0]);
 
-    // "Interactive Search" opens the candidate inspector on that exact track.
+    // "Interactive Search" opens the one Interactive Search on that exact track.
     fireEvent.click(screen.getAllByTitle('Interactive Search')[0]);
-    expect(openWishlistInspector).toHaveBeenCalledWith({
-      id: 'f1',
-      name: 'Ghost',
-      artist: 'Aphex Twin',
-      album: 'SAW 85-92',
-    });
+    expect(openWishlistSearch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'f1',
+        track: 'Ghost',
+        artist: 'Aphex Twin',
+        album: 'SAW 85-92',
+      }),
+    );
 
     // The album remove lives on the row's album cell now (flat table).
     fireEvent.click(screen.getByTitle('Remove all tracks from "SAW 85-92"'));

@@ -23,7 +23,7 @@ def _song(name, artist='Artist'):
 def for_you(monkeypatch):
     import core.personalized.for_you as FY
     seen = []
-    monkeypatch.setattr(FY, 'build_for_you', lambda db, pid: seen.append(pid) or {'mixes': [
+    monkeypatch.setattr(FY, 'build_for_you', lambda db, pid, moments: seen.append(pid) or {'mixes': [
         {'key': 'on_repeat', 'name': 'On Repeat', 'tracks': [_song('A'), _song('B')]},
         {'key': 'blend_4', 'name': 'Ana + Sam', 'tracks': [_song('C')]},
     ]})

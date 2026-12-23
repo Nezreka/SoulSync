@@ -20,6 +20,7 @@ import {
 import { ChaptersRow } from '../-ui/chapters-row';
 import { Comments } from '../-ui/comments';
 import { MoreButton } from '../-ui/context-menu';
+import { CopyButton } from '../-ui/copy-button';
 import {
   CollectionRail,
   DetailLayout,
@@ -160,6 +161,7 @@ function MoviePage() {
                   : "There's no file for this yet."
               }
             />
+            {best ? <CopyButton key={id} kind="movie" id={String(id)} title={m.title} /> : null}
             <WatchlistButton kind="movie" id={id} />
             <RateButton kind="movie" id={String(id)} meta={rateMeta} />
             <TrailerButton kind="movie" id={id} />
@@ -170,6 +172,8 @@ function MoviePage() {
                 kind: 'movie',
                 page: true,
                 id: String(id),
+                // the library's check; without one it may still be watched on plex: both offered
+                watched: m.watched ? true : undefined,
                 title: m.title,
                 artwork: m.has_poster ? `/api/video/poster/movie/${id}` : null,
                 download: best ? { type: 'movie', id: String(id) } : null,

@@ -131,6 +131,14 @@ The sidebar media player is always visible when a track is loaded. It shows albu
 Click the sidebar player to open the **Now Playing modal** — a full-screen experience with large album art, ambient glow (dominant color from cover art), a frequency-driven audio visualizer, and expanded controls.
 
 ![Now Playing view with large album art and ambient glow](player-nowplaying.jpg)
+
+**Visuals** move to the music behind Now Playing: eighteen of them, in the sidebar player's **Settings** tab and under the visuals button of the web player. **V** goes to the next one.
+
+**MilkDrop** is one of them, the Winamp classic with 470 presets. It moves to another preset by itself on the beat: every 15 or 30 seconds, every minute, with each song, or never. **H** is the next preset and **Shift+H** the one before. Mark the ones you like and turn on **Only favourites** to stay with those. It's downloaded the first time you pick it (about 0.8 MB) and needs WebGL 2; without that you see Aurora. Some presets flash, so pick another visual if that bothers you. With reduced motion on it runs slower and calmer.
+
+**When a video ends with nothing after it**, the player goes back to its page after 10 seconds: an episode to its show, on that season with the episode picked out; a movie to its page; a YouTube video to its channel, on that video. The end screen says where it's going ("Back to Lost in 7"). Press any key, click or tap in that time and it stays on the end screen, so **Watch again** and the stars are still there. A video with no page (a home video, a YouTube video with no channel) just closes and leaves you where you played it. Something queued, or the next episode with autoplay on, plays as before, and the Live Guide never stops. Back from the page goes where you were before you pressed play. It works the same in the web player, the Android phone and TV app, and on Roku.
+
+**Watched or unwatched, at any level.** The **⋯** menu (or a right-click or long press on a card) marks a film, an episode, a season, a whole show, a YouTube video, an audiobook, a podcast episode or a whole podcast, or a home video watched or unwatched; a YouTube channel's page marks all its videos. The label follows the check: something watched offers **Mark unwatched**, and a show part way through offers both. Either way it starts from the beginning next time and leaves Continue Watching, and the resume point on your Plex or Jellyfin account goes too. The phone, TV and Roku apps have the same marks.
 `
         },
         {
@@ -162,18 +170,38 @@ An \`[offset:]\` line in LRC lyrics is honoured, so lyrics that run early or lat
             title: 'Queue & Smart Radio',
             lede: 'Manage the queue, or let Smart Radio keep the music going.',
             body: `
-Add tracks to the queue from the Enhanced Library Manager or download results. Manage the queue in the Now Playing modal: reorder, remove individual tracks, or clear all.
+Add tracks to the queue from the Enhanced Library Manager or download results. Manage the queue in the Now Playing modal: reorder, remove individual tracks, clear what was played, or clear all.
 
-**Smart Radio** mode (toggle in the queue header) automatically adds similar tracks when the queue runs out, based on genre, mood, style, and artist similarity. Playback continues seamlessly.
+**Play when it's ready.** While a song or an album downloads, its download window has a button: **Play when it's ready**, or **Add to queue when it's ready** while something plays. An album starts with its first song and the rest follow in order as they come in, with the songs you had already in their places. It never cuts off what's playing. Close the window and a note offers it once more; press the button again to take it back.
 
-In the player (\`/player\`), every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways to keep going:
+**Songs you don't have play too.** A playlist or a mix plays all its songs: one that isn't in your library is found online when its turn comes, in full when title, artist and length fit, else as a 30 second clip. It says **Not in your library** (or **30 s clip**), and **Get it** downloads it. The next one is looked for while the song before it plays; one nobody has is skipped. Nothing is saved to your library by playing it. It's for profiles that may search music, and a profile that hides explicit songs only hears clips that aren't explicit. **Play songs you don't have** in either player's settings turns it off.
 
-- **Start radio** plays the songs that sound like this one, picked from the sonic index the background song analysis builds. A song the analysis hasn't reached yet gets its artist's songs instead, and the note says so. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
-- **Sonic adventure** asks for a song to end on, then plays the journey: the songs between sound like the way from one to the other. If one of the two songs hasn't been analysed yet, or isn't yours to play, it says so instead.
+**Smart Radio** mode (toggle in the queue header) adds songs when the queue runs out: ones that sound like what just played, by artists like it, weighed by what you play. It follows where you've gone, so skipping about changes where it heads.
 
-**Repeat modes**: Off → Repeat All (loop queue) → Repeat One. **Shuffle** randomizes the next track from the remaining queue.
+It's the same radio everywhere: the sidebar player, \`/player\`, stations and music apps. The songs come in an order that flows, one artist never twice in a row, nobody you blocked, and no Christmas songs in July.
+
+In the player (\`/player\`), the music keeps going: when your queue is about to run out, songs like the last few you heard are added. Turn that off with **Keep the music going** in the player's settings. An album, an artist and a playlist have **Start radio** too, on their page and in their menu: a few of its songs set the direction. Every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways:
+
+- **Start radio** plays the songs that sound like this one, by artists like its own, and never ends. A song the analysis hasn't reached is analysed on the spot. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
+- **Sonic adventure** asks for a song to end on and shows the way there first: the songs between sound like the way from one to the other. Pick how long it is, ask for **Another way**, then play it or keep it as a playlist. If one of the two songs can't be analysed, or isn't yours to play, it says so instead.
+
+**Repeat modes**: Off → Repeat All (loop queue) → Repeat One. In \`/player\` one more press makes it an **endless song**: it jumps between moments of itself that sound alike, on the beat, and never ends. The first time SoulSync has to listen through the song, and it plays on meanwhile. A song that's very short or very long, has no steady beat, or never comes back to anything it played before just repeats, and a note says why. **Shuffle** plays the queue in random order, each song once. The line under the song always says what really comes next, and **Play next** and crossfade work while shuffling.
+
+**Shuffling the library** plays everything that matches, not the first few hundred: the whole library, a search, a letter, one artist or only your lossless songs. More songs are added as you go, and none comes back until all of them have played.
 
 ![The queue list inside Now Playing](player-queue.jpg)
+
+## Your other browsers
+
+Playing something in another tab, or on another computer of yours? The player shows it in a bar at the bottom while nothing plays here, and in the devices menu at any time. Open it to pause, skip, seek, change its volume, see its queue and jump to a song. **Move it here** stops it there and goes on here from the same moment.
+
+You only see your own profile's browsers. A channel or a listening party can't be moved, and the guest profile has none of this.
+
+## Listen together
+
+**Listen together** in the menu of an album, a playlist or a mix, or in the player while music plays, starts a listening party: everyone hears the same song at the same moment, each on their own device. Pick who to invite, and who adds songs: only you, everyone, or others suggest and you take what you like. Who's listening, the queue and a chat are one press away.
+
+Music that's running shows under **Listening together** on the watching page, for anyone who may join. Pausing on your own only pauses you: press play and you're back where everyone is. If the host leaves, somebody else takes over. A song a profile isn't allowed to hear stays silent for that profile, without its name.
 `
         },
         {
@@ -201,6 +229,12 @@ To stop the background measuring, turn off **Measure loudness in the background*
 **Level video loudness** does the same for films and videos: the video Loudness maintenance job measures each file's main audio in the background, and very quiet or very loud videos play at one level.
 
 Opus files get their gain as R128 tags (RFC 7845), which Opus players read; older REPLAYGAIN tags in Opus files are still read. Subsonic apps (Symfonium, Feishin and others) get the same gains. Stats for nerds shows the level applied to what's playing. Levelling is off while casting: the TV plays the file as it is.
+
+**The sidebar player levels too.** **Volume levelling** in its settings plays every song at the gain your library measured, with the target you set above. **Compression** beside it is a different thing: it evens out the quiet and loud parts inside a song, handy late at night, and it's off until you turn it on.
+
+## Headphones or speakers
+
+**The headphones button** by the volume in \`/player\`, and **Output** in the sidebar player's settings, pick what this browser plays through. One choice counts for both and is kept for your next visit. Unplug the headphones and the default plays, plug them in again and it goes back. The equalizer in \`/player\` remembers which profile each one was last heard with. It needs https (or localhost) and a browser that can do it, else it isn't shown; Chrome may ask for the microphone first, that's how it names your outputs.
 `
         },
         {
@@ -213,6 +247,8 @@ SoulSync prepares a lot in the background: it finds intros and credits, measures
 **Smart** (the default) watches the machine rather than waiting for nobody to be playing. A conversion running on the CPU, a player that starts buffering, low memory or a busy CPU pause the heavy work on the spot, mid-file, and it carries on where it was once there has been room for a while. A song playing or a direct play doesn't stop it, and a conversion on the GPU leaves the CPU free. A library scan or a playlist sync holds it too.
 
 The other choices: **When nobody is playing** (waits until every screen has stopped), **Nights only** (1 to 7 am) and **Always** (never steps aside, for a machine with room to spare). Pick one in player setup's **Extras** step, or Settings, System, Tasks, where **Song analysis** can also be turned off for good (a pause there only lasts until a restart).
+
+Song analysis skips a song whose file can't be found and tries it again on a later pass; files the library scan already found missing are not asked for at all. It only waits with "the music files aren't reachable right now" when the library folder those files live in can't be reached, like a NAS that is off.
 
 Every job takes what matters first: something someone just played, then what was added lately, then what people watch, then the rest, newest first.
 
@@ -229,15 +265,17 @@ A file it can't reach (a NAS that's switched off) isn't counted as failed: it's 
 **Auto** is the default video quality. The player tells the server what it can do (its screen, the formats it plays, whether it shows HDR) and the speed it measured to the server, and the server picks:
 
 1. **A copy that plays as it is**, with no converting at all: the tallest one that fits the screen and the connection, even another library's copy of the same film. A 1080p screen that can play the 4K file plays it and scales it down itself.
-2. **Otherwise the least converting**: the smallest copy that is still big enough, converted to 1080p, 720p or 480p to suit the screen and the connection.
+2. **Otherwise the least converting**: the smallest copy that is still big enough, converted to 1080p, 720p or 480p to suit the screen and the connection. A device that plays HEVC (a Shield, most TVs, a Roku that says so) gets HEVC when the server's GPU makes it, and then 4K too: a 4K file stays 4K on a 4K screen with a connection that carries about 27 Mbps, with its HDR kept on an HDR screen.
 
 The speed is measured with a 2 MB download from the server, at most every ten minutes, so it covers your server's upload as well as the device's download. If playback keeps stalling, Auto steps down a rung at the same spot (1080p, 720p, then 480p) and stays there for ten minutes. It converts the file that was playing rather than switching to another copy, so a copy on a sleeping drive never makes you wait half a minute.
 
-**Converting 4K**: when the only way to play something is converting a 4K file, the player asks first: convert it, play the original (when the device might manage it), or ask for a smaller copy in another movie library so next time nothing needs converting. Tick **Remember for this device** to stop being asked. Admins choose Ask first, Just convert or Never in Settings, Server, Converting. Never means never: a fixed 1080p, 720p or 480p on a 4K file is refused too.
+**Converting 4K**: when the only way to play something is converting a 4K file, and converting it loses something (it comes out smaller, or loses its HDR), the player asks first. A 4K file converted to 4K HEVC with its HDR kept loses nothing, so nothing is asked. The question offers: convert it, play the original (when the device might manage it), or ask for a smaller copy in another movie library so next time nothing needs converting. Tick **Remember for this device** to stop being asked. Admins choose Ask first, Just convert or Never in Settings, Server, Converting. Never means never: a fixed 1080p, 720p or 480p on a 4K file is refused too.
 
 The answer holds for the whole movie: a step-down after stalling never asks again. After **Play the original**, a step-down converts it at the lower rung instead, or stops stepping when the server doesn't convert 4K. A 4K file's first step down is 1080p.
 
 Pick **Original** or a fixed quality in the player's quality menu to turn Auto off on that device.
+
+**Quality badges**: while the controls are up, the top right corner says what's playing: the picture (**4K**, **1080p**, **720p**...), its HDR (**Dolby Vision**, **HDR10+**, **HDR10**, **HLG**), the sound (**Atmos**, then **TrueHD 7.1**, **DTS-HD MA 5.1**, **AAC Stereo**...), and **Direct** when the file plays as it is or **Converted** with what you get (**Converted · 1080p**, **Converted · H.264 · SDR**). They fade with the controls. A fact the library doesn't know is left out rather than guessed, so a YouTube video or a home video may show only some of them. The same badges show in the web player, the Android app (TV and phone) and on Roku.
 `
         },
         {
@@ -259,13 +297,32 @@ A video that already has thumbnails (Jellyfin's, at any size) is counted done an
             title: 'Song Analysis',
             lede: 'Tempo, key, waveform and where each song really starts and ends, for the whole library.',
             body: `
-Every song is analysed in the background (on by default; it only adds a few KB a song to the database): its tempo, musical key, a waveform, and where it really starts and ends, for smoother transitions. New songs go first and a song you play jumps the queue.
+Every song is analysed in the background (on by default; it only adds a few KB a song to the database): its tempo, musical key, a waveform, and where it really starts and ends, for smoother transitions. It also learns what each song sounds like, which radio, sound mixes, suggestions and smart playlists go by.
+
+What matters first: new songs, then the songs people here play, the latest first, then the ones in playlists, then the rest. A song you play jumps the queue, and a song whose file was swapped for another is analysed again.
 
 A tempo or key already tagged in the file wins: on a test of 400 songs the tags agreed with the music services 98% of the time, the analysis 67% (87% allowing half and double tempo). The services' tempo comes next, and the analysis fills the rest. Both answers are kept with where each came from.
 
 **Writing tags:** a confident tempo or key can be written into a file that is missing it. By default only files added from now on are written; you can include your whole library or switch it off. A hand-tagged file or album is never touched, and a tag already there is never replaced.
 
 **Analyse now** on a song runs straight away, even while the background work is paused for a stream.
+`
+        },
+        {
+            id: 'player-discord',
+            title: 'Discord Status',
+            lede: "Show the song you're playing on your Discord profile.",
+            body: `
+Your Discord profile can say **Listening to** with the song, who it's by, the album's cover and how far in it is. It works for the web player, the sidebar player, the apps and the TVs, and it's off until you turn it on: **Settings, Playback, Discord status** in the player.
+
+Discord only listens to programs on the computer it runs on, so there are two ways:
+
+- **Discord on SoulSync's own computer**: for when you sit at the computer SoulSync runs on. One switch, for an admin. It shows one profile. A SoulSync in Docker can't reach the Discord outside it, so use the other way there.
+- **On another computer**: download the file there and run it with \`python soulsync_discord.py\`. It needs Python and nothing else. Leave it running; stop it and the status goes. The file has a link in it that can see what you play, so keep it to yourself. **New file** makes the old one stop working.
+
+**The name it shows.** Discord says SoulSync. An admin who wants another name makes an application with it in [Discord's developer portal](https://discord.com/developers/applications) (it's free) and pastes its **Application ID** in the same settings. Everyone on the server uses it, and an empty box goes back to SoulSync's own.
+
+Nothing shows in a private session, or for songs from a playlist that doesn't count plays (played in a browser). Pausing takes the status off. Another music app (Subsonic) only says when a song starts, so its status stays until the song would be over. The cover comes from Deezer or Apple, never from your server. In Discord, **Settings, Activity Privacy** has to allow sharing your activity.
 `
         },
         {
@@ -287,7 +344,92 @@ A tempo or key already tagged in the file wins: on a test of 400 songs the tags 
 | \`M\` | Mute / Unmute |
 | \`Escape\` | Close Now Playing modal |
 
+With Ctrl, Cmd or Alt held a key is your browser's: Ctrl+F still searches the page.
+
 **Media Session API** — SoulSync integrates with your OS media controls (lock screen, system tray) for play/pause, next/previous, and seek.
+`
+        },
+        {
+            id: 'player-home-previews',
+            title: 'Home previews on the TV',
+            lede: 'Rest on a title on the TV home and a muted clip plays where its art is.',
+            body: `
+On the Android TV app and on Roku, rest on a movie, show, episode or downloaded YouTube video on home for a second and a half and a muted clip starts in the big picture at the top. Which clip depends on where you are:
+
+- **Part way in** (30 seconds or more): the 30 seconds before where you stopped. Press **Play** on the remote and it carries on from the moment on screen, with sound.
+- **A show on an episode you haven't started**: the last 30 seconds of the episode you watched before it, marked **Previously** (it stops where the credits start when the server knows them). **Play** starts the next episode from the top.
+- **Anything else**: its trailer, when it has one. **Play** starts it from the beginning.
+- **No trailer**: the picture stays. It never plays a random scene from something you haven't seen.
+- **A YouTube video** you downloaded: part way in, the 30 seconds before where you stopped, and **Play** carries on from there. Otherwise its first 30 seconds, and **Play** starts it from the beginning. A video that isn't downloaded keeps its picture.
+
+The clip stops the moment you move, open the menu, open something else or leave the app, and fades back to the picture. A clip that played to its end doesn't play again until you move away and back.
+
+Clips play the file as it is. One that would need converting is skipped (the picture stays), with one exception: a title in **Continue Watching** that the TV can't play as it is (a 4K AV1 YouTube download on a Shield or a Roku, say) gets just its clip converted, at 720p. That conversion stops when you move on, gives way the moment someone presses Play anywhere and the converter is full, and doesn't start at all while a game is streaming or every converter slot is in use. Play still starts the real stream at your usual quality. Everywhere else on home, a clip that needs converting keeps its picture. On Roku that means fewer clips until you have played something once, which tells the server what the Roku can play. Previews don't show in Server Activity.
+
+**Player settings, Home previews** turns them off. The Android TV app plays them on Wi-Fi and wired connections only, unless you pick **Always**; on Roku it's on or off. The phone app doesn't have them yet.
+`
+        },
+        {
+            id: 'player-favorite-channels',
+            title: 'Favorite Channels on Home',
+            lede: 'What is on the guide channels you starred, right under On Live TV right now.',
+            body: `
+Star a channel in the guide (**Add to favorites** beside its name) and home gets a **Favorite channels** row, in the web player and the phone and TV app: one card for each favorite, in the order you starred them, with what is airing now, how far in it is and its artwork. Pick one and it does what the **On Live TV right now** row does: the app tunes the channel, the web player opens the guide on your favorites. Favorites are kept on the server, so every screen of a profile has the same ones.
+
+The row only shows while you have favorites and the video side is on. It is a normal home row: **Customize home** hides it, moves it or makes its cards larger. A home you arranged before it existed gets it switched on, just under the live row.
+`
+        },
+        {
+            id: 'player-make-channel',
+            title: 'Make a Channel',
+            lede: 'Your own guide channel: the shows, films and YouTube channels you pick, airing the way you say.',
+            body: `
+**Make a channel** at the top of the guide starts with a few starting points: **Pick my own**, **Saturday morning cartoons**, **Movie night**, **Comfort TV**, **Just added** and **One show, start to finish**. Each one fills the form in; change anything after.
+
+**What's on it**: search for a show, a film or a YouTube channel and add it. Mix them however you like. Each one gets:
+
+- **How often**: **Less**, **Normal** or **More**. More airs about twice as often as normal, less about half as often.
+- **Choose seasons** (shows): only the seasons you pick. A picked show airs every episode you have, not a sample.
+- **×** takes it off.
+
+**Also add everything that matches** adds whole groups on top of your picks: movies, TV or YouTube by genre, decade, studio, network, people (an actor, a director), a film series, a lowest score, only what's new or only what's fine for kids. **Keep off** takes things back out of what the rules match.
+
+**How it airs**:
+
+- **Everything takes turns**: each show, the films and each YouTube channel take turns, so nothing airs twice in a row.
+- **Shuffled** or **In order**.
+- **Episodes back to back**: one, or 2 to 4 episodes of a show at a time.
+- **Films**: any time, or evenings only.
+
+**Coming up** shows the next few hours exactly as the guide will air them, and how much is on it, as you change things. **Make it** saves it. An admin can make a channel for everyone on the server; anyone can make their own.
+
+**Your channels**, next to **Make a channel**, lists every channel you made: **Edit** one to rename it or change what's on it, or **Delete** it. A channel with nothing to air right now isn't in the guide, but it's in this list. The Android and Roku apps have the same button. You can also pick the channel in the guide to change it. **Save a copy** keeps the old one and saves the changes as a new channel. Channels made before picks existed air exactly as they did until you change them.
+`
+        },
+        {
+            id: 'player-seasonal-channels',
+            title: 'Seasonal Channels',
+            lede: 'Holiday channels made from your own library, on the guide around each holiday.',
+            body: `
+When a holiday comes up, its channels appear at the top of the guide under **In season**, and leave again after it. For Christmas that is every Christmas movie, every Christmas episode from every show, **Hallmark Christmas**, Christmas romance, cartoons and classics, and one for kids. You get the ones you have enough for.
+
+| Holiday | On the guide |
+|---|---|
+| Valentine's Day | February 1 to 15 |
+| St. Patrick's Day | March 10 to 18 |
+| Easter | two weeks before, to the day after |
+| Fourth of July | June 28 to July 5 |
+| Halloween | October 1 to November 1 |
+| Thanksgiving | two weeks before, to the weekend after |
+| Hanukkah | five days before, through the last night |
+| Christmas | November 15 to January 6 |
+| New Year's | December 27 to January 2 |
+
+**How it knows**: from the title and the description, when an episode first aired, and a list of films that belong without saying so, like Die Hard. A film whose description never mentions the holiday can be missed: make a channel and pick it by hand.
+
+They are numbered from 11, so no other channel's number moves. Everyone sees only what their profile can already see, and you can hide or rename one in **Your lineup** like any other.
+
+**For admins**: **Player > Settings > Live guide > Seasonal channels** keeps them on **All year** or turns them **Off**, for everyone.
 `
         },
     ]
@@ -371,6 +513,8 @@ The button opens the download sheet:
 - **Whole things in one go**: a season, a show, an album, a playlist, a book, or a podcast's newest episodes.
 - **Fits**: for a phone, the sheet says how much room is left under its storage limit.
 
+**An album is one ZIP** on this computer: the songs named \`01 Title.flac\` and the cover, in the album's folder. It's written while it's sent, so it starts at once. Turn **One ZIP file** off to get the songs as separate files. A smaller copy always comes as separate files, and so does an album whose files only your media server can reach.
+
 When you pick **This computer**, the server gets the file ready (a smaller copy shows its progress while it's made) and then your browser downloads it. When you pick a phone, the download waits for it: the phone picks it up the next time the app is open and online.
 
 Subtitles and chapter marks come along in a smaller copy, so an offline episode plays like a streamed one.
@@ -432,13 +576,15 @@ In the player's **Settings**, under **Converting**:
 - **Conversions at once**: players and casts together. Past it, a screen is told the server is busy.
 - **Test GPU** finds the GPU again and runs a real 1080p clip through it: decoded, scaled and encoded on the card. Anything marked off gets another go.
 
+**HEVC and 4K**: a device that plays HEVC gets HEVC, not H.264: about half the size for the same picture, up to 4K, and HDR10 or HLG kept as HDR on an HDR screen (NVIDIA, AMD and Apple GPUs; Intel and VA-API tone map HDR as before). The server checks the GPU makes HEVC with a real test encode first; the CPU always makes H.264 at 1080p at most. A 4K conversion is timed as it starts: if the server can't make it as fast as it plays (a 4K AV1 file the GPU can't decode leans on the CPU), it steps down to 1080p and remembers that kind of file for two weeks, so the next one starts at 1080p instead of stuttering first. **Test GPU** forgets that and tries 4K again.
+
 Only what has to change is converted. A picture a screen plays is copied, so an H.264 file with AC3 sound only has its sound converted. The picture is converted when the codec doesn't play, for 10-bit H.264 (anime encodes), when a smaller quality is picked, and when a copied picture is over the quality's bitrate (1080p 8 Mbps, 720p 4 Mbps, 480p 1.5 Mbps).
 
 On a GPU the file is decoded, scaled and encoded on the card. HDR tone mapping and drawn-in subtitles still run on the CPU, with the GPU decoding and encoding. If the GPU fails before a stream starts, that stream runs again on the CPU at once and you only see a slower start. The server tests the GPU again; one that fails is off until you press **Test GPU**, with the reason under **Fell back to the CPU** and on the stream in **Server Activity**. A file the GPU can't decode (10-bit H.264 on NVIDIA) decodes on the CPU from then on, still encoding on the GPU.
 
 **Docker**: Intel and AMD need the card passed in: \`devices: - /dev/dri:/dev/dri\` in docker-compose.yml. The image has the drivers and joins the card's group itself. NVIDIA needs the NVIDIA Container Toolkit on the host and \`runtime: nvidia\` (or the \`deploy\` GPU block); both are in the compose file, commented. On a Raspberry Pi 5 there is no hardware encoder: copies and sound-only conversions are cheap, full conversions are slow.
 
-**Songs a browser can't play**: ALAC, AIFF, WMA, APE, WavPack, DSD and the like are converted once and kept, so they play and seek like any song and start at once next time. Lossless stays lossless (FLAC, same sample rate and bit depth). An AAC .m4a, MP3, FLAC, Opus or WAV is never touched. The first play says **Getting the song ready** for a second or two, and the next songs in the queue are got ready ahead.
+**Songs a browser can't play**: ALAC, AIFF, WMA, APE, WavPack, DSD and the like are converted once and kept, so they play and seek like any song and start at once next time. Lossless stays lossless (FLAC, same sample rate and bit depth). An AAC .m4a, MP3, FLAC, Opus or WAV is never touched. The first play says **Getting the song ready** for a second or two, and the next songs in the queue are got ready ahead. On an iPhone, an iPad and in Safari a FLAC comes in an MP4, the same sound untouched, because Safari can't find its place in a plain one: skipping to a minute lands on that minute.
 
 - **Songs converted for browsers** says how many are kept and how much room they take. Pick the most it may use (5 GB to start); the songs played longest ago go first.
 - **Empty it** removes every converted song. Each is converted again the next time it plays.
@@ -512,6 +658,22 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
 `
         },
         {
+            id: 'psocial-share-link',
+            title: 'One-Time Share Links',
+            lede: 'Give someone with no account one title, once, for a day.',
+            body: `
+Open the \u22ef menu on a film, show, season, episode, album or song (or **One-time link** on an album's page) and pick **Share a one-time link**. Send the link however you like.
+
+- **It opens once.** The page shows what you shared and a Play button; whoever presses Play first has it. Looking at the page, or a chat app making a preview, doesn't use it up.
+- They have **24 hours to press Play**, then **24 hours to watch** as often as they like. A refresh is fine. Closing the tab ends it.
+- The page is this same player with only that title in it, in order: an album's songs, a season's episodes, or a whole show season by season with the specials last. Nothing else on the server can be reached with the link, and nothing they play is recorded.
+- They see what **you** can see. A library hidden from you, your age limit and the quality limit for watching away from home all count.
+- **Settings \u2192 Shared links** lists your links, says when one was opened and what's playing, and **End** stops it. Admins see everyone's.
+- Only people with **Share links** turned on in their permissions can make them; admins always can.
+- For someone outside your home the server needs an address that works from outside (Settings \u2192 Devices). The share window says so when it doesn't have one, and warns you when this server doesn't ask anyone to sign in.
+`
+        },
+        {
             id: 'psocial-comments',
             title: 'Comments, Replies and Reactions',
             lede: 'Every title page has a conversation.',
@@ -519,6 +681,28 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
 Comments sit on a title's page, newest first. Each takes reactions (yours is lit; tap one to add or take it back) and replies, one level deep. The author hears about a reply or a reaction. You can delete your own; an admin can take down anyone's. The moments you kept for yourself show under the comments as time chips.
 
 The line above the comments says how many people reacted while watching, with what they reacted most.
+`
+        },
+        {
+            id: 'player-watchlist-sync',
+            title: 'Watchlist Sync (Plex, Jellyfin, Emby)',
+            lede: 'Your watchlist kept in step with your own Plex watchlist or your Jellyfin or Emby favorites.',
+            body: `
+Open **Settings \u2192 Watchlist sync** in the player. Everyone links their own account, so each person's list stays theirs.
+
+- **Plex**: **Connect Plex** opens Plex's own page to approve SoulSync (your password stays with Plex). Admins can also pick **Use the server's Plex account**. A Plex watchlist holds any title, so titles you don't own come over too.
+- **Jellyfin or Emby**: uses the favorites of the user your profile is set to (an admin sets it in Settings \u2192 Profiles). Favorites only hold titles the server has, so a title it doesn't have waits and goes over once it does.
+- **Direction**: **Bring in** (the default) brings changes made there here, **Send out** sends changes made here there, **Both ways** does both.
+- **Sync on its own** syncs every 30 minutes and soon after you change your watchlist. **Sync now** runs it right away.
+
+How it stays safe:
+
+- Titles match by TMDB id, never by name.
+- Only changes move: a title added on one side since the last sync is added on the other, one removed is removed. A title you removed doesn't come back.
+- The first sync (and the first after you change the direction) shows what would change first, and a first sync never removes anything.
+- If Plex or the server can't be read, nothing changes. If a whole list empties at once, the removals wait for **Sync anyway**.
+- A title you don't own sits on your watchlist with a **Not in your library** tag and opens its title page. Saving it never downloads or requests it; **Request** on that page still does that. When the library gets it, it shows as a normal title and you're told it arrived.
+- An admin can turn watchlist sync off for everyone in the same section.
 `
         },
         {

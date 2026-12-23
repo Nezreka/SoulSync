@@ -2,6 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
+import { useLeftOut } from '@/features/left-out/left-out';
+import { currentPlace } from '@/platform/place';
+
 import type { RailCard } from '../-lib/rails';
 import type { LibRelease } from '../-player.types';
 
@@ -10,17 +13,24 @@ import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
 import { albumName, ownedReleases } from '../-lib/music';
 import { artistItems } from '../-lib/play-items';
 import { artistQuery, artistQueue, topTracksQuery } from '../-player.api';
+import { TasteIcon } from '../-ui/icons';
 import { Art, CardRail, Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
 import m from '../-ui/music/music.module.css';
+import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
+import { playShuffle } from '../-ui/playback/play-shuffle';
 import { getEngine, playItems } from '../-ui/playback/use-player';
 import { useSections } from '../-ui/sections';
 
 /** everything of theirs on disk, in order or shuffled */
 async function playArtist(artistId: number, shuffle: boolean) {
-  const items = artistItems(await artistQueue(artistId));
+  const { rows, more } = await artistQueue(artistId);
+  // more than these: a shuffle plays all of them. a friend's server has no such draw
+  if (shuffle && more && !currentPlace() && (await playShuffle({ artist: String(artistId) })))
+    return;
+  const items = artistItems(rows);
   if (!items.length) return;
   playItems(items, shuffle ? Math.floor(Math.random() * items.length) : 0);
   if (shuffle) getEngine().toggleShuffle();
@@ -45,7 +55,7 @@ function releaseCards(releases: LibRelease[]): RailCard[] {
 
 /** their most played songs you can play: five, and five more on asking */
 function Popular({ artistId, artistName }: { artistId: number; artistName: string }) {
-  const top = useQuery(topTracksQuery(artistId));
+  const top = useQuery({ ...topTracksQuery(artistId), enabled: !currentPlace() });
   const [more, setMore] = useState(false);
   const tracks = top.data ?? [];
   if (!tracks.length) return null;
@@ -176,6 +186,10 @@ function ArtistPage() {
               primary={false}
               onPlay={() => void playArtist(a.id, true)}
             />
+            {allOwned.length + appears.length && !sections.visiting ? (
+              <RadioButton from={{ kind: 'artist', id: String(a.id) }} title={a.name} />
+            ) : null}
+            <ArtistTaste name={a.name} />
           </>
         }
       />
@@ -314,5 +328,24 @@ function ArtistPage() {
         </section>
       ) : null}
     </>
+  );
+}
+
+/** whether what you play by them shapes your recommendations */
+function ArtistTaste({ name }: { name: string }) {
+  const taste = useLeftOut(currentPlace() ? null : { kind: 'artist', name });
+  if (!taste.offered) return null;
+  return (
+    <button
+      type="button"
+      className={s.btn}
+      disabled={taste.busy}
+      title="What you play by them still counts in your history, stats and scrobbles"
+      onClick={() => void taste.toggle()}
+      data-nav
+    >
+      <TasteIcon />
+      {taste.label}
+    </button>
   );
 }

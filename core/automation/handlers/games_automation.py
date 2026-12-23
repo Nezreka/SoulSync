@@ -17,7 +17,9 @@ import threading
 from typing import Any, Dict
 
 from core.automation.deps import AutomationDeps
-from core.games import events as game_events
+from core.sides import lazy_module
+
+game_events = lazy_module("core.games.events")   # loaded when a games job runs (#2783)
 from utils.logging_config import get_logger
 
 logger = get_logger("automation.games")

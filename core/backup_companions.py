@@ -105,8 +105,8 @@ def _game_saves_folder(games_db: str) -> str:
             return str(row[0]).strip()
     except sqlite3.Error:
         logger.debug("games saves folder not read", exc_info=True)
-    from core.games.saves import DEFAULT_SAVES_DIR
-    return DEFAULT_SAVES_DIR
+    from core.data_dir import games_saves_dir
+    return games_saves_dir()
 
 
 def backup_game_saves(stamp: str, max_keep: int) -> Dict[str, Any] | None:

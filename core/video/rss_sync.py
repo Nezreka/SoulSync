@@ -255,7 +255,7 @@ def _rss_pass_inner(*, fetch, log, extto=None) -> Dict[str, Any]:
         anime_root = vpw._default_anime_dir() if media_type == "episode" else ""
         four_k_root = vpw._default_four_k_dir(media_type)
         for item in items:
-            if vpw.item_key(item, media_type) in active:
+            if vpw.in_flight(item, media_type, active):
                 continue
             # a library with automatic search (or upgrades) off (#2029)
             if not vpw.library_allows(item, media_type, vpw._default_pick_library,
@@ -280,7 +280,9 @@ def _rss_pass_inner(*, fetch, log, extto=None) -> Dict[str, Any]:
             folder = vpw.item_target_dir(item, media_type, target, anime_root, four_k_root,
                                          vpw._default_route_type, vpw._default_profile_library,
                                          vpw._default_pick_library)
-            if vpw._default_enqueue(item, best, cands, media_type, folder):
+            # {ok, error}: a dict is always truthy, so a refused grab used to
+            # count as grabbed (and its item as in flight)
+            if vpw.enqueue_outcome(vpw._default_enqueue(item, best, cands, media_type, folder))["ok"]:
                 grabbed += 1
                 active.add(vpw.item_key(item, media_type))
                 log("RSS grab: %s (%s)" % (best.get("title"), media_type))

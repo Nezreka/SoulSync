@@ -135,7 +135,6 @@ def _sweep_inner() -> Dict[str, Any]:
 
     # music's grabs went to the instance the Music library is routed to (#2336)
     from core.torrent_clients import get_adapter_for_library
-    from utils.async_helpers import run_async
     adapter = get_adapter_for_library("music")
     if adapter is None:
         return {"status": "skipped", "reason": "no_torrent_client",
@@ -152,10 +151,13 @@ def _sweep_inner() -> Dict[str, Any]:
             seeding += 1
             continue
         try:
-            status = run_async(adapter.get_status(ref))
+            status, answered = _poll_status(adapter, ref)
         except Exception:   # noqa: BLE001 - transient client error: leave it, retry next sweep
             logger.debug("seeding: status check failed for %s, retrying next sweep",
                          ref[:8], exc_info=True)
+            seeding += 1
+            continue
+        if not answered:
             seeding += 1
             continue
         if status is None:
@@ -205,7 +207,6 @@ def sweep_audiobooks() -> Dict[str, Any]:
 
     from core.audiobook_database import get_audiobook_db
     from core.torrent_clients import get_adapter_for_client, get_adapter_for_library
-    from utils.async_helpers import run_async
 
     ab_db = get_audiobook_db()
     rows = []
@@ -237,8 +238,11 @@ def sweep_audiobooks() -> Dict[str, Any]:
         if inst:
             adapter = get_adapter_for_client(inst) or default_adapter
         try:
-            status = run_async(adapter.get_status(ref))
+            status, answered = _poll_status(adapter, ref)
         except Exception:   # noqa: BLE001 - transient error: retry next sweep
+            seeding += 1
+            continue
+        if not answered:
             seeding += 1
             continue
         if status is None:
@@ -260,6 +264,15 @@ def sweep_audiobooks() -> Dict[str, Any]:
             seeding += 1
     return {"status": "completed", "checked": checked,
             "released": released, "seeding": seeding}
+
+
+def _poll_status(adapter: Any, ref: str):
+    """Ask ``adapter`` for one torrent's status as ``(status, answered)``."""
+    from utils.async_helpers import run_async
+    checked = getattr(adapter, "get_status_checked", None)
+    if callable(checked):
+        return run_async(checked(ref))
+    return run_async(adapter.get_status(ref)), True
 
 
 def _remove(adapter: Any, ref: str, delete_files: bool) -> bool:

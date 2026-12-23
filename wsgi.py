@@ -2,6 +2,7 @@
 import os
 import sys
 
+from core import memory_return
 from core.request_watchdog import track_requests
 from core.startup_application import StartupApplication
 
@@ -25,6 +26,8 @@ def gil_switch_interval_seconds() -> float:
 
 
 sys.setswitchinterval(gil_switch_interval_seconds())
+# before the app starts its threads
+memory_return.start()
 
 
 def _load_application():

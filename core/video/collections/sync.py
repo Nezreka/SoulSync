@@ -28,6 +28,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from core.video.collections.poster_gen import is_generated_ref, read_poster
 from core.video.collections.resolver import ResolvedCollection, resolve_collection
+from core.video.collections.server_art import (get_default, is_adopted, needs_generated,
+                                               pushed_poster)
 from utils.logging_config import get_logger
 
 logger = get_logger("video.collections.sync")
@@ -75,7 +77,9 @@ def members_signature(definition: Dict[str, Any], server_ids) -> str:
         "sort": so,
         "sync_mode": (definition or {}).get("sync_mode"),
         "pinned": bool((definition or {}).get("pinned")),
-        "poster": (definition or {}).get("poster_url"),
+        # only art we push counts: a followed server poster or an adopted
+        # collection's art never goes to the server, so it never re-syncs one
+        "poster": pushed_poster(definition or {}),
         "mode": (definition or {}).get("collection_mode"),
         # ORDER is captured whenever it drives the server object: an explicit custom order, or a
         # ranked list/chart (so re-ranking the source re-syncs + re-orders, not only add/remove).
@@ -188,10 +192,11 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
 
     # Default-on artwork — BEFORE the signature, so the very first sync pushes
     # the art with no signature churn. Best-effort: a failed render just leaves
-    # the poster empty and tries again next sync. Adopted collections opt out
-    # (keep_server_art): their existing server poster is the user's choice.
-    if (poster_generator and did is not None and not definition.get("poster_url")
-            and not (definition.get("definition") or {}).get("keep_server_art")):
+    # the poster empty and tries again next sync. Only where the art source
+    # wants a collage (server_art.needs_generated): an adopted collection's own
+    # server poster comes first, a collage only when the server has none (#2790).
+    if (poster_generator and did is not None
+            and needs_generated(definition, get_default(db))):
         try:
             url = poster_generator(definition, res.owned)
         except Exception:   # noqa: BLE001 - art is a nicety, never fail the sync
@@ -273,11 +278,20 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
                         "error": r.get("error") or "remove failed"}
             removed = len(to_remove)
 
+    # An adopted collection pushes only the presentation fields the user
+    # changed in SoulSync since its server values were last known; None = a
+    # collection SoulSync made (it pushes everything, as before).
+    adopted_push = adopted_base = None
+    if is_adopted(definition):
+        adopted_base, adopted_push = _adopted_changes(db, definition)
+
     # Metadata (best-effort — a failure here doesn't fail the member sync).
     try:
         # A generated poster's poster_url is OUR serve route — the media server
         # can't fetch that relative URL, so push the file bytes instead.
-        poster_url = definition.get("poster_url")
+        # Only SoulSync's own collections push SoulSync's art; an adopted or
+        # server-following collection's poster on the server is never touched.
+        poster_url = pushed_poster(definition)
         poster_bytes = None
         if is_generated_ref(poster_url):
             poster_bytes = read_poster(did)
@@ -286,15 +300,19 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
         # not the server's default release-date sort. An explicit sort choice is honoured.
         ranked_default = _ranked_default(definition)
         effective_sort = "custom" if ranked_default else definition.get("sort_order")
-        source.set_collection_meta(
-            collection_id,
-            poster_url=poster_url,
-            poster_bytes=poster_bytes,
-            summary=definition.get("summary"),
-            sort=effective_sort,
-            pinned=bool(definition.get("pinned")),
-            mode=definition.get("collection_mode"),
-        )
+        meta = {"summary": definition.get("summary"), "sort": effective_sort,
+                "pinned": bool(definition.get("pinned")), "mode": definition.get("collection_mode")}
+        if adopted_push is not None:
+            # adopted: only what the user changed in SoulSync (#2790 keep Plex unchanged)
+            meta = {"summary": definition.get("summary") if "summary" in adopted_push else None,
+                    "sort": definition.get("sort_order") if "sort_order" in adopted_push else None,
+                    "pinned": bool(definition.get("pinned")) if "pinned" in adopted_push else None,
+                    "mode": definition.get("collection_mode") if "collection_mode" in adopted_push else None}
+        if poster_url or poster_bytes or any(v is not None for v in meta.values()):
+            r = source.set_collection_meta(collection_id, poster_url=poster_url,
+                                           poster_bytes=poster_bytes, **meta)
+            if adopted_push and (r or {}).get("ok") and did is not None:
+                db.set_collection_adopt_meta(did, dict(adopted_base, **adopted_push))
     except Exception:   # noqa: BLE001
         logger.debug("set_collection_meta failed for %s", collection_id, exc_info=True)
 
@@ -302,7 +320,7 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
     # the member diff so every ordered member exists. Two ordered cases:
     #   • sort_order == 'custom' → the definition's stored order (e.g. the MCU in timeline order)
     #   • a ranked list/chart with no explicit sort → the list's rank (res.owned is already in it)
-    if hasattr(source, "collection_reorder"):
+    if hasattr(source, "collection_reorder") and (adopted_push is None or "sort_order" in adopted_push):
         ordered = None
         if definition.get("sort_order") == "custom":
             order = (definition.get("definition") or {}).get("order") or []
@@ -321,6 +339,25 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
 
     return {"ok": True, "definition_id": did, "name": name, "server_id": collection_id,
             "total": len(desired_set), "added": added, "removed": removed, "missing": res.missing}
+
+
+def _adopted_changes(db, definition):
+    """(the server's last known presentation, {field: value} the user changed).
+    A collection adopted before this was recorded takes its current values as
+    the server's (nothing pushed), so an untouched one never writes to the server."""
+    from core.video.collections.server_cleanup import ADOPT_META_FIELDS, adopt_baseline
+    current = adopt_baseline(definition)
+    try:
+        base = json.loads(definition.get("adopt_meta") or "null")
+    except (TypeError, ValueError):
+        base = None
+    if not isinstance(base, dict):
+        base = current
+        setter = getattr(db, "set_collection_adopt_meta", None)
+        if callable(setter) and definition.get("id") is not None:
+            setter(definition["id"], base)
+    changed = {f: current[f] for f in ADOPT_META_FIELDS if current.get(f) != base.get(f)}
+    return base, changed
 
 
 def _ordered_server_ids(order_tmdb_ids, owned) -> List[str]:
@@ -536,6 +573,11 @@ def sync_all_collections(db, *, source, list_fetcher: Optional[Callable] = None,
     wishlist_missing feeds its unowned members to the wishlist."""
     defs = [d for d in db.list_collection_definitions() if d.get("enabled")]
     total = len(defs)
+    # Follow-the-server art first (#2792): one listing, a download only where
+    # the server's poster moved, so the default-on collage below sees fresh
+    # state and an unreachable server keeps every poster.
+    from core.video.collections.server_art import refresh_following
+    refresh_following(db, source)
     results: List[Dict[str, Any]] = []
     wishlisted = 0
     for i, light in enumerate(defs):
@@ -625,6 +667,9 @@ def sync_one_now(db, definition_id, *, force: bool = False) -> Dict[str, Any]:
     c = db.get_collection_definition(definition_id)
     if not c:
         return {"ok": False, "error": "not found"}
+    from core.video.collections.server_art import refresh_following
+    refresh_following(db, src, ids=[c["id"]])
+    c = db.get_collection_definition(definition_id) or c
     r = sync_collection(db, c, source=src, list_fetcher=_default_fetcher(db, None), force=force,
                         poster_generator=_default_poster_generator(db))
     if r.get("ok"):

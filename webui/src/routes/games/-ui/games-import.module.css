@@ -292,6 +292,25 @@
   color: var(--fg-a70);
 }
 
+.match,
+.match form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin-top: 6px;
+}
+
+.match form {
+  width: 100%;
+}
+
+.match select,
+.match input {
+  max-width: 100%;
+}
+
 .rowActions {
   display: inline-flex;
   align-items: center;

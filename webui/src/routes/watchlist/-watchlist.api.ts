@@ -26,6 +26,9 @@ import { primaryArtistId } from './-watchlist.helpers';
 
 export const WATCHLIST_QUERY_KEY = ['watchlist'] as const;
 
+/** the roster's list for the undo toast (src/platform/undo.ts) */
+export const WATCHED_ARTISTS = 'watchlist-artists';
+
 // The watchlist endpoints resolve the profile from the Flask SESSION
 // (`get_current_profile_id` reads `g.profile_id`, set from the session cookie in
 // `_set_profile_context`) — unlike /api/issues/*, which reads an X-Profile-Id
@@ -252,7 +255,7 @@ function assertSuccess(payload: SuccessResponse, fallback: string): void {
 
 export async function removeWatchlistArtist(artistId: string): Promise<void> {
   const payload = await readJson<SuccessResponse>(
-    apiClient.post('watchlist/remove', { json: { artist_id: artistId } }),
+    apiClient.post('watchlist/remove', { json: { artist_id: artistId }, keepalive: true }),
   );
   assertSuccess(payload, 'Failed to remove artist from watchlist');
 }
@@ -276,6 +279,9 @@ export async function removeWatchlistArtistsBatch(
       apiClient.post('watchlist/remove-batch', {
         json: { artist_ids: artistIds },
         timeout: REMOVE_BATCH_TIMEOUT_MS,
+        // one, from the undo toast, may go out as the page closes. a whole
+        // selection can be past what keepalive carries
+        keepalive: artistIds.length === 1,
       }),
     );
     assertSuccess(payload, 'Failed to remove artists from watchlist');
@@ -473,7 +479,10 @@ export async function setWatchlistLabelBacklog(mbid: string, backlog: boolean): 
 
 export async function removeWatchlistLabel(mbid: string): Promise<void> {
   const payload = await readJson<SuccessResponse>(
-    apiClient.post('labels/watchlist/remove', { json: { musicbrainz_label_id: mbid } }),
+    apiClient.post('labels/watchlist/remove', {
+      json: { musicbrainz_label_id: mbid },
+      keepalive: true,
+    }),
   );
   assertSuccess(payload, 'Failed to unfollow label');
 }
@@ -485,6 +494,7 @@ export async function removeWatchlistPodcast(
   const payload = await readJson<SuccessResponse>(
     apiClient.post('podcasts/watchlist/remove', {
       json: { feed_url: feedUrl, itunes_id: itunesId },
+      keepalive: true,
     }),
   );
   assertSuccess(payload, 'Failed to remove podcast from watchlist');

@@ -3,11 +3,7 @@ import { useEffect, useState } from 'react';
 
 import type { WatchlistPodcast } from '../-watchlist.types';
 
-import {
-  removeWatchlistPodcast,
-  updateWatchlistPodcastSettings,
-  watchlistPodcastsQueryOptions,
-} from '../-watchlist.api';
+import { updateWatchlistPodcastSettings, watchlistPodcastsQueryOptions } from '../-watchlist.api';
 import styles from './watchlist-page.module.css';
 
 interface PodcastSettingsModalProps {
@@ -15,6 +11,8 @@ interface PodcastSettingsModalProps {
   profileId: number;
   isOpen: boolean;
   onClose: () => void;
+  /** takes the show off the list and closes this, the same as its card menu */
+  onRemove: () => void;
 }
 
 const RETENTION_PRESETS = [
@@ -30,6 +28,7 @@ export function PodcastSettingsModal({
   profileId,
   isOpen,
   onClose,
+  onRemove,
 }: PodcastSettingsModalProps) {
   const queryClient = useQueryClient();
 
@@ -58,36 +57,6 @@ export function PodcastSettingsModal({
       window.showToast?.(err.message || 'Failed to update settings', 'error');
     },
   });
-
-  const removeMutation = useMutation({
-    mutationFn: () => removeWatchlistPodcast(podcast.feed_url, podcast.itunes_id),
-    onSuccess: () => {
-      window.showToast?.(`Removed "${podcast.title}" from watchlist`, 'info');
-      void queryClient.invalidateQueries({
-        queryKey: watchlistPodcastsQueryOptions(profileId).queryKey,
-      });
-      try {
-        window.updateWatchlistButtonCount?.();
-      } catch {
-        /* non-fatal */
-      }
-      onClose();
-    },
-    onError: (err: Error) => {
-      window.showToast?.(err.message || 'Failed to remove from watchlist', 'error');
-    },
-  });
-
-  const handleRemove = async () => {
-    const confirmed = await window.showConfirmDialog?.({
-      title: 'Remove Podcast from Watchlist',
-      message: `Stop monitoring "${podcast.title || 'this podcast'}" for new episodes?`,
-      confirmText: 'Remove',
-      destructive: true,
-    });
-    if (confirmed === false) return;
-    removeMutation.mutate();
-  };
 
   if (!isOpen) return null;
 
@@ -208,13 +177,8 @@ export function PodcastSettingsModal({
                     Stop monitoring this show for new releases. Existing downloads are untouched.
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn--danger"
-                  onClick={() => void handleRemove()}
-                  disabled={removeMutation.isPending}
-                >
-                  {removeMutation.isPending ? 'Removing...' : 'Remove'}
+                <button type="button" className="btn btn--danger" onClick={onRemove}>
+                  Remove
                 </button>
               </div>
             </div>

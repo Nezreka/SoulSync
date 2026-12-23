@@ -8,6 +8,8 @@
  * and shows the rest, so this never renders blank.
  */
 
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type { Explanation } from './-discover.explanation';
 import type { RecentAlbum } from './-discover.recent-releases';
 
@@ -49,16 +51,35 @@ export interface InboxPayload {
 export const INBOX_PREVIEW = 6;
 
 export const INBOX_EMPTY: Record<InboxView, string> = {
-  new: 'Nothing new. Releases and news from artists you watch land here, and so does anything you save.',
-  saved: 'Nothing saved. Use ⋯ → Save for later on any recommendation.',
+  get new() {
+    return i18nT('discover.inbox.emptyNew', {
+      defaultValue:
+        'Nothing new. Releases and news from artists you watch land here, and so does anything you save.',
+    });
+  },
+  get saved() {
+    return i18nT('discover.inbox.emptySaved', {
+      defaultValue: 'Nothing saved. Use ⋯ → Save for later on any recommendation.',
+    });
+  },
 };
 
 const KIND_LABEL: Record<InboxKind, string> = {
-  new_release: 'New release',
-  upcoming: 'Coming soon',
-  saved_rec: 'Saved',
-  concert: 'Live',
-  artist_news: 'Artist news',
+  get new_release() {
+    return i18nT('discover.inbox.kindNewRelease', { defaultValue: 'New release' });
+  },
+  get upcoming() {
+    return i18nT('discover.inbox.kindUpcoming', { defaultValue: 'Coming soon' });
+  },
+  get saved_rec() {
+    return i18nT('discover.inbox.kindSaved', { defaultValue: 'Saved' });
+  },
+  get concert() {
+    return i18nT('discover.inbox.kindConcert', { defaultValue: 'Live' });
+  },
+  get artist_news() {
+    return i18nT('discover.inbox.kindArtistNews', { defaultValue: 'Artist news' });
+  },
 };
 
 export function inboxKindLabel(kind: string): string {
@@ -66,18 +87,30 @@ export function inboxKindLabel(kind: string): string {
 }
 
 const SOURCE_NAME: Record<string, string> = {
-  releases: 'Your release scan',
+  get releases() {
+    return i18nT('discover.inbox.sourceReleases', { defaultValue: 'Your release scan' });
+  },
   concerts: 'Ticketmaster',
-  news: 'Artist news',
+  get news() {
+    return i18nT('discover.inbox.sourceNews', { defaultValue: 'Artist news' });
+  },
 };
 
 /** "Ticketmaster didn't answer, showing the rest" - never a blank inbox. */
 export function unansweredLine(sources: string[] | undefined): string {
   const names = (sources ?? []).map((s) => SOURCE_NAME[s] ?? s);
   if (!names.length) return '';
-  const who =
-    names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-  return `${who} didn't answer, showing the rest`;
+  if (names.length === 1) {
+    return i18nT('discover.inbox.unansweredOne', {
+      source: names[0],
+      defaultValue: "{{source}} didn't answer, showing the rest",
+    });
+  }
+  return i18nT('discover.inbox.unansweredMany', {
+    others: names.slice(0, -1).join(', '),
+    last: names.at(-1),
+    defaultValue: "{{others}} and {{last}} didn't answer, showing the rest",
+  });
 }
 
 function parseDay(value: string | undefined): Date | null {
@@ -91,7 +124,7 @@ function dayDiff(from: Date, to: Date): number {
 }
 
 function shortDate(d: Date): string {
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return d.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' });
 }
 
 /** The line under the title: when, and for a saved rec, why. */
@@ -100,27 +133,55 @@ export function inboxWhen(item: InboxItem, today: Date = new Date()): string {
   const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   switch (item.kind) {
     case 'new_release': {
-      if (!day) return 'New release';
+      if (!day) return i18nT('discover.inbox.kindNewRelease', { defaultValue: 'New release' });
       const ago = dayDiff(day, midnight);
-      if (ago <= 0) return 'Out today';
-      return ago === 1 ? 'Out yesterday' : `Out ${ago} days ago`;
+      if (ago <= 0) return i18nT('discover.inbox.outToday', { defaultValue: 'Out today' });
+      return ago === 1
+        ? i18nT('discover.inbox.outYesterday', { defaultValue: 'Out yesterday' })
+        : i18nT('discover.inbox.outDaysAgo', {
+            count: ago,
+            defaultValue: 'Out {{count}} days ago',
+          });
     }
     case 'upcoming': {
-      if (!day) return 'Coming soon';
+      if (!day) return i18nT('discover.inbox.kindUpcoming', { defaultValue: 'Coming soon' });
       const until = dayDiff(midnight, day);
-      if (until <= 0) return 'Out today';
-      if (until === 1) return 'Out tomorrow';
-      return until < 14 ? `Out in ${until} days` : `Out ${shortDate(day)}`;
+      if (until <= 0) return i18nT('discover.inbox.outToday', { defaultValue: 'Out today' });
+      if (until === 1) return i18nT('discover.inbox.outTomorrow', { defaultValue: 'Out tomorrow' });
+      return until < 14
+        ? i18nT('discover.inbox.outInDays', {
+            count: until,
+            defaultValue: 'Out in {{count}} days',
+          })
+        : i18nT('discover.inbox.outOnDate', {
+            date: shortDate(day),
+            defaultValue: 'Out {{date}}',
+          });
     }
     case 'concert':
-      return day ? `Live ${shortDate(day)}` : 'Live';
+      return day
+        ? i18nT('discover.inbox.liveOnDate', {
+            date: shortDate(day),
+            defaultValue: 'Live {{date}}',
+          })
+        : i18nT('discover.inbox.kindConcert', { defaultValue: 'Live' });
     case 'artist_news': {
       // the site says more than the word news does
-      const from = item.payload?.site || 'News';
-      return day ? `${from} · ${shortDate(day)}` : from;
+      const from =
+        item.payload?.site || i18nT('discover.inbox.newsFallback', { defaultValue: 'News' });
+      return day
+        ? i18nT('discover.inbox.newsWithDate', {
+            source: from,
+            date: shortDate(day),
+            defaultValue: '{{source}} · {{date}}',
+          })
+        : from;
     }
     case 'saved_rec':
-      return explanationLine(item.payload?.explanation ?? undefined) || 'Saved';
+      return (
+        explanationLine(item.payload?.explanation ?? undefined) ||
+        i18nT('discover.inbox.kindSaved', { defaultValue: 'Saved' })
+      );
     default:
       return '';
   }

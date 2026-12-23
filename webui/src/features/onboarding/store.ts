@@ -47,6 +47,7 @@ export function stripSecrets(d: Draft): Draft {
     account: { ...d.account, pin: '', password: '' },
     server: { ...d.server, token: '', apiKey: '', password: '', connected: false },
     slskd: { ...d.slskd, apiKey: '', connected: false },
+    qobuz: undefined,
     deezerArl: '',
     spotify: { clientId: d.spotify.clientId, clientSecret: '' },
     listenbrainz: { token: '', user: '' },
@@ -64,6 +65,38 @@ export function stripSecrets(d: Draft): Draft {
     },
   };
 }
+
+type Loose = Record<string, unknown>;
+
+/** the saved copy with the secrets of a draft still open in this page laid
+ *  back over it (#2859). the saved copy has none, so closing the flow and
+ *  opening it again (Finish later, the shell closing it) asked for every
+ *  password and key again. a field the saved copy changed since stays */
+export function keepSecrets(saved: Draft, live: Draft | null): Draft {
+  if (!live) return saved;
+  const out = structuredClone(saved);
+  const walk = (into: Loose, from: Loose, blank: Loose) => {
+    for (const key of Object.keys(from)) {
+      const f = from[key];
+      const b = blank[key];
+      if (f && typeof f === 'object' && !Array.isArray(f)) {
+        const i = into[key];
+        if (i && typeof i === 'object' && b && typeof b === 'object')
+          walk(i as Loose, f as Loose, b as Loose);
+        // a group the saved copy drops whole (a Qobuz sign-in not sent yet)
+        else if (b === undefined && i === undefined) into[key] = structuredClone(f);
+      } else if (f !== b && into[key] === b) {
+        into[key] = f;
+      }
+    }
+  };
+  walk(out as unknown as Loose, live as unknown as Loose, stripSecrets(live) as unknown as Loose);
+  return out;
+}
+
+/** the real (not preview) draft as this page last had it, secrets and all.
+ *  memory only: a reload starts without it, as the reporter asked */
+let liveDraft: Draft | null = null;
 
 function loadSaved(): { draft: Draft; step: StepId } | null {
   try {
@@ -101,6 +134,7 @@ function persist(state: Pick<OnboardingState, 'preview' | 'draft' | 'step'>) {
 }
 
 export function forgetSavedDraft() {
+  liveDraft = null;
   try {
     window.localStorage.removeItem(DRAFT_KEY);
   } catch {
@@ -129,8 +163,13 @@ export const useOnboarding = create<OnboardingState>((set, get) => ({
   session: 0,
   begin: (options) => {
     const preview = !!options.preview;
+    // A second open must not replace the live inputs with the redacted copy.
+    if (!preview && get().open && !get().preview) {
+      if (options.startAt) get().go(options.startAt);
+      return;
+    }
     const saved = preview ? null : loadSaved();
-    const draft = saved?.draft ?? emptyDraft();
+    const draft = saved ? keepSecrets(saved.draft, liveDraft) : emptyDraft();
     // the preview can start on movies and tv, which only shows when it's picked
     if (options.startAt === 'video' && !draft.purposes.includes('video'))
       draft.purposes.push('video');
@@ -147,9 +186,12 @@ export const useOnboarding = create<OnboardingState>((set, get) => ({
       applying: 'idle',
       session: get().session + 1,
     });
+    if (!preview) liveDraft = draft;
   },
   close: () => {
-    set({ open: false });
+    // the open store keeps no secret once closed; a reopen in this page gets
+    // them back from liveDraft (#2859)
+    set({ open: false, draft: stripSecrets(get().draft) });
   },
   go: (step) => {
     set({ step });
@@ -167,6 +209,7 @@ export const useOnboarding = create<OnboardingState>((set, get) => ({
     const draft = structuredClone(get().draft);
     fn(draft);
     set({ draft });
+    if (!get().preview) liveDraft = draft;
     persist(get());
   },
   setEnv: (env) => {

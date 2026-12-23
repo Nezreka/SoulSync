@@ -112,6 +112,7 @@ class ConfigManager:
         'soundcloud_download.oauth_token',
         'lidarr_download.api_key',
         'prowlarr.api_key',
+        'jackett.api_key',
         'torrent_client.password',
         'usenet_client.api_key',
         'usenet_client.password',
@@ -165,6 +166,21 @@ class ConfigManager:
                 logger.info(f"Moved encryption key to {key_file}")
             except Exception:
                 key_file = old_key_file  # Fall back to old location
+        if not key_file.exists():
+            # never make a new key while the old one sits in the app folder
+            # (core/data_dir.py moves it at start; if that failed, read it
+            # where it is): a new key leaves every saved login unreadable
+            try:
+                from core.data_dir import legacy_dirs
+                for d in legacy_dirs():
+                    candidate = Path(d) / ".encryption_key"
+                    if candidate.is_file() and candidate.stat().st_size > 0:
+                        logger.error(f"Encryption key is not in the data folder ({key_file}); using {candidate}. "
+                                     "Move it into the data folder: an update can delete the app folder.")
+                        key_file = candidate
+                        break
+            except Exception as e:
+                logger.debug(f"legacy key lookup failed: {e}")
         if key_file.exists():
             with open(key_file, 'rb') as f:
                 key = f.read()
@@ -708,10 +724,11 @@ class ConfigManager:
                 "usenet_path_mappings": [],
             },
             "post_processing": {
-                # Tier-2 integrity: fully decode each downloaded FLAC with
-                # `flac -t` (frames + MD5). Off by default: a full decode per
-                # file. See core/imports/file_integrity.py.
-                "verify_flac_decode": False,
+                # play each download once from start to end (a decode, well
+                # under a second for a song) and quarantine a damaged one. a
+                # new key: verify_flac_decode was off for everyone and saved
+                # as off, so it can't say who wanted that.
+                "verify_decode": True,
                 # When a download is quarantined (AcoustID mismatch, integrity /
                 # duration failure), retry the next-best candidate instead of
                 # failing outright. Default ON (PR #801's documented default —
@@ -866,6 +883,16 @@ class ConfigManager:
                 "search_min_gap_seconds": 2.0,
                 "max_searches_per_minute": 20,
             },
+            # Jackett, the other indexer manager (#2860). Torrent indexers only,
+            # searched alongside Prowlarr's (core/indexer_client.py). The pacing
+            # and the indexer allowlist above cover both.
+            "jackett": {
+                "url": "",
+                "api_key": "",
+                # {indexer slug: 1-50}. Jackett has no priority of its own, so
+                # the Indexers card keeps it here.
+                "priorities": {},
+            },
             # LRCLib — the community lyrics service behind the Lyrics
             # Filler, imports, retag and the player (core.lyrics_client).
             # Pacing for core.lrclib_throttle: LRCLib's allowances are
@@ -949,7 +976,10 @@ class ConfigManager:
             "acoustid": {
                 "api_key": "",
                 "user_key": "",
-                "enabled": False  # Disabled by default - requires API key and fpcalc
+                "enabled": False,  # Disabled by default - requires API key and fpcalc
+                # #2963: a song AcoustID has no entry for skips Review when its
+                # musicbrainz recording and length match (core/imports/id_approval.py)
+                "approve_unknown": False
             },
             # #2335: give back to acoustid and musicbrainz. every part is off
             # until the person turns it on (Settings, Connections, Give back)
@@ -1459,6 +1489,10 @@ class ConfigManager:
                 "write_json": True,
             },
             "youtube": {
+                # once a day a newer yt-dlp is fetched and used after the next
+                # restart (core/ytdlp_update.py), from this release channel
+                "ytdlp_auto_update": False,
+                "ytdlp_channel": "nightly",
                 "cookies_browser": "",      # "", "chrome", "firefox", "edge", "brave", "opera", "safari"
                 "download_delay": 3,        # seconds between sequential downloads
                 # Default: convert to MP3 320 after download. YouTube audio is

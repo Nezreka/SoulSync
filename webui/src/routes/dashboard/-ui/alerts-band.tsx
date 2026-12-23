@@ -2,7 +2,7 @@
  * The Alerts band (dash-card data-card="alerts") — the dashboard's exception
  * surface. Renders NOTHING while every core connection is healthy; when one
  * isn't, a slim amber/red band appears at the very top of the grid with one
- * row per problem and a jump to Settings. This is what lets the rest of the
+ * row per problem and a link to the setting that fixes it. This is what lets the rest of the
  * page stay calm: ops moved to the tray/sidebar/modals, and the band is the
  * one place that shouts when something actually needs a human.
  *
@@ -13,6 +13,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+import { appURL } from '@/platform/url-base';
+
 import type { ServiceStatusPayload } from '../-dash.api';
 
 import { serviceAlerts } from '../-dash.alerts';
@@ -20,6 +23,8 @@ import { fetchServiceStatus } from '../-dash.api';
 import { useServiceStatusEvent } from '../-dash.events';
 
 export function AlertsBand() {
+  // the rows are worded in -dash.alerts.ts: drawn again when the language changes
+  useTranslation();
   const [payload, setPayload] = useState<ServiceStatusPayload | null>(null);
 
   useServiceStatusEvent(useCallback((p) => setPayload(p), []));
@@ -43,13 +48,9 @@ export function AlertsBand() {
           <span className="dash-alert-dot"></span>
           <span className="dash-alert-label">{a.label}</span>
           <span className="dash-alert-detail">{a.detail}</span>
-          <button
-            type="button"
-            className="dash-alert-action"
-            onClick={() => void window.navigateToPage?.('settings')}
-          >
-            Open Settings
-          </button>
+          <a className="dash-alert-action" href={appURL(a.href)}>
+            {a.action}
+          </a>
         </div>
       ))}
     </article>

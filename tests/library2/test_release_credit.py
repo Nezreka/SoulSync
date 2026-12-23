@@ -195,6 +195,28 @@ def test_the_files_choose_among_the_credited_artists_and_no_one_else(imported_co
     assert _owner(imported_conn, theirs) == "Second" and _owner(imported_conn, guess) == "Lead"
 
 
+def test_a_file_that_joins_a_listed_song_is_handed_to_the_projection_jobs(legacy_db, imported_conn,
+                                                                           monkeypatch):
+    """the composer's row lists the song already, so the file hangs off that
+    row after the merge: its tags and folder still say the old filing"""
+    from core.library2 import bootstrap
+    from core.library2.various_artists_guard import take_findings_followups
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "waiting_for_source"})
+    composer = _artist(imported_conn, "The Composer")
+    own = _album(imported_conn, composer, SCORE, external_ids=json.dumps({"deezer": "900"}))
+    singer = _artist(imported_conn, "Singer A")
+    listed = _track(imported_conn, own, "Neon", [(singer, "primary")], number=2, owned=False)
+    album, track = _row(imported_conn, singer, SCORE, 900, "Neon", [(singer, "primary")], SCORE_TRACKS,
+                        number=2)
+    _says(imported_conn, album, SCORE, "The Composer")
+    imported_conn.commit()
+    path = imported_conn.execute("SELECT path FROM lib2_track_files WHERE track_id=?", (track,)).fetchone()[0]
+    assert bootstrap.rehome_releases(legacy_db, imported_conn)["albums_merged"] == 1
+    assert imported_conn.execute("SELECT track_id FROM lib2_track_files WHERE path=?",
+                                 (path,)).fetchone()[0] == listed
+    assert take_findings_followups(imported_conn) == {"library_retag": [path], "library_reorganize": [path]}
+
+
 def test_two_releases_of_one_name_stay_two(imported_conn):
     """the composer already has another release of that name: moved next to
     it, not into it"""

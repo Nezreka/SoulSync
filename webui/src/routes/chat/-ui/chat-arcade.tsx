@@ -1,0 +1,967 @@
+/**
+ * the Arcade (chat.js's games view, same classes): a view beside the
+ * channels, never a channel (every channel must stay readable, and a board
+ * isn't). the sidebar's Games block, the lobby (purse, stakes, new tables,
+ * the games in this room, the ladder) and the boards. every board is the
+ * fold's, computed here from chat messages, as it is on every client.
+ */
+import { useState, type ReactNode } from 'react';
+
+import type { ArcGame } from '../-chat.arcade';
+
+import {
+  ELO_NOTE,
+  STAKES,
+  VARIANT_NAME,
+  ackLine,
+  ballot,
+  canJoin,
+  canVote,
+  canWithdraw,
+  cardBadge,
+  carriersOf,
+  chatGames,
+  lobbyBuckets,
+  myTurnCount,
+  seatOf,
+  sidebarGames,
+} from '../-chat.arcade';
+import { chessEngine, useArcade, type ChessEngineModule } from '../-use-arcade';
+import styles from './chat-page.module.css';
+
+type Arcade = ReturnType<typeof useArcade>;
+
+const GLYPH: Record<string, string> = {
+  K: '♔',
+  Q: '♕',
+  R: '♖',
+  B: '♗',
+  N: '♘',
+  P: '♙',
+  k: '♚',
+  q: '♛',
+  r: '♜',
+  b: '♝',
+  n: '♞',
+  p: '♟',
+};
+const PROMO: [string, string][] = [
+  ['q', '♕'],
+  ['r', '♖'],
+  ['b', '♗'],
+  ['n', '♘'],
+];
+
+export interface ArcCtx {
+  arc: Arcade;
+  self: string;
+  canSend: boolean;
+  isMod: boolean;
+  room: string;
+  events: readonly { username?: string; p?: { k?: unknown; g?: unknown } }[];
+  toast: (m: string, t?: 'success' | 'error' | 'info') => void;
+  /** open "ask the room" (trivia lives on the room's own card) */
+  onTrivia: () => void;
+}
+
+// ── the sidebar ───────────────────────────────────────────────────────────
+
+export function ArcadeSidebar({
+  c,
+  closed,
+  onToggle,
+}: {
+  c: ArcCtx;
+  closed: boolean;
+  onToggle: () => void;
+}) {
+  const cg = chatGames();
+  if (!c.arc.ready || !cg) return null;
+  const on = !!c.arc.view;
+  const turns = myTurnCount(cg, c.arc.st, c.self);
+  return (
+    <div className={styles.arcSide}>
+      <button
+        type="button"
+        className={`chat-cat${closed ? ' chat-cat--closed' : ''}`}
+        aria-expanded={!closed}
+        onClick={onToggle}
+      >
+        <span className="chat-cat-caret">⌄</span>Games
+      </button>
+      {closed ? null : (
+        <>
+          <button
+            type="button"
+            className={`chat-chan${on && !c.arc.view?.game && !c.arc.view?.slots ? ' chat-chan--on' : ''}${turns ? ' chat-chan--unread' : ''}`}
+            aria-current={on && !c.arc.view?.game ? 'page' : undefined}
+            onClick={() => c.arc.open(null)}
+          >
+            <span className="chat-chan-hash">🎲</span>
+            <span className="chat-chan-name">arcade</span>
+            {turns ? (
+              <span className="chat-chan-unread" aria-label={`${turns} waiting on you`}>
+                {turns}
+              </span>
+            ) : null}
+          </button>
+          {on
+            ? sidebarGames(c.arc.st).map((g) => {
+                const mine = c.arc.myMove(g);
+                const label = `${g.white || '?'} vs ${g.black || 'open'}`;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={`chat-thread ${styles.arcSideGame}${c.arc.view?.game === g.id ? ' chat-thread--on' : ''}${mine ? ' chat-thread--turn' : ''}`}
+                    title={label}
+                    onClick={() => c.arc.open(g.id)}
+                  >
+                    <span className="chat-thread-branch" />
+                    <span className="chat-thread-name">{label}</span>
+                    {mine ? <span className="chat-chan-unread">!</span> : null}
+                  </button>
+                );
+              })
+            : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** the head while the arcade owns the column: the room controls act on messages, and there are none here */
+export function ArcadeHead({ c }: { c: ArcCtx }) {
+  const v = c.arc.view;
+  const inside = !!(v?.game || v?.slots);
+  return (
+    <>
+      {inside ? (
+        <button
+          type="button"
+          className="chat-thread-back"
+          title="Back to the Arcade"
+          aria-label="Back to the Arcade"
+          onClick={() => c.arc.open(null)}
+        >
+          ←
+        </button>
+      ) : null}
+      <span className="chat-head-title">
+        {v?.slots ? '🎰 slots' : v?.game ? '🎲 game' : '🎲 arcade'}
+      </span>
+      <span className="chat-head-sub">
+        no server: every board here is folded out of this room’s messages
+      </span>
+    </>
+  );
+}
+
+// ── shared pieces ─────────────────────────────────────────────────────────
+
+export function Who({
+  name,
+  glyph,
+  turn,
+  roomSeat,
+}: {
+  name?: string;
+  glyph: string;
+  turn: boolean;
+  roomSeat?: boolean;
+}) {
+  return (
+    <span className={`chat-arc-who${turn ? ' chat-arc-who--turn' : ''}`}>
+      <span className="chat-arc-who-dot">{glyph}</span>
+      {roomSeat ? '🗳 the room' : name || 'open seat'}
+    </span>
+  );
+}
+
+/** the trick, made visible: the actual chat messages this board was computed from */
+export function Reveal({ c, game }: { c: ArcCtx; game: ArcGame }) {
+  const carriers = carriersOf(c.events, game.id);
+  const open = !!c.arc.view?.reveal;
+  return (
+    <div className={`chat-arc-reveal${open ? ' chat-arc-reveal--open' : ''}`}>
+      <button
+        type="button"
+        className="chat-arc-reveal-btn"
+        aria-expanded={open}
+        onClick={() => c.arc.setView((v) => (v ? { ...v, reveal: !v.reveal } : v))}
+      >
+        ⚡ no server · this board folded from {carriers.length} room message
+        {carriers.length === 1 ? '' : 's'}
+        <span className="chat-arc-reveal-caret">{open ? '⌃' : '⌄'}</span>
+      </button>
+      {open ? (
+        <>
+          <div className="chat-arc-rawnote">
+            These are real messages in the Soulseek room. Every SoulSync client folds them into the
+            same position; a plain Soulseek client just sees them as text it ignores.
+          </div>
+          <div className="chat-arc-raw">
+            {carriers.length ? (
+              carriers.slice(-40).map((e, i) => (
+                <div className="chat-arc-rawrow" key={i}>
+                  <span className="chat-arc-rawwho">{e.username || '?'}</span>
+                  <code>{JSON.stringify(e.p)}</code>
+                </div>
+              ))
+            ) : (
+              <div className="chat-arc-rawrow">nothing in this client's log</div>
+            )}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+export function Ack({ c, game }: { c: ArcCtx; game: ArcGame }) {
+  const cg = chatGames();
+  const a = cg ? ackLine(cg, game, c.self, Date.now()) : null;
+  if (!a) return null;
+  return <div className={`chat-arc-ack${a.seen ? ' chat-arc-ack--seen' : ''}`}>{a.text}</div>;
+}
+
+/** every variant's way out and back in step */
+export function SyncActions({ c, game }: { c: ArcCtx; game: ArcGame }) {
+  if (!c.canSend || !seatOf(game, c.self)) return null;
+  if (game.desync) {
+    return (
+      <button
+        type="button"
+        className="chat-arc-btn chat-arc-btn--go"
+        title="Take your opponent's position and carry on: the only thing that unfreezes a disagreement"
+        onClick={() => void c.arc.accept(game.id)}
+      >
+        Accept their position
+      </button>
+    );
+  }
+  if (game.status !== 'live') return null;
+  return (
+    <button
+      type="button"
+      className="chat-arc-btn chat-arc-btn--slim"
+      title="Ask the room where this game actually is"
+      onClick={() => c.arc.sync(game.id, false)}
+    >
+      ⟳ Sync
+    </button>
+  );
+}
+
+/** what a seat or a watcher can do at this table */
+export function TableActions({
+  c,
+  game,
+  draw = true,
+}: {
+  c: ArcCtx;
+  game: ArcGame;
+  draw?: boolean;
+}) {
+  const seat = seatOf(game, c.self);
+  const out: ReactNode[] = [];
+  if (c.canSend && seat && game.status === 'live') {
+    if (draw)
+      out.push(
+        <button
+          key="draw"
+          type="button"
+          className="chat-arc-btn"
+          onClick={() => c.arc.draw(game.id)}
+        >
+          {game.drawOffer && game.drawOffer !== c.self ? 'Accept draw' : 'Offer draw'}
+        </button>,
+      );
+    out.push(
+      <button
+        key="res"
+        type="button"
+        className="chat-arc-btn chat-arc-btn--bad"
+        onClick={() => void c.arc.resign(game.id)}
+      >
+        Resign
+      </button>,
+    );
+  }
+  if (canJoin(game, c.self, c.canSend))
+    out.push(
+      <button
+        key="join"
+        type="button"
+        className="chat-arc-btn chat-arc-btn--go"
+        onClick={() => c.arc.join(game.id)}
+      >
+        Join this game
+      </button>,
+    );
+  if (c.canSend && !seat && game.status === 'live' && game.stale)
+    out.push(
+      <button
+        key="claim"
+        type="button"
+        className="chat-arc-btn"
+        onClick={() => c.arc.claim(game.id)}
+      >
+        Take the idle seat
+      </button>,
+    );
+  if (canWithdraw(game, c.self, c.canSend))
+    out.push(
+      <button
+        key="cancel"
+        type="button"
+        className="chat-arc-btn"
+        onClick={() => c.arc.cancel(game.id)}
+      >
+        Withdraw
+      </button>,
+    );
+  const sync = <SyncActions key="sync" c={c} game={game} />;
+  return out.length || seatOf(game, c.self) ? (
+    <div className="chat-arc-actions">
+      {out}
+      {sync}
+    </div>
+  ) : null;
+}
+
+export function Ballot({ game, label }: { game: ArcGame; label: (uci: string) => string }) {
+  const cg = chatGames();
+  if (!cg?.isRoomTurn(game)) return null;
+  const rows = ballot(game);
+  if (!rows.length)
+    return (
+      <div className="chat-arc-note">
+        No votes yet. {game.voteK} people picking the same move commits it.
+      </div>
+    );
+  return (
+    <div className="chat-arc-ballot">
+      <div className="chat-arc-ballot-head">Room ballot · {game.voteK} to carry</div>
+      {rows.map((r) => (
+        <div className="chat-arc-ballotrow" key={r.uci}>
+          <span className="chat-arc-ballotmv">{label(r.uci)}</span>
+          <span className="chat-arc-ballotbar">
+            <i style={{ width: `${r.pct}%` }} />
+          </span>
+          <span className="chat-arc-ballotn">
+            {r.n}/{game.voteK}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** the status line every board ends its top half with */
+export function statusText(
+  c: ArcCtx,
+  game: ArcGame,
+  yourMove: string,
+  theirs: (who: string) => string,
+): string {
+  const cg = chatGames()!;
+  if (game.status === 'over')
+    return game.winner ? `${game.winner} wins by ${game.reason}` : `Draw: ${game.reason}`;
+  if (game.desync)
+    return 'Frozen: a move arrived with a position that disagreed with this one, and neither can be proven right.';
+  if (game.status === 'open') return 'Waiting for an opponent to join.';
+  if (c.arc.myMove(game)) return yourMove;
+  if (cg.isRoomTurn(game))
+    return `The room is choosing${canVote(cg, game, c.self, c.canSend) ? ': pick a move to vote for it.' : '. You are playing against them, so no ballot for you.'}`;
+  return theirs(String(cg.toMove(game) ?? 'them'));
+}
+
+// ── the lobby ─────────────────────────────────────────────────────────────
+
+export function ArcadeLobby({ c }: { c: ArcCtx }) {
+  const cg = chatGames()!;
+  const { arc } = c;
+  const b = lobbyBuckets(arc.st, c.self);
+  const yours = myTurnCount(cg, arc.st, c.self);
+  if (!arc.bank) arc.loadBank();
+  const empty = !b.mine.length && !b.open.length && !b.live.length && !b.done.length;
+
+  const card = (g: ArcGame) => {
+    const toMove = cg.toMove(g);
+    const badge = cardBadge(cg, g, c.self);
+    const actions: ReactNode[] = [];
+    if (canJoin(g, c.self, c.canSend))
+      actions.push(
+        <button
+          key="j"
+          type="button"
+          className="chat-arc-btn chat-arc-btn--go"
+          onClick={() => c.arc.join(g.id)}
+        >
+          Join
+        </button>,
+      );
+    if (g.status === 'live' && !seatOf(g, c.self) && g.stale && c.canSend)
+      actions.push(
+        <button
+          key="c"
+          type="button"
+          className="chat-arc-btn"
+          title="This seat has been idle for 24 hours: take it over"
+          onClick={() => c.arc.claim(g.id)}
+        >
+          Take the seat
+        </button>,
+      );
+    if (canWithdraw(g, c.self, c.canSend))
+      actions.push(
+        <button
+          key="w"
+          type="button"
+          className="chat-arc-btn"
+          title="Take the table away: nobody joined, so nobody wins"
+          onClick={() => c.arc.cancel(g.id)}
+        >
+          Withdraw
+        </button>,
+      );
+    if (c.isMod)
+      actions.unshift(
+        <button
+          key="k"
+          type="button"
+          className="chat-line-reply"
+          title="End this game for everyone (moderator)"
+          aria-label="End this game for everyone"
+          onClick={() => void c.arc.kill(g.id)}
+        >
+          🛑
+        </button>,
+      );
+    const label = `${g.white || 'open seat'} vs ${g.black || 'open seat'}`;
+    return (
+      // the card opens the board; its own buttons sit beside, not inside, the open button
+      <div key={g.id} className={`chat-arc-card${seatOf(g, c.self) ? ' chat-arc-card--mine' : ''}`}>
+        <button
+          type="button"
+          className={styles.arcCardOpen}
+          aria-label={`Open ${VARIANT_NAME[g.variant] ?? g.variant}: ${label}`}
+          onClick={() => c.arc.open(g.id)}
+        >
+          <span className="chat-arc-card-top">
+            <Who name={g.white} glyph="♔" turn={!!toMove && toMove === g.white} />
+            <span className="chat-arc-vs">vs</span>
+            <Who name={g.black} glyph="♚" turn={!!toMove && toMove === g.black} />
+          </span>
+          <span className="chat-arc-card-sub">
+            {g.variant} · move {Math.floor(g.ply / 2) + 1}
+            {g.wager ? ` · 🪙${g.wager} stake` : ''}
+            {g.isPrivate ? ' · private' : ''}
+            {g.partial ? ' · joined mid-game' : ''}
+          </span>
+          {badge ? (
+            <span className={`chat-arc-badge chat-arc-badge--${badge.kind}`}>{badge.text}</span>
+          ) : null}
+        </button>
+        {actions.length ? <span className="chat-arc-card-actions">{actions}</span> : null}
+      </div>
+    );
+  };
+  const section = (title: string, list: ArcGame[]) =>
+    list.length ? (
+      <>
+        <div className="chat-arc-sectitle">
+          {title}
+          <span className="chat-arc-count">{list.length}</span>
+        </div>
+        {list.map(card)}
+      </>
+    ) : null;
+  const tile = (key: string, icon: string, name: string, blurb: string, go: () => void) => (
+    <button key={key} type="button" className="chat-arc-tile" onClick={go}>
+      <span className="chat-arc-tile-icon">{icon}</span>
+      <span className="chat-arc-tile-name">{name}</span>
+      <span className="chat-arc-tile-blurb">{blurb}</span>
+    </button>
+  );
+  const ladder = cg.ratings(arc.st);
+
+  return (
+    <div className="chat-arc-lobby">
+      <div className="chat-arc-hero">
+        <div className={`chat-arc-hero-top ${styles.arcHeroTop}`}>
+          <div>
+            <div className="chat-arc-hero-title">The Arcade</div>
+            <div className="chat-arc-hero-sub">
+              No server anywhere. Every board here is folded out of chat messages in this Soulseek
+              room: your client and your opponent's each work it out independently.
+            </div>
+          </div>
+          <div
+            className="chat-arc-purse"
+            title="Play money, kept on this machine. Topped back up to the daily allowance at midnight if you are below it; anything you win above it, you keep."
+          >
+            <span className="chat-arc-purse-coin">🪙</span>
+            <span className="chat-arc-purse-amt">
+              {arc.bank ? arc.bank.balance.toLocaleString() : '·····'}
+            </span>
+            <span className="chat-arc-purse-sub">play money</span>
+          </div>
+        </div>
+        {yours ? (
+          <div className="chat-arc-hero-turn">
+            {yours} game{yours === 1 ? '' : 's'} waiting on you
+          </div>
+        ) : null}
+      </div>
+      {c.canSend ? (
+        <>
+          <div className="chat-arc-stakes">
+            <span className="chat-arc-stakes-lab">table stake</span>
+            {STAKES.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={`chat-arc-btn${s === arc.stake ? ' chat-arc-btn--go' : ''}`}
+                aria-pressed={s === arc.stake}
+                onClick={() => arc.setStake(s)}
+              >
+                {s ? `🪙${s}` : 'none'}
+              </button>
+            ))}
+            <span className="chat-arc-stakes-note">winner takes it from the loser's bank</span>
+          </div>
+          <div className="chat-arc-tiles">
+            {tile('chess', '♟', 'Chess', 'turn by turn, no clock', () => void arc.newGame('w'))}
+            {tile(
+              'c4',
+              '🔴',
+              'Connect 4',
+              'four in a row, quick',
+              () => void arc.newGame('w', 'connect4'),
+            )}
+            {tile(
+              'bs',
+              '🚢',
+              'Battleship',
+              'hidden fleets, checked at the end',
+              () => void arc.newGame('w', 'battleship'),
+            )}
+            {tile(
+              'oth',
+              '⚫',
+              'Othello',
+              'flank and flip: corners are king',
+              () => void arc.newGame('w', 'othello'),
+            )}
+            {tile(
+              'gmk',
+              '⚪',
+              'Gomoku',
+              'five stones in a row wins',
+              () => void arc.newGame('w', 'gomoku'),
+            )}
+            {tile(
+              'room',
+              '🗳',
+              'You vs the room',
+              'everyone else votes their move',
+              () => void arc.newGame('w', null, true),
+            )}
+            {tile('triv', '🎓', 'Trivia', 'first right answer takes the pot', c.onTrivia)}
+            {tile('slots', '🎰', 'Slots', 'solo, against your own luck', arc.openSlots)}
+          </div>
+          <div className="chat-arc-tilefoot">
+            Chess starts you as white:{' '}
+            <button type="button" className="chat-arc-inline" onClick={() => void arc.newGame('b')}>
+              open one as black
+            </button>{' '}
+            instead.
+          </div>
+        </>
+      ) : (
+        <div className="chat-arc-note">
+          Sending is admin-only on this server, so you can watch every game here but not play.
+        </div>
+      )}
+      {empty ? (
+        <div className="chat-arc-blank">
+          Nothing on the tables yet. Start something and it shows up for everyone in the room.
+        </div>
+      ) : (
+        <>
+          {section('Your games', b.mine)}
+          {section('Looking for an opponent', b.open)}
+          {section('In progress', b.live)}
+          {section('Finished', b.done.slice(0, 10))}
+          {b.cold.length ? (
+            arc.showCold ? (
+              section('Gone cold: nobody joined', b.cold)
+            ) : (
+              <button type="button" className="chat-arc-cold-line" onClick={arc.toggleCold}>
+                🧊 {b.cold.length} cold table{b.cold.length === 1 ? '' : 's'} hidden: nobody joined
+                · show
+              </button>
+            )
+          ) : null}
+        </>
+      )}
+      {ladder.length ? (
+        <>
+          <div className="chat-arc-sectitle">
+            Room ladder<span className="chat-arc-count">{ladder.length}</span>
+          </div>
+          <div className="chat-arc-ladder">
+            {ladder.slice(0, 15).map((r, i) => (
+              <div
+                key={r.name}
+                className={`chat-arc-ladrow${r.name === c.self ? ' chat-arc-ladrow--me' : ''}`}
+              >
+                <span className="chat-arc-ladno">{i + 1}</span>
+                <span className="chat-arc-ladname">{r.name}</span>
+                <span className="chat-arc-ladwl">
+                  {r.wins}W {r.losses}L {r.draws}D
+                </span>
+                <span className="chat-arc-ladelo">{r.rating}</span>
+              </div>
+            ))}
+            <div className="chat-arc-ladnote">Elo from {ELO_NOTE}</div>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+// ── chess ─────────────────────────────────────────────────────────────────
+
+/** move list in real algebraic notation, from the game's OWN start (adopted mid-stream games number from the real move) */
+function sanRows(E: ChessEngineModule, game: ArcGame): { no: number; w: string; b: string }[] {
+  let walk = E.fromFEN(game.startFen || E.START_FEN) || E.newGame();
+  const rows: { no: number; w: string; b: string }[] = [];
+  let pending: { no: number; w: string; b: string } | null = null;
+  for (const uci of game.moves) {
+    const mv = E.uciToMove(walk, uci);
+    if (!mv) continue;
+    const san = E.toSAN(walk, mv);
+    const no = walk.fullmove;
+    if (walk.turn === 'w') {
+      pending = { no, w: san, b: '' };
+      rows.push(pending);
+    } else if (pending && pending.no === no) {
+      pending.b = san;
+    } else {
+      pending = { no, w: '…', b: san }; // resumed on black's move
+      rows.push(pending);
+    }
+    walk = E.makeMove(walk, mv);
+  }
+  return rows;
+}
+
+function pgnOf(E: ChessEngineModule, game: ArcGame, room: string): string {
+  return E.toPGN(
+    game.moves,
+    {
+      White: game.white || '?',
+      Black: game.black || '?',
+      Result: game.result || '*',
+      Site: `Soulseek/${room || 'SoulSync'}`,
+    },
+    game.startFen,
+  );
+}
+
+export function ChessBoard({ c, game }: { c: ArcCtx; game: ArcGame }) {
+  const E = chessEngine()!;
+  const cg = chatGames()!;
+  const { arc } = c;
+  const v = arc.view!;
+  const [dragFrom, setDragFrom] = useState(-1);
+  const pos = E.fromFEN(game.fen);
+  if (!pos) return <div className="chat-empty">This board could not be read.</div>;
+  const mySeat = seatOf(game, c.self);
+  const voting = canVote(cg, game, c.self, c.canSend);
+  const myMove = arc.myMove(game);
+  const active = myMove || voting;
+  // voting, the side you pick for is the room's, not yours
+  const actSide = voting ? game.roomSeat : mySeat;
+  const legal = active ? E.legalMoves(pos) : [];
+  const dests = new Set(v.sel >= 0 ? legal.filter((m) => m.from === v.sel).map((m) => m.to) : []);
+  const last = game.moves.at(-1);
+  const lastMove = last
+    ? { from: E.fromAlg(last.slice(0, 2)), to: E.fromAlg(last.slice(2, 4)) }
+    : null;
+  let checkSq = -1;
+  if (E.inCheck(pos, pos.turn)) {
+    const king = pos.turn === 'w' ? 'K' : 'k';
+    for (let s = 0; s < 128; s++) {
+      if (!E.onBoard(s)) {
+        s += 7;
+        continue;
+      }
+      if (pos.board[s] === king) {
+        checkSq = s;
+        break;
+      }
+    }
+  }
+
+  /** a move from a to b: asks for the piece when a pawn promotes (under-promotion is sometimes the only win) */
+  const tryMove = (from: number, to: number): boolean => {
+    if (legal.some((m) => m.from === from && m.to === to && m.promo)) {
+      arc.setView((x) => (x ? { ...x, promo: { from, to } } : x));
+      return true;
+    }
+    const uci = E.toAlg(from) + E.toAlg(to);
+    if (!E.uciToMove(pos, uci)) return false;
+    arc.play(game, uci);
+    return true;
+  };
+  const click = (sq: number) => {
+    if (game.status !== 'live' || !active || !c.canSend) return; // spectators just look
+    if (v.sel >= 0 && tryMove(v.sel, sq)) return;
+    const piece = pos.board[sq];
+    arc.setView((x) =>
+      x ? { ...x, sel: piece && E.colorOf(piece) === actSide ? (x.sel === sq ? -1 : sq) : -1 } : x,
+    );
+  };
+
+  const ranks = v.flip ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+  const files = v.flip ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+  const toMove = cg.toMove(game);
+  const top = v.flip ? { n: game.white, g: '♔', seat: 'w' } : { n: game.black, g: '♚', seat: 'b' };
+  const bottom = v.flip
+    ? { n: game.black, g: '♚', seat: 'b' }
+    : { n: game.white, g: '♔', seat: 'w' };
+  const rows = sanRows(E, game);
+  const status = statusText(
+    c,
+    game,
+    `Your move.${E.inCheck(pos, pos.turn) ? ' You are in check.' : ''}`,
+    (who) => `Waiting on ${who}.${E.inCheck(pos, pos.turn) ? ' They are in check.' : ''}`,
+  );
+  const label = (uci: string) => {
+    const mv = E.uciToMove(pos, uci);
+    return mv ? E.toSAN(pos, mv) : uci;
+  };
+
+  return (
+    <div className="chat-arc-board-wrap">
+      <div className="chat-arc-players">
+        <Who
+          name={top.n}
+          glyph={top.g}
+          turn={toMove === top.n}
+          roomSeat={game.roomSeat === top.seat}
+        />
+      </div>
+      <div
+        className={`chat-arc-board${game.status === 'over' ? ' chat-arc-board--over' : ''}`}
+        role="grid"
+        aria-label="Chess board"
+      >
+        {ranks.flatMap((r) =>
+          files.map((f) => {
+            const sq = E.sqOf(f, r);
+            const piece = pos.board[sq];
+            let cls = `chat-arc-sq chat-arc-sq--${(f + r) % 2 === 1 ? 'light' : 'dark'}`;
+            if (sq === v.sel) cls += ' chat-arc-sq--sel';
+            if (dests.has(sq)) cls += piece ? ' chat-arc-sq--take' : ' chat-arc-sq--dest';
+            if (lastMove && (sq === lastMove.from || sq === lastMove.to))
+              cls += ' chat-arc-sq--last';
+            if (sq === checkSq) cls += ' chat-arc-sq--check';
+            const draggable =
+              !!piece && active && E.colorOf(piece) === actSide && game.status === 'live';
+            return (
+              <div
+                key={sq}
+                className={cls}
+                role="gridcell"
+                title={E.toAlg(sq)}
+                aria-label={`${E.toAlg(sq)}${piece ? ` ${piece}` : ''}`}
+                draggable={draggable}
+                onClick={() => click(sq)}
+                // drag is an extra way in; click-to-move is the one a phone has
+                onDragStart={(e) => {
+                  setDragFrom(sq);
+                  arc.setView((x) => (x ? { ...x, sel: sq } : x));
+                  try {
+                    e.dataTransfer.setData('text/plain', String(sq));
+                  } catch {
+                    /* fine */
+                  }
+                }}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (game.status === 'live' && dragFrom >= 0 && c.canSend && active)
+                    tryMove(dragFrom, sq);
+                  setDragFrom(-1);
+                }}
+              >
+                {piece ? (
+                  <span
+                    className={`chat-arc-pc chat-arc-pc--${E.colorOf(piece) === 'w' ? 'w' : 'b'}`}
+                  >
+                    {GLYPH[piece]}
+                  </span>
+                ) : null}
+              </div>
+            );
+          }),
+        )}
+      </div>
+      <div className="chat-arc-players">
+        <Who
+          name={bottom.n}
+          glyph={bottom.g}
+          turn={toMove === bottom.n}
+          roomSeat={game.roomSeat === bottom.seat}
+        />
+        <button
+          type="button"
+          className="chat-arc-btn chat-arc-btn--slim"
+          title="Flip the board"
+          aria-label="Flip the board"
+          onClick={() => arc.setView((x) => (x ? { ...x, flip: !x.flip } : x))}
+        >
+          ⇅
+        </button>
+      </div>
+      {v.promo ? (
+        <div className="chat-arc-promo">
+          <span>Promote to</span>
+          {PROMO.map(([p, glyph]) => (
+            <button
+              key={p}
+              type="button"
+              className="chat-arc-promobtn"
+              aria-label={`Promote to ${p}`}
+              onClick={() => {
+                const pr = v.promo!;
+                arc.setView((x) => (x ? { ...x, promo: null, sel: -1 } : x));
+                arc.play(game, E.toAlg(pr.from) + E.toAlg(pr.to) + p);
+              }}
+            >
+              {glyph}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="chat-arc-btn"
+            onClick={() => arc.setView((x) => (x ? { ...x, promo: null, sel: -1 } : x))}
+          >
+            Cancel
+          </button>
+        </div>
+      ) : null}
+      {game.drawOffer && game.status === 'live' ? (
+        <div className="chat-arc-note">{game.drawOffer} offered a draw.</div>
+      ) : null}
+      {game.partial ? (
+        <div className="chat-arc-note">
+          Picked up mid-game: the room archive had already rolled past the opening, so the move list
+          starts where this client joined (numbered from the real move, not from 1).
+        </div>
+      ) : null}
+      <Ballot game={game} label={label} />
+      <div className="chat-arc-status" role="status">
+        {status}
+      </div>
+      <Ack c={c} game={game} />
+      <TableActions c={c} game={game} />
+      <div className="chat-arc-moves">
+        {rows.length ? (
+          rows.map((r, i) => (
+            <div className="chat-arc-moverow" key={i}>
+              <span className="chat-arc-moveno">{r.no}.</span>
+              <span>{r.w}</span>
+              <span>{r.b}</span>
+            </div>
+          ))
+        ) : (
+          <div className="chat-arc-moverow chat-arc-moverow--none">no moves yet</div>
+        )}
+      </div>
+      <div className="chat-arc-exports">
+        <button
+          type="button"
+          className="chat-arc-btn chat-arc-btn--slim"
+          title="Download a .pgn: it opens in Lichess like any other game"
+          onClick={() => {
+            try {
+              const url = URL.createObjectURL(
+                new Blob([pgnOf(E, game, c.room)], { type: 'application/x-chess-pgn' }),
+              );
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `soulsync-${game.id}.pgn`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch {
+              c.toast('Could not build the PGN', 'error');
+            }
+          }}
+        >
+          ⤓ PGN
+        </button>
+        <button
+          type="button"
+          className="chat-arc-btn chat-arc-btn--slim"
+          onClick={() => {
+            if (!navigator.clipboard?.writeText) {
+              c.toast('Clipboard unavailable in this browser', 'error');
+              return;
+            }
+            void navigator.clipboard.writeText(pgnOf(E, game, c.room)).then(
+              () => c.toast('PGN copied', 'success'),
+              () => c.toast('Could not copy', 'error'),
+            );
+          }}
+        >
+          Copy PGN
+        </button>
+      </div>
+      <Reveal c={c} game={game} />
+    </div>
+  );
+}
+
+export type BoardFor = (p: { c: ArcCtx; game: ArcGame }) => ReactNode;
+
+/** the column while the arcade is open: the lobby, a board, or the slots */
+export function ArcadeView({
+  c,
+  boards,
+  slots,
+}: {
+  c: ArcCtx;
+  boards: Record<string, BoardFor>;
+  slots?: ReactNode;
+}) {
+  const v = c.arc.view;
+  if (!v) return null;
+  if (v.slots) return <div className="chat-scroll">{slots ?? null}</div>;
+  // a table we just opened isn't folded until its echo lands: the lobby meanwhile, as chat.js
+  const game = c.arc.game;
+  if (!game)
+    return (
+      <div className="chat-scroll">
+        <ArcadeLobby c={c} />
+      </div>
+    );
+  const Board = boards[game.variant];
+  return (
+    <div className="chat-scroll">
+      {Board ? (
+        <Board c={c} game={game} />
+      ) : (
+        <div className="chat-empty">This client can't draw a {game.variant} board.</div>
+      )}
+    </div>
+  );
+}

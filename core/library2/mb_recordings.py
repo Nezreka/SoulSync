@@ -53,7 +53,6 @@ def stored_recording(conn, track_id: int, mbid: str) -> Optional[Dict[str, Any]]
 def fetch_recording(conn, track_id: int, mbid: str, client: Any) -> Dict[str, Any]:
     """ask MusicBrainz about ``mbid`` and store the answer for this track.
     Does not commit. Raises ``NoAnswer`` when there is nothing to store."""
-    from core.library2.provider_snapshots import record_provider_snapshot
     try:
         recording = client.get_recording(mbid, includes=["artist-credits"], raise_on_error=True)
     except Exception as exc:  # noqa: BLE001 - a server issue is no answer
@@ -66,17 +65,50 @@ def fetch_recording(conn, track_id: int, mbid: str, client: Any) -> Dict[str, An
                            "retry after replication or verify it against public MusicBrainz.")
         answer = {"found": False, "title": "", "artist": ""}
     else:
-        artist = ""
-        for credit in recording.get("artist-credit", []) or []:
-            if isinstance(credit, dict) and "artist" in credit:
-                artist = credit["artist"].get("name", "")
-                break
-        answer = {"found": True, "title": recording.get("title", "") or "", "artist": artist}
+        answer = _answer_of(recording)
+    _store(conn, track_id, mbid, answer)
+    return answer
+
+
+def _answer_of(recording: Dict[str, Any]) -> Dict[str, Any]:
+    artist = ""
+    for credit in recording.get("artist-credit", []) or []:
+        if isinstance(credit, dict) and "artist" in credit:
+            artist = credit["artist"].get("name", "")
+            break
+    return {"found": True, "title": recording.get("title", "") or "", "artist": artist}
+
+
+def _store(conn, track_id: int, mbid: str, answer: Dict[str, Any]) -> None:
+    from core.library2.provider_snapshots import record_provider_snapshot
     record_provider_snapshot(conn, provider="musicbrainz", entity_type="track",
                              entity_id=int(track_id), scope=SCOPE,
                              parser_version=PARSER_VERSION, payload=answer, is_complete=True,
                              provider_entity_id=str(mbid))
-    return answer
+
+
+# ids per request of fetch_matching (the search's own limit)
+BATCH = 100
+
+
+def fetch_matching(conn, asked: Dict[int, str], client: Any, matches) -> int:
+    """Ask about up to ``BATCH`` ids (``{track_id: mbid}``) in one request and
+    store the answers that ``matches(track_id, answer)`` agrees with. Every
+    other id -- another title, or not in the search index -- is left for
+    ``recording_answer`` to ask by itself, so a finding never rests on the
+    index alone. Does not commit. Returns how many ids MusicBrainz knew;
+    raises ``NoAnswer`` when the request failed."""
+    try:
+        found = client.get_recordings(sorted(set(asked.values())))
+    except Exception as exc:  # noqa: BLE001 - a server issue is no answer
+        raise NoAnswer(f"MusicBrainz server issue: {exc}") from exc
+    for track_id, mbid in asked.items():
+        recording = found.get(str(mbid).lower())
+        if recording:
+            answer = _answer_of(recording)
+            if matches(track_id, answer):
+                _store(conn, track_id, mbid, answer)
+    return len(found)
 
 
 def recording_answer(conn, track_id: int, mbid: str, client: Any) -> Dict[str, Any]:
@@ -84,4 +116,4 @@ def recording_answer(conn, track_id: int, mbid: str, client: Any) -> Dict[str, A
     return stored_recording(conn, track_id, mbid) or fetch_recording(conn, track_id, mbid, client)
 
 
-__all__ = ["NoAnswer", "fetch_recording", "recording_answer", "stored_recording"]
+__all__ = ["BATCH", "NoAnswer", "fetch_matching", "fetch_recording", "recording_answer", "stored_recording"]

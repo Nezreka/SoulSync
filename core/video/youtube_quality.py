@@ -57,37 +57,71 @@ def normalize(raw: Any) -> dict:
 # Resolution → pixel-height ceiling for yt-dlp's ``height<=`` filter. "best" = no cap.
 _RES_HEIGHT = {"best": None, "4320p": 4320, "2160p": 2160, "1440p": 1440,
                "1080p": 1080, "720p": 720, "480p": 480, "360p": 360}
+# Next standard rung below each <=1080p ceiling: steered avc1 expressions require
+# height > floor so a video whose avc1 tops out at 720p while VP9 reaches 1080p
+# falls through to 1080p VP9 instead of silently degrading to 720p.
+_LOWER_RUNG = {1080: 720, 720: 480, 480: 360, 360: 240}
 
 
 def format_selection(profile: Any) -> dict:
     """Map a profile to the yt-dlp options the (download) engine passes through:
     ``{format, format_sort, merge_output_format}``. Pure — no DB, no network.
 
-    * ``format`` takes the best video+audio capped to the resolution ceiling, falling
-      back to an uncapped best so a video that only exists above the cap still grabs.
-    * ``format_sort`` is an ordered soft-preference list (codec → resolution → fps →
-      SDR) — yt-dlp picks the top match, so these never *exclude* a stream, they rank it.
-    * ``merge_output_format`` is the container yt-dlp muxes into.
-
-    NB: the exact yt-dlp tokens are tunable against the live yt-dlp version when the
-    downloader is wired; the shape (one capped format expr + a ranked sort list) is the
-    contract the tests pin.
+    * For ``mp4`` containers at ceilings ``<=1080p`` under ``any``/``h264`` codec,
+      steered ``avc1`` + ``mp4a`` expressions lead — height-gated to the ceiling's
+      own rung band (``height>floor``) so avc1 wins only when available at the
+      requested tier, never degrading a 1080p ceiling to 720p. Above 1080p YouTube
+      serves no h264, so the generic expression leads.
+    * The fallback tail picks the smallest rendition above the ceiling
+      (``wv*[height>H]``), never an uncapped best (e.g. 8K).
+    * When ``allow_hdr`` is False, SDR-or-untagged formats are preferred via
+      ``[dynamic_range^=?SDR]`` before falling back to unfiltered formats if a
+      video is HDR-only, alongside the soft ``hdr:SDR`` sort rank.
+    * Validated against pinned yt-dlp 2026.08.30+.
     """
     p = normalize(profile)
     height = _RES_HEIGHT.get(p["max_resolution"])
-    if height:
-        fmt = "bv*[height<=%d]+ba/b[height<=%d]/bv*+ba/b" % (height, height)
-    else:
-        fmt = "bv*+ba/b"
+    sdr = "" if p["allow_hdr"] else "[dynamic_range^=?SDR]"
+    steer_mp4 = bool(
+        height and height <= 1080
+        and p["container"] == "mp4"
+        and p["video_codec"] in ("any", "h264")
+    )
 
-    sort: list[str] = []
+    if height:
+        parts: list[str] = []
+        if steer_mp4:
+            floor = _LOWER_RUNG.get(height)
+            band = f"[height<={height}][height>{floor}]" if floor else f"[height<={height}]"
+            parts.append(f"bv*{band}[vcodec^=avc1]{sdr}+ba[acodec^=mp4a]")
+            parts.append(f"bv*{band}[vcodec^=avc1]{sdr}+ba")
+            if sdr:
+                parts.append(f"bv*{band}[vcodec^=avc1]+ba[acodec^=mp4a]")
+        if sdr:
+            parts.append(f"bv*[height<={height}]{sdr}+ba")
+        parts.append(f"bv*[height<={height}]+ba")
+        parts.append(f"b[height<={height}]")
+        # closest rendition above the ceiling (smallest height > cap), never 8K
+        if sdr:
+            parts.append(f"wv*[height>{height}]{sdr}+ba")
+        parts.append(f"wv*[height>{height}]+ba")
+        parts.append(f"w[height>{height}]")
+        fmt = "/".join(parts)
+    else:
+        fmt = f"bv*{sdr}+ba/bv*+ba/b" if sdr else "bv*+ba/b"
+
+    # resolution leads, the codec only picks between copies of the same
+    # height: "vp9" with a 4k ceiling takes vp9 4k, and av1 4k when a video
+    # has no vp9 4k, never a vp9 1080p over an av1 4k
+    sort: list[str] = ["res:%d" % height if height else "res"]  # the ceiling, else highest
     if p["video_codec"] != "any":
         sort.append("vcodec:%s" % p["video_codec"])     # soft codec preference
-    sort.append("res:%d" % height if height else "res")  # prefer the ceiling, else highest
+    elif steer_mp4:
+        sort.extend(["vcodec:h264", "acodec:m4a"])      # tie-breakers for compatible mp4
     if p["prefer_60fps"]:
         sort.append("fps")                               # prefer higher frame rate
     if not p["allow_hdr"]:
-        sort.append("hdr:SDR")                           # rank SDR above HDR (don't exclude)
+        sort.append("hdr:SDR")                           # rank SDR above HDR
 
     return {"format": fmt, "format_sort": sort, "merge_output_format": p["container"]}
 

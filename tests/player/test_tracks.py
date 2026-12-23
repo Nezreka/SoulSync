@@ -76,7 +76,7 @@ def test_the_converter_switches_audio_and_burns_in_pictures():
     assert burn.copy_video is False and "drawn in" in burn.reasons[0]
     bcmd = T.command("ffmpeg", "x", burn, 0, cpu)
     graph = bcmd[bcmd.index("-filter_complex") + 1]
-    assert graph.startswith("[0:v:0][0:s:1]overlay,") and graph.endswith("[v]")
+    assert graph.startswith("[0:v:0][0:s:1]overlay=eof_action=pass,") and graph.endswith("[v]")
     assert bcmd[bcmd.index("-map") + 1] == "[v]" and "-vf" not in bcmd
 
 
@@ -155,3 +155,92 @@ def test_the_probe_says_when_the_picture_is_interlaced():
     assert video("bb")["interlaced"] is True
     assert "interlaced" not in video("progressive")
     assert "interlaced" not in video(None)
+
+
+def test_the_probe_keeps_the_pixel_format():
+    # the plan reads the picture's pixel format out of the probed facts —
+    # the 10-bit and 4:2:2 calls hang on it (transcode._too_deep,
+    # hwaccel.can_decode) — so the parsed video entry keeps what the
+    # probe asked for, and says None when the header didn't
+    def video(fmt):
+        st = {"codec_type": "video", "codec_name": "h264", "bits_per_raw_sample": "10"}
+        if fmt is not None:
+            st["pix_fmt"] = fmt
+        return K.parse_probe({"streams": [st]})["video"][0]
+    assert video("yuv420p10le")["pix_fmt"] == "yuv420p10le"
+    assert video("yuv422p")["pix_fmt"] == "yuv422p"
+    assert video(None)["pix_fmt"] is None
+
+
+def test_bit_depth_reads_semiplanar_and_endianless_pixel_formats():
+    for fmt, want in (
+        ("yuv420p", 8), ("nv12", 8), ("gbrp", 8), ("yuyv422", 8),
+        ("yuv420p9le", 9), ("yuv420p10le", 10), ("yuv420p10be", 10), ("yuv420p10", 10),
+        ("p010le", 10), ("p016le", 16), ("p210le", 10), ("p410le", 10),
+        ("gbrp10le", 10), ("yuv422p12le", 12), ("gray10le", 10), (None, None),
+    ):
+        st = {"codec_type": "video", "codec_name": "hevc"}
+        if fmt is not None:
+            st["pix_fmt"] = fmt
+        assert K._bit_depth(st) == want, fmt
+
+
+def test_probe_cache_uses_lru_eviction_and_splits_relay_timeout(monkeypatch):
+    from collections import OrderedDict
+    timeouts = []
+    monkeypatch.setattr(K, "_probe_cache", OrderedDict())
+    monkeypatch.setattr(K, "_PROBE_CACHE_MAX", 10)
+
+    def fake_run(cmd, **kw):
+        timeouts.append((cmd[-1], kw["timeout"]))
+        return type("R", (), {"stdout": '{"streams": [{"codec_type": "video", "codec_name": "h264"}]}'})()
+
+    monkeypatch.setattr(K.subprocess, "run", fake_run)
+    K.probe("ffprobe", "/local/hot.mkv", ("k", 0))
+    for i in range(1, 10):
+        K.probe("ffprobe", f"/local/f{i}.mkv", ("k", i))
+    # Touch key 0 so it becomes hottest (most recently used)
+    assert K.cached(("k", 0)) is not None
+    # Insert 11th item -> evicts oldest (key 1), keeps hot key 0!
+    K.probe("ffprobe", "http://plex:32400/stream/10", ("k", 10))
+    assert K.cached(("k", 0)) is not None
+    assert K.cached(("k", 1)) is None
+    assert timeouts[0] == ("/local/hot.mkv", K.PROBE_LOCAL_TIMEOUT)
+    assert timeouts[-1] == ("http://plex:32400/stream/10", K.PROBE_RELAY_TIMEOUT)
+
+
+def test_media_files_video_facts_migration_and_db_first_read(tmp_path, monkeypatch):
+    import sqlite3
+    import api.player_stream as PS
+    from core.player.playable import Source
+    from database.video_database import VideoDatabase
+
+    # Build DB at schema BEFORE the 4 new columns, then run VideoDatabase migration
+    db_path = tmp_path / "video.db"
+    vdb = VideoDatabase(str(db_path))
+    with vdb._get_connection() as conn:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(media_files)")}
+    assert {"bit_depth", "pix_fmt", "interlaced", "video_bitrate_kbps"} <= cols
+    # Simulate an older DB lacking the columns by verifying _COLUMN_MIGRATIONS runs idempotently
+    old_path = tmp_path / "old_video.db"
+    c = sqlite3.connect(str(old_path))
+    c.execute(
+        "CREATE TABLE media_files (id INTEGER PRIMARY KEY, movie_id INTEGER, episode_id INTEGER, "
+        "video_id INTEGER, relative_path TEXT NOT NULL, size_bytes INTEGER)"
+    )
+    c.execute("INSERT INTO media_files (id, movie_id, relative_path, size_bytes) VALUES (1, 1, 'a.mkv', 1000)")
+    c.commit()
+    c.close()
+    migrated = VideoDatabase(str(old_path))
+    with migrated._get_connection() as conn:
+        row = conn.execute("SELECT bit_depth, pix_fmt, interlaced, video_bitrate_kbps FROM media_files WHERE id=1").fetchone()
+    assert tuple(row) == (None, None, None, None)
+
+    # DB-first read in _video_facts skips ffprobe completely when persisted facts are present
+    monkeypatch.setattr("api.player_tracks.source_probe", lambda s: (_ for _ in ()).throw(AssertionError("should not probe")))
+    src = Source("file", "video/x-matroska", path="/m/a.mkv", duration=120.0,
+                 private={"video_codec": "mpeg2video", "bit_depth": 8, "pix_fmt": "yuv420p",
+                          "interlaced": True, "video_bitrate_kbps": 12000})
+    facts = PS._video_facts(src)
+    assert facts == {"codec": "mpeg2video", "bit_depth": 8, "pix_fmt": "yuv420p",
+                     "interlaced": True, "bitrate_kbps": 12000}

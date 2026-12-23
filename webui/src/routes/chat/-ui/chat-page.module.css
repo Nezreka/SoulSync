@@ -1,0 +1,385 @@
+/* the React chat page wears chat.js's classes (style.css, chat-overhaul.css)
+   so it looks the same; this sheet holds only what the port adds: send state,
+   the reaction picker, scrollback notes and the mention/search popovers. */
+
+/* the #chat-page root: it stands where chat.js's .page section stood, so
+   the container's height: 100% resolves against the React host's box
+   instead of growing with the room (the composer fell below the fold).
+   it holds the page's overlays too (chat.js's sat in its page, which ended
+   above the floating buttons): positioned on the host, they ran to the
+   screen's foot on a phone and the buttons covered the settings' Save */
+.root {
+  position: relative;
+  height: 100%;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+/* a long room stays cheap: groups off screen skip layout and paint */
+.group {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.pending {
+  opacity: 0.6;
+}
+
+.failed {
+  box-shadow: inset 2px 0 0 var(--danger-light);
+  padding-left: 6px;
+}
+
+.lineState {
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.lineStateFailed {
+  color: var(--danger-light);
+}
+
+.chipMine {
+  outline: 1px solid var(--accent-light);
+}
+
+.historyNote {
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-3);
+  padding: 10px 0;
+}
+
+/* .chat-scroll is a flex column: without flex-shrink 0 this wrapper is
+   squeezed to the column's height and the messages overflow it, so its size
+   never changes and the list can't tell it grew (it stopped pinning to the
+   newest message, measured 28px short on a phone). */
+.scrollInner {
+  min-height: 100%;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  /* the spacing chat-overhaul.css gives the column's own children */
+  gap: 2px;
+}
+
+.reactPick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px;
+  margin-top: 4px;
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  box-shadow: 0 6px 24px var(--shadow-a50);
+  width: max-content;
+  max-width: 100%;
+}
+
+.mentionPop {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 6px);
+  max-height: 260px;
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  box-shadow: 0 8px 28px var(--shadow-a50);
+  padding: 4px;
+  z-index: 5;
+}
+
+.mentionItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mentionItem[aria-selected='true'],
+.mentionItem:hover {
+  background: var(--elev-a10);
+}
+
+.composerWrap {
+  position: relative;
+}
+
+.searchBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.problem {
+  margin: auto;
+  max-width: 460px;
+  text-align: center;
+  color: var(--text-2);
+  padding: 32px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+
+.reconnect {
+  align-self: center;
+  margin: 6px auto 0;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  color: var(--warning);
+  background: rgba(var(--warning-rgb), 0.12);
+}
+
+/* a channel row: the channel, and its bell beside it (chat.js put the bell
+   inside the button; two buttons can't nest). the bell shows on hover or
+   focus, and always when the channel is muted */
+.chanRow {
+  position: relative;
+}
+
+/* room for the bell beside the name and count */
+.chanRow .chanBtn {
+  padding-right: 30px;
+}
+
+.chanMute {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.chanRow:hover .chanMute,
+.chanRow .chanMute:focus-visible,
+.chanRow .chanMuteOn {
+  display: inline-block;
+}
+
+/* the PM head's Browse / Close buttons sit at its right */
+.headActions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Friends / Blocklist / Bookmarks rows: chat.js sized these inline */
+.socialAv {
+  width: 36px;
+  height: 36px;
+  font-size: 13px;
+}
+
+.socialAv .socialFace {
+  width: 100%;
+  height: 100%;
+  margin-top: 0;
+}
+
+/* the name opens their card: a real button, dressed as the name */
+.socialName {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.socialEmptyIcon {
+  font-size: 32px;
+  margin-bottom: 8px;
+  opacity: 0.8;
+}
+
+.socialEmptyTitle {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--text-1);
+  margin-bottom: 4px;
+}
+
+/* the jukebox bar: chat.js keeps it in the page header, which this page
+   doesn't draw, so it sits on its own row above the shell, to the right */
+/* the Watch Together picker: chat.js made each result a div role=button
+   with buttons nested inside. here the card holds a real pick button (the
+   poster, title and meta, in the card's own row) and Start now beside it;
+   the season/episode row wraps under both */
+.watchCard {
+  flex-wrap: wrap;
+}
+
+.watchPick {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  flex: 1 1 0;
+  min-width: 0;
+  border: none;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.watchNow {
+  align-self: center;
+}
+
+.watchSe {
+  flex-basis: 100%;
+  /* on a phone the two buttons drop under the numbers */
+  flex-wrap: wrap;
+}
+
+/* the stacked now card makes the panel taller than chat.js's: the card is
+   capped at 52% of the rail, and chat-overhaul.css lets it overflow, so the
+   queue ran over the Watch Together card under it. it scrolls instead */
+.jbxPanel {
+  overflow-y: auto;
+}
+
+/* the player's slot in the panel: the app's player (outside the page) is
+   laid over it, so it holds the player's height itself (the panel is a
+   capped flex column and the slot clips, so it would shrink to nothing) */
+.jbxSlot {
+  height: 158px;
+  flex-shrink: 0;
+}
+
+/* the jukebox in the rail (200-240px wide): chat.js's row squeezed the
+   title to a couple of letters and stacked the meta a word per line. the
+   artwork goes full width over the title, and a queue row's vote and x
+   drop under its title instead of beside it */
+.jbxNow {
+  flex-direction: column;
+}
+
+/* stacked, the words take the card's width (as content they ran past it) */
+.jbxNow .jbxNowMain {
+  width: 100%;
+}
+
+.jbxNow .jbxArt {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
+.jbxRow {
+  flex-wrap: wrap;
+}
+
+.jbxRow .jbxQMain {
+  flex: 1 1 calc(100% - 52px);
+}
+
+.jbxRow .jbxVote {
+  margin-left: auto;
+}
+
+.jbxMeta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Watch Together's head: + Nominate wraps under the title instead of
+   being clipped by the rail */
+.watchHead {
+  flex-wrap: wrap;
+}
+
+/* Friends / Blocklist / Bookmarks in a 200px sidebar: "Blocklist" was
+   cut to "Blockl…" by 8px */
+.socialNav .socialNavBtn {
+  gap: 8px;
+  padding-right: 8px;
+  padding-left: 8px;
+}
+
+/* a lobby card: chat.js made the whole card a div role=button with Join and
+   Withdraw nested inside it. the card's top half is the open button here,
+   dressed as the card's own content, with its actions beside it */
+.arcCardOpen {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* at 1040px and under style.css turns the channel list into one sideways
+   strip of chat.js's flat buttons. this list wraps them (a category, a row
+   holding the bell, the arcade), and each wrapper became one stacked item
+   of the strip, so the wrappers step aside there. the bells go with them:
+   chat.js's strip had none, and an absolute bell has no row to sit in */
+@media (max-width: 1040px) {
+  .chanGroup,
+  .chanRow,
+  .arcSide {
+    display: contents;
+  }
+
+  .chanRow .chanBtn {
+    padding-right: 10px;
+  }
+
+  .chanRow .chanMute,
+  .chanRow:hover .chanMute,
+  .chanRow .chanMuteOn {
+    display: none;
+  }
+}
+
+/* a phone (measured at 390px): the bar stays one line with auto-dj, and
+   with "♪ 2 listening" beside it the song box was 26px wide. the count
+   goes there; the box gets the room. the arcade's hero stacks its purse
+   under the words, which were squeezed to a word per line */
+@media (max-width: 640px) {
+  .jbxBar .jbxListeners {
+    display: none;
+  }
+
+  .arcHeroTop {
+    flex-direction: column;
+  }
+
+  /* the channel strip runs sideways on a phone: a game per row ran off
+     its edge. the arcade row stays; the games are in the lobby */
+  .arcSide .arcSideGame {
+    display: none;
+  }
+}

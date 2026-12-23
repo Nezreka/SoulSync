@@ -4854,6 +4854,23 @@ def test_a_profile_that_hides_explicit_music_never_sees_it_listed(api, monkeypat
     assert ids["views"] not in [a["id"] for a in client.get("/api/library/v2/recent-albums").get_json()["albums"]]
 
 
+def test_hidden_songs_dont_use_up_a_quick_search(api, monkeypatch):
+    """the explicit songs came first and were taken out after the cut, so a
+    kid's search showed nothing while clean songs were right behind them"""
+    from tests import lib2_seed
+    client, db, _ids = api
+    conn = _conn(db)
+    for n in range(4):
+        lib2_seed.track(conn, "Zed Quartet", "Loud", f"Zed {n}", explicit=1 if n < 2 else 0, play_count=9 - n)
+    conn.commit()
+    conn.close()
+    ask = lambda: [s["title"] for s in client.get(  # noqa: E731
+        "/api/library/v2/quick-search?q=zed&songs=2").get_json()["songs"]]
+    assert ask() == ["Zed 0", "Zed 1"]
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
+    assert ask() == ["Zed 2", "Zed 3"]
+
+
 
 def test_the_artist_detail_match_writes_the_library_v2_row(api):
     """H4: the artist-detail views hand Library v2 ids to /api/library/manual-match;

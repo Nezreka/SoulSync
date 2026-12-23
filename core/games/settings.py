@@ -52,6 +52,12 @@ KEY_SEED_OVERRIDES = "seed_overrides"
 # a collection's own folder names -> console codes ("" skips a folder) (#2740)
 KEY_PLATFORM_FOLDER_MAP = "platform_folder_map"
 KEY_AUTO_CLEAR_EXTRACTED_SETS = "auto_clear_extracted_sets"
+# a stuck torrent: how long before the next release is tried (core/games/stall.py)
+KEY_STALL_METADATA_MINUTES = "stall_metadata_minutes"
+KEY_STALL_DEAD_MINUTES = "stall_dead_minutes"
+KEY_STALL_MIN_KBPS = "stall_min_kbps"
+KEY_STALL_MAX_ETA_DAYS = "stall_max_eta_days"
+KEY_STALL_MAX_ATTEMPTS = "stall_max_attempts"
 
 # P3/P4 play, cores, saves, concurrency & optional user-supplied TURN (§6, §12).
 KEY_CORES_FOLDER = "cores_folder"
@@ -61,12 +67,21 @@ KEY_DEFAULT_RUN_AHEAD = "default_run_ahead_tier1"
 KEY_TURN_URL = "turn_url"
 KEY_TURN_USERNAME = "turn_username"
 KEY_TURN_CREDENTIAL = "turn_credential"
+KEY_TURN_SECRET = "turn_secret"
+# a stream through Docker's bridge network (#2852): the UDP ports the game host
+# streams from (published on the container) and the address a device reaches
+# them at; blank: the request's own address (core/games/stream_network.py)
+KEY_STREAM_UDP_PORTS = "stream_udp_ports"
+KEY_STREAM_ADVERTISE_ADDRESS = "stream_advertise_address"
 # how a game looks and starts: the stream's height (its bitrate follows),
 # 3D cores rendering above their console's resolution, the console's own
 # start-up intro (PlayStation logo, PS2 towers) instead of skipping it
+KEY_HIGH_QUALITY_STREAM = "high_quality_stream"
 KEY_STREAM_RESOLUTION = "stream_resolution"
+KEY_REMOTE_PLAY_QUALITY = "remote_play_quality"
 KEY_ENHANCED_GRAPHICS = "enhanced_graphics"
 KEY_CONSOLE_INTRO = "console_intro"
+KEY_REMOTE_PLAY_DEVICES = "remote_play_devices"
 
 DEFAULT_REGION_PREFERENCE = "USA,World,Europe,Japan"
 DEFAULT_ORGANIZATION_TEMPLATE = "$system/$rom"
@@ -76,10 +91,82 @@ DEFAULT_ACQUISITION_SOURCES = "torrent,usenet,soulseek"
 DEFAULT_MAX_CONCURRENT_SESSIONS = 2
 DEFAULT_STREAM_RESOLUTION = 1080
 VALID_STREAM_RESOLUTIONS = (720, 1080, 1440)
-# the stream's bitrate for each height: GeForce NOW-class at 1080p60
+DEFAULT_REMOTE_PLAY_QUALITY = "auto"
+VALID_REMOTE_PLAY_QUALITIES = ("auto", "standard", "high", "max")
+REMOTE_PLAY_QUALITY_KBPS = {
+    "standard": 15000,
+    "high": 30000,
+    "max": 50000,
+}
+DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS = 10000
+
+
+def resolve_remote_play_bitrate_kbps(
+    quality: str | None,
+    *,
+    client_is_lan: bool,
+    prefer_hevc: bool,
+    remote_cap_kbps: int | None = None,
+    base_kbps: int | None = None,
+) -> int:
+    """Resolve target bitrate (kbps) for PS5/PS4/PC Remote Play.
+
+    - Auto picks High (30 Mbps) on LAN when HEVC is negotiated, else Standard (15 Mbps).
+    - Standard / High / Max pick 15 / 30 / 50 Mbps on LAN.
+    - Remote (WAN) sessions NEVER exceed the configured remote cap (or 10 Mbps default).
+    """
+    mode = str(quality or DEFAULT_REMOTE_PLAY_QUALITY).strip().lower()
+    if mode not in VALID_REMOTE_PLAY_QUALITIES:
+        mode = DEFAULT_REMOTE_PLAY_QUALITY
+    if mode == "auto":
+        kbps = REMOTE_PLAY_QUALITY_KBPS["high"] if (client_is_lan and prefer_hevc) else REMOTE_PLAY_QUALITY_KBPS["standard"]
+        # auto never goes below what the stream settings already give this
+        # resolution (a 1440p pc stream is 25 Mbps, more with high quality on)
+        if base_kbps:
+            kbps = max(kbps, int(base_kbps))
+    else:
+        kbps = REMOTE_PLAY_QUALITY_KBPS[mode]
+    if not client_is_lan:
+        cap = int(remote_cap_kbps) if (remote_cap_kbps is not None and int(remote_cap_kbps) > 0) else DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS
+        kbps = min(kbps, cap)
+    return kbps
+# Content-aware stream bitrates (kbps):
+# - 2D retro games have flat color regions and stay razor-sharp at 8–12 Mbps
+#   at 1080p, avoiding extra Wi-Fi serialization delay from 35 Mbps frames.
+# - 3D native / enhanced scale up smoothly; HIGH_STREAM_KBPS is the explicit
+#   wired-LAN max quality ceiling for 3D games.
+SYSTEMS_3D = frozenset({
+    "ps1", "n64", "saturn", "dreamcast", "ps2", "gc", "wii",
+    "psp", "3ds", "ps3", "xbox", "xbox360",
+})
+RETRO_2D_BITRATE_KBPS = {720: 6000, 1080: 10000, 1440: 14000}
+RETRO_2D_HIGH_KBPS = {720: 10000, 1080: 16000, 1440: 22000}
+NATIVE_3D_BITRATE_KBPS = {720: 8000, 1080: 14000, 1440: 20000}
+ENHANCED_3D_BITRATE_KBPS = {720: 10000, 1080: 18000, 1440: 24000}
+HIGH_STREAM_KBPS = {720: 16000, 1080: 35000, 1440: 55000}
 STREAM_BITRATE_KBPS = {720: 8000, 1080: 15000, 1440: 25000}
 VALID_ACQUISITION_SOURCES = ("torrent", "usenet", "soulseek")
 VALID_DISC_FORMATS = ("chd", "iso")
+
+# field -> (default, low, high, integer). 0 turns a minutes rule, the speed
+# floor, the ETA cap or the attempt cap off
+_STALL_FIELDS = {
+    "stall_metadata_minutes": (20, 0, 24 * 60, True),
+    "stall_dead_minutes": (45, 0, 7 * 24 * 60, True),
+    "stall_min_kbps": (1.0, 0.0, 100_000.0, False),
+    "stall_max_eta_days": (0.0, 0.0, 365.0, False),
+    "stall_max_attempts": (5, 0, 50, True),
+}
+
+
+def _stall_number(field: str, raw):
+    default, low, high, integer = _STALL_FIELDS[field]
+    try:
+        value = float(raw) if raw is not None and str(raw).strip() != "" else float(default)
+    except (TypeError, ValueError):
+        value = float(default)
+    value = max(float(low), min(float(high), value))
+    return int(value) if integer else value
 
 # The credential fields: values are stored EXACTLY as typed — leading
 # or trailing whitespace can be part of a password, so a save never
@@ -93,6 +180,7 @@ _CREDENTIAL_FIELDS = frozenset({
     "screenscraper_dev_id",
     "screenscraper_dev_password",
     "turn_credential",
+    "turn_secret",
 })
 
 # API field name → game_settings key, for every field the settings
@@ -122,6 +210,11 @@ _API_FIELDS = {
     "seed_overrides": KEY_SEED_OVERRIDES,
     "platform_folder_map": KEY_PLATFORM_FOLDER_MAP,
     "auto_clear_extracted_sets": KEY_AUTO_CLEAR_EXTRACTED_SETS,
+    "stall_metadata_minutes": KEY_STALL_METADATA_MINUTES,
+    "stall_dead_minutes": KEY_STALL_DEAD_MINUTES,
+    "stall_min_kbps": KEY_STALL_MIN_KBPS,
+    "stall_max_eta_days": KEY_STALL_MAX_ETA_DAYS,
+    "stall_max_attempts": KEY_STALL_MAX_ATTEMPTS,
     "cores_folder": KEY_CORES_FOLDER,
     "saves_folder": KEY_SAVES_FOLDER,
     "max_concurrent_sessions": KEY_MAX_CONCURRENT_SESSIONS,
@@ -129,9 +222,15 @@ _API_FIELDS = {
     "turn_url": KEY_TURN_URL,
     "turn_username": KEY_TURN_USERNAME,
     "turn_credential": KEY_TURN_CREDENTIAL,
+    "turn_secret": KEY_TURN_SECRET,
+    "stream_udp_ports": KEY_STREAM_UDP_PORTS,
+    "stream_advertise_address": KEY_STREAM_ADVERTISE_ADDRESS,
     "stream_resolution": KEY_STREAM_RESOLUTION,
+    "remote_play_quality": KEY_REMOTE_PLAY_QUALITY,
+    "high_quality_stream": KEY_HIGH_QUALITY_STREAM,
     "enhanced_graphics": KEY_ENHANCED_GRAPHICS,
     "console_intro": KEY_CONSOLE_INTRO,
+    "remote_play_devices": KEY_REMOTE_PLAY_DEVICES,
 }
 
 
@@ -284,8 +383,31 @@ class GamesSettings:
         return value if value in VALID_STREAM_RESOLUTIONS else DEFAULT_STREAM_RESOLUTION
 
     @property
+    def remote_play_quality(self) -> str:
+        raw = (self._get(KEY_REMOTE_PLAY_QUALITY) or DEFAULT_REMOTE_PLAY_QUALITY).strip().lower()
+        return raw if raw in VALID_REMOTE_PLAY_QUALITIES else DEFAULT_REMOTE_PLAY_QUALITY
+
+    @property
     def stream_bitrate_kbps(self) -> int:
-        return STREAM_BITRATE_KBPS[self.stream_resolution]
+        rates = HIGH_STREAM_KBPS if self.high_quality_stream else STREAM_BITRATE_KBPS
+        return rates[self.stream_resolution]
+
+    def stream_bitrate_for(self, system_code: str | None) -> int:
+        """Content-aware bitrate ceiling (kbps) for ``system_code``."""
+        res = self.stream_resolution
+        code = str(system_code or "").strip().lower()
+        is_3d = code in SYSTEMS_3D
+        if not is_3d:
+            rates = RETRO_2D_HIGH_KBPS if self.high_quality_stream else RETRO_2D_BITRATE_KBPS
+            return rates[res]
+        if self.high_quality_stream:
+            return HIGH_STREAM_KBPS[res]
+        rates = ENHANCED_3D_BITRATE_KBPS if self.enhanced_graphics else NATIVE_3D_BITRATE_KBPS
+        return rates[res]
+
+    @property
+    def high_quality_stream(self) -> bool:
+        return self._flag(KEY_HIGH_QUALITY_STREAM, False)
 
     def _flag(self, key: str, default: bool) -> bool:
         raw = self._get(key)
@@ -302,6 +424,12 @@ class GamesSettings:
         return self._flag(KEY_CONSOLE_INTRO, True)
 
     @property
+    def remote_play_devices(self) -> bool:
+        """may paired tvs and phones play the PS5 and the PC, on the profiles
+        that may anyway (admins, and whoever a console is shared with)?"""
+        return self._flag(KEY_REMOTE_PLAY_DEVICES, True)
+
+    @property
     def turn_url(self) -> str | None:
         return self._get(KEY_TURN_URL)
 
@@ -313,6 +441,37 @@ class GamesSettings:
     def turn_credential(self) -> str | None:
         return self._get(KEY_TURN_CREDENTIAL)
 
+    @property
+    def turn_secret(self) -> str | None:
+        """Shared HMAC secret for time-limited TURN credentials (coturn use-auth-secret)."""
+        return self._get(KEY_TURN_SECRET)
+
+    @property
+    def turn_urls(self) -> list[str]:
+        """Parse one or more TURN URLs (comma or newline separated), e.g.
+        ``turn:host:3478,turns:host:443?transport=tcp``."""
+        raw = self.turn_url or ""
+        out: list[str] = []
+        for chunk in raw.replace("\n", ",").split(","):
+            u = chunk.strip()
+            if u and u not in out:
+                out.append(u)
+        return out
+
+    @property
+    def stream_udp_ports(self) -> tuple[int, int] | None:
+        """the published UDP range the game host streams from: the setting, else the env var"""
+        from core.games.stream_network import env_port_range, parse_port_range
+
+        return parse_port_range(self._get(KEY_STREAM_UDP_PORTS)) or env_port_range()
+
+    @property
+    def stream_advertise_address(self) -> str:
+        """the address a device reaches those ports at: the setting, else the env var, else ''"""
+        from core.games.stream_network import env_address, normalize_address
+
+        return normalize_address(self._get(KEY_STREAM_ADVERTISE_ADDRESS)) or env_address()
+
     def play_settings(self) -> dict:
         """Non-secret P3/P4 play settings (TURN credential stays write-only)."""
         return {
@@ -321,22 +480,56 @@ class GamesSettings:
             "max_concurrent_sessions": self.max_concurrent_sessions,
             "default_run_ahead_tier1": self.default_run_ahead_tier1,
             "stream_resolution": self.stream_resolution,
+            "remote_play_quality": self.remote_play_quality,
+            "high_quality_stream": self.high_quality_stream,
             "enhanced_graphics": self.enhanced_graphics,
             "console_intro": self.console_intro,
+            "remote_play_devices": self.remote_play_devices,
             "turn_url": self.turn_url,
             "turn_username": self.turn_username,
             "turn_credential_configured": bool(self.turn_credential),
+            "turn_secret_configured": bool(self.turn_secret),
+            # what's saved, and what's in force (an env var fills a blank setting)
+            "stream_udp_ports": self._get(KEY_STREAM_UDP_PORTS) or "",
+            "stream_advertise_address": self._get(KEY_STREAM_ADVERTISE_ADDRESS) or "",
+            "stream_udp_ports_effective": "-".join(map(str, self.stream_udp_ports)) if self.stream_udp_ports else "",
+            "stream_advertise_address_effective": self.stream_advertise_address,
         }
 
-    def ice_servers(self) -> list[dict]:
-        """WebRTC ICE servers: P2P STUN default + optional user-supplied TURN (§12)."""
-        servers: list[dict] = [{"urls": ["stun:stun.l.google.com:19302"]}]
-        if self.turn_url:
-            entry: dict = {"urls": [self.turn_url]}
-            if self.turn_username:
-                entry["username"] = self.turn_username
-            if self.turn_credential:
-                entry["credential"] = self.turn_credential
+    def ice_servers(self, *, client_is_lan: bool = False, ttl_seconds: int = 3600) -> list[dict]:
+        """WebRTC ICE servers: P2P STUN default + optional user-supplied TURN (§12).
+
+        - Supports multiple TURN URLs (comma/newline separated, e.g. UDP + TLS/443).
+        - When ``turn_secret`` is set, mints time-limited HMAC-SHA1 credentials
+          (coturn ``use-auth-secret``) instead of returning a static password.
+        - Skips external Google STUN when ``client_is_lan=True`` and no TURN is
+          configured so offline LAN play never waits on unreachable STUN."""
+        urls = self.turn_urls
+        servers: list[dict] = []
+        if not client_is_lan or urls:
+            servers.append({"urls": ["stun:stun.l.google.com:19302"]})
+        if urls:
+            entry: dict = {"urls": urls}
+            if self.turn_secret:
+                import base64
+                import hashlib
+                import hmac
+                import time
+
+                expiry = int(time.time()) + max(60, int(ttl_seconds))
+                user = f"{expiry}:soulsync"
+                mac = hmac.new(
+                    self.turn_secret.encode("utf-8"),
+                    user.encode("utf-8"),
+                    hashlib.sha1,
+                ).digest()
+                entry["username"] = user
+                entry["credential"] = base64.b64encode(mac).decode("ascii")
+            else:
+                if self.turn_username:
+                    entry["username"] = self.turn_username
+                if self.turn_credential:
+                    entry["credential"] = self.turn_credential
             servers.append(entry)
         return servers
 
@@ -437,6 +630,25 @@ class GamesSettings:
             return True
         return raw.strip().lower() not in ("0", "false", "no", "off")
 
+    def _stall(self, field: str):
+        return _stall_number(field, self._get(_API_FIELDS[field]))
+
+    def stall_settings(self) -> dict:
+        """the stuck-torrent rules, as the settings page shows them"""
+        return {field: self._stall(field) for field in _STALL_FIELDS}
+
+    def stall_rules(self):
+        from core.games.stall import StallRules
+
+        v = self.stall_settings()
+        return StallRules(
+            no_metadata_min=v["stall_metadata_minutes"],
+            dead_min=v["stall_dead_minutes"],
+            min_kbps=v["stall_min_kbps"],
+            max_eta_days=v["stall_max_eta_days"],
+            max_attempts=v["stall_max_attempts"],
+        )
+
     def seeding_config(self) -> dict:
         """Shape expected by ``core.downloads.seed_rules``."""
         return {
@@ -460,6 +672,7 @@ class GamesSettings:
             "seed_time_goal_hours": self.seed_time_goal_hours,
             "seed_remove_data": self.seed_remove_data,
             "auto_clear_extracted_sets": self.auto_clear_extracted_sets,
+            **self.stall_settings(),
         }
 
     def credential_flags(self) -> dict:
@@ -522,17 +735,31 @@ def _normalize_setting_value(field: str, raw) -> str:
     if field in _CREDENTIAL_FIELDS:
         return "" if raw is None else str(raw)
     if field in ("seed_remove_data", "auto_clear_extracted_sets", "default_run_ahead_tier1",
-                 "enhanced_graphics", "console_intro"):
+                 "high_quality_stream", "enhanced_graphics", "console_intro",
+                 "remote_play_devices"):
         if isinstance(raw, bool):
             return "true" if raw else "false"
         s = str(raw or "").strip().lower()
         return "false" if s in ("0", "false", "no", "off") else "true"
+    if field in _STALL_FIELDS:
+        return str(_stall_number(field, raw))
+    if field == "stream_udp_ports":
+        from core.games.stream_network import normalize_port_range
+
+        return normalize_port_range(raw)
+    if field == "stream_advertise_address":
+        from core.games.stream_network import normalize_address
+
+        return normalize_address(raw)
     if field == "stream_resolution":
         try:
             value = int(float(raw))
         except (TypeError, ValueError):
             return str(DEFAULT_STREAM_RESOLUTION)
         return str(value if value in VALID_STREAM_RESOLUTIONS else DEFAULT_STREAM_RESOLUTION)
+    if field == "remote_play_quality":
+        val = str(raw or "").strip().lower()
+        return val if val in VALID_REMOTE_PLAY_QUALITIES else DEFAULT_REMOTE_PLAY_QUALITY
     if field == "max_concurrent_sessions":
         try:
             return str(max(1, min(16, int(float(raw or DEFAULT_MAX_CONCURRENT_SESSIONS)))))

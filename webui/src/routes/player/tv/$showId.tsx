@@ -26,6 +26,7 @@ import {
 } from '../-player.api';
 import { Comments } from '../-ui/comments';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../-ui/context-menu';
+import { CopyButton } from '../-ui/copy-button';
 import {
   DetailLayout,
   ExtrasVideos,
@@ -204,6 +205,8 @@ function EpisodeRow({
   const menuTarget = (): Omit<ContextMenuTarget, 'x' | 'y'> => ({
     kind: 'episode',
     id: String(episode.id),
+    // the page's own merge of the player's place and the server's: its check is right
+    watched: !!episode.watched,
     title: epIssueTitle,
     subtitle: showTitle,
     artwork: episode.has_still ? stillSet(episode.id).src : null,
@@ -677,6 +680,15 @@ function ShowPage() {
               }
               why="There are no episodes on disk yet."
             />
+            {firstOwnedEpisode ? (
+              <CopyButton
+                key={id}
+                kind="show"
+                id={String(id)}
+                title={show.title}
+                label="Copy every episode"
+              />
+            ) : null}
             <WatchlistButton kind="show" id={id} />
             <RateButton kind="show" id={String(id)} meta={{ title: show.title }} />
             <TrailerButton kind="show" id={id} />
@@ -687,6 +699,8 @@ function ShowPage() {
                 kind: 'show',
                 page: true,
                 id: String(id),
+                // none watched: only "mark all watched"; some or all: both
+                watched: show.watched_episodes ? null : false,
                 title: show.title,
                 artwork: show.has_poster !== false ? `/api/video/poster/show/${id}` : null,
                 download: firstOwnedEpisode ? { type: 'show', id: String(id) } : null,
@@ -796,6 +810,17 @@ function ShowPage() {
                       />
                     ) : null}
                     {(current.episode_owned ?? 0) > 0 ? (
+                      <CopyButton
+                        key={current.season_number}
+                        kind="show"
+                        id={String(id)}
+                        season={current.season_number}
+                        title={`${show.title} · ${current.season_number === 0 ? 'Specials' : `Season ${current.season_number}`}`}
+                        label="Copy season"
+                        small
+                      />
+                    ) : null}
+                    {(current.episode_owned ?? 0) > 0 ? (
                       <DownloadButton
                         type="season"
                         id={`${id}:${current.season_number}`}
@@ -813,6 +838,10 @@ function ShowPage() {
                         title: `${show.title} · ${current.season_number === 0 ? 'Specials' : `Season ${current.season_number}`}`,
                         href: `/player/tv/${id}?season=${current.season_number}`,
                         report: seasonReport(id, show.title, current.season_number),
+                        watchedItems: current.id
+                          ? { type: 'season', ids: [String(current.id)] }
+                          : null,
+                        watched: current.episodes.some((e) => e.watched) ? null : false,
                       })}
                     />
                     {(current.episode_owned ?? 0) <

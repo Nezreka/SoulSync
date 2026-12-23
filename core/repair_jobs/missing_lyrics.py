@@ -20,8 +20,8 @@ import os
 from core.library.path_resolver import resolve_library_file_path
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, get_scope_file_paths, scoped_file_subjects,
-    whole_library_run,
+    JobContext, JobResult, RepairJob, get_scope_file_paths, scope_findings_only,
+    scoped_file_subjects, whole_library_run,
 )
 from core.repair_jobs.empty_lookup_memory import EmptyLookupMemory
 from utils.logging_config import get_logger
@@ -80,6 +80,11 @@ class MissingLyricsJob(RepairJob):
         'track details (title, artist, album, file path, duration) are '
         'kept up to date without asking LRClib again.\n\n'
         'Settings:\n'
+        '- Save Directly: When on, synced lyrics are saved straight into a .lrc '
+        'next to each song, without findings to approve and without changing the '
+        'audio file. Only lyrics whose title, artist and length fit the song are '
+        'taken. Songs LRClib has nothing for are always remembered. A large '
+        'library takes days: the job works in turns and goes on by itself.\n'
         '- Remember Empty Lookups: When on, a track LRClib definitively has no '
         'lyrics for is not asked about again until it changes (including '
         'being moved to a different file) or the recheck time passes. A '
@@ -92,11 +97,16 @@ class MissingLyricsJob(RepairJob):
     default_enabled = False
     default_interval_hours = 48
     default_settings = {
+        'save_directly': False,
         'remember_empty_lookups': False,
         'recheck_after_days': 7,
     }
     auto_fix = False
     supports_file_scope = True
+    runs_in_slices = True       # with save_directly (album_changes)
+
+    def runs_beside(self, settings: dict) -> bool:
+        return settings.get('save_directly') is True
 
     def _get_settings(self, context: JobContext) -> dict:
         if not context.config_manager:
@@ -110,6 +120,21 @@ class MissingLyricsJob(RepairJob):
         if not isinstance(merged.get('remember_empty_lookups'), bool):
             merged['remember_empty_lookups'] = self.default_settings['remember_empty_lookups']
         return merged
+
+    @staticmethod
+    def _recheck_days(settings) -> float:
+        """Validated whether or not the memory is on, so the value can never
+        sit raw in a log line or a later reader: a bool is not a day count
+        (float(True) == 1.0), and inf/nan/negative or unparseable values fall
+        back to the 7-day default."""
+        value = settings.get('recheck_after_days', 7)
+        if isinstance(value, bool):
+            return 7.0
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return 7.0
+        return value if math.isfinite(value) and value >= 0 else 7.0
 
     def _load_pending_keys(self, db):
         """({entity_id}, {file_path}) of this job's PENDING findings,
@@ -370,6 +395,13 @@ class MissingLyricsJob(RepairJob):
 
         settings = self._get_settings(context)
 
+        if settings.get('save_directly') is True and lyrics_client is not None \
+                and not scope_findings_only(context):
+            from core.repair_jobs.lyrics_files import save_directly
+
+            return save_directly(context, lyrics_client, self.job_id,
+                                 self._recheck_days(settings))
+
         rows = []
         native_subjects = {}
         try:
@@ -435,20 +467,7 @@ class MissingLyricsJob(RepairJob):
         # is not asked about again until the question changes or the
         # recheck window passes.
         memory = None
-        # Validated whether or not the memory is on, so the value can
-        # never sit raw in a log line or a later reader: a bool is not
-        # a day count (float(True) == 1.0), and inf/nan/negative or
-        # unparseable values fall back to the 7-day default.
-        recheck_days = settings.get('recheck_after_days', 7)
-        if isinstance(recheck_days, bool):
-            recheck_days = 7.0
-        else:
-            try:
-                recheck_days = float(recheck_days)
-                if not math.isfinite(recheck_days) or recheck_days < 0:
-                    recheck_days = 7.0
-            except (TypeError, ValueError):
-                recheck_days = 7.0
+        recheck_days = self._recheck_days(settings)
         if settings.get('remember_empty_lookups'):
             memory = EmptyLookupMemory.open(context.db, self.job_id, recheck_days)
         remembered_empty = 0

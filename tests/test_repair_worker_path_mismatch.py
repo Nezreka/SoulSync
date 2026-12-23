@@ -14,8 +14,39 @@ whose real row is in ``lib2_tracks``. The last test pins that refusal.
 """
 import os
 
+import pytest
+
 from database.music_database import MusicDatabase
+from core.library import path_moves
 from core.repair_worker import RepairWorker
+
+
+@pytest.fixture(autouse=True)
+def _today_agrees(tmp_path, monkeypatch):
+    """These pin how a move is done. Whether it may run (#2829: today's plan,
+    library folders, moves between libraries) is pinned in
+    tests/repair/test_path_mismatch_2829.py, so here the whole tmp folder is
+    one library and today's plan is the saved one."""
+    root = path_moves.Root(path=str(tmp_path), key=path_moves._key(tmp_path),
+                           label='Music library', destination=True)
+    monkeypatch.setattr(path_moves, 'library_roots', lambda _cm=None: [root])
+
+    def _plan(_db, _cm, _album, _track, src):
+        return {'matched': True, 'unchanged': False, 'collision': False,
+                'current_path_abs': src, 'new_path_abs': _plan.dst.get(os.path.normpath(src))}
+    _plan.dst = {}
+    real = RepairWorker._fix_path_mismatch
+
+    def _fix(self, entity_type, entity_id, file_path, details):
+        if details.get('from_abs') and details.get('to_abs'):
+            _plan.dst[os.path.normpath(details['from_abs'])] = os.path.normpath(details['to_abs'])
+        else:
+            transfer = self.transfer_folder
+            _plan.dst[os.path.normpath(os.path.join(transfer, details.get('from', '')))] = \
+                os.path.normpath(os.path.join(transfer, details.get('to', '')))
+        return real(self, entity_type, entity_id, file_path, details)
+    monkeypatch.setattr(path_moves, 'replan', _plan)
+    monkeypatch.setattr(RepairWorker, '_fix_path_mismatch', _fix)
 
 
 def _worker(tmp_path):

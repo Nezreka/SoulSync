@@ -32,6 +32,8 @@ from core.imports.paths import (
 )
 from core.library.file_tags import read_embedded_tags
 from core.library2.reorganize_plan import _as_provider_album
+from core.text.colons import lidarr_smart_colons
+from core.text.diacritics import DIACRITICS, title_first_character
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -582,7 +584,7 @@ def test_the_new_rows_say_music_video_names_keep_their_own_rules():
     ("Édith Piaf", "Re**Mix", "1960", "Wait... What", 2, 1, 1,
      ("E", "Édith Piaf", "Re-Mix (1960)", "Édith Piaf - Re-Mix - 02 - Wait. What.flac")),
     ("311", "Who Made Who?", "1995", "Who Made Who?", 4, 1, 1,
-     ("3", "311", "Who Made Who! (1995)", "311 - Who Made Who! - 04 - Who Made Who!.flac")),
+     ("3", "311", "Who Made Who! (1995)", "311 - Who Made Who! - 04 - Who Made Who.flac")),
     ("311", "Star*Line", "1995", "Star*Line", 5, 1, 1,
      ("3", "311", "Star-Line (1995)", "311 - Star-Line - 05 - Star-Line.flac")),
 ])
@@ -690,3 +692,168 @@ def test_a_two_value_album_artist_lands_in_one_folder(cfg, tmp_path, collab, wan
     download = _parts(_download_from_tags(tags), tmp_path)
     reorganize = _parts(_reorganize_from_tags(tags), tmp_path)
     assert download == reorganize == want
+
+
+# ── lidarr's letter table ───────────────────────────────────────────────────
+
+def test_the_letter_table_is_the_whole_diacritical_table():
+    assert len(DIACRITICS) == 826
+    assert DIACRITICS["Ø"] == "O"
+    assert DIACRITICS["ß"] == "ss"
+    assert "Ð" not in DIACRITICS and "Þ" not in DIACRITICS
+
+
+@pytest.mark.parametrize("title, letter", [
+    ("Øystein", "O"), ("Æther", "A"), ("élan", "E"), ("!Band", "B"), ("123", "1"),
+    ("Ðorđe", "Ð"), ("Þór", "Þ"), ("坂本", "坂"), ("웅산", "웅"), ("Мумий Тролль", "М"),  # not in the table
+    ("ßand", "s"),  # one char stays one char when uppercased, so ß maps through the table
+    ("\U0001d11eBand", "_"), ("\U0001d11e", "_"),  # beyond the BMP: two units, neither a letter
+    ("!!Band", "_"), ("!", "_"), ("", "_"),
+])
+def test_lidarr_first_letter(title, letter):
+    assert title_first_character(title) == letter
+
+
+@pytest.mark.parametrize("artist, lidarr, default, legacy", [
+    ("Øystein Sevåg", "O", "Ø", "Ø"), ("Æther Realm", "A", "Æ", "Æ"),
+    ("Ðorđe Balašević", "Ð", "Ð", "Ð"), ("坂本龍一", "坂", "坂", "坂"), ("웅산", "웅", "웅", "웅"),
+    ("Édith Piaf", "E", "E", "É"), ("!!!", "_", "_", "!"), ("!Band", "B", "B", "!"),
+    # lidarr's {Artist NameFirstCharacter} is TitleFirstCharacter(TitleThe(name))
+    ("The Øresund", "O", "Ø", "T"), ("The !Band", "B", "B", "T"),
+])
+def test_letter_folder_takes_lidarrs_table(cfg, tmp_path, artist, lidarr, default, legacy):
+    def letters():
+        folders = []
+        for template in (LEGACY, LIDARR):
+            cfg.values["file_organization.templates"] = {"album_path": template}
+            folders.append(_parts(_download(artist, "Album", "2001", "Song"), tmp_path)[0])
+        context = {**_CONTEXT, "artist": artist, "albumartist": artist}
+        return [*folders, apply_path_template("${albumartisttheletter}", context)]
+
+    assert letters() == [legacy, default, default]
+    _lidarr(cfg)
+    assert letters() == [legacy, lidarr, lidarr]
+    assert artist_letter(title_the(artist), lidarr=True) == lidarr
+
+
+# ── lidarr's smart colon and its per-component trims ────────────────────────
+
+@pytest.mark.parametrize("raw, want", [
+    ("A: B", "A - B"), ("Title: Sub", "Title - Sub"), ("RE-RE-RE:", "RE-RE-RE-"),
+    ("12:30", "12-30"), (":wumpscut:", "-wumpscut-"), ("no colon", "no colon"),
+])
+def test_lidarr_smart_colons(raw, want):
+    assert lidarr_smart_colons(raw) == want
+
+
+_ALBUM_FOLDER = "$albumartist/$albumartist - $album/$track - $title"
+
+
+def _split(template, artist="Artist", album="Album", title="Song", year=""):
+    folder, name = get_file_path_from_template_raw(template, {
+        "artist": artist, "albumartist": artist, "album": album, "title": title,
+        "track_number": 3, "disc_number": 1, "total_discs": 1, "year": year})
+    return folder.replace("\\", "/"), name
+
+
+@pytest.mark.parametrize("colon, want", [
+    ("smart", ["RE-RE-RE-", "Title - Sub", "12-30"]),
+    ("dash", ["RE-RE-RE-", "Title- Sub", "12-30"]),
+    ("underscore", ["RE-RE-RE_", "Title_ Sub", "12_30"]),
+    ("delete", ["RE-RE-RE", "Title Sub", "1230"]),
+])
+def test_each_colon_mode_in_both_sanitizers_and_an_album_path(cfg, monkeypatch, colon, want):
+    import web_server
+    monkeypatch.setattr(web_server, "config_manager", cfg)
+    cfg.values[COLON] = colon
+    raws = ["RE-RE-RE:", "Title: Sub", "12:30"]
+    assert [web_server._sanitize_filename(raw) for raw in raws] == [sanitize_filename(raw) for raw in raws] == want
+    assert _split(_ALBUM_FOLDER, album="RE-RE-RE:") == (f"Artist/Artist - {want[0]}", "03 - Song")
+
+
+@pytest.mark.parametrize("template, values, lidarr, default", [
+    # the artist folder keeps its edge dashes
+    ("$albumartist/$album ($year)/$albumartist - $album - $track - $title",
+     {"artist": ":wumpscut:", "album": "Bunkertor 7", "title": "Chase Init_", "year": "1999"},
+     ("-wumpscut-/Bunkertor 7 (1999)", "-wumpscut- - Bunkertor 7 - 03 - Chase Init"),
+     ("_wumpscut_/Bunkertor 7 (1999)", "_wumpscut_ - Bunkertor 7 - 03 - Chase Init_")),
+    # a non-artist component loses its trailing separators
+    (_ALBUM_FOLDER, {"album": "RE-RE-RE:"},
+     ("Artist/Artist - RE-RE-RE", "03 - Song"), ("Artist/Artist - RE-RE-RE_", "03 - Song")),
+    # the artist folder keeps a trailing '_', the album folder doesn't
+    (_ALBUM_FOLDER, {"artist": "Artist_", "album": "Album_"},
+     ("Artist_/Artist_ - Album", "03 - Song"), ("Artist_/Artist_ - Album_", "03 - Song")),
+    # dots: squeezed and trimmed off the artist folder, trimmed off the rest
+    (_ALBUM_FOLDER, {"artist": "Fred again..", "album": "Album._", "title": "Song._"},
+     ("Fred again/Fred again. - Album", "03 - Song"), ("Fred again/Fred again - Album._", "03 - Song._")),
+    # nothing trims a leading dash
+    ("$albumartist/$album/$track - $title", {"album": "-Happiness Not Included", "title": "-27"},
+     ("Artist/-Happiness Not Included", "03 - -27"), ("Artist/-Happiness Not Included", "03 - -27")),
+])
+def test_lidarr_style_trims_each_component_like_lidarr(cfg, template, values, lidarr, default):
+    assert _split(template, **values) == default
+    _lidarr(cfg)
+    assert _split(template, **values) == lidarr
+
+
+def test_an_artist_folder_with_fixed_text_is_still_the_artist_folder(cfg):
+    _lidarr(cfg)
+    assert _split("Artists/$albumartist_/$album/$track", artist="X") == ("Artists/X_/Album", "03")
+    assert _split("$albumartist../$album/$track", artist="X") == ("X/Album", "03")
+    assert "-wumpscut-" in artist_folder_names(":wumpscut:")
+
+
+@pytest.mark.parametrize("title, lidarr, legacy", [
+    # trimmed before cleaning, so the '?' never turns into '!'
+    ("WTF R U!?", "01 - WTF R U!", "01 - WTF R U!_"), ("Why?", "01 - Why", "01 - Why_"),
+    # a title that empties: the name ends at the track number
+    ("?", "01", "01 - _"), ("??", "01", "01 - __"), ("...", "01", "01 - _"),
+    ("Song...", "01 - Song", "01 - Song"), ("Song. . ", "01 - Song", "01 - Song"),
+    ("Who? Me", "01 - Who! Me", "01 - Who_ Me"), ("Why? Not.", "01 - Why! Not", "01 - Why_ Not"),
+])
+def test_track_title_trailing_trim(cfg, tmp_path, title, lidarr, legacy):
+    assert _parts(_download("Artist", "Album", "2001", title), tmp_path)[-1] == f"Artist - Album - {legacy}.flac"
+    _lidarr(cfg)
+    assert _parts(_download("Artist", "Album", "2001", title), tmp_path)[-1] == f"Artist - Album - {lidarr}.flac"
+
+
+def test_track_title_trim_is_only_the_titles(cfg):
+    _lidarr(cfg)
+    context = {"artist": "Who?", "album": "Why?", "title": "What?", "track_number": 1,
+               "disc_number": 1, "year": "2001"}
+    assert apply_path_template("$albumartist/$album/${title} - $title", context) == "Who!/Why!/What - What"
+    assert apply_path_template("$albumartist/$album/$track - $title", {**context, "title": "?"}) == "Who!/Why!/01 -"
+
+
+# ── web_server's m3u folder ─────────────────────────────────────────────────
+
+def _m3u_folder_is_the_import_folder(cfg, monkeypatch, template, ctx):
+    import web_server
+    monkeypatch.setattr(web_server, "config_manager", cfg)
+    cfg.values["file_organization.templates"] = {"album_path": template}
+    assert (web_server._get_file_path_from_template(ctx, "album_path")[0]
+            == import_paths.get_file_path_from_template(ctx, "album_path")[0])
+
+
+@_BOTH_MODES
+@pytest.mark.parametrize("album", ["-DISCO2", "void();", "RE-RE-RE-", "Rio -",
+                                   "Best of Casiopea -Alfa Collection-", "( )", "Live - - Unplugged"])
+@pytest.mark.parametrize("template", [LIDARR, _ALBUM_FOLDER, "$albumartist/[$year] $album {$quality}/$track - $title"])
+def test_web_server_m3u_folder_is_the_albums_folder(cfg, monkeypatch, modes, album, template):
+    # both builders tidy only the template's own text, so a name's own dashes and brackets stay
+    cfg.values.update(modes)
+    _m3u_folder_is_the_import_folder(cfg, monkeypatch, template, {
+        "artist": "HEALTH", "albumartist": "HEALTH", "album": album, "title": "In Heat",
+        "track_number": 1, "disc_number": 1, "year": "2010", "quality": ""})
+
+
+@pytest.mark.parametrize("template", ["$album/Disc ${disc}/$track - $title", "$album/${discnum}/$track - $title",
+                                      "$album/$media $disc/$track - $title", "$album/$cdnum/$track - $title"])
+@pytest.mark.parametrize("media, total, disc", [
+    ([None, None, "CD"], 3, 3),  # one medium, numbered 3: one disc
+    (["CD", "Digital Media"], 2, 2), ([], 1, 1),
+])
+def test_web_server_disc_variables_follow_the_medium_count(cfg, monkeypatch, template, media, total, disc):
+    _m3u_folder_is_the_import_folder(cfg, monkeypatch, template, {
+        "artist": "Drake", "albumartist": "Drake", "album": "Views", "title": "Side C", "track_number": 1,
+        "disc_number": disc, "total_discs": total, "media": media, "year": "2016"})

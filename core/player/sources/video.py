@@ -33,21 +33,39 @@ def _title(conn, kind: str, item_id: int) -> Optional[Dict[str, Any]]:
 
 
 def _file(conn, kind: str, item_id: int, part: Any) -> Optional[Dict[str, Any]]:
+    import sqlite3
     column = "movie_id" if kind == "movie" else "episode_id"
-    sql = (f"SELECT id, relative_path, size_bytes, video_codec, audio_codec, runtime_seconds, "  # noqa: S608
-           f"resolution, dynamic_range FROM media_files WHERE {column} = ?")
     args: list = [item_id]
+    where = f"WHERE {column} = ?"
     if part not in (None, ""):
         try:
             args.append(int(part))
         except (TypeError, ValueError):
             raise Refused(400, "bad_part", "That isn't one of its files.") from None
-        sql += " AND id = ?"
-    r = conn.execute(sql + " ORDER BY COALESCE(size_bytes, 0) DESC LIMIT 1", args).fetchone()
+        where += " AND id = ?"
+    full_sql = (f"SELECT id, relative_path, size_bytes, video_codec, audio_codec, runtime_seconds, "  # noqa: S608
+                f"resolution, dynamic_range, audio_channels, atmos, "
+                f"bit_depth, pix_fmt, interlaced, video_bitrate_kbps "
+                f"FROM media_files {where} ORDER BY COALESCE(size_bytes, 0) DESC LIMIT 1")
+    try:
+        r = conn.execute(full_sql, args).fetchone()
+        has_facts = True
+    except sqlite3.OperationalError:
+        base_sql = (f"SELECT id, relative_path, size_bytes, video_codec, audio_codec, runtime_seconds, "  # noqa: S608
+                    f"resolution, dynamic_range, audio_channels, atmos "
+                    f"FROM media_files {where} ORDER BY COALESCE(size_bytes, 0) DESC LIMIT 1")
+        r = conn.execute(base_sql, args).fetchone()
+        has_facts = False
     if not r:
         return None
-    return {"id": r[0], "path": r[1], "size": r[2], "video_codec": r[3], "audio_codec": r[4],
-            "runtime": r[5], "height": _height(r[6]), "dynamic_range": r[7]}
+    out = {"id": r[0], "path": r[1], "size": r[2], "video_codec": r[3], "audio_codec": r[4],
+           "runtime": r[5], "height": _height(r[6]), "dynamic_range": r[7],
+           "resolution": r[6], "audio_channels": r[8], "atmos": bool(r[9])}
+    if has_facts:
+        out.update({"bit_depth": r[10], "pix_fmt": r[11],
+                    "interlaced": None if r[12] is None else bool(r[12]),
+                    "video_bitrate_kbps": r[13]})
+    return out
 
 
 def _height(resolution) -> int | None:
@@ -128,8 +146,13 @@ def locate(kind: str, item_id: str, part: Any = None) -> Source:
                                           "runtime_seconds": duration or f["runtime"]}}
     private = {"video_codec": f["video_codec"], "audio_codec": f["audio_codec"],
                "height": f["height"], "dynamic_range": f["dynamic_range"],
+               # the player's quality badges (core/player/quality_badges)
+               "resolution": f["resolution"], "audio_channels": f["audio_channels"], "atmos": f["atmos"],
                # its loudness is kept by file name + size (core/video/loudness)
-               "file_name": re.split(r"[\\/]", str(f["path"] or ""))[-1], "size_bytes": f["size"]}
+               "file_name": re.split(r"[\\/]", str(f["path"] or ""))[-1], "size_bytes": f["size"],
+               # persisted probe facts (NULL until first probe writes them back)
+               "bit_depth": f.get("bit_depth"), "pix_fmt": f.get("pix_fmt"),
+               "interlaced": f.get("interlaced"), "video_bitrate_kbps": f.get("video_bitrate_kbps")}
     if local:
         return Source("file", mime_for(local), path=local, duration=duration, verdict=verdict,
                       extra=extra, private=private)

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { Spinner } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import { NoteSonar } from './note-sonar';
 import styles from './search.module.css';
@@ -40,7 +41,9 @@ export function SearchBar({
   picker,
   onIdentified,
   searching = false,
-  placeholder = 'Artists, albums, tracks, or paste a link',
+  placeholder = i18nT('search.bar.placeholder', {
+    defaultValue: 'Artists, albums, tracks, or paste a link',
+  }),
 }: {
   query: string;
   onQueryChange: (value: string) => void;
@@ -55,6 +58,7 @@ export function SearchBar({
   searching?: boolean;
   placeholder?: string;
 }) {
+  const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const changeRef = useRef(onQueryChange);
   changeRef.current = onQueryChange;
@@ -83,7 +87,7 @@ export function SearchBar({
         id="enhanced-search-input"
         className={styles.input}
         type="text"
-        aria-label="Search"
+        aria-label={t('search.bar.searchAria', { defaultValue: 'Search' })}
         autoComplete="off"
         spellCheck={false}
         placeholder={placeholder}
@@ -99,14 +103,19 @@ export function SearchBar({
           }
         }}
       />
-      {searching ? <Spinner className={styles.spinner} label="Searching" /> : null}
+      {searching ? (
+        <Spinner
+          className={styles.spinner}
+          label={t('search.bar.searching', { defaultValue: 'Searching' })}
+        />
+      ) : null}
       {query ? (
         <button
           className={styles.clear}
           id="enhanced-cancel-btn"
           type="button"
-          aria-label="Clear search"
-          title="Clear search"
+          aria-label={t('search.bar.clearSearch', { defaultValue: 'Clear search' })}
+          title={t('search.bar.clearSearch', { defaultValue: 'Clear search' })}
           onClick={onClear}
         >
           ×

@@ -15,6 +15,7 @@ import { progressLookupQuery, showDetailQuery, showFilesQuery } from '../-player
 import { ChaptersRow } from '../-ui/chapters-row';
 import { Comments } from '../-ui/comments';
 import { MoreButton } from '../-ui/context-menu';
+import { CopyButton } from '../-ui/copy-button';
 import { DetailLayout, InfoPanel, Section } from '../-ui/detail';
 import { Art, Badge, Hero, PlayerLink, ResumePlay, VerdictBadge, styles as s } from '../-ui/kit';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
@@ -199,6 +200,14 @@ function EpisodePage() {
               }
               why="This episode isn't in your library yet."
             />
+            {owned ? (
+              <CopyButton
+                key={ep.id}
+                kind="episode"
+                id={String(ep.id)}
+                title={`${show.title} · ${ep.title || code}`}
+              />
+            ) : null}
             <RateButton
               kind="episode"
               id={String(ep.id)}
@@ -236,6 +245,7 @@ function EpisodePage() {
                 kind: 'episode',
                 page: true,
                 id: String(ep.id),
+                watched: ep.watched ? true : undefined,
                 title: `${show.title} · ${ep.title ?? 'Episode'}`,
                 owned,
                 download: owned ? { type: 'episode', id: String(ep.id) } : null,

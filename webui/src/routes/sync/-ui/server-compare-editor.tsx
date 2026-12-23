@@ -19,6 +19,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type {
   CompareResponse,
   CompareTrack,
@@ -90,6 +92,7 @@ export function SourceRow({
   highlighted: boolean;
   onSelect: () => void;
 }) {
+  const { t } = useTranslation();
   const src = track.source_track;
   // 521-528: an extra server track has no source side at all — a static slot
   // with NO click handler, unlike the missing slot on the right.
@@ -103,7 +106,9 @@ export function SourceRow({
         style={hidden ? { display: 'none' } : undefined}
       >
         <div className="server-track-empty-slot extra">
-          <span className="empty-slot-label">No source track</span>
+          <span className="empty-slot-label">
+            {t('sync.server.noSourceTrack', { defaultValue: 'No source track' })}
+          </span>
         </div>
       </div>
     );
@@ -165,6 +170,7 @@ export function ServerRow({
   /** the pre-sync editor (#1958): the right side is your library, not a server playlist */
   presync?: boolean;
 }) {
+  const { t } = useTranslation();
   const svr = track.server_track;
   // 564-577: missing on the server — the whole slot is the Find & add button.
   if (!svr) {
@@ -193,10 +199,16 @@ export function ServerRow({
             </svg>
           </div>
           <span className="empty-slot-label">
-            {presync ? 'Pick from your library' : 'Find & add'}
+            {presync
+              ? t('sync.server.pickFromLibrary', { defaultValue: 'Pick from your library' })
+              : t('sync.server.findAndAdd', { defaultValue: 'Find & add' })}
           </span>
           <span className="empty-slot-hint">
-            {presync ? 'Not in your library, the sync downloads it' : compareMissingHint(track)}
+            {presync
+              ? t('sync.server.presyncMissingHint', {
+                  defaultValue: 'Not in your library, the sync downloads it',
+                })
+              : compareMissingHint(track)}
           </span>
           {/* #1128: a durable manual match exists but its library track isn't in
               this playlist yet, so it can't pair here. Say so — otherwise this
@@ -205,9 +217,14 @@ export function ServerRow({
           {track.has_manual_match && !presync ? (
             <span
               className="empty-slot-matched-note"
-              title="Your manual match is saved and will be used on the next sync — this track just isn't in the server playlist yet."
+              title={t('sync.server.manualMatchNote', {
+                defaultValue:
+                  "Your manual match is saved and will be used on the next sync — this track just isn't in the server playlist yet.",
+              })}
             >
-              Already matched &middot; will be added on sync
+              {t('sync.server.manualMatchPending', {
+                defaultValue: 'Already matched · will be added on sync',
+              })}
             </span>
           ) : null}
         </div>
@@ -241,13 +258,19 @@ export function ServerRow({
       {sharedWith?.length ? (
         <span
           className="server-track-shared"
-          title="More than one source track is matched to this song, so it is in the playlist once. Swap one of them for a different version if they should be two."
+          title={t('sync.server.sharedTitle', {
+            defaultValue:
+              'More than one source track is matched to this song, so it is in the playlist once. Swap one of them for a different version if they should be two.',
+          })}
         >
           {compareSharedMark(sharedWith)}
         </span>
       ) : null}
       {badge && (
-        <span className={`server-track-conf ${badge.className}`} title="Title similarity">
+        <span
+          className={`server-track-conf ${badge.className}`}
+          title={t('sync.server.titleSimilarity', { defaultValue: 'Title similarity' })}
+        >
           {badge.percent}%
         </span>
       )}
@@ -260,7 +283,11 @@ export function ServerRow({
             type="button"
             className="server-track-swap-btn"
             title={
-              presync ? 'Sync a different version from your library' : 'Swap for different version'
+              presync
+                ? t('sync.server.swapPresyncTitle', {
+                    defaultValue: 'Sync a different version from your library',
+                  })
+                : t('sync.server.swapTitle', { defaultValue: 'Swap for different version' })
             }
             onClick={(event) => {
               event.stopPropagation();
@@ -286,10 +313,22 @@ export function ServerRow({
             type="button"
             className="server-track-unmatch-btn"
             title={
-              presync ? 'Not this one, download it instead' : 'Remove match (keep in playlist)'
+              presync
+                ? t('sync.server.unmatchPresyncTitle', {
+                    defaultValue: 'Not this one, download it instead',
+                  })
+                : t('sync.server.unmatchTitle', {
+                    defaultValue: 'Remove match (keep in playlist)',
+                  })
             }
             aria-label={
-              presync ? 'Not this one, download it instead' : 'Remove match (keep in playlist)'
+              presync
+                ? t('sync.server.unmatchPresyncTitle', {
+                    defaultValue: 'Not this one, download it instead',
+                  })
+                : t('sync.server.unmatchTitle', {
+                    defaultValue: 'Remove match (keep in playlist)',
+                  })
             }
             onClick={(event) => {
               event.stopPropagation();
@@ -313,7 +352,7 @@ export function ServerRow({
           <button
             type="button"
             className="server-track-remove-btn"
-            title="Remove from playlist"
+            title={t('sync.server.removeFromPlaylist', { defaultValue: 'Remove from playlist' })}
             onClick={(event) => {
               event.stopPropagation();
               onRemove(index, svr.id ?? '');
@@ -354,6 +393,7 @@ export function ServerCompareEditor({
   onBack,
   onAdopted,
 }: ServerCompareEditorProps) {
+  const { t } = useTranslation();
   const [adopting, setAdopting] = useState(false);
   // wolf39us: tag every song with a plex mood, for a smart playlist built on it
   const [tagOpen, setTagOpen] = useState(false);
@@ -377,7 +417,9 @@ export function ServerCompareEditor({
    * honours, so the two cannot disagree.
    */
   const [tracks, setTracks] = useState<CompareTrack[]>([]);
-  const [meta, setMeta] = useState('Loading comparison...');
+  const [meta, setMeta] = useState(
+    t('sync.server.loadingComparison', { defaultValue: 'Loading comparison...' }),
+  );
   const [filter, setFilter] = useState<CompareFilter>('all');
   const [highlighted, setHighlighted] = useState<number | null>(null);
   const [search, setSearch] = useState<{ index: number; mode: ServerSearchMode } | null>(null);
@@ -401,7 +443,7 @@ export function ServerCompareEditor({
     const id = ++runId.current;
     setData(null);
     setTracks([]);
-    setMeta('Loading comparison...');
+    setMeta(t('sync.server.loadingComparison', { defaultValue: 'Loading comparison...' }));
     try {
       const response = await fetchComparePlaylist(
         playlistIdRef.current,
@@ -410,7 +452,9 @@ export function ServerCompareEditor({
       );
       if (runId.current !== id) return;
       if (!response.success) {
-        setMeta(response.error || 'Failed to load');
+        setMeta(
+          response.error || t('sync.server.failedToLoad', { defaultValue: 'Failed to load' }),
+        );
         return;
       }
       setData(response);
@@ -418,9 +462,17 @@ export function ServerCompareEditor({
       setMeta(compareMetaText(response));
     } catch (error) {
       if (runId.current !== id) return;
-      setMeta(`Error: ${error instanceof Error ? error.message : 'unknown error'}`);
+      setMeta(
+        t('sync.server.errorLine', {
+          defaultValue: 'Error: {{message}}',
+          message:
+            error instanceof Error
+              ? error.message
+              : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+        }),
+      );
     }
-  }, [playlist.name, mirrored?.id]);
+  }, [playlist.name, mirrored?.id, t]);
 
   useEffect(() => {
     playlistIdRef.current = playlist.id;
@@ -432,20 +484,29 @@ export function ServerCompareEditor({
 
   /**
    * Linked scrolling (597-606) — PROPORTIONAL, not absolute, because the two
-   * columns can differ in height. The `syncing` guard stops the echo, and the
-   * vanilla clears it on the next frame; an AbortController is unnecessary here
-   * because React removes the listeners with the element.
+   * columns can differ in height. Setting the other column's scrollTop fires
+   * a scroll event of its own a frame later; the old one-frame guard cleared
+   * before that echo arrived, so the echo synced back, the browser's rounding
+   * moved the first column a pixel, and the two chased each other to the top
+   * or bottom (#2806, "rubber bands"). Now the position we wrote is remembered
+   * per column, and a scroll event that lands on it is our own echo: skipped.
    */
-  const syncing = useRef(false);
+  const echo = useRef(new WeakMap<HTMLElement, number>());
   const syncScroll = useCallback((from: HTMLDivElement | null, to: HTMLDivElement | null) => {
-    if (!from || !to || syncing.current) return;
-    syncing.current = true;
+    if (!from || !to) return;
+    const wrote = echo.current.get(from);
+    if (wrote !== undefined) {
+      echo.current.delete(from);
+      if (Math.abs(from.scrollTop - wrote) < 2) return;
+    }
     const maxFrom = from.scrollHeight - from.clientHeight;
     const maxTo = to.scrollHeight - to.clientHeight;
-    if (maxFrom > 0 && maxTo > 0) to.scrollTop = (from.scrollTop / maxFrom) * maxTo;
-    requestAnimationFrame(() => {
-      syncing.current = false;
-    });
+    if (maxFrom <= 0 || maxTo <= 0) return;
+    const target = (from.scrollTop / maxFrom) * maxTo;
+    if (Math.abs(to.scrollTop - target) < 1) return;
+    to.scrollTop = target;
+    // read it back: the browser rounds and clamps what lands
+    echo.current.set(to, to.scrollTop);
   }, []);
 
   /** _compareTrackClick (612-628): highlight the pair, scroll the OTHER side. */
@@ -501,10 +562,17 @@ export function ServerCompareEditor({
                 mirrored?.source,
               );
         if (!response.success) {
-          window.showToast?.(response.error || 'Failed to update track', 'error');
+          window.showToast?.(
+            response.error ||
+              t('sync.server.failedToUpdateTrack', { defaultValue: 'Failed to update track' }),
+            'error',
+          );
           return false;
         }
-        window.showToast?.(response.message || 'Track updated', 'success');
+        window.showToast?.(
+          response.message || t('sync.server.trackUpdated', { defaultValue: 'Track updated' }),
+          'success',
+        );
         setSearch(null);
         if (response.new_playlist_id) playlistIdRef.current = response.new_playlist_id;
         // 946: resolved only NOW, after the write — see the seam's doc comment.
@@ -520,13 +588,19 @@ export function ServerCompareEditor({
         return true;
       } catch (error) {
         window.showToast?.(
-          `Error: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.server.errorLine', {
+            defaultValue: 'Error: {{message}}',
+            message:
+              error instanceof Error
+                ? error.message
+                : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
         return false;
       }
     },
-    [loadCompare, mirrored?.source, playlist.name, search, tracks],
+    [loadCompare, mirrored?.source, playlist.name, search, tracks, t],
   );
 
   /** _serverRemoveTrack (982-1020). */
@@ -543,20 +617,33 @@ export function ServerCompareEditor({
           serverTrackId,
         );
         if (!response.success) {
-          window.showToast?.(response.error || 'Failed to remove track', 'error');
+          window.showToast?.(
+            response.error ||
+              t('sync.server.failedToRemoveTrack', { defaultValue: 'Failed to remove track' }),
+            'error',
+          );
           return;
         }
-        window.showToast?.(response.message || 'Track removed', 'success');
+        window.showToast?.(
+          response.message || t('sync.server.trackRemoved', { defaultValue: 'Track removed' }),
+          'success',
+        );
         playlistIdRef.current = response.new_playlist_id || playlistIdRef.current;
         setTracks((current) => applyRemovedTrack(current, index));
       } catch (error) {
         window.showToast?.(
-          `Error: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.server.errorLine', {
+            defaultValue: 'Error: {{message}}',
+            message:
+              error instanceof Error
+                ? error.message
+                : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }
     },
-    [playlist.name, tracks],
+    [playlist.name, tracks, t],
   );
 
   /**
@@ -576,19 +663,34 @@ export function ServerCompareEditor({
           track.server_track?.id ?? '',
         );
         if (!response.success) {
-          window.showToast?.(response.error || 'Failed to remove the match', 'error');
+          window.showToast?.(
+            response.error ||
+              t('sync.server.failedToRemoveMatch', { defaultValue: 'Failed to remove the match' }),
+            'error',
+          );
           return;
         }
-        window.showToast?.('Match removed. The track stays in the playlist.', 'success');
+        window.showToast?.(
+          t('sync.server.matchRemoved', {
+            defaultValue: 'Match removed. The track stays in the playlist.',
+          }),
+          'success',
+        );
         setTracks((current) => applyUnmatchedTrack(current, index));
       } catch (error) {
         window.showToast?.(
-          `Error: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.server.errorLine', {
+            defaultValue: 'Error: {{message}}',
+            message:
+              error instanceof Error
+                ? error.message
+                : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }
     },
-    [playlist.name, tracks],
+    [playlist.name, tracks, t],
   );
 
   /**
@@ -605,7 +707,10 @@ export function ServerCompareEditor({
       if (matchedIds.length === 0) {
         // 458: 'warning', not 'error' — nothing went wrong, there is just
         // nothing an order-only rewrite could act on.
-        window.showToast?.('Nothing to align', 'warning');
+        window.showToast?.(
+          t('sync.server.nothingToAlign', { defaultValue: 'Nothing to align' }),
+          'warning',
+        );
         return;
       }
       try {
@@ -617,10 +722,19 @@ export function ServerCompareEditor({
         );
         if (!response.success) {
           // 477: the modal STAYS open on failure, so the user can retry.
-          window.showToast?.(response.error || 'Align failed', 'error');
+          window.showToast?.(
+            response.error || t('sync.server.alignFailed', { defaultValue: 'Align failed' }),
+            'error',
+          );
           return;
         }
-        window.showToast?.(`Playlist order aligned (${response.track_count} tracks)`, 'success');
+        window.showToast?.(
+          t('sync.server.orderAligned', {
+            defaultValue: 'Playlist order aligned ({{count}} tracks)',
+            count: response.track_count,
+          }),
+          'success',
+        );
         setShowOrder(false);
         // 475 _serverEditorRefresh: a reorder invalidates order_status and the
         // server column's numbering, so this one really does reload — unlike
@@ -628,12 +742,18 @@ export function ServerCompareEditor({
         void loadCompare();
       } catch (error) {
         window.showToast?.(
-          `Align failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.server.alignFailedWithError', {
+            defaultValue: 'Align failed: {{message}}',
+            message:
+              error instanceof Error
+                ? error.message
+                : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }
     },
-    [loadCompare, playlist.name, tracks],
+    [loadCompare, playlist.name, tracks, t],
   );
 
   /** exportServerPlaylistM3U (632-696). */
@@ -642,7 +762,10 @@ export function ServerCompareEditor({
     // 652-655: the guard runs BEFORE the button is touched, so an empty
     // playlist never shows the exporting state at all.
     if (m3uTracks.length === 0) {
-      window.showToast?.('No server tracks to export', 'warning');
+      window.showToast?.(
+        t('sync.server.noServerTracksToExport', { defaultValue: 'No server tracks to export' }),
+        'warning',
+      );
       return;
     }
     setExporting(true);
@@ -654,18 +777,28 @@ export function ServerCompareEditor({
       // body and the filename both use — a nameless playlist really does read
       // 'Exported M3U: (3 tracks)'. Transcribed, not tidied.
       window.showToast?.(
-        `Exported M3U: ${playlist.name}${m3uExportNote(found, m3uTracks.length)}`,
+        t('sync.server.exportedM3u', {
+          defaultValue: 'Exported M3U: {{name}}{{note}}',
+          name: playlist.name,
+          note: m3uExportNote(found, m3uTracks.length),
+        }),
         'success',
       );
     } catch (error) {
       window.showToast?.(
-        `M3U export failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        t('sync.server.m3uExportFailed', {
+          defaultValue: 'M3U export failed: {{message}}',
+          message:
+            error instanceof Error
+              ? error.message
+              : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+        }),
         'error',
       );
     } finally {
       setExporting(false);
     }
-  }, [playlist.name, tracks]);
+  }, [playlist.name, tracks, t]);
 
   /**
    * Delete the whole server playlist. The id sent is playlistIdRef.current,
@@ -677,9 +810,13 @@ export function ServerCompareEditor({
   const deletePlaylist = useCallback(async () => {
     // The SoulSync confirm dialog, never window.confirm.
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Remove from Server',
-      message: `Delete the playlist "${playlist.name}" from the server? This does not touch the music files, or any mirrored source playlist.`,
-      confirmText: 'Delete',
+      title: t('sync.server.removeFromServer', { defaultValue: 'Remove from Server' }),
+      message: t('sync.server.deleteConfirmMessage', {
+        defaultValue:
+          'Delete the playlist "{{name}}" from the server? This does not touch the music files, or any mirrored source playlist.',
+        name: playlist.name,
+      }),
+      confirmText: t('sync.server.deleteConfirmButton', { defaultValue: 'Delete' }),
       destructive: true,
     });
     if (!confirmed) return;
@@ -687,45 +824,81 @@ export function ServerCompareEditor({
     try {
       const response = await deleteServerPlaylist(playlistIdRef.current, playlist.name);
       if (!response.success) {
-        window.showToast?.(response.error || 'Failed to delete playlist', 'error');
+        window.showToast?.(
+          response.error ||
+            t('sync.server.failedToDeletePlaylist', { defaultValue: 'Failed to delete playlist' }),
+          'error',
+        );
         return;
       }
-      window.showToast?.(`Deleted from server: ${playlist.name}`, 'success');
+      window.showToast?.(
+        t('sync.server.deletedFromServer', {
+          defaultValue: 'Deleted from server: {{name}}',
+          name: playlist.name,
+        }),
+        'success',
+      );
       onBack();
     } catch (error) {
       window.showToast?.(
-        `Delete failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        t('sync.server.deleteFailed', {
+          defaultValue: 'Delete failed: {{message}}',
+          message:
+            error instanceof Error
+              ? error.message
+              : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+        }),
         'error',
       );
     } finally {
       setDeleting(false);
     }
-  }, [playlist.name, onBack]);
+  }, [playlist.name, onBack, t]);
 
   const adopt = useCallback(async () => {
     setAdopting(true);
     try {
       const result = await adoptServerPlaylist(playlistIdRef.current, playlist.name);
       if (!result.success) {
-        window.showToast?.(result.error || 'Could not adopt the playlist', 'error');
+        window.showToast?.(
+          result.error ||
+            t('sync.server.couldNotAdopt', { defaultValue: 'Could not adopt the playlist' }),
+          'error',
+        );
         return;
       }
-      const skipped = result.skipped ? `, ${result.skipped} without an artist left out` : '';
+      const skipped = result.skipped
+        ? t('sync.server.adoptedSkipped', {
+            defaultValue: ', {{count}} without an artist left out',
+            count: result.skipped,
+          })
+        : '';
       window.showToast?.(
-        `Added to My Playlists: ${result.name} (${result.track_count} tracks${skipped})`,
+        t('sync.server.adoptedToast', {
+          defaultValue: 'Added to My Playlists: {{name}} ({{count}} tracks{{skipped}})',
+          name: result.name,
+          count: result.track_count,
+          skipped,
+        }),
         'success',
       );
       const matches = await fetchMirroredMatches(playlist.name, playlistIdRef.current);
       onAdopted?.(matches.find((m) => m.id === result.id) ?? matches[0] ?? null);
     } catch (error) {
       window.showToast?.(
-        `Adopt failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        t('sync.server.adoptFailed', {
+          defaultValue: 'Adopt failed: {{message}}',
+          message:
+            error instanceof Error
+              ? error.message
+              : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+        }),
         'error',
       );
     } finally {
       setAdopting(false);
     }
-  }, [playlist.name, onAdopted]);
+  }, [playlist.name, onAdopted, t]);
 
   const tagMood = useCallback(async () => {
     const tag = tagText.trim();
@@ -734,23 +907,38 @@ export function ServerCompareEditor({
     try {
       const result = await tagServerPlaylistMood(playlistIdRef.current, playlist.name, tag);
       if (!result.success) {
-        window.showToast?.(result.error || 'Could not tag the songs', 'error');
+        window.showToast?.(
+          result.error ||
+            t('sync.server.couldNotTagSongs', { defaultValue: 'Could not tag the songs' }),
+          'error',
+        );
         return;
       }
       window.showToast?.(
-        `Tagging ${result.total ?? 0} song${result.total === 1 ? '' : 's'} with the mood "${tag}" in Plex`,
+        t('sync.server.taggingSongs', {
+          count: result.total ?? 0,
+          mood: tag,
+          defaultValue_one: 'Tagging {{count}} song with the mood "{{mood}}" in Plex',
+          defaultValue_other: 'Tagging {{count}} songs with the mood "{{mood}}" in Plex',
+        }),
         'success',
       );
       setTagOpen(false);
     } catch (error) {
       window.showToast?.(
-        `Tagging failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        t('sync.server.taggingFailed', {
+          defaultValue: 'Tagging failed: {{message}}',
+          message:
+            error instanceof Error
+              ? error.message
+              : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+        }),
         'error',
       );
     } finally {
       setTagging(false);
     }
-  }, [tagText, playlist.name]);
+  }, [tagText, playlist.name, t]);
 
   const stats = compareStats(tracks);
   const outOfOrder = Boolean(data?.order_status?.out_of_order);
@@ -776,7 +964,7 @@ export function ServerCompareEditor({
           leaves the whole view unstyled while every id still resolves. */}
       <div className="server-editor-header">
         <button type="button" className="server-editor-back" onClick={onBack}>
-          ← Back
+          {t('sync.server.backButton', { defaultValue: '← Back' })}
         </button>
         <div className="server-editor-info">
           <h4 className="server-editor-name" id="server-editor-name">
@@ -791,17 +979,23 @@ export function ServerCompareEditor({
         <div className="server-editor-stats" id="server-editor-stats">
           <div className="server-editor-stat">
             <div className="server-editor-stat-num matched">{stats.matched}</div>
-            <div className="server-editor-stat-label">Matched</div>
+            <div className="server-editor-stat-label">
+              {t('sync.server.statMatched', { defaultValue: 'Matched' })}
+            </div>
           </div>
           <div className="server-editor-stat">
             <div className="server-editor-stat-num missing">{stats.missing}</div>
-            <div className="server-editor-stat-label">Missing</div>
+            <div className="server-editor-stat-label">
+              {t('sync.server.statMissing', { defaultValue: 'Missing' })}
+            </div>
           </div>
           {/* 366: the Extra tile appears only when there are any. */}
           {stats.extra > 0 && (
             <div className="server-editor-stat">
               <div className="server-editor-stat-num extra">{stats.extra}</div>
-              <div className="server-editor-stat-label">Extra</div>
+              <div className="server-editor-stat-label">
+                {t('sync.server.statExtra', { defaultValue: 'Extra' })}
+              </div>
             </div>
           )}
         </div>
@@ -810,7 +1004,7 @@ export function ServerCompareEditor({
         <button
           type="button"
           className="server-editor-refresh"
-          title="Re-fetch from server"
+          title={t('sync.server.refetchFromServer', { defaultValue: 'Re-fetch from server' })}
           onClick={() => void loadCompare()}
         >
           <svg
@@ -834,14 +1028,18 @@ export function ServerCompareEditor({
         <div id="server-no-source-banner" className="server-no-source-banner">
           {playlist.readonly ? (
             <span>
-              Read-only on the server (a smart playlist, or one you can't edit). The server builds
-              it, so it stays as it is.
+              {t('sync.server.readOnlyBanner', {
+                defaultValue:
+                  "Read-only on the server (a smart playlist, or one you can't edit). The server builds it, so it stays as it is.",
+              })}
             </span>
           ) : (
             <>
               <span>
-                Made outside SoulSync. Adopt it to manage it here: it joins My Playlists under the
-                same name, and syncing it updates this playlist.
+                {t('sync.server.adoptBanner', {
+                  defaultValue:
+                    'Made outside SoulSync. Adopt it to manage it here: it joins My Playlists under the same name, and syncing it updates this playlist.',
+                })}
               </span>
               <button
                 type="button"
@@ -849,7 +1047,9 @@ export function ServerCompareEditor({
                 disabled={adopting}
                 onClick={() => void adopt()}
               >
-                {adopting ? 'Adopting…' : 'Adopt into My Playlists'}
+                {adopting
+                  ? t('sync.server.adopting', { defaultValue: 'Adopting…' })
+                  : t('sync.server.adoptButton', { defaultValue: 'Adopt into My Playlists' })}
               </button>
             </>
           )}
@@ -873,7 +1073,9 @@ export function ServerCompareEditor({
             type="button"
             className={`discog-filter${shown === 'shared' ? ' active' : ''}`}
             data-filter="shared"
-            title="Source tracks matched to the same song on the server"
+            title={t('sync.server.sharedFilterTitle', {
+              defaultValue: 'Source tracks matched to the same song on the server',
+            })}
             onClick={() => setFilter('shared')}
           >
             {compareSharedLabel(shared.size)}
@@ -885,13 +1087,15 @@ export function ServerCompareEditor({
             className="discog-filter server-editor-tag"
             style={{ marginLeft: 'auto' }}
             aria-expanded={tagOpen}
-            title="Add a Plex mood to every song here, to build a smart playlist on it"
+            title={t('sync.server.tagButtonTitle', {
+              defaultValue: 'Add a Plex mood to every song here, to build a smart playlist on it',
+            })}
             onClick={() => {
-              setTagText((t) => t || playlist.name);
+              setTagText((text) => text || playlist.name);
               setTagOpen((o) => !o);
             }}
           >
-            Tag in Plex
+            {t('sync.server.tagButton', { defaultValue: 'Tag in Plex' })}
           </button>
         ) : null}
         {/* The export button is the fifth pill in this row, pushed right — NOT
@@ -902,10 +1106,14 @@ export function ServerCompareEditor({
           id="server-editor-export-btn"
           style={{ marginLeft: data?.can_tag ? undefined : 'auto' }}
           disabled={exporting}
-          title="Export this server playlist as an M3U file (for Music Assistant etc.)"
+          title={t('sync.server.exportButtonTitle', {
+            defaultValue: 'Export this server playlist as an M3U file (for Music Assistant etc.)',
+          })}
           onClick={() => void exportM3u()}
         >
-          {exporting ? '⏳ Exporting…' : '📋 Export M3U'}
+          {exporting
+            ? t('sync.server.exporting', { defaultValue: '⏳ Exporting…' })
+            : t('sync.server.exportButton', { defaultValue: '📋 Export M3U' })}
         </button>
         {/* Sits beside export, same pill styling. Works on any server
             playlist, SoulSync-made or not. */}
@@ -914,17 +1122,21 @@ export function ServerCompareEditor({
           className="discog-filter server-editor-delete"
           id="server-editor-delete-btn"
           disabled={deleting}
-          title="Delete this playlist from the media server"
+          title={t('sync.server.deleteButtonTitle', {
+            defaultValue: 'Delete this playlist from the media server',
+          })}
           onClick={() => void deletePlaylist()}
         >
-          {deleting ? '⏳ Removing…' : '🗑️ Remove from Server'}
+          {deleting
+            ? t('sync.server.removing', { defaultValue: '⏳ Removing…' })
+            : t('sync.server.removeFromServerButton', { defaultValue: '🗑️ Remove from Server' })}
         </button>
       </div>
 
       {tagOpen ? (
         <div className="server-tag-row">
           <label className="server-tag-label">
-            Mood
+            {t('sync.server.moodLabel', { defaultValue: 'Mood' })}
             <input
               className="server-tag-input"
               value={tagText}
@@ -941,11 +1153,16 @@ export function ServerCompareEditor({
             disabled={tagging || !tagText.trim()}
             onClick={() => void tagMood()}
           >
-            {tagging ? 'Tagging…' : 'Tag every song'}
+            {tagging
+              ? t('sync.server.tagging', { defaultValue: 'Tagging…' })
+              : t('sync.server.tagEverySong', { defaultValue: 'Tag every song' })}
           </button>
           <span className="server-tag-hint">
-            Adds the mood in Plex only, never to your files. Then make a smart playlist on Mood is{' '}
-            {tagText.trim() || '…'} and add rating rules on top.
+            {t('sync.server.tagHint', {
+              defaultValue:
+                'Adds the mood in Plex only, never to your files. Then make a smart playlist on Mood is {{mood}} and add rating rules on top.',
+              mood: tagText.trim() || '…',
+            })}
           </span>
         </div>
       ) : null}
@@ -960,7 +1177,10 @@ export function ServerCompareEditor({
               {compareSourceLabel(mirrored?.source, Boolean(mirrored))}
             </span>
             <span className="server-col-count" id="server-col-source-count">
-              {data?.source_track_count || 0} tracks
+              {t('sync.server.tracksCount', {
+                count: data?.source_track_count || 0,
+                defaultValue: '{{count}} tracks',
+              })}
             </span>
           </div>
           <div
@@ -989,7 +1209,7 @@ export function ServerCompareEditor({
                   fontSize: 12,
                 }}
               >
-                Loading...
+                {t('sync.server.loading', { defaultValue: 'Loading...' })}
               </div>
             )}
           </div>
@@ -1004,15 +1224,22 @@ export function ServerCompareEditor({
               {serverLabel}
             </span>
             <span className="server-col-count" id="server-col-server-count">
-              {data?.server_track_count || 0} tracks{' '}
+              {t('sync.server.tracksCount', {
+                count: data?.server_track_count || 0,
+                defaultValue: '{{count}} tracks',
+              })}{' '}
               {outOfOrder && (
                 <button
                   type="button"
                   className="server-order-badge"
-                  title={`These tracks match the source, but the playlist is in a different order on ${serverLabel}. Click to view the actual server order.`}
+                  title={t('sync.server.outOfOrderTitle', {
+                    defaultValue:
+                      'These tracks match the source, but the playlist is in a different order on {{server}}. Click to view the actual server order.',
+                    server: serverLabel,
+                  })}
                   onClick={() => setShowOrder(true)}
                 >
-                  ⚠ out of order
+                  {t('sync.server.outOfOrderBadge', { defaultValue: '⚠ out of order' })}
                 </button>
               )}
             </span>
@@ -1048,7 +1275,7 @@ export function ServerCompareEditor({
                   fontSize: 12,
                 }}
               >
-                Loading...
+                {t('sync.server.loading', { defaultValue: 'Loading...' })}
               </div>
             )}
           </div>

@@ -41,6 +41,8 @@ _IDLE_INTERVAL = 30      # seconds between polls when nothing is in flight (#190
                          # empty queue at the active cadence burned CPU all day idle
 _started = False
 _lock = threading.Lock()
+_thread: threading.Thread | None = None
+_stop_event = threading.Event()   # this run's stop; a new one per start (#2783)
 _wake_event = threading.Event()   # set by ensure_started() so a fresh grab
                                   # interrupts the idle sleep at once (#1905)
 
@@ -344,6 +346,32 @@ _TEMP_PATTERNS = (
 _TEMP_MAX_AGE = 3600  # only reap temps older than an hour (a live transfer is never idle that long)
 
 
+_TEMP_SWEEP_EVERY = 3600   # the stale-temp sweep runs hourly, not only at start
+
+
+def _sweep_clock() -> float:
+    """the temp sweep's cadence clock (housekeeping only, never a stall decision)"""
+    return time.monotonic()
+
+
+def _tidy_temps(db_provider, last_sweep: float) -> float:
+    """each pass: delete the temps a failed import couldn't (still open then);
+    hourly: sweep the library folders for older litter. never raises. returns
+    when the last sweep ran (the loop keeps it; the cadence lives here, so the
+    monitor loop itself never reads a process clock)"""
+    due = _sweep_clock() - last_sweep >= _TEMP_SWEEP_EVERY
+    try:
+        from core.video.importer import retry_stuck_temps
+        retry_stuck_temps()
+        if due:
+            db = db_provider()
+            if db is not None:
+                _sweep_import_temps(db)
+    except Exception:   # noqa: BLE001 - tidying never stops the monitor
+        logger.debug("video import temp tidy failed", exc_info=True)
+    return _sweep_clock() if due else last_sweep
+
+
 def _sweep_import_temps(db) -> int:
     """Delete stale import temp files left by crashed imports.
 
@@ -399,6 +427,37 @@ def _sweep_import_temps(db) -> int:
     return removed
 
 
+def plan_for(db, dl, src, *, settings, prober, fs):
+    """What the importer would do with ``src`` for this download: the same
+    plan the organizer acts on, so a preview (#2793 manual import) shows
+    exactly where the file goes. Returns ``(dl, plan, probe_info)``; reads
+    only, nothing on disk changes."""
+    from core.video import organization
+    from core.video.importer import plan_import, title_locked
+    try:
+        probe_info = prober(src) if prober is not None else None
+    except Exception:   # noqa: BLE001 - a probe crash must not block the import
+        probe_info = None
+    dl = _with_episode_title(db, dl)
+    # an anime show's episode is named (and its show folder found) by the
+    # anime episode template when one is set
+    series_type = naming_series_type(db, dl, settings)
+    named = organization.for_series_type(settings, series_type)
+    owned_dir = _owned_library_dir(db, dl, named)
+    ids = template_ids(db, dl, named)
+    plan = plan_import(dl, src, list_dir=fs.list_dir, probe=probe_info,
+                       settings=named, library_dir=owned_dir,
+                       expected_duration_sec=_expected_duration_sec(db, dl),
+                       ids=ids,
+                       series_name=_series_name(db, dl, named, ids, owned_dir),
+                       locked=title_locked(db, dl),
+                       absolute_of=absolute_lookup(db, ids, named, dl),
+                       want_titles=_import_titles(db, dl),
+                       language_profile=_language_profile(db, dl),
+                       subtitle_fetch_languages=_subtitle_fetch_languages(db, settings))
+    return dl, plan, probe_info
+
+
 def _make_organizer(db):
     """A per-tick organizer closure: post-process a finished download into the library
     via the importer (Radarr-style parse → ffprobe-verify → templated rename →
@@ -433,34 +492,13 @@ def _make_organizer(db):
             return {"status": "failed", "progress": 100.0, "error": size_err,
                     "dest_path": src, "_bad_release": True}
         from core.video.recycle import discarder
-        from core.video.importer import plan_import, title_locked
         # Plan BEFORE the file moves: move mode relocates the source before the
         # completed row is persisted, so a crash in between used to strand the row
         # at importing/100% with the file already in the library. The destination
         # is persisted up front — the next tick then completes via the dest_path
         # check in _complete_via_file instead of wedging. (Pack episodes skip this:
         # they share the pack row, and already_placed makes packs crash-safe.)
-        try:
-            probe_info = prober(src) if prober is not None else None
-        except Exception:   # noqa: BLE001 - a probe crash must not block the import
-            probe_info = None
-        dl = _with_episode_title(db, dl)
-        # an anime show's episode is named (and its show folder found) by the
-        # anime episode template when one is set
-        series_type = naming_series_type(db, dl, settings)
-        named = organization.for_series_type(settings, series_type)
-        owned_dir = _owned_library_dir(db, dl, named)
-        ids = template_ids(db, dl, named)
-        plan = plan_import(dl, src, list_dir=fs.list_dir, probe=probe_info,
-                           settings=named, library_dir=owned_dir,
-                           expected_duration_sec=_expected_duration_sec(db, dl),
-                           ids=ids,
-                           series_name=_series_name(db, dl, named, ids, owned_dir),
-                           locked=title_locked(db, dl),
-                           absolute_of=absolute_lookup(db, ids, named, dl),
-                           want_titles=_import_titles(db, dl),
-                           language_profile=_language_profile(db, dl),
-                           subtitle_fetch_languages=_subtitle_fetch_languages(db, settings))
+        dl, plan, probe_info = plan_for(db, dl, src, settings=settings, prober=prober, fs=fs)
         if _pre_persist_dest and plan["action"] in ("import", "upgrade") and plan.get("dest"):
             try:
                 db.update_video_download(dl["id"], dest_path=plan["dest"]["path"])
@@ -468,6 +506,9 @@ def _make_organizer(db):
                 pass
         patch = run_import(dl, src, fs=fs, settings=settings,
                            recycle=discarder(db, settings), plan=plan)
+        # a torrent's hardlink outcome, kept for the settings row and health (#2763)
+        from core.video.hardlinks import remember
+        remember(db, patch.get("_hardlink"))
         if patch.get("status") == "completed" and patch.get("dest_path"):
             if settings.get("save_artwork") or settings.get("write_nfo"):
                 write_sidecars(db, dl, patch["dest_path"], settings, fs)
@@ -605,7 +646,8 @@ def _record_pack_episode(db, ep_dl, patch):
         } | {"status": "completed", "attempts": 0})
         db.update_video_download(child, dest_path=patch.get("dest_path"),
                                  progress=100.0, completed_at=_now(),
-                                 quality_label=patch.get("quality_label") or ep_dl.get("quality_label"))
+                                 quality_label=patch.get("quality_label") or ep_dl.get("quality_label"),
+                                 import_note=patch.get("import_note"))
         row = {**ep_dl, "id": child}
         _own_landed(db, row, patch)
         _archive_history(db, row, patch)
@@ -614,6 +656,16 @@ def _record_pack_episode(db, ep_dl, patch):
     except Exception:
         logger.exception("pack: failed to record the row for %s", ep_dl.get("filename"))
         return None
+
+
+def keep_seasons(want, wanted, several) -> set:
+    """the seasons a pack grabbed for season ``want`` puts in: that one, the
+    others you follow when it names several, and specials when you follow
+    them (#2764)"""
+    keep = {want} | (set(wanted) if several else set())
+    if 0 in wanted:
+        keep.add(0)
+    return keep
 
 
 def _make_pack_importer(db, organize):
@@ -636,18 +688,61 @@ def _make_pack_importer(db, organize):
         if not folder:
             return None
         want = want_season_of(dl)
-        out = map_pack(pack_file_list(folder), want_season=want, root=folder)
+        by_hand = bool(_pack_ctx(dl).get("picked_by_user"))
+        show = _pack_show_context(db, dl)
+        several = want is not None and not by_hand and _names_several_seasons(dl)
+        files = pack_file_list(folder)
+        # absolute numbers are an anime's naming. a pack that names its
+        # episodes SxxEyy is read by those: a small number in a movie's or a
+        # special's name ('Show 2 (2003)') is not episode 2 (#2764)
+        use_absolute = show.get("anime") or not _any_sxxeyy(files)
+        out = map_pack(files, want_season=None if several else want,
+                       root=folder, air_dates=show.get("air_dates") or None,
+                       absolute_map=(show.get("absolute_map") or None) if use_absolute else None,
+                       numbering=show.get("numbering") or None)
         claimed, skipped = out["claimed"], out["skipped"]
+        movies, extras = out.get("movies") or [], out.get("extras") or []
+        # 'South Park - S01 à S28 + Films + Bonus' grabbed from season 1's
+        # search: the other seasons go in only when you follow them (monitored
+        # or wished); the rest stay in the download, said on the row. specials
+        # likewise, unless you placed the pack by hand (#2764)
+        wanted = set(show.get("wanted_seasons") or ())
+        if want is not None and not by_hand:
+            keep = keep_seasons(want, wanted, several)
+            for key in [k for k in claimed if k[0] not in keep]:
+                info = claimed.pop(key)
+                skipped.append({"path": info["path"], "unplaced": True, "not_monitored": True,
+                                "why": "season %d isn't monitored or wished, left in the download"
+                                       % key[0]})
+        # a bonus file that is one of the show's specials by its title ('Extras/
+        # Gold Fever.mkv' for S00E12 "Gold Fever") goes in as that special,
+        # when specials go in at all (#2857)
+        if extras and show.get("specials") and (want is None or by_hand or 0 in keep_seasons(want, wanted, several)):
+            from core.video.extras import special_for
+            show_title = dl.get("title") or _pack_ctx(dl).get("title")
+            for x in list(extras):
+                n = special_for(x.get("path"), show["specials"], show_title)
+                if n is not None and (0, n) not in claimed:
+                    claimed[(0, n)] = {"path": x["path"], "size_bytes": x.get("size_bytes"), "named": False}
+                    extras.remove(x)
+                    logger.info("pack %s: %s is special S00E%02d by its title", dl.get("id"),
+                                os.path.basename(x["path"]), n)
+        # a file named like the show ('Show (2019) - 12') is never a movie
+        show_key = _title_key(dl.get("title") or _pack_ctx(dl).get("title"))
+        for m in [m for m in movies if show_key and _title_key(m.get("title")) == show_key]:
+            movies.remove(m)
+            skipped.append({"path": m["path"], "why": "named like the show, but no episode "
+                            "number could be read", "unplaced": True})
         # #706/#708: on the music side a staged file that silently failed to match
         # produced "download it, stage it, never claim it, re-add to the wishlist" —
         # a loop nobody could diagnose from logs. Every skip says why, at INFO.
         for s in skipped:
             logger.info("pack %s: skipped %s — %s", dl.get("id"),
                         os.path.basename(s["path"]), s["why"])
-        if not claimed:
+        if not claimed and not movies:
             return {"status": "import_failed", "progress": 100.0,
                     "error": "Nothing in this pack looked like an episode (%d file%s checked)"
-                             % (len(skipped), "" if len(skipped) == 1 else "s")}
+                             % (len(skipped) + len(extras), "" if len(skipped) + len(extras) == 1 else "s")}
 
         # Settings + fs for the per-episode subtitle fetch above (loaded once
         # per pack; the organize closure keeps its own copies).
@@ -703,11 +798,32 @@ def _make_pack_importer(db, organize):
             # upgrade-until-cutoff sweep can better it later.
             _wishlist_obtained(db, ep_dl, patch)
 
-        if not imported:
+        # the movies and extras a show pack carries (#2764): each movie is
+        # looked up and filed as a movie, each extra goes in the show's folder
+        placed_movies, needs_hand, lookups = [], [], 0
+        for m in movies:
+            if m.get("year") and lookups >= MAX_PACK_MOVIE_LOOKUPS:
+                skipped.append({"path": m["path"], "unplaced": True,
+                                "why": "more movies than one pack looks up (%d); place it by hand"
+                                       % MAX_PACK_MOVIE_LOOKUPS})
+                continue
+            lookups += 1 if m.get("year") else 0
+            res = _import_pack_movie(db, organize, dl, m)
+            (placed_movies if res.get("placed") else needs_hand).append(res)
+        placed_extras, not_placed = _place_pack_extras(
+            dl, extras, [p for _s, _e, p in imported], _pack_settings, _pack_fs)
+
+        if not imported and not placed_movies:
             return {"status": "import_failed", "progress": 100.0,
-                    "error": "The pack held %d episode%s but none could be imported (%s)"
-                             % (len(claimed), "" if len(claimed) == 1 else "s",
-                                failed[0][2] if failed else "no reason given")}
+                    "error": ("The pack held %d episode%s but none could be imported (%s)"
+                              % (len(claimed), "" if len(claimed) == 1 else "s",
+                                 failed[0][2] if failed else "no reason given"))
+                    if claimed else
+                    ("Nothing in this pack could be placed: %s"
+                     % "; ".join("%s (%s)" % (os.path.basename(n["file"]), n["why"])
+                                 for n in needs_hand[:3])),
+                    "import_note": _pack_note(imported, failed, placed_movies, needs_hand,
+                                              placed_extras, not_placed, skipped)}
         logger.info("pack %s: imported %d of %d episode%s%s", dl.get("id"), len(imported),
                     len(claimed), "" if len(claimed) == 1 else "s",
                     "" if not failed else " (%d refused)" % len(failed))
@@ -715,14 +831,354 @@ def _make_pack_importer(db, organize):
         # episode. The episodes NOT in this pack keep their wishlist rows untouched,
         # so the ordinary hourly drain chases them — one click never becomes twenty
         # immediate searches.
+        first = imported[0][2] if imported else placed_movies[0]
         return {"status": "completed", "progress": 100.0,
-                "dest_path": imported[0][2].get("dest_path"),
-                "_pack_imported": len(imported), "_pack_failed": len(failed),
+                "dest_path": first.get("dest_path") or first.get("dest"),
+                "_pack_imported": len(imported) + len(placed_movies),
+                "_pack_failed": len(failed),
+                # what went where, for the download row (#2764)
+                "import_note": _pack_note(imported, failed, placed_movies, needs_hand,
+                                          placed_extras, not_placed, skipped),
                 # video files the pack held but placed nowhere (no episode number,
-                # another season): Remove Completed must not delete those
-                "_pack_unplaced": sum(1 for s in skipped if s.get("unplaced"))}
+                # another season, a movie waiting on a hand, an extra with no
+                # home): Remove Completed must not delete those
+                "_pack_unplaced": sum(1 for s in skipped if s.get("unplaced"))
+                + len(needs_hand) + len(not_placed)}
 
     return import_pack
+
+
+# TMDB lookups one pack may make for the movies it carries (#2764): each is a
+# network call on the monitor's tick
+MAX_PACK_MOVIE_LOOKUPS = 6
+
+
+def _title_key(title) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(title or "").lower())
+
+
+def _pack_show_context(db, dl) -> dict:
+    """what the library knows about a pack's show: {air_dates, absolute_map}
+    from its episode list (a daily show's files are named by date, an
+    anime's by absolute number) and {wanted_seasons}: the seasons you follow,
+    monitored in the library or with an episode on the wishlist. {} when the
+    show isn't known; never raises"""
+    out = {"air_dates": {}, "absolute_map": {}, "wanted_seasons": set(), "anime": False,
+           "specials": [], "numbering": None}
+    try:
+        _kind, tmdb_id, _s, _e, _ctx = _wishlist_ids(db, dl)
+        tmdb_id = _as_int(tmdb_id)
+        if not tmdb_id or not hasattr(db, "_get_connection"):
+            return out
+        conn = db._get_connection()
+        try:
+            found = conn.execute("SELECT id, series_type FROM shows WHERE tmdb_id = ? ORDER BY id",
+                                 (tmdb_id,)).fetchall()
+            shows = [r[0] for r in found]
+            out["anime"] = any(str(r[1] or "").lower() == "anime" for r in found)
+            n = 0
+            if shows:
+                first = shows[0]
+                # packs numbered by another TMDB order (#2861)
+                from core.video.pack_numbering import translation
+                row = conn.execute("SELECT pack_numbering FROM shows WHERE id = ?", (first,)).fetchone()
+                out["numbering"] = translation(row[0]) if row and row[0] else None
+                # counted the way db.episode_absolute_number counts
+                for s, e, air, title, has_file in conn.execute(
+                        "SELECT season_number, episode_number, air_date, title, has_file FROM episodes "
+                        "WHERE show_id = ? AND episode_number IS NOT NULL "
+                        "ORDER BY season_number, episode_number", (first,)):
+                    if air:
+                        out["air_dates"].setdefault(str(air)[:10], (s, e))
+                    if s == 0 and title and not has_file:
+                        # the specials an unnumbered bonus file may be (#2857)
+                        out["specials"].append({"episode_number": e, "title": title})
+                    if s and s > 0:
+                        n += 1
+                        out["absolute_map"][n] = (s, e)
+                marks = ",".join("?" * len(shows))
+                out["wanted_seasons"] |= {int(r[0]) for r in conn.execute(
+                    "SELECT se.season_number FROM seasons se JOIN shows sh ON sh.id = se.show_id "
+                    "WHERE sh.monitored = 1 AND se.monitored = 1 AND se.show_id IN (%s)" % marks,
+                    shows)}
+            # still wanted, by whoever started the grab
+            sql = ("SELECT DISTINCT season_number FROM video_wishlist WHERE kind = 'episode' "
+                   "AND tmdb_id = ? AND season_number IS NOT NULL AND status != 'downloaded'")
+            args = [tmdb_id]
+            if dl.get("profile_id") is not None:
+                sql += " AND profile_id = ?"
+                args.append(int(dl["profile_id"]))
+            out["wanted_seasons"] |= {int(r[0]) for r in conn.execute(sql, args)}
+        finally:
+            conn.close()
+    except Exception:   # noqa: BLE001 - without it the pack keeps to its own season
+        logger.debug("pack show context failed for %s", dl.get("id"), exc_info=True)
+    return out
+
+
+def _any_sxxeyy(files) -> bool:
+    """does any file in the pack name its episode as SxxEyy (or 1x02)"""
+    from core.video.release_parse import parse_release
+    for f in files or []:
+        p = parse_release(os.path.basename(str((f or {}).get("path") or "")))
+        if p.get("season") is not None and p.get("episode") is not None:
+            return True
+    return False
+
+
+def _names_several_seasons(dl) -> bool:
+    """the release's name covers several seasons ('S01 à S28', 'Saisons 1 à 5',
+    COMPLETE): then the pack is imported whole, whatever season was asked"""
+    try:
+        from core.video.release_parse import parse_release
+        p = parse_release(dl.get("release_title") or "")
+        return bool(p.get("is_series_pack")) or (
+            p.get("season_end") is not None and p.get("season") is not None
+            and int(p["season_end"]) > int(p["season"]))
+    except Exception:   # noqa: BLE001 - the asked season stands
+        return False
+
+
+def _pack_movie_lookup(title, year):
+    """{tmdb_id, title, year} of the one TMDB movie a pack file names, or None
+    when TMDB isn't set up or no single result is that title and year (the
+    match guard's rule: same name, year within one). Tests swap this."""
+    from core.video.enrichment.engine import get_video_enrichment_engine
+    eng = get_video_enrichment_engine()
+    w = eng.workers.get("tmdb")
+    if not w or not getattr(w, "enabled", False):
+        raise LookupError("TMDB isn't set up, so the movie couldn't be looked up")
+    tmdb_id, _overview = w.client.search_pick("movie", title, year)
+    if not tmdb_id:
+        return None
+    ident = eng.title_identity("movie", tmdb_id) or {}
+    return {"tmdb_id": tmdb_id, "title": ident.get("name") or title,
+            "year": ident.get("year") or year}
+
+
+def _pack_movie_target(db, tmdb_id, title):
+    """the library folder a pack's movie files into: its own library by the
+    rules, else the movies folder"""
+    try:
+        from api.video.downloads import _target_for
+        got = _target_for(db, "movie", {"media_id": tmdb_id, "media_source": "tmdb",
+                                        "title": title})
+        if got:
+            return got
+    except Exception:   # noqa: BLE001 - the plain movies folder still works
+        logger.debug("pack movie target failed for %s", tmdb_id, exc_info=True)
+    return str(db.get_setting("movies_path") or "")
+
+
+def _hand_row(db, dl, m, why):
+    """a pack's movie that couldn't be matched goes to Needs a hand as its
+    own row, the file left where it is, so it can be placed as a movie"""
+    base = os.path.basename(m["path"])
+    try:
+        # once per file: a re-drive after a crash, or the pack placed again
+        # from Needs a hand, finds the row it already made
+        for row in (db.get_import_failed_video_downloads() or []):
+            if str(row.get("dest_path") or "") == str(m["path"]) \
+                    and str(row.get("kind") or "") == "movie":
+                return row.get("id")
+    except Exception:   # noqa: BLE001 - a read that fails makes the row, as before
+        logger.debug("pack: needs-a-hand lookup failed", exc_info=True)
+    try:
+        child = db.add_video_download({
+            "kind": "movie", "title": m.get("title") or base, "year": m.get("year"),
+            "release_title": base, "filename": base, "source": dl.get("source"),
+            "size_bytes": int(m.get("size_bytes") or 0), "status": "import_failed",
+            "attempts": 0, "profile_id": dl.get("profile_id"),
+            "search_ctx": json.dumps({"scope": "movie", "title": m.get("title"),
+                                      "year": m.get("year"), "from_pack": dl.get("id")})})
+        db.update_video_download(child, dest_path=m["path"], progress=100.0, error=why,
+                                 completed_at=_now())
+        return child
+    except Exception:   # noqa: BLE001 - the pack note still names the file
+        logger.exception("pack: couldn't park %s for a hand", base)
+        return None
+
+
+# the show row's fields a pack's movie must not carry (#2764): the pack's id,
+# its tv quality profile, its library and its download-client job
+_SHOW_ONLY_KEYS = frozenset({"id", "quality_profile_id", "video_library_id", "client_ref",
+                             "client_id", "routing_key", "candidates", "tried_queries",
+                             "tried_files", "target_dir"})
+
+
+def _movie_profile_id(db):
+    """the quality profile a movie gets by default: the movie kind's default,
+    else None (the Default)"""
+    try:
+        from core.video.quality_profile import kind_default_id
+        return kind_default_id(db, "movie")
+    except Exception:   # noqa: BLE001
+        return None
+
+
+def _import_pack_movie(db, organize, dl, m):
+    """file one movie from a show pack: TMDB names it (a confident match
+    only), then the ordinary movie import places it with the movie naming
+    and library. Anything short of that parks it in Needs a hand."""
+    base = os.path.basename(m["path"])
+    out = {"file": m["path"], "title": m.get("title"), "year": m.get("year")}
+    if not m.get("year"):
+        why = "looks like a movie, but its name has no year to look it up by"
+    else:
+        try:
+            hit = _pack_movie_lookup(m.get("title"), m.get("year"))
+            why = None if hit else ("no single TMDB movie is '%s' (%s)" % (m.get("title"), m.get("year")))
+        except Exception as e:   # noqa: BLE001 - TMDB down is a hand, not a crash
+            hit, why = None, str(e) or "the TMDB lookup failed"
+        if hit:
+            ctx = {"scope": "movie", "title": hit["title"], "year": hit["year"],
+                   "from_pack": dl.get("id")}
+            # a movie of its own, not the show's row: the movie default
+            # quality profile, no tv library, no client job, no pack id
+            mdl = {k: v for k, v in dl.items() if k not in _SHOW_ONLY_KEYS}
+            mdl.update({"kind": "movie", "title": hit["title"], "year": hit["year"],
+                        "media_id": str(hit["tmdb_id"]), "media_source": "tmdb",
+                        "release_title": base, "filename": base, "poster_url": None,
+                        "size_bytes": int(m.get("size_bytes") or 0), "video_library_id": None,
+                        "quality_profile_id": _movie_profile_id(db),
+                        "target_dir": _pack_movie_target(db, hit["tmdb_id"], hit["title"]),
+                        "search_ctx": json.dumps(ctx), "pack_episode": True})
+            try:
+                patch = organize(mdl, m["path"], _pre_persist_dest=False)
+            except Exception:   # noqa: BLE001 - one movie must not sink the pack
+                logger.exception("pack %s: movie %s import raised", dl.get("id"), base)
+                patch = {"status": "import_failed", "error": "the import raised"}
+            if patch.get("status") == "completed":
+                child = _record_pack_episode(db, mdl, patch)
+                if child:
+                    _reclaim_source(patch.get("_cleanup_source"))
+                _wishlist_obtained(db, mdl, patch)
+                logger.info("pack %s: %s filed as the movie %s (%s)", dl.get("id"), base,
+                            hit["title"], hit["year"])
+                return {**out, "placed": True, "title": hit["title"], "year": hit["year"],
+                        "tmdb_id": hit["tmdb_id"], "dest": patch.get("dest_path"),
+                        "dest_path": patch.get("dest_path")}
+            why = "matched %s (%s) but the import refused it: %s" % (
+                hit["title"], hit["year"], patch.get("error") or "no reason given")
+    logger.info("pack %s: %s needs a hand: %s", dl.get("id"), base, why)
+    _hand_row(db, dl, m, why)
+    return {**out, "placed": False, "why": why}
+
+
+_SEASON_DIR = re.compile(
+    r"(?i)^(?:season|saison|staffel|temporada|stagione|series|specials)\b|^s\d{1,3}$")
+
+
+def _show_dir_of(episode_paths) -> str | None:
+    """the show's own folder, read off where its episodes landed: their
+    folder, or the one above it when that is a season folder"""
+    for p in episode_paths:
+        d = os.path.dirname(str(p or ""))
+        if not d:
+            continue
+        return os.path.dirname(d) if _SEASON_DIR.search(os.path.basename(d)) else d
+    return None
+
+
+def _place_pack_extras(dl, extras, patches, settings, fs):
+    """put a show pack's extras (featurettes, bonus ...) in the show's extras
+    folders, the names Plex and Jellyfin read (#2764). A torrent's extra is
+    hardlinked like its episodes. Returns (placed, not placed)."""
+    placed, not_placed = [], []
+    if not extras:
+        return placed, not_placed
+    show_dir = _show_dir_of([p.get("dest_path") for p in patches])
+    if not show_dir or fs is None:
+        for x in extras:
+            not_placed.append({"file": x["path"], "why": "no episode of the show went in, so "
+                               "there was no show folder to put it in"})
+        return placed, not_placed
+    settings = settings or {}
+    is_torrent = str(dl.get("source") or "").lower() == "torrent"
+    taken = set()
+    for x in extras:
+        dest = _free_extra_name(os.path.join(show_dir, x["folder"], os.path.basename(x["path"])),
+                                x["path"], taken)
+        try:
+            if dest is None:
+                not_placed.append({"file": x["path"], "why": "another extra by that name is "
+                                   "already in the show's folder"})
+                continue
+            taken.add(dest)
+            if os.path.exists(dest):
+                placed.append({"file": x["path"], "dest": dest})    # this one, placed before
+                continue
+            fs.makedirs(os.path.dirname(dest))
+            if is_torrent and settings.get("torrent_hardlinks", True) and hasattr(fs, "link"):
+                try:
+                    fs.link(x["path"], dest)
+                except OSError:
+                    fs.copy(x["path"], dest)
+            elif settings.get("transfer_mode") == "move" and not is_torrent:
+                fs.move(x["path"], dest)
+            else:
+                fs.copy(x["path"], dest)
+            placed.append({"file": x["path"], "dest": dest})
+        except Exception as e:   # noqa: BLE001 - an extra never sinks the pack
+            logger.info("pack %s: extra %s not placed (%s)", dl.get("id"),
+                        os.path.basename(x["path"]), e)
+            not_placed.append({"file": x["path"], "why": str(e) or "the copy failed"})
+    if placed:
+        logger.info("pack %s: %d extra(s) placed in %s", dl.get("id"), len(placed), show_dir)
+    return placed, not_placed
+
+
+def _same_bytes(a, b) -> bool:
+    try:
+        if os.path.samefile(a, b):
+            return True
+        return os.path.getsize(a) == os.path.getsize(b)
+    except OSError:
+        return False
+
+
+def _free_extra_name(dest, src, taken):
+    """where an extra goes: its own name, or 'name (2)'... when another
+    extra (two seasons' 'Making of.mkv') has it. the same file placed by an
+    earlier run keeps its name. None when no free name is found"""
+    stem, ext = os.path.splitext(dest)
+    for n in range(1, 50):
+        cand = dest if n == 1 else "%s (%d)%s" % (stem, n, ext)
+        if cand in taken:
+            continue
+        if not os.path.exists(cand) or _same_bytes(src, cand):
+            return cand
+    return None
+
+
+def _pack_note(imported, failed, movies, needs_hand, extras, not_placed, skipped=()) -> str:
+    """the pack row's note: what went where (#2764) and how (#2763)"""
+    transfers = set()
+    for _s, _e, p in imported:
+        try:
+            transfers.add(json.loads(p.get("import_note") or "{}").get("transfer"))
+        except (TypeError, ValueError):
+            pass
+    transfers.discard(None)
+    note = {"pack": {
+        "episodes": sum(1 for s, _e, _p in imported if s != 0),
+        "specials": sum(1 for s, _e, _p in imported if s == 0),
+        "failed": len(failed),
+        "movies": [{"file": m["file"], "title": m.get("title"), "year": m.get("year"),
+                    "dest": m.get("dest")} for m in movies],
+        "extras": extras,
+        "needs_hand": [{"file": n["file"], "why": n.get("why")} for n in needs_hand],
+        # video files left in the download on purpose: a season you don't
+        # follow, a run of unnumbered files, movies past the lookup cap
+        "not_placed": list(not_placed) + [{"file": k["path"], "why": k["why"]}
+                                          for k in (skipped or ()) if k.get("unplaced")]}}
+    if len(transfers) == 1:
+        note["transfer"] = transfers.pop()
+        note["transfer_note"] = {"hardlink": "Hardlinked: the torrent and the library share each "
+                                             "file on disk, so the pack takes the space once.",
+                                 "copy": "Copied into the library.",
+                                 "move": "Moved into the library."}.get(note["transfer"], "")
+    return json.dumps(note)
 
 
 def _media_ids(db, dl):
@@ -1288,6 +1744,9 @@ def _hold_for_soulseek_login(db, dl, transfers) -> bool:
     return True
 
 
+# a client that is asked about its job by client_ref: everything but slskd's
+# transfers (friend: a copy from a linked friend's server, core/friends)
+CLIENT_SOURCES = ("torrent", "usenet", "friend")
 _GIVE_UP_AFTER = 8       # consecutive 'transfer gone, no file' polls before failing it
 
 # #2500: when slskd can't be read (it answers slowly with lots of transfers),
@@ -1340,7 +1799,12 @@ def _now():
 
 def _grace_key(dl):
     ref = str(dl.get("client_ref") or "")
-    if str(dl.get("source") or "") != "usenet" or not ref:
+    if not ref:
+        return None
+    # a usenet job, or a torrent the client took but is still fetching
+    # (ref ``tag:...``, #2838): a miss means "still being added"
+    if str(dl.get("source") or "") != "usenet" and not (
+            str(dl.get("source") or "") == "torrent" and ref.startswith("tag:")):
         return None
     return (dl.get("id"), ref)
 
@@ -1458,7 +1922,7 @@ def block_and_retry_failed(db) -> dict:
     return {"blocked": blocked, "searching": len(rows)}
 
 
-def _search_again_now(db, dl, *, wait: bool = False) -> bool:
+def _search_again_now(db, dl, *, wait: bool = False, automatic: bool = False) -> bool:
     """Run the wishlist search for this download's item now, for every profile
     that has it wished. The search ranks under that wish's profile and the
     blocklist drops what already failed, so the next best release is grabbed.
@@ -1490,8 +1954,11 @@ def _search_again_now(db, dl, *, wait: bool = False) -> bool:
         keep["video_library_id"] = int(copy_scope["video_library_id"] or 0)
     handled = False
     for pid in profiles or [1]:
+        # ``automatic``: the next-release retry, which the wishlist guards
+        # (budget, grabbed releases, the breaker) hold like the drain (#2838)
         res = manual_search(scope, int(tmdb_id), season_number=sn, episode_number=en,
-                            profile_id=int(pid), **({"wait": True} if wait else {}), **keep) or {}
+                            profile_id=int(pid), **({"wait": True} if wait else {}),
+                            **({"automatic": True} if automatic else {}), **keep) or {}
         if not wait:
             continue
         if res.get("grabbed") or (res.get("skipped") and not res.get("queued")):
@@ -1916,11 +2383,14 @@ def _event_payload(dl, upd=None) -> dict:
         ctx = json.loads(dl.get("search_ctx") or "{}") or {}
     except (ValueError, TypeError):
         ctx = {}
+    poster = str(dl.get("poster_url") or "")
     return {"kind": dl.get("kind") or "", "title": dl.get("title") or "",
             "year": dl.get("year") or "", "season": ctx.get("season") or "",
             "episode": ctx.get("episode") or "", "channel": ctx.get("channel") or "",
             "quality": upd.get("quality_label") or dl.get("quality_label") or "",
-            "source": dl.get("source") or "", "dest_path": upd.get("dest_path") or ""}
+            "source": dl.get("source") or "", "dest_path": upd.get("dest_path") or "",
+            # a library row's poster is a path of ours, nobody else can open it
+            **({"image_url": poster} if poster.startswith(("http://", "https://")) else {})}
 
 
 def _publish_terminal(dl, upd, owners=None) -> None:
@@ -2109,6 +2579,11 @@ def _next_release_plan(db, dl, err) -> dict | None:
     if kind == "youtube" or not tmdb_id or not (dl.get("username") and dl.get("filename")):
         return None
     _blocklist_release(db, dl, "Download failed: %s" % err)
+    if not _automatic_search_on(db, kind, tmdb_id, dl):
+        # its library searches only when you ask (#2029): the next release
+        # is grabbed on its own no more than the wishlist run would (#2838)
+        return {"gave_up": "%s · its library searches only when you ask, so nothing else "
+                           "was grabbed" % err}
     try:
         failed = db.recent_failed_release_count(
             media_source=dl.get("media_source"), media_id=dl.get("media_id"),
@@ -2122,12 +2597,25 @@ def _next_release_plan(db, dl, err) -> dict | None:
     return {"retry": True}
 
 
+def _automatic_search_on(db, kind, tmdb_id, dl) -> bool:
+    """may the item's library be searched on its own (#2029 auto_search)?
+    can't tell: yes, as before"""
+    try:
+        from core.video.libraries import allows_automatic, choose
+        lib = choose(db, "movie" if kind == "movie" else "show", tmdb_id=tmdb_id,
+                     explicit_id=dl.get("video_library_id"), title=dl.get("title"))
+        return allows_automatic(lib, False)
+    except Exception:  # noqa: BLE001 - unreadable: the old behaviour
+        logger.debug("video download %s: library auto search unreadable", dl.get("id"), exc_info=True)
+        return True
+
+
 def _next_release_now(db, dl, err) -> bool:
     """Search the item again and grab what ranks next. When nothing is taken
     the row says so and the failure is announced, since that one needs a person.
     True when something was grabbed (or the item is already in hand)."""
     try:
-        grabbed = _search_again_now(db, dl, wait=True)
+        grabbed = _search_again_now(db, dl, wait=True, automatic=True)
     except Exception:  # noqa: BLE001
         logger.exception("video download %s: next-release search failed", dl.get("id"))
         grabbed = False
@@ -2249,6 +2737,7 @@ def _requery_worker(dl_id) -> None:
                     avail = hit.get("peers") or 0
                 v = judge(parse_release(name), name, profile, formats,
                           avail=avail, size_bytes=hit.get("size_bytes") or 0,
+                          indexer_priority=hit.get("indexer_priority"),
                           scope=ctx.get("scope") or "movie",
                           want_season=ctx.get("season"), want_episode=ctx.get("episode"),
                           want_year=ctx.get("year"),
@@ -2308,6 +2797,49 @@ def _spawn_requery(dl_id) -> None:
 _TERMINAL = ("completed", "cancelled", "import_failed")
 
 
+def _guard_keys(db, dl) -> list:
+    from core.video import acq_guard
+    kind, tmdb_id, sn, en, _ctx = _wishlist_ids(db, dl)
+    return acq_guard.download_keys(kind, tmdb_id, sn, en, dl.get("video_library_id"))
+
+
+def _guard_landed(db, dl) -> None:
+    """a download landed: its items' attempt budget and grabbed releases
+    start clean (#2838). best effort"""
+    try:
+        from core.video import acq_guard
+        acq_guard.clear_landed(db, _guard_keys(db, dl))
+    except Exception:  # noqa: BLE001 - bookkeeping never fails an import
+        logger.debug("video download %s: guard clear failed", dl.get("id"), exc_info=True)
+
+
+def _park_for_import(db, dl, why) -> bool:
+    """a torrent / usenet download that finished but whose files weren't
+    found or placed (#2838): import_failed, parked. its items aren't
+    searched while it waits, and its import is tried again (the files are
+    still there) before anything is grabbed again. it used to fail, go back
+    on the wishlist and be grabbed again every hour until the disk filled.
+    False when it can't be parked (the old failure path runs)"""
+    if str(dl.get("source") or "") not in CLIENT_SOURCES:
+        return False
+    try:
+        from core.video import acq_guard
+        keys = _guard_keys(db, dl)
+        if not keys:
+            return False
+        state = acq_guard.park(db, dl["id"], keys, why)
+        if state.get("next_retry_at"):
+            hours = max(1, int((state["next_retry_at"] - time.time() + 3599) // 3600))
+            tail = " · the import is tried again in about %dh, nothing new is grabbed meanwhile" % hours
+        else:
+            tail = " · the import was tried again %d times, import it by hand" % state.get("retries", 0)
+        settle_outcome(db, dl, {"status": "import_failed", "progress": 100.0, "error": why + tail})
+        return True
+    except Exception:  # noqa: BLE001 - the old failure path still runs
+        logger.exception("video download %s: parking for import failed", dl.get("id"))
+        return False
+
+
 def settle_outcome(db, dl, upd) -> None:
     """Persist an import's outcome on its row and do what a finished row does:
     clear the wishlist rows it satisfies, snapshot it into history and fire the
@@ -2327,6 +2859,7 @@ def settle_outcome(db, dl, upd) -> None:
     if upd.get("status") == "completed":
         _own_landed(db, dl, upd)
         _wishlist_obtained(db, dl, upd)
+        _guard_landed(db, dl)
     # Snapshot terminal outcomes into the permanent history (survives the
     # queue cleanup; powers the History modal + smart post-download scan).
     if upd.get("status") in _TERMINAL:
@@ -2376,7 +2909,7 @@ def _tick(db) -> bool:
     # so a restart/crash mid-requery would otherwise strand it forever — _tick skips
     # 'searching'). _spawn_requery is a no-op if a thread is already running.
     for d in all_active:
-        if d.get("status") == "searching" and d.get("source") in ("torrent", "usenet"):
+        if d.get("status") == "searching" and d.get("source") in CLIENT_SOURCES:
             # Repair rows stranded by the old cross-transport retry path. Keep the
             # original client reference and resume polling that exact transfer.
             db.update_video_download(d["id"], status="downloading", error=None)
@@ -2401,7 +2934,7 @@ def _tick(db) -> bool:
     from core.settings import config_manager
     download_dir = str(config_manager.get("soulseek.download_path", "") or "")
     global _slskd_blind_since
-    slsk_rows = [d for d in active if d.get("source") not in ("torrent", "usenet")]
+    slsk_rows = [d for d in active if d.get("source") not in CLIENT_SOURCES]
     transfers = list_downloads() if slsk_rows else []
     blind = False
     if transfers is None:
@@ -2424,11 +2957,11 @@ def _tick(db) -> bool:
     from core.video.client_download import process_active_client_download
     for dl in active:
         live_ids.add(dl["id"])
-        if blind and dl.get("source") not in ("torrent", "usenet"):
+        if blind and dl.get("source") not in CLIENT_SOURCES:
             continue          # slskd unreadable this tick: its state is unknown, not gone
-        if dl.get("source") not in ("torrent", "usenet") and _hold_for_soulseek_login(db, dl, transfers):
+        if dl.get("source") not in CLIENT_SOURCES and _hold_for_soulseek_login(db, dl, transfers):
             continue
-        if dl.get("source") in ("torrent", "usenet"):
+        if dl.get("source") in CLIENT_SOURCES:
             # torrent/usenet grabs are tracked via the shared client (by client_ref), not slskd.
             upd = process_active_client_download(dl, organizer=organizer,
                                                  import_pack=pack_importer)
@@ -2448,7 +2981,7 @@ def _tick(db) -> bool:
                 _misses.pop(dl["id"], None)
                 _fail_or_retry(db, dl,
                                "Download client could not report this transfer; check the client connection and job"
-                               if dl.get("source") in ("torrent", "usenet")
+                               if dl.get("source") in CLIENT_SOURCES
                                else "Soulseek transfer disappeared")
             continue
         _misses.pop(dl["id"], None)
@@ -2463,7 +2996,7 @@ def _tick(db) -> bool:
             if upd.get("_bad_release") and dl.get("username") and dl.get("filename"):
                 _blocklist_release(db, dl, upd.get("error") or "Bad release")
             _fail_or_retry(db, dl, upd.get("error"),      # auto-retry before truly failing
-                           client_failure=dl.get("source") in ("torrent", "usenet"))
+                           client_failure=dl.get("source") in CLIENT_SOURCES)
             continue
         # Stall/queue timeout — a transfer sitting with no % movement for too long
         # (queued behind a dead peer, frozen mid-download, or finished with its file
@@ -2480,7 +3013,7 @@ def _tick(db) -> bool:
         # set): a torrent / usenet job that keeps crawling goes to the next
         # release, the way a stalled one does
         # on the ignore list (#2502): never given up on as slow or stalled
-        ignored = bool(ignore) and dl.get("source") in ("torrent", "usenet") and bool(
+        ignored = bool(ignore) and dl.get("source") in CLIENT_SOURCES and bool(
             download_ignore.matches_download(ignore, dl, upd))
         evaluating = not ignored and bool(slow_rule) and _st == "downloading" \
             and dl.get("source") in ("torrent", "usenet") \
@@ -2530,9 +3063,14 @@ def _tick(db) -> bool:
                                     nothing_playable=_junk)
                 if _junk and dl.get("username") and dl.get("filename"):
                     _blocklist_release(db, dl, _why)
+                if _at_completion and not _junk and _park_for_import(db, dl, _why):
+                    # finished, its files just not found or placed (#2838): it
+                    # waits for its import (tried again a few times), and its
+                    # episodes aren't searched again while it does
+                    continue
                 _fail_or_retry(db, dl, _why,
                                allow_retry=not _at_completion or bool(_junk),
-                               client_failure=dl.get("source") in ("torrent", "usenet"))
+                               client_failure=dl.get("source") in CLIENT_SOURCES)
                 continue
             if _verdict in (stall.MOVED, stall.SEEDED):
                 upd["progress_at"] = _now()      # restart (or start) the clock
@@ -2641,7 +3179,8 @@ def _search_ctx_of(dl) -> dict:
     return ctx if isinstance(ctx, dict) else {}
 
 
-def _run(db_provider) -> None:
+def _run(db_provider, stop_event: threading.Event | None = None) -> None:
+    stop_event = stop_event or threading.Event()
     logger.info("video download monitor started")
     try:
         db = db_provider()
@@ -2655,9 +3194,11 @@ def _run(db_provider) -> None:
             requeue_runtime_rejects(db)
     except Exception:
         logger.exception("video runtime-reject requeue failed")
-    while True:
+    last_sweep = _sweep_clock()   # the startup sweep above counts
+    while not stop_event.is_set():
         _wake_event.clear()
         worked = False
+        last_sweep = _tidy_temps(db_provider, last_sweep)
         try:
             db = db_provider()
             if db is not None:
@@ -2696,14 +3237,22 @@ def ensure_started(db_provider, *, wake: bool = True) -> None:
     ``wake=False`` for read-only callers (the downloads page polls): they may
     (re)start the thread but must not interrupt its idle sleep — a page left
     open polling every few seconds would otherwise defeat the #1905 backoff."""
-    global _started, _db_provider
+    global _started, _db_provider, _thread, _stop_event
+    # the video side is off for this server (#2783): nothing of it runs
+    from core import sides
+    if sides.is_off("video"):
+        return
     with _lock:
         _db_provider = db_provider
-        already_started = _started
-        if not _started:
+        # the last loop still finishing its pass after a stop (review L1)
+        lingering = not _started and _thread is not None and _thread.is_alive()
+        already_started = _started or lingering
+        if not already_started:
             _started = True
-            threading.Thread(target=_run, args=(db_provider,), daemon=True,
-                             name="video-download-monitor").start()
+            _stop_event = threading.Event()
+            _thread = threading.Thread(target=_run, args=(db_provider, _stop_event), daemon=True,
+                                       name="video-download-monitor")
+            _thread.start()
     # Every grab calls this, started or not: wake a monitor that is in its
     # idle sleep so the new row is picked up immediately (#1905). Read-only
     # polls pass wake=False and skip this.
@@ -2728,4 +3277,35 @@ def ensure_started(db_provider, *, wake: bool = True) -> None:
         logger.exception("ai subtitle queue failed to start")
 
 
-__all__ = ["process_download", "ensure_started"]
+def stop(timeout: float = 5.0) -> bool:
+    """stop the monitor and the subtitle loops it started (#2783: the video
+    side was turned off). a grab mid-pass finishes that pass first. True
+    when the thread is gone."""
+    global _started, _thread
+    with _lock:
+        t, ev = _thread, _stop_event
+        ev.set()
+        _started = False
+    _wake_event.set()
+    for name in ("core.video.subtitles.worker", "core.video.subtitles.ai.queue"):
+        try:
+            import importlib
+            importlib.import_module(name).stop(timeout=timeout)
+        except Exception:  # noqa: BLE001 - the monitor's own stop still counts
+            logger.debug("%s didn't stop", name, exc_info=True)
+    if t is not None and t.is_alive() and t is not threading.current_thread():
+        t.join(timeout)
+    # a loop still finishing its pass stays the running one (review L1): a
+    # quick off and on must not start a second loop beside it
+    with _lock:
+        if _thread is t and (t is None or not t.is_alive()):
+            _thread = None
+    return t is None or not t.is_alive()
+
+
+def is_running() -> bool:
+    t = _thread
+    return bool(t is not None and t.is_alive())
+
+
+__all__ = ["process_download", "ensure_started", "stop", "is_running"]

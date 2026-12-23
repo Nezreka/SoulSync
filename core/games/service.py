@@ -65,6 +65,22 @@ def _catalog_pick_rank(row: dict, preferred_system: str | None, region_prefs: li
     return (system_miss, region_rank, tagged, len(name), int(row.get("game_id") or 0))
 
 
+def _dat_stem_matches(stem: str, wanted: set[str]) -> bool:
+    """a catalog file's name is this console's: exactly, or the name plus a
+    dated suffix ("Nintendo - Game Boy (20240101-000000)"). never a longer
+    name that only starts the same: gb took gba.dat, and every Game Boy game
+    was checked against the GBA catalog"""
+    stem = stem.lower()
+    for name in wanted:
+        if stem == name:
+            return True
+        if stem.startswith(name):
+            rest = stem[len(name):]
+            if rest[:1] in {" ", "(", "_", "-", "."} and not rest.lstrip(" _-.")[:1].isalpha():
+                return True
+    return False
+
+
 class GamesLibrary:
     """The games pillar's service layer (docs/design-games.md §11)."""
 
@@ -84,6 +100,7 @@ class GamesLibrary:
         self._cores: GamesCoreManager | None = None
         self._saves: GamesSaveManager | None = None
         self._sessions: GamesSessionManager | None = None
+        self._remote_hosts = None
         self._file_candidate_cache: dict[str, dict] = {}
         self._download_meta_attempted: set[int] = set()
         self._auto_enrich_queued: set[int] = set()
@@ -92,6 +109,15 @@ class GamesLibrary:
     @property
     def settings(self) -> GamesSettings:
         return GamesSettings(self.db)
+
+    @property
+    def remote_hosts(self):
+        """PC/Steam (Moonlight/Sunshine) and PS5/PS4 (Chiaki) remote host manager."""
+        if self._remote_hosts is None:
+            from core.games.remote_hosts import RemoteHostManager
+
+            self._remote_hosts = RemoteHostManager(self.db, self.settings)
+        return self._remote_hosts
 
     def setup_state(self) -> dict:
         """The finish-setup verdict (required IGDB + ScreenScraper setup)."""
@@ -114,9 +140,18 @@ class GamesLibrary:
         """One enrichment attempt for a catalog game (metadata + art)."""
         return self.enrichment.enrich_game(game_id)
 
-    def enrich_catalog(self, system: str | None = None, *, force: bool = False) -> dict:
-        """Enrichment attempts across the catalog; returns state counts."""
-        return self.enrichment.enrich_catalog(system, force=force)
+    def enrich_catalog(
+        self, system: str | None = None, *, force: bool = False,
+        only_missing: bool = False, game_ids: list[int] | None = None,
+    ) -> dict:
+        """Enrichment attempts across the catalog; returns state counts.
+        ``only_missing`` asks online only for what each record lacks (#2778)."""
+        extra: dict = {}
+        if only_missing:
+            extra["only_missing"] = True
+        if game_ids is not None:
+            extra["game_ids"] = game_ids
+        return self.enrichment.enrich_catalog(system, force=force, **extra)
 
     def game_metadata(self, game_id: int) -> dict | None:
         """A game's layer-2 metadata record, or None if never attempted."""
@@ -293,6 +328,8 @@ class GamesLibrary:
             "md": "genesis",
             "megadrive": "genesis",
             "tg16": "pce",
+            "x360": "xbox360",
+            "playstation3": "ps3",
         }
         code = alias_to_igdb.get(raw, raw)
         platform_id = PLATFORM_IDS.get(code)
@@ -447,6 +484,36 @@ class GamesLibrary:
                 "media_type": "CD-ROM Optical Disc",
                 "tagline": "Cinematic 3D worlds, sweeping multi-disc JRPGs, and genre-defining survival horror.",
             },
+            "ps3": {
+                "short_name": "PlayStation 3",
+                "name": "Sony PlayStation 3",
+                "manufacturer": "Sony",
+                "release_year": 2006,
+                "generation": "7th Gen · HD",
+                "media_type": "Blu-ray Optical Disc",
+                "tagline": "HD blockbusters, Blu-ray epics and the birth of Souls. "
+                           "Experimental: save in game before exiting, Instant Resume is unavailable.",
+            },
+            "xbox": {
+                "short_name": "Xbox",
+                "name": "Microsoft Xbox",
+                "manufacturer": "Microsoft",
+                "release_year": 2001,
+                "generation": "6th Gen · 128-bit",
+                "media_type": "DVD-ROM Optical Disc",
+                "tagline": "Halo, LAN parties and a hard drive in the box. "
+                           "Experimental: save in game before exiting, Instant Resume is unavailable.",
+            },
+            "xbox360": {
+                "short_name": "Xbox 360",
+                "name": "Microsoft Xbox 360",
+                "manufacturer": "Microsoft",
+                "release_year": 2005,
+                "generation": "7th Gen · HD",
+                "media_type": "DVD-ROM Optical Disc",
+                "tagline": "HD shooters, Live Arcade gems and couch co-op classics. "
+                           "Experimental: save in game before exiting, Instant Resume is unavailable.",
+            },
             "ps2": {
                 "short_name": "PlayStation 2",
                 "name": "Sony PlayStation 2",
@@ -530,6 +597,8 @@ class GamesLibrary:
             "md": "genesis",
             "megadrive": "genesis",
             "tg16": "pce",
+            "x360": "xbox360",
+            "playstation3": "ps3",
         }
         canonical_to_spec = {
             "gamecube": "gc",
@@ -642,8 +711,9 @@ class GamesLibrary:
         system: str = "snes",
         sources: list[str] | None = None,
         game_id: int | None = None,
+        addons: bool = False,
     ) -> dict:
-        """Direct file/release search across Prowlarr (Torrent/Usenet) and Soulseek.
+        """Direct file/release search for games or add-ons across Prowlarr (Torrent/Usenet) and Soulseek.
 
         For a catalog game the game's own system is searched, whatever the page
         sent: a card linked by name could carry another platform's system (a
@@ -654,6 +724,10 @@ class GamesLibrary:
         if game is not None:
             system = str(game["system"])
 
+        if addons:
+            if not game or system not in ("ps3", "xbox360") or not game.get("title_id"):
+                raise ValueError("Scan a base game with a title ID first.")
+            query = game["name"]
         configured_order = self.settings.acquisition_sources or ["torrent", "usenet", "soulseek"]
         if sources:
             allowed = {s.strip().lower() for s in sources if s}
@@ -667,6 +741,7 @@ class GamesLibrary:
 
         res = search_all_sources(
             game_name=query,
+            addon_title=game["title_id"] if addons else None,
             system_code=system,
             region_preferences=self.settings.region_preference_list,
             disc_format_preference=self.settings.disc_format_preference,
@@ -681,7 +756,8 @@ class GamesLibrary:
         public = []
         for c in candidates[:80]:
             # the system it was judged for rides with it, checked again at grab
-            self._file_candidate_cache[c.ref_key] = {**c.to_dict(), "_searched_system": system}
+            self._file_candidate_cache[c.ref_key] = {**c.to_dict(), "_searched_system": system,
+                                                       "_addon_game": game_id if addons else None}
             public.append({
                 "source": c.source,
                 "release_title": c.release_title,
@@ -726,6 +802,8 @@ class GamesLibrary:
         raw = self._file_candidate_cache.get(ref_key)
         if not raw:
             raise ValueError("release candidate expired — run Search Files again")
+        if raw.get("_addon_game") is not None and raw["_addon_game"] != game_id:
+            raise ValueError("Add-on belongs to a different game.")
         cand = GameSearchCandidate.from_dict(raw)
         if not cand.accepted:
             raise ValueError(cand.reject_reason or "release was rejected by quality rules")
@@ -825,7 +903,7 @@ class GamesLibrary:
                     meta_fields["genres"] = json.dumps(raw_genres)
                 if meta_fields:
                     self.db.upsert_metadata(resolved_game_id, meta_fields)
-            wish = self.db.get_wishlist_for_game(resolved_game_id)
+            wish = None if raw.get("_addon_game") else self.db.get_wishlist_for_game(resolved_game_id)
             download_row = self.db.create_download({
                 "wishlist_id": wish["id"] if wish else None,
                 "game_id": resolved_game_id,
@@ -841,6 +919,7 @@ class GamesLibrary:
                 "filename": cand.filename,
                 "size_bytes": cand.size_bytes,
                 "is_set_pack": 1 if cand.is_set_pack else 0,
+                "upgrade_reason": "addon" if raw.get("_addon_game") else None,
                 "status": "downloading",
                 "tried_refs_json": json.dumps([cand.ref_key]),
                 "ref_key": cand.ref_key,
@@ -1568,8 +1647,137 @@ class GamesLibrary:
             "counts": counts,
         }
 
-    def retry_download(self, download_id: int) -> dict:
-        return self.acquisition.retry_from_next_source(download_id)
+    def retry_download(self, download_id: int, *, delete_files: bool = False) -> dict:
+        # an active one is stopped and blocklisted first ("Try another release
+        # now"); its data is kept unless delete_files
+        return self.acquisition.try_another_release(download_id, delete_files=delete_files)
+
+    def allow_release_again(self, download_id: int) -> bool:
+        return self.acquisition.allow_release_again(download_id)
+
+    # ── the guards (core/games/acq_guard.py) ────────────────────────────
+    def downloads_guard(self) -> dict:
+        """the breaker's state and every wish's attempts, for the Downloads page"""
+        from core.games import acq_guard as guard
+
+        state = guard.breaker_state(self.db)
+        return {
+            "paused": bool(state),
+            "reason": (state or {}).get("reason"),
+            "paused_at": (state or {}).get("paused_at"),
+            "limit": guard.BREAKER_MAX_GRABS,
+            "window_min": guard.BREAKER_WINDOW_MIN,
+            "recent_grabs": self.db.grabs_since(guard.BREAKER_WINDOW_MIN * 60),
+            "wish_budget": guard.WISH_ATTEMPT_BUDGET,
+            "wishes": self.db.wish_attempts_overview(),
+        }
+
+    def resume_downloads(self) -> None:
+        self.acquisition.resume_downloads()
+
+    def reset_wish(self, wishlist_id: int, *, clear_blocklist: bool = False) -> dict | None:
+        return self.acquisition.reset_wish(wishlist_id, clear_blocklist=clear_blocklist)
+
+    def wish_blocklist(self, wishlist_id: int) -> list[dict]:
+        return self.db.wish_blocklist(wishlist_id)
+
+    def wish_loop_cleanup(self, wishlist_id: int, *, cancel: bool = True) -> dict | None:
+        """the one-off tidy after a download loop (Dec 17's Zelda): stop the
+        wish's queued and active downloads, and report what the loop left,
+        touching no file: library files written more than once, copies of one
+        file under two names, and the wish's files still in slskd's folder"""
+        import os
+
+        from collections import Counter, defaultdict
+
+        wish = self.db.get_wishlist_item(wishlist_id)
+        if wish is None:
+            return None
+        active = self.db.active_downloads_for_wish(wishlist_id)
+        cancelled = (self.acquisition._cancel_wish_downloads(wishlist_id, "Stopped by the loop cleanup")
+                     if cancel else 0)
+        if cancel:
+            self.db.update_wishlist_item(wishlist_id, {
+                "status": "fulfilled" if wish.get("owned") else "not_found",
+                "last_result": "Its downloads were stopped by the loop cleanup",
+            })
+        game_ids = [int(wish["game_id"]), *self.acquisition._title_siblings(int(wish["game_id"]))]
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT d.dest_path, d.game_id, d.username, d.filename, d.status, g.name AS game_name "
+                "FROM game_downloads d JOIN games g ON g.id = d.game_id WHERE d.wishlist_id = ?",
+                (int(wishlist_id),),
+            ).fetchall()
+            ph = ",".join("?" for _ in game_ids)
+            owned = conn.execute(
+                "SELECT o.path, o.sha1, r.game_id FROM game_owned_files o JOIN game_roms r ON r.id = o.rom_id "
+                f"WHERE r.game_id IN ({ph})",
+                game_ids,
+            ).fetchall()
+        root = str(self.settings.library_folder or "")
+
+        def shown(path: str) -> str:
+            # a path under the library as it reads from there, never the server's own
+            norm = str(path).replace("\\", "/")
+            base = root.replace("\\", "/").rstrip("/")
+            return norm[len(base) + 1:] if base and norm.lower().startswith(base.lower() + "/") else Path(norm).name
+
+        filed = Counter(str(r["dest_path"]) for r in rows if r["status"] == "completed" and r["dest_path"])
+        rewritten = [{"file": shown(p), "times": n} for p, n in filed.most_common() if n > 1]
+        by_sha: dict[str, set[str]] = defaultdict(set)
+        for r in owned:
+            if r["sha1"] and r["path"]:
+                by_sha[str(r["sha1"]).lower()].add(str(r["path"]))
+        duplicates = [{"sha1": sha, "files": sorted(shown(p) for p in paths)}
+                      for sha, paths in by_sha.items() if len(paths) > 1]
+
+        leftovers: list[dict] = []
+        slskd = self.acquisition._slskd_dir()
+        names = {str(r["filename"]).replace("\\", "/").rsplit("/", 1)[-1] for r in rows if r["filename"]}
+        stems = {n.rsplit(".", 1)[0].lower(): ("." + n.rsplit(".", 1)[1].lower() if "." in n else "") for n in names}
+        if slskd is not None and stems:
+            # slskd names a second copy of a file "<name>_<ticks>.<ext>"
+            copy_re = re.compile(r"^(?P<stem>.+?)(?:_\d{8,})?(?P<ext>\.[^.]+)?$")
+            try:
+                for dirpath, _dirs, files in os.walk(slskd):
+                    for fn in files:
+                        m = copy_re.match(fn)
+                        if not m:
+                            continue
+                        stem = m.group("stem").lower()
+                        if stem in stems and (m.group("ext") or "").lower() == stems[stem]:
+                            full = Path(dirpath) / fn
+                            try:
+                                size = full.stat().st_size
+                            except OSError:
+                                size = 0
+                            leftovers.append({"file": str(full.relative_to(slskd)).replace("\\", "/"),
+                                              "size": size})
+            except OSError:
+                logger.warning("loop cleanup: couldn't read the slskd folder", exc_info=True)
+        leftovers.sort(key=lambda x: x["file"])
+        return {
+            "wishlist_id": int(wishlist_id),
+            "game_name": wish.get("game_name"),
+            "active": len(active),
+            "cancelled": cancelled,
+            "downloads": len(rows),
+            "rewritten": rewritten,
+            "duplicates": duplicates,
+            "slskd_leftovers": leftovers,
+            "slskd_leftover_bytes": sum(x["size"] for x in leftovers),
+        }
+
+    def clear_game_blocklist(self, game_id: int) -> int:
+        return self.acquisition.clear_game_blocklist(game_id)
+
+    def blocked_releases(self, game_id: int | None = None) -> list[dict]:
+        return self.db.blocked_releases(game_id)
+
+    def keep_waiting(self, download_id: int, hours: float | None = None) -> dict | None:
+        if hours is None:
+            return self.acquisition.keep_waiting(download_id)
+        return self.acquisition.keep_waiting(download_id, hours)
 
     def cancel_download(self, download_id: int) -> dict | None:
         return self.acquisition.cancel_download(download_id)
@@ -1703,17 +1911,24 @@ class GamesLibrary:
             round(totals["owned_games"] / totals["games"], 4) if totals["games"] else 0.0
         )
         owned_systems = {s["code"] for s in systems if s["owned_games"] > 0}
+        continue_playing = self.saves.continue_playing_games(profile_id=int(profile_id))
+        if self._enrichment_available():
+            # a played game with no cached boxart: ask the art chain again
+            self._queue_auto_enrich(
+                [c["game_id"] for c in continue_playing if not c.get("boxart_path")],
+                only_missing=True,
+            )
         bios_warnings = [
             w for w in self.bios_checklist()["warnings"] if w["system"] in owned_systems
         ]
         return {
             "systems": systems,
             "totals": totals,
-            "recently_imported": self.db.recent_imports(limit=20),
+            "recently_imported": self.recent_import_groups(limit=20),
             "wishlist": self.db.wishlist_counts(),
             "downloads": self.db.download_counts(),
             "watching_now": self.sessions.list_sessions(active_only=True),
-            "continue_playing": self.saves.continue_playing_games(profile_id=int(profile_id)),
+            "continue_playing": continue_playing,
             "bios_warnings": bios_warnings,
             "server_load": self.sessions.server_load_summary(),
         }
@@ -1744,8 +1959,13 @@ class GamesLibrary:
             _ROMS_TOTAL_SQL,
         )
 
+        from database.packed_rows import packed_dicts
+
+        # one json row, not a row a game (#2816): each row stepped waited for
+        # the GIL behind the downloads' busy threads, and this took minutes
         with self.db.connect() as conn:
-            rows = conn.execute(
+            rows = packed_dicts(
+                conn,
                 "SELECT g.id, COALESCE(g.disc_set, g.name) AS name, g.region, g.revision, "
                 "s.code AS system, s.name AS system_name, "
                 "m.igdb_id, m.summary, m.genres, m.release_date, "
@@ -1786,7 +2006,10 @@ class GamesLibrary:
                 f"AND {_OWNED_SQL} = 1 "
                 "ORDER BY imported_at DESC, name COLLATE NOCASE ASC",
                 (pid, pid, pid, pid),
-            ).fetchall()
+            )
+        # newest import first, then by name (nulls last, as sqlite sorts them)
+        rows.sort(key=lambda r: str(r["name"] or "").lower())
+        rows.sort(key=lambda r: (r["imported_at"] is not None, str(r["imported_at"] or "")), reverse=True)
 
         play = self.db.play_seconds(pid)
         favorites = set(self.db.favorite_ids(pid))
@@ -1928,6 +2151,7 @@ class GamesLibrary:
         )
         wish_map = self.db.wishlist_map_for_games([item["id"] for item in items])
         to_enrich: list[int] = []
+        to_fill: list[int] = []
         # queued only when there's a provider to enrich with: marked queued
         # before that check, a game seen before IGDB was set up never was
         can_enrich = self._enrichment_available()
@@ -1941,32 +2165,17 @@ class GamesLibrary:
             # Auto-enrich newly owned games that have not been enriched yet so
             # boxart, screenshots, developer, rating, and summary appear without
             # manual intervention.
-            if (
-                item.get("owned")
-                and (
-                    item.get("enrichment_state") in (None, "", "pending")
-                    or (not item["boxart_path"] and not item.get("cover_url"))
-                )
-                and can_enrich
-                and int(item["id"]) not in self._auto_enrich_queued
-            ):
-                self._auto_enrich_queued.add(int(item["id"]))
-                to_enrich.append(int(item["id"]))
+            if item.get("owned") and can_enrich:
+                if item.get("enrichment_state") in (None, "", "pending"):
+                    to_enrich.append(int(item["id"]))
+                elif not item["boxart_path"]:
+                    # matched or not, an owned game with no cached boxart asks
+                    # the art chain again for what it lacks (a remote cover
+                    # alone is a hotlink the card can lose)
+                    to_fill.append(int(item["id"]))
 
-        if to_enrich:
-            def _bg_enrich(gids: list[int]) -> None:
-                for gid in gids:
-                    try:
-                        self.enrich_game(gid)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.debug("Auto-enrich skipped for game %s: %s", gid, exc)
-
-            threading.Thread(
-                target=_bg_enrich,
-                args=(to_enrich[:12],),
-                name="games-auto-enrich",
-                daemon=True,
-            ).start()
+        self._queue_auto_enrich(to_enrich)
+        self._queue_auto_enrich(to_fill, only_missing=True)
         pages = (total + per_page - 1) // per_page if total else 0
         return {
             "items": items,
@@ -1975,6 +2184,109 @@ class GamesLibrary:
             "per_page": per_page,
             "pages": pages,
         }
+
+    def recent_import_groups(self, *, limit: int = 20) -> list[dict]:
+        """Recently filed copies, one entry per game, newest first.
+
+        A multi-disc set's discs and a game's other versions (the Zelda
+        NES revisions, the Virtual Console dump) fold into one entry by
+        system + clean title: ``discs`` counts the set's discs filed,
+        ``versions`` the other releases. Each entry carries the art a card
+        shows (boxart, else the IGDB cover, else a title screen or snap),
+        from whichever of its games has it.
+        """
+        from core.games.organization import clean_game_title
+
+        groups: dict[tuple[str, str], dict] = {}
+        for row in self.db.recent_imports(limit=max(limit * 10, 100)):
+            unit = row.get("disc_set") or row["game_name"]
+            key = (row["system"], clean_game_title(unit).casefold())
+            group = groups.get(key)
+            if group is None:
+                if len(groups) >= limit:
+                    continue
+                group = groups[key] = {
+                    "id": row["id"],
+                    "rom_id": row["rom_id"],
+                    "game_id": row["game_id"],
+                    "game_name": clean_game_title(unit),
+                    "rom_name": row["rom_name"],
+                    "system": row["system"],
+                    "imported_at": row["imported_at"],
+                    "size": 0,
+                    "files": 0,
+                    "_units": {},
+                }
+            group["size"] += int(row.get("size") or 0)
+            group["files"] += 1
+            group["_units"].setdefault(unit, set()).add(int(row["game_id"]))
+        out = []
+        for group in groups.values():
+            units = group.pop("_units")
+            group["versions"] = len(units)
+            group["discs"] = max(len(ids) for ids in units.values())
+            game_ids = list(dict.fromkeys(g for ids in units.values() for g in ids))
+            game_ids.remove(group["game_id"])
+            game_ids.insert(0, group["game_id"])
+            group["boxart_path"] = group["snap_path"] = group["cover_url"] = None
+            for gid in game_ids:
+                boxart = self.db.art_for(gid, "boxart")
+                if boxart is not None:
+                    group["boxart_path"] = boxart["local_path"]
+                    break
+            if group["boxart_path"] is None:
+                for gid in game_ids:
+                    cover = (self.db.get_metadata(gid) or {}).get("cover_url")
+                    if cover:
+                        group["cover_url"] = cover
+                        break
+            if group["boxart_path"] is None and group["cover_url"] is None:
+                for gid in game_ids:
+                    snap = self.db.art_for(gid, "title_screen") or self.db.art_for(gid, "screenshot")
+                    if snap is not None:
+                        group["snap_path"] = snap["local_path"]
+                        break
+            out.append(group)
+        return out
+
+    def _enrich_new_imports(self, report: ImportReport) -> None:
+        """look up what an import just filed, now: a game added from the
+        Import page used to wait for the library page to list it"""
+        if report.new_game_ids and self._enrichment_available():
+            self._queue_auto_enrich(report.new_game_ids, limit=None)
+
+    def _queue_auto_enrich(
+        self, game_ids: list[int], *, only_missing: bool = False, limit: int | None = 12,
+    ) -> None:
+        """Enrich a few games in the background, each at most once per run.
+
+        ``only_missing`` asks only for what the record lacks and honours the
+        sources' recent misses (field_state), so a game no source has art for
+        doesn't spend a request every time it's on screen.
+        """
+        fresh = [g for g in dict.fromkeys(int(x) for x in game_ids) if g not in self._auto_enrich_queued]
+        if limit is not None:
+            fresh = fresh[:limit]
+        if not fresh:
+            return
+        self._auto_enrich_queued.update(fresh)
+
+        def _bg_enrich(gids: list[int]) -> None:
+            for gid in gids:
+                try:
+                    if only_missing:
+                        self.enrichment.enrich_game(gid, only_missing=True)
+                    else:
+                        self.enrich_game(gid)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Auto-enrich skipped for game %s: %s", gid, exc)
+
+        threading.Thread(
+            target=_bg_enrich,
+            args=(fresh,),
+            name="games-auto-enrich",
+            daemon=True,
+        ).start()
 
     def _enrichment_available(self) -> bool:
         """a metadata provider is set up to enrich with. never raises: the
@@ -2040,11 +2352,25 @@ class GamesLibrary:
             int(wish["game_id"]) if wish else first,
             upgrade_policy=(wish or {}).get("upgrade_policy", "verified_and_chd"),
         )
+        from core.games.addons import listing
+
+        try:
+            addons = listing(self.db, self.saves.saves_dir, first)
+        except (ValueError, OSError):
+            # an add-on row must never break the game page
+            logger.warning("add-on summary unavailable for game %s", first, exc_info=True)
+            addons = {"update_version": None, "dlc_count": 0}
         art = _first_of(self.db.list_art) or []
+        if (own.get("owned") and (metadata or {}).get("enrichment_state") in (None, "", "pending")
+                and self._enrichment_available()):
+            # an owned game opened before anything looked it up: look it up
+            # now, so a refresh shows its art (the library grid does the same)
+            self._queue_auto_enrich([first])
         return {
             **game,
             **own,
             "name": (game.get("disc_set") or game["name"]) if is_set else game["name"],
+            "addons": {k: addons[k] for k in ("update_version", "dlc_count")},
             "discs": disc_rows,
             "wishlisted": wish is not None,
             "wishlist_id": wish["id"] if wish else None,
@@ -2098,6 +2424,8 @@ class GamesLibrary:
                         "core_id": override.get("core_id"),
                         "run_ahead_frames": override.get("run_ahead_frames"),
                         "crt_shader": override.get("crt_shader"),
+                        "core_version_hash": override.get("core_version_hash"),
+                        "core_settings": override.get("core_settings") or {},
                     }
                     if override
                     else None
@@ -2332,15 +2660,22 @@ class GamesLibrary:
         library_root = self.settings.library_folder
         if not library_root:
             raise ValueError("no games library folder is configured")
-        source = Path(source_folder)
+        source = Path(source_folder).resolve()
         if not source.is_dir():
             raise ValueError(f"import folder is not a directory: {source_folder}")
         from core.games.systems import get_system_spec
 
         spec = get_system_spec(system)
         canonical_system = spec.code if spec is not None else system
-        self.ensure_system_dat(canonical_system)
-        report = import_folder(self.db, source, library_root, canonical_system, exclusions=self.settings.scan_exclusions)
+        if canonical_system != "auto":
+            self.ensure_system_dat(canonical_system)
+        inbox = self.settings.import_folder
+        move = bool(inbox and source == Path(inbox).resolve())
+        if move and Path(library_root).resolve().is_relative_to(source):
+            raise ValueError("Choose separate library and import folders.")
+        report = import_folder(self.db, source, library_root, canonical_system,
+                               exclusions=self.settings.scan_exclusions, move=move)
+        self._enrich_new_imports(report)
 
         def skipped_entry(result: ScanResult) -> dict:
             return {
@@ -2356,6 +2691,8 @@ class GamesLibrary:
             "imported": [
                 {"source": str(src), "filed_as": str(dest)} for src, dest in report.imported
             ],
+            "moved": len(report.moved),
+            "warnings": report.warnings,
             "already_present": [str(dest) for dest in report.already_present],
             "skipped": [skipped_entry(result) for result in report.skipped],
             "failed": [
@@ -2383,7 +2720,7 @@ class GamesLibrary:
         Hashes every ROM/zip entry in ``source_folder`` against ``system``'s
         DAT catalog without copying, moving, or writing a single file.
         """
-        source = Path(source_folder)
+        source = Path(source_folder).resolve()
         if not source.is_dir():
             raise ValueError(f"import folder is not a directory: {source_folder}")
         from core.games.systems import get_system_spec
@@ -2392,7 +2729,8 @@ class GamesLibrary:
         canonical_system = spec.code if spec is not None else system
         if phase is not None:
             phase("Preparing the catalog")
-        self.ensure_system_dat(canonical_system)
+        if canonical_system != "auto":
+            self.ensure_system_dat(canonical_system)
         if phase is not None:
             phase("Hashing and matching")
         results = scan_folder(
@@ -2407,13 +2745,21 @@ class GamesLibrary:
         counts = {
             "total": len(results),
             "verified": 0,
+            "addon": 0,
             "already_owned": 0,
             "bad_dump": 0,
             "hack": 0,
             "translation": 0,
             "trained": 0,
             "unknown": 0,
+            "sheet": 0,
         }
+        from core.games.cue_sheets import attach as attach_sheets
+        from core.games.import_review import review
+
+        # a .cue goes with its tracks when they all verified as one game
+        attach_sheets(results, "verified")
+
         for res in results:
             already_owned = False
             if res.status == "verified" and res.rom_id is not None:
@@ -2422,6 +2768,7 @@ class GamesLibrary:
             if effective_status in counts:
                 counts[effective_status] += 1
             items.append({
+                "system": res.system or (system if system != "auto" else None),
                 "filename": res.path.name,
                 "entry": res.entry_name,
                 "status": effective_status,
@@ -2436,6 +2783,7 @@ class GamesLibrary:
                 "size": res.hashes.size if res.hashes else None,
                 "sha1": res.hashes.sha1 if res.hashes else None,
                 "crc32": res.hashes.crc32 if res.hashes else None,
+                **(review(self.db, source, res) if res.status not in ("verified", "addon", "sheet") else {}),
             })
         return {
             "system": system,
@@ -2533,8 +2881,7 @@ class GamesLibrary:
                 return direct
             for ext in ("*.dat", "*.xml"):
                 for path in root.glob(ext):
-                    stem = path.stem.lower()
-                    if stem in wanted_stems or any(stem.startswith(h) for h in wanted_stems):
+                    if _dat_stem_matches(path.stem, wanted_stems):
                         return path
         return None
 
@@ -2660,6 +3007,7 @@ class GamesLibrary:
     ) -> ImportReport:
         """File every verified dump from a folder into the library."""
         report = import_folder(self.db, source_folder, library_root, system, exclusions=self.settings.scan_exclusions)
+        self._enrich_new_imports(report)
         from core.games import events as game_events
 
         game_events.publish("games_rom_imported", {

@@ -34,7 +34,7 @@ def _fetch_from(inputs, calls=None):
         "/api/player/guide/channels": {"server": [m for m in inputs["made_list"] if m["scope"] == "server"],
                                        "mine": [m for m in inputs["made_list"] if m["scope"] == "mine"]},
         "/api/player/music-channels": {"channels": inputs["music_channels"]},
-        "/api/library/v2/songs?limit=1": {"pagination": {"total_count": len(inputs["music_pool"])}},
+        "/api/player/guide/seasons": {"channels": inputs["seasons"]},
     }
     for p in inputs["playlists"]:
         routes[f"/api/player/playlists/{p['id']}"] = {"playlist": {"songs": p["songs"]}}
@@ -46,7 +46,7 @@ def _fetch_from(inputs, calls=None):
     def fetch(path):
         if calls is not None:
             calls.append(path)
-        if path.startswith("/api/library/v2/songs?limit=300"):
+        if path.startswith("/api/library/v2/songs/shuffle?count=300&seed=music%7C"):
             return {"songs": inputs["music_pool"]}
         return routes.get(path)
     return fetch
@@ -145,3 +145,79 @@ def test_the_inputs_are_read_with_the_callers_own_cookie_and_token():
                                   environ_base={"REMOTE_ADDR": "10.0.0.7"}):
         fetch = player_api._guide_fetch()
     assert fetch("/echo") == {"cookie": "abc", "auth": "Bearer tok", "addr": "10.0.0.7"}
+
+
+def test_the_inputs_are_read_side_by_side(src):
+    """a slow read (the songs page) no longer waits behind every other: the
+    reads overlap, and the gathered inputs are the same as one by one"""
+    base = _fetch_from(src["inputs"])
+    live = {"now": 0, "most": 0}
+    import threading
+    lock = threading.Lock()
+
+    def fetch(path):
+        with lock:
+            live["now"] += 1
+            live["most"] = max(live["most"], live["now"])
+        time.sleep(0.05)
+        with lock:
+            live["now"] -= 1
+        return base(path)
+    got = service.gather_inputs(fetch)
+    assert live["most"] > 1
+    assert got == service.gather_inputs(base)
+    assert [p["id"] for p in got["playlists"]] == [101]
+
+
+def test_a_rebuild_keeps_the_schedules_of_unchanged_channels(src):
+    """the five-minute refresh rebuilt every channel's day from nothing:
+    channels whose pool and options didn't change keep their schedules"""
+    first = service.build(src["inputs"], src["now"])
+    assert service.carry_days(None, first) == 0
+    whole = service.window(first, src["from"], src["to"])
+    second = service.build(src["inputs"], src["now"])
+    kept = service.carry_days(first, second)
+    assert kept == len(second["channels"])
+    assert second["days"]["type-movies"] is first["days"]["type-movies"]
+    assert service.window(second, src["from"], src["to"]) == whole
+    # a channel whose pool changed schedules again
+    changed = service.build(src["inputs"], src["now"])
+    target = next(c for c in changed["channels"] if c["id"] == "type-movies")
+    target["pool"] = list(target["pool"])[1:]
+    service.carry_days(second, changed)
+    assert "type-movies" not in changed["days"]
+    assert "type-tv" in changed["days"]
+
+
+def test_a_published_build_warms_the_days_without_holding_the_answer(src, monkeypatch):
+    """the build answers as soon as it's made; the day's schedules are then
+    worked out in the background, so the pages come back cached"""
+    service.reset()
+    gate = __import__("threading").Event()
+    real = service.warm_days
+
+    def slow_warm(who, built, now_ms=None):
+        gate.wait(10)
+        return real(who, built, now_ms)
+    monkeypatch.setattr(service, "warm_days", slow_warm)
+    started = time.monotonic()
+    built = service.guide_for("p4", _fetch_from(src["inputs"]), now_ms=src["now"], wait=30.0)
+    assert built is not None and time.monotonic() - started < 8   # not waiting on the warm
+    assert not built["days"]
+    gate.set()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and len(built["days"]) < len(built["channels"]):
+        time.sleep(0.05)
+    assert len(built["days"]) == len(built["channels"])
+    frm, to = service.default_window(src["now"])
+    cold = service.window(service.build(src["inputs"], src["now"]), frm, to)
+    assert service.window(built, frm, to) == cold
+    service.reset()
+
+
+def test_the_days_songs_are_never_a_page_deep_in_the_list(src):
+    # a page 957 deep in 300k songs took up to 80 s, and every build waited for it
+    calls = []
+    service.gather_inputs(_fetch_from(src["inputs"], calls))
+    songs = [c for c in calls if "/songs" in c]
+    assert len(songs) == 1 and songs[0].startswith("/api/library/v2/songs/shuffle?count=300&seed=")

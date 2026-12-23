@@ -162,7 +162,13 @@ def list_items(database, profile_id: int, view: str = 'new') -> List[Dict[str, A
 
 
 def unread_count(database, profile_id: int) -> int:
-    return len(_visible(database, profile_id, _rows(database, profile_id, ('unread',))))
+    """the badge: read on every page, so only what decides it (#2816)"""
+    from database.packed_rows import packed_dicts
+    with database._get_connection() as conn:
+        rows = packed_dicts(
+            conn, "SELECT title, artist_name FROM discovery_inbox WHERE profile_id = ? AND state = 'unread'",
+            (profile_id,))
+    return len(_visible(database, profile_id, rows)) if rows else 0
 
 
 # ---- sources ------------------------------------------------------------------
@@ -479,15 +485,23 @@ def _mark_added(database, profile_id: int, rows: List[Dict[str, Any]],
 def _library_has(database) -> Callable[[str, str], bool]:
     def owned(artist: str, album: str) -> bool:
         try:
+            # SQLite LOWER() does not fold Cyrillic, and _norm() does, so
+            # Этажи never matched. An artist has few albums: read them by
+            # the indexed name key and compare the title here.
+            from core.library2.sql_util import owned_sql
+            from core.text.normalize import artist_name_key
+            key = artist_name_key(str(artist or ""))
+            wanted = _norm(album)
+            if not key or not wanted:
+                return False
             with database._get_connection() as conn:
-                cur = conn.cursor()
-                # Library v2: ownership needs a live file in the selected library.
-                from core.library2.sql_util import owned_sql
-                cur.execute(
-                    "SELECT 1 FROM lib2_albums al JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
-                    f"WHERE LOWER(al.title) = ? AND LOWER(ar.name) = ? AND {owned_sql('album', 'al')} LIMIT 1",
-                    (_norm(album), _norm(artist)))
-                return cur.fetchone() is not None
+                rows = conn.execute(
+                    "SELECT al.title FROM lib2_albums al "
+                    "JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
+                    f"WHERE ar.name_key = ? AND {owned_sql('album', 'al')}",
+                    (key,),
+                ).fetchall()
+            return any(_norm(row[0]) == wanted for row in rows)
         except Exception as exc:  # noqa: BLE001 - unknown means not added
             logger.debug("inbox ownership check failed: %s", exc)
             return False

@@ -1,12 +1,11 @@
 /**
- * The five cards that are a bit of state plus a button opening a modal that
+ * The four cards that are a bit of state plus a button opening a modal that
  * stays vanilla.
  *
  * None of these modals moves with the page: two are backed by markup outside
- * the tools region (#tool-help-modal, #mcache-browse-modal), two are
+ * the tools region (#tool-help-modal, #mcache-browse-modal), and two are
  * self-contained files also reached from elsewhere (manual library match from
- * the sync-history rows, discovery pool from the sync page), and the config
- * export covers both the music and video sides. Reimplementing any of them
+ * the sync-history rows, discovery pool from the sync page). Reimplementing any of them
  * would fork behaviour that other pages depend on — see globals.d.ts.
  *
  * Copy is transcribed verbatim from index.html so nothing reads differently.
@@ -93,28 +92,6 @@ export function ManualLibraryMatchCard() {
       controls={
         <button type="button" onClick={() => window.openManualLibraryMatchTool?.()}>
           Open Library Match
-        </button>
-      }
-    />
-  );
-}
-
-/** Config Migration — export/import every setting for both sides as one JSON. */
-export function ConfigMigrationCard() {
-  return (
-    <ToolCard
-      variant="launcher"
-      id="config-migration-card"
-      icon="transfer"
-      title="Config Migration"
-      info="Export every setting (music + video) as one JSON file to move to a new install, or import one here."
-      controls={
-        <button
-          type="button"
-          id="config-export-button"
-          onClick={() => window.openConfigExportModal?.()}
-        >
-          Export / Import Config
         </button>
       }
     />

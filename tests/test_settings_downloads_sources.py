@@ -136,10 +136,10 @@ def test_a_row_says_where_it_sits_and_which_source_it_is(order, words):
 def test_the_logo_carries_the_row_and_nothing_is_an_emoji(words, view):
     look = words.split("export const SOURCE_LOOK", 1)[1].split("\n};", 1)[0]
     for source in ("soulseek", "youtube", "tidal", "qobuz", "hifi", "deezer_dl", "lidarr",
-                   "soundcloud", "torrent", "usenet", "extto", "prowlarr"):
+                   "soundcloud", "torrent", "usenet", "extto", "friend", "prowlarr"):
         assert re.search(rf"^  {source}: \{{", look, re.M), f"{source} has no look"
     # every one has a line icon for when there is no logo file
-    assert look.count("icon: '") == 12
+    assert look.count("icon: '") == 13
     # the dark marks are drawn white, in the order and under it alike
     for dark in ("tidal", "qobuz", "soundcloud"):
         block = look.split(f"  {dark}: {{", 1)[1].split("},", 1)[0]

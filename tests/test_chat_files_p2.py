@@ -357,15 +357,19 @@ def test_settings_round_trip(files_app):
 # ── frontend pins ───────────────────────────────────────────────────────────
 
 def test_frontend_file_wiring():
+    # chat.js still draws the card (the React page renders through it); the
+    # page itself is React since the handover
     js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
     assert "_fileCardHtml" in js
     assert "data-chat-file-audio" in js and "data-chat-file-video" in js
-    assert "toggleAttachPanel" in js and "attachSendTrack" in js
-    assert "'/api/chat/files/upload'" in js
     assert "^https:\\/\\//i" in js or "https:" in js   # non-https cards degrade to text
-    html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
-    assert "data-chat-attach-btn" in html and "data-chat-attach-pop" in html
-    assert "data-chat-set-filepost" in html
+    api = (_ROOT / "webui" / "src" / "routes" / "chat" / "-chat.api.ts").read_text(encoding="utf-8")
+    assert "'/api/chat/files/upload'" in api and "uploadTrack:" in api
+    # the page is React since the handover: the composer's 📎 and the cog's key
+    ui = _ROOT / "webui" / "src" / "routes" / "chat" / "-ui"
+    composer = (ui / "chat-composer.tsx").read_text(encoding="utf-8")
+    assert 'title="Share a file (filepost.dev)"' in composer and "<AttachPanel" in composer
+    assert "filepost.dev API key" in (ui / "chat-settings.tsx").read_text(encoding="utf-8")
 
 
 def test_browser_upload_size_cap_holds_server_side(files_app):
@@ -563,33 +567,39 @@ def test_fetch_seam_enforces_size_cap(tmp_path):
 
 def test_frontend_save_wiring():
     js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    assert "data-chat-file-save" in js and "_saveFileToLibrary" in js
-    assert "'/api/chat/files/import'" in js
+    assert "data-chat-file-save" in js
+    # the page's card clicks save it (React since the handover)
+    chat = _ROOT / "webui" / "src" / "routes" / "chat"
+    cards = (chat / "-ui" / "chat-cards.ts").read_text(encoding="utf-8")
+    assert "closest<HTMLButtonElement>('[data-chat-file-save]')" in cards
+    assert "api.importFile(" in cards
+    assert "'chat/files/import'" in (chat / "-chat.api.ts").read_text(encoding="utf-8")
     # only audio cards get the save chip
-    card = js[js.index("function _fileCardHtml"):js.index("function renderGroups")]
+    card = js[js.index("function _fileCardHtml"):js.index("function _extractNpFromText")]
     assert "isAudio\n" in card or "(isAudio" in card
 
 
 def test_frontend_wanted_share_wiring():
     js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+    ui = _ROOT / "webui" / "src" / "routes" / "chat" / "-ui"
+    page = (ui / "chat-page.tsx").read_text(encoding="utf-8")
     css = (_ROOT / "webui" / "static" / "chat-overhaul.css").read_text(encoding="utf-8")
 
-    # Wanted card button and resolve API
+    # Wanted card button (chat.js draws the card) and the page's resolve call
     assert "data-chat-wanted-share" in js
-    assert "'/api/chat/wanted/resolve-share'" in js
-    assert "_onShareWanted" in js
+    chat = _ROOT / "webui" / "src" / "routes" / "chat"
+    assert "'chat/wanted/resolve-share'" in (chat / "-chat.api.ts").read_text(encoding="utf-8")
+    assert ".resolveShare({" in page
 
-    # Protocol handling
-    assert "'want.share'" in js
-    assert "'want.accept'" in js
-    assert "_handleWantedShareEvents" in js
-    assert "_acceptIncomingShare" in js
+    # Protocol handling (the page's, since the handover)
+    hook = (chat / "-use-chat.ts").read_text(encoding="utf-8")
+    assert "k: 'want.share'" in page
+    assert "p.k === 'want.share' && addressedTo(p, self)" in hook
+    assert "k: 'want.accept'" in hook
 
-    # HTML modals and settings switch
-    assert "data-chat-share-confirm-modal" in html
-    assert "data-chat-incoming-share-modal" in html
-    assert "data-chat-set-autoshare" in html
+    # the offer and incoming sheets, and the settings switch (React since the handover)
+    assert page.count("<ChatShareSheet") == 2
+    assert "chat_autoshare" in (ui / "chat-settings.tsx").read_text(encoding="utf-8")
 
     # CSS styles
     assert ".chat-card-btn--share" in css
@@ -605,20 +615,15 @@ def test_every_room_send_path_carries_the_channel_envelope():
     folded into #general for everyone (untagged messages fall back to the
     default channel by design, so they can never be swallowed entirely). One
     tagger now stamps every room send; this pins each path to it."""
-    from pathlib import Path
-    js = (Path(__file__).resolve().parents[1] / "webui" / "static" / "chat.js"
-          ).read_text(encoding="utf-8")
-    assert "function _tagRoomPayload" in js
-    tagger = js.split("function _tagRoomPayload")[1].split("function _sendFileMessage")[0]
-    assert "payload.chan" in tagger and "payload.thread" in tagger
-
-    # the three room send paths, each through the tagger
-    file_send = js.split("function _sendFileMessage")[1].split("\n    function ")[0]
-    assert "_tagRoomPayload({" in file_send, "file shares post untagged again"
-    gif_send = js.split("function sendGif")[1].split("\n    function ")[0]
-    assert "_tagRoomPayload({" in gif_send, "GIFs post untagged again"
-    # the composer path delegates rather than duplicating the tag logic
-    assert js.count("payload.chan = state.channel") == 1, \
+    # the React page sends since the handover: one builder tags every send
+    chat = _ROOT / "webui" / "src" / "routes" / "chat"
+    logic = (chat / "-chat.logic.ts").read_text(encoding="utf-8")
+    hook = (chat / "-use-chat.ts").read_text(encoding="utf-8")
+    builder = logic.split("export function buildRoomPayload(")[1].split("\n}\n")[0]
+    assert "p.chan = opts.channel" in builder and "p.thread = opts.thread.id" in builder
+    # files and GIFs go through sendShared, which is the composer's sendWith
+    assert "sendWith(text, { composer: false, file })" in hook, "file shares post untagged again"
+    assert logic.count("p.chan =") == 1, \
         "channel tagging exists in more than one place — the copies WILL drift"
 
 
@@ -786,10 +791,14 @@ def test_library_search_decorates_only_the_twenty_it_returns(files_app, query):
 def test_attach_search_drops_an_answer_to_an_older_query():
     """the box asks per keystroke; an older, slower answer landing last used
     to replace the newer list (review 5 W3-TB-1)"""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    body = js.split("function attachLibrarySearch")[1].split("\n    function ")[0]
-    assert "var seq = ++_attachSearchSeq;" in body
-    assert "seq !== _attachSearchSeq" in body
-    # the bump comes before the short-query return, so clearing the box also
-    # retires an answer still in flight
-    assert body.index("++_attachSearchSeq") < body.index("qstr.length < 2")
+    # the page's attach panel (React since the handover): each query's effect
+    # retires the one before it, so a late answer for an older query is dropped
+    tools = (_ROOT / "webui" / "src" / "routes" / "chat" / "-ui" / "chat-tools.tsx"
+             ).read_text(encoding="utf-8")
+    body = tools.split("export function AttachPanel(")[1].split("const share = ")[0]
+    assert "let alive = true;" in body
+    assert ".then((r) => alive && setTracks(" in body
+    assert "alive = false;" in body
+    # clearing the box empties the list at once (the effect re-runs and the
+    # old one's cleanup retires its answer)
+    assert body.index("if (text.length < 2) {") < body.index("let alive = true;")

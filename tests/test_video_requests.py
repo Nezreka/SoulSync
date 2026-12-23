@@ -197,9 +197,13 @@ def test_counts_scope_admin_vs_member(app_db):
     client.post("/api/video/requests", json={"kind": "movie", "tmdb_id": 1, "title": "A"})
     _as_member(persona, pid=6)
     client.post("/api/video/requests", json={"kind": "movie", "tmdb_id": 2, "title": "B"})
-    assert client.get("/api/video/requests/counts").get_json()["pending"] == 1   # own only
+    member = client.get("/api/video/requests/counts").get_json()
+    assert member["pending"] == 1   # own only
+    assert member["moderator"] is False   # their own asks, no amber (#2821)
     persona.update({"profile_id": 1, "is_admin": True})
-    assert client.get("/api/video/requests/counts").get_json()["pending"] == 2   # all
+    admin = client.get("/api/video/requests/counts").get_json()
+    assert admin["pending"] == 2   # all
+    assert admin["moderator"] is True   # waiting on them: the badge goes amber
 
 
 def test_requests_on_the_way_keep_the_nav_button(app_db):

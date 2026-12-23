@@ -287,7 +287,13 @@ def launch_files_by_disc(db: GamesDatabase, game_id: int, *, cache_dir: Path | N
         files = list(dict.fromkeys(by_disc[disc]))
         files.sort(key=lambda p: (_LAUNCH_EXT_ORDER.index(p.suffix.lower())
                                   if p.suffix.lower() in _LAUNCH_EXT_ORDER else len(_LAUNCH_EXT_ORDER), p.name))
-        picks.append(files[0])
+        pick = files[0]
+        if pick.suffix.lower() in (".bin", ".img"):
+            # a disc owned as its tracks: the sheet beside them, when one
+            # names them, is what a core loads (core.games.cue_sheets)
+            from core.games.cue_sheets import sheet_for
+            pick = sheet_for(pick) or pick
+        picks.append(pick)
     return picks
 
 
@@ -351,7 +357,7 @@ def file_verified_rom(
         f"{result.game_name or Path(result.rom_name).stem}.chd"
         if is_chd
         else f"{result.game_name or Path(result.rom_name).stem}{Path(result.path).suffix.lower()}"
-        if result.container_format == "rvz"
+        if result.container_format in KEPT_CONTAINERS
         else result.rom_name
     )
     dest = render_game_path(
@@ -363,7 +369,7 @@ def file_verified_rom(
         revision=result.revision,
         template=template,
         colon_replacement=colon_replacement,
-        ext_override=".chd" if is_chd else Path(result.path).suffix.lower() if result.container_format == "rvz" else None,
+        ext_override=".chd" if is_chd else Path(result.path).suffix.lower() if result.container_format in KEPT_CONTAINERS else None,
     )
 
     expected_hashes = result.container_hashes if result.container_format in KEPT_CONTAINERS else result.hashes
@@ -392,6 +398,16 @@ def file_verified_rom(
             sha1=rec_sha1,
             unchecked=result.unchecked,
         )
+
+    if dest.exists() and replace_existing and expected_hashes is not None:
+        # an upgrade that lands on the very same bytes: nothing to replace
+        with dest.open("rb") as existing:
+            same = hash_stream(existing)
+        if (same.sha1, same.size) == (expected_hashes.sha1, expected_hashes.size):
+            _record_all_owned(dest)
+            if result.game_id is not None:
+                maybe_write_multidisc_m3u(db, result.game_id)
+            return dest, True
 
     if dest.exists() and not replace_existing:
         if expected_hashes is not None:

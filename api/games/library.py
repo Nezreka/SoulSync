@@ -19,16 +19,24 @@ is complete they answer 409 naming the missing pieces.
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 
 from flask import jsonify, request
 
-from core.permissions import signed_in
+from core.permissions import signed_in
+
 from core.connect.device_access import device_playback
 from core.profile_context import admin_only
 from utils.logging_config import get_logger
 
 logger = get_logger("games_api.library")
+
+from core.single_flight import SingleFlight, StillBuilding  # noqa: E402
+
+# the player's games catalog, one read per profile at a time (#2816)
+_catalog_builds = SingleFlight("games-player-catalog")
+_CATALOG_WAIT_SECONDS = 20.0
 
 
 def _int_arg(name: str, default: int) -> int:
@@ -67,6 +75,9 @@ def _public_owned_file(owned_file: dict | None) -> dict | None:
 
 
 def register_routes(bp):
+    from .addons import register_addons
+
+    register_addons(bp)
     @bp.route("/library", methods=["GET"])
     @signed_in
     def games_library():
@@ -627,6 +638,7 @@ def register_routes(bp):
 
         from . import (
             art_url,
+            continue_art_url,
             current_games_rating_cap,
             game_rating_allowed,
             games_access_gate,
@@ -640,7 +652,15 @@ def register_routes(bp):
         library = get_games_library()
         try:
             pid = int(get_current_profile_id() or 1)
-            payload = library.player_catalog(profile_id=pid)
+            # one read per profile at a time: every tab asking at once joins
+            # it instead of reading its own (#2816). a copy each, the rest of
+            # this edits it
+            payload = copy.deepcopy(_catalog_builds.lead_or_join(
+                pid, lambda: library.player_catalog(profile_id=pid), _CATALOG_WAIT_SECONDS))
+        except StillBuilding:
+            return jsonify({"success": False, "error": "busy",
+                            "message": "SoulSync is still reading the games library, try again in a few seconds."}
+                           ), 503, {"Retry-After": "5"}
         except Exception:
             logger.exception("games player catalog failed")
             return jsonify({"error": "player catalog failed"}), 500
@@ -698,7 +718,7 @@ def register_routes(bp):
             cover_by_id[int(g["id"])] = boxart
 
         for item in payload["continue_playing"]:
-            resolved = art_url(item.pop("boxart_path", None))
+            resolved = continue_art_url(item)
             item["boxart_url"] = resolved or cover_by_id.get(int(item["game_id"]))
 
         return jsonify(payload)

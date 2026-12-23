@@ -120,6 +120,41 @@ def test_the_reserve_grows_with_the_pool(monkeypatch):
     assert rw.reserve() == 0 and not rw.should_shed("/api/x", 1)
 
 
+# ── #2816: the heavy reads get half the api's threads, the cheap calls the rest ──
+
+def test_heavy_reads_stop_at_their_budget_and_cheap_calls_get_through(monkeypatch):
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "32")
+    assert rw.heavy_budget() == 14                  # (32 - 4 reserve) / 2
+    held_app = rw.track_requests(lambda env, start: _Closable([b""]))
+    held = [_call(held_app, "/api/player/video-catalog") for _ in range(14)]
+    app = rw.track_requests(lambda env, start: start("200 OK", []) or [b"ok"])
+    for heavy in ("/api/player/video-catalog", "/api/player/music-channels",
+                  "/api/discover/personalized/hidden-gems", "/api/games/player/catalog",
+                  "/api/video/dashboard/continue-watching"):
+        assert _status(app, heavy)[0].startswith("503"), heavy
+    # the player's startup path and the settings' cheap reads still get in
+    for cheap in ("/api/security/oidc-only", "/api/status", "/api/profiles", "/api/auth/session",
+                  "/api/player/setup", "/api/player/libraries"):
+        assert _status(app, cheap)[0] == "200 OK", cheap
+    held[0].close()
+    assert _status(app, "/api/player/video-catalog")[0] == "200 OK"   # a slot came free
+    for h in held[1:]:
+        h.close()
+
+
+def test_a_small_pool_still_fits_one_player_page(monkeypatch):
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "8")
+    assert rw.heavy_budget() == 4
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "4")
+    assert rw.heavy_budget() == 3                   # never more than the api may take
+
+
+def test_only_the_heavy_reads_are_heavy():
+    for cheap in ("/api/security/oidc-only", "/api/status", "/api/profiles", "/api/player/setup",
+                  "/api/startup-status", "/", "/api/library/artists", "/api/discover/layout"):
+        assert not rw.is_heavy(cheap), cheap
+
+
 # ── requests the server sends itself ────────────────────────────────────
 
 def _flask_app():

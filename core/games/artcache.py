@@ -109,20 +109,60 @@ class GamesArtCache:
                 return path
         return None
 
-    def fetch(self, url: str) -> Path | None:
+    def import_file(self, source: str | Path) -> Path | None:
+        """Copy a local image (a collection's own artwork, #2779) into the
+        cache. Keyed by its content, so the same picture is stored once and
+        a rerun copies nothing. None when it isn't an image or is too big;
+        the source is only read."""
+        source = Path(source)
+        try:
+            if source.stat().st_size > self.max_bytes:
+                return None
+            with source.open("rb") as handle:
+                head = handle.read(12)
+                extension = _sniff_extension(head)
+                if extension is None:
+                    return None
+                digest = hashlib.sha256(head)
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(chunk)
+        except OSError as error:
+            raise ArtFetchError(f"art file could not be read: {source.name}: {error}") from error
+        key = digest.hexdigest()
+        existing = self._existing(key)
+        if existing is not None:
+            return existing
+        path = self._path_for(key, extension)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_name(f"{key}.{uuid.uuid4().hex}.tmp")
+        try:
+            import shutil
+
+            shutil.copyfile(source, tmp_path)
+            os.replace(tmp_path, path)
+        except OSError as error:
+            raise ArtFetchError(f"art file could not be copied: {source.name}: {error}") from error
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        return path
+
+    def fetch(self, url: str, *, follow_redirects: bool = True) -> Path | None:
         """The local file for ``url``, downloading it first if needed.
 
         None = the URL has no image (404, empty, or not an image).
         Raises ArtFetchError when the download itself fails.
+        ``follow_redirects=False`` keeps the request on the host asked
+        (a RomM server's artwork, #2777).
         """
         key = self.key_for_url(url)
         existing = self._existing(key)
         if existing is not None:
             return existing
         try:
+            kwargs = {} if follow_redirects else {"allow_redirects": False}
             response = self._http.request(
                 "GET", url, timeout=self.timeout, stream=True,
-                headers={"Accept": "image/*,*/*;q=0.8"},
+                headers={"Accept": "image/*,*/*;q=0.8"}, **kwargs,
             )
         except Exception as error:
             raise ArtFetchError(
@@ -179,6 +219,11 @@ class GamesArtCache:
                 os.replace(tmp_path, path)
             except OSError as error:
                 tmp_path.unlink(missing_ok=True)
+                # windows refuses the move while another fetch of this same
+                # picture is finishing its own: theirs is as good
+                existing = self._existing(key)
+                if existing is not None:
+                    return existing
                 raise ArtFetchError(
                     redact(f"art download failed for {url}: {error}")
                 ) from error

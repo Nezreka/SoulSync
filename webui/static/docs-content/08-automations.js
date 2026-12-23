@@ -239,7 +239,7 @@ After the DO action completes, up to **5 THEN actions** run:
 
 - **Discord Webhook** — post a message to a Discord channel
 - **Pushbullet** — push notification to phone or desktop
-- **Telegram** — send a message via a Telegram bot
+- **Telegram** — send a message via a Telegram bot. Tick **Send the cover or poster as a photo** and it arrives as a picture with your message under it, on any event that has an \`{image_url}\`. An \`{image_url}\` in the message itself is then left out, the picture is already there
 - **ntfy** and **Gotify** — your own push server
 - **Webhook** — POST to any URL (feed a dashboard, bot, or your own scripts)
 - **Fire Signal** — emit a custom named signal that other automations can listen for via the **Signal Received** trigger
@@ -259,6 +259,8 @@ Webhook URLs, tokens, passwords and custom header values are encrypted where the
 ## Message variables
 
 All notification messages support **variable substitution**: \`{name}\`, \`{status}\`, \`{time}\`, \`{run_count}\`, \`{profile}\` (whose event it was), plus the trigger's own variables (e.g. \`{title}\`, \`{artist}\` on download events). Hover a variable chip, or open **What these mean** under them, for what each one holds. Music and video share one list.
+
+\`{release_type}\` says what it is: Album, EP or Single on **New Release Found**, and Movie, Episode, Season, Show or Video on the video events. \`{releases_typed}\` names each new release with its type, e.g. *Homecoming (Single), Kintsugi (Album)*. It's a condition too, so a step can be for albums only.
 
 Download and import events also tell you where things landed and what they are:
 

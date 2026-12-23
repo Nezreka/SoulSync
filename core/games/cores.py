@@ -14,17 +14,15 @@ Settled rules (docs/design-games.md §2, §12):
 
 from __future__ import annotations
 
-import hashlib
-import io
+import json
 import platform
-import zipfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import requests
 
+from core.games import core_versions as V
 from core.games.settings import GamesSettings
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
@@ -59,6 +57,9 @@ class CoreSpec:
     # draws through OpenGL / Vulkan (RETRO_ENVIRONMENT_SET_HW_RENDER), never
     # into a plain framebuffer: it needs a game host with 3D rendering
     renders_3d: bool = False
+    # "required": won't start without a Vulkan game host; "preferred": uses
+    # Vulkan when the host has it, OpenGL otherwise; "": never asks
+    vulkan: str = ""
 
 
 CORE_CATALOG: tuple[CoreSpec, ...] = (
@@ -234,6 +235,27 @@ CORE_CATALOG: tuple[CoreSpec, ...] = (
         renders_3d=True,
     ),
     CoreSpec(
+        core_id="rpcs3", display_name="RPCS3", system_codes=("ps3",),
+        tier="tier2", license="GPL-2.0", osi_approved=True, arch_floor="x86_64",
+        supports_run_ahead=False, default_run_ahead_frames=0, renders_3d=True,
+        libretro_stem="rpcs3_libretro", notes="PS3UPDAT.PUP required. Vulkan or OpenGL 4.5.",
+        vulkan="preferred",
+    ),
+    CoreSpec(
+        core_id="xemu", display_name="xemu", system_codes=("xbox",),
+        tier="tier2", license="GPL-2.0", osi_approved=True, arch_floor="x86_64",
+        supports_run_ahead=False, default_run_ahead_frames=0, renders_3d=True,
+        libretro_stem="xemu_libretro", notes="Experimental. Requires MCPX and flash ROM.",
+        vulkan="preferred",
+    ),
+    CoreSpec(
+        core_id="xenia_edge", display_name="Xenia Edge", system_codes=("xbox360",),
+        tier="tier2", license="BSD", osi_approved=True, arch_floor="x86_64",
+        supports_run_ahead=False, default_run_ahead_frames=0, renders_3d=True,
+        libretro_stem="xenia_edge_libretro", notes="Vulkan 1.1 required. No firmware required.",
+        vulkan="required",
+    ),
+    CoreSpec(
         core_id="lrps2",
         display_name="LRPS2 (PlayStation 2 — x86-64 Vulkan)",
         system_codes=("ps2",),
@@ -294,12 +316,12 @@ def arch_supported(spec: CoreSpec, *, machine: str | None = None) -> bool:
     return m in ("x86_64", "amd64")
 
 
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def _settings_of(raw: Any) -> dict[str, str]:
+    try:
+        value = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
 
 
 class GamesCoreManager:
@@ -330,12 +352,20 @@ class GamesCoreManager:
             rows = conn.execute("SELECT * FROM game_cores").fetchall()
         return {str(r["core_id"]): dict(r) for r in rows}
 
-    def list_cores(self, *, system: str | None = None, machine: str | None = None) -> list[dict[str, Any]]:
+    def list_cores(
+        self, *, system: str | None = None, machine: str | None = None,
+        host_vulkan: bool | None = None,
+    ) -> list[dict[str, Any]]:
         installed = self._installed_map()
         out: list[dict[str, Any]] = []
-        for spec in CORE_CATALOG:
-            if system and system.lower() not in spec.system_codes:
-                continue
+        specs = [s for s in CORE_CATALOG if not system or system.lower() in s.system_codes]
+        # the game host says whether it renders through Vulkan (caps
+        # hw_render): asked once, and only when a listed core cares
+        if host_vulkan is None and any(s.vulkan for s in specs):
+            from core.games.emu_host import host_vulkan_cached
+
+            host_vulkan = host_vulkan_cached()
+        for spec in specs:
             row = installed.get(spec.core_id)
             path_ok = bool(row and row.get("installed_path") and Path(row["installed_path"]).is_file())
             if path_ok and row and row.get("update_available"):
@@ -360,6 +390,9 @@ class GamesCoreManager:
                 "version_hash": row["version_hash"] if (row and path_ok) else None,
                 "serialization_verified": bool(row["serialization_verified"]) if (row and path_ok) else False,
                 "installed_at": row["installed_at"] if (row and path_ok) else None,
+                "size_bytes": Path(row["installed_path"]).stat().st_size if (row and path_ok) else None,
+                "vulkan": spec.vulkan or None,
+                "host_vulkan": bool(host_vulkan) if spec.vulkan else None,
             })
         return out
 
@@ -385,52 +418,10 @@ class GamesCoreManager:
         payload = resp.content
         if not payload:
             raise ValueError(f"empty response downloading {spec.core_id}")
-
-        target_dir = self.cores_dir.resolve()
-        target_dir.mkdir(parents=True, exist_ok=True)
-        _, _, ext = host_platform_key()
-        dest = (target_dir / f"{spec.libretro_stem}{ext}").resolve()
-        dest.relative_to(target_dir)
-
-        if zipfile.is_zipfile(io.BytesIO(payload)):
-            with zipfile.ZipFile(io.BytesIO(payload)) as zf:
-                members = [
-                    i for i in zf.infolist()
-                    if not i.is_dir() and i.filename.lower().endswith((".so", ".dll", ".dylib"))
-                ]
-                if not members:
-                    raise ValueError(f"downloaded archive for {spec.core_id} contains no dynamic core library")
-                data = zf.read(members[0])
-                dest.write_bytes(data)
-        else:
-            dest.write_bytes(payload)
-
-        version_hash = _sha256_file(dest)
-        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        with self.db.connect() as conn:
-            conn.execute(
-                "INSERT INTO game_cores "
-                "(core_id, system_code, installed_path, version_hash, update_available, "
-                "serialization_verified, installed_at, updated_at) "
-                "VALUES (?, ?, ?, ?, 0, ?, ?, CURRENT_TIMESTAMP) "
-                "ON CONFLICT(core_id) DO UPDATE SET "
-                "installed_path = excluded.installed_path, "
-                "version_hash = excluded.version_hash, "
-                "update_available = 0, "
-                "serialization_verified = excluded.serialization_verified, "
-                "installed_at = excluded.installed_at, "
-                "updated_at = CURRENT_TIMESTAMP",
-                (
-                    spec.core_id,
-                    spec.system_codes[0],
-                    str(dest),
-                    version_hash,
-                    1 if spec.supports_run_ahead else 0,
-                    now,
-                ),
-            )
-            conn.commit()
-        logger.info("Installed core %s (sha256=%s)", spec.core_id, version_hash[:12])
+        # its own folder, never over the one before: a game held to that one
+        # keeps it, and so do the save states made on it
+        V.add(self, spec, V.library_in(payload, spec), source="latest",
+              label=V.built_on(getattr(resp, "headers", None)), make_default=True)
         return next(c for c in self.list_cores(machine=machine) if c["core_id"] == spec.core_id)
 
     def remove_core(self, core_id: str) -> bool:
@@ -438,8 +429,7 @@ class GamesCoreManager:
         row = installed.get(core_id)
         if row is None:
             return False
-        if row.get("installed_path"):
-            Path(row["installed_path"]).unlink(missing_ok=True)
+        V.remove_all(self, core_id)
         with self.db.connect() as conn:
             conn.execute("DELETE FROM game_cores WHERE core_id = ?", (core_id,))
             conn.commit()
@@ -462,11 +452,34 @@ class GamesCoreManager:
             return None
         d = dict(row)
         d["run_ahead_second_instance"] = bool(d.get("run_ahead_second_instance"))
+        d["core_settings"] = _settings_of(d.pop("core_settings_json", None))
         return d
+
+    # ── an emulator's own settings ──
+
+    def core_settings(self, core_id: str) -> dict[str, str]:
+        """the admin's settings for every game on this core"""
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT settings_json FROM game_core_settings WHERE core_id = ?", (core_id,)).fetchone()
+        return _settings_of(row[0] if row else None)
+
+    def save_core_settings(self, core_id: str, settings: dict[str, str]) -> None:
+        with self.db.connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO game_core_settings (core_id, settings_json) VALUES (?, ?)",
+                         (core_id, json.dumps(settings, sort_keys=True)))
+            conn.commit()
 
     def set_game_override(self, game_id: int, fields: dict[str, Any]) -> dict[str, Any]:
         if self.db.get_game(game_id) is None:
             raise ValueError(f"game {game_id} not found")
+        # what isn't sent stays as it is: the core picker knows nothing of the
+        # settings, and must not clear them
+        before = self.get_game_override(game_id) or {}
+        if "core_id" in fields and "core_version_hash" not in fields and (fields["core_id"] or None) != before.get("core_id"):
+            # another emulator: a version and settings of the last one mean nothing to it
+            fields = {"core_version_hash": None, "core_settings": {}, **fields}
+        fields = {**{k: before.get(k) for k in ("core_id", "run_ahead_frames", "run_ahead_second_instance",
+                                                "crt_shader", "core_version_hash", "core_settings")}, **fields}
         core_id = fields.get("core_id")
         if core_id is not None and core_id != "":
             if get_core_spec(str(core_id)) is None:
@@ -481,18 +494,30 @@ class GamesCoreManager:
         if shader not in ("integer", "sharp_bilinear", "subtle_scanlines", "none"):
             shader = "integer"
 
+        version = fields.get("core_version_hash") or None
+        if version is not None:
+            held = V.one(self, str(version))
+            if held is None:
+                raise ValueError("That version isn't installed any more.")
+            core_id = held["core_id"]       # a version names its emulator
+        settings = fields.get("core_settings") or {}
+
         with self.db.connect() as conn:
             conn.execute(
                 "INSERT INTO game_overrides "
-                "(game_id, core_id, run_ahead_frames, run_ahead_second_instance, crt_shader, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
+                "(game_id, core_id, run_ahead_frames, run_ahead_second_instance, crt_shader, "
+                "core_version_hash, core_settings_json, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
                 "ON CONFLICT(game_id) DO UPDATE SET "
                 "core_id = excluded.core_id, "
                 "run_ahead_frames = excluded.run_ahead_frames, "
                 "run_ahead_second_instance = excluded.run_ahead_second_instance, "
                 "crt_shader = excluded.crt_shader, "
+                "core_version_hash = excluded.core_version_hash, "
+                "core_settings_json = excluded.core_settings_json, "
                 "updated_at = CURRENT_TIMESTAMP",
-                (int(game_id), core_id, ra_frames, second, shader),
+                (int(game_id), core_id, ra_frames, second, shader, version,
+                 json.dumps(settings, sort_keys=True) if settings else None),
             )
             conn.commit()
         return self.get_game_override(game_id) or {}
@@ -518,8 +543,18 @@ class GamesCoreManager:
                 chosen_id,
                 f"Emulator core {spec.display_name} is not installed. Download it in Games Settings → Emulator Cores.",
             )
+        held = (override or {}).get("core_version_hash")
+        if held:
+            version = V.one(self, held, spec.core_id)
+            if version is None:
+                logger.warning("game %s is held to a version of %s that isn't installed: using the default",
+                               game_id, spec.core_id)
+            else:
+                installed = {**installed, "installed_path": version["installed_path"], "version_hash": held}
         return {
             "spec": spec,
+            # what the admin set for the emulator, then for this game
+            "settings": {**self.core_settings(spec.core_id), **((override or {}).get("core_settings") or {})},
             "installed_path": installed["installed_path"],
             "version_hash": installed["version_hash"],
             "serialization_verified": bool(installed["serialization_verified"]),

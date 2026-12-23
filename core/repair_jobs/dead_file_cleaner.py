@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 from core.repair_jobs import register_job
 from core.repair_jobs.base import JobContext, JobResult, RepairJob, scoped_file_subjects
@@ -12,6 +13,9 @@ logger = get_logger("repair_job.dead_files")
 
 # files per rescan call: Stop / Pause are honoured between them
 _CHUNK = 500
+# a large library: files per look at the disk, and looks at the same time
+_LOOK_BATCH = 500
+_LOOKERS = 4
 # 3.6.1's guard: from this many files on, half of them unreachable at once is
 # a mount or path-mapping problem, not that many deleted files
 _GUARD_MIN_FILES = 25
@@ -46,46 +50,92 @@ def _file_unreachable_finding(context, *, missing: int, checked: int, sample) ->
     )
 
 
-def file_dead_findings(create_finding, subjects, check_stop=None):
+def _where(subject, *, db=None, config_manager=None, conn=None) -> dict:
+    """where SoulSync looked for the file, and where the song is when another
+    copy of it is on disk (core/library2/dead_file_twins): the finding says
+    so, and its fix is "use the file that's there"."""
+    from core.library2.dead_file_twins import find_live_twin, where_looked
+    out = {"looked_at": where_looked(subject.get("path"), config_manager)}
+    if conn is None or subject.get("file_id") is None:
+        return out
+    try:
+        twin = find_live_twin(conn, int(subject["file_id"]))
+    except Exception as exc:  # noqa: BLE001 - the finding stands without it
+        logger.debug("dead file twin lookup failed for %s: %s", subject.get("file_id"), exc)
+        twin = None
+    if twin:
+        out["live_twin"] = {"kind": twin["kind"], "path": twin["live_path"],
+                            "track_id": twin["track_id"], "file_id": twin["file_id"]}
+    return out
+
+
+def file_dead_findings(create_finding, subjects, check_stop=None, *, db=None,
+                       config_manager=None):
     """A Dead Files finding for each confirmed-missing file. Returns
-    ``(created, already_listed)``."""
+    ``(created, already_listed)``.
+
+    With ``db`` each finding also says where SoulSync looked and, when the
+    same song is on disk under another record, where it is."""
+    from contextlib import closing, nullcontext
     from core.library2.maintenance_subjects import subject_details
 
     created = skipped = 0
-    for subject in subjects:
-        if check_stop and check_stop():
-            break
-        details = {
-            "track_id": subject["track_id"],
-            "artist_id": subject.get("artist_id"),
-            "title": subject.get("title"),
-            "artist": subject.get("artist_name"),
-            "album": subject.get("album_title"),
-            "original_path": subject.get("path"),
-            "album_thumb_url": subject.get("album_image"),
-            "artist_thumb_url": subject.get("artist_image"),
-        }
-        details.update(subject_details(subject))
-        inserted = create_finding(
-            job_id="dead_file_cleaner",
-            finding_type="dead_file",
-            severity="warning",
-            entity_type="track",
-            entity_id=f"lib2:{subject['track_id']}",
-            file_path=subject.get("path"),
-            title=f"Missing file: {subject.get('title') or 'Unknown'}",
-            description=(
-                f'"{subject.get("title") or "Unknown"}" by '
-                f'{subject.get("artist_name") or "Unknown"} was missing '
-                "during two healthy storage scans."
-            ),
-            details=details,
-        )
-        if inserted:
-            created += 1
-        else:
-            skipped += 1
+    # the where-it-looked detail is extra: a db that can't open a connection
+    # (a stand-in) still gets its findings, just without it
+    connect = getattr(db, "_get_connection", None)
+    with (closing(connect()) if callable(connect) else nullcontext()) as conn:
+        for subject in subjects:
+            if check_stop and check_stop():
+                break
+            created_now = _dead_finding(create_finding, subject, subject_details,
+                                        _where(subject, db=db, config_manager=config_manager,
+                                               conn=conn))
+            if created_now:
+                created += 1
+            else:
+                skipped += 1
     return created, skipped
+
+
+def _dead_finding(create_finding, subject, subject_details, where) -> bool:
+    """one Dead Files finding: what is missing, where SoulSync looked, and
+    where the song is when it is on disk under another record"""
+    details = {
+        "track_id": subject["track_id"],
+        "artist_id": subject.get("artist_id"),
+        "title": subject.get("title"),
+        "artist": subject.get("artist_name"),
+        "album": subject.get("album_title"),
+        "original_path": subject.get("path"),
+        "album_thumb_url": subject.get("album_image"),
+        "artist_thumb_url": subject.get("artist_image"),
+    }
+    details.update(subject_details(subject))
+    details.update(where)
+    twin = where.get("live_twin")
+    description = (
+        f'"{subject.get("title") or "Unknown"}" by '
+        f'{subject.get("artist_name") or "Unknown"} was missing '
+        "during two healthy storage scans."
+    )
+    if twin:
+        description += (
+            " The same song is on disk at " + str(twin["path"]) + ": "
+            + ("the track already has that file, this is an old record of it."
+               if twin["kind"] == "same_track" else
+               "a second record of it was made when it turned up there.")
+            + " Use the file that's there to make them one.")
+    return bool(create_finding(
+        job_id="dead_file_cleaner",
+        finding_type="dead_file",
+        severity="warning",
+        entity_type="track",
+        entity_id=f"lib2:{subject['track_id']}",
+        file_path=subject.get("path"),
+        title=f"Missing file: {subject.get('title') or 'Unknown'}",
+        description=description,
+        details=details,
+    ))
 
 
 def confirm_unreachable_gone(db, config_manager, create_finding) -> dict:
@@ -118,7 +168,7 @@ def confirm_unreachable_gone(db, config_manager, create_finding) -> dict:
     wanted = set(file_ids)
     dead = [s for s in active_file_subjects(db, config_manager, include_missing=True)
             if s.get("file_state") == "missing_confirmed" and int(s["file_id"]) in wanted]
-    file_dead_findings(create_finding, dead)
+    file_dead_findings(create_finding, dead, db=db, config_manager=config_manager)
     noun = "file" if confirmed == 1 else "files"
     message = (f"{confirmed} {noun} marked missing. They are under Dead Files, "
                f"to download again or remove.")
@@ -230,6 +280,29 @@ def _unreachable_paths(context: JobContext, subjects: list):
     return unreachable
 
 
+def _absent(rows: list, config_manager) -> set:
+    """the file ids of ``rows`` (``(path, id, state)`` in path order) that are
+    not on disk. Each folder is listed once: a look per file, in the order the
+    files were added, went back and forth over the disks at 80 files a second"""
+    from core.library2.paths import remembered_roots, resolve_lib2_path
+
+    absent, folder, names = set(), None, set()
+    with remembered_roots():
+        for path, file_id, _state in rows:
+            head, name = os.path.split(path)
+            if head == folder and name in names:
+                continue
+            found = resolve_lib2_path(path, config_manager=config_manager)
+            if not found or not os.path.exists(found):
+                absent.add(file_id)
+            elif head != folder and os.path.basename(found) == name:
+                try:
+                    folder, names = head, set(os.listdir(os.path.dirname(found)))
+                except OSError:
+                    folder, names = None, set()
+    return absent
+
+
 @register_job
 class DeadFileCleanerJob(RepairJob):
     job_id = "dead_file_cleaner"
@@ -276,7 +349,7 @@ class DeadFileCleanerJob(RepairJob):
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
         try:
-            from core.library2.maintenance_subjects import active_file_subjects
+            from core.library2.maintenance_subjects import LibraryTooLarge, active_file_subjects
             from core.library2.scan import rescan_files
 
             before = scoped_file_subjects(context, active_file_subjects(
@@ -327,6 +400,13 @@ class DeadFileCleanerJob(RepairJob):
             after = scoped_file_subjects(context, active_file_subjects(
                 context.db, context.config_manager, include_missing=True,
             ))
+        except LibraryTooLarge:
+            try:
+                return self._scan_by_path(context, result)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Native dead-file scan failed: %s", exc, exc_info=True)
+                result.errors += 1
+                return result
         except Exception as exc:  # noqa: BLE001
             logger.error("Native dead-file scan failed: %s", exc, exc_info=True)
             result.errors += 1
@@ -341,9 +421,77 @@ class DeadFileCleanerJob(RepairJob):
             context.update_progress(total, total)
         if context.create_finding:
             created, skipped = file_dead_findings(
-                context.create_finding, confirmed, check_stop=context.check_stop)
+                context.create_finding, confirmed, check_stop=context.check_stop,
+                db=context.db, config_manager=context.config_manager)
             result.findings_created += created
             result.findings_skipped_dedup += skipped
+        return result
+
+    def _scan_by_path(self, context: JobContext, result: JobResult) -> JobResult:
+        """The same scan for a library whose records do not fit in memory:
+        every path is looked at first (read only), and only the files that
+        are not there, or were already waiting for a second look, are handed
+        to the rescan that marks them."""
+        from core.library2.maintenance_subjects import active_file_subjects, indexed_file_states
+        from core.library2.scan import _made_up_server_path, rescan_files
+
+        share, minimum = self._guard_settings(context)
+        gone, again, confirmed, look_at, live = [], [], [], [], 0
+        for file_id, path, state, source in indexed_file_states(context.db):
+            if state == "missing_confirmed":
+                confirmed.append(file_id)
+            elif state == "active" or not _made_up_server_path({"path": path, "source": source}):
+                # (a waiting made-up path was never a place on disk: no scan can settle it)
+                look_at.append((path, file_id, state))
+        look_at.sort()
+        total = len(look_at)
+        if context.report_progress:
+            context.report_progress(phase=f'Checking {total} files...', total=total)
+        batches = [look_at[i:i + _LOOK_BATCH] for i in range(0, total, _LOOK_BATCH)]
+        with ThreadPoolExecutor(_LOOKERS, thread_name_prefix="dead-files") as pool:
+            for start in range(0, len(batches), _LOOKERS):
+                if context.check_stop() or context.wait_if_paused():
+                    return result
+                window = batches[start:start + _LOOKERS]
+                for batch, absent in zip(window, pool.map(
+                        lambda rows: _absent(rows, context.config_manager), window), strict=True):
+                    for path, file_id, state in batch:
+                        if state != "active":
+                            again.append(file_id)
+                            continue
+                        live += 1
+                        if file_id in absent:
+                            gone.append((file_id, path))
+                    result.scanned += len(batch)
+                if context.update_progress:
+                    context.update_progress(result.scanned, total)
+        del look_at, batches
+        if live and live >= minimum and len(gone) >= live * share:
+            result.stopped_early = _unreachable_report(
+                context, missing=len(gone), checked=live, paths=[p for _i, p in gone[:1000]])
+            return result
+
+        def allowed(ids):
+            # the jobs' own rules on what a run may touch (locked albums)
+            return [s for start in range(0, len(ids), _CHUNK) for s in active_file_subjects(
+                context.db, context.config_manager, include_missing=True,
+                file_ids=ids[start:start + _CHUNK])]
+
+        look = [int(s["file_id"]) for s in allowed([i for i, _p in gone] + again)]
+        for start in range(0, len(look), _CHUNK):
+            if context.check_stop() or context.wait_if_paused():
+                return result
+            rescan_files(context.db, file_ids=look[start:start + _CHUNK], outage_guard=False)
+        dead = [s for s in allowed(confirmed + look) if s.get("file_state") == "missing_confirmed"]
+        logger.info("Dead file scan: %d of %d files not found, %d confirmed missing",
+                    len(gone), live, len(dead))
+        if context.create_finding:
+            created, skipped = file_dead_findings(
+                context.create_finding, dead, check_stop=context.check_stop)
+            result.findings_created += created
+            result.findings_skipped_dedup += skipped
+        if context.update_progress:
+            context.update_progress(total, total)
         return result
 
     def estimate_scope(self, context: JobContext) -> int:

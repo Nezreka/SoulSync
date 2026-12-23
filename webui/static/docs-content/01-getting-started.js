@@ -150,27 +150,40 @@ SoulSync uses a **sidebar navigation** layout. The left sidebar holds links to e
 
 ![App layout with the sidebar navigation, media player, and main content area](gs-interface.jpg)
 
+Pages that belong together share one sidebar entry, on every side of the app, with tabs at the top of the page to move between them:
+
+- **Wanted**: Wishlist, Watchlist and Requests
+- **Downloads**: Downloads and Import
+- **Maintenance**: Tools, Automations and Issues
+
+The entry's count is the one that needs you most; each tab has its own. If your profile can only open one of an entry's pages, the sidebar shows that page by its own name.
+
 ## Music side pages
 
 - **Dashboard** — system overview, library stats, worker orbs
 - **Sync** — import and manage playlists from Spotify, YouTube, Tidal, Deezer, Beatport, ListenBrainz
 - **Search** — find and download music via enhanced or basic search
 - **Discover** — new artists, curated playlists, genre browsers, time machine, artist map
-- **Watchlist / Wishlist** — followed artists and new-release scanning; tracks queued for download
-- **Automations** — scheduled tasks and event-driven workflows
-- **Active Downloads** — live download queue with progress, candidates, and retries
+- **Wanted**
+  - **Wishlist** — the songs SoulSync is still looking for, and retries until it has them
+  - **Watchlist** — the artists, labels and shows you follow; their new releases go on the Wishlist
+  - **Requests** — what other profiles asked for, waiting for a yes
+- **Downloads**
+  - **Downloads** — live download queue with progress, candidates, and retries
+  - **Import** — import existing files with album/track matching
 - **Library** — browse and manage your collection, standard or enhanced views
 - **Playlist Explorer** — build and explore playlists from your library (opens from the Playlists page)
 - **Stats** — listening stats and history
-- **Import** — import existing files with album/track matching
 - **Podcasts / Audiobooks** — spoken-word libraries
-- **Tools** — maintenance operations, repair jobs, backups, scanning
-- **Issues / Requests** — library problems to fix; track requests from other profiles
-- **Settings** — services, download preferences, quality profiles, and more
+- **Maintenance**
+  - **Tools** — what the repair jobs found, the jobs themselves, and scans you start by hand
+  - **Automations** — scheduled tasks and event-driven workflows
+  - **Issues** — problems people reported by hand
+- **Settings** — services, download preferences, quality profiles, backups, and more
 
 ## Show only what you use
 
-That's a lot of pages, and most people use a few. **Customize**, at the bottom of the sidebar, opens **Make SoulSync yours**. Pick **Simple** (music, Discover, playlists and import) or **Everything**, then switch single parts on or off. A part you switch off leaves the sidebar, the dashboard and the tabs that lead to it. It keeps working in the background, and it comes back with the same switch. Each profile picks its own, and an admin can set it for someone and lock it. See [Show Only What You Use](#prof-features).
+That's a lot of pages, and most people use a few. **Customize**, at the bottom of the sidebar, opens **Make SoulSync yours**. Pick **Simple** (music, Discover, playlists and import) or **Everything**, then switch single parts on or off. A part you switch off leaves the sidebar, the dashboard and the tabs that lead to it. It keeps working in the background, and it comes back with the same switch. Once nobody uses a whole side (Movies & TV, Audiobooks, Podcasts or Games), an admin can turn it off for the server, and then nothing of it runs at all. Each profile picks its own, and an admin can set it for someone and lock it. See [Show Only What You Use](#prof-features).
 
 ## Video side pages
 
@@ -448,6 +461,7 @@ Requires Python 3.11.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | \`DATABASE_PATH\` | \`database/music_library.db\` | **File path** of the SQLite music database (Docker: \`/app/data/music_library.db\`). Mount a named volume here to persist data — never a host path (SQLite corruption risk). |
+| \`VIDEO_DATABASE_PATH\` / \`AUDIOBOOK_DATABASE_PATH\` / \`GAMES_DATABASE_PATH\` / \`PLAYER_DATABASE_PATH\` | beside the music database | Move one database somewhere else. Unset, each sits in the data folder (the folder \`DATABASE_PATH\` is in). Docker sets all four on \`/app/data\`. |
 | \`SOULSYNC_CONFIG_PATH\` | \`config/config.json\` | **File path** of \`config.json\`. The encryption key (\`.encryption_key\`) lives next to the database, not in config. |
 | \`SOULSYNC_COMMIT_SHA\` | (auto) | Baked in at build time. Used for update detection against GitHub's latest commit. |
 | \`PUID\` / \`PGID\` / \`UMASK\` | — | Run-as user/group and file creation mask. Match these to your host user. |
@@ -465,6 +479,9 @@ Requires Python 3.11.
 
 > [!WARNING]
 > **Database volume:** always use a named volume (\`soulsync_database:/app/data\`), never a host path mount. Host path mounts can cause SQLite corruption, especially on networked filesystems or when permissions don't align.
+
+> [!NOTE]
+> **Without Docker, where your data lives:** one data folder, the folder \`DATABASE_PATH\` points into (\`database/\` in the app folder when it is unset). It holds every database, \`.encryption_key\`, \`server_key\`, \`player-cache/\` and every automatic backup. If your updates replace the app folder (a Proxmox script, an unpacked release), set \`DATABASE_PATH\` outside it. Before 3.7.4 the video and audiobook databases and the encryption key stayed in the app folder's \`database/\` even then; 3.7.4 moves them into the data folder when it starts (checked copy, old file renamed \`.migrated\`, never overwriting, and System Health says when two copies differ). To recover from an update that emptied your video library: stop SoulSync, copy the old \`video_library.db\` (with its \`-wal\`), \`audiobooks.db\`, \`.encryption_key\` and the \`*.backup_*\` files into the data folder, start it again. Profile pictures (\`avatars/\`), playlist covers (\`playlist_covers/\`) and game saves (\`games_saves/\`) live there too from 3.7.4: they are copied on first start from \`storage/\` and \`config/games_saves/\` (old folders renamed \`.migrated\`). In Docker they now sit on the \`/app/data\` volume, so profile pictures and covers survive a recreate.
 
 > [!NOTE]
 > **Podman / rootless Docker:** supported — the entrypoint handles permission alignment automatically.

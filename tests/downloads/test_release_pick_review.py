@@ -98,7 +98,7 @@ def real(tmp_path, monkeypatch):
     library = tmp_path / 'Library'
     settings = {
         'soulseek.transfer_path': str(library), 'soulseek.download_path': str(tmp_path / 'Downloads'),
-        'active_media_server': 'soulsync', 'post_processing.verify_flac_decode': False,
+        'active_media_server': 'soulsync', 'post_processing.verify_decode': False,
         'post_processing.replaygain_enabled': False, 'lossy_copy.enabled': False,
     }
     monkeypatch.setattr(config_manager, 'get', lambda key, default=None: settings.get(key, default))

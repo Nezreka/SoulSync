@@ -11,6 +11,8 @@
 
 import { useLayoutEffect, useRef, useState } from 'react';
 
+import { appURL } from '@/platform/url-base';
+
 import type { ToolsMedia } from '../-tools.media';
 
 import { setToolsMedia, ToolsMediaContext } from '../-tools.media';
@@ -18,20 +20,20 @@ import { DownloadCleanupCard } from './download-cleanup';
 import { FileLocationsCard } from './file-locations-card';
 import {
   BlacklistCard,
-  ConfigMigrationCard,
   DiscoveryPoolCard,
   ManualLibraryMatchCard,
   MetadataCacheCard,
 } from './launcher-cards';
 import { LeavingSoonCard } from './leaving-soon';
 import { MaintenanceHero } from './maintenance-hero';
+import { PathMovesCard } from './path-moves-card';
+import { RemovedFoldersCard } from './removed-folders-card';
 import { DbUpdaterCard, DuplicateCleanerCard, ReconcileIdsCard } from './scanning-cards';
-import { BackupManagerCard, MediaScanCard, MetadataUpdaterCard } from './server-cards';
+import { MediaScanCard, MetadataUpdaterCard } from './server-cards';
 import { ServerCompareCard } from './server-compare-card';
 import { TagFillsCard } from './tag-fills-card';
 import { ToolsSection } from './tool-card';
 import {
-  VideoBackupsCard,
   VideoLibraryScanCard,
   VideoMassRenameCard,
   VideoServerScanCard,
@@ -126,8 +128,8 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
               {/* Says what the Issues page ISN'T, so the two stop reading as
                 duplicates of each other (#1210). */}
               {video
-                ? 'Library maintenance, scans, backups and the studios. Hand-reported problems live on the Issues page.'
-                : 'Library maintenance, scans and backups. Hand-reported problems live on the Issues page.'}
+                ? 'Library maintenance, scans and the studios. Hand-reported problems live on the Issues page.'
+                : 'Library maintenance and scans. Hand-reported problems live on the Issues page.'}
             </p>
           </div>
           <div className="tools-top-actions" ref={setHeaderSlot} />
@@ -208,9 +210,13 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
                   </ToolsSection>
                   <ToolsSection
                     title="Management"
-                    blurb="Backups of the video database, file names that follow your templates, and what leaves the server."
+                    blurb={
+                      <>
+                        File names that follow your templates, and what leaves the server.{' '}
+                        <BackupsPointer />
+                      </>
+                    }
                   >
-                    <VideoBackupsCard />
                     <VideoMassRenameCard />
                     <LeavingSoonCard />
                     <DownloadCleanupCard />
@@ -227,7 +233,7 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
   );
 }
 
-/* the scans, the cleaner, the updater, backups, the cache and the download
+/* the scans, the cleaner, the updater, the cache and the download
    blacklist change the whole install, so the server keeps them for an admin.
    everyone else gets the tools they may use. */
 function MusicToolSections({ isAdmin }: { isAdmin: boolean }) {
@@ -253,6 +259,8 @@ function MusicToolSections({ isAdmin }: { isAdmin: boolean }) {
         <DuplicateCleanerCard />
         <MediaScanCard />
         <FileLocationsCard />
+        <RemovedFoldersCard />
+        <PathMovesCard />
         <ServerCompareCard />
       </ToolsSection>
 
@@ -268,13 +276,30 @@ function MusicToolSections({ isAdmin }: { isAdmin: boolean }) {
 
       <ToolsSection
         title="Management"
-        blurb="Backups, moving install, and the lists you have told SoulSync to respect."
+        blurb={
+          <>
+            What SoulSync remembers, and what you told it never to download again.{' '}
+            <BackupsPointer />
+          </>
+        }
       >
-        <BackupManagerCard />
-        <ConfigMigrationCard />
         <MetadataCacheCard />
         <BlacklistCard />
       </ToolsSection>
+    </>
+  );
+}
+
+/* backups of every database, and moving to a new install, are one page in
+   Settings. there were cards for them here too, which did half as much. */
+function BackupsPointer() {
+  return (
+    <>
+      Backups live in{' '}
+      <a className="tools-section-link" href={appURL('/settings?tab=system&view=backups')}>
+        Settings
+      </a>
+      .
     </>
   );
 }

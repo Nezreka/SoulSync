@@ -49,7 +49,9 @@ LIKED_NAME = 'Liked Songs'
 # only an old random-hash mirror or a release doesn't (has_upstream).
 # 'metasync' charts are pushed by the MetaSync node each week
 # (core/metasync_charts.py updates every copy), never pulled.
-NO_UPSTREAM_SOURCES = ('file', USER_PLAYLIST_SOURCE, 'newpipe', 'metasync')
+# 'soulsync_mix' is a mix you kept: a copy of that day, on purpose, or one that
+# renews with its recipe (core/personalized/recipe_playlist, has_upstream).
+NO_UPSTREAM_SOURCES = ('file', USER_PLAYLIST_SOURCE, 'newpipe', 'metasync', 'soulsync_mix')
 
 # sources the pipeline won't run at all (it 400s them). user playlists are
 # NOT in here, they get the whole pipeline. beatport is decided per mirror
@@ -62,6 +64,9 @@ PIPELINE_SKIPPED_SOURCES = ('file',)
 def has_upstream(playlist) -> bool:
     """whether a mirror has a source refresh can pull it from again."""
     source = (playlist or {}).get('source', '')
+    if source == 'soulsync_mix':
+        from core.personalized.recipe_playlist import recipe_of
+        return recipe_of(playlist) is not None
     if source in NO_UPSTREAM_SOURCES:
         return False
     if source == 'beatport':
@@ -646,11 +651,18 @@ def copy_mirror(db: Any, mirror: Dict[str, Any], profile_id: int, name: Any = No
 
 
 def cover_dir(base_dir: Optional[str] = None, *, mkdir: bool = True) -> str:
-    """where uploaded playlist covers live. the env var is the docker escape
-    hatch; base_dir is soulsync's data dir in production."""
+    """where uploaded playlist covers live: the data folder's
+    playlist_covers (core/data_dir.py), or the env var. callers pass the app
+    folder as base_dir, which is where they used to be (storage/), and is
+    replaced by an update on a native install; any other base_dir keeps the
+    old storage/ layout under it (tests)."""
     d = os.environ.get("SOULSYNC_PLAYLIST_COVER_DIR")
     if not d:
-        d = os.path.join(str(base_dir) if base_dir else ".", "storage", "playlist_covers")
+        from core.data_dir import APP_ROOT, _norm, playlist_cover_dir
+        if not base_dir or _norm(base_dir) == _norm(APP_ROOT):
+            d = playlist_cover_dir()
+        else:
+            d = os.path.join(str(base_dir), "storage", "playlist_covers")
     if mkdir:
         os.makedirs(d, exist_ok=True)
     return d

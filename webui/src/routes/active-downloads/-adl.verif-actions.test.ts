@@ -320,6 +320,18 @@ describe('single quarantine actions', () => {
     await quarantineRecoverEntry(entry({ has_full_context: false }), vi.fn());
     expect(toasts[0].message).toContain('Import page');
   });
+
+  it('surfaces the server error message when approve returns HTTP 4xx/5xx', async () => {
+    server.use(
+      http.post('/api/quarantine/:id/approve', () =>
+        HttpResponse.json({ success: false, error: 'Admin access required' }, { status: 403 }),
+      ),
+    );
+    const onDone = vi.fn();
+    await quarantineApproveEntry(entry(), onDone);
+    expect(onDone).not.toHaveBeenCalled();
+    expect(toasts[0]).toEqual({ message: 'Admin access required', type: 'error' });
+  });
 });
 
 // ── Bulk ──────────────────────────────────────────────────────────────────

@@ -8,6 +8,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayerState } from '../../-engine/engine';
 
 import {
@@ -112,8 +114,13 @@ export function LyricsPanel({ state }: { state: PlayerState }) {
   const item = state.item;
   const trackId = item?.type === 'track' ? item.id : null;
   const queryClient = useQueryClient();
-  const lyrics = useQuery({ ...lyricsQuery(trackId ?? ''), enabled: !!trackId });
-  const sources = useQuery({ ...lyricsSourcesQuery(), enabled: !!trackId });
+  const lyrics = useQuery({
+    ...lyricsQuery(trackId ?? '', item?.missing ? item : null),
+    enabled: !!trackId,
+  });
+  // someone else's, or a song that isn't in the library: read, not changed
+  const guest = visiting() || !!item?.missing;
+  const sources = useQuery({ ...lyricsSourcesQuery(), enabled: !!trackId && !guest });
 
   const [offsetMs, setOffsetMs] = useState(0);
   const [showOffset, setShowOffset] = useState(false);
@@ -370,7 +377,7 @@ export function LyricsPanel({ state }: { state: PlayerState }) {
               {hideSub ? 'Show translation' : 'Hide translation'}
             </button>
           ) : null}
-          {lines.length && nonLatin ? (
+          {lines.length && nonLatin && !guest ? (
             <button
               type="button"
               className={s.lyricsSubToggle}
@@ -392,7 +399,7 @@ export function LyricsPanel({ state }: { state: PlayerState }) {
               {busyTrans ? 'Translating…' : showAiTrans ? 'Hide AI translation' : 'Translate'}
             </button>
           ) : null}
-          {lines.length ? (
+          {lines.length && !guest ? (
             <button
               type="button"
               className={s.lyricsSubToggle}

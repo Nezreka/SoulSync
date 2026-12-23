@@ -8,6 +8,8 @@
  * (1757) and the batch modal (1767-2034) — each read end to end first.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** `setTimeout(..., 400)` (1341). The search ALSO resets to page 1 (1342). */
 export const YOUR_ALBUMS_SEARCH_DEBOUNCE_MS = 400;
 
@@ -71,11 +73,23 @@ export function missingAlbumsOutcome(
   data: { success?: boolean; albums?: YourAlbum[] } | null | undefined,
 ): MissingOutcome {
   if (!data?.success || !data.albums || data.albums.length === 0) {
-    return { kind: 'none', message: MISSING_NONE, toast: 'info' };
+    return {
+      kind: 'none',
+      message: i18nT('discover.yourAlbums.missingNone', {
+        defaultValue: 'No missing albums to download',
+      }),
+      toast: 'info',
+    };
   }
   const missing = data.albums.filter((a) => !a.in_library);
   if (missing.length === 0) {
-    return { kind: 'all-owned', message: MISSING_ALL_OWNED, toast: 'success' };
+    return {
+      kind: 'all-owned',
+      message: i18nT('discover.yourAlbums.missingAllOwned', {
+        defaultValue: 'All albums are already in your library!',
+      }),
+      toast: 'success',
+    };
   }
   return { kind: 'open', missing };
 }
@@ -101,7 +115,10 @@ export function prepareBatchRows(missingAlbums: YourAlbum[]): BatchRow[] {
 
 /** `${rows.length} albums missing from your library` (1796). */
 export function batchModalSubtitle(rowCount: number): string {
-  return `${rowCount} albums missing from your library`;
+  return i18nT('discover.yourAlbums.batchModalSubtitle', {
+    count: rowCount,
+    defaultValue: '{{count}} albums missing from your library',
+  });
 }
 
 /**
@@ -119,7 +136,12 @@ export function batchCardMeta(row: BatchRow): string {
   return (
     artistName +
     (year ? ' · ' + year : '') +
-    (tracks ? ' · ' + tracks + ' tracks' : '') +
+    (tracks
+      ? i18nT('discover.yourAlbums.batchTracksSuffix', {
+          count: tracks,
+          defaultValue: ' · {{count}} tracks',
+        })
+      : '') +
     (src ? ' · ' + src : '')
   );
 }
@@ -154,11 +176,30 @@ export const BATCH_SUBMIT_IDLE = 'Select albums';
 export function batchFooter(selected: { total_tracks?: number }[]): BatchFooter {
   const releases = selected.length;
   const tracks = selected.reduce((sum, r) => sum + (Number(r.total_tracks) || 0), 0);
+  const releasesText = i18nT('discover.yourAlbums.batchFooterAlbums', {
+    count: releases,
+    defaultValue: '{{count}} albums',
+    defaultValue_one: '{{count}} album',
+  });
+  const tracksText = tracks
+    ? i18nT('discover.yourAlbums.batchTracksSuffix', {
+        count: tracks,
+        defaultValue: ' · {{count}} tracks',
+      })
+    : '';
   return {
     releases,
     tracks,
-    info: `${releases} album${releases !== 1 ? 's' : ''}${tracks ? ' · ' + tracks + ' tracks' : ''}`,
-    submitText: releases > 0 ? `Add ${releases} to Wishlist` : BATCH_SUBMIT_IDLE,
+    info: `${releasesText}${tracksText}`,
+    submitText:
+      releases > 0
+        ? i18nT('discover.yourAlbums.batchSubmitAdd', {
+            count: releases,
+            defaultValue: 'Add {{count}} to Wishlist',
+          })
+        : i18nT('discover.yourAlbums.batchSubmitIdle', {
+            defaultValue: 'Select albums',
+          }),
     submitDisabled: releases === 0,
   };
 }
@@ -228,7 +269,10 @@ export const BATCH_DONE_TEXT = 'Done';
 export function initialBatchProgress(selected: BatchRow[]): BatchProgressState {
   const items: BatchProgressState['items'] = {};
   for (const row of selected) {
-    items[batchProgressKey(row._src)] = { status: 'waiting', text: BATCH_WAITING_TEXT };
+    items[batchProgressKey(row._src)] = {
+      status: 'waiting',
+      text: i18nT('discover.yourAlbums.batchWaitingText', { defaultValue: 'Waiting...' }),
+    };
   }
   return { totalAdded: 0, totalSkipped: 0, items };
 }
@@ -270,11 +314,18 @@ export function reduceBatchEvent(
   if (!matching) return state;
   const key = batchProgressKey(matching._src);
   if (event.status === 'done') {
-    const text = `${event.tracks_added || 0} added · ${event.tracks_skipped || 0} skipped`;
+    const text = i18nT('discover.yourAlbums.batchAddedSkipped', {
+      defaultValue: '{{added}} added · {{skipped}} skipped',
+      added: event.tracks_added || 0,
+      skipped: event.tracks_skipped || 0,
+    });
     return { ...state, items: { ...state.items, [key]: { status: 'done', text } } };
   }
   if (event.status === 'error') {
-    const text = `Error: ${event.message || 'unknown'}`;
+    const text = i18nT('discover.yourAlbums.errorWithMessage', {
+      defaultValue: 'Error: {{error}}',
+      error: event.message || i18nT('discover.yourAlbums.unknown', { defaultValue: 'unknown' }),
+    });
     return { ...state, items: { ...state.items, [key]: { status: 'error', text } } };
   }
   return state;
@@ -300,8 +351,15 @@ export function batchSummary(state: BatchProgressState): {
   toastLevel: 'success' | 'info';
 } {
   return {
-    info: `${state.totalAdded} tracks added to wishlist · ${state.totalSkipped} skipped`,
-    toast: `${state.totalAdded} tracks added to wishlist`,
+    info: i18nT('discover.yourAlbums.batchSummaryInfo', {
+      count: state.totalAdded,
+      defaultValue: '{{count}} tracks added to wishlist · {{skipped}} skipped',
+      skipped: state.totalSkipped,
+    }),
+    toast: i18nT('discover.yourAlbums.batchSummaryToast', {
+      count: state.totalAdded,
+      defaultValue: '{{count}} tracks added to wishlist',
+    }),
     toastLevel: state.totalAdded > 0 ? 'success' : 'info',
   };
 }
@@ -433,16 +491,37 @@ export function initialSourcesState(enabled: string[]): Record<string, boolean> 
  * added to the list without a hint.
  */
 export const DISCONNECTED_HINTS: Record<string, string> = {
-  spotify: 'Spotify not connected — log in at Settings → Connections first',
-  tidal: 'Tidal not connected — set up Tidal in Settings → Connections first',
-  deezer: 'Deezer not connected — log in or set ARL token at Settings → Connections first',
-  discogs:
-    'Discogs not connected — paste your personal access token at Settings → Connections first',
+  get spotify() {
+    return i18nT('discover.yourAlbums.disconnectedHintSpotify', {
+      defaultValue: 'Spotify not connected — log in at Settings → Connections first',
+    });
+  },
+  get tidal() {
+    return i18nT('discover.yourAlbums.disconnectedHintTidal', {
+      defaultValue: 'Tidal not connected — set up Tidal in Settings → Connections first',
+    });
+  },
+  get deezer() {
+    return i18nT('discover.yourAlbums.disconnectedHintDeezer', {
+      defaultValue:
+        'Deezer not connected — log in or set ARL token at Settings → Connections first',
+    });
+  },
+  get discogs() {
+    return i18nT('discover.yourAlbums.disconnectedHintDiscogs', {
+      defaultValue:
+        'Discogs not connected — paste your personal access token at Settings → Connections first',
+    });
+  },
 };
 
 export function disconnectedHint(id: string): string {
   return (
-    DISCONNECTED_HINTS[id] || `${id} not connected — set it up in Settings → Connections first`
+    DISCONNECTED_HINTS[id] ||
+    i18nT('discover.yourAlbums.disconnectedHintGeneric', {
+      defaultValue: '{{id}} not connected — set it up in Settings → Connections first',
+      id,
+    })
   );
 }
 
@@ -488,6 +567,11 @@ export const SOURCE_DISPLAY_NAMES: Record<string, string> = {
 };
 
 export function savedSourcesSubtitle(enabled: string[]): string {
-  const names = enabled.map((s) => SOURCE_DISPLAY_NAMES[s] || s).join(' and ');
-  return `Albums you’ve saved on ${names}`;
+  const names = enabled
+    .map((s) => SOURCE_DISPLAY_NAMES[s] || s)
+    .join(i18nT('discover.yourAlbums.listAnd', { defaultValue: ' and ' }));
+  return i18nT('discover.yourAlbums.savedSourcesSubtitle', {
+    defaultValue: 'Albums you’ve saved on {{sources}}',
+    sources: names,
+  });
 }

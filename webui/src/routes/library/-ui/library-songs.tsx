@@ -18,13 +18,16 @@ import {
   bulkDeleteSongsRequest,
   deleteLibraryTrackRequest,
   fetchMatchingSongIds,
+  fetchSelectedSongs,
   librarySongsQueryOptions,
   matchParts,
   readSongsResponse,
+  SELECTED_LIMIT,
   songMeta,
   songPlaylistTrack,
   songQueueTrack,
 } from '../-library-v2.songs';
+import { useLeftOut } from '../../../features/left-out/left-out';
 import { ActionMenu } from '../../artist-detail/-ui/action-menu';
 import { SmartDeleteDialog, TRACK_DELETE_COPY } from '../../artist-detail/-ui/smart-delete-dialog';
 import { SongCopiesDialog } from './library-song-copies';
@@ -111,22 +114,40 @@ function SongRow({
   onDelete,
 }: RowProps) {
   const navigate = useNavigate({ from: '/library' });
-  const openArtist = () =>
-    void navigate({
-      to: '/artist-detail/$source/$id',
-      params: { source: 'library', id: String(song.artist_id) },
-    });
-  // the album opens over the list, and back on it returns here
+  const artistId = Number(song.artist_id);
   const albumId = Number(song.album_id);
   const prefsQuery = useQuery(libraryV2UiPreferencesQueryOptions());
+  const artistHeader = prefsQuery.data?.artist_page?.header ?? 'rich';
+  const artistSearch = <T extends Record<string, unknown>>(previous: T) => ({
+    ...previous,
+    artist: artistId,
+    album: undefined,
+    releases: 'library' as const,
+    releaseView: undefined,
+    header: artistHeader,
+  });
+  const openArtist = () =>
+    artistId
+      ? void navigate({ search: (previous) => artistSearch(previous) })
+      : void navigate({
+          to: '/artist-detail/$source/$id',
+          params: { source: 'library', id: String(song.artist_id) },
+        });
   const quality = formatQuality(song, qualityParts(prefsQuery.data));
+  const taste = useLeftOut({ kind: 'track', name: song.title, artist: song.artist_name });
   const playable = Boolean(song.file_path);
 
   // the row plays; while songs are ticked it ticks instead, the way a
-  // selection works everywhere else. its own buttons and links do their thing
+  // selection works everywhere else. an unowned catalogue hit opens its album
+  // so you can wishlist or search for it. its own buttons and links do their thing
   const activate = (event: { shiftKey: boolean }) => {
-    if (selecting) onToggleSelect(event);
-    else if (playable) onPlay();
+    if (selecting) {
+      if (playable) onToggleSelect(event);
+    } else if (playable) {
+      onPlay();
+    } else if (albumId) {
+      void navigate({ search: (previous) => ({ ...previous, album: albumId }) });
+    }
   };
   const fromControl = (target: EventTarget) =>
     (target as HTMLElement).closest('button, a, input, [role="button"], [role="menu"]') !== null;
@@ -137,6 +158,7 @@ function SongRow({
       data-song-id={song.id}
       data-selected={selected || undefined}
       data-playing={nowPlaying.here || undefined}
+      data-unowned={!playable || undefined}
       tabIndex={0}
       aria-label={`${song.title} by ${song.artist_name}`}
       onClick={(e: MouseEvent) => {
@@ -147,23 +169,25 @@ function SongRow({
         if (e.key === 'Enter') {
           e.preventDefault();
           activate(e);
-        } else if (e.key === ' ') {
+        } else if (e.key === ' ' && playable) {
           e.preventDefault();
           onToggleSelect(e);
         }
       }}
     >
-      <input
-        type="checkbox"
-        className={styles.check}
-        checked={selected}
-        aria-label={`Select ${song.title}`}
-        onChange={() => undefined}
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleSelect(e);
-        }}
-      />
+      {playable ? (
+        <input
+          type="checkbox"
+          className={styles.check}
+          checked={selected}
+          aria-label={`Select ${song.title}`}
+          onChange={() => undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSelect(e);
+          }}
+        />
+      ) : null}
       <button
         type="button"
         className={styles.art}
@@ -210,7 +234,18 @@ function SongRow({
           ) : null}
         </div>
         <div className={styles.meta}>
-          <Marked text={song.artist_name} query={query} />
+          {artistId ? (
+            <Link
+              className={styles.artist}
+              from="/library"
+              to="/library"
+              search={(previous) => artistSearch(previous)}
+            >
+              <Marked text={song.artist_name} query={query} />
+            </Link>
+          ) : (
+            <Marked text={song.artist_name} query={query} />
+          )}
           <span className={styles.dot}>·</span>
           <Link
             className={styles.album}
@@ -231,6 +266,17 @@ function SongRow({
       {quality.label ? (
         <span className={styles.quality} title={quality.title}>
           {quality.label}
+        </span>
+      ) : !playable ? (
+        <span
+          className={`${styles.status}${song.wishlisted ? ` ${styles.statusWishlisted}` : ''}`}
+          title={
+            song.wishlisted
+              ? 'On your wishlist, not downloaded yet'
+              : 'In your library catalogue, not downloaded yet'
+          }
+        >
+          {song.wishlisted ? 'Wishlisted' : 'Not downloaded'}
         </span>
       ) : (
         <span />
@@ -276,7 +322,10 @@ function SongRow({
             ...(song.copies > 1
               ? [{ key: 'copies', label: `Compare ${song.copies} copies`, onSelect: onCompare }]
               : []),
-            ...(isAdmin
+            ...(taste.offered
+              ? [{ key: 'left-out', label: taste.label, onSelect: () => void taste.toggle() }]
+              : []),
+            ...(isAdmin && playable
               ? [
                   {
                     key: 'delete',
@@ -406,6 +455,40 @@ export function LibrarySongList({
     return out;
   }, [pageById, selected]);
   const isLiked = (song: LibrarySong) => likes.get(String(song.id)) ?? Boolean(song.liked);
+  // "select all matching" ticks songs the list never loaded
+  const rowsMissing = picked.length < selected.size;
+  const allLiked = Array.from(selected).every(
+    (id) => likes.get(id) ?? Boolean(pageById.get(id)?.liked),
+  );
+  const [gathering, setGathering] = useState(false);
+
+  /** do something with every ticked song, the ones the list never loaded too */
+  const withPicked = async (act: (songs: LibrarySong[]) => unknown) => {
+    if (!search || !rowsMissing) {
+      act(picked);
+      return;
+    }
+    setGathering(true);
+    try {
+      const found = await fetchSelectedSongs(search, selected);
+      const have = new Set(found.map((s) => String(s.id)));
+      const all = [...found, ...picked.filter((s) => !have.has(String(s.id)))];
+      if (selected.size > SELECTED_LIMIT) {
+        window.showToast?.(
+          `${selected.size.toLocaleString()} songs selected, using the first ${SELECTED_LIMIT.toLocaleString()}`,
+          'info',
+        );
+      }
+      act(all.slice(0, SELECTED_LIMIT));
+    } catch (error) {
+      window.showToast?.(
+        `Couldn't load the selected songs: ${error instanceof Error ? error.message : 'unknown error'}`,
+        'error',
+      );
+    } finally {
+      setGathering(false);
+    }
+  };
 
   const toggle = (index: number, shiftKey: boolean) => {
     setKnownById((prev) => {
@@ -419,7 +502,10 @@ export function LibrarySongList({
       const at = anchor === null ? -1 : songs.findIndex((s) => String(s.id) === anchor);
       if (shiftKey && at >= 0) {
         const [from, to] = at < index ? [at, index] : [index, at];
-        for (let i = from; i <= to; i += 1) next.add(String(songs[i].id));
+        // a range never takes an unowned search hit: no file, nothing to delete
+        for (let i = from; i <= to; i += 1) {
+          if (songs[i].file_path) next.add(String(songs[i].id));
+        }
       } else if (next.has(id)) {
         next.delete(id);
       } else {
@@ -430,7 +516,8 @@ export function LibrarySongList({
     setAnchor(String(songs[index].id));
   };
 
-  const allOnPageSelected = songs.length > 0 && songs.every((s) => selected.has(String(s.id)));
+  const owned = songs.filter((s) => s.file_path);
+  const allOnPageSelected = owned.length > 0 && owned.every((s) => selected.has(String(s.id)));
 
   const togglePage = () => {
     setKnownById((prev) => {
@@ -441,9 +528,9 @@ export function LibrarySongList({
     setSelected((prev) => {
       const next = new Set(prev);
       if (allOnPageSelected) {
-        for (const s of songs) next.delete(String(s.id));
+        for (const s of owned) next.delete(String(s.id));
       } else {
-        for (const s of songs) next.add(String(s.id));
+        for (const s of owned) next.add(String(s.id));
       }
       return next;
     });
@@ -518,10 +605,10 @@ export function LibrarySongList({
       await deleteSongs([target.single], choice);
     } else {
       const ids = target.ids.map((s) => Number.parseInt(s, 10)).filter((n) => Number.isFinite(n));
-      const deleteFiles = choice === 'delete' || choice === 'delete-block';
-      const blacklist = choice === 'delete-block';
+      // the dialog's own choice. it was read as another name and the files stayed
+      const deleteFiles = choice === TRACK_DELETE_COPY.deleteChoice;
       try {
-        const res = await bulkDeleteSongsRequest(ids, { deleteFiles, blacklist });
+        const res = await bulkDeleteSongsRequest(ids, { deleteFiles });
         const n = res.deleted_count ?? ids.length;
         const extras: string[] = [];
         if (res.albums_removed)
@@ -545,7 +632,8 @@ export function LibrarySongList({
   };
 
   const clear = () => setSelected(new Set());
-  const playable = picked.filter((s) => s.file_path);
+  const playable = (list: LibrarySong[]) => list.filter((s) => s.file_path);
+  const nothingToPlay = gathering || (!rowsMissing && !playable(picked).length);
 
   return (
     <>
@@ -580,7 +668,9 @@ export function LibrarySongList({
 
       {selected.size > 0 ? (
         <div className={styles.selectionBar} role="toolbar" aria-label="Selected songs">
-          <span className={styles.selectionCount}>{selected.size.toLocaleString()} selected</span>
+          <span className={styles.selectionCount}>
+            {gathering ? 'Loading songs…' : `${selected.size.toLocaleString()} selected`}
+          </span>
           <button type="button" className={styles.barBtn} onClick={togglePage}>
             {allOnPageSelected ? 'Deselect shown' : 'Select shown'}
           </button>
@@ -597,41 +687,50 @@ export function LibrarySongList({
           <button
             type="button"
             className={styles.barBtn}
-            disabled={!playable.length}
-            onClick={() => {
-              void window.playTrackList?.(playable.map(songQueueTrack), context);
-            }}
+            disabled={nothingToPlay}
+            onClick={() =>
+              void withPicked((list) =>
+                window.playTrackList?.(playable(list).map(songQueueTrack), context),
+              )
+            }
           >
             ▶ Play
           </button>
           <button
             type="button"
             className={styles.barBtn}
-            disabled={!playable.length}
-            onClick={() => window.addTracksToQueue?.(playable.map(songQueueTrack))}
+            disabled={nothingToPlay}
+            onClick={() =>
+              void withPicked((list) =>
+                window.addTracksToQueue?.(playable(list).map(songQueueTrack)),
+              )
+            }
           >
             Add to queue
           </button>
           <button
             type="button"
             className={styles.barBtn}
-            disabled={!picked.length}
-            onClick={(e) =>
-              openAddToPlaylist(
-                picked.map(songPlaylistTrack).filter((t): t is UserPlaylistTrack => t !== null),
-                e.currentTarget,
-              )
-            }
+            disabled={gathering}
+            onClick={(e) => {
+              const button = e.currentTarget;
+              void withPicked((list) =>
+                openAddToPlaylist(
+                  list.map(songPlaylistTrack).filter((t): t is UserPlaylistTrack => t !== null),
+                  button,
+                ),
+              );
+            }}
           >
             Add to playlist
           </button>
           <button
             type="button"
             className={styles.barBtn}
-            disabled={!picked.length}
-            onClick={() => void setLiked(picked, !picked.every(isLiked))}
+            disabled={gathering}
+            onClick={() => void withPicked((list) => setLiked(list, !allLiked))}
           >
-            {picked.length > 0 && picked.every(isLiked) ? 'Unlike' : '♥ Like'}
+            {allLiked ? 'Unlike' : '♥ Like'}
           </button>
           {isAdmin ? (
             <button
@@ -668,6 +767,12 @@ export function LibrarySongList({
                   deleteDesc:
                     'Delete their audio files, clean up leftover artwork/lyrics, empty folders, and empty albums or artists.',
                 }
+          }
+          what={
+            // one row with several files loses only the file it shows
+            (deleting.single?.file_ids?.length ?? 0) > 1
+              ? undefined
+              : { track_ids: deleting.ids.map(Number).filter(Number.isInteger) }
           }
           onChoose={(choice) => void remove(choice)}
           onClose={() => setDeleting(null)}

@@ -601,7 +601,8 @@ def default_payload(db) -> Dict[str, Any]:
 # them. video too (#2523): a music-only install kept scanning the jellyfin
 # video libraries, making preview thumbnails and hunting skip markers because
 # the video side inherits the music server's address
-BACKGROUND_FEATURES = ("podcasts", "audiobooks", "video")
+# games too (#2783): its download monitor ran on every install
+BACKGROUND_FEATURES = ("podcasts", "audiobooks", "video", "games")
 _PAUSED_KEY = "ui_features_paused"
 
 
@@ -618,6 +619,8 @@ def feature_for_automation(auto: Optional[Dict[str, Any]]) -> Optional[str]:
     # overlays, repair) is video_*
     if action.startswith("video_") or trigger.startswith("video_"):
         return "video"
+    if action.startswith("games_") or trigger.startswith("games_"):
+        return "games"
     return None
 
 
@@ -672,22 +675,70 @@ def set_paused(db, feature: str, paused: bool) -> List[str]:
     db.set_metadata(_PAUSED_KEY, json.dumps(clean))
     if load_paused(db) != clean:
         raise RuntimeError("couldn't save the background pause")
-    if feature == "video":
-        try:
-            from core.video import background_gate
-            background_gate.forget()
-        except Exception:  # noqa: BLE001 - the cache times out on its own
-            logger.debug("video pause cache not cleared", exc_info=True)
+    if not paused:
+        # the admin's switch is the one thing that turns a side back on
+        _set_latched(db, feature, False)
+    # the side's workers start or stop now, no restart (#2783)
+    try:
+        from core import sides
+        sides.changed()
+    except Exception:  # noqa: BLE001 - the reconcile catches it within a minute
+        logger.debug("sides not nudged", exc_info=True)
     return clean
+
+
+# the sides that went off for the server (#2783). a side goes off when an
+# admin paused it and every profile hid it; from then on only the admin's
+# switch turns it back on. a member showing it again in their own picker
+# changes their view, never the server (their links say it's turned off).
+_LATCH_KEY = "sides_off_for_server"
+
+
+def _latched(db) -> List[str]:
+    try:
+        raw = db.get_metadata(_LATCH_KEY)
+        got = set(json.loads(raw)) if raw else set()
+    except Exception:  # noqa: BLE001 - unreadable: the pause and the hides decide
+        return []
+    return [f for f in BACKGROUND_FEATURES if f in got]
+
+
+def _set_latched(db, feature: str, on: bool) -> None:
+    now = set(_latched(db))
+    if (feature in now) == on:
+        return
+    if on:
+        now.add(feature)
+    else:
+        now.discard(feature)
+    try:
+        db.set_metadata(_LATCH_KEY, json.dumps([f for f in BACKGROUND_FEATURES if f in now]))
+    except Exception:  # noqa: BLE001 - the next check tries again
+        logger.debug("side latch not saved", exc_info=True)
 
 
 def background_paused(db, feature: Optional[str]) -> bool:
     """the engine's question: skip this part's jobs right now? the admin asked
-    AND nobody uses it. a profile switching it back on resumes it with no
-    second step."""
+    AND nobody uses it. before it went off, a profile switching it back on
+    resumes it with no second step; once it's off for the server (#2783) only
+    the admin's switch does."""
     if feature not in BACKGROUND_FEATURES:
         return False
-    return feature in load_paused(db) and everyone_hid(db, feature)
+    if feature not in load_paused(db):
+        return False
+    if feature in _latched(db):
+        return True
+    if everyone_hid(db, feature):
+        _set_latched(db, feature, True)
+        return True
+    return False
+
+
+def side_off(db, side: str) -> bool:
+    """is this side off for the whole server (#2783)? every profile hid it
+    and an admin paused its jobs: then nothing of it starts, not just its
+    automations (core.sides). music never is."""
+    return background_paused(db, side)
 
 
 _SETUP_PAUSE_KEY = "ui_features_paused_from_setup"
@@ -742,9 +793,14 @@ def pause_from_setup(db, purposes: Any, *, video_in_use: bool = False,
 
 
 def background_state(db) -> Dict[str, Dict[str, bool]]:
+    """per side: paused by an admin, hidden by everyone, and so off for the
+    server (#2783: nothing of it runs)."""
     paused = set(load_paused(db))
-    return {f: {"paused": f in paused, "everyone_hid": everyone_hid(db, f)}
-            for f in BACKGROUND_FEATURES}
+    out = {}
+    for f in BACKGROUND_FEATURES:
+        hid = everyone_hid(db, f)
+        out[f] = {"paused": f in paused, "everyone_hid": hid, "off": side_off(db, f)}
+    return out
 
 
 def payload(off: Iterable[str], chosen: bool = True, *, locked: bool = False,
@@ -773,5 +829,5 @@ __all__ = ["FEATURES", "FEATURE_IDS", "GROUPS", "PRESETS", "normalize_off", "pre
            "is_locked", "set_locked", "reset", "profile_payload", "default_payload",
            "admin_set_off", "own_off", "carry_over_2157", "save_admin_off", "admin_lock", "reset_own", "admin_payload",
            "BACKGROUND_FEATURES", "feature_for_automation", "everyone_hid", "load_paused",
-           "set_paused", "background_paused", "background_state", "pause_from_setup",
+           "set_paused", "background_paused", "side_off", "background_state", "pause_from_setup",
            "payload"]

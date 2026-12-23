@@ -403,6 +403,31 @@ class VideoEnrichmentEngine:
             self._backfill_ratings("movie", movie_id)
         return {"ok": True}
 
+    def item_trailer(self, kind, item_id) -> str | None:
+        """a library title's tmdb trailer key, off the same cached extras the
+        detail page reads (one tmdb call per title per half hour). None
+        without tmdb, a match or a trailer. the tv home's hero preview
+        (core/player/hero_preview.py) asks this on every rest"""
+        w = self.workers.get("tmdb")
+        if not w or not w.enabled:
+            return None
+        info = (self.db.movie_match_info(item_id) if kind == "movie"
+                else self.db.show_match_info(item_id))
+        if not info or not info.get("tmdb_id"):
+            return None
+        key = ("extras", kind, info["tmdb_id"], self._region())
+        cached = self._cache_get(key)
+        if cached is None:
+            try:
+                cached = w.client.extras(kind, info["tmdb_id"], region=key[3]) or {}
+                self._cache_put(key, cached)
+            except Exception:
+                logger.exception("item_trailer failed for %s %s", kind, item_id)
+                return None
+        trailer = cached.get("trailer") if isinstance(cached, dict) else None
+        k = trailer.get("key") if isinstance(trailer, dict) else None
+        return str(k) if k else None
+
     def item_extras(self, kind, item_id, watcher=None) -> dict:
         """Live TMDB extras (trailer / where-to-watch / similar) for the detail
         page. Not cached — fetched per view so providers stay current. For an
@@ -716,6 +741,21 @@ class VideoEnrichmentEngine:
                 logger.exception("person photo lookup failed (%s)", name)
                 return None
         return hit or None
+
+    def clean_backdrop(self, kind, tmdb_id) -> str | None:
+        """TMDB's best backdrop with no words in it: its url, "" when TMDB has
+        none, None when TMDB can't say (off, no id, a failed call): the caller
+        keeps "" and asks again on None"""
+        if not tmdb_id:
+            return None
+        w = self.workers.get("tmdb")
+        if not w or not getattr(w, "enabled", False) or not hasattr(w.client, "clean_backdrop"):
+            return None
+        try:
+            return w.client.clean_backdrop(kind, int(tmdb_id)) or ""
+        except Exception:   # noqa: BLE001 - asked again next time
+            logger.debug("clean backdrop lookup failed (%s %s)", kind, tmdb_id, exc_info=True)
+            return None
 
     def title_logo(self, kind, tmdb_id) -> str | None:
         """A title's logo/wordmark art for the Discover hero — day-cached

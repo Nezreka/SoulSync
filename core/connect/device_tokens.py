@@ -162,12 +162,40 @@ def switch_profile(db, device_id: int, profile_id: int) -> bool:
         return cur.rowcount > 0
 
 
+def sign_out(db, device_id: int, *, now: Optional[float] = None) -> bool:
+    """the device leaves its profile and is back at its pick (a sign-in in
+    login mode, #2846), with a fresh PICK_WINDOW to make it in; its token stays"""
+    now = time.time() if now is None else now
+    with _conn(db) as conn:
+        cur = conn.execute(
+            "UPDATE device_tokens SET profile_id = NULL, pick_deadline = ? "
+            "WHERE id = ? AND profile_id IS NOT NULL AND revoked_at IS NULL",
+            (now + PICK_WINDOW, device_id))
+        conn.commit()
+        return cur.rowcount > 0
+
+
 def revoke(db, device_id: int) -> bool:
     with _conn(db) as conn:
         cur = conn.execute("UPDATE device_tokens SET revoked_at = CURRENT_TIMESTAMP "
                            "WHERE id = ? AND revoked_at IS NULL", (int(device_id),))
         conn.commit()
         return cur.rowcount > 0
+
+
+def revoke_many(db, device_ids: List[int]) -> List[Dict[str, Any]]:
+    """unpair these, in one go: the rows it unpaired (id, name), without the
+    ones that were already gone"""
+    done: List[Dict[str, Any]] = []
+    with _conn(db) as conn:
+        for device_id in dict.fromkeys(int(i) for i in device_ids):
+            row = conn.execute("SELECT id, name FROM device_tokens WHERE id = ? AND revoked_at IS NULL",
+                               (device_id,)).fetchone()
+            if row and conn.execute("UPDATE device_tokens SET revoked_at = CURRENT_TIMESTAMP "
+                                    "WHERE id = ? AND revoked_at IS NULL", (device_id,)).rowcount > 0:
+                done.append(dict(row))
+        conn.commit()
+    return done
 
 
 def revoke_for_profile(db, profile_id: int) -> int:
@@ -248,5 +276,5 @@ def _reset_for_tests() -> None:
 
 __all__ = ["TOKEN_PREFIX", "PICK_WINDOW", "SCOPE_PLAYBACK", "KIND_MUSIC", "KINDS", "ensure_tables",
            "hash_token", "new_token", "looks_like_token", "state_of", "LIVE", "UNPROFILED", "EXPIRED",
-           "REVOKED", "create", "find", "get", "pick_profile", "revoke", "revoke_for_profile", "rename",
+           "REVOKED", "create", "find", "get", "pick_profile", "revoke", "revoke_many", "revoke_for_profile", "rename",
            "list_devices", "sweep_expired", "touch", "public_row"]

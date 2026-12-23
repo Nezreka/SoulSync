@@ -13,6 +13,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { PlaylistPreviewModal } from '@/routes/search/-ui/playlist-preview-modal';
 
 import {
@@ -34,6 +35,7 @@ function PlaylistCard({
   playlist: DeezerEditorialPlaylist;
   onOpen: (p: DeezerEditorialPlaylist) => void;
 }) {
+  const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
   const tracks = playlist.track_count;
   return (
@@ -41,7 +43,12 @@ function PlaylistCard({
       type="button"
       className="ya-card discover-album-card"
       title={`${playlist.title} — ${playlist.creator}`}
-      aria-label={`${playlist.title} by ${playlist.creator}, ${tracks} tracks`}
+      aria-label={t('discover.deezerShelf.cardAria', {
+        defaultValue: '{{title}} by {{creator}}, {{count}} tracks',
+        title: playlist.title,
+        creator: playlist.creator,
+        count: tracks,
+      })}
       onClick={() => onOpen(playlist)}
     >
       <div className="ya-card-img">
@@ -54,7 +61,14 @@ function PlaylistCard({
       <div className="ya-card-info">
         <div className="ya-card-name">{playlist.title}</div>
         <div className="ya-card-sub">
-          {`${playlist.creator}${tracks ? ` · ${tracks} tracks` : ''}`}
+          {`${playlist.creator}${
+            tracks
+              ? t('discover.deezerShelf.tracksSuffix', {
+                  defaultValue: ' · {{count}} tracks',
+                  count: tracks,
+                })
+              : ''
+          }`}
         </div>
       </div>
     </button>
@@ -62,6 +76,7 @@ function PlaylistCard({
 }
 
 export function DeezerEditorialShelf() {
+  const { t } = useTranslation();
   const [genres, setGenres] = useState<DeezerEditorialGenre[]>([]);
   const [genreId, setGenreId] = useState<number>(DEFAULT_GENRE);
   const [query, setQuery] = useState('');
@@ -109,8 +124,10 @@ export function DeezerEditorialShelf() {
   return (
     <DiscoverSection
       id="deezer-editorial"
-      title="From Deezer's editors"
-      subtitle="Curated playlists, straight from Deezer. Pick one to see what's in it."
+      title={t('discover.deezerShelf.title', { defaultValue: "From Deezer's editors" })}
+      subtitle={t('discover.deezerShelf.subtitle', {
+        defaultValue: "Curated playlists, straight from Deezer. Pick one to see what's in it.",
+      })}
       count={playlists.length}
       loaded={!loading}
       actions={
@@ -119,12 +136,20 @@ export function DeezerEditorialShelf() {
             type="search"
             className="dz-ed-search"
             value={query}
-            placeholder="Search Deezer playlists…"
-            aria-label="Search Deezer playlists"
+            placeholder={t('discover.deezerShelf.searchPlaceholder', {
+              defaultValue: 'Search Deezer playlists…',
+            })}
+            aria-label={t('discover.deezerShelf.searchAria', {
+              defaultValue: 'Search Deezer playlists',
+            })}
             onChange={(event) => setQuery(event.target.value)}
           />
           {genres.length > 0 ? (
-            <div className="dz-ed-genres" role="tablist" aria-label="Deezer genres">
+            <div
+              className="dz-ed-genres"
+              role="tablist"
+              aria-label={t('discover.deezerShelf.genresAria', { defaultValue: 'Deezer genres' })}
+            >
               {genres.map((g) => (
                 <button
                   key={g.id}
@@ -149,14 +174,23 @@ export function DeezerEditorialShelf() {
     >
       {loading && playlists.length === 0 ? (
         <div className="discover-empty">
-          <p>{searching ? 'Searching Deezer…' : 'Loading Deezer playlists…'}</p>
+          <p>
+            {searching
+              ? t('discover.deezerShelf.searching', { defaultValue: 'Searching Deezer…' })
+              : t('discover.deezerShelf.loading', { defaultValue: 'Loading Deezer playlists…' })}
+          </p>
         </div>
       ) : playlists.length === 0 ? (
         <div className="discover-empty">
           <p>
             {searching
-              ? `No Deezer playlists match “${query.trim()}”.`
-              : 'Could not reach Deezer just now.'}
+              ? t('discover.deezerShelf.noMatch', {
+                  defaultValue: 'No Deezer playlists match “{{query}}”.',
+                  query: query.trim(),
+                })
+              : t('discover.deezerShelf.unreachable', {
+                  defaultValue: 'Could not reach Deezer just now.',
+                })}
           </p>
         </div>
       ) : (

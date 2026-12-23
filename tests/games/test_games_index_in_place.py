@@ -29,7 +29,7 @@ def _collection(root: Path) -> Path:
     (snes / "images").mkdir()
     (snes / "images" / "Alpha.png").write_bytes(b"x")
     (root / "roms" / "megadrive").mkdir()
-    (root / "roms" / "xbox").mkdir()
+    (root / "roms" / "xbox-one").mkdir()
     (root / "roms" / "mystuff").mkdir()
     return root
 
@@ -44,7 +44,7 @@ def test_platform_folders_map_by_preset_and_by_choice(tmp_path: Path) -> None:
     root = _collection(tmp_path)
     found = {f["folder"]: f for f in detect_platforms(root)["folders"]}
     assert found["snes"]["system"] == "snes" and found["megadrive"]["system"] == "genesis"
-    assert found["xbox"]["state"] == "unsupported" and found["mystuff"]["state"] == "unknown"
+    assert found["xbox-one"]["state"] == "unsupported" and found["mystuff"]["state"] == "unknown"
     mine = {f["folder"]: f for f in detect_platforms(root, {"mystuff": "snes", "snes": ""})["folders"]}
     assert mine["mystuff"]["system"] == "snes" and mine["snes"]["state"] == "skipped"
 
@@ -87,5 +87,5 @@ def test_index_in_place_records_plays_and_never_writes(
 
 
 def test_the_folder_map_setting_keeps_only_real_consoles(library: GamesLibrary) -> None:
-    library.settings.update({"platform_folder_map": {"mystuff": "snes", "junk": "xbox", "skipme": ""}})
+    library.settings.update({"platform_folder_map": {"mystuff": "snes", "junk": "xbox-one", "skipme": ""}})
     assert library.settings.platform_folder_map == {"mystuff": "snes", "junk": "", "skipme": ""}

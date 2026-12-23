@@ -14,10 +14,11 @@
 import { useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import type { MirroredPlaylistRow } from '../-sync.mirrored';
 
-import { SOURCE_REF_REQUIRED, sourceRefLabel, sourceRefPrompt } from '../-sync.pipeline';
+import { sourceRefLabel, sourceRefPrompt, sourceRefRequiredText } from '../-sync.pipeline';
 import styles from './source-ref-modal.module.css';
 
 export interface SourceRefModalProps {
@@ -30,12 +31,13 @@ export interface SourceRefModalProps {
 }
 
 export function SourceRefModal({ row, currentRef, onClose, onSubmit }: SourceRefModalProps) {
+  const { t } = useTranslation();
   const [value, setValue] = useState(currentRef);
 
   const submit = () => {
     const trimmed = value.trim();
     if (!trimmed) {
-      window.showToast?.(SOURCE_REF_REQUIRED, 'error');
+      window.showToast?.(sourceRefRequiredText(), 'error');
       return;
     }
     onSubmit(trimmed);
@@ -53,7 +55,12 @@ export function SourceRefModal({ row, currentRef, onClose, onSubmit }: SourceRef
       aria-label={sourceRefPrompt(row.source, row.name ?? '')}
     >
       <div className={styles.title}>{sourceRefPrompt(row.source, row.name ?? '')}</div>
-      <div className={styles.hint}>The {sourceRefLabel(row.source)} this mirror re-syncs from.</div>
+      <div className={styles.hint}>
+        {t('sync.import.sourceRefHint', {
+          defaultValue: 'The {{source}} this mirror re-syncs from.',
+          source: sourceRefLabel(row.source),
+        })}
+      </div>
       <input
         className={`mirrored-source-ref-input ${styles.input}`}
         autoFocus
@@ -65,10 +72,10 @@ export function SourceRefModal({ row, currentRef, onClose, onSubmit }: SourceRef
       />
       <div className={styles.actions}>
         <button type="button" className={styles.cancel} onClick={onClose}>
-          Cancel
+          {t('sync.import.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button type="button" className={styles.save} onClick={submit}>
-          Save
+          {t('sync.import.save', { defaultValue: 'Save' })}
         </button>
       </div>
     </DialogFrame>

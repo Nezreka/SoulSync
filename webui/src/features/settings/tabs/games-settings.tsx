@@ -11,7 +11,7 @@
 
 import type { CSSProperties } from 'react';
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type {
   GamesBiosChecklist,
@@ -48,6 +48,8 @@ import {
 import s from '../ui/settings.module.css';
 import { LibPath, checkAttrs, folderChecks, refreshChecks, useSettings } from './library-card';
 import { text } from './source-panels';
+
+const CoreManager = lazy(() => import('@/routes/games/-ui/core-manager'));
 
 interface GamesSettingsSnapshot {
   loaded: boolean;
@@ -398,14 +400,24 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
   const [turnUrl, setTurnUrl] = useState('');
   const [turnUser, setTurnUser] = useState('');
   const [turnCred, setTurnCred] = useState('');
+  const [turnSecret, setTurnSecret] = useState('');
+  const [udpPorts, setUdpPorts] = useState('');
+  const [streamAddress, setStreamAddress] = useState('');
   const [cleared, setCleared] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (setup?.play) {
       setTurnUrl(setup.play.turn_url ?? '');
       setTurnUser(setup.play.turn_username ?? '');
+      setUdpPorts(setup.play.stream_udp_ports ?? '');
+      setStreamAddress(setup.play.stream_advertise_address ?? '');
     }
-  }, [setup?.play?.turn_url, setup?.play?.turn_username]);
+  }, [
+    setup?.play?.turn_url,
+    setup?.play?.turn_username,
+    setup?.play?.stream_udp_ports,
+    setup?.play?.stream_advertise_address,
+  ]);
 
   if (!open) return null;
 
@@ -418,6 +430,8 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
     const payload: Record<string, unknown> = {
       turn_url: turnUrl.trim(),
       turn_username: turnUser.trim(),
+      stream_udp_ports: udpPorts.trim(),
+      stream_advertise_address: streamAddress.trim(),
     };
     const entries: Array<[string, string]> = [
       ['igdb_client_id', igdbId],
@@ -427,6 +441,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
       ['screenscraper_dev_id', ssDevId],
       ['screenscraper_dev_password', ssDevPass],
       ['turn_credential', turnCred],
+      ['turn_secret', turnSecret],
     ];
     for (const [k, v] of entries) {
       if (v) payload[k] = v;
@@ -441,6 +456,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
       setSsDevId('');
       setSsDevPass('');
       setTurnCred('');
+      setTurnSecret('');
       setCleared({});
     }
   };
@@ -620,6 +636,44 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
             }
           />
         </Row>
+        <Row label="TURN shared secret" htmlFor="games-turn-secret" field>
+          <TextField
+            id="games-turn-secret"
+            type="password"
+            value={turnSecret}
+            onChange={(e) => setTurnSecret(e.target.value)}
+            placeholder={
+              setup?.play?.turn_secret_configured
+                ? 'Saved — leave blank to keep (coturn REST secret)'
+                : 'Optional (coturn ephemeral credentials)'
+            }
+          />
+        </Row>
+      </Card>
+
+      <Card
+        title="Streaming from Docker"
+        hint="In Docker's bridge network a game streams from UDP ports your devices can't reach. Publish a range on the container (-p 50000-50019:50000-50019/udp) and enter it here, or run with host networking and leave this blank."
+      >
+        <Row label="Stream UDP ports" htmlFor="games-udp-ports" field>
+          <TextField
+            id="games-udp-ports"
+            value={udpPorts}
+            onChange={(e) => setUdpPorts(e.target.value)}
+            placeholder={setup?.play?.stream_udp_ports_effective || '50000-50019'}
+          />
+        </Row>
+        <Row label="Stream address" htmlFor="games-stream-address" field>
+          <TextField
+            id="games-stream-address"
+            value={streamAddress}
+            onChange={(e) => setStreamAddress(e.target.value)}
+            placeholder={
+              setup?.play?.stream_advertise_address_effective ||
+              'Blank: the address you open SoulSync at'
+            }
+          />
+        </Row>
       </Card>
 
       <div>
@@ -641,6 +695,11 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
   const [seedHours, setSeedHours] = useState(0);
   const [seedRemoveData, setSeedRemoveData] = useState(true);
   const [autoClearSets, setAutoClearSets] = useState(true);
+  const [stallMeta, setStallMeta] = useState(20);
+  const [stallDead, setStallDead] = useState(45);
+  const [stallKbps, setStallKbps] = useState(1);
+  const [stallEtaDays, setStallEtaDays] = useState(0);
+  const [stallAttempts, setStallAttempts] = useState(5);
 
   useEffect(() => {
     if (acq) {
@@ -648,12 +707,22 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
       setSeedHours(Number(acq.seed_time_goal_hours ?? 0));
       setSeedRemoveData(acq.seed_remove_data !== false);
       setAutoClearSets(acq.auto_clear_extracted_sets !== false);
+      setStallMeta(Number(acq.stall_metadata_minutes ?? 20));
+      setStallDead(Number(acq.stall_dead_minutes ?? 45));
+      setStallKbps(Number(acq.stall_min_kbps ?? 1));
+      setStallEtaDays(Number(acq.stall_max_eta_days ?? 0));
+      setStallAttempts(Number(acq.stall_max_attempts ?? 5));
     }
   }, [
     acq?.seed_ratio_goal,
     acq?.seed_time_goal_hours,
     acq?.seed_remove_data,
     acq?.auto_clear_extracted_sets,
+    acq?.stall_metadata_minutes,
+    acq?.stall_dead_minutes,
+    acq?.stall_min_kbps,
+    acq?.stall_max_eta_days,
+    acq?.stall_max_attempts,
   ]);
 
   if (!open) return null;
@@ -724,6 +793,83 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
       </Card>
 
       <Card
+        title="Stuck downloads"
+        hint="A torrent that stops moving is removed from the client, that release is never grabbed again for the game, and the next one is tried. Its data goes too only when it was dead, not just slow, and nothing else uses it. Time SoulSync isn't running never counts. 0 turns a rule off."
+      >
+        <Row
+          label="No metadata after (minutes)"
+          htmlFor="games-stall-meta"
+          help="A magnet that hasn't found its torrent's metadata by then is dead."
+          field
+        >
+          <NumberField
+            id="games-stall-meta"
+            min={0}
+            step={5}
+            value={stallMeta}
+            onChange={(e) => setStallMeta(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </Row>
+        <Row
+          label="Dead or too slow after (minutes)"
+          htmlFor="games-stall-dead"
+          help="No seeds or peers, or too slow on average, for this long. A torrent with peers and data coming in is never given up on."
+          field
+        >
+          <NumberField
+            id="games-stall-dead"
+            min={0}
+            step={5}
+            value={stallDead}
+            onChange={(e) => setStallDead(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </Row>
+        <Row
+          label="Too slow under (KB/s)"
+          htmlFor="games-stall-kbps"
+          help="Averaged over the whole stretch, so a trickle doesn't keep a dead torrent alive."
+          field
+        >
+          <NumberField
+            id="games-stall-kbps"
+            min={0}
+            step={1}
+            value={stallKbps}
+            onChange={(e) => setStallKbps(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </Row>
+        <Row
+          label="Too slow if it would take over (days)"
+          htmlFor="games-stall-eta"
+          help="At its average speed, with no peers to count on. 0 = off (the default); never for a full set."
+          field
+        >
+          <NumberField
+            id="games-stall-eta"
+            min={0}
+            step={1}
+            value={stallEtaDays}
+            onChange={(e) => setStallEtaDays(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </Row>
+        <Row
+          label="Releases to try per search"
+          htmlFor="games-stall-attempts"
+          help="After this many stuck releases the game goes back to the wishlist, waiting for a new release. The next scheduled search tries again."
+          field
+        >
+          <NumberField
+            id="games-stall-attempts"
+            min={0}
+            max={50}
+            step={1}
+            value={stallAttempts}
+            onChange={(e) => setStallAttempts(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </Row>
+      </Card>
+
+      <Card
         title="DAT verification & acquisition invariants"
         hint="Enforced automatically on every wishlist grab and manual release grab."
       >
@@ -759,6 +905,11 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
               seed_time_goal_hours: seedHours,
               seed_remove_data: seedRemoveData,
               auto_clear_extracted_sets: autoClearSets,
+              stall_metadata_minutes: stallMeta,
+              stall_dead_minutes: stallDead,
+              stall_min_kbps: stallKbps,
+              stall_max_eta_days: stallEtaDays,
+              stall_max_attempts: stallAttempts,
             })
           }
         >
@@ -781,6 +932,10 @@ export function GamesQualityView({ open }: { open: boolean }) {
   const [maxSessions, setMaxSessions] = useState(2);
   const [runAhead, setRunAhead] = useState(true);
   const [streamRes, setStreamRes] = useState('1080');
+  const [remotePlayQuality, setRemotePlayQuality] = useState<'auto' | 'standard' | 'high' | 'max'>(
+    'auto',
+  );
+  const [highQuality, setHighQuality] = useState(false);
   const [enhanced, setEnhanced] = useState(true);
   const [intro, setIntro] = useState(true);
 
@@ -793,6 +948,8 @@ export function GamesQualityView({ open }: { open: boolean }) {
       setMaxSessions(play.max_concurrent_sessions ?? 2);
       setRunAhead(play.default_run_ahead_tier1 ?? true);
       setStreamRes(String(play.stream_resolution ?? 1080));
+      setRemotePlayQuality(play.remote_play_quality ?? 'auto');
+      setHighQuality(play.high_quality_stream ?? false);
       setEnhanced(play.enhanced_graphics ?? true);
       setIntro(play.console_intro ?? true);
     }
@@ -802,6 +959,8 @@ export function GamesQualityView({ open }: { open: boolean }) {
     play?.max_concurrent_sessions,
     play?.default_run_ahead_tier1,
     play?.stream_resolution,
+    play?.remote_play_quality,
+    play?.high_quality_stream,
     play?.enhanced_graphics,
     play?.console_intro,
   ]);
@@ -885,9 +1044,43 @@ export function GamesQualityView({ open }: { open: boolean }) {
             value={streamRes}
             onChange={(e) => setStreamRes(e.target.value)}
             options={[
-              { value: '720', label: '720p · 8 Mbps' },
-              { value: '1080', label: '1080p · 15 Mbps (recommended)' },
-              { value: '1440', label: '1440p · 25 Mbps' },
+              { value: '720', label: highQuality ? '720p · 16 Mbps' : '720p · 8 Mbps' },
+              {
+                value: '1080',
+                label: highQuality ? '1080p · 35 Mbps' : '1080p · 15 Mbps (recommended)',
+              },
+              { value: '1440', label: highQuality ? '1440p · 55 Mbps' : '1440p · 25 Mbps' },
+            ]}
+          />
+        </Row>
+        <Row
+          label="Wired LAN max quality"
+          htmlFor="games-high-quality"
+          help="Recommended for wired Ethernet only — raises 3D ceilings to 35–55 Mbps and 2D retro to 16–22 Mbps (larger frames can add delivery delay on Wi-Fi)."
+        >
+          <Switch
+            id="games-high-quality"
+            checked={highQuality}
+            onChange={(e) => setHighQuality(e.target.checked)}
+          />
+        </Row>
+        <Row
+          label="Remote Play quality (LAN)"
+          htmlFor="games-remote-play-quality"
+          help="Bitrate for PS5/PS4 and PC Remote Play on your local network (up to 1080p60 on PlayStation). Auto uses High (30 Mbps) when HEVC is negotiated and Standard (15 Mbps) otherwise. Remote (WAN) connections always stay within remote bandwidth caps."
+          field
+        >
+          <Select
+            id="games-remote-play-quality"
+            value={remotePlayQuality}
+            onChange={(e) =>
+              setRemotePlayQuality(e.target.value as 'auto' | 'standard' | 'high' | 'max')
+            }
+            options={[
+              { value: 'auto', label: 'Auto · 30 Mbps HEVC / 15 Mbps H.264 (1080p60)' },
+              { value: 'standard', label: 'Standard · 15 Mbps (1080p60)' },
+              { value: 'high', label: 'High · 30 Mbps (1080p60)' },
+              { value: 'max', label: 'Max · 50 Mbps (1080p60, wired LAN)' },
             ]}
           />
         </Row>
@@ -911,9 +1104,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
         </Row>
         <Row
           label="Stream encode profile"
-          help="H.264 with no B-frames and a 2 s keyframe, encoded on the GPU where there is one (NVIDIA, AMD, Intel), 10 ms Opus audio for players, and AAC for watchers."
+          help="H.264 with no B-frames, encoded on the GPU where there is one (NVIDIA, AMD, Intel), 10 ms Opus audio for players, and AAC for watchers."
         >
-          <Tag accent>H.264 · 2 s IDR · 0 B-frames</Tag>
+          <Tag accent>H.264 · 0 B-frames</Tag>
         </Row>
       </Card>
 
@@ -928,6 +1121,8 @@ export function GamesQualityView({ open }: { open: boolean }) {
               max_concurrent_sessions: maxSessions,
               default_run_ahead_tier1: runAhead,
               stream_resolution: Number(streamRes) || 1080,
+              remote_play_quality: remotePlayQuality,
+              high_quality_stream: highQuality,
               enhanced_graphics: enhanced,
               console_intro: intro,
             })
@@ -1606,7 +1801,11 @@ function GameHostCard() {
         ) : !host ? (
           'Checking for the game host…'
         ) : ready ? (
-          'Ready: games play on this server.'
+          host.vulkan === false ? (
+            "Ready: games play on this server. It has no Vulkan, so Xbox 360 games can't start and PS3 and Xbox games draw through OpenGL."
+          ) : (
+            'Ready: games play on this server.'
+          )
         ) : host.installed && host.outdated ? (
           host.installed_fingerprint ? (
             'This game host was built for another version of SoulSync. Update it so the two match.'
@@ -1623,11 +1822,14 @@ function GameHostCard() {
   );
 }
 
+const RemoteBridgeCard = lazy(() => import('./remote-bridge-card'));
+
 export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
   const snap = useGamesSettings(open);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [coreFilter, setCoreFilter] = useState<'all' | 'installed' | 'missing'>('all');
+  const [managing, setManaging] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
 
   if (!open) return null;
@@ -1649,6 +1851,9 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
   return (
     <div className={s.cards} data-games-settings="library-emulation">
       <GameHostCard />
+      <Suspense fallback={null}>
+        <RemoteBridgeCard />
+      </Suspense>
       <Card
         title="Disc tools (chdman)"
         hint="Verifies compressed .chd disc images (PlayStation, PS2, Dreamcast, Saturn, Sega CD, PSP) against Redump DATs and converts loose ISO/BIN discs into lossless CHD."
@@ -1743,6 +1948,13 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
               Scanning: <code>{snap.setup.folders.bios_folder}</code>
             </div>
           ) : null}
+          <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            PS3 (RPCS3) needs <code>PS3UPDAT.PUP</code>, the PS3 system software update file.
+            Original Xbox (xemu) needs <code>mcpx_1.0.bin</code> (512 bytes) and{' '}
+            <code>Complex_4627v1.03.bin</code> (256 KiB or 1 MiB); an <code>xbox_hdd.qcow2</code> is
+            optional. These are checked by name, size and header, not by hash, so they show no MD5.
+            Xbox 360 (Xenia Edge) needs no BIOS.
+          </div>
 
           <div
             className={`${biosStyles.dropzone} ${dragging ? biosStyles.dropzoneActive : ''} ${
@@ -1792,8 +2004,8 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                   : 'Set your BIOS root folder under Library → Folders → Games first'}
             </span>
             <span className={biosStyles.dropHint}>
-              Verified PS1, PS2, Dreamcast, Saturn, Sega CD, DS, GBA &amp; PC Engine dumps are filed
-              automatically into the right subfolder.
+              Verified PS1, PS2, PS3, Xbox, Dreamcast, Saturn, Sega CD, DS, GBA &amp; PC Engine
+              dumps are filed automatically into the right subfolder.
             </span>
           </div>
 
@@ -1878,18 +2090,20 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                               <code>{f.actual_md5}</code>)
                             </span>
                           ) : null}
-                          <div className={biosStyles.hashRow}>
-                            <button
-                              type="button"
-                              className={biosStyles.hashBtn}
-                              onClick={() => {
-                                void navigator.clipboard?.writeText(f.expected_md5);
-                                window.showToast?.('Expected MD5 copied', 'success');
-                              }}
-                            >
-                              MD5 {f.expected_md5}
-                            </button>
-                          </div>
+                          {f.expected_md5 ? (
+                            <div className={biosStyles.hashRow}>
+                              <button
+                                type="button"
+                                className={biosStyles.hashBtn}
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(f.expected_md5);
+                                  window.showToast?.('Expected MD5 copied', 'success');
+                                }}
+                              >
+                                MD5 {f.expected_md5}
+                              </button>
+                            </div>
+                          ) : null}
                         </div>
                       ))}
                     </div>
@@ -1921,7 +2135,7 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
 
       <Card
         title="Emulator cores"
-        hint="Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder; updating keeps battery saves (SRAM) intact."
+        hint="Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder. Updating keeps the version before it: open Versions & settings to go back, or to change what the emulator does."
         actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <Tag accent={snap.cores.some((c) => c.status !== 'missing')}>
@@ -2110,11 +2324,19 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                         </div>
 
                         {core.notes ? <p className={biosStyles.coreNote}>{core.notes}</p> : null}
+                        {core.vulkan && core.host_vulkan === false ? (
+                          <p className={biosStyles.coreNote} role="note">
+                            {core.vulkan === 'required'
+                              ? "This server's game host has no Vulkan, so this core can't start yet. Install or update the game host above on a server with a Vulkan GPU driver."
+                              : "This server's game host has no Vulkan, so this core draws through OpenGL. Vulkan is faster."}
+                          </p>
+                        ) : null}
 
                         <div className={biosStyles.coreFooter}>
                           {core.version_hash ? (
                             <span className={biosStyles.mono}>
                               sha256 {core.version_hash.slice(0, 10)}
+                              {core.size_bytes ? ` · ${formatBytes(core.size_bytes)}` : ''}
                             </span>
                           ) : (
                             <span className={biosStyles.mono}>libretro buildbot</span>
@@ -2153,6 +2375,11 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                               {isInstalled ? 'Update' : 'Download'}
                             </Btn>
                             {isInstalled ? (
+                              <Btn small kind="ghost" onClick={() => setManaging(core.core_id)}>
+                                Versions & settings
+                              </Btn>
+                            ) : null}
+                            {isInstalled ? (
                               <Btn
                                 small
                                 kind="ghost"
@@ -2172,6 +2399,18 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
           )}
         </div>
       </Card>
+      {managing ? (
+        <Suspense fallback={null}>
+          <CoreManager
+            key={managing}
+            coreId={managing}
+            onClose={() => {
+              setManaging(null);
+              void gamesSettingsStore.load(true);
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

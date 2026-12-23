@@ -1,45 +1,40 @@
 /**
- * Buffered LL-HLS Spectator View (/games/watch/$sessionId — P4).
+ * Live Spectator View (/games/watch/$sessionId — P4).
  *
- * Consumes the remuxed single-encode fMP4/LL-HLS stream (no direct input),
- * attaching native HLS (Safari) or `window.Hls` (hls.js — identical to
- * SoulSync's Live TV player), shows session chat + quick actions, and offers
+ * Uses receive-only WebRTC with HLS fallback,
+ * shows session chat + quick actions, and offers
  * Request Control / Join Co-op when permitted and supported by IGDB player count.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useRef, useState } from 'react';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Skeleton } from '@/components/primitives';
-import { appURL } from '@/platform/url-base';
+import { GameStream } from '@/routes/games/-ui/game-stream';
 
 import {
   fetchGameChat,
   fetchGameSession,
   joinGameCoop,
-  joinGameWatch,
-  leaveGameWatch,
   openGameHelp,
+  takeGameControl,
   postGameChat,
 } from '../-games.api';
 import styles from './games.module.css';
 
-interface HlsConstructor {
-  isSupported: () => boolean;
-  new (opts?: Record<string, unknown>): {
-    loadSource: (u: string) => void;
-    attachMedia: (el: HTMLVideoElement) => void;
-    destroy: () => void;
-  };
-}
-
 export function GamesWatchPage({ sessionId }: { sessionId: string }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const play = (gameId: number, slot: number) =>
+    void navigate({
+      to: '/player/games/play/$gameId',
+      params: { gameId: String(gameId) },
+      search: { session: sessionId, slot },
+    });
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [chatInput, setChatInput] = useState('');
-  const [hlsAttached, setHlsAttached] = useState(false);
 
   const sessionQuery = useQuery({
     queryKey: ['games', 'session', sessionId],
@@ -52,48 +47,6 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
     refetchInterval: 4000,
   });
 
-  // Register as watcher on mount (activates lazy Opus->AAC remux on server) & leave on unmount.
-  useEffect(() => {
-    void joinGameWatch(sessionId, 'desktop').catch(() => undefined);
-    return () => {
-      void leaveGameWatch(sessionId).catch(() => undefined);
-    };
-  }, [sessionId]);
-
-  // Attach live fMP4/LL-HLS stream to <video> using SoulSync's Live TV HLS pattern.
-  const hlsUrl = sessionQuery.data?.session.hls_url;
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !hlsUrl) return;
-
-    const src = appURL(hlsUrl);
-    let hlsInstance: { destroy: () => void } | null = null;
-    const HlsCtor = (window as Window & { Hls?: HlsConstructor }).Hls;
-
-    if (
-      typeof video.canPlayType === 'function' &&
-      video.canPlayType('application/vnd.apple.mpegurl')
-    ) {
-      video.src = src;
-      setHlsAttached(true);
-      void video.play?.().catch(() => {});
-    } else if (HlsCtor?.isSupported()) {
-      const hls = new HlsCtor({
-        lowLatencyMode: true,
-        liveSyncDurationCount: 2,
-      });
-      hls.loadSource(src);
-      hls.attachMedia(video);
-      hlsInstance = hls;
-      setHlsAttached(true);
-      void video.play?.().catch(() => {});
-    }
-
-    return () => {
-      hlsInstance?.destroy();
-    };
-  }, [hlsUrl]);
-
   const jumpToLive = () => {
     const v = videoRef.current;
     if (v && v.seekable && v.seekable.length > 0) {
@@ -103,9 +56,21 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
   };
 
   const requestControl = useMutation({
-    mutationFn: () => openGameHelp(sessionId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+    mutationFn: async () => {
+      if (sessionQuery.data?.session.handoff_state === 'HELP_OPEN') {
+        return takeGameControl(
+          sessionId,
+          Array.from(navigator.getGamepads?.() ?? []).some((p) => p?.connected),
+        );
+      }
+      await openGameHelp(sessionId);
+      return null;
+    },
+    onSuccess: (res) => {
+      if (res?.accepted) return play(res.session.game_id, 1);
+      void queryClient.invalidateQueries({
+        queryKey: ['games', 'session', sessionId],
+      });
       window.showToast?.('Control requested — waiting for preflight.', 'info');
     },
     onError: (err) =>
@@ -115,8 +80,10 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
   const joinCoop = useMutation({
     mutationFn: () => joinGameCoop(sessionId),
     onSuccess: (res) => {
-      void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
-      window.showToast?.(`Joined as P${res.slot}!`, 'success');
+      void queryClient.invalidateQueries({
+        queryKey: ['games', 'session', sessionId],
+      });
+      play(res.session.game_id, res.slot);
     },
     onError: (err) =>
       window.showToast?.(err instanceof Error ? err.message : 'Cannot join co-op.', 'error'),
@@ -127,7 +94,9 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
       postGameChat(sessionId, body, kind),
     onSuccess: () => {
       setChatInput('');
-      void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId, 'chat'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['games', 'session', sessionId, 'chat'],
+      });
     },
   });
 
@@ -157,7 +126,7 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
     <PageFrame>
       <PageHeader
         title={`Watching: ${sess.game_name}`}
-        subtitle={`${sess.system_code.toUpperCase()} · ${sess.viewer_count} watching · Buffered LL-HLS`}
+        subtitle={`${sess.system_code.toUpperCase()} · ${sess.viewer_count} watching`}
         actions={
           <div className={styles.actionRow}>
             <Badge tone="neutral">Spectating</Badge>
@@ -169,7 +138,7 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
               type="button"
               onClick={() => requestControl.mutate()}
             >
-              Request control
+              {sess.handoff_state === 'HELP_OPEN' ? 'Take control' : 'Request control'}
             </button>
             {sess.coop_available ? (
               <button className={styles.button} type="button" onClick={() => joinCoop.mutate()}>
@@ -182,21 +151,13 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
 
       <div className={styles.playerLayout}>
         <div className={styles.viewportWrap} data-games-watch-viewport>
-          <video
-            ref={videoRef}
-            className={styles.viewportVideo}
-            autoPlay
-            playsInline
-            controls
-            hidden={!hlsAttached}
+          <GameStream
+            key={sessionId}
+            sessionId={sessionId}
+            videoRef={videoRef}
+            videoClass={styles.viewportVideo}
+            placeholderClass={styles.viewportPlaceholder}
           />
-          {!hlsAttached ? (
-            <div className={styles.viewportPlaceholder}>
-              <strong>LL-HLS Spectator Stream (Watch-Only)</strong>
-              <span>Source: {sess.hls_url}</span>
-              <span>Remuxed H.264 video · AAC watcher audio (zero extra video encode)</span>
-            </div>
-          ) : null}
         </div>
         <aside className={styles.sidePanel}>
           <section className={styles.panelCard}>

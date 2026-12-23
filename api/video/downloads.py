@@ -186,6 +186,39 @@ def _annotate_libraries(db, rows) -> None:
         logger.debug("download library names failed", exc_info=True)
 
 
+def _hardlink_download_dirs() -> list:
+    """the folders torrents land in, as SoulSync sees them: the local side
+    of each download path mapping (#2763). Best effort"""
+    out = []
+    try:
+        from core.acquisition.path_health import MAPPINGS_KEY, NEUTRAL_MAPPINGS_KEY
+        from core.settings import config_manager
+        for key in (NEUTRAL_MAPPINGS_KEY, MAPPINGS_KEY):
+            raw = config_manager.get(key, None) or []
+            for m in (raw if isinstance(raw, (list, tuple)) else [raw]):
+                if isinstance(m, dict) and m.get("to"):
+                    out.append(str(m["to"]))
+    except Exception:   # noqa: BLE001 - the check still runs on what it has
+        logger.debug("reading the path mappings for the hardlink check failed", exc_info=True)
+    return out
+
+
+def _hardlink_library_dirs(db) -> list:
+    """every video library folder a torrent can land in: the main ones, the
+    4K ones, the additional ones and each custom library (#2763)"""
+    out = [db.get_setting(k) for k in ("movies_path", "tv_path", "anime_path")]
+    try:
+        from core.video.library_roots import (ADDITIONAL_KEYS, additional_paths,
+                                              custom_library_paths, four_k_path)
+        out += [four_k_path(db, kind) for kind in ("movie", "episode")]
+        for key in ADDITIONAL_KEYS:
+            out += list(additional_paths(db, key))
+        out += list(custom_library_paths(db))
+    except Exception:   # noqa: BLE001 - the main folders still get checked
+        logger.debug("listing the video libraries for the hardlink check failed", exc_info=True)
+    return out
+
+
 def _target_for(db, kind, body) -> str:
     """The library folder a download of this title is filed in: a library
     picked for the title by hand, else the anime folder by the show's routing
@@ -815,7 +848,7 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
     covers and how much of it you have (``cover``)."""
     from core.video.custom_formats import load_formats
     from core.video.release_parse import parse_release, search_title
-    from core.video.release_rank import apply_formats, rank_values, scope_fit, sort_by_scope
+    from core.video.release_rank import apply_formats, indexer_line, rank_values, scope_fit, sort_by_scope
     from core.video.quality_eval import evaluate_release
     # Custom formats (P3): loaded once per evaluation batch; scored per hit
     # under THIS profile's overrides. Failure = no formats, never a 500.
@@ -892,10 +925,13 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
         avail = hit.get("availability")
         if avail is None:
             avail = hit.get("seeders") if hit.get("seeders") is not None else (hit.get("peers") or 0)
-        rank = rank_values(verdict, avail, hit.get("size_bytes") or 0)
+        rank = rank_values(verdict, avail, hit.get("size_bytes") or 0, hit.get("indexer_priority"))
         # a pack search ranks the pack you asked for over single episodes (#2748)
         fit = scope_fit(parsed, scope, want_season)
         breakdown = list(verdict.get("breakdown") or [])
+        prio_line = indexer_line(hit.get("indexer_priority"))
+        if prio_line:
+            breakdown.append(prio_line)
         if fit is not None:
             breakdown.insert(0, {"group": "scope", "points": 0, "label": _fit_label(parsed, scope, fit)})
         results.append({
@@ -926,6 +962,7 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
             "download_url": hit.get("download_url"), "magnet_uri": hit.get("magnet_uri"),
             "protocol": hit.get("protocol"),
             "indexer_id": hit.get("indexer_id"), "guid": hit.get("guid"),
+            "indexer_priority": hit.get("indexer_priority"),
             # Where the release LIVES, for sources whose magnet costs an extra fetch
             # (EXT.to). Without it every EXT.to hit rendered as "Result only" and had
             # nothing a grab could resolve from.
@@ -1411,6 +1448,47 @@ def register_routes(bp):
         from . import get_video_db
         return jsonify({"success": True, "removed": get_video_db().clear_video_blocklist()})
 
+    # ── the grab guards (#2838, core/video/acq_guard.py) ─────────────────────
+    @bp.route("/downloads/guard", methods=["GET"])
+    def video_downloads_guard():
+        """the breaker's pause, each wished item's attempts (stopped ones say
+        why), and the finished downloads parked for an import retry"""
+        from . import get_video_db
+        from core.video import acq_guard
+        return jsonify({"success": True, **acq_guard.overview(get_video_db())})
+
+    @bp.route("/downloads/guard/resume", methods=["POST"])
+    def video_downloads_guard_resume():
+        """automatic video grabs start again after the breaker paused them"""
+        from . import get_video_db
+        from core.video import acq_guard
+        acq_guard.resume(get_video_db())
+        return jsonify({"success": True})
+
+    @bp.route("/downloads/guard/blocklist", methods=["GET"])
+    def video_downloads_guard_blocklist():
+        """the releases already grabbed for one wished item (?wish_key=)"""
+        from . import get_video_db
+        from core.video import acq_guard
+        key = str(request.args.get("wish_key") or "").strip()
+        if not key:
+            return jsonify({"success": False, "error": "wish_key is required"}), 400
+        return jsonify({"success": True, "items": acq_guard.wish_blocklist(get_video_db(), key)})
+
+    @bp.route("/downloads/guard/reset", methods=["POST"])
+    def video_downloads_guard_reset():
+        """a fresh attempt budget for one wished item. Body: {wish_key,
+        clear_blocklist?} (clear_blocklist also lets it grab the releases
+        it already tried)"""
+        from . import get_video_db
+        from core.video import acq_guard
+        body = request.get_json(silent=True) or {}
+        key = str(body.get("wish_key") or "").strip()
+        if not key:
+            return jsonify({"success": False, "error": "wish_key is required"}), 400
+        acq_guard.reset(get_video_db(), [key], clear_blocklist=bool(body.get("clear_blocklist")))
+        return jsonify({"success": True})
+
     @bp.route("/downloads/history", methods=["GET"])
     def video_downloads_history():
         """Paged permanent history of grabs (movies + episodes + YouTube). ?kind=
@@ -1828,6 +1906,38 @@ def register_routes(bp):
         from core.video.organization import save
         body = request.get_json(silent=True) or {}
         return jsonify(save(get_video_db(), body))
+
+    @bp.route("/organization/hardlinks", methods=["GET"])
+    def video_organization_hardlinks():
+        """what the last torrent import did: hardlinked, or copied and why (#2763)"""
+        from . import get_video_db
+        from core.video.hardlinks import last_result
+        return jsonify({"success": True, "last": last_result(get_video_db())})
+
+    @bp.route("/organization/hardlinks/check", methods=["POST"])
+    def video_organization_hardlinks_check():
+        """make a real hardlink from each download folder into each library
+        folder and report it (#2763). Body: {download_dir?} adds a folder to
+        test, as SoulSync sees it"""
+        from . import get_video_db
+        from core.video import hardlinks
+        db = get_video_db()
+        body = request.get_json(silent=True) or {}
+        downloads = [body.get("download_dir")] if body.get("download_dir") else []
+        last = hardlinks.last_result(db) or {}
+        downloads.append(last.get("download_dir"))
+        downloads.extend(_hardlink_download_dirs())
+        pairs = hardlinks.pairs_to_check(downloads, _hardlink_library_dirs(db))
+        if not pairs:
+            return jsonify({"success": False, "results": [],
+                            "error": "No download folder to test yet. Type the folder your torrent "
+                                     "client saves to (as SoulSync sees it), or import a torrent first."})
+        results = [hardlinks.check(d, lib) for d, lib in pairs]
+        ok = all(r["ok"] for r in results)
+        if ok:
+            # every folder links: the copied-not-linked warning clears
+            hardlinks.remember_check(db, results[0])
+        return jsonify({"success": True, "ok": ok, "results": results})
 
     @bp.route("/downloads/evaluate", methods=["POST"])
     def video_quality_evaluate():
@@ -2316,7 +2426,7 @@ def register_routes(bp):
 
         # already followed: a second match would make a second row importing the
         # same files
-        for existing in db.list_video_downloads(limit=500):
+        for existing in db.list_video_downloads(limit=500, include_cleared=True):
             if (str(existing.get("client_ref") or "").lower() == client_ref.lower()
                     and str(existing.get("status") or "").lower()
                     not in ("failed", "import_failed", "cancelled")):
@@ -2634,7 +2744,7 @@ def register_routes(bp):
                             "error": "Only an admin can cancel a download someone else started."}), 403
         if dl["status"] in ("completed", "failed", "cancelled"):
             return jsonify({"ok": True, "already": True})
-        if dl.get("source") in ("torrent", "usenet"):
+        if dl.get("source") in ("torrent", "usenet", "friend"):
             # the client kept downloading a cancelled grab to the end, and
             # nothing would ever import it. unfinished, so its files go too
             from core.video.client_grab import remove as remove_client_job
@@ -2725,7 +2835,7 @@ def register_routes(bp):
                     blocked += 1
 
             if delete_files:
-                if dl.get("source") in ("torrent", "usenet") and dl.get("client_ref"):
+                if dl.get("source") in ("torrent", "usenet", "friend") and dl.get("client_ref"):
                     try:
                         from core.video.client_grab import remove as remove_client_job
                         remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
@@ -2816,9 +2926,14 @@ def register_routes(bp):
                 cleared = db.clear_failed_video_downloads(include_import_failed=inc_imp)
                 return jsonify({"cleared": cleared, "files_deleted": files_deleted, "blocked": blocked})
             return jsonify({"cleared": db.clear_failed_video_downloads(include_import_failed=inc_imp)})
+        # a torrent still seeding toward a goal is hidden, not forgotten:
+        # the sweep still removes it from the client once the goal is met (#2825)
+        from core.downloads import seed_rules
+        from core.video import download_config
+        keep = seed_rules.any_goal_set(download_config.load(db))
         if scope == "everything":
-            return jsonify({"cleared": db.clear_everything_video_downloads()})
-        return jsonify({"cleared": db.clear_finished_video_downloads()})
+            return jsonify({"cleared": db.clear_everything_video_downloads(keep_seeding=keep)})
+        return jsonify({"cleared": db.clear_finished_video_downloads(keep_seeding=keep)})
 
     @bp.route("/downloads/youtube-quality", methods=["GET"])
     def video_youtube_quality():

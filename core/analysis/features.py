@@ -31,6 +31,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 FEATURE_VERSION = 3
+# where the measures a person can hear sit in the fingerprint (fingerprint()
+# below lists them in this order): what a sound mix is named after. onsets a
+# second (124) isn't one: the detector is scale free, a steady hum "had" 14
+FEEL = {"bright": 90, "noisy": 93, "bass": 98, "drums": 99, "loud": 127, "range": 129, "minor": 130}
 SR = 22050
 HOP = 128                 # onset envelope: 172 frames a second
 WAVEFORM_BUCKETS = 200

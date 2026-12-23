@@ -19,10 +19,10 @@ REJECTED_ROW_CAP = 50
 _DISPLAY_FORMATS = ('FLAC', 'MP3', 'OPUS', 'OGG', 'M4A', 'WAV')
 # Sources whose username IS the service; Soulseek usernames are peers.
 _SERVICE_USERNAMES = frozenset({
-    'youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon',
+    'youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend',
 })
 # Every source whose filename is an `id||name` dispatch key rather than a
-# path — the eight above plus the two release sources, whose token is an
+# path — the ones above plus the two release sources, whose token is an
 # opaque candidate-store id that must never be displayed either.
 DECODE_USERNAMES = _SERVICE_USERNAMES | frozenset({'torrent', 'usenet'})
 
@@ -137,8 +137,8 @@ def build_source_rows(
     (username, filename), and an accepted sighting beats a rejected one.
     A blacklisted file is a rejection whatever validation said, since the
     download worker skips it anyway. A failed-blocklisted file (terminal
-    import give-up, core/downloads/failed_blocklist.py) is rejected the same
-    way, through the existing 'blacklisted' code.
+    import give-up, core/downloads/failed_blocklist.py) is rejected as
+    'quarantined', which a person may override: picking it is the retry.
 
     ``provenance``/``policy`` (core/downloads/provenance.py) ride along when
     given, so the UI can say which search produced these rows and under what
@@ -166,7 +166,7 @@ def build_source_rows(
             decision = reject('blacklisted', 'you blacklisted this file', decision.score)
         elif (decision.accepted and is_failed_blocked is not None
                 and _safe_failed_blocked(is_failed_blocked, candidate)):
-            decision = reject('blacklisted', 'this file failed import before', decision.score)
+            decision = reject('quarantined', 'this file failed import before', decision.score)
         (accepted if decision.accepted else rejected).append((candidate, decision, query))
 
     accepted.sort(key=lambda t: -(t[1].score or 0))

@@ -23,11 +23,14 @@ Every play session is a first-class server object from day one:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
 import uuid
+import weakref
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +46,13 @@ from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
 
 logger = get_logger("games_sessions")
+
+
+def _log_text(value: Any, limit: int = 80) -> str:
+    """a string for the log: one line, printable, short (a host or client could send anything)"""
+    text = "" if value is None else str(value)
+    text = "".join(ch if ch.isprintable() else "?" for ch in text)
+    return text[:limit]
 
 # Handoff states (§8).
 HANDOFF_HOST_DRIVING = "HOST_DRIVING"
@@ -77,6 +87,34 @@ QUICK_ACTIONS = (
     {"id": "save_it", "label": "Save it!"},
     {"id": "gg", "label": "GG!"},
 )
+
+
+# every session manager in this process, for the background work governor's
+# count of streaming games (core/background_work/governor.py). weak: a
+# manager that goes away (a test's) drops out on its own
+_MANAGERS: "weakref.WeakSet[GamesSessionManager]" = weakref.WeakSet()
+
+# a game emulating under this share of its frame rate tells the governor, at
+# most once per SLOW_REPORT_EVERY_S per session
+SLOW_REPORT_EVERY_S = 10.0
+
+
+def streaming_session_count() -> int:
+    """game sessions emulating on this server now: a live host process
+    that isn't paused. a parked or ended session has no host; the games
+    pages themselves never start one"""
+    return sum(m.streaming_count() for m in list(_MANAGERS))
+
+
+def _tell_governor_slow(session_id: str, emu_fps: float, target_fps: float) -> None:
+    try:
+        from core.background_work.governor import get_governor
+        get_governor().report_stall(kind="game")
+    except Exception:  # noqa: BLE001 - the game runs on without it
+        logger.debug("couldn't tell the governor game %s ran slow", session_id[:8], exc_info=True)
+        return
+    logger.info("game session %s: emulating %s of %s fps, background work held off",
+                session_id[:8], emu_fps, target_fps)
 
 
 class ConcurrencyLimitError(RuntimeError):
@@ -119,6 +157,36 @@ def grade_latency(rtt_ms: float) -> dict[str, Any]:
     }
 
 
+def _dolphin_playlist_entry(disc: Path, cache_dir: Path) -> str:
+    # Dolphin prefixes UNC entries with the playlist's drive (C:\\server\...).
+    # A local file symlink keeps both discs accessible without copying them.
+    target = disc.absolute()
+    if not target.drive.startswith("\\\\"):
+        return target.as_posix()
+    tag = hashlib.sha256(str(target).encode("utf-8")).hexdigest()[:24]
+    link = cache_dir / f"gc_{tag}{target.suffix}"
+    try:
+        link.symlink_to(target)
+    except FileExistsError:
+        if not link.is_symlink() or not link.samefile(target):
+            raise ValueError(f"Unexpected file in GameCube cache: {link.name}") from None
+    except OSError as exc:
+        raise ValueError(
+            f"Cannot link network disc {disc.name}. Enable Windows Developer Mode "
+            "or use a mapped drive for the games folder."
+        ) from exc
+    return link.name
+
+
+def _controller_change(fn):
+    """Keep assignment checks, native binding and the database update together."""
+    @wraps(fn)
+    def locked(self, *args, **kwargs):
+        with self._controller_lock:
+            return fn(self, *args, **kwargs)
+    return locked
+
+
 class GamesSessionManager:
     """Owns active sessions, emulator host handles, handoff FSM, co-op, chat & permissions."""
 
@@ -139,12 +207,33 @@ class GamesSessionManager:
         # the last host sample per session (rates) and when it was last logged
         self._stats_samples: dict[str, tuple[float, int, int]] = {}
         self._stats_logged: dict[str, float] = {}
+        self._slow_reported: dict[str, float] = {}
+        # the last host_stats answer per session, so server activity reads the
+        # numbers the player's own 1 s poll just fetched instead of asking again
+        self._last_host_stats: dict[str, tuple[float, dict[str, Any]]] = {}
         self._lock = threading.Lock()
         self._hosts: dict[str, EmuHostHandle] = {}
         self._reaper: threading.Thread | None = None
         # starts one at a time: a second start of a game already running
         # joins it instead of racing it to a second emulator
         self._start_lock = threading.RLock()
+        self._watch_lock = threading.Lock()
+        self._controller_lock = threading.RLock()
+        self._monitoring_players: set[str] = set()
+        _MANAGERS.add(self)
+
+    def streaming_count(self) -> int:
+        """this manager's sessions with a running, unpaused emulator"""
+        with self._lock:
+            hosts = list(self._hosts.values())
+        return sum(1 for h in hosts if h.is_native and not h.paused)
+
+    def hosted_count(self) -> int:
+        """sessions with a host behind them (running, paused or waiting for
+        its player). none means nothing is live: any row still marked playing
+        is an orphan. memory only, so server activity can ask every poll"""
+        with self._lock:
+            return len(self._hosts)
 
     # ── Permissions (§8) ────────────────────────────────────────────────
     def _central_permission_context(self, profile_id: int) -> dict[str, Any] | None:
@@ -419,6 +508,17 @@ class GamesSessionManager:
             raise ValueError("Game is not owned yet — acquire or import verified ROMs before playing.")
         disc_count = len(files)
         external = any(r.get("external") for r in self.db.owned_files_for_set(game_id))
+        if disc_count >= 2 and system_code == "gc":
+            # Dolphin filters out entries it cannot resolve. Keep the playlist
+            # local and avoid resolving relative names against a UNC folder.
+            for disc in files:
+                if not disc.is_file():
+                    raise ValueError(f"GameCube disc is missing or inaccessible: {disc.name}")
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            m3u = cache_dir / f"game_{int(game_id)}.m3u"
+            entries = [_dolphin_playlist_entry(disc, cache_dir) for disc in files]
+            m3u.write_text("\n".join(entries) + "\n", encoding="utf-8", newline="\n")
+            return str(m3u), disc_count
         if disc_count >= 2 and is_disc_system(system_code) and external:
             # a read-only collection: its playlist lives in soulsync's cache,
             # never beside the discs (#2738)
@@ -527,6 +627,18 @@ class GamesSessionManager:
 
         # BIOS verification gate (§9) — blocks launch if required BIOS missing/wrong.
         staging_dir = self.saves.saves_dir / "bios_staging" / system_code
+        if system_code in {"ps3", "xbox", "xbox360"}:
+            # each emulated disk has a single writer
+            with self.db.connect() as conn:
+                busy = conn.execute(
+                    "SELECT 1 FROM game_sessions WHERE host_profile_id = ? AND system_code = ? "
+                    "AND state IN ('playing', 'paused')",
+                    (host_profile_id, system_code),
+                ).fetchone()
+            if busy:
+                raise ConcurrencyLimitError("Exit the other game on this console before starting another.")
+            staging_dir = self.saves.saves_dir / "systems" / f"profile_{int(host_profile_id)}" / system_code
+            staging_dir.mkdir(parents=True, exist_ok=True)
         stage_verified_bios(system_code, self.settings.bios_folder, staging_dir)
 
         # Core installation check (§12) — zero bundled cores, routes to Settings if missing.
@@ -546,28 +658,58 @@ class GamesSessionManager:
         else:
             req_ra = 0
 
+        if system_code in {"ps3", "xbox360"}:
+            from core.games.addons import base_scanned, install
+
+            try:
+                base_scanned(self.db, system_code, game_id, Path(launch_path))
+                install(self.db, self.saves.saves_dir, game_id, self.cores, self.settings, system_dir=staging_dir)
+            except Exception:
+                logger.exception("add-ons unavailable for game %s, continuing launch", game_id)
+
         sram_dir = self.saves.saves_dir / "sram" / f"profile_{int(host_profile_id)}"
         sram_dir.mkdir(parents=True, exist_ok=True)
         sram_file = (sram_dir / f"game_{int(game_id)}.srm").resolve()
 
-        # the core's settings: OpenGL for a 3D core, its resolution matched to
-        # the stream, the console's intro on or off (core/games/core_options.py)
-        from core.games.core_options import declared_options, overrides_for
+        # probe only hosts that need a renderer decision
+        import os
+
+        from core.games.core_options import declared_options, overrides_for, still_offered
+        from core.games.emu_host import host_has_vulkan
+
+        trial = core_id == "lrps2" and os.getenv("SOULSYNC_LRPS2_VULKAN") == "1"
+        vulkan = self._allow_native_host and (trial or system_code in {"ps3", "xbox", "xbox360"}) and host_has_vulkan()
+        if self._allow_native_host and core_id == "xenia_edge" and not vulkan:
+            raise ValueError("Xbox 360 requires an updated Vulkan game host and a Vulkan 1.1 GPU driver.")
 
         stream_height = self.settings.stream_resolution
         options: dict[str, str] = {}
         if self._allow_native_host:
             try:
+                declared = declared_options(core_info["installed_path"], system_dir=staging_dir)
                 options = overrides_for(
                     core_id,
-                    declared_options(core_info["installed_path"], system_dir=staging_dir),
+                    declared,
                     stream_height=stream_height,
                     enhanced=self.settings.enhanced_graphics,
                     intro=self.settings.console_intro,
+                    vulkan=vulkan, lrps2_vulkan=trial,
                 )
+                # the admin's own settings win over ours
+                options.update(still_offered(declared, core_info.get("settings") or {}))
             except Exception as exc:  # noqa: BLE001 - a game still starts on the core's own defaults
                 logger.warning("game settings for %s not built: %s", core_id, exc)
 
+        roster = None
+        if core_id == "xenia_edge" and self._allow_native_host:
+            from core.games.xenia_profiles import for_launch
+
+            try:
+                roster = for_launch(self, staging_dir, game_id, host_profile_id)
+            except Exception:
+                logger.exception("Automatic Xbox sign-in unavailable, using original title settings")
+
+        target_bitrate_kbps = self.settings.stream_bitrate_for(system_code)
         session_id = uuid.uuid4().hex
         host = spawn_emu_host(
             session_id=session_id,
@@ -582,14 +724,18 @@ class GamesSessionManager:
             sram_path=sram_file,
             allow_native=self._allow_native_host,
             stream_height=stream_height,
-            bitrate_kbps=self.settings.stream_bitrate_kbps,
+            bitrate_kbps=target_bitrate_kbps,
+            high_quality=self.settings.high_quality_stream,
             core_options=options,
+            roster=roster,
         )
 
         # Instant Resume (§6 + §7): check core version tag before loading state!
         resume_toast: str | None = None
         resumed_from: str = "cold_boot"
-        if instant_resume:
+        if core_id in {"xemu", "rpcs3", "xenia_edge"}:
+            resume_toast = "Use in-game saves before exiting. This core has no Instant Resume."
+        elif instant_resume:
             res = self.saves.latest_instant_resume(
                 host_profile_id,
                 game_id,
@@ -621,6 +767,8 @@ class GamesSessionManager:
         cpu_est = 12.0 if spec.tier == "tier1" else 42.0
         if host.effective_run_ahead > 0:
             cpu_est += 6.0 * host.effective_run_ahead
+        init_bitrate_kbps = int(target_bitrate_kbps)
+        init_gpu_pct = 8.0 if host.is_native else 0.0
 
         with self._lock:
             self._hosts[session_id] = host
@@ -647,8 +795,8 @@ class GamesSessionManager:
                     disc_count,
                     host.effective_run_ahead,
                     cpu_est,
-                    8.0,
-                    18000,
+                    init_gpu_pct,
+                    init_bitrate_kbps,
                     json.dumps(slots),
                     json.dumps({"rtt_ms": 0.0, "decode_ms": 4.0, "jitter_ms": 0.5, "packet_loss_pct": 0.0}),
                 ),
@@ -661,7 +809,7 @@ class GamesSessionManager:
         with self._lock:
             return self._hosts.get(session_id)
 
-    def webrtc_config(self, session_id: str) -> dict[str, Any]:
+    def webrtc_config(self, session_id: str, *, client_is_lan: bool = False) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
@@ -674,17 +822,88 @@ class GamesSessionManager:
             **({"unavailable_reason": host.unavailable_reason or NO_HOST_REASON,
                 "reason": reason_code(host.unavailable_reason)}
                if host is not None and not host.is_native else {}),
-            "ice_servers": self.settings.ice_servers(),
+            "ice_servers": self.settings.ice_servers(client_is_lan=client_is_lan),
             "encode": host.encode_config() if host else None,
             "webrtc": {
                 "signaling_mode": "p2p_connect_ssync",
                 "playout_delay_hint_s": 0.0,
-                "data_channel": {"label": "input", "ordered": False, "maxRetransmits": 0},
+                "data_channel": {"label": "soulsync-input", "ordered": False, "maxRetransmits": 0},
             },
         }
 
+    @staticmethod
+    def _peer_slot(sess: dict, profile_id: int) -> int:
+        if profile_id == sess["host_profile_id"]:
+            return 0
+        if profile_id == sess["driver_profile_id"]:
+            return 1
+        for key, player in sess["slots"].items():
+            if int(key) > 1 and not player.get("local") and player.get("profile_id") == profile_id:
+                return int(key)
+        raise ValueError("No controller is assigned to this profile.")
+
     def negotiate_webrtc_offer(
-        self, session_id: str, *, sdp: str, sdp_type: str = "offer"
+        self, session_id: str, *, sdp: str, sdp_type: str = "offer", audio_sync: bool = True,
+        native_sync: bool = False, profile_id: int | None = None, client_address: str = "",
+        host_header: str = "", client_ip: str = "", via_cloudflare: bool = False,
+        pixel_scale: bool = False,
+    ) -> dict[str, Any]:
+        """the host's answer, made reachable across Docker, Tailscale, and WAN NAT (#2852):
+        ``client_address`` / ``host_header`` tell us how the device reached SoulSync."""
+        from core.games.stream_network import is_lan_client
+
+        lan = is_lan_client(client_ip, via_cloudflare=via_cloudflare) if (client_ip or via_cloudflare) else False
+        wan = bool(via_cloudflare or (client_ip and not lan))
+        res = self._negotiate_webrtc_offer(
+            session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync,
+            native_sync=native_sync, profile_id=profile_id, ports=self.settings.stream_udp_ports,
+            client_is_lan=lan, wan=wan, pixel_scale=pixel_scale,
+        )
+        return self.reachable_answer(
+            res, client_address, host_header=host_header, client_ip=client_ip, via_cloudflare=via_cloudflare,
+        )
+
+    def reachable_answer(
+        self,
+        res: Any,
+        client_address: str = "",
+        *,
+        host_header: str = "",
+        client_ip: str = "",
+        via_cloudflare: bool = False,
+    ) -> Any:
+        """a host's WebRTC answer with the published-port copies of its candidates,
+        and the network hint when a device can't reach it (#2852; play and watch)"""
+        if not isinstance(res, dict) or not res.get("ok") or not res.get("sdp"):
+            return res
+        from core.games.stream_network import (
+            CLOUDFLARE_GAME_HINT,
+            advertise,
+            resolve_advertise_address,
+            unreachable_hint,
+        )
+
+        ports = self.settings.stream_udp_ports
+        address = resolve_advertise_address(
+            self.settings.stream_advertise_address,
+            host_header or client_address,
+            client_ip=client_ip,
+            via_cloudflare=via_cloudflare,
+        )
+        res = dict(res)
+        res["sdp"] = advertise(str(res["sdp"]), address, ports)
+        if via_cloudflare and not self.settings.turn_urls and not ports:
+            res["network_hint"] = CLOUDFLARE_GAME_HINT
+        else:
+            hint = unreachable_hint(str(res["sdp"]), client_address or address, ports)
+            if hint:
+                res["network_hint"] = hint
+        return res
+
+    def _negotiate_webrtc_offer(
+        self, session_id: str, *, sdp: str, sdp_type: str, audio_sync: bool,
+        native_sync: bool, profile_id: int | None, ports: tuple[int, int] | None,
+        client_is_lan: bool = False, wan: bool = False, pixel_scale: bool = False,
     ) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
@@ -692,16 +911,40 @@ class GamesSessionManager:
         host = self.get_host(session_id)
         if host is None:
             raise ValueError("session is not running")
+        ice = self.settings.ice_servers(client_is_lan=client_is_lan)
+        slot = self._peer_slot(sess, profile_id) if profile_id is not None else 0
+        if slot:
+            if not host.player_rtc:
+                raise ValueError("Update the game host to support remote controllers.")
+            return host.send_rpc("webrtc_offer", peer_slot=slot, peer_profile=profile_id,
+                                 sdp=sdp, type=sdp_type, ice_servers=ice,
+                                 audio_sync=audio_sync, native_sync=native_sync and audio_sync,
+                                 **({"port_range": list(ports)} if ports else {}),
+                                 **({"wan": True} if wan else {}),
+                                 **({"pixel_scale": True} if pixel_scale else {}))
         return host.negotiate_webrtc_offer(
-            sdp, sdp_type, ice_servers=self.settings.ice_servers()
+            sdp, sdp_type, ice_servers=ice, audio_sync=audio_sync,
+            native_sync=native_sync, port_range=ports,
+            **({"wan": True} if wan else {}),
+            **({"pixel_scale": True} if pixel_scale else {}),
         )
 
     def add_webrtc_ice(
-        self, session_id: str, *, candidate: str, mid: str = ""
+        self, session_id: str, *, candidate: str, mid: str = "", profile_id: int | None = None
     ) -> dict[str, Any]:
         host = self.get_host(session_id)
         if host is None:
             raise ValueError("session is not running")
+        if profile_id is not None:
+            sess = self.get_session(session_id)
+            if not sess:
+                raise ValueError("session not found")
+            slot = self._peer_slot(sess, profile_id)
+            if slot:
+                if not host.player_rtc:
+                    raise ValueError("Update the game host to support remote controllers.")
+                return host.send_rpc("webrtc_ice", peer_slot=slot, peer_profile=profile_id,
+                                     candidate=candidate, mid=mid)
         return host.add_webrtc_ice(candidate, mid)
 
     def get_session(self, session_id: str) -> dict[str, Any] | None:
@@ -740,8 +983,11 @@ class GamesSessionManager:
         telemetry = json.loads(row.pop("telemetry_json") or "{}")
         max_slots = self.max_coop_slots(int(row["game_id"]))
         boxart = self.db.art_for(int(row["game_id"]), "boxart")
+        from core.games.settings import SYSTEMS_3D
+
         return {
             **row,
+            "is_2d": str(row.get("system_code") or "").strip().lower() not in SYSTEMS_3D,
             "slots": slots,
             "viewers": viewers,
             "viewer_count": len(viewers),
@@ -776,6 +1022,8 @@ class GamesSessionManager:
                     session_id=session_id,
                     label="Instant Resume",
                 )
+            if park and not payload:
+                return self.end_session(session_id)
             host.save_sram()
             host.pause()
             if park:
@@ -828,7 +1076,10 @@ class GamesSessionManager:
                 (session_id,),
             )
             conn.commit()
-        return self.get_session(session_id) or {}
+        result = self.get_session(session_id) or {}
+        if host is not None and not payload:
+            result["toast"] = "Exited without a resume state. Use the game's own save feature before exiting."
+        return result
 
     def swap_disc(self, session_id: str, disc_index: int) -> dict[str, Any]:
         sess = self.get_session(session_id)
@@ -849,6 +1100,7 @@ class GamesSessionManager:
         return self.get_session(session_id) or {}
 
     # ── Handoff State Machine (§8, all 5 mandatory invariants) ──────────
+    @_controller_change
     def _transition_handoff(
         self,
         session_id: str,
@@ -867,7 +1119,10 @@ class GamesSessionManager:
         if bump_epoch:
             host = self.get_host(session_id)
             if host is not None:
-                host.transition_driver(epoch)
+                guest = driver if new_handoff_state == HANDOFF_GUEST_DRIVING else 0
+                host.transition_driver(epoch, guest=guest)
+                if guest:
+                    self._monitor_players(session_id, host)
         with self.db.connect() as conn:
             if new_session_state is not None:
                 conn.execute(
@@ -886,6 +1141,7 @@ class GamesSessionManager:
             conn.commit()
         return self.get_session(session_id) or {}
 
+    @_controller_change
     def open_help(self, session_id: str, *, requester_profile_id: int) -> dict[str, Any]:
         """HOST_DRIVING -> HELP_OPEN (host Ask for help or permitted watcher Request control)."""
         sess = self.get_session(session_id)
@@ -907,6 +1163,7 @@ class GamesSessionManager:
         self.post_chat(session_id, requester_profile_id, "Help requested", kind="quick_action")
         return updated
 
+    @_controller_change
     def begin_preflight(
         self, session_id: str, *, guest_profile_id: int, client_kind: str = "desktop"
     ) -> dict[str, Any]:
@@ -920,6 +1177,11 @@ class GamesSessionManager:
             raise ValueError("session not found")
         if int(guest_profile_id) == int(sess["host_profile_id"]):
             raise ValueError("host cannot accept their own help request")
+        if any(p.get("profile_id") == guest_profile_id for p in sess["slots"].values()):
+            raise ValueError("Leave your co-op slot before taking control.")
+        host = self.get_host(session_id)
+        if host and host.is_native and not host.player_rtc:
+            raise ValueError("Update the game host to support remote controllers.")
         if sess["handoff_state"] != HANDOFF_HELP_OPEN:
             raise ValueError(f"handoff is not open for preflight (state={sess['handoff_state']})")
         return self._transition_handoff(
@@ -929,6 +1191,7 @@ class GamesSessionManager:
             bump_epoch=False,
         )
 
+    @_controller_change
     def complete_preflight(
         self,
         session_id: str,
@@ -1028,6 +1291,8 @@ class GamesSessionManager:
         # Slot 1 driver check.
         if slot == 1 and int(profile_id) != int(sess["driver_profile_id"]):
             return {"accepted": False, "reason": "not_current_driver"}
+        if slot != 1 and (sess["slots"].get(str(slot)) or {}).get("profile_id") != profile_id:
+            return {"accepted": False, "reason": "not_slot_owner"}
 
         host = self.get_host(session_id)
         if host is None:
@@ -1065,6 +1330,7 @@ class GamesSessionManager:
             }
         return {"action": "none", "session": sess}
 
+    @_controller_change
     def guest_disconnect(self, session_id: str, *, guest_profile_id: int) -> dict[str, Any]:
         """Guest disconnect returns control to host immediately with epoch bump + zero frame."""
         sess = self.get_session(session_id)
@@ -1098,6 +1364,56 @@ class GamesSessionManager:
         return {k: v for k, v in res.items() if k != "payload"}
 
     # ── Co-op Slots P2–P4 (§8) ──────────────────────────────────────────
+    def _monitor_players(self, sid: str, host: EmuHostHandle) -> None:
+        """Release abandoned remote seats, allowing time for negotiation and brief outages."""
+        if not host.is_native or not host.player_rtc or sid in self._monitoring_players:
+            return
+        self._monitoring_players.add(sid)
+
+        def monitor():
+            deadlines = {}
+            try:
+                while self.get_host(sid) is host and host.is_native:
+                    time.sleep(0.5)
+                    status = host.send_rpc("player_status")
+                    if not status.get("ok"):
+                        continue
+                    with self._controller_lock:
+                        if self.get_host(sid) is not host:
+                            break
+                        sess = self.get_session(sid)
+                        if not sess:
+                            break
+                        if status["epoch"] != sess["handoff_epoch"]:
+                            continue
+                        seats = {int(k): (v["profile_id"], v.get("connected_at"))
+                                 for k, v in sess["slots"].items() if int(k) > 1 and not v.get("local")}
+                        if sess["handoff_state"] == HANDOFF_GUEST_DRIVING:
+                            seats[1] = (sess["driver_profile_id"], sess["handoff_epoch"])
+                        if not seats:
+                            self._monitoring_players.discard(sid)
+                            return
+                        now = time.monotonic()
+                        deadlines = {k: t for k, t in deadlines.items() if seats.get(k[0]) == k[1:]}
+                        for slot, (pid, since) in seats.items():
+                            key = (slot, pid, since)
+                            if slot in status["connected"]:
+                                deadlines[key] = now + 3
+                            if slot == 1 and status["reclaim"]:
+                                self.guest_disconnect(sid, guest_profile_id=pid)
+                            elif now > deadlines.setdefault(key, now + 25):
+                                if slot == 1:
+                                    self.guest_disconnect(sid, guest_profile_id=pid)
+                                else:
+                                    self.leave_coop_slot(sid, slot=slot, actor_profile_id=pid)
+            except Exception:
+                logger.exception("Remote controller monitor failed for %s", sid[:8])
+            with self._controller_lock:
+                self._monitoring_players.discard(sid)
+
+        threading.Thread(target=monitor, name=f"game-players-{sid[:8]}", daemon=True).start()
+
+    @_controller_change
     def join_coop_slot(
         self,
         session_id: str,
@@ -1120,7 +1436,16 @@ class GamesSessionManager:
             raise ValueError("This game is single-player only (Watch / Handoff only; no co-op slots).")
 
         slots = dict(sess["slots"])
-        chosen = slot
+        if local and profile_id != sess["host_profile_id"]:
+            raise SessionPermissionError("Only the host can add a local controller.")
+        if not local and (profile_id in (sess["host_profile_id"], sess["driver_profile_id"])
+                          or any(v["profile_id"] == profile_id for v in slots.values())):
+            raise ValueError("This profile already has a controller.")
+        host = self.get_host(session_id)
+        if not local and host and host.is_native and not host.player_rtc:
+            raise ValueError("Update the game host to support remote controllers.")
+        roster = host.roster if host else None
+        chosen = roster.choose(0 if local else profile_id, slots, slot, max_players) if roster else slot
         if chosen is None:
             for candidate in range(2, max_players + 1):
                 if str(candidate) not in slots:
@@ -1137,10 +1462,11 @@ class GamesSessionManager:
             "local": bool(local),
             "connected_at": _utc_now(),
         }
-        host = self.get_host(session_id)
         ra_active = 0
         if host is not None:
-            host.bind_slot(chosen)
+            host.bind_slot(chosen, profile=0 if local else profile_id)
+            if not local:
+                self._monitor_players(session_id, host)
             # §6 Multi-slot rule: Run-Ahead auto-disabled when >1 slot is bound.
             ra_active = host.effective_run_ahead
 
@@ -1151,8 +1477,11 @@ class GamesSessionManager:
                 (json.dumps(slots), ra_active, session_id),
             )
             conn.commit()
+        if roster and not local:
+            roster.remember(profile_id)
         return {"slot": chosen, "session": self.get_session(session_id)}
 
+    @_controller_change
     def leave_coop_slot(
         self, session_id: str, *, slot: int, actor_profile_id: int
     ) -> dict[str, Any]:
@@ -1184,48 +1513,47 @@ class GamesSessionManager:
 
     # ── Spectating (Watching Now + LL-HLS) & Chat (§8, §10) ─────────────
     def join_watcher(
-        self, session_id: str, *, profile_id: int, client_kind: str = "desktop"
+        self, session_id: str, *, profile_id: int, client_kind: str = "desktop",
+        prefer_rtc: bool = False, client_is_lan: bool = False,
     ) -> dict[str, Any]:
         perms = self.get_permissions(profile_id)
         if not perms["can_watch"]:
             raise SessionPermissionError("This profile does not have permission to watch sessions.")
-        sess = self.get_session(session_id)
-        if sess is None:
-            raise ValueError("session not found")
         kind = normalize_client_kind(client_kind)
-        viewers = [v for v in sess["viewers"] if int(v["profile_id"]) != int(profile_id)]
-        viewers.append({"profile_id": int(profile_id), "client_kind": kind, "joined_at": _utc_now()})
         host = self.get_host(session_id)
-        if host is not None:
-            host.set_watchers(len(viewers))
-        with self.db.connect() as conn:
-            conn.execute(
-                "UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
-                (json.dumps(viewers), session_id),
-            )
-            conn.commit()
-        updated = self.get_session(session_id)
+        rtc = bool(prefer_rtc and host and host.watch_rtc)
+        updated = self._update_watcher(session_id, profile_id, {
+            "profile_id": int(profile_id), "client_kind": kind, "joined_at": _utc_now(),
+            "transport": "webrtc" if rtc else "hls",
+        })
         return {
             "session": updated,
+            "watch_ice": self.settings.ice_servers(client_is_lan=client_is_lan) if rtc else None,
             "hls_url": f"/api/games/sessions/{session_id}/hls/index.m3u8",
             "can_request_control": perms["can_request_control"] and kind != "roku",
             "can_join_coop": perms["can_join_coop"] and bool(updated and updated["coop_available"]) and kind != "roku",
         }
 
     def leave_watcher(self, session_id: str, *, profile_id: int) -> dict[str, Any]:
-        sess = self.get_session(session_id)
-        if sess is None:
-            raise ValueError("session not found")
-        viewers = [v for v in sess["viewers"] if int(v["profile_id"]) != int(profile_id)]
-        host = self.get_host(session_id)
-        if host is not None:
-            host.set_watchers(len(viewers))
-        with self.db.connect() as conn:
-            conn.execute(
-                "UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
-                (json.dumps(viewers), session_id),
-            )
-            conn.commit()
+        return self._update_watcher(session_id, profile_id, None)
+
+    def _update_watcher(self, session_id: str, profile_id: int, entry: dict | None) -> dict:
+        # Keep concurrent joins from losing a viewer or disabling another viewer's muxer.
+        with self._watch_lock:
+            with self.db.connect() as conn:
+                row = conn.execute("SELECT viewers_json FROM game_sessions WHERE id = ?", (session_id,)).fetchone()
+                if row is None:
+                    raise ValueError("session not found")
+                viewers = [v for v in json.loads(row["viewers_json"] or "[]")
+                           if int(v["profile_id"]) != int(profile_id)]
+                if entry is not None:
+                    viewers.append(entry)
+                conn.execute("UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
+                             (json.dumps(viewers), session_id))
+                conn.commit()
+            host = self.get_host(session_id)
+            if host is not None:
+                host.set_watchers(sum(v.get("transport") != "webrtc" for v in viewers))
         return self.get_session(session_id) or {}
 
     def post_chat(
@@ -1272,58 +1600,181 @@ class GamesSessionManager:
         prev = self._stats_samples.get(session_id)
         self._stats_samples[session_id] = (now, int(st.get("frames_emulated") or 0),
                                            int(st.get("frames_encoded") or 0))
+        rate = st.get("rate") if isinstance(st.get("rate"), dict) else {}
+        audio = st.get("audio_clock") if isinstance(st.get("audio_clock"), dict) else {}
         emu_fps = sent_fps = None
         if prev and now - prev[0] > 0.2:
             span = now - prev[0]
             emu_fps = round((int(st.get("frames_emulated") or 0) - prev[1]) / span, 1)
             sent_fps = round((int(st.get("frames_encoded") or 0) - prev[2]) / span, 1)
-        return {
+        out = {
             "emu_fps": emu_fps,
             "sent_fps": sent_fps,
             "target_fps": round(float(st.get("drc_core_fps") or 0), 2) or None,
             "frame_ms": st.get("frame_ms"),
             "readback_ms": st.get("readback_ms"),
+            "scale_ms": st.get("scale_ms"),
             "encode_ms": st.get("encode_ms"),
+            "emu_to_send_ms": st.get("emu_to_send_ms"),
             "frame_budget_ms": st.get("frame_budget_ms"),
             "frames_skipped": st.get("frames_skipped"),
+            "video_codec": st.get("video_codec"),
             "encoder": st.get("encoder"),
             "renderer": st.get("renderer"),
+            "stream_width": st.get("stream_width"),
+            "stream_height": st.get("stream_height"),
+            "is_2d": st.get("is_2d"),
+            "zero_copy_requested": st.get("zero_copy_requested"),
+            "zero_copy_active": st.get("zero_copy_active"),
+            "zero_copy_frames": st.get("zero_copy_frames"),
             "paused": st.get("paused"),
             "waiting_for_viewer": st.get("waiting_for_viewer"),
             "webrtc_connected": st.get("webrtc_connected"),
+            # the stream's own answers: the bitrate it sends at (it drops under
+            # loss, never past the ceiling), keyframes (only when asked for, with
+            # intra refresh), and the gaps it left so the sound never lagged
+            "bitrate_kbps": rate.get("target_kbps"),
+            "bitrate_ceiling_kbps": rate.get("ceiling_kbps"),
+            # AMF / QSV: the encoder can't change bitrate while open
+            "bitrate_fixed": rate.get("fixed"),
+            "keyframes_sent": st.get("keyframes_sent"),
+            "keyframe_kb": st.get("keyframe_kb"),
+            "intra_refresh": st.get("intra_refresh"),
+            "audio_gaps": audio.get("gaps"),
+            "audio_lag_ms": audio.get("lag_ms"),
+            "audio_drops": audio.get("drops"),
+            "audio_expired_packets": audio.get("expired_packets"),
         }
+        self._last_host_stats[session_id] = (now, out)
+        return out
+
+    HOST_STATS_FRESH_S = 4.0
+
+    def recent_host_stats(self, session_id: str) -> dict[str, Any] | None:
+        """host_stats, but the last answer while it's under HOST_STATS_FRESH_S
+        old: a player streaming asks every second, and a second asker would
+        shorten the span its frame rates are measured over. with nobody
+        playing (waiting for the viewer) it asks the host itself"""
+        got = self._last_host_stats.get(session_id)
+        # a first sample has no rates yet: ask again for one that has
+        if got is not None and time.monotonic() - got[0] < self.HOST_STATS_FRESH_S \
+                and got[1].get("emu_fps") is not None and self.get_host(session_id) is not None:
+            return got[1]
+        return self.host_stats(session_id)
+
+    # what a player may report, each held to a sane range: anything else is
+    # dropped, so a client can't grow the row or put text in the log
+    TELEMETRY_FIELDS: dict[str, tuple[float, float]] = {
+        "rtt_ms": (0, 60_000),
+        "decode_ms": (0, 10_000),
+        "jitter_ms": (0, 60_000),
+        "packet_loss_pct": (0, 100),
+        "fps": (0, 1000),
+        "bitrate_kbps": (0, 1_000_000),
+        "frames_dropped": (0, 1e12),
+        "freeze_count": (0, 1e9),
+        "input_latency_ms": (0, 60_000),
+        "input_latency_p90_ms": (0, 60_000),
+        "audio_buffer_ms": (0, 60_000),
+        "audio_concealed_pct": (0, 100),
+        "video_buffer_ms": (0, 60_000),
+    }
+
+    @classmethod
+    def clean_telemetry(cls, telemetry: Any) -> dict[str, float]:
+        if not isinstance(telemetry, dict):
+            return {}
+        out: dict[str, float] = {}
+        for key, (lo, hi) in cls.TELEMETRY_FIELDS.items():
+            value = telemetry.get(key)
+            # a bool is an int to python: not a number here
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            if value != value or value in (float("inf"), float("-inf")):
+                continue
+            value = min(hi, max(lo, value))
+            out[key] = int(value) if isinstance(value, int) else round(float(value), 2)
+        return out
 
     def update_telemetry(self, session_id: str, telemetry: dict[str, Any]) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
-        merged = {**sess["telemetry"], **telemetry}
+        telemetry = self.clean_telemetry(telemetry)
+        stored = sess["telemetry"] if isinstance(sess["telemetry"], dict) else {}
+        # only the known fields carry over too (a row written before the allowlist)
+        merged = {**self.clean_telemetry(stored), **telemetry}
         # the host's side, beside the browser's: the HUD shows both, and the
         # log has them every few seconds for a game someone says runs slow
         host = self.host_stats(session_id)
         if host is not None:
             merged["host"] = host
+            self._check_slow(session_id, host)
             last = self._stats_logged.get(session_id, 0.0)
             if time.monotonic() - last >= self.TELEMETRY_LOG_EVERY_S and host.get("emu_fps") is not None:
                 self._stats_logged[session_id] = time.monotonic()
                 logger.info(
                     "game session %s: emulating %s of %s fps, sending %s fps (skipped %s), frame %s ms "
-                    "(readback %s, encode %s) on %s / %s; browser got %s fps, decode %s ms, %s kbps, "
-                    "rtt %s ms, loss %s%%, freezes %s",
+                    "(readback %s, encode %s) on %s / %s at %s kbps; client got %s fps, decode %s ms, %s kbps, "
+                    "rtt %s ms, loss %s%%, freezes %s, press to screen %s ms, sound buffered %s ms, video buffered %s ms, "
+                    "audio concealed %s%%, host audio lag %s ms, gaps %s, drops %s, expired packets %s",
                     session_id[:8], host.get("emu_fps"), host.get("target_fps"), host.get("sent_fps"),
                     host.get("frames_skipped"), host.get("frame_ms"), host.get("readback_ms"),
-                    host.get("encode_ms"), host.get("renderer"), host.get("encoder"),
+                    # the host's own words, but kept to one short line in the log
+                    host.get("encode_ms"), _log_text(host.get("renderer")), _log_text(host.get("encoder")),
+                    host.get("bitrate_kbps"),
                     telemetry.get("fps"), telemetry.get("decode_ms"), telemetry.get("bitrate_kbps"),
                     telemetry.get("rtt_ms"), telemetry.get("packet_loss_pct"), telemetry.get("freeze_count"),
+                    telemetry.get("input_latency_ms"), telemetry.get("audio_buffer_ms"),
+                    telemetry.get("video_buffer_ms"), telemetry.get("audio_concealed_pct"),
+                    host.get("audio_lag_ms"), host.get("audio_gaps"), host.get("audio_drops"),
+                    host.get("audio_expired_packets"),
                 )
+        live_bitrate = None
+        live_gpu_pct = None
+        if host is not None:
+            if isinstance(host.get("bitrate_kbps"), (int, float)) and host["bitrate_kbps"] > 0:
+                live_bitrate = int(host["bitrate_kbps"])
+            enc_name = str(host.get("encoder") or "").lower()
+            if enc_name:
+                live_gpu_pct = 0.0 if enc_name in ("libx264", "none", "cpu") else 8.0
         with self.db.connect() as conn:
-            conn.execute(
-                "UPDATE game_sessions SET telemetry_json = ?, last_activity_at = CURRENT_TIMESTAMP "
-                "WHERE id = ?",
-                (json.dumps(merged), session_id),
-            )
+            if live_bitrate is not None and live_gpu_pct is not None:
+                conn.execute(
+                    "UPDATE game_sessions SET telemetry_json = ?, bitrate_kbps = ?, "
+                    "gpu_encode_pct = ?, last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (json.dumps(merged), live_bitrate, live_gpu_pct, session_id),
+                )
+            elif live_bitrate is not None:
+                conn.execute(
+                    "UPDATE game_sessions SET telemetry_json = ?, bitrate_kbps = ?, "
+                    "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (json.dumps(merged), live_bitrate, session_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE game_sessions SET telemetry_json = ?, last_activity_at = CURRENT_TIMESTAMP "
+                    "WHERE id = ?",
+                    (json.dumps(merged), session_id),
+                )
             conn.commit()
         return merged
+
+    def _check_slow(self, session_id: str, host: dict[str, Any]) -> None:
+        """a game emulating under GAME_SLOW_SHARE of its frame rate is
+        starving: background work stays off longer (the governor's stall
+        hold), the way a buffering player holds it"""
+        from core.background_work.governor import GAME_SLOW_SHARE
+        emu, target = host.get("emu_fps"), host.get("target_fps")
+        if emu is None or not target or host.get("paused") or host.get("waiting_for_viewer"):
+            return
+        if float(emu) >= GAME_SLOW_SHARE * float(target):
+            return
+        now = time.monotonic()
+        if now - self._slow_reported.get(session_id, -1e9) < SLOW_REPORT_EVERY_S:
+            return
+        self._slow_reported[session_id] = now
+        _tell_governor_slow(session_id, emu, target)
 
     def server_load_summary(self) -> dict[str, Any]:
         """Dashboard server-load honesty card (§6, §12)."""

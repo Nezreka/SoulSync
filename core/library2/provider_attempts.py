@@ -161,6 +161,19 @@ def ensure_provider_attempt_schema(cursor: Any) -> None:
             f"entity_id NOT IN (SELECT id FROM {table})", (entity_type,))
 
 
+# called after every recorded attempt, on the caller's connection:
+# (conn, entity_type, entity_id, service, previous status or None, previous
+# last_attempted_at or None, status, attempted_at or None). the enrichment
+# progress snapshot advances itself by one item here instead of recounting the
+# whole catalogue (core.library2.worker_queue)
+_attempt_listeners: List[Any] = []
+
+
+def on_attempt(listener) -> None:
+    if listener not in _attempt_listeners:
+        _attempt_listeners.append(listener)
+
+
 def record_attempt(conn, *, entity_type: str, entity_id: int, service: str,
                    status: str, detail: Optional[str] = None,
                    attempted_at: Optional[str] = None) -> None:
@@ -184,7 +197,7 @@ def record_attempt(conn, *, entity_type: str, entity_id: int, service: str,
     # runs on every provider cycle, and touching unconditionally would put the
     # whole library into every incremental slice.
     previous = conn.execute(
-        "SELECT status FROM lib2_provider_attempts "
+        "SELECT status, last_attempted_at FROM lib2_provider_attempts "
         "WHERE entity_type=? AND entity_id=? AND service=?",
         (entity, int(entity_id), key)).fetchone()
     conn.execute(
@@ -206,6 +219,13 @@ def record_attempt(conn, *, entity_type: str, entity_id: int, service: str,
         conn.execute(
             f"UPDATE {_TABLES[entity]} SET updated_at=CURRENT_TIMESTAMP WHERE id=?",
             (int(entity_id),))
+    for listener in list(_attempt_listeners):
+        try:
+            listener(conn, entity, int(entity_id), key,
+                     str(previous[0]).strip().lower() if previous is not None else None,
+                     previous[1] if previous is not None else None, state, when)
+        except Exception as exc:  # noqa: BLE001 - a count never fails the write
+            logger.debug("attempt listener failed: %s", exc)
 
 
 def attempt_state(conn, *, entity_type: str, entity_id: int) -> Dict[str, Dict[str, Any]]:

@@ -16,6 +16,8 @@
  *      NOT asked for a reversal, so the default view was backwards under a ↓.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { BasicAlbum, BasicResult, BasicTrack, FilterState, SortKey } from './-basic.types';
 
 import { isAlbum } from './-basic.types';
@@ -171,8 +173,11 @@ export function applyFiltersAndSort(
 
 /** `12.3 MB`, or the vanilla's honest placeholder when there is no size. */
 export function formatSize(bytes: number | null | undefined): string {
-  if (!bytes) return 'Unknown size';
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (!bytes) return i18nT('search.basicHelpers.unknownSize', { defaultValue: 'Unknown size' });
+  return i18nT('search.basicHelpers.size', {
+    defaultValue: '{{size}} MB',
+    size: (bytes / 1024 / 1024).toFixed(1),
+  });
 }
 
 /** `320kbps`, or '' — the vanilla renders nothing rather than a zero. */
@@ -182,7 +187,7 @@ export function formatBitrate(bitrate: number | null | undefined): string {
 
 /** The album's format for its detail line; 'Mixed' only when truly unknown. */
 export function albumFormatLabel(album: BasicAlbum): string {
-  return album.dominant_quality || 'Mixed';
+  return album.dominant_quality || i18nT('search.basicHelpers.mixed', { defaultValue: 'Mixed' });
 }
 
 /**

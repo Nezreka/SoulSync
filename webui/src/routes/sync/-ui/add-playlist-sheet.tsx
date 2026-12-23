@@ -23,6 +23,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   DETECTED_SOURCE_SERVICE_LABELS,
   DETECTED_SOURCE_TAB_IDS,
@@ -42,29 +44,69 @@ interface AddSource {
 
 /** The account tabs this sheet can send you to, in the order they read best. */
 export const ADD_PLAYLIST_ACCOUNTS: readonly AddSource[] = [
-  { tab: 'spotify', label: 'Spotify', desc: 'Your Spotify playlists' },
-  { tab: 'tidal', label: 'Tidal', desc: 'Your Tidal playlists' },
-  { tab: 'qobuz', label: 'Qobuz', desc: 'Your Qobuz playlists' },
-  { tab: 'deezer', label: 'Deezer', desc: 'Your Deezer playlists' },
+  {
+    tab: 'spotify',
+    label: 'Spotify',
+    get desc() {
+      return i18nT('sync.import.accountSpotifyDesc', { defaultValue: 'Your Spotify playlists' });
+    },
+  },
+  {
+    tab: 'tidal',
+    label: 'Tidal',
+    get desc() {
+      return i18nT('sync.import.accountTidalDesc', { defaultValue: 'Your Tidal playlists' });
+    },
+  },
+  {
+    tab: 'qobuz',
+    label: 'Qobuz',
+    get desc() {
+      return i18nT('sync.import.accountQobuzDesc', { defaultValue: 'Your Qobuz playlists' });
+    },
+  },
+  {
+    tab: 'deezer',
+    label: 'Deezer',
+    get desc() {
+      return i18nT('sync.import.accountDeezerDesc', { defaultValue: 'Your Deezer playlists' });
+    },
+  },
   {
     tab: 'ytmusic',
     label: 'YouTube Music',
-    desc: 'Your YouTube Music playlists',
+    get desc() {
+      return i18nT('sync.import.accountYoutubeMusicDesc', {
+        defaultValue: 'Your YouTube Music playlists',
+      });
+    },
   },
   {
     tab: 'listenbrainz-sync',
     label: 'ListenBrainz',
-    desc: 'Your ListenBrainz playlists',
+    get desc() {
+      return i18nT('sync.import.accountListenBrainzDesc', {
+        defaultValue: 'Your ListenBrainz playlists',
+      });
+    },
   },
   {
     tab: 'lastfm-sync',
     label: 'Last.fm',
-    desc: 'Your Last.fm radio playlists',
+    get desc() {
+      return i18nT('sync.import.accountLastfmDesc', {
+        defaultValue: 'Your Last.fm radio playlists',
+      });
+    },
   },
   {
     tab: 'soulsync-discovery-sync',
     label: 'SoulSync Discovery',
-    desc: 'SoulSync Discovery playlists',
+    get desc() {
+      return i18nT('sync.import.accountDiscoveryDesc', {
+        defaultValue: 'SoulSync Discovery playlists',
+      });
+    },
   },
 ];
 
@@ -73,12 +115,20 @@ export const ADD_PLAYLIST_OTHER: readonly AddSource[] = [
   {
     tab: 'beatport',
     label: 'Beatport',
-    desc: 'Browse by genre, top 100s',
+    get desc() {
+      return i18nT('sync.import.otherBeatportDesc', {
+        defaultValue: 'Browse by genre, top 100s',
+      });
+    },
   },
   {
     tab: 'import-file',
-    label: 'Import a file',
-    desc: 'CSV, TSV, TXT or M3U',
+    get label() {
+      return i18nT('sync.import.otherImportFileLabel', { defaultValue: 'Import a file' });
+    },
+    get desc() {
+      return i18nT('sync.import.otherImportFileDesc', { defaultValue: 'CSV, TSV, TXT or M3U' });
+    },
   },
 ];
 
@@ -89,7 +139,7 @@ export interface AddPlaylistSheetProps {
    */
   onRoute: (tab: string, url?: string) => void;
   /** Start fresh: a new playlist made here, or a new request list. */
-  onNew?: (kind: 'user' | 'requests') => void;
+  onNew?: (kind: 'user' | 'smart' | 'requests') => void;
   onClose: () => void;
 }
 
@@ -195,6 +245,7 @@ function usePublicPlaylists(
 }
 
 export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetProps) {
+  const { t } = useTranslation();
   const [input, setInput] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -218,13 +269,16 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
   const [looking, setLooking] = useState<FoundPlaylist | null>(null);
   const preview = usePreview(looking);
   const hint = recognised
-    ? `${DETECTED_SOURCE_SERVICE_LABELS[detection.source]} recognised`
+    ? t('sync.import.recognised', {
+        defaultValue: '{{service}} recognised',
+        service: DETECTED_SOURCE_SERVICE_LABELS[detection.source],
+      })
     : searching
       ? searchState === 'busy'
-        ? 'Searching public playlists…'
+        ? t('sync.import.searchingPublic', { defaultValue: 'Searching public playlists…' })
         : found.length
-          ? 'Pick one to add it'
-          : 'No public playlists by that name'
+          ? t('sync.import.pickOneToAdd', { defaultValue: 'Pick one to add it' })
+          : t('sync.import.noPublicPlaylists', { defaultValue: 'No public playlists by that name' })
       : submitted && trimmed
         ? detection.error
         : null;
@@ -273,14 +327,16 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
         ref={ref}
         role="dialog"
         aria-modal="true"
-        aria-label="Add a playlist"
+        aria-label={t('sync.import.addTitle', { defaultValue: 'Add a playlist' })}
       >
         <div className={styles.sheetHead}>
-          <h3 className={styles.sheetTitle}>Add a playlist</h3>
+          <h3 className={styles.sheetTitle}>
+            {t('sync.import.addTitle', { defaultValue: 'Add a playlist' })}
+          </h3>
           <button
             type="button"
             className={`${styles.iconBtn} ${styles.iconBtnSm}`}
-            aria-label="Close"
+            aria-label={t('sync.import.close', { defaultValue: 'Close' })}
             onClick={onClose}
           >
             <svg
@@ -318,9 +374,13 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
             id="add-playlist-url"
             type="text"
             autoFocus
-            aria-label="Paste a link or search by name"
+            aria-label={t('sync.import.inputAria', {
+              defaultValue: 'Paste a link or search by name',
+            })}
             value={input}
-            placeholder="Paste a link, or search public playlists by name"
+            placeholder={t('sync.import.inputPlaceholder', {
+              defaultValue: 'Paste a link, or search public playlists by name',
+            })}
             onChange={(e) => {
               setInput(e.target.value);
               setSubmitted(false);
@@ -336,7 +396,7 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
             // whole point here is to SAY what is wrong with the link.
             onClick={submit}
           >
-            Add
+            {t('sync.import.add', { defaultValue: 'Add' })}
           </button>
         </label>
         <p
@@ -348,7 +408,11 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
         </p>
 
         {searching ? (
-          <div className={styles.foundFilter} role="group" aria-label="Search on">
+          <div
+            className={styles.foundFilter}
+            role="group"
+            aria-label={t('sync.import.searchOn', { defaultValue: 'Search on' })}
+          >
             {(
               [
                 ['', 'All'],
@@ -366,14 +430,20 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
                   setLooking(null);
                 }}
               >
-                {label}
+                {key === '' ? t('sync.import.filterAll', { defaultValue: 'All' }) : label}
               </button>
             ))}
           </div>
         ) : null}
 
         {searching && looking ? (
-          <div className={styles.foundLook} aria-label={`Songs in ${looking.title}`}>
+          <div
+            className={styles.foundLook}
+            aria-label={t('sync.import.songsIn', {
+              defaultValue: 'Songs in {{title}}',
+              title: looking.title,
+            })}
+          >
             <div className={styles.foundRow}>
               {looking.image_url ? (
                 <img className={styles.foundArt} src={looking.image_url} alt="" />
@@ -383,14 +453,25 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
               <span className={styles.foundText}>
                 <span className={styles.tileName}>{looking.title}</span>
                 <span className={styles.tileDesc}>
-                  {[looking.creator, preview.total ? `${preview.total} songs` : '']
+                  {[
+                    looking.creator,
+                    preview.total
+                      ? t('sync.import.songsCount', {
+                          count: preview.total,
+                          defaultValue: '{{count}} songs',
+                          hasCount: true,
+                        })
+                      : '',
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </span>
               </span>
             </div>
             {preview.state === 'busy' ? (
-              <p className={styles.hint}>Reading its songs…</p>
+              <p className={styles.hint}>
+                {t('sync.import.readingSongs', { defaultValue: 'Reading its songs…' })}
+              </p>
             ) : preview.songs.length ? (
               <ol className={styles.foundSongs}>
                 {preview.songs.map((song, i) => (
@@ -402,29 +483,43 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
               </ol>
             ) : (
               <p className={styles.hint}>
-                Its songs couldn’t be read here. You’ll see them once it’s added.
+                {t('sync.import.songsUnreadable', {
+                  defaultValue: 'Its songs couldn’t be read here. You’ll see them once it’s added.',
+                })}
               </p>
             )}
             {preview.total > preview.songs.length && preview.songs.length ? (
-              <p className={styles.hint}>and {preview.total - preview.songs.length} more</p>
+              <p className={styles.hint}>
+                {t('sync.import.andMore', {
+                  count: preview.total - preview.songs.length,
+                  defaultValue: 'and {{count}} more',
+                  hasCount: true,
+                })}
+              </p>
             ) : null}
             <div className={styles.foundActions}>
               <button type="button" className={styles.go} onClick={() => pick(looking)}>
-                Add this playlist
+                {t('sync.import.addThisPlaylist', { defaultValue: 'Add this playlist' })}
               </button>
               <button type="button" className={styles.foundBack} onClick={() => setLooking(null)}>
-                Back to results
+                {t('sync.import.backToResults', { defaultValue: 'Back to results' })}
               </button>
             </div>
           </div>
         ) : searching && found.length > 0 ? (
-          <ul className={styles.found} aria-label="Public playlists">
+          <ul
+            className={styles.found}
+            aria-label={t('sync.import.publicPlaylists', { defaultValue: 'Public playlists' })}
+          >
             {found.map((p) => (
               <li key={`${p.source}:${p.id}`}>
                 <button
                   type="button"
                   className={styles.foundRow}
-                  aria-label={`Look at ${p.title}`}
+                  aria-label={t('sync.import.lookAt', {
+                    defaultValue: 'Look at {{title}}',
+                    title: p.title,
+                  })}
                   onClick={() => setLooking(p)}
                 >
                   {p.image_url ? (
@@ -435,7 +530,16 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
                   <span className={styles.foundText}>
                     <span className={styles.tileName}>{p.title}</span>
                     <span className={styles.tileDesc}>
-                      {[p.creator, p.track_count ? `${p.track_count} songs` : '']
+                      {[
+                        p.creator,
+                        p.track_count
+                          ? t('sync.import.songsCount', {
+                              count: p.track_count,
+                              defaultValue: '{{count}} songs',
+                              hasCount: true,
+                            })
+                          : '',
+                      ]
                         .filter(Boolean)
                         .join(' · ')}
                     </span>
@@ -449,15 +553,21 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
           </ul>
         ) : null}
 
-        <div className={styles.groupLabel}>From your accounts</div>
+        <div className={styles.groupLabel}>
+          {t('sync.import.fromYourAccounts', { defaultValue: 'From your accounts' })}
+        </div>
         <div className={styles.tiles}>{ADD_PLAYLIST_ACCOUNTS.map(tile)}</div>
 
-        <div className={styles.groupLabel}>Charts and files</div>
+        <div className={styles.groupLabel}>
+          {t('sync.import.chartsAndFiles', { defaultValue: 'Charts and files' })}
+        </div>
         <div className={styles.tiles}>{ADD_PLAYLIST_OTHER.map(tile)}</div>
 
         {onNew ? (
           <>
-            <div className={styles.groupLabel}>Start fresh</div>
+            <div className={styles.groupLabel}>
+              {t('sync.import.startFresh', { defaultValue: 'Start fresh' })}
+            </div>
             <div className={styles.tiles}>
               <button
                 type="button"
@@ -471,8 +581,36 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
                   +
                 </span>
                 <span>
-                  <span className={styles.tileName}>New playlist</span>
-                  <span className={styles.tileDesc}>Yours to edit, in My Playlists</span>
+                  <span className={styles.tileName}>
+                    {t('sync.import.newPlaylist', { defaultValue: 'New playlist' })}
+                  </span>
+                  <span className={styles.tileDesc}>
+                    {t('sync.import.newPlaylistDesc', {
+                      defaultValue: 'Yours to edit, in My Playlists',
+                    })}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className={styles.tile}
+                onClick={() => {
+                  onNew('smart');
+                  onClose();
+                }}
+              >
+                <span className={styles.badge} aria-hidden="true">
+                  +
+                </span>
+                <span>
+                  <span className={styles.tileName}>
+                    {t('sync.import.newSmartPlaylist', { defaultValue: 'New smart playlist' })}
+                  </span>
+                  <span className={styles.tileDesc}>
+                    {t('sync.import.newSmartPlaylistDesc', {
+                      defaultValue: 'Fills itself from your library',
+                    })}
+                  </span>
                 </span>
               </button>
               <button
@@ -487,8 +625,14 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
                   +
                 </span>
                 <span>
-                  <span className={styles.tileName}>New request list</span>
-                  <span className={styles.tileDesc}>Downloads tracks, no server playlist</span>
+                  <span className={styles.tileName}>
+                    {t('sync.import.newRequestList', { defaultValue: 'New request list' })}
+                  </span>
+                  <span className={styles.tileDesc}>
+                    {t('sync.import.newRequestListDesc', {
+                      defaultValue: 'Downloads tracks, no server playlist',
+                    })}
+                  </span>
                 </span>
               </button>
             </div>

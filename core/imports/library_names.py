@@ -18,6 +18,8 @@ the way the importer finds it.
     spelling on the artist page wants that spelling, and the importer files
     a same-named download under that artist. Only when exactly one library
     artist goes by that name, so two Nirvanas are never guessed between.
+  * by an alias linked on the artist page with its music moved (#2948,
+    core.library2.alias_filing): the main artist's name.
   * by another spelling of the name (#2222), when no library artist goes by
     the source's: itunes says "Δέσποινα Βανδή", the library holds "Despina
     Vandi" (the greek romanized, or a musicbrainz alias the library stored,
@@ -62,7 +64,7 @@ _PROVIDERS = ("spotify", "musicbrainz", "deezer", "itunes", "audiodb", "discogs"
               "genius", "tidal", "qobuz", "amazon", "jiosaavn")
 # what download contexts put in an artist's id slot when they have none
 _PLACEHOLDER_IDS = frozenset({"explicit_artist", "from_sync_modal", "unknown", "none",
-                              "null", "undefined", "0"})
+                              "null", "undefined", "wishlist", "0"})
 
 
 def _no_id(provider: str, value: str) -> bool:
@@ -206,6 +208,15 @@ def _resolve(conn, name: str, ids: Dict[str, str]) -> Optional[str]:
             hits |= {int(r[0]) for r in conn.execute(
                 f"SELECT id FROM lib2_artists WHERE {clause}", (value,))}  # noqa: S608 - clause from a fixed map
 
+    # an alias whose music is its main artist's (#2948): said by whoever
+    # linked them, so the id or the name is enough
+    from core.library2.alias_filing import filing_name
+    named = hits or _going_by(conn, name)
+    if hits or (len(named) == 1 and not _different(_stored_ids(conn, named).get(named[0], {}), ids)):
+        main = filing_name(conn, named)
+        if main:
+            return main if main != name else None
+
     if not hits:
         # by name: only a pin changes anything, and only when one library
         # artist goes by that name
@@ -233,6 +244,14 @@ def _resolve(conn, name: str, ids: Dict[str, str]) -> Optional[str]:
         target = names.get(min(hits), "").strip()
         if not target:
             return None
+
+    # a group credit is only ever the artist that is that credit: "Mulan -
+    # Cast"'s id on Lea Salonga renamed every cast download after her (#2762)
+    from core.library2.artist_id_names import holder_fits_credit
+    if not holder_fits_credit(conn, name, target):
+        logger.info("[Library Name] %r holds the id of the group credit %r: not renamed (#2762)",
+                    target, name)
+        return None
 
     # the source calls them something the library has never called them. if
     # that name belongs to another library artist, proven another by its ids,
@@ -391,9 +410,17 @@ def library_names(context: Any, artist: Any = None) -> Dict[str, str]:
         elif isinstance(entry, str) and entry.strip():
             names_only.setdefault(_fold(entry), entry.strip())
 
+    # every artist this download credits: one is never renamed to another.
+    # "Mulan - Cast" renamed to "Lea Salonga" on a song that credits her too
+    # is the cast's id on the wrong artist, not a spelling (#2762)
+    credited = set(with_ids) | set(names_only)
     out: Dict[str, str] = {}
     for key, (name, ids) in with_ids.items():
         resolved = library_artist_name(name, ids)
+        if resolved and _fold(resolved) != key and _fold(resolved) in credited:
+            logger.info("[Library Name] %r is credited on this download beside %r: "
+                        "not renamed to them (#2762)", resolved, name)
+            continue
         if resolved:
             out[key] = resolved
     for key, name in names_only.items():
@@ -401,6 +428,8 @@ def library_names(context: Any, artist: Any = None) -> Dict[str, str]:
         if key in with_ids:
             continue
         resolved = library_artist_name(name, {})
+        if resolved and _fold(resolved) != key and _fold(resolved) in credited:
+            continue
         if resolved:
             out[key] = resolved
     return out

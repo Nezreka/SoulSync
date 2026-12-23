@@ -206,10 +206,14 @@ def _recycle_on(db) -> bool:
         return True
 
 
-def _title_extras(db, kind: str, item_id: int) -> list:
-    """the title's trailers and featurettes, read off its folder (core/video/extras.py)"""
+def _title_extras(db, kind: str, item_id: int, specials=None, title=None) -> list:
+    """the title's trailers and featurettes, read off its folder (core/video/extras.py).
+    a show's carry the special each looks like (#2857)"""
     from core.video import extras
-    return extras.public(extras.title_extras(db, kind, item_id))
+    found = extras.title_extras(db, kind, item_id)
+    if specials:
+        extras.with_special_guesses(found, specials, title)
+    return extras.public(found)
 
 
 def language_miss(profile: Dict[str, Any], languages: Any) -> Optional[list]:
@@ -483,7 +487,9 @@ def show_library(db, show_id: int, *, season: Optional[int] = None,
     return {
         "kind": "show", "id": show_id, "title": ident.get("title"), "year": ident.get("year"),
         "identity": _identity(db, "show", show_id),
-        "extras": _title_extras(db, "show", show_id),
+        "extras": _title_extras(db, "show", show_id, title=ident.get("title"), specials=[
+            e for s_ in season_list if s_["season_number"] == 0 for e in s_["episodes"]
+            if not e["has_file"]]),
         "summary": {
             "owned": sum(s["owned"] for s in real_seasons),
             "total": sum(s["total"] for s in real_seasons),

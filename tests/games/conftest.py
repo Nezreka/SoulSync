@@ -69,3 +69,22 @@ def library(tmp_path: Path, dat_path: Path) -> GamesLibrary:
     lib = GamesLibrary(str(tmp_path / "games_library.db"))
     lib.ingest_dat(dat_path)
     return lib
+
+
+@pytest.fixture(autouse=True)
+def _no_live_shared_torrent_check(monkeypatch):
+    """the stall give-up asks the live video and music databases whether they
+    share a torrent before deleting its files: never from a test"""
+    import core.games.acquisition as acq_mod
+
+    monkeypatch.setattr(acq_mod, "default_shared_ref_check", lambda ref: False)
+
+
+@pytest.fixture(autouse=True)
+def _remote_play_counts_its_own(monkeypatch):
+    """a test's fake PS5 stream never counts as one running in the next test
+    (core.games.remote_hosts.streaming_session_count is process wide)"""
+    import weakref
+
+    import core.games.remote_hosts as RH
+    monkeypatch.setattr(RH, "_managers", weakref.WeakSet())

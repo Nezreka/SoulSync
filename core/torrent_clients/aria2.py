@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import base64
 import os
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import requests as http_requests
 
@@ -141,6 +141,27 @@ class Aria2Adapter:
     def _get_status_sync(self, gid: str) -> Optional[TorrentStatus]:
         result = self._rpc('aria2.tellStatus', gid, self._STATUS_KEYS)
         return self._parse_status(result) if result else None
+
+    async def get_status_checked(self, torrent_id: str) -> Tuple[Optional[TorrentStatus], bool]:
+        return await run_control(self._get_status_checked_sync, torrent_id)
+
+    def _get_status_checked_sync(self, gid: str) -> Tuple[Optional[TorrentStatus], bool]:
+        if not self._url:
+            return None, False
+        payload = {'jsonrpc': '2.0', 'id': 'soulsync', 'method': 'aria2.tellStatus',
+                   'params': self._params(gid, self._STATUS_KEYS)}
+        try:
+            resp = http_requests.post(self._url, json=payload, timeout=self.DEFAULT_TIMEOUT)
+            data = resp.json()
+        except Exception as e:
+            logger.error("aria2 RPC aria2.tellStatus failed: %s", e)
+            return None, False
+        if isinstance(data, dict) and isinstance(data.get('error'), dict):
+            msg = str(data['error'].get('message') or '').lower()
+            return (None, True) if 'not found' in msg else (None, False)
+        if resp.ok and isinstance(data, dict) and data.get('result'):
+            return self._parse_status(data['result']), True
+        return None, False
 
     async def get_all(self) -> List[TorrentStatus]:
         return await run_control(self._get_all_sync)

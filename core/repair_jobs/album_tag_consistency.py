@@ -28,8 +28,8 @@ import json
 import os
 import re
 from contextlib import closing
-from typing import Dict
-from core.library2.maintenance_subjects import active_file_subjects
+from typing import Dict, Optional
+from core.library2.maintenance_subjects import active_file_subject_chunks, active_file_subjects
 from collections import Counter
 
 from core.repair_jobs import register_job
@@ -257,6 +257,66 @@ def folder_split_album_artist(tags):
     return VARIOUS_ARTISTS if len(seen) >= 3 else None
 
 
+class _Piece:
+    """What the split passes read of one file. They compare albums across the
+    whole library, so they need every file at once: the full subject of each
+    came to 14 GB on a 1.2M-file library, these few fields to a few hundred
+    MB. Reads like the subject dict; the stored tags are fetched when asked."""
+
+    __slots__ = ('file_id', 'track_id', 'album_id', 'artist_id', 'owner_profile_id', 'path',
+                 'title', 'track_number', 'disc_number', 'album_title', 'artist_name',
+                 'album_artist_name')
+
+    def __init__(self, subject, shared):
+        for name in self.__slots__:
+            value = subject.get(name)
+            if isinstance(value, str) and name not in ('path', 'title'):
+                value = shared.setdefault(value, value)
+            setattr(self, name, value)
+
+    def get(self, name, default=None):
+        return getattr(self, name, default)
+
+    def __getitem__(self, name):
+        try:
+            return getattr(self, name)
+        except AttributeError:
+            raise KeyError(name) from None
+
+
+def _splittable(pieces):
+    """the files whose album title another album of the same library has too:
+    every split group shares its title, so the rest can't be in one"""
+    albums = {}
+    keys = {}
+    for piece in pieces:
+        title = piece.album_title
+        if title not in keys:
+            keys[title] = split_group_key('', title)[1]
+        albums.setdefault((keys[title], piece.owner_profile_id), set()).add(piece.album_id)
+    return [p for p in pieces if len(albums[(keys[p.album_title], p.owner_profile_id)]) > 1]
+
+
+def _with_stored_tags(conn, subjects):
+    """``(subject, tags_json, missing_tags_json)``: from the subject when it
+    brings them, else read for the whole group at once"""
+    ids = [int(s['file_id']) for s in subjects if isinstance(s, _Piece)]
+    stored = {}
+    for start in range(0, len(ids), 500):
+        part = ids[start:start + 500]
+        for row in conn.execute('SELECT id, tags_json, missing_tags_json FROM lib2_track_files '
+                                f"WHERE id IN ({','.join('?' * len(part))})", part):
+            stored[int(row[0])] = (row[1], row[2])
+    for subject in subjects:
+        if isinstance(subject, _Piece):
+            yield (subject, *stored.get(int(subject['file_id']), (None, None)))
+        else:
+            yield subject, subject.get('tags_json'), subject.get('missing_tags_json')
+
+
+#: files whose tags one run remembers between its passes
+MAX_REMEMBERED = 50_000
+
 #: snapshots one run may read again (never read, or stored before ids were kept)
 MAX_FILE_READS = 2000
 #: a consistency field -> the tag field Re-tag writes for it
@@ -276,18 +336,31 @@ def _read_subject_tags(subjects, context, seen=None):
         except AttributeError:
             pass
     tags = []
+    if seen is not None and len(seen) > MAX_REMEMBERED:
+        # the tags are in the database; only "could not be read" is kept
+        for file_id in [k for k, v in seen.items() if v]:
+            del seen[file_id]
     with closing(context.db._get_connection()) as conn:
+        unseen = [s for s in subjects if seen is None or s['file_id'] not in seen]
+        loaded = {s['file_id']: (tags_json, missing)
+                  for s, tags_json, missing in _with_stored_tags(conn, unseen)}
         for subject in subjects:
             if seen is not None and subject['file_id'] in seen:
                 if seen[subject['file_id']]:
                     tags.append(dict(seen[subject['file_id']]))
                 continue
+            tags_json, missing_tags_json = loaded[subject['file_id']]
+            left = budget[0]
             if seen is not None:
                 seen[subject['file_id']] = None
             snapshot = stored_snapshot(conn, subject['file_id'], subject.get('path'),
-                                       subject.get('tags_json'),
-                                       missing_tags_json=subject.get('missing_tags_json'),
+                                       tags_json,
+                                       missing_tags_json=missing_tags_json,
                                        need='source_ids', budget=budget)
+            if budget[0] != left:
+                # a file was read and its snapshot written: the next one is
+                # opened without holding the write lock
+                conn.commit()
             if not snapshot or not any(k != '_validation' for k in snapshot):
                 continue
             ids = snapshot.get('source_ids') or {}
@@ -303,7 +376,8 @@ def _read_subject_tags(subjects, context, seen=None):
                 'artist_tag': snapshot.get('artist'),
                 'rg_tag': ids.get('MUSICBRAINZ_RELEASEGROUPID'), 'date_tag': snapshot.get('year')})
             if seen is not None:
-                seen[subject['file_id']] = dict(tags[-1])
+                # without the snapshot: no pass that remembers reads it
+                seen[subject['file_id']] = {k: v for k, v in tags[-1].items() if k != 'snapshot'}
         conn.commit()   # the snapshots fetched for files never read
     return tags
 
@@ -341,6 +415,31 @@ def _against_library(context, tags, inconsistencies):
                         'outlier_count': len(values)})
     keys = {RETAG_FIELDS[i['field']] for i in settled}
     return settled, [t for t in tags if keys & set(behind.get(t['file_id']) or {})]
+
+
+def release_id_gap(tags):
+    """``(release id, files without it, files with it)`` when some of an album's
+    files carry no MusicBrainz release id and every file that has one carries
+    the SAME one; else None.
+
+    jojo5568: an import whose musicbrainz lookup failed for the first track
+    (or first few) wrote them with no release id, and navidrome showed the
+    album twice. ``_against_library`` drops that finding when the library
+    itself holds no release id for the album: nothing to write from. The
+    album's own files hold the answer, so applying fills the gaps from them
+    (``core.album_consistency.fill_missing_album_ids``). Two different ids
+    among the files is two editions, which this never decides; a file whose
+    album title differs from the tagged files' is left out."""
+    from core.album_consistency import _fold_title
+    have = [t for t in tags if t.get('mbid_tag')]
+    missing = [t for t in tags if not t.get('mbid_tag')]
+    if not have or not missing or len({t['mbid_tag'] for t in have}) != 1:
+        return None
+    albums = {_fold_title(t.get('album_tag')) for t in have}
+    missing = [t for t in missing if _fold_title(t.get('album_tag')) in albums - {''}]
+    if not missing:
+        return None
+    return have[0]['mbid_tag'], missing, have
 
 
 @register_job
@@ -396,8 +495,10 @@ class AlbumTagConsistencyJob(RepairJob):
     def estimate_scope(self, context: JobContext) -> int:
         try:
             counts: Dict[int, int] = {}
-            for subject in artist_scoped_subjects(context, active_file_subjects(context.db, context.config_manager)):
-                counts[int(subject["album_id"])] = counts.get(int(subject["album_id"]), 0) + 1
+            for subjects in active_file_subject_chunks(
+                    context.db, context.config_manager, read=active_file_subjects):
+                for subject in artist_scoped_subjects(context, subjects):
+                    counts[int(subject["album_id"])] = counts.get(int(subject["album_id"]), 0) + 1
             return sum(1 for count in counts.values() if count >= 2)
         except Exception:
             return 0
@@ -409,16 +510,39 @@ class AlbumTagConsistencyJob(RepairJob):
         check_artist = settings.get("check_album_artist", True)
         check_mbid = settings.get("check_mb_release_id", True)
         if any((check_album, check_artist, check_mbid)):
-            try:
-                subjects = drop_hand_tagged(context, artist_scoped_subjects(
-                    context, active_file_subjects(context.db, context.config_manager)))
-            except Exception as e:
-                logger.warning("V2 subject enumeration failed: %s", e)
-                result.errors += 1
-                return result
-            self._scan_native_albums(
-                context, result, subjects, check_album, check_artist, check_mbid,
-            )
+            # whole albums, a few thousand files at a time: one album's tracks
+            # are compared while its chunk is here, and of each file only what
+            # the split passes need is kept
+            pieces, shared = [], {}
+            files = {'done': 0, 'total': None}
+            chunks = active_file_subject_chunks(
+                context.db, context.config_manager, read=active_file_subjects,
+                on_plan=lambda total: files.update(total=total))
+            while True:
+                try:
+                    chunk = next(chunks, None)
+                    if chunk is None:
+                        break
+                    read = len(chunk)
+                    chunk = drop_hand_tagged(context, artist_scoped_subjects(context, chunk))
+                except Exception as e:
+                    logger.warning("V2 subject enumeration failed: %s", e)
+                    result.errors += 1
+                    return result
+                several = files['total'] is not None and (files['done'] or read < files['total'])
+                self._scan_native_albums(
+                    context, result, chunk, check_album, check_artist, check_mbid,
+                    files=files if several else None,
+                )
+                files['done'] += read
+                if several and context.update_progress:
+                    context.update_progress(files['done'], files['total'])
+                if context.check_stop() or context.wait_if_paused():
+                    return result
+                pieces.extend(_Piece(s, shared) for s in chunk)
+            del shared
+            subjects = _splittable(pieces)
+            del pieces
             if not context.check_stop():
                 self._scan_split_groups(context, result, subjects, check_album, check_artist, check_mbid)
             if check_artist and not context.check_stop():
@@ -686,8 +810,12 @@ class AlbumTagConsistencyJob(RepairJob):
             result.errors += 1
 
     def _scan_native_albums(self, context: JobContext, result: JobResult, file_subjects,
-                            check_album: bool, check_artist: bool, check_mbid: bool):
-        """Library-v2 releases grouped by their native file subjects."""
+                            check_album: bool, check_artist: bool, check_mbid: bool,
+                            files: Optional[Dict] = None):
+        """Library-v2 releases grouped by their native file subjects.
+
+        ``files``: this is one chunk of a run that counts its progress in
+        files (``{'done', 'total'}``), not in this call's albums."""
         # One finding per release: its id is the dedup key, so a per-library
         # split would let one library's finding overwrite the other's. The
         # fix still checks each listed file's owner.
@@ -714,7 +842,7 @@ class AlbumTagConsistencyJob(RepairJob):
             else:
                 eligible.append((album_id, subjects))
         total = len(eligible) + single_track + no_paths
-        if context.report_progress:
+        if context.report_progress and files is None:
             context.report_progress(
                 # "Checking 3632 of 12376 albums" read as two thirds of the
                 # library being left out (#2072). this step compares the tracks
@@ -730,7 +858,7 @@ class AlbumTagConsistencyJob(RepairJob):
                     'others of its title for a release split across album artists.'
                 ),
                 log_type='info')
-        if context.update_progress:
+        if context.update_progress and files is None:
             context.update_progress(0, len(eligible))
 
         unreadable = 0
@@ -740,9 +868,15 @@ class AlbumTagConsistencyJob(RepairJob):
             result.scanned += 1
             # G11-8: the bar sat at 0/N for the whole run; 3.6.1 moved it and
             # named an album every 20
-            if context.update_progress:
+            if context.update_progress and files is None:
                 context.update_progress(idx + 1, len(eligible))
-            if context.report_progress and idx % 20 == 0:
+            if context.report_progress and files is not None and idx == 0:
+                context.report_progress(
+                    scanned=files['done'], total=files['total'],
+                    phase=f"Scanning file {files['done']} / {files['total']}",
+                    log_line=f"{subjects[0].get('artist_name')} — {subjects[0].get('album_title')}",
+                    log_type='info')
+            if context.report_progress and files is None and idx % 20 == 0:
                 context.report_progress(
                     scanned=idx + 1, total=len(eligible),
                     phase=f'Scanning {idx + 1} / {len(eligible)}',
@@ -763,8 +897,14 @@ class AlbumTagConsistencyJob(RepairJob):
             if not inconsistencies or not context.create_finding:
                 continue
             # the library's value is the one the files take, not the majority's
+            all_tags = tag_data
             inconsistencies, tag_data = _against_library(context, tag_data, inconsistencies)
             if not inconsistencies:
+                # the library holds no release id, but the album's own files
+                # agree on one and some files lack it (jojo5568)
+                gap = release_id_gap(all_tags) if check_mbid else None
+                if gap:
+                    self._report_release_id_gap(context, result, album_id, subjects, gap)
                 continue
 
             album_title = subjects[0].get('album_title')
@@ -822,3 +962,63 @@ class AlbumTagConsistencyJob(RepairJob):
                 log_line=(f'{unreadable} album(s) skipped because their files '
                           f'could not be read'),
                 log_type='warning')
+
+    def _report_release_id_gap(self, context, result, album_id, subjects, gap):
+        """one finding for an album whose files agree on a release id that
+        some of them lack. Applying copies the album-level tags from the
+        files that have it (``_fix_album_tag_inconsistency``, sibling_fill)."""
+        release, missing, have = gap
+        album_title = subjects[0].get('album_title')
+        artist_name = subjects[0].get('artist_name')
+        names = ', '.join(os.path.basename(t['file_path']) for t in missing[:3])
+        if len(missing) > 3:
+            names += f' and {len(missing) - 3} more'
+
+        def _track(t):
+            return {'id': t['track_id'], 'track_id': t['track_id'], 'file_id': t['file_id'],
+                    'album_id': album_id, 'owner_profile_id': t['owner_profile_id'],
+                    'title': t['track_title'], 'file_path': t['file_path']}
+
+        inserted = context.create_finding(
+            job_id=self.job_id,
+            finding_type='album_tag_inconsistency',
+            severity='warning',
+            entity_type='album',
+            entity_id=f"lib2:{album_id}",
+            file_path=None,
+            title=f'Missing release id: {album_title} by {artist_name}',
+            description=(f'{len(missing)} of {len(missing) + len(have)} tracks have no MusicBrainz '
+                         f'release id ({names}); the other {len(have)} all carry {release}. '
+                         'Media servers like Navidrome show the album twice. Apply copies the '
+                         'album tags from the tracks that have them.'),
+            details={
+                'album_id': f"lib2:{album_id}",
+                'album_title': album_title,
+                'artist_name': artist_name,
+                'sibling_fill': True,
+                'release_mbid': release,
+                'inconsistencies': [{'field': 'musicbrainz_albumid', 'canonical': release,
+                                     'variants': [release, MISSING], 'outlier_count': len(missing)}],
+                'track_count': len(missing) + len(have),
+                'tracks': [_track(t) for t in missing],
+                'donor_tracks': [_track(t) for t in have],
+                'library_v2_native': True,
+                'library_v2': {
+                    'artist_id': subjects[0].get('artist_id'),
+                    'album_id': album_id,
+                    'track_id': None,
+                    'file_id': None,
+                    'artist_ids': [subjects[0]['artist_id']] if subjects[0].get('artist_id') else [],
+                    'album_ids': [album_id],
+                    'track_ids': sorted({s['track_id'] for s in subjects}),
+                    'file_ids': sorted({s['file_id'] for s in subjects}),
+                },
+            },
+        )
+        if inserted:
+            result.findings_created += 1
+        else:
+            result.findings_skipped_dedup += 1
+        if context.report_progress:
+            context.report_progress(log_line=f'Found: {album_title}: {len(missing)} track(s) without a release id',
+                                    log_type='warning')

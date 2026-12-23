@@ -16,6 +16,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ExportMode, ExportStatusLine } from '../-sync.export';
 
 import { fetchExportConnectedSources } from '../-sync.api';
@@ -100,6 +102,7 @@ const DIALOG: React.CSSProperties = {
 };
 
 export function ExportModal({ name, onClose, onChoose, onGated }: ExportModalProps) {
+  const { t } = useTranslation();
   const [connected, setConnected] = useState<string[] | null>(null);
   const [backfill, setBackfill] = useState(false);
 
@@ -124,7 +127,7 @@ export function ExportModal({ name, onClose, onChoose, onGated }: ExportModalPro
     >
       <div style={DIALOG}>
         <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-1)', marginBottom: 4 }}>
-          Export playlist
+          {t('sync.export.modalTitle', { defaultValue: 'Export playlist' })}
         </div>
         <div style={{ fontSize: 13, color: 'var(--white-a55)', marginBottom: 18 }}>{name}</div>
         {EXPORT_DESTINATIONS.map((dest, index) => {
@@ -160,8 +163,13 @@ export function ExportModal({ name, onClose, onChoose, onGated }: ExportModalPro
               <div style={{ fontSize: 12, color: 'var(--white-a55)' }}>
                 {gated ? (
                   <>
-                    <span style={{ color: 'var(--warning)' }}>Not connected</span> — set up{' '}
-                    {exportServiceLabel(dest.mode)} in Settings → Connections first.
+                    <span style={{ color: 'var(--warning)' }}>
+                      {t('sync.export.notConnected', { defaultValue: 'Not connected' })}
+                    </span>
+                    {t('sync.export.gatedSetup', {
+                      defaultValue: ' — set up {{service}} in Settings → Connections first.',
+                      service: exportServiceLabel(dest.mode),
+                    })}
                   </>
                 ) : (
                   dest.detail
@@ -171,10 +179,10 @@ export function ExportModal({ name, onClose, onChoose, onGated }: ExportModalPro
           );
         })}
         <div style={{ fontSize: 11.5, color: 'var(--white-a40)', lineHeight: 1.5 }}>
-          M3U files use local library paths, which must be accessible to your player. Other exports
-          are matched by ID (MusicBrainz for ListenBrainz/JSPF; the stored Spotify/Deezer ID for
-          those). Tracks without a match can&apos;t be included — you&apos;ll see how many made it.
-          Renaming/re-syncing can reset play counts on the destination.
+          {t('sync.export.modalFootnote', {
+            defaultValue:
+              "M3U files use local library paths, which must be accessible to your player. Other exports are matched by ID (MusicBrainz for ListenBrainz/JSPF; the stored Spotify/Deezer ID for those). Tracks without a match can't be included — you'll see how many made it. Renaming/re-syncing can reset play counts on the destination.",
+          })}
         </div>
         <label
           style={{
@@ -195,9 +203,13 @@ export function ExportModal({ name, onClose, onChoose, onGated }: ExportModalPro
             style={{ marginTop: 2, flexShrink: 0, accentColor: 'rgb(var(--accent-rgb))' }}
           />
           <span>
-            <b style={{ color: 'var(--white-a75)' }}>Match missing tracks</b> (Spotify/Deezer) —
-            search the service for tracks with no known ID. Slower, and only confident matches are
-            added.
+            <b style={{ color: 'var(--white-a75)' }}>
+              {t('sync.export.backfillTitle', { defaultValue: 'Match missing tracks' })}
+            </b>
+            {t('sync.export.backfillDetail', {
+              defaultValue:
+                ' (Spotify/Deezer) — search the service for tracks with no known ID. Slower, and only confident matches are added.',
+            })}
           </span>
         </label>
         <div style={{ textAlign: 'right', marginTop: 14 }}>
@@ -212,7 +224,7 @@ export function ExportModal({ name, onClose, onChoose, onGated }: ExportModalPro
               fontSize: 13,
             }}
           >
-            Cancel
+            {t('sync.export.cancel', { defaultValue: 'Cancel' })}
           </button>
         </div>
       </div>

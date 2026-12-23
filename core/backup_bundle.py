@@ -44,6 +44,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from core import backup_bundle_boot as boot
 from core import db_integrity as dbi
+from core.data_dir import audiobook_db_path, video_db_path
 from utils.logging_config import get_logger
 
 logger = get_logger("backup.bundle")
@@ -99,36 +100,23 @@ def _base_dir() -> str:
 def database_paths() -> Dict[str, str]:
     """where each database lives on this install, made yet or not"""
     out = {"music": music_db_path(),
-           "video": os.environ.get("VIDEO_DATABASE_PATH", "database/video_library.db")}
+           "video": video_db_path()}
     try:
         from database.player_database import default_path
         out["player"] = str(default_path())
     except Exception:  # noqa: BLE001
         logger.debug("no player database path", exc_info=True)
-    # same rule as the companions: the default audiobook path only counts
-    # when it is beside the music database (a test's music database must not
-    # reach back to the one in the working folder)
-    books = os.environ.get("AUDIOBOOK_DATABASE_PATH")
-    if not books:
-        try:
-            from core.audiobook_database import DEFAULT_DB_PATH
-            beside = (os.path.dirname(os.path.abspath(DEFAULT_DB_PATH))
-                      == os.path.dirname(os.path.abspath(music_db_path())))
-            books = DEFAULT_DB_PATH if beside else None
-        except Exception:  # noqa: BLE001
-            books = None
-    if books:
-        out["audiobooks"] = books
+    # beside the music database unless its variable says otherwise (it used
+    # to default to the working folder's database/, core/data_dir.py)
+    out["audiobooks"] = audiobook_db_path()
     return out
 
 
 def artwork_dirs() -> Dict[str, str]:
     """the artwork people made or uploaded. caches (lib2_artwork, image_cache)
     stay out: they fill themselves again."""
-    storage = os.path.join(_base_dir(), "storage")
-    return {"avatars": os.environ.get("SOULSYNC_AVATAR_DIR") or os.path.join(storage, "avatars"),
-            "playlist_covers": (os.environ.get("SOULSYNC_PLAYLIST_COVER_DIR")
-                                or os.path.join(storage, "playlist_covers"))}
+    from core.data_dir import avatar_dir, playlist_cover_dir
+    return {"avatars": avatar_dir(), "playlist_covers": playlist_cover_dir()}
 
 
 def key_path() -> str:
@@ -268,6 +256,21 @@ def _sweep(prefix: str, keep_seconds: float, but: Optional[str] = None) -> None:
 _lock = threading.Lock()
 _export: Dict[str, Any] = {}
 
+#: told once a download is done being prepared (ready, failed or cancelled),
+#: with its status: the Activity view keeps it in its history (#2769). set at
+#: startup; it must return at once (the activity recorder queues the write)
+on_export_finished: Optional[Callable[[Dict[str, Any]], None]] = None
+
+
+def _tell_finished(st: Optional[Dict[str, Any]]) -> None:
+    hook = on_export_finished
+    if hook is None or not st:
+        return
+    try:
+        hook({**st, "finished": time.time()})
+    except Exception:  # noqa: BLE001 - history is a nicety, the download is not
+        logger.debug("backup download finish hook failed", exc_info=True)
+
 
 def _public_export() -> Optional[Dict[str, Any]]:
     if not _export:
@@ -395,15 +398,19 @@ def _prepare(job_id: str, folder: str, dbs: List[Tuple[str, str]], include_key: 
                            key=key if include_key else None, key_fingerprint=key_fingerprint(key),
                            encrypted_settings=len(tokens), key_needed=bool(tokens) and not (include_key and key),
                            size=sum(os.path.getsize(f["src"]) for f in files))
+            ready = _public_export()
+        _tell_finished(ready)
     except _Cancelled:
         # its own copies go, then it is gone: a new backup or download can start
         with _lock:
             mine = _export.get("id") == job_id
+            before = _public_export() if mine else None
         _remove_tree(folder)
         if mine:
             with _lock:
                 if _export.get("id") == job_id:
                     _export.clear()
+            _tell_finished({**before, "state": "cancelled"} if before else None)
         logger.info("backup download cancelled while it was being prepared")
     except BundleError as e:
         _fail_export(job_id, str(e))
@@ -429,9 +436,12 @@ def _fail_export(job_id: str, message: str) -> None:
         folder = _export.get("dir")
     if folder:
         _remove_tree(folder)
+    failed = None
     with _lock:
         if _export.get("id") == job_id:
             _export.update(state="failed", error=message, files=[], dir=None)
+            failed = _public_export()
+    _tell_finished(failed)
 
 
 class _Pipe:

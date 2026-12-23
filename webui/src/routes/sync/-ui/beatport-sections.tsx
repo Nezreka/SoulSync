@@ -19,6 +19,8 @@
 
 import type { CSSProperties } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { BeatportChart, BeatportHeroTrack, BeatportRelease } from '../-beatport.api';
 import type { BeatportDownloadEnv } from '../-beatport.downloads';
 
@@ -47,10 +49,16 @@ import { BeatportSection } from './beatport-section';
 /** a featured or dj chart opens as a playlist to identify, by its url */
 function openChart(chart: BeatportChart, env: BeatportDownloadEnv): void {
   if (!chart.url) {
-    env.showToast('No chart URL available', 'error');
+    env.showToast(
+      i18nT('sync.beatport.noChartUrl', { defaultValue: 'No chart URL available' }),
+      'error',
+    );
     return;
   }
-  env.openList?.({ url: chart.url, label: chart.name || 'chart' });
+  env.openList?.({
+    url: chart.url,
+    label: chart.name || i18nT('sync.beatport.chartFallback', { defaultValue: 'chart' }),
+  });
 }
 
 export interface BeatportSectionEnvProps {
@@ -98,6 +106,7 @@ export function BeatportHeroSection({ env }: BeatportSectionEnvProps) {
 /* ── New releases (339-661) ───────────────────────────────────────────────── */
 
 export function BeatportNewReleasesSection({ env }: BeatportSectionEnvProps) {
+  const { t } = useTranslation();
   return (
     <BeatportSection<BeatportRelease>
       sectionKey="beatport:new-releases"
@@ -105,8 +114,12 @@ export function BeatportNewReleasesSection({ env }: BeatportSectionEnvProps) {
       load={loadBeatportNewReleases}
       trackId="beatport-releases-slider-track"
       indicatorsId="beatport-releases-slider-indicators"
-      errorTitle="Error Loading Releases"
-      defaultErrorMessage="No releases available"
+      errorTitle={t('sync.beatport.errorLoadingReleases', {
+        defaultValue: 'Error Loading Releases',
+      })}
+      defaultErrorMessage={t('sync.beatport.noReleasesAvailable', {
+        defaultValue: 'No releases available',
+      })}
       renderItem={(release, index) => (
         <BeatportReleaseCard
           key={index}
@@ -131,6 +144,7 @@ export function BeatportNewReleasesSection({ env }: BeatportSectionEnvProps) {
 /* ── Hype picks (683-1005) ────────────────────────────────────────────────── */
 
 export function BeatportHypePicksSection({ env }: BeatportSectionEnvProps) {
+  const { t } = useTranslation();
   return (
     <BeatportSection<BeatportRelease>
       sectionKey="beatport:hype-picks"
@@ -138,8 +152,12 @@ export function BeatportHypePicksSection({ env }: BeatportSectionEnvProps) {
       load={loadBeatportHypePicks}
       trackId="beatport-hype-picks-slider-track"
       indicatorsId="beatport-hype-picks-slider-indicators"
-      errorTitle="Error Loading Hype Picks"
-      defaultErrorMessage="No hype picks available"
+      errorTitle={t('sync.beatport.errorLoadingHypePicks', {
+        defaultValue: 'Error Loading Hype Picks',
+      })}
+      defaultErrorMessage={t('sync.beatport.noHypePicksAvailable', {
+        defaultValue: 'No hype picks available',
+      })}
       renderItem={(release, index) => (
         <BeatportHypePickCard
           key={index}

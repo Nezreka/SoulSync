@@ -6,6 +6,7 @@ import os
 import threading
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from core.audio_files import MUSIC_EXTENSIONS
 from core.imports.paths import docker_resolve_path
 from core.imports.filename import (
     extract_explicit_track_number,
@@ -15,7 +16,7 @@ from utils.logging_config import get_logger
 
 logger = get_logger("imports.staging")
 
-AUDIO_EXTENSIONS = {".mp3", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wav", ".wma", ".aiff", ".aif", ".ape"}
+AUDIO_EXTENSIONS = MUSIC_EXTENSIONS
 
 _import_suggestions_cache_lock = threading.Lock()
 _import_suggestions_cache: Dict[str, Any] = {
@@ -154,8 +155,9 @@ def read_staging_file_metadata(file_path: str, filename: Optional[str] = None, *
 
     if not title and filename_fallback:
         title = stem
-    if not albumartist:
-        albumartist = artist
+    from core.text.release_folder import names_a_release
+    if not albumartist or names_a_release(albumartist):
+        albumartist = artist  # none, or an album folder's name in its place (#2930)
 
     # Use the strict extractor here: when the filename has no visible
     # track-number prefix, return 0 instead of pretending it's track 1.

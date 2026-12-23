@@ -9,6 +9,7 @@ import type { CSSProperties } from 'react';
 
 import { useQuery } from '@tanstack/react-query';
 
+import { useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import type { InboxItem } from '../../discover/-discover.inbox';
@@ -105,6 +106,7 @@ export function ConcertsShelf({
   inboxItems: InboxItem[] | undefined;
   inboxLoaded: boolean;
 }) {
+  const { t } = useTranslation();
   const q = useQuery(showsQuery());
   const data = q.data;
   const area = data?.area ?? null;
@@ -114,38 +116,73 @@ export function ConcertsShelf({
   const total = fromArea ? (data?.shows.length ?? 0) : items.length;
 
   const subtitle = fromArea
-    ? `Within ${area!.radius_km} km of ${place}${total > items.length ? ` · ${total} in all` : ''}`
+    ? t('shows.shelf.subtitleWithin', {
+        radius: area!.radius_km,
+        place,
+        more:
+          total > items.length
+            ? t('shows.shelf.subtitleInAll', {
+                total,
+                defaultValue: ' · {{total}} in all',
+              })
+            : '',
+        defaultValue: 'Within {{radius}} km of {{place}}{{more}}',
+      })
     : data && !data.configured
-      ? 'Your artists on stage, from Ticketmaster'
-      : 'Your watchlist artists on tour. Set your area for shows near you.';
+      ? t('shows.shelf.subtitleTicketmaster', {
+          defaultValue: 'Your artists on stage, from Ticketmaster',
+        })
+      : t('shows.shelf.subtitleNoArea', {
+          defaultValue: 'Your watchlist artists on tour. Set your area for shows near you.',
+        });
 
   const empty = q.isError
-    ? 'Couldn’t load concerts'
+    ? t('shows.shelf.emptyLoadFailed', { defaultValue: 'Couldn’t load concerts' })
     : data && !data.configured
-      ? 'Concerts need a Ticketmaster key: add one in Settings, Connections, the Concerts service'
+      ? t('shows.shelf.emptyNoKey', {
+          defaultValue:
+            'Concerts need a Ticketmaster key: add one in Settings, Connections, the Concerts service',
+        })
       : state === 'searching'
-        ? `Looking for concerts near ${place}…`
+        ? t('shows.shelf.emptySearching', {
+            place,
+            defaultValue: 'Looking for concerts near {{place}}…',
+          })
         : state === 'failed'
-          ? 'Ticketmaster didn’t answer. See all to try again'
+          ? t('shows.shelf.emptyFailed', {
+              defaultValue: 'Ticketmaster didn’t answer. See all to try again',
+            })
           : area
-            ? `None of your artists play within ${area.radius_km} km of ${place} yet`
-            : 'Set your area to see concerts near you';
+            ? t('shows.shelf.emptyNone', {
+                radius: area.radius_km,
+                place,
+                defaultValue: 'None of your artists play within {{radius}} km of {{place}} yet',
+              })
+            : t('shows.shelf.emptyNoArea', {
+                defaultValue: 'Set your area to see concerts near you',
+              });
 
   return (
     <DiscoverSection
       id="upcoming-concerts"
-      title="Upcoming concerts"
+      title={t('shows.shelf.title', { defaultValue: 'Upcoming concerts' })}
       subtitle={subtitle}
       count={items.length}
       loaded={!q.isPending && (fromArea || inboxLoaded || q.isError)}
       emptyMessage={empty}
       actions={
         <a className="discover-build-mix-btn" href={appURL('/shows')} data-see-all-concerts="">
-          {area || (data && !data.configured) ? 'See all' : 'Set your area'}
+          {area || (data && !data.configured)
+            ? t('shows.shelf.seeAll', { defaultValue: 'See all' })
+            : t('shows.shelf.setArea', { defaultValue: 'Set your area' })}
         </a>
       }
     >
-      <div className={s.shelf} role="list" aria-label="Upcoming concerts">
+      <div
+        className={s.shelf}
+        role="list"
+        aria-label={t('shows.shelf.title', { defaultValue: 'Upcoming concerts' })}
+      >
         {items.map((c) => (
           <ConcertCard key={c.id} concert={c} />
         ))}
@@ -155,6 +192,7 @@ export function ConcertsShelf({
 }
 
 function ConcertCard({ concert: c }: { concert: ShelfConcert }) {
+  const { t } = useTranslation();
   const d = dateParts(c.date);
   const body = (
     <>
@@ -177,7 +215,14 @@ function ConcertCard({ concert: c }: { concert: ShelfConcert }) {
           {d.weekday} {d.month} {d.day}
           {c.where ? ` · ${c.where}` : ''}
         </div>
-        {c.km != null ? <div className={s.cardWhere}>{Math.round(c.km)} km away</div> : null}
+        {c.km != null ? (
+          <div className={s.cardWhere}>
+            {t('shows.shelf.kmAway', {
+              km: Math.round(c.km),
+              defaultValue: '{{km}} km away',
+            })}
+          </div>
+        ) : null}
         {c.reason ? (
           <span className={`${s.chip} ${s.cardWhy}`} data-reason={c.reason}>
             {REASON_LABELS[c.reason]}
@@ -195,7 +240,10 @@ function ConcertCard({ concert: c }: { concert: ShelfConcert }) {
       href={c.url}
       target="_blank"
       rel="noreferrer noopener"
-      aria-label={`${label}. Tickets`}
+      aria-label={t('shows.shelf.ticketsAria', {
+        label,
+        defaultValue: '{{label}}. Tickets',
+      })}
       data-yours={c.yours ? '' : undefined}
       data-concert={c.id}
     >

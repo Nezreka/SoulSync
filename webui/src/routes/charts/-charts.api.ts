@@ -7,6 +7,23 @@
 import { queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { getLanguage, t as i18nT } from '@/i18n';
+
+/** The country's name in the interface language: 'US' → «США».
+ *
+ * The server sends the region code beside its English name, and Intl knows
+ * every region — the English name is only the fallback for a code it cannot
+ * place (or a pack folder that is not a locale tag). */
+export function countryName(code: string | undefined, fallback: string): string {
+  if (!code) return fallback;
+  const language = getLanguage();
+  const locale = language && language !== 'en' ? language : 'en-US';
+  try {
+    return new Intl.DisplayNames([locale], { type: 'region' }).of(code.toUpperCase()) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export type ChartKind = 'songs' | 'albums';
 /** positive: up that many places. 'new' first time on the chart, 'back' re-entry */
@@ -102,10 +119,12 @@ export function keepChart(region: string) {
 
 /** "▲ 3", "▼ 2", "New", "Back", or "" for no change / first day */
 export function moveLabel(move: ChartMove): string {
-  if (move === 'new') return 'New';
-  if (move === 'back') return 'Back';
+  if (move === 'new') return i18nT('charts.row.labelNew', { defaultValue: 'New' });
+  if (move === 'back') return i18nT('charts.row.labelBack', { defaultValue: 'Back' });
   if (typeof move !== 'number' || move === 0) return '';
-  return move > 0 ? `▲ ${move}` : `▼ ${-move}`;
+  return move > 0
+    ? i18nT('charts.row.labelUp', { move, defaultValue: '▲ {{move}}' })
+    : i18nT('charts.row.labelDown', { move: -move, defaultValue: '▼ {{move}}' });
 }
 
 export function moveTone(move: ChartMove): 'up' | 'down' | 'new' | 'same' {

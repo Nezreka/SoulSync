@@ -50,6 +50,10 @@ function stubFetch(
     trackReads?: string[];
     /** what /api/wishlist/artist-images answers, by artist */
     artistImages?: Record<string, string>;
+    /** the stats read never answers (#2649): the list must not wait on it */
+    statsHang?: boolean;
+    /** while it holds a promise, an album tracks read answers once it settles */
+    holdAlbums?: { hold?: Promise<void> };
   } = {},
 ) {
   const {
@@ -63,6 +67,8 @@ function stubFetch(
     tracksFail = false,
     trackReads = [],
     artistImages = {},
+    statsHang = false,
+    holdAlbums,
   } = opts;
   const total = opts.total ?? albums.length + singles.length;
   vi.stubGlobal(
@@ -95,6 +101,7 @@ function stubFetch(
       }
       if (url.includes('/api/download_status/batch'))
         return res({ batches: run ? { [run.batchId]: run.status } : {} });
+      if (url.includes('/api/wishlist/stats') && statsHang) return new Promise<Response>(() => {});
       if (url.includes('/api/wishlist/stats') && statsFail)
         return new Response('upstream timeout', { status: 504 });
       if (url.includes('/api/wishlist/stats'))
@@ -114,8 +121,18 @@ function stubFetch(
       if (url.includes('/api/wishlist/tracks')) trackReads.push(url);
       if (url.includes('category=albums') && tracksFail)
         return new Response('boom', { status: 500 });
-      if (url.includes('category=albums'))
-        return res({ tracks: albums, artist_images: { 'Aphex Twin': 'library.jpg' } });
+      if (url.includes('category=albums')) {
+        if (holdAlbums?.hold) await holdAlbums.hold;
+        // a page, as the server pages: offset/limit in the stored order
+        const params = new URL(url, 'http://x').searchParams;
+        const offset = Number(params.get('offset') ?? 0);
+        const limit = params.has('limit') ? Number(params.get('limit')) : albums.length;
+        return res({
+          tracks: albums.slice(offset, offset + limit),
+          total: albums.length,
+          artist_images: { 'Aphex Twin': 'library.jpg' },
+        });
+      }
       if (url.includes('category=singles')) return res({ tracks: singles, artist_images: {} });
       if (url.includes('/api/watchlist/artists')) return res({ success: true, artists: [] });
       throw new Error(`unexpected fetch: ${url}`);
@@ -344,7 +361,7 @@ describe('wishlist route', () => {
     expect(screen.getAllByText('Aphex Twin').length).toBeGreaterThan(0);
   });
 
-  it('removing an album confirms first, removing a track does not', async () => {
+  it('removing an album or a track asks nothing, and offers Undo', async () => {
     const calls: string[] = [];
     stubFetch();
     // capture POSTs on top of the standard stub
@@ -364,6 +381,7 @@ describe('wishlist route', () => {
       }),
     );
     window.showConfirmDialog = vi.fn(async () => true);
+    window.showToast = vi.fn();
     renderRoute();
 
     await waitFor(() => expect(document.querySelector('.wl-orb')).toBeTruthy());
@@ -371,15 +389,15 @@ describe('wishlist route', () => {
 
     fireEvent.click(screen.getByLabelText('Remove album SAW'));
     await waitFor(() => expect(calls.some((u) => u.includes('remove-album'))).toBe(true));
-    expect(window.showConfirmDialog).toHaveBeenCalled();
 
-    // Track removal is deliberately confirm-free, matching the vanilla handler.
-    const confirmCallsBefore = (window.showConfirmDialog as ReturnType<typeof vi.fn>).mock.calls
-      .length;
     fireEvent.click(screen.getByLabelText('Remove Xtal'));
     await waitFor(() => expect(calls.some((u) => u.includes('remove-track'))).toBe(true));
-    expect((window.showConfirmDialog as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
-      confirmCallsBefore,
+    expect(window.showConfirmDialog).not.toHaveBeenCalled();
+    expect(window.showToast).toHaveBeenCalledWith(
+      'Removed the track from the wishlist',
+      'success',
+      null,
+      expect.objectContaining({ action: expect.objectContaining({ label: 'Undo' }) }),
     );
   });
 
@@ -423,7 +441,7 @@ describe('wishlist route', () => {
     );
   });
 
-  it('declining the album confirm removes nothing', async () => {
+  it('Undo keeps the album, and nothing is sent', async () => {
     const calls: string[] = [];
     stubFetch();
     const base = globalThis.fetch as unknown as (
@@ -441,14 +459,23 @@ describe('wishlist route', () => {
         return base(i, init);
       }),
     );
-    window.showConfirmDialog = vi.fn(async () => false);
+    let undo: () => void = () => {};
+    window.showToast = vi.fn(
+      (_m: string, _t?: string, _h?: unknown, opts?: { action?: { run?: () => void } }) => {
+        undo = () => opts?.action?.run?.();
+        return true;
+      },
+    ) as never;
     renderRoute();
 
     await waitFor(() => expect(document.querySelector('.wl-orb')).toBeTruthy());
     fireEvent.click(document.querySelector('.wl-orb')!);
     fireEvent.click(screen.getByLabelText('Remove album SAW'));
 
-    await waitFor(() => expect(window.showConfirmDialog).toHaveBeenCalled());
+    await waitFor(() => expect(document.querySelector('.wl-orb')).toBeNull());
+    act(() => undo());
+    Reflect.deleteProperty(window, 'showToast');
+    await waitFor(() => expect(document.querySelector('.wl-orb')).toBeTruthy());
     expect(calls).toEqual([]);
   });
 
@@ -813,10 +840,15 @@ describe('wishlist route', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('1 track keeps failing');
 
     fireEvent.click(screen.getByText('Retry all now'));
-    await waitFor(() => expect(bulkCalls).toHaveLength(1));
-    // …and retries ONLY the stuck track, not the healthy one.
-    expect(bulkCalls[0].action).toBe('retry');
-    expect(bulkCalls[0].ids).toEqual(['Aphex Twin-SAW-Xtal']);
+    // …and searches ONLY for the stuck track, not the healthy one: its clock
+    // goes back, then it is queued. clearing the clock alone started nothing
+    await waitFor(() => expect(bulkCalls).toHaveLength(2));
+    expect(bulkCalls).toEqual([
+      { action: 'retry', ids: ['Aphex Twin-SAW-Xtal'] },
+      { action: 'grab', ids: ['Aphex Twin-SAW-Xtal'] },
+    ]);
+    // the only zone with stuck tracks doesn't repeat the banner's button
+    expect(document.querySelector('.wlp-zone-retry')).toBeNull();
   });
 
   it('a zone retries only its own stuck tracks, the panel only its artist', async () => {
@@ -858,14 +890,20 @@ describe('wishlist route', () => {
     expect(document.querySelector('.wlp-zone--hunting .wlp-zone-retry')).toBeNull();
 
     fireEvent.click(screen.getByText('Retry all 2'));
-    await waitFor(() => expect(bulkCalls).toHaveLength(1));
-    expect(bulkCalls[0]).toEqual({ action: 'retry', ids: ['Lost One-A-x', 'Lost Two-B-y'] });
+    await waitFor(() => expect(bulkCalls).toHaveLength(2));
+    expect(bulkCalls).toEqual([
+      { action: 'retry', ids: ['Lost One-A-x', 'Lost Two-B-y'] },
+      { action: 'grab', ids: ['Lost One-A-x', 'Lost Two-B-y'] },
+    ]);
 
     fireEvent.click(document.querySelector('[data-artist="Bad File"] .wl-orb')!);
     const panel = screen.getByRole('complementary', { name: 'Bad File on the wishlist' });
     fireEvent.click(within(panel).getByText('Retry now'));
-    await waitFor(() => expect(bulkCalls).toHaveLength(2));
-    expect(bulkCalls[1]).toEqual({ action: 'retry', ids: ['Bad File-C-z'] });
+    await waitFor(() => expect(bulkCalls).toHaveLength(4));
+    expect(bulkCalls.slice(2)).toEqual([
+      { action: 'retry', ids: ['Bad File-C-z'] },
+      { action: 'grab', ids: ['Bad File-C-z'] },
+    ]);
   });
 
   it('the list view splits into the same zones', async () => {
@@ -977,7 +1015,6 @@ describe('wishlist route', () => {
     fireEvent.click(document.querySelector('.wl-orb')!);
     fireEvent.click(screen.getByLabelText('Remove Aphex Twin from the wishlist'));
 
-    await waitFor(() => expect(window.showConfirmDialog).toHaveBeenCalled());
     await waitFor(() => expect(bulkCalls).toHaveLength(1));
     // Exact ids, one call — no per-album name matching.
     expect(bulkCalls[0]).toEqual({
@@ -1082,6 +1119,55 @@ describe('wishlist route survives a backend outage', () => {
         expect(url).toContain('view=compact');
         expect(url).toContain('images=0');
       }
+    });
+
+    it('draws the list without waiting on the stats (#2649)', async () => {
+      stubFetch({ statsHang: true });
+      renderRoute();
+      expect((await screen.findAllByText('Aphex Twin')).length).toBeGreaterThan(0);
+    });
+
+    it('reads a big category a page at a time, the next once the last answered', async () => {
+      const trackReads: string[] = [];
+      const albums = Array.from({ length: 2000 }, (_, i) => albumRow('Aphex Twin', 'SAW', `t${i}`));
+      albums.push(albumRow('Burial', 'Untrue', 'Archangel'));
+      stubFetch({ trackReads, albums });
+      renderRoute();
+      // Burial is only on the second page
+      expect((await screen.findAllByText('Burial')).length).toBeGreaterThan(0);
+      const albumReads = trackReads.filter((u) => u.includes('category=albums'));
+      expect(albumReads).toHaveLength(2);
+      expect(albumReads[0]).toContain('offset=0');
+      expect(albumReads[0]).toContain('limit=2000');
+      expect(albumReads[1]).toContain('offset=2000');
+    });
+
+    it('a refresh joins the read already going instead of asking again', async () => {
+      const trackReads: string[] = [];
+      const holdAlbums: { hold?: Promise<void> } = {};
+      stubFetch({ trackReads, holdAlbums });
+      renderRoute();
+      expect((await screen.findAllByText('Aphex Twin')).length).toBeGreaterThan(0);
+      const albumReads = () => trackReads.filter((u) => u.includes('category=albums')).length;
+      const first = albumReads();
+      // a refresh whose read the server is slow to answer, then another
+      // (a run lands a track every few seconds): the second joins the first
+      let release = () => {};
+      holdAlbums.hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      act(() => {
+        window.dispatchEvent(new CustomEvent('ss:wishlist-changed'));
+      });
+      await waitFor(() => expect(albumReads()).toBe(first + 1));
+      act(() => {
+        window.dispatchEvent(new CustomEvent('ss:wishlist-changed'));
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(albumReads()).toBe(first + 1);
+      holdAlbums.hold = undefined;
+      release();
+      expect((await screen.findAllByText('Aphex Twin')).length).toBeGreaterThan(0);
     });
 
     it('fetches the artists’ photos on their own, for the artists on screen', async () => {

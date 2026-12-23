@@ -15,6 +15,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { ImportSpec } from '../-sync.importer';
 import type { SsdRecord } from '../-sync.lb-tabs';
 
@@ -46,22 +48,36 @@ export function ssdImportSpec(
     sourceId: soulsyncSyntheticId(record.kind, variant || undefined),
     name: recordName(record),
     save: async () => {
-      if (!record.kind) throw new Error('Missing kind');
+      if (!record.kind)
+        throw new Error(i18nT('sync.tabs.missingKind', { defaultValue: 'Missing kind' }));
       const data = await postSsdRefresh(record.kind, variant);
-      if (!data.success) throw new Error(data.error || 'Generator failed');
+      if (!data.success)
+        throw new Error(
+          data.error || i18nT('sync.tabs.generatorFailed', { defaultValue: 'Generator failed' }),
+        );
       const built = (data.playlist ?? {}) as SsdRecord;
       const tracks = data.tracks ?? [];
       const name = built.name || recordName(record);
       if (tracks.length === 0) {
         throw new Error(
-          `'${name}' generated 0 tracks. Try widening the playlist's config in Discover.`,
+          i18nT('sync.tabs.ssdGeneratedZeroTracks', {
+            defaultValue:
+              "'{{name}}' generated 0 tracks. Try widening the playlist's config in Discover.",
+            name,
+          }),
         );
       }
       const res = await postMirrorPlaylist(
         buildSsdMirrorPayload(record.kind, variant, name, tracks),
       );
       if (!res.success || typeof res.playlist_id !== 'number') {
-        throw new Error(res.error || `Couldn't import ${name}`);
+        throw new Error(
+          res.error ||
+            i18nT('sync.tabs.couldntImport', {
+              defaultValue: "Couldn't import {{name}}",
+              name,
+            }),
+        );
       }
       onBuilt?.({ ...record, ...built }, tracks.length);
       return res.playlist_id;
@@ -89,8 +105,13 @@ function ssdSections(
 }
 
 export function SoulsyncDiscoveryTab() {
+  const { t } = useTranslation();
   const [records, setRecords] = useState<SsdRecord[] | null>(null);
-  const [placeholder, setPlaceholder] = useState('🔄 Loading SoulSync Discovery playlists...');
+  const [placeholder, setPlaceholder] = useState<
+    | { kind: 'loading' }
+    | { kind: 'serverError'; error: string }
+    | { kind: 'error'; message: string }
+  >({ kind: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
   const [cadences, setCadences] = useState<Map<string, string>>(new Map());
   const importer = useImporter();
@@ -112,24 +133,33 @@ export function SoulsyncDiscoveryTab() {
 
   const load = useCallback(async () => {
     void loadCadences();
-    setPlaceholder('🔄 Loading SoulSync Discovery playlists...');
+    setPlaceholder({ kind: 'loading' });
     setRecords(null);
     setRefreshing(true);
     try {
       const { records: rows, error } = await fetchSsdRecords();
       if (error) {
-        setPlaceholder(`❌ ${error}`);
+        setPlaceholder({ kind: 'serverError', error });
         return;
       }
       setRecords(rows);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'unknown error';
-      setPlaceholder(`❌ Error: ${message}`);
-      window.showToast?.(`Error loading SoulSync Discovery: ${message}`, 'error');
+      const message =
+        err instanceof Error
+          ? err.message
+          : t('sync.tabs.unknownError', { defaultValue: 'unknown error' });
+      setPlaceholder({ kind: 'error', message });
+      window.showToast?.(
+        t('sync.tabs.errorLoadingSsd', {
+          defaultValue: 'Error loading SoulSync Discovery: {{message}}',
+          message,
+        }),
+        'error',
+      );
     } finally {
       setRefreshing(false);
     }
-  }, [loadCadences]);
+  }, [loadCadences, t]);
 
   useEffect(() => {
     void load();
@@ -150,11 +180,26 @@ export function SoulsyncDiscoveryTab() {
     (r) =>
       importer.statusOf(SSD_SOURCE, soulsyncSyntheticId(r.kind, r.variant || undefined)) === 'new',
   );
+  const placeholderText =
+    placeholder.kind === 'loading'
+      ? t('sync.tabs.loadingSsd', {
+          defaultValue: '🔄 Loading SoulSync Discovery playlists...',
+        })
+      : placeholder.kind === 'serverError'
+        ? t('sync.tabs.errorWithIcon', { defaultValue: '❌ {{error}}', error: placeholder.error })
+        : t('sync.tabs.errorWithMessage', {
+            defaultValue: '❌ Error: {{message}}',
+            message: placeholder.message,
+          });
 
   return (
     <div>
       <div className="playlist-header">
-        <h3>SoulSync Discovery Playlists</h3>
+        <h3>
+          {t('sync.tabs.soulsyncDiscoveryPlaylists', {
+            defaultValue: 'SoulSync Discovery Playlists',
+          })}
+        </h3>
         <button
           type="button"
           className="refresh-button soulsync-discovery"
@@ -162,15 +207,20 @@ export function SoulsyncDiscoveryTab() {
           disabled={refreshing}
           onClick={() => void load()}
         >
-          {refreshing ? '🔄 Loading...' : '🔄 Refresh'}
+          {refreshing
+            ? t('sync.tabs.loading', { defaultValue: '🔄 Loading...' })
+            : t('sync.tabs.refresh', { defaultValue: '🔄 Refresh' })}
         </button>
       </div>
       <div className="playlist-scroll-container">
         {records === null || records.length === 0 ? (
           <div className="playlist-placeholder">
             {records === null
-              ? placeholder
-              : 'No SoulSync Discovery playlists yet. Open the Discover page and generate a few personalized playlists first.'}
+              ? placeholderText
+              : t('sync.tabs.noSsdPlaylists', {
+                  defaultValue:
+                    'No SoulSync Discovery playlists yet. Open the Discover page and generate a few personalized playlists first.',
+                })}
           </div>
         ) : (
           <>
@@ -190,19 +240,34 @@ export function SoulsyncDiscoveryTab() {
                     const rid = soulsyncSyntheticId(r.kind, r.variant || undefined);
                     const count = r.track_count || 0;
                     const what = r.description || r.kind;
+                    const cadence = cadences.get(rid);
+                    const meta = r._never_generated
+                      ? t('sync.tabs.ssdNotBuiltMeta', {
+                          defaultValue: 'Not built yet · {{what}}',
+                          what,
+                        })
+                      : t('sync.tabs.ssdTrackMeta', {
+                          count,
+                          defaultValue_one: '{{count}} track · {{what}}',
+                          defaultValue_other: '{{count}} tracks · {{what}}',
+                          what,
+                        });
                     return (
                       <ImportCard
                         key={rid}
                         id={`soulsync-discovery-sync-card-${rid}`}
                         name={recordName(r)}
-                        meta={
-                          r._never_generated
-                            ? `Not built yet · ${what}`
-                            : `${count} track${count === 1 ? '' : 's'} · ${what}`
-                        }
+                        meta={meta}
                         glyph="✨"
                         status={importer.statusOf(SSD_SOURCE, rid)}
-                        note={cadences.has(rid) ? `Auto-Sync, ${cadences.get(rid)}` : undefined}
+                        note={
+                          cadence !== undefined
+                            ? t('sync.tabs.autoSyncCadence', {
+                                defaultValue: 'Auto-Sync, {{cadence}}',
+                                cadence,
+                              })
+                            : undefined
+                        }
                         onAction={() => void importer.importOrOpen(ssdImportSpec(r, onBuilt))}
                         onEdit={importer.editorFor(SSD_SOURCE, rid, recordName(r))}
                       />

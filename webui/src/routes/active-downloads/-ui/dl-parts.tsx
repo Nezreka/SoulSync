@@ -140,7 +140,7 @@ export const DlIcon = {
 };
 
 /** The AcoustID shield on a finished track. */
-export function DlShield({ kind, title }: { kind: 'ok' | 'warn' | 'human'; title: string }) {
+export function DlShield({ kind, title }: { kind: 'ok' | 'warn' | 'human' | 'id'; title: string }) {
   return (
     <span className={`dlc-shield dlc-shield-${kind}`} title={title} aria-label={title} role="img">
       <svg

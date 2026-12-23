@@ -1,25 +1,19 @@
-**SoulSync 3.7.3 is out** :musical_note:
+**SoulSync 3.7.4 is out** :musical_note:
 
-**Tagging v2.** The full Picard field set, lyrics and the best cover in every format, per-field locks, a preview before any write and one-click undo, plus Tag Health and Make it perfect.
+**Games.** A third side: a library of No-Intro and Redump verified ROMs with search, downloads, wishlist and requests. Games stream from your server to a browser or TV with a controller, co-op, handoff, Instant Resume and spectating. PS3, Xbox and Xbox 360 are experimental on Vulkan (#2807), with updates and DLC (#2812). Downloads stop when they should: tries per wish, no repeat grabs, no PC releases for consoles.
 
-**The music player.** Karaoke lyrics with translation, AutoMix with gapless albums and DJ mode, a quality chip, a 10-band EQ with AutoEQ presets, album rails and song radio on the web.
+**Soul City.** A screensaver for the player and TV apps that follows the seasons and holidays.
 
-**Paste a music link.** Spotify, Tidal, Qobuz, YouTube, Bandcamp and more, in any search box: play, wish or download it.
+**The player.** Hero previews on the TV home, watched states at every level, quality badges, HEVC up to 4K, a picture made for each card's shape (#2819) and a fast start on big libraries (#2816).
 
-**Year in Listening.** A new beat-synced story with music videos, trading cards and a keepsake card studio.
+**Live TV.** The guide is built on the server for every app, with logos, marks, filters and a favorite channels row.
 
-**Music apps.** Artists and albums you don't own, an album's missing tracks, more Discover lists as playlists, and edits made in your apps kept on your playlists.
+**Lighter and clearer.** A side you don't use doesn't load (#2783), one Activity view (#2769), chat in React, and translations. Thanks @fenihx (#2386).
 
-**Video.** A movie in two libraries, Leaving Soon, download cleanup, Play buttons, .strm folders, an audio language fallback and wishlist search.
+**Library.** A personal library per profile (#2652), play the best copy (#2679), files renamed outside SoulSync found again, removed music folders written off safely (#2827) and a wishlist page that loads (#2649).
 
-**Downloads.** Search grabs from torrents and usenet now import, files finish in hidden staging, and one status read per torrent client.
+**Native installs.** All your data now lives next to DATABASE_PATH, moved safely on start. Back up /opt/soulsync/database before updating from 3.7.3 or older.
 
-**Library and more.** Keep only the songs you like, ReadMeABook audiobook requests filled by SoulSync, Plex Home users picked at sign in, genre-sorted libraries, suggested songs in your playlists, ReplayGain on a night schedule, kids profiles kept off explicit music and shared household weather.
-
-**Backups.** A backup folder of your own, how many to keep, a full export that finishes on a busy library, and SQLite 3.54.1 in Docker.
-
-**Big libraries.** Repair jobs, Navidrome updates and the wishlist keep up on a million files, and a stuck database write can't hang the server.
-
-**Fixes.** #2454 to #2631. Thanks @DCFrost, @hedigrrr1, @nick2000713, @savemosca, @TaunGadd, @zhyph, @Gambit-Checkmate, @SHANNWD, @Gamttae and @rogerr90 for PRs, and @PfannkuchenWolf, @SeadogsBooty, @cremonies, @QT3496, @katdotmov and everyone who reported.
+**Fixes.** #2632 to #2830. Thanks @rogerr90, @nick2000713, @DCFrost, @FlorisWarmenhoven, @kytmanov, @KumarPriyam123, @alex00010, @musaaak, @fuzzcrash and @inanitynoupcase for PRs, and everyone who reported.
 
 Full notes on GitHub.

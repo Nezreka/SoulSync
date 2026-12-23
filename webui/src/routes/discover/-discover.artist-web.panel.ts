@@ -9,6 +9,8 @@
  * (the artist, genre and discovery cards).
  */
 
+import { t as i18nT } from '@/i18n';
+
 import {
   WEB_DISCOVERY_COLOR,
   WEB_GENRE_FALLBACK,
@@ -44,8 +46,14 @@ export function webLegendItems(
 ): WebLegendItem[] {
   if (lens === 'discovery') {
     return [
-      { color: WEB_OWNED_COLOR, label: 'Your library' },
-      { color: WEB_DISCOVERY_COLOR, label: 'To discover' },
+      {
+        color: WEB_OWNED_COLOR,
+        label: i18nT('discover.artistWeb.legendYourLibrary', { defaultValue: 'Your library' }),
+      },
+      {
+        color: WEB_DISCOVERY_COLOR,
+        label: i18nT('discover.artistWeb.legendToDiscover', { defaultValue: 'To discover' }),
+      },
     ];
   }
   const of = colorOf || (() => WEB_GENRE_FALLBACK);
@@ -127,7 +135,9 @@ export const WEB_GENRE_MEMBERS = 30;
  * though only thirty are shown.
  */
 export function webGenreCard(graph: WebGraph, node: string): WebGenreCard {
-  const genre = (graph.getNodeAttribute(node, 'genre') as string) || 'Genre';
+  const genre =
+    (graph.getNodeAttribute(node, 'genre') as string) ||
+    i18nT('discover.artistWeb.genreFallback', { defaultValue: 'Genre' });
   const color = (graph.getNodeAttribute(node, 'baseColor') as string) || '#1db954';
   const members: { key: string; label: string; pop: number }[] = [];
   graph.forEachNeighbor(node, (nb, attrs) => {
@@ -216,7 +226,12 @@ export function webPathRows(graph: WebGraph, path: string[]): WebPathRow[] {
     key: k,
     label: (graph.getNodeAttribute(k, 'label') as string) || k,
     color: (graph.getNodeAttribute(k, 'baseColor') as string) || '#1db954',
-    tag: i === 0 ? 'start' : i === path.length - 1 ? 'end' : '',
+    tag:
+      i === 0
+        ? i18nT('discover.artistWeb.pathTagStart', { defaultValue: 'start' })
+        : i === path.length - 1
+          ? i18nT('discover.artistWeb.pathTagEnd', { defaultValue: 'end' })
+          : '',
   }));
 }
 
@@ -231,21 +246,58 @@ export const WEB_PREVIEW_VOLUME = 0.9;
 
 /** `⏸ Windowlicker` while playing, falling back when the track is unnamed (7955). */
 export function webPreviewPlayingLabel(track: string | undefined): string {
-  return `⏸ ${track || 'Playing preview'}`;
+  return i18nT('discover.artistWeb.previewPlaying', {
+    defaultValue: '⏸ {{track}}',
+    track:
+      track ||
+      i18nT('discover.artistWeb.previewPlayingFallback', { defaultValue: 'Playing preview' }),
+  });
 }
 
 // ── The help modal ───────────────────────────────────────────────────────────
 
 /** The guide's sections (7862-7879) and its shortcut rows (7881-7884). */
 export const WEB_HELP_SECTIONS = [
-  { heading: 'Three lenses' },
-  { heading: 'Explore' },
-  { heading: 'Tools' },
+  {
+    get heading() {
+      return i18nT('discover.artistWeb.helpThreeLenses', { defaultValue: 'Three lenses' });
+    },
+  },
+  {
+    get heading() {
+      return i18nT('discover.artistWeb.helpExplore', { defaultValue: 'Explore' });
+    },
+  },
+  {
+    get heading() {
+      return i18nT('discover.artistWeb.helpTools', { defaultValue: 'Tools' });
+    },
+  },
 ];
 
 export const WEB_SHORTCUTS: { keys: string[]; action: string }[] = [
-  { keys: ['S'], action: 'Focus search' },
-  { keys: ['F', '0'], action: 'Fit to view' },
-  { keys: ['+', '-'], action: 'Zoom in / out' },
-  { keys: ['Esc'], action: 'Back / close' },
+  {
+    keys: ['S'],
+    get action() {
+      return i18nT('discover.artistWeb.shortcutFocusSearch', { defaultValue: 'Focus search' });
+    },
+  },
+  {
+    keys: ['F', '0'],
+    get action() {
+      return i18nT('discover.artistWeb.shortcutFit', { defaultValue: 'Fit to view' });
+    },
+  },
+  {
+    keys: ['+', '-'],
+    get action() {
+      return i18nT('discover.artistWeb.shortcutZoom', { defaultValue: 'Zoom in / out' });
+    },
+  },
+  {
+    keys: ['Esc'],
+    get action() {
+      return i18nT('discover.artistWeb.shortcutBackClose', { defaultValue: 'Back / close' });
+    },
+  },
 ];

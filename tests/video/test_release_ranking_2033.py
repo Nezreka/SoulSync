@@ -205,7 +205,8 @@ def test_every_row_explains_its_rank(db, client):
     cf.save_format(db, {"name": "MeGusta", "include": ["-MeGusta"], "score": 100})
     out = _rank([_hit(OTHER, 3.0, "a", seeders=4), _hit(MEGUSTA, 0.6, "b")], _profile())
     for r in out:
-        assert r["breakdown"] and len(r["rank"]) == 7
+        # accepted, quality, formats, tiebreak, size fit, indexer priority (#2858), avail, size
+        assert r["breakdown"] and len(r["rank"]) == 8
         for g, idx in (("quality", 1), ("formats", 2), ("tiebreak", 3)):
             assert sum(b["points"] for b in r["breakdown"] if b["group"] == g) == r["rank"][idx]
         assert r["score"] == r["rank"][1] + r["rank"][2] + r["rank"][3]

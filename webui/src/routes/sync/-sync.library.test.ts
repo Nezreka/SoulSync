@@ -60,6 +60,16 @@ describe('classification', () => {
     ).toBe(true);
   });
 
+  it('one its service no longer hands over needs attention, unless a run is on it', () => {
+    const source_problem = { kind: 'gone', text: 'Deleted on YouTube', detail: 'x' };
+    const whole = { total_count: 10, discovered_count: 10, source_problem };
+    expect(libraryNeedsAttention(row(whole))).toBe(true);
+    expect(libraryIsComplete(row(whole))).toBe(false);
+    expect(libraryNeedsAttention(row({ ...whole, pipeline_state: { status: 'running' } }))).toBe(
+      false,
+    );
+  });
+
   it('a playlist NOTHING has been attempted on is not "attention"', () => {
     // The rule that decides whether this filter is usable. Every freshly
     // mirrored playlist has discovered_count 0; calling them all problems

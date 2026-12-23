@@ -605,7 +605,7 @@ _VIDEO_ROOT_KEYS = ("movies_path", "tv_path", "youtube_path")
 def _video_fix(cid: str) -> list:
     if cid.endswith("_space") or cid.endswith("_path") or cid.startswith(("library_", "movies", "tv")):
         return [fix_settings("Open Library folders", "library", "video")]
-    if cid == "recycle_path":
+    if cid in ("recycle_path", "hardlinks"):
         return [fix_settings("Open Library settings", "library", "video")]
     if cid == "repair_errors":
         return [fix_page("Open Tools", "/tools", "video")]
@@ -629,10 +629,26 @@ def _video_title(check: dict) -> str:
     detail = str(check.get("detail") or "")
     if "unreachable" in detail:
         return f"{label} folder is unreachable"
+    if cid == "hardlinks":
+        return "Torrents are copied, not hardlinked"
     return f"{label} needs a look"
 
 
+def _side_off(side: str) -> List[dict]:
+    """a side that's off for the server (#2783) has nothing to check, and
+    checking it (its folders, indexers, game host) would be the work it's
+    off to avoid. said once, as ok, so the page shows why it's quiet."""
+    from core import sides
+    if not sides.is_off(side):
+        return []
+    return [finding(f"{side}.off", "ok", side,
+                    f"{sides.LABELS[side]} is off on this server, so nothing of it runs")]
+
+
 def check_video() -> List[dict]:
+    off = _side_off("video")
+    if off:
+        return off
     get_db = _p("video_db")
     if get_db is None:
         return []
@@ -664,6 +680,9 @@ def _games_library():
 def check_games() -> List[dict]:
     """the games side: setup finished, and a game host to stream with that
     matches this server (one built from other source may not agree with it)"""
+    off = _side_off("games")
+    if off:
+        return off
     lib = _games_library()
     if lib is None:
         return []
@@ -798,6 +817,18 @@ def check_setup() -> List[dict]:
     return out
 
 
+def check_data_folder() -> List[dict]:
+    """files an older version left in the app folder: one that couldn't be
+    moved, two copies that differ, a database refused because its data was
+    still in the old place (core/data_dir.py). an update replaces the app
+    folder on a native install, so each is data waiting to be lost."""
+    from core import data_dir
+    out = []
+    for it in data_dir.issues():
+        out.append(finding(it["id"], it["severity"], "paths", it["title"], it["detail"]))
+    return out
+
+
 def check_updates() -> List[dict]:
     fn = _p("update_info")
     if fn is None:
@@ -828,6 +859,7 @@ def _plan() -> List[tuple]:
         ("secondary_library", "the secondary library", check_secondary_library, 6.0),
         ("disk", "free disk space", check_disk, 4.0),
         ("storage", "storage checks", check_storage, 8.0),
+        ("data_folder", "the data folder", check_data_folder, 2.0),
         ("video", "the video side", check_video, 5.0),
         ("games", "the games side", check_games, 5.0),
         ("workers", "enrichment workers", check_workers, 2.0),

@@ -1,4 +1,10 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -6,6 +12,7 @@ import { useRoutedArtists } from '@/features/audiobook-routes/audiobook-routes.q
 import { useFeatureOn } from '@/platform/features';
 import { usePermMode } from '@/platform/shell/my-permissions';
 import { useProfile, useReactPageShell } from '@/platform/shell/route-controllers';
+import { removeWithUndo, useRemoved } from '@/platform/undo';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
 import { clearAudiobookWishlist } from '@/routes/audiobooks/-audiobooks.api';
 
@@ -14,6 +21,7 @@ import type {
   WishlistAlbumGroup,
   WishlistArtistGroup,
   WishlistBulkAction,
+  WishlistTracksResponse,
 } from '../-wishlist.types';
 
 import { isVideoMedia } from '../-video.types';
@@ -30,7 +38,7 @@ import {
   wishlistCycleQueryOptions,
   wishlistRetryProfileQueryOptions,
   wishlistStatsQueryOptions,
-  wishlistTracksQueryOptions,
+  wishlistTrackPagesQueryOptions,
 } from '../-wishlist.api';
 import {
   buildArtistImageFallbackMap,
@@ -57,6 +65,9 @@ import { WishlistAudiobooks } from './wishlist-audiobooks';
 import { WishlistExportDialog } from './wishlist-export';
 import { WishlistList } from './wishlist-list';
 import { WishlistOrb } from './wishlist-orb';
+
+/** the page's list for the undo toast (src/platform/undo.ts) */
+const WANTED_TRACKS = 'wishlist-tracks';
 
 type NebulaSort = 'busiest' | 'failing' | 'name';
 
@@ -169,8 +180,9 @@ function MusicWishlistPage() {
   const lidarrWholeAlbum = lidarrOptionQuery.data?.available
     ? (wholeAlbumChoice ?? lidarrOptionQuery.data.default)
     : undefined;
-  const albumsQuery = useQuery(wishlistTracksQueryOptions(profileId, 'albums'));
-  const singlesQuery = useQuery(wishlistTracksQueryOptions(profileId, 'singles'));
+  // a page at a time, the next asked once the last answered (#2649)
+  const albumsQuery = useTrackPages(profileId, 'albums');
+  const singlesQuery = useTrackPages(profileId, 'singles');
   const photosQuery = useQuery(wishlistArtistPhotosQueryOptions(profileId));
 
   // The server counts every wanted track. Tracks by artists filed as audiobooks
@@ -178,17 +190,18 @@ function MusicWishlistPage() {
   // figures below (see routedGroups).
   const currentCycle = cycleQuery.data?.cycle || 'albums';
 
+  const removedTracks = useRemoved(WANTED_TRACKS);
   const allGroups = useMemo(() => {
     const parse = (rows: unknown[] | undefined, type: 'album' | 'single') =>
       (rows ?? [])
         .map((row) => parseWishlistTrack(row as never, type))
-        .filter((t): t is ParsedWishlistTrack => t !== null);
+        .filter((t): t is ParsedWishlistTrack => t !== null && !removedTracks.has(t.id));
 
     return groupWishlistArtists(
       parse(albumsQuery.data?.tracks, 'album'),
       parse(singlesQuery.data?.tracks, 'single'),
     );
-  }, [albumsQuery.data?.tracks, singlesQuery.data?.tracks]);
+  }, [albumsQuery.data?.tracks, singlesQuery.data?.tracks, removedTracks]);
 
   // Artists whose downloads are filed in the audiobook library. They are still
   // wanted through the music search, but they belong to the audiobook side, so
@@ -230,13 +243,20 @@ function MusicWishlistPage() {
   const total = stats
     ? Math.max(0, (stats.total ?? 0) - routedAlbumTracks - routedSingleTracks)
     : listedAlbumTracks + listedSingleTracks;
+  // empty only once every page is in: a first page of nothing with more to
+  // come is still loading
+  const tracksComplete = tracksReady && !albumsQuery.hasMore && !singlesQuery.hasMore;
   const listState: 'loading' | 'failed' | 'empty' | 'ready' = tracksFailed
     ? 'failed'
     : !tracksReady
       ? 'loading'
       : listedAlbumTracks + listedSingleTracks === 0
-        ? 'empty'
+        ? tracksComplete
+          ? 'empty'
+          : 'loading'
         : 'ready';
+  const tracksExpected = (albumsQuery.expected ?? 0) + (singlesQuery.expected ?? 0);
+  const tracksLoaded = albumsQuery.loaded + singlesQuery.loaded;
   const retryList = () => {
     void albumsQuery.refetch();
     void singlesQuery.refetch();
@@ -339,13 +359,21 @@ function MusicWishlistPage() {
   );
   const failingTotal = failingIds.length;
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY });
+  // a read already going is joined, never cancelled and asked again (#2649):
+  // with a run landing a track every few seconds, each refresh aborted the
+  // list read the server was still working on and started another, so a big
+  // wishlist stacked copies of the same minute-long read and never drew
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY }, { cancelRefetch: false });
 
   // a file linked from a row's "use a file I have" takes the row off
   useEffect(
     () =>
       onUseFileLinked(() => {
-        void queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY });
+        void queryClient.invalidateQueries(
+          { queryKey: WISHLIST_QUERY_KEY },
+          { cancelRefetch: false },
+        );
       }),
     [queryClient],
   );
@@ -431,27 +459,6 @@ function MusicWishlistPage() {
     window.startWishlistCountdownTimer?.(currentCycle, nextRunSeconds);
   }, [currentCycle, nextRunSeconds]);
 
-  const removeAlbum = useMutation({
-    mutationFn: ({ albumName, artistName }: { albumName: string; artistName: string }) =>
-      removeWishlistAlbum(albumName, artistName),
-    onSuccess: async (_data, { albumName }) => {
-      window.showToast?.(`Removed "${albumName}"`, 'success');
-      await refresh();
-      window.updateWishlistCount?.();
-    },
-    onError: (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error'),
-  });
-
-  const removeTrack = useMutation({
-    mutationFn: (trackId: string) => removeWishlistTrack(trackId),
-    onSuccess: async () => {
-      window.showToast?.('Removed', 'success');
-      await refresh();
-      window.updateWishlistCount?.();
-    },
-    onError: (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error'),
-  });
-
   const bulkAction = useMutation({
     // Chunked: the endpoint caps a call at 200 ids, and "grab the artist"
     // on a 500-track wishlist must not 400.
@@ -489,15 +496,36 @@ function MusicWishlistPage() {
     onError: (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error'),
   });
 
-  const onRemoveAlbum = async (albumName: string, artistName: string) => {
-    const confirmed = await window.showConfirmDialog?.({
-      title: 'Remove Album',
-      message: `Remove all tracks from "${albumName}" by ${artistName}?`,
-      confirmText: 'Remove',
-      destructive: true,
+  /** every removal here: gone from the page now, sent when its Undo is over */
+  const removeTracks = (ids: string[], what: string, send: () => Promise<unknown>) => {
+    removeWithUndo({
+      scope: WANTED_TRACKS,
+      ids,
+      message: `Removed ${what} from the wishlist`,
+      commit: async () => {
+        try {
+          await send();
+        } finally {
+          await refresh();
+          window.updateWishlistCount?.();
+        }
+      },
     });
-    if (confirmed === false) return;
-    removeAlbum.mutate({ albumName, artistName });
+  };
+
+  const onRemoveTrack = (trackId: string) =>
+    removeTracks([trackId], 'the track', () => removeWishlistTrack(trackId));
+
+  const onRemoveAlbum = (albumName: string, artistName: string) => {
+    const albums =
+      allGroups
+        .find((group) => group.name === artistName)
+        ?.albums.filter((album) => album.name === albumName) ?? [];
+    removeTracks(
+      albums.flatMap((album) => album.tracks.map((track) => track.id)),
+      `"${albumName}"`,
+      () => removeWishlistAlbum(albumName, artistName),
+    );
   };
 
   /** New: one grab queues every wanted track by the artist, right now. */
@@ -527,52 +555,51 @@ function MusicWishlistPage() {
     if (ids.length > 0) bulkAction.mutate({ action: 'grab', ids });
   };
 
-  /** New: clear the retry backoff on every stuck track at once. */
-  const onRetryAllFailing = () => {
-    if (failingIds.length > 0) bulkAction.mutate({ action: 'retry', ids: failingIds });
-  };
-
-  /** clear the backoff on just these tracks: one zone, or one artist. */
+  /** search these again now: the failed-attempts clock goes back to zero, so
+      a run that starts before this one isn't told to wait, and they are
+      queued. a profile that can't download (or an automatic run in the way)
+      leaves them for the next run, and the toast says which it was */
+  const retryNow = useMutation({
+    mutationFn: async (ids: string[]) => {
+      await bulkWishlistActionChunked('retry', ids);
+      if (musicGet !== 'download') return 0;
+      try {
+        const grabbed = await bulkWishlistActionChunked('grab', ids, { lidarrWholeAlbum });
+        return (grabbed.results ?? []).filter((result) => result.ok).length;
+      } catch {
+        return 0;
+      }
+    },
+    onSuccess: (started, ids) => {
+      window.showToast?.(
+        started > 0
+          ? `Searching for ${trackCountLabel(started)} again`
+          : `${trackCountLabel(ids.length)} will be tried in the next wishlist run`,
+        started > 0 ? 'success' : 'info',
+      );
+      void refresh();
+      window.updateWishlistCount?.();
+    },
+    onError: (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error'),
+  });
   const onRetryIds = (ids: string[]) => {
-    if (ids.length > 0) bulkAction.mutate({ action: 'retry', ids });
+    if (ids.length > 0) retryNow.mutate(ids);
   };
+  const busy = bulkAction.isPending || retryNow.isPending;
 
-  /** New: drop a whole artist from the wishlist with a single confirm.
+  /** New: drop a whole artist from the wishlist.
       Removal goes through the bulk skip endpoint with exact track ids —
       the album-name endpoint matches by name across the whole wishlist,
       so a shared album title ("Greatest Hits") could nuke another
       artist's tracks. Skip removes by id and records the same ignore
       gate a manual remove does. */
-  const onRemoveArtist = async (group: WishlistArtistGroup) => {
-    const confirmed = await window.showConfirmDialog?.({
-      title: 'Remove Artist',
-      message: `Remove ${trackCountLabel(group.total)} by "${group.name}" from the wishlist?`,
-      confirmText: 'Remove',
-      destructive: true,
-    });
-    if (confirmed === false) return;
+  const onRemoveArtist = (group: WishlistArtistGroup) => {
     const ids = groupTrackIds(group);
-    if (ids.length === 0) return;
-    try {
+    removeTracks(ids, `${trackCountLabel(group.total)} by "${group.name}"`, async () => {
       const response = await bulkWishlistActionChunked('skip', ids);
-      const results = response.results ?? [];
-      const okCount = results.filter((result) => result.ok).length;
-      if (okCount === ids.length) {
-        window.showToast?.(`Removed ${trackCountLabel(okCount)} by "${group.name}"`, 'success');
-      } else {
-        window.showToast?.(
-          `Removed ${okCount} of ${ids.length} tracks by "${group.name}" — ${ids.length - okCount} failed`,
-          'warning',
-        );
-      }
-    } catch (error) {
-      window.showToast?.(
-        `Error: ${error instanceof Error ? error.message : String(error)}`,
-        'error',
-      );
-    }
-    await refresh();
-    window.updateWishlistCount?.();
+      const gone = (response.results ?? []).filter((result) => result.ok).length;
+      if (gone < ids.length) throw new Error(`${ids.length - gone} of ${ids.length} tracks stayed`);
+    });
   };
 
   const onClearAudiobooks = async () => {
@@ -645,13 +672,11 @@ function MusicWishlistPage() {
                   groups={visibleRoutedGroups}
                   artistImages={artistImages}
                   filterActive={Boolean(abQuery.trim()) || search.failing}
-                  onRemoveAlbum={(albumName, artistName) =>
-                    void onRemoveAlbum(albumName, artistName)
-                  }
-                  onRemoveTrack={(trackId) => removeTrack.mutate(trackId)}
+                  onRemoveAlbum={(albumName, artistName) => onRemoveAlbum(albumName, artistName)}
+                  onRemoveTrack={onRemoveTrack}
                   onGrabArtist={onGrabArtist}
                   onBulkAction={(action, ids) => bulkAction.mutateAsync({ action, ids })}
-                  bulkBusy={bulkAction.isPending}
+                  bulkBusy={busy}
                   lidarrWholeAlbum={lidarrWholeAlbum}
                   onLidarrWholeAlbumChange={setWholeAlbumChoice}
                 />
@@ -770,15 +795,15 @@ function MusicWishlistPage() {
                   <strong>
                     {failingTotal} {failingTotal === 1 ? 'track keeps' : 'tracks keep'} failing.
                   </strong>{' '}
-                  Stuck in the retry loop — clear their backoff to try them right now, or review
+                  They are tried less and less often. Search for them again now, or review
                   what&apos;s wrong.
                 </span>
                 <div className="wlp-triage-actions">
                   <button
                     type="button"
                     className="wlp-btn wlp-btn--sm wlp-btn--primary"
-                    disabled={bulkAction.isPending}
-                    onClick={onRetryAllFailing}
+                    disabled={busy}
+                    onClick={() => onRetryIds(failingIds)}
                   >
                     <span aria-hidden="true">↻ </span>Retry all now
                   </button>
@@ -788,6 +813,26 @@ function MusicWishlistPage() {
                 </div>
               </div>
             )}
+
+            {listState === 'ready' && (albumsQuery.hasMore || singlesQuery.hasMore) ? (
+              albumsQuery.isError || singlesQuery.isError ? (
+                <div className="wlp-triage" role="alert">
+                  <span className="wlp-triage-text">
+                    <strong>Some of your wishlist didn’t load.</strong> Showing {tracksLoaded} of{' '}
+                    {tracksExpected} tracks.
+                  </span>
+                  <div className="wlp-triage-actions">
+                    <button type="button" className="wlp-btn wlp-btn--sm" onClick={retryList}>
+                      Try again
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="pgf-status" role="status" aria-live="polite">
+                  Loading {tracksLoaded} of {tracksExpected} tracks…
+                </p>
+              )
+            ) : null}
 
             {listState === 'loading' ? (
               <div className="wlp-empty" role="status" aria-live="polite">
@@ -1029,17 +1074,16 @@ function MusicWishlistPage() {
                     groups={visibleGroups}
                     artistImages={artistImages}
                     filterActive={Boolean(search.q?.trim()) || search.failing}
-                    onRemoveAlbum={(albumName, artistName) =>
-                      void onRemoveAlbum(albumName, artistName)
-                    }
-                    onRemoveTrack={(trackId) => removeTrack.mutate(trackId)}
+                    onRemoveAlbum={onRemoveAlbum}
+                    onRemoveTrack={onRemoveTrack}
                     onGrabArtist={onGrabArtist}
                     onBulkAction={(action, ids) => bulkAction.mutateAsync({ action, ids })}
-                    bulkBusy={bulkAction.isPending}
+                    bulkBusy={busy}
                     lidarrWholeAlbum={lidarrWholeAlbum}
                     onLidarrWholeAlbumChange={setWholeAlbumChoice}
                     zoned
                     onRetryIds={onRetryIds}
+                    failingTotal={failingTotal}
                   />
                 ) : (
                   <NebulaStage
@@ -1060,15 +1104,15 @@ function MusicWishlistPage() {
                               title={zone.title}
                               sub={zone.sub}
                               action={
-                                zone.stuckIds.length > 0
+                                // the banner already retries them when they're all here
+                                zone.stuckIds.length > 0 && zone.stuckIds.length < failingTotal
                                   ? {
                                       label:
                                         zone.stuckIds.length === 1
                                           ? 'Retry now'
                                           : `Retry all ${zone.stuckIds.length}`,
-                                      title:
-                                        'Clear the retry backoff so the next pass tries these again',
-                                      disabled: bulkAction.isPending,
+                                      title: 'Search for these again now',
+                                      disabled: busy,
                                       onClick: () => onRetryIds(zone.stuckIds),
                                     }
                                   : null
@@ -1107,12 +1151,10 @@ function MusicWishlistPage() {
                           onGrabArtist={() => onGrabArtist(sheetGroup)}
                           onGrabAlbum={onGrabAlbum}
                           onRetry={onRetryIds}
-                          onRemoveAlbum={(albumName, artistName) =>
-                            void onRemoveAlbum(albumName, artistName)
-                          }
-                          onRemoveTrack={(trackId) => removeTrack.mutate(trackId)}
-                          onRemoveArtist={() => void onRemoveArtist(sheetGroup)}
-                          actionBusy={bulkAction.isPending}
+                          onRemoveAlbum={onRemoveAlbum}
+                          onRemoveTrack={onRemoveTrack}
+                          onRemoveArtist={() => onRemoveArtist(sheetGroup)}
+                          actionBusy={busy}
                         />
                       ) : null
                     }
@@ -1126,4 +1168,32 @@ function MusicWishlistPage() {
       {exporting ? <WishlistExportDialog side="music" onClose={() => setExporting(false)} /> : null}
     </div>
   );
+}
+
+/**
+ * one category's tracks, a page at a time (#2649): the pages so far as one
+ * answer, and the next page asked once the last one answered, never two at
+ * once. a page that fails stops the paging; the page offers Try again
+ */
+function useTrackPages(profileId: number, category: 'albums' | 'singles') {
+  const query = useInfiniteQuery(wishlistTrackPagesQueryOptions(profileId, category));
+  const { data, hasNextPage, isFetching, isError, fetchNextPage } = query;
+  useEffect(() => {
+    if (hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false });
+  }, [hasNextPage, isFetching, isError, fetchNextPage]);
+  const merged = useMemo<WishlistTracksResponse | undefined>(() => {
+    if (!data) return undefined;
+    const [first] = data.pages;
+    return { ...first, tracks: data.pages.flatMap((page) => page.tracks ?? []) };
+  }, [data]);
+  const loaded = merged?.tracks?.length ?? 0;
+  return {
+    data: merged,
+    isError,
+    hasMore: Boolean(hasNextPage),
+    // the server's count of the category, while pages are still coming
+    expected: typeof merged?.total === 'number' ? merged.total : undefined,
+    loaded,
+    refetch: () => query.refetch({ cancelRefetch: false }),
+  };
 }

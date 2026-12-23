@@ -229,7 +229,7 @@ def test_each_profile_picks_how_an_artist_opens_from_the_library():
 
 
 ALL_SECTIONS = {"your_plays": True, "most_played": True,
-                "similar_artists": True, "concerts": True}
+                "connections": True, "similar_artists": True, "concerts": True}
 
 
 def test_each_profile_picks_what_my_library_shows_and_the_track_actions():

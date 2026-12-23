@@ -25,6 +25,8 @@
  * and its test.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { type Explanation, explanationLine } from './-discover.explanation';
 
 /** The container this section creates for itself. */
@@ -191,8 +193,14 @@ export interface ByltRow {
 export function byltRow(track: ByltTrack, index: number): ByltRow {
   const detail = (track.relation_detail ?? '').trim();
   let why = '';
-  if (track.relation === 'direct' && detail) why = `Similar artist: ${detail}`;
-  else if (track.relation === 'genre' && detail) why = `Shares ${detail}`;
+  if (track.relation === 'direct' && detail) {
+    why = i18nT('discover.bylt.whySimilarArtist', {
+      defaultValue: 'Similar artist: {{detail}}',
+      detail,
+    });
+  } else if (track.relation === 'genre' && detail) {
+    why = i18nT('discover.bylt.whyShares', { defaultValue: 'Shares {{detail}}', detail });
+  }
   return {
     key: track.id || `${track.name ?? ''}:${index}`,
     title: track.name ?? '',
@@ -216,7 +224,12 @@ export function byltRow(track: ByltTrack, index: number): ByltRow {
 export function byltReasonLabel(section: ByltSection): string {
   const label = section.reason?.label?.trim();
   if (label) return label;
-  return section.artist_name ? `From your ${section.artist_name} listening` : '';
+  return section.artist_name
+    ? i18nT('discover.bylt.reasonFallback', {
+        defaultValue: 'From your {{artist}} listening',
+        artist: section.artist_name,
+      })
+    : '';
 }
 
 /**
@@ -231,9 +244,19 @@ export function byltUnavailableNote(section: ByltSection): string {
   const requested = Number(section.requested) || 0;
   const reasons = section.unavailable_reasons ?? {};
   if (reasons['source-unsupported']) {
-    return `${missing} of ${requested} can't be shown for the current metadata source`;
+    return i18nT('discover.bylt.unavailableSourceUnsupported', {
+      count: missing,
+      defaultValue: "{{missing}} of {{requested}} can't be shown for the current metadata source",
+      missing,
+      requested,
+    });
   }
-  return `${missing} of ${requested} are no longer available`;
+  return i18nT('discover.bylt.unavailable', {
+    count: missing,
+    defaultValue: '{{missing}} of {{requested}} are no longer available',
+    missing,
+    requested,
+  });
 }
 
 /** A shelf below the quality bar gets a truthful module, never a full row. */
@@ -254,8 +277,16 @@ export function byltIsInsufficient(section: ByltSection): boolean {
  */
 export function byltStatusNote(data: ByltPayload | null | undefined): string {
   if (!data) return '';
-  if (data.status === 'stale') return 'Showing your last good set — the newest run failed.';
-  if (data.status === 'failed') return "Couldn't build your recommendations on the last run.";
+  if (data.status === 'stale') {
+    return i18nT('discover.bylt.statusStale', {
+      defaultValue: 'Showing your last good set — the newest run failed.',
+    });
+  }
+  if (data.status === 'failed') {
+    return i18nT('discover.bylt.statusFailed', {
+      defaultValue: "Couldn't build your recommendations on the last run.",
+    });
+  }
   if (data.status === 'legacy') return '';
   return '';
 }
@@ -315,6 +346,9 @@ export function byltShelfVirtualId(section: ByltSection): string {
 export function byltShelfTitle(section: ByltSection): string {
   return (
     explanationLine(section.explanation) ||
-    `Because you listen to ${section.artist_name ?? ''}`.trim()
+    i18nT('discover.bylt.shelfTitleFallback', {
+      defaultValue: 'Because you listen to {{artist}}',
+      artist: section.artist_name ?? '',
+    }).trim()
   );
 }

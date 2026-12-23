@@ -388,21 +388,26 @@ def album_id3(row: Dict[str, Any], artist_id: Optional[str] = None,
 def search(db, query: str, *, artist_count: int, album_count: int,
            owned_artists: set, owned_albums: set,
            library_artists: Optional[Callable[[List[str]], Dict[str, Dict[str, Any]]]] = None,
+           owned_entry: Optional[Callable[[str, Any], Optional[Dict[str, Any]]]] = None,
            ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """deezer artists and albums for a search, none the library has.
     ``owned_artists`` normalised names, ``owned_albums`` (artist, album).
     ``library_artists(provider ids)`` answers {provider id: {"entry": the
     library artist's entry or None when it's listed already, "titles": its
     album titles, normalised}} for the ones that are a library artist under
-    another name (#2754): the library's entry stands in for deezer's"""
+    another name (#2754): the library's entry stands in for deezer's.
+    ``owned_entry("artist", name)`` / ``owned_entry("album", (artist, title))``
+    answers the library's own entry for a hit it has (None when it's listed
+    already): a search in another spelling found deezer's, and it stands in
+    (#2868)"""
     q = (query or "").strip().strip('"')
     if len(q) < 2 or (artist_count <= 0 and album_count <= 0):
         return [], []
     artists_raw = _cached(("artists", _norm(q), artist_count),
-                          lambda: _client().search_artists(q, limit=min(25, artist_count + 5)), []) \
+                          lambda: _client().search_artists(q, limit=min(100, artist_count + 5)), []) \
         if artist_count > 0 else []
     albums_raw = _cached(("albums", _norm(q), album_count),
-                         lambda: _client().search_albums(q, limit=min(25, album_count + 5)), []) \
+                         lambda: _client().search_albums(q, limit=min(100, album_count + 5)), []) \
         if album_count > 0 else []
     artist_facts = [f for f in (_artist_facts(a) for a in artists_raw or []) if f]
     album_facts = [f for f in (_album_facts(al) for al in albums_raw or []) if f]
@@ -417,6 +422,13 @@ def search(db, query: str, *, artist_count: int, album_count: int,
     artists, albums = [], []
     for facts in artist_facts:
         if _norm(facts["name"]) in owned_artists:
+            # the library has them: theirs, when the query only found them
+            # through deezer (彩糸乃七 finds deezer's "Saishinonana")
+            entry = owned_entry("artist", _norm(facts["name"])) if owned_entry else None
+            if entry is not None and all(x["id"] != entry["id"] for x in artists):
+                artists.append(entry)
+                if len(artists) >= artist_count:
+                    break
             continue
         lib = mine.get(str(facts["provider_id"]))
         if lib is not None:
@@ -428,7 +440,13 @@ def search(db, query: str, *, artist_count: int, album_count: int,
         if len(artists) >= artist_count:
             break
     for facts in album_facts:
-        if (_norm(facts.get("artist_name")), _norm(facts["name"])) in owned_albums:
+        key = (_norm(facts.get("artist_name")), _norm(facts["name"]))
+        if key in owned_albums:
+            entry = owned_entry("album", key) if owned_entry else None
+            if entry is not None and all(x["id"] != entry["id"] for x in albums):
+                albums.append(entry)
+                if len(albums) >= album_count:
+                    break
             continue
         lib = mine.get(str(facts.get("artist_provider_id") or ""))
         if lib is not None and _norm(facts["name"]) in (lib.get("titles") or ()):
@@ -591,6 +609,35 @@ def find_artist(db, name: str, budget: Optional[Budget] = None) -> Optional[Dict
     return None
 
 
+def find_artist_unique(db, name: str, budget: Optional[Budget] = None) -> Optional[Dict[str, Any]]:
+    """the catalogue artist for a name only one deezer artist answers to.
+    with no album of theirs to check against, the name is the only evidence,
+    and two artists of one name can't be told apart: then nothing (#2889)"""
+    n = _norm(name)
+    if not n:
+        return None
+    hits = _cached(("artist-by-name", n, 1), lambda: _client().search_artists(name, limit=5), [], budget)
+    exact = [f for f in (_artist_facts(a) for a in hits or []) if f and _norm(f["name"]) == n]
+    if len({str(f["provider_id"]) for f in exact}) != 1:
+        return None
+    return _remember(db, "artist", exact[0]["provider_id"], **exact[0])
+
+
+def only_artist_for(name: str) -> Optional[str]:
+    """the id of the one artist deezer's search has for a name, however deezer
+    spells it: '' for none or several, None when deezer didn't answer. a loose
+    match, only good for asking a person (Artist Merge Review, #2923)"""
+    n = _norm(name)
+    if not n:
+        return ""
+    budget = Budget(TIMEOUT_S)
+    hits = _cached(("artist-by-name", n, 1), lambda: _client().search_artists(name, limit=5), [], budget)
+    if budget.failed:
+        return None
+    ids = {str(f["provider_id"]) for f in (_artist_facts(a) for a in hits or []) if f}
+    return ids.pop() if len(ids) == 1 else ""
+
+
 def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
     """the deezer album an artist's release name is, or None: a searched song
     by an artist the library doesn't have links to it (#2574). the title and
@@ -599,17 +646,26 @@ def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None)
     ``artists``: every artist the song credits. a collab's album is one of
     theirs, and "BABYMETAL, Electric Callboy" never equals the album's
     artist "BABYMETAL" (#2754): search by the first, accept any of them"""
+    from core.musicbrainz_service import strip_featuring_credit
     credited = [str(x).strip() for x in (artists or []) if str(x or "").strip()] or [artist]
     first = credited[0]
     a, t = _norm(first), _norm(album)
     if not a or not t:
         return None
+    # either title can carry the song's credit where the other has none
+    # ("from me to u (feat. Poppy)" / "from me to u", "DEMON'S SHOT" /
+    # "DEMON'S SHOT (feat. DEMONDICE)"): compared without it too (#2883).
+    # the artist still has to match, so another artist's same title doesn't
+    bare = strip_featuring_credit(album) or album
+    titles = {t, _norm(bare)} - {""}
     names = {_norm(x) for x in credited} | {_norm(artist)}
     hits = _cached(("album-by-name", a + "\x00" + t, 1),
-                   lambda: _client().search_albums(f"{first} {album}", limit=5), [])
+                   lambda: _client().search_albums(f"{first} {bare}", limit=5), [])
     for al in hits or []:
         facts = _album_facts(al)
-        if facts and _norm(facts["name"]) == t and _norm(facts.get("artist_name")) in names:
+        if not facts or _norm(facts.get("artist_name")) not in names:
+            continue
+        if _norm(facts["name"]) in titles or _norm(strip_featuring_credit(facts["name"])) in titles:
             return _remember(db, "album", facts["provider_id"], **facts)
     return None
 

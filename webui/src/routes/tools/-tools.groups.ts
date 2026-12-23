@@ -57,18 +57,62 @@ export interface FindingTypeInfo {
   job_ids?: string[];
   /** What the bulk-fix confirmation says, when the generic warning is wrong. */
   confirm?: string;
-  /** Approving starts downloads (a grab, wishlist rows). Video sends it; a
-   *  movie is gigabytes, so "fix all safe" leaves these alone. */
+  /** Approving starts downloads (a grab, Wishlist rows, an upgrade search). */
   acquires?: boolean;
+  /** #2789: approving moves, renames or rewrites files (music). */
+  moves_files?: boolean;
+  /** #2789: approving writes tags, art or lyrics into the files (music). */
+  writes_tags?: boolean;
+  /** #2789: made for a person to decide; never fixes itself (music). */
+  needs_decision?: boolean;
+  /** #2789: one word for all of the above (music). */
+  nature?: FixNature | null;
+  /** #2789: the server's verdict, by the same rule as `isSafeType`. */
+  safe?: boolean;
+  /** #2789: fixes itself: what Fix all safe and the automation run. */
+  auto_fix?: boolean;
+  /** #2789: what `auto_fix` is when nobody switched it. */
+  auto_fix_default?: boolean;
+  /** #2789: the page may offer the Fix automatically switch. */
+  auto_fix_switch?: boolean;
+  /** which way the fix goes, for the two tag types that go opposite ways */
+  direction?: string;
+  /** the type that goes the other way: switching this one on to fix
+   *  itself switches that one off */
+  auto_fix_opposite?: string;
   /** Served one-liner (video). Music's live in FINDING_TYPE_BLURBS below. */
   blurb?: string;
 }
 
-/** Safe = approving only writes data: nothing on disk moves and nothing is
- *  downloaded. What "Fix all safe" promises, so the count and the run must
- *  agree on it. */
+/** What approving a finding does (core/repair_fix_kinds.py). */
+export type FixNature = 'data' | 'tags' | 'files' | 'acquires' | 'decision' | 'destructive';
+
+/** Safe = approving only writes data or tags: nothing on disk moves or goes,
+ *  nothing is downloaded and nobody's decision is guessed. The server sends
+ *  its verdict (`safe`); without one this is the same rule over the same
+ *  flags (core/repair_fix_kinds.is_safe_flags), and fix-kinds-parity.json
+ *  holds the two in step. */
 export function isSafeType(info: FindingTypeInfo | undefined): boolean {
-  return Boolean(info?.fixable && !info.destructive && !info.acquires);
+  if (!info?.fixable) return false;
+  if (typeof info.safe === 'boolean') return info.safe;
+  return !info.destructive && !info.acquires && !info.moves_files && !info.needs_decision;
+}
+
+/** #2789: fixes itself, so Fix all safe and the automation take it. The
+ *  person's switch when the server sends one, else safe. */
+export function isAutoFixType(info: FindingTypeInfo | undefined): boolean {
+  if (!info?.fixable) return false;
+  return typeof info.auto_fix === 'boolean' ? info.auto_fix : isSafeType(info);
+}
+
+/** what a type's fix does, for the Fix automatically switch */
+export function fixNatureNote(info: FindingTypeInfo | undefined): string {
+  if (info?.acquires) return 'Fixing it starts downloads.';
+  if (info?.moves_files) return 'Fixing it moves or rewrites files.';
+  if (info?.writes_tags) return "Fixing it writes into the files' tags.";
+  if (info?.needs_decision) return 'This one is your call, so it always waits for you.';
+  if (info?.destructive) return 'Fixing it removes files, so it always waits for you.';
+  return "Fixing it only changes SoulSync's own data.";
 }
 
 // ── One line explaining every finding type ───────────────────────────────────
@@ -95,7 +139,7 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
   untagged_download: 'Downloads with no title, artist or album tag.',
   empty_folder: 'Folders left behind with no audio inside.',
   expired_download: 'Finished downloads older than your retention window.',
-  metadata_gap: 'Missing genres, years or IDs that enrichment can fill in.',
+  metadata_gap: 'Missing ISRC or MusicBrainz IDs. Fills the library, not your files.',
   bpm_backfill: 'Tracks missing BPM that Deezer or local analysis can fill in.',
   duplicate_tracks: 'The same track stored more than once.',
   native_duplicate_releases: 'Choose the surviving release. Provider editions and files stay.',
@@ -104,26 +148,28 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
   mbid_mismatch: 'MusicBrainz recording IDs in the library that point to another song.',
   album_mbid_mismatch: "Files carrying another MusicBrainz album ID than the library's.",
   album_tag_inconsistency: 'Tracks in one album carrying conflicting album tags.',
-  file_tags_differ: 'Albums whose files say something the Library does not.',
+  file_tags_differ: "Takes your files' tags into SoulSync, album by album.",
   artist_merge_made: 'Artist merges SoulSync made by itself. Approve to undo one.',
-  artist_merge_doubt: 'Two artists sharing one catalogue id, left for you to decide.',
+  artist_merge_doubt: 'Two artists that look like one, left for you to decide.',
   artist_merged_by_mistake: 'One artist whose albums are filed under two names.',
+  provider_id_mismatch: "Artists holding a provider id that belongs to someone else's name.",
   compilation_track_origin: 'Greatest hits songs that can go back to their original albums.',
   incomplete_album: 'Albums missing tracks you do not own yet.',
   path_mismatch: 'Files stored outside your file-organization template.',
   missing_lossy_copy: 'Lossless tracks with no lossy copy for portable use.',
   unwanted_content: 'Live takes, interviews or spoken word you filter out.',
-  unknown_artist: 'Tracks filed under an unidentified or blank artist.',
+  unknown_artist: "Filed under an unknown or blank artist, or an album folder's name.",
   acoustid_mismatch: 'The audio fingerprint says this is a different track.',
   quality_upgrade: 'Files below the bitrate or format your profile asks for.',
   quality_upgrade_review: 'Below the quality target. Applying wishlists and queues the track.',
   quality_format_not_targeted: 'Formats outside your profile. Review the profile before replacing.',
   quality_unknown: 'Audio quality could not be measured. Inspect before replacing.',
   missing_discography_track: 'Releases by your artists that are not in the library.',
-  library_retag: "Files whose tags are behind the library's metadata.",
+  library_retag: "Writes SoulSync's info into your files' tags.",
   short_preview_track: '30-second preview clips saved in place of full tracks.',
   corrupt_audio: 'Files that fail to decode — damaged or truncated audio.',
   canonical_version: 'Albums with several versions and no pinned favourite.',
+  misfiled_song_repair: 'Songs whose file tags say they belong on another album you own.',
   genre_cleanup: 'Genre tags that are junk, duplicated or wrongly cased.',
   comma_artist_split: 'One artist row holding several comma-separated names.',
   suspect_album_tag: 'Tracks probably filed under the wrong album due to bad tags.',
@@ -331,9 +377,10 @@ export function visibleGroups(
 /**
  * How many pending findings "Fix all safe" would actually touch.
  *
- * Fixable AND non-destructive: a type with no handler would be counted and
- * then silently skipped by the run, which is how a button comes to report
- * "Fixed 0 of 1,204".
+ * The types that fix themselves (#2789: safe ones unless switched off, plus
+ * any download or file type switched on), the set the server's `safe_only`
+ * runs. A type with no handler would be counted and then silently skipped
+ * by the run, which is how a button comes to report "Fixed 0 of 1,204".
  */
 export function safeFixablePending(
   groups: readonly FindingGroup[],
@@ -341,7 +388,7 @@ export function safeFixablePending(
 ): number {
   let total = 0;
   for (const group of groups) {
-    if (isSafeType(infoOf(group.finding_type))) total += Math.max(0, group.pending || 0);
+    if (isAutoFixType(infoOf(group.finding_type))) total += Math.max(0, group.pending || 0);
   }
   return total;
 }
@@ -361,10 +408,10 @@ export function fixAllSafePlan(
   groups: readonly FindingGroup[],
   infoOf: (findingType: string) => FindingTypeInfo | undefined,
   video = false,
-): { total: number; message: string; confirmText: string } {
+): { total: number; message: string; confirmText: string; chosen: string[] } {
   const rows = groups
     .map((group) => ({ group, info: infoOf(group.finding_type) }))
-    .filter(({ group, info }) => isSafeType(info) && (group.pending || 0) > 0)
+    .filter(({ group, info }) => isAutoFixType(info) && (group.pending || 0) > 0)
     .sort((a, b) => (b.group.pending || 0) - (a.group.pending || 0));
   const total = rows.reduce((sum, { group }) => sum + (group.pending || 0), 0);
   const line = ({ group, info }: (typeof rows)[number]) =>
@@ -381,12 +428,25 @@ export function fixAllSafePlan(
     );
   }
   const retag = rows.some(({ group }) => group.finding_type === 'library_retag');
+  // #2789: the ones a person switched on that are not safe, named outright
+  const risky = rows.filter(({ info }) => !isSafeType(info));
+  const chosen = risky.map(
+    ({ group, info }) => info?.label || group.finding_type.replace(/_/g, ' '),
+  );
+  const does = [
+    risky.some(({ info }) => info?.acquires) ? 'starts downloads' : '',
+    risky.some(({ info }) => !info?.acquires) ? 'moves or rewrites files' : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
   const paragraphs = [
     `This applies the default fix to ${total.toLocaleString()} finding${total === 1 ? '' : 's'}:`,
     lines.join('\n'),
     video
       ? "These only change SoulSync's own data. Nothing on disk is touched and nothing is downloaded."
-      : 'These only write tags and library data. No file is moved or deleted, and any finding that would do that is left alone.',
+      : chosen.length
+        ? `You set ${chosen.join(', ')} to fix automatically, so this also ${does} for ${chosen.length === 1 ? 'it' : 'them'}. Nothing is deleted, and nothing that is your call is decided for you.`
+        : 'These only write tags and library data. No file is moved or deleted, nothing is downloaded, and any finding that would do that is left alone.',
     retag
       ? "Library Re-tag writes into each file's tags: only the fields that finding names (genre and year included), and a cover where the file has none."
       : '',
@@ -396,6 +456,7 @@ export function fixAllSafePlan(
     total,
     message: paragraphs.filter(Boolean).join('\n\n'),
     confirmText: `Fix ${total.toLocaleString()}`,
+    chosen,
   };
 }
 

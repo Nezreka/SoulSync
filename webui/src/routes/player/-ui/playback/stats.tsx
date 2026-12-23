@@ -154,7 +154,13 @@ export function StatsOverlay({
     ['Playing as', t ? 'Converted' : 'Direct'],
     [
       'Video',
-      t ? (t.video === 'copy' ? 'Copied' : `To H.264${t.encoder ? ` on ${t.encoder}` : ''}`) : null,
+      t
+        ? t.video === 'copy'
+          ? 'Copied'
+          : `To ${t.video === 'hevc' ? 'HEVC' : 'H.264'}${t.height ? ` ${t.height}p` : ''}${
+              t.hdr ? ' HDR' : ''
+            }${t.encoder ? ` on ${t.encoder}` : ''}`
+        : null,
     ],
     ['Audio', t ? (t.audio === 'copy' ? 'Copied' : 'To AAC stereo') : null],
     ['Quality', t?.quality && t.quality !== 'original' ? t.quality : state.quality],

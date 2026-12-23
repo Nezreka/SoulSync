@@ -13,9 +13,11 @@ from flask import Blueprint, jsonify, request, send_file
 
 from core.analysis import automix, music_analysis, sonic
 from core.connect.device_access import device_playback
-from core.permissions import requires_any
+from core.permissions import requires, requires_any
 from core.profile_context import admin_only
-from core.video import trickplay
+from core.sides import lazy_module
+
+trickplay = lazy_module("core.video.trickplay")   # on first use (#2783)
 from utils.logging_config import get_logger
 
 logger = get_logger("api.media_analysis")
@@ -68,6 +70,17 @@ def _allowed_sonic_ids(db):
             music_conn=conn,
             require_owned=(rules.music_scope is not None),
         )
+
+
+def _blocked_artist_ids(db):
+    """library artists this profile blocked, or said not now to"""
+    from core.discovery.blocked import BlockedArtists
+    from core.profile_context import get_current_profile_id
+    return BlockedArtists.load(db, get_current_profile_id()).library_artist_ids()
+
+
+def _id_list(raw, cap: int = 200):
+    return [int(p) for p in str(raw or "").split(",") if p.strip().isdigit()][:cap]
 
 
 def _track_visible(db, track_id: int) -> bool:
@@ -149,6 +162,28 @@ def run_track_analysis(track_id: int):
     except Exception as exc:  # noqa: BLE001
         return jsonify({"success": False, "error": str(exc)}), 500
     return jsonify({"success": True, "analysis": res})
+
+
+@bp.route("/api/player/music/endless/<int:track_id>", methods=["GET"])
+@requires("music.access")
+def endless_song(track_id: int):
+    """where a song goes on from itself, for the player's Endless repeat:
+    jumps [at, to, fade] in seconds, ``last`` the final way back. ``ready``
+    false: it's being worked out, ask again in a moment"""
+    from core.player import endless, playable
+    try:
+        source = playable.resolve("track", track_id)
+    except playable.Refused as e:
+        return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
+    file_id = source.private.get("file_id")
+    if source.mode != "file" or not source.path or not file_id:
+        found = endless.unsuited("unreadable")
+    else:
+        found = endless.ask(_music_db(), file_id, source.path)
+    if found is None:
+        return jsonify({"success": True, "ready": False})
+    return jsonify({"success": True, "ready": True,
+                    **{k: found[k] for k in ("suited", "why", "beat", "last", "jumps")}})
 
 
 @bp.route("/api/analysis/tracks", methods=["GET"])
@@ -239,7 +274,8 @@ def get_similar_tracks(track_id: int):
     except (TypeError, ValueError):
         limit = 20
     allowed = _allowed_sonic_ids(db)
-    items = sonic.similar_tracks(db, track_id, limit=limit, allowed_ids=allowed)
+    items = sonic.similar_tracks(db, track_id, limit=limit, allowed_ids=allowed,
+                                 skip_artists=_blocked_artist_ids(db))
     return jsonify({"success": True, "track_id": track_id, "similar": items})
 
 
@@ -259,7 +295,10 @@ def get_sonic_adventure():
     if not _track_visible(db, start_id) or not _track_visible(db, end_id):
         return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
     allowed = _allowed_sonic_ids(db)
-    path = sonic.sonic_adventure(db, start_id, end_id, steps=steps, allowed_ids=allowed)
+    # ?avoid= the songs of the path you already saw: another way there
+    path = sonic.sonic_adventure(db, start_id, end_id, steps=steps, allowed_ids=allowed,
+                                 avoid=_id_list(request.args.get("avoid")),
+                                 skip_artists=_blocked_artist_ids(db))
     return jsonify({"success": True, "path": path})
 
 

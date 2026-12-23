@@ -562,3 +562,44 @@ def test_wanted_is_only_that_devices(db, library):
                                                "id": "103", "quality": "original"})
     assert c.get("/api/player/offline/devices/pixel/wanted").get_json()["add"] == []
     assert [a["item_id"] for a in c.get("/api/player/offline/devices/tablet/wanted").get_json()["add"]] == ["103"]
+
+
+def _gpu_copy(monkeypatch, fails):
+    """an offline copy of an AV1 file on an NVIDIA card; ``fails``: argv ->
+    the error ffmpeg gives, or None when it works"""
+    from types import SimpleNamespace
+
+    from core.player import hwaccel
+    from core.player import transcode as T
+    monkeypatch.setattr(J, "_video_plan", lambda job: T.plan("av1", "aac", quality="1080p", height=1080,
+                                                             codec_facts={"codec": "av1", "bit_depth": 8},
+                                                             copyable=(("h264",), ("aac",))))
+    monkeypatch.setattr(T, "encoder", lambda ff: hwaccel.make("nvenc"))
+    monkeypatch.setattr(T, "has_filter", lambda ff, name: False)
+    runs, marked = [], []
+
+    def ffmpeg(cmd, duration, progress):
+        runs.append(cmd)
+        err = fails(cmd)
+        if err:
+            raise RuntimeError(err)
+
+    monkeypatch.setattr(J, "_ffmpeg", ffmpeg)
+    monkeypatch.setattr(hwaccel, "mark_failed", lambda ff, enc, dec, reason, tester=None: marked.append(dec))
+    J._convert_video("ffmpeg", SimpleNamespace(input="in.mkv", text_subs=[], duration=60.0), "/nonexistent/o.mp4",
+                     lambda f: None)
+    return runs, marked
+
+
+def test_an_offline_copy_whose_gpu_decode_fails_still_encodes_on_the_gpu(monkeypatch):
+    runs, marked = _gpu_copy(monkeypatch, lambda cmd: "Hardware is lacking required capabilities"
+                             if "-hwaccel" in cmd else None)
+    assert len(runs) == 2 and "-hwaccel" not in runs[1] and "h264_nvenc" in runs[1]
+    assert marked == [("av1", 8)]
+
+
+def test_an_offline_copy_whose_encoder_fails_goes_to_the_cpu(monkeypatch):
+    runs, marked = _gpu_copy(monkeypatch, lambda cmd: "[h264_nvenc @ 0x1] OpenEncodeSessionEx failed"
+                             if "h264_nvenc" in cmd else None)
+    assert len(runs) == 2 and "libx264" in runs[1]
+    assert marked == [None]

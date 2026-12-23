@@ -448,10 +448,10 @@ def accept_invite(token):
 # ── avatars ──────────────────────────────────────────────────────────────
 
 def _avatar_dir() -> str:
-    d = os.environ.get("SOULSYNC_AVATAR_DIR")
-    if not d:
-        base = getattr(config_manager, "base_dir", None)
-        d = os.path.join(str(base) if base else ".", "storage", "avatars")
+    # the data folder's avatars (core/data_dir.py); was storage/avatars in
+    # the app folder, which an update or a container recreate replaced
+    from core.data_dir import avatar_dir
+    d = avatar_dir()
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -518,6 +518,12 @@ def upload_avatar(profile_id):
 @device_playback
 @signed_in
 def get_avatar(profile_id):
+    return avatar_response(profile_id)
+
+
+def avatar_response(profile_id: int):
+    """the picture itself. who may have it is up to the route that asks (here,
+    and api/devices.py for a device still picking its profile)"""
     path = _avatar_path(profile_id)
     if not os.path.isfile(path):
         return jsonify({"success": False, "error": "No avatar"}), 404

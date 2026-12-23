@@ -7,6 +7,8 @@
  * regions that only exist inline in DOM code.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type {
   DiscoveryResultRow,
   DiscoveryRowAction,
@@ -20,40 +22,40 @@ import type {
 export function actionButtonText(phase: string): string {
   switch (phase) {
     case 'fresh':
-      return 'Identify';
+      return i18nT('sync.core.actionIdentify', { defaultValue: 'Identify' });
     case 'discovering':
-      return 'View Progress';
+      return i18nT('sync.core.actionViewProgress', { defaultValue: 'View Progress' });
     case 'discovered':
-      return 'View Results';
+      return i18nT('sync.core.actionViewResults', { defaultValue: 'View Results' });
     case 'syncing':
-      return 'View Sync';
+      return i18nT('sync.core.actionViewSync', { defaultValue: 'View Sync' });
     case 'sync_complete':
-      return 'Download';
+      return i18nT('sync.core.actionDownload', { defaultValue: 'Download' });
     case 'downloading':
-      return 'View Downloads';
+      return i18nT('sync.core.actionViewDownloads', { defaultValue: 'View Downloads' });
     case 'download_complete':
-      return 'Complete';
+      return i18nT('sync.core.actionComplete', { defaultValue: 'Complete' });
     default:
-      return 'Open';
+      return i18nT('sync.core.actionOpen', { defaultValue: 'Open' });
   }
 }
 
 export function phaseText(phase: string): string {
   switch (phase) {
     case 'fresh':
-      return 'Ready to identify';
+      return i18nT('sync.core.phaseReady', { defaultValue: 'Ready to identify' });
     case 'discovering':
-      return 'Identifying...';
+      return i18nT('sync.core.phaseIdentifying', { defaultValue: 'Identifying...' });
     case 'discovered':
-      return 'Identification Complete';
+      return i18nT('sync.core.phaseIdentified', { defaultValue: 'Identification Complete' });
     case 'syncing':
-      return 'Syncing...';
+      return i18nT('sync.core.phaseSyncing', { defaultValue: 'Syncing...' });
     case 'sync_complete':
-      return 'Sync Complete';
+      return i18nT('sync.core.phaseSynced', { defaultValue: 'Sync Complete' });
     case 'downloading':
-      return 'Downloading...';
+      return i18nT('sync.core.phaseDownloading', { defaultValue: 'Downloading...' });
     case 'download_complete':
-      return 'Download Complete';
+      return i18nT('sync.core.phaseDownloaded', { defaultValue: 'Download Complete' });
     default:
       return phase;
   }
@@ -205,24 +207,27 @@ export function discoveryRowAction(r: DiscoveryResultRow): DiscoveryRowAction {
 export function downloadTaskStatusText(status: string, progress?: number): string {
   switch (status) {
     case 'pending':
-      return '⏸️ Pending';
+      return i18nT('sync.core.statusPending', { defaultValue: '⏸️ Pending' });
     case 'searching':
-      return '🔍 Searching...';
+      return i18nT('sync.core.statusSearching', { defaultValue: '🔍 Searching...' });
     case 'downloading':
-      return `⏬ Downloading... ${Math.round(progress || 0)}%`;
+      return i18nT('sync.core.statusDownloading', {
+        defaultValue: '⏬ Downloading... {{percent}}%',
+        percent: Math.round(progress || 0),
+      });
     case 'post_processing':
-      return '⌛ Processing...';
+      return i18nT('sync.core.statusProcessing', { defaultValue: '⌛ Processing...' });
     case 'completed':
-      return '✅ Completed';
+      return i18nT('sync.core.statusCompleted', { defaultValue: '✅ Completed' });
     case 'not_found':
-      return '🔇 Not Found';
+      return i18nT('sync.core.statusNotFound', { defaultValue: '🔇 Not Found' });
     case 'failed':
-      return '❌ Failed';
+      return i18nT('sync.core.statusFailed', { defaultValue: '❌ Failed' });
     case 'cancelled':
-      return '🚫 Cancelled';
+      return i18nT('sync.core.statusCancelled', { defaultValue: '🚫 Cancelled' });
     case 'waiting_source':
       // waits for a source with a download cooldown (#2414)
-      return '⏳ Waiting';
+      return i18nT('sync.core.statusWaiting', { defaultValue: '⏳ Waiting' });
     default:
       return `⚪ ${status}`;
   }
@@ -260,7 +265,12 @@ export function finalDownloadProgress(
     notFound,
     failedOrCancelled,
     percent,
-    text: `${completed}/${missingCount} completed (${percent.toFixed(0)}%)`,
+    text: i18nT('sync.core.downloadProgress', {
+      defaultValue: '{{completed}}/{{total}} completed ({{percent}}%)',
+      completed,
+      total: missingCount,
+      percent: percent.toFixed(0),
+    }),
   };
 }
 
@@ -347,8 +357,20 @@ export function discoveryCompleteToast(
     // as 0 does. Transcribed from 9197 because the vanilla clamps, but no test
     // can distinguish it; a mutation survivor here is equivalent, not a gap.
     const stillFailed = Math.max(0, (retry.retryCount || 0) - found);
-    let message = `Retry complete: ${found} of ${retry.retryCount} newly found`;
-    if (stillFailed > 0) message += `, ${stillFailed} still not found`;
+    const message =
+      stillFailed > 0
+        ? i18nT('sync.core.retryCompleteStillNotFound', {
+            defaultValue:
+              'Retry complete: {{found}} of {{total}} newly found, {{stillFailed}} still not found',
+            found,
+            total: String(retry.retryCount),
+            stillFailed,
+          })
+        : i18nT('sync.core.retryComplete', {
+            defaultValue: 'Retry complete: {{found}} of {{total}} newly found',
+            found,
+            total: String(retry.retryCount),
+          });
     return { message, type: found > 0 ? 'success' : 'info' };
   }
   if (defaultMessage === null) return null;

@@ -21,6 +21,8 @@
  * All copy below is verbatim from the vanilla section configs.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { DiscoverSectionId } from './-discover.layout';
 
 /** What the api layer hands back — success and failure are distinguishable. */
@@ -66,34 +68,83 @@ export interface SectionConfig {
  */
 export const SECTION_CONFIG: Partial<Record<DiscoverSectionId, SectionConfig>> = {
   'recommended-artists-section': {
-    loadingMessage: 'Finding recommendations...',
-    emptyMessage: 'No recommendations yet — let the Similar Artists worker run',
-    errorMessage: 'Failed to load recommendations',
+    get loadingMessage() {
+      return i18nT('discover.sectionState.recommendedArtistsLoading', {
+        defaultValue: 'Finding recommendations...',
+      });
+    },
+    get emptyMessage() {
+      return i18nT('discover.sectionState.recommendedArtistsEmpty', {
+        defaultValue: 'No recommendations yet — let the Similar Artists worker run',
+      });
+    },
+    get errorMessage() {
+      return i18nT('discover.sectionState.recommendedArtistsError', {
+        defaultValue: 'Failed to load recommendations',
+      });
+    },
     hideWhenEmpty: true,
     // No toast: there is no action the user could take, and the vanilla's
     // comment is explicit that such sections should not shout.
     showErrorToast: false,
   },
   'listening-recs-section': {
-    loadingMessage: 'Reading your listening...',
-    emptyMessage: 'Play more music and run a watchlist scan to see picks based on your listening',
-    errorMessage: 'Failed to load listening recommendations',
+    get loadingMessage() {
+      return i18nT('discover.sectionState.listeningRecsLoading', {
+        defaultValue: 'Reading your listening...',
+      });
+    },
+    get emptyMessage() {
+      return i18nT('discover.sectionState.listeningRecsEmpty', {
+        defaultValue:
+          'Play more music and run a watchlist scan to see picks based on your listening',
+      });
+    },
+    get errorMessage() {
+      return i18nT('discover.sectionState.listeningRecsError', {
+        defaultValue: 'Failed to load listening recommendations',
+      });
+    },
     hideWhenEmpty: true,
     showErrorToast: false,
   },
   'recent-releases': {
-    loadingMessage: 'Loading recent releases...',
-    emptyMessage: 'No recent releases found',
-    errorMessage: 'Failed to load recent releases',
+    get loadingMessage() {
+      return i18nT('discover.sectionState.recentReleasesLoading', {
+        defaultValue: 'Loading recent releases...',
+      });
+    },
+    get emptyMessage() {
+      return i18nT('discover.sectionState.recentReleasesEmpty', {
+        defaultValue: 'No recent releases found',
+      });
+    },
+    get errorMessage() {
+      return i18nT('discover.sectionState.recentReleasesError', {
+        defaultValue: 'Failed to load recent releases',
+      });
+    },
     hideWhenEmpty: false,
     showErrorToast: true,
   },
   'your-albums-section': {
-    emptyMessage: 'Nothing to show',
-    errorMessage: 'Failed to load your albums',
+    get emptyMessage() {
+      return i18nT('discover.sectionState.yourAlbumsEmpty', {
+        defaultValue: 'Nothing to show',
+      });
+    },
+    get errorMessage() {
+      return i18nT('discover.sectionState.yourAlbumsError', {
+        defaultValue: 'Failed to load your albums',
+      });
+    },
     hideWhenEmpty: true,
     showErrorToast: true,
-    staleMessage: 'Fetching your albums from connected services...',
+    get staleMessage() {
+      return i18nT('discover.sectionState.yourAlbumsStale', {
+        defaultValue: 'Fetching your albums from connected services...',
+      });
+    },
     /**
      * Traced verbatim:
      *   isEmpty: total === 0 && !data.stale
@@ -113,15 +164,35 @@ export const SECTION_CONFIG: Partial<Record<DiscoverSectionId, SectionConfig>> =
     },
   },
   'your-artists-section': {
-    loadingMessage: 'Loading your artists...',
-    emptyMessage: 'No followed artists found',
-    errorMessage: 'Failed to load your artists',
+    get loadingMessage() {
+      return i18nT('discover.sectionState.yourArtistsLoading', {
+        defaultValue: 'Loading your artists...',
+      });
+    },
+    get emptyMessage() {
+      return i18nT('discover.sectionState.yourArtistsEmpty', {
+        defaultValue: 'No followed artists found',
+      });
+    },
+    get errorMessage() {
+      return i18nT('discover.sectionState.yourArtistsError', {
+        defaultValue: 'Failed to load your artists',
+      });
+    },
     hideWhenEmpty: true,
     showErrorToast: true,
   },
   'seasonal-albums-section': {
-    emptyMessage: 'No seasonal albums found',
-    errorMessage: 'Failed to load seasonal albums',
+    get emptyMessage() {
+      return i18nT('discover.sectionState.seasonalEmpty', {
+        defaultValue: 'No seasonal albums found',
+      });
+    },
+    get errorMessage() {
+      return i18nT('discover.sectionState.seasonalError', {
+        defaultValue: 'Failed to load seasonal albums',
+      });
+    },
     hideWhenEmpty: false,
     showErrorToast: true,
   },
@@ -150,10 +221,18 @@ export const SECTION_CONFIG: Partial<Record<DiscoverSectionId, SectionConfig>> =
 export const SECTION_DEFAULTS: Required<
   Pick<SectionConfig, 'loadingMessage' | 'emptyMessage' | 'errorMessage' | 'staleMessage'>
 > = {
-  loadingMessage: 'Loading...',
-  emptyMessage: 'Nothing to show',
-  errorMessage: 'Failed to load',
-  staleMessage: 'Updating...',
+  get loadingMessage() {
+    return i18nT('discover.sectionState.defaultLoading', { defaultValue: 'Loading...' });
+  },
+  get emptyMessage() {
+    return i18nT('discover.sectionState.defaultEmpty', { defaultValue: 'Nothing to show' });
+  },
+  get errorMessage() {
+    return i18nT('discover.sectionState.defaultError', { defaultValue: 'Failed to load' });
+  },
+  get staleMessage() {
+    return i18nT('discover.sectionState.defaultStale', { defaultValue: 'Updating...' });
+  },
 };
 
 export interface ResolvedSection<T> {

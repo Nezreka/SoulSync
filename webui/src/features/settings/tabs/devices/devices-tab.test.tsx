@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { nav } from '../../nav';
 import { createSettingsStore } from '../../settings-store';
-import { clock, deviceLine, DevicesTab } from './devices-tab';
+import { clock, DevicesTab } from './devices-tab';
 
 type Shell = Window & Record<string, unknown>;
 const shell = window as unknown as Shell;
@@ -192,8 +192,8 @@ afterEach(() => {
   for (const k of ['getCurrentProfileContext', 'showToast', 'showConfirmDialog']) delete shell[k];
 });
 
-const tab = (opened = 1) => {
-  nav.go('devices');
+const tab = (opened = 1, view?: string) => {
+  nav.go('devices', view);
   return render(
     <DevicesTab store={createSettingsStore()} part="page" opened={opened} active={true} />,
   );
@@ -247,7 +247,7 @@ describe('Settings > Devices', () => {
     );
     expect(warned).toHaveLength(1);
     expect(warned[0].textContent).toContain('Remote address');
-    expect(document.body.textContent).toContain('ae03 96a6 68c3');
+    expect(document.body.textContent).toContain('AE03-96A6-68C3');
   });
 
   it('adding a device shows the code and its QR', async () => {
@@ -372,11 +372,32 @@ describe('Settings > Devices', () => {
     expect(getByTestId('pairing-readiness').textContent).toContain('No home address found');
   });
 
-  it('unpairing asks first, then unpairs', async () => {
-    const { findByText, getAllByText } = tab();
+  it('has a pill per job, and only the open one shows', async () => {
+    const { container, findByText } = tab();
     await findByText('Car');
+    const shown = () =>
+      [...container.querySelectorAll<HTMLElement>('[data-stg-view]')]
+        .filter((el) => !el.hidden)
+        .map((el) => el.dataset.stgView);
+    expect(shown()).toEqual(['paired']);
+    for (const view of ['outside', 'apps', 'friends']) {
+      act(() => nav.view(view));
+      expect(shown()).toEqual([view]);
+    }
+  });
+
+  it('says over the list whether devices get in from outside, and goes there', async () => {
+    const { findByText, getByTestId } = tab();
+    await findByText('Car');
+    fireEvent.click(getByTestId('devices-reach-line'));
+    expect(nav.get()).toMatchObject({ tab: 'devices', view: 'outside' });
+  });
+
+  it('unpairing asks first, then unpairs', async () => {
+    const { findByRole, getAllByText } = tab();
+    fireEvent.click(await findByRole('button', { name: 'Car' }));
     await act(async () => {
-      fireEvent.click(getAllByText('Unpair')[0]);
+      fireEvent.click(getAllByText('Unpair').at(-1)!);
     });
     expect(shell.showConfirmDialog).toHaveBeenCalled();
     await waitFor(() =>
@@ -385,12 +406,13 @@ describe('Settings > Devices', () => {
   });
 
   it('renames a device from its row', async () => {
-    const { findByText, getAllByText, getByLabelText, getByText } = tab();
-    await findByText('Car');
-    fireEvent.click(getAllByText('Rename')[0]);
-    fireEvent.change(getByLabelText('New name for Car'), { target: { value: 'Car stereo' } });
+    const { findByRole, getByLabelText, getByText } = tab();
+    fireEvent.click(await findByRole('button', { name: 'Car' }));
+    // where it was seen is in the opened row
+    expect(getByText('203.0.113.7')).toBeTruthy();
+    fireEvent.change(getByLabelText('Name for Car'), { target: { value: 'Car stereo' } });
     await act(async () => {
-      fireEvent.click(getByText('Save'));
+      fireEvent.click(getByText('Rename'));
     });
     const patch = calls.find((c) => c.url === '/api/devices/1' && c.method === 'PATCH');
     expect(patch?.body).toEqual({ name: 'Car stereo' });
@@ -406,7 +428,10 @@ describe('Settings > Devices', () => {
   it('saves the remote address and says what the reachability check found', async () => {
     const { findByText, getByText, getByLabelText } = tab();
     await findByText('Car');
-    fireEvent.change(getByLabelText(/Remote address/), {
+    // the saved address first, or it lands on top of what's typed here
+    const remote = getByLabelText(/Remote address/) as HTMLInputElement;
+    await waitFor(() => expect(remote.value).toBe('http://music.example.com'));
+    fireEvent.change(remote, {
       target: { value: 'https://music.example.com' },
     });
     await act(async () => {
@@ -464,9 +489,15 @@ describe('the top of the page', () => {
       upnp: { ...NOT_CONNECTED.upnp, enabled: true },
     };
     remoteAccess = LAPSED;
-    const { findByText, getByTestId } = tab();
-    await findByText("Only at home right now: your router isn't forwarding the port");
-    const top = getByTestId('devices-reach-summary');
+    const { getByTestId } = tab();
+    const top = await waitFor(() => getByTestId('devices-reach-summary'));
+    await waitFor(() =>
+      expect(top.textContent).toContain(
+        "Only at home right now: your router isn't forwarding the port",
+      ),
+    );
+    // and in one line over the paired devices
+    expect(getByTestId('devices-reach-line').textContent).toContain('Only at home right now');
     expect(top.textContent).toContain("On, but your router isn't forwarding port 8443");
     // the answer is said once, at the top: the card below is only the ways in
     expect(document.body.textContent).not.toContain('Probably not, check from your phone');
@@ -499,8 +530,8 @@ describe('the top of the page', () => {
       upnp: mapped,
       verdict: { state: 'direct', title: 'Yes', words: 'A phone got in.', reasons: [], via: [] },
     };
-    const { findByText, getByTestId } = tab();
-    await findByText('Your devices can reach this server from anywhere');
+    const { findAllByText, getByTestId } = tab();
+    await findAllByText('Your devices can reach this server from anywhere');
     expect(getByTestId('devices-reach-summary').textContent).toContain(
       "Open: 81.2.69.160:8444 goes to this server's port 8443 (UPnP)",
     );
@@ -510,7 +541,7 @@ describe('the top of the page', () => {
   it('keeps the technical details and the music app settings behind a disclosure', async () => {
     const { findByText, findByLabelText } = tab();
     await findByText('Car');
-    const fp = (await findByText('ae03 96a6 68c3')).closest('[data-more-body]') as HTMLElement;
+    const fp = (await findByText('AE03-96A6-68C3')).closest('[data-more-body]') as HTMLElement;
     expect(fp.hidden).toBe(true);
     const slots = await findByLabelText('Songs converted at once');
     expect((slots.closest('[data-more-body]') as HTMLElement).hidden).toBe(true);
@@ -524,16 +555,11 @@ describe('the words', () => {
     expect(clock(-3)).toBe('0:00');
   });
 
-  it('says what a device is, when and where it was seen', () => {
-    const now = Date.parse('2026-11-20T10:05:00Z');
-    expect(deviceLine(DEVICES[0] as never, now)).toBe(
-      'Player on Android · seen 5 min ago from 203.0.113.7',
-    );
-    expect(deviceLine(DEVICES[1] as never, now)).toBe('');
-  });
-
   it('sets up a music app for a profile and shows its sign-in once', async () => {
-    const { findByLabelText, getByLabelText, getByText, getByRole, queryByLabelText } = tab();
+    const { findByLabelText, getByLabelText, getByText, getByRole, queryByLabelText } = tab(
+      1,
+      'apps',
+    );
     const pick = await findByLabelText('Whose music');
     fireEvent.change(pick, { target: { value: '3' } });
     fireEvent.change(getByLabelText('Name'), { target: { value: 'Phone' } });

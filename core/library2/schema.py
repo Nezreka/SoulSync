@@ -481,6 +481,8 @@ _ADDED_COLUMNS = (
     # one vocabulary (core/library2/genre_source.py). NULL: from before
     ("lib2_artists", "genres_source", "ALTER TABLE lib2_artists ADD COLUMN genres_source TEXT"),
     ("lib2_albums", "genres_source", "ALTER TABLE lib2_albums ADD COLUMN genres_source TEXT"),
+    # which provider wrote the release date and year (#2951, album_facts)
+    ("lib2_albums", "date_source", "ALTER TABLE lib2_albums ADD COLUMN date_source TEXT"),
     # The media-server link. lib2 had no way to say "this row is the server's
     # <id>", which is the only handle a play-count sync or an incremental scan
     # has — see §50.4.4.25. Both halves are needed: the id is only unique
@@ -623,6 +625,9 @@ _ADDED_COLUMNS = (
     # romaji name with distinct Deezer/Spotify catalog entries).
     ("lib2_artists", "canonical_artist_id",
      "ALTER TABLE lib2_artists ADD COLUMN canonical_artist_id INTEGER"),
+    # #2948: the alias's music, now and later, is its main artist's
+    ("lib2_artists", "files_under_main",
+     "ALTER TABLE lib2_artists ADD COLUMN files_under_main INTEGER NOT NULL DEFAULT 0"),
     # §48: rich-metadata-edit parity — style/mood exist on the legacy albums/
     # tracks tables (and already on lib2_artists) but had no lib2 destination
     # column, so neither the importer nor the metadata-override store could
@@ -1934,6 +1939,23 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
                 _commit()
         except Exception as e:  # noqa: BLE001
             logger.error("Various Artists id heal failed (will retry next start): %s", e)
+
+    if not _stopped():
+        # #2762: a cast's provider id ("Mulan - Cast") stored on one of its
+        # singers renamed every cast download after them and kept her two
+        # rows apart. once, from the names the library stored with the ids
+        # (no network); the library sweep checks again, asking the provider
+        # about the same-named pairs the merge refuses
+        try:
+            if not _done_once(cursor, "misnamed_artist_ids_v1"):
+                from core.library2.artist_id_names import heal_misnamed_artist_ids
+                healed = heal_misnamed_artist_ids(connection, should_stop=_stopped)
+                stats["misnamed_artist_ids"] = healed
+                if not healed.get("stopped"):
+                    _mark_done(cursor, "misnamed_artist_ids_v1")
+                    _commit()
+        except Exception as e:  # noqa: BLE001
+            logger.error("Artist id name check failed (will retry next start): %s", e)
 
     if not _stopped():
         # A provider's 0 ("no BPM", "no length") was stored as a value: the

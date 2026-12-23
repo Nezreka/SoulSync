@@ -108,6 +108,14 @@ function renderArtist(entry: string) {
   };
 }
 
+/** a button by what it is called, without getByRole's walk over the page */
+const buttonNamed = (name: string) =>
+  [...document.querySelectorAll('button')].find((button) => {
+    const said = button.cloneNode(true) as HTMLElement;
+    said.querySelectorAll('[aria-hidden="true"]').forEach((el) => el.remove());
+    return (button.getAttribute('aria-label') ?? said.textContent?.trim()) === name;
+  });
+
 /** ldp-03/ldp-04/ldp-05 on an artist that IS in the catalogue. */
 // each test renders the whole app router; on a loaded runner 15s cut them off mid-render
 describe('Library V2 artist detail — All Releases views', { timeout: 30_000 }, () => {
@@ -140,8 +148,9 @@ describe('Library V2 artist detail — All Releases views', { timeout: 30_000 },
     },
   );
 
-  // the whole artist page and the whole View Settings: about 30s on a dev
-  // machine before the v2 review too, so a 30s limit failed on its own
+  // the whole artist page and the whole View Settings. getByRole works out the
+  // styles of every element on both, again after each change, and that alone
+  // took this past 60s on a slow runner: buttons are looked up by their name
   it('hides the toolbar buttons this profile switched off and opens View Settings from Tools', async () => {
     const saved: unknown[] = [];
     server.use(
@@ -160,15 +169,25 @@ describe('Library V2 artist detail — All Releases views', { timeout: 30_000 },
       }),
     );
     renderArtist('/library?artist=1');
-    expect(await screen.findByRole('button', { name: 'Artist Settings' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'History' })).toBeNull());
+    await waitFor(() => expect(buttonNamed('Artist Settings')).toBeDefined());
+    await waitFor(() => expect(buttonNamed('History')).toBeUndefined());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
-    fireEvent.click(screen.getByRole('button', { name: 'View Settings…' }));
+    fireEvent.click(buttonNamed('Tools')!);
+    fireEvent.click(buttonNamed('View Settings…')!);
     // the dialog is the whole View Settings: give it time under a loaded run.
     // the artist page's part is behind its pill
-    fireEvent.click(await screen.findByRole('tab', { name: /Artist page/ }, { timeout: 5000 }));
-    const history = await screen.findByRole('checkbox', { name: 'History' }, { timeout: 5000 });
+    fireEvent.click(
+      await screen.findByText(
+        'Artist page',
+        { selector: '[role="tab"], [role="tab"] *' },
+        { timeout: 5000 },
+      ),
+    );
+    const history = await screen.findByLabelText(
+      'History',
+      { selector: '[role="checkbox"], input' },
+      { timeout: 5000 },
+    );
     expect(history).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Refresh & Scan' })).toBeChecked();
     // the padlock and the rename count are buttons like the others
@@ -198,10 +217,8 @@ describe('Library V2 artist detail — All Releases views', { timeout: 30_000 },
         ]),
       { timeout: 5000 },
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(
-      await screen.findByRole('button', { name: 'History' }, { timeout: 5000 }),
-    ).toBeInTheDocument();
+    fireEvent.click(buttonNamed('Close')!);
+    await waitFor(() => expect(buttonNamed('History')).toBeDefined(), { timeout: 5000 });
   }, 60_000);
 
   it.each(['cards', 'table'])(
@@ -253,6 +270,114 @@ describe('Library V2 artist detail — All Releases views', { timeout: 30_000 },
       timeout: 4000,
     });
     await waitFor(() => expect(window.loadSimilarArtists).toHaveBeenCalledWith('Portishead'));
+  });
+
+  /** who is in the band, asked with the MusicBrainz id the library has */
+  function portisheadMembers() {
+    const asked: string[] = [];
+    server.use(
+      http.get('/api/library/v2/artists/1', () =>
+        HttpResponse.json({
+          success: true,
+          artist: portishead({
+            provider_ids: { musicbrainz: 'mb-1' },
+            singles: [album(OWNED_SINGLE)],
+          }),
+        }),
+      ),
+      http.get('/api/artist/:name/connections', ({ request }) => {
+        asked.push(new URL(request.url).search);
+        return HttpResponse.json({
+          success: true,
+          mbid: 'mb-1',
+          members: [
+            {
+              mbid: 'mb-2',
+              name: 'Beth Gibbons',
+              library_id: null,
+              roles: [],
+              years: [],
+              current: true,
+            },
+          ],
+          member_of: [],
+          related: [],
+        });
+      }),
+    );
+    return asked;
+  }
+
+  it('says who is in the band', async () => {
+    const asked = portisheadMembers();
+    renderArtist('/library?artist=1&releases=library');
+    expect(await screen.findByText('Beth Gibbons')).toBeInTheDocument();
+    expect(asked).toEqual(['?name=Portishead&mbid=mb-1']);
+  });
+
+  it("doesn't ask who is in the band when View Settings leaves it out", async () => {
+    const asked = portisheadMembers();
+    server.use(
+      http.get('/api/library/v2/ui-preferences', () =>
+        HttpResponse.json({
+          success: true,
+          preferences: {
+            track_table: {},
+            artist_page: { library_sections: { connections: false } },
+          },
+        }),
+      ),
+    );
+    renderArtist('/library?artist=1&releases=library');
+    expect(await screen.findByText('Similar Artists')).toBeInTheDocument();
+    expect(screen.queryByText('Beth Gibbons')).not.toBeInTheDocument();
+    expect(asked).toEqual([]);
+  });
+
+  it("ends an album's page on its credits", async () => {
+    server.use(
+      http.get('/api/library/v2/albums/1', () =>
+        HttpResponse.json({
+          success: true,
+          album: {
+            ...album({ id: 1, title: 'Dummy' }),
+            genres: [],
+            quality_profile: null,
+            primary_artist: { id: 1, name: 'Portishead' },
+            tracks: [],
+          },
+        }),
+      ),
+      http.get('/api/library/v2/albums/1/credits', () =>
+        HttpResponse.json({
+          success: true,
+          release: 'r1',
+          groups: [
+            {
+              group: 'engineering',
+              people: [
+                {
+                  mbid: 'mb-9',
+                  name: 'Dave McDonald',
+                  library_id: null,
+                  roles: ['engineer'],
+                  tracks: null,
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+      http.get('/api/library/v2/albums/1/match-status', () =>
+        HttpResponse.json({ success: true, album: [], tracks: {} }),
+      ),
+      http.get('/api/library/v2/albums/1/queue-status', () =>
+        HttpResponse.json({ success: true, tracks: {}, albums: {} }),
+      ),
+    );
+    renderArtist('/library?album=1');
+    expect(await screen.findByRole('heading', { name: 'Credits' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Dave McDonald' })).toBeInTheDocument();
   });
 
   it('leaves similar artists out of My Library when View Settings says so', async () => {

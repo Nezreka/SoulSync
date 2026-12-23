@@ -22,8 +22,46 @@ logger = logging.getLogger(__name__)
 _PARALLEL_QUERIES = 4
 _CANONICAL_SOURCES = frozenset({
     'soulseek', 'torrent', 'usenet', 'youtube', 'hifi', 'qobuz', 'tidal',
-    'deezer_dl', 'lidarr', 'soundcloud', 'amazon',
+    'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend',
 })
+
+
+def _youtube_video_id(track: Any) -> str:
+    filename = str(getattr(track, 'filename', '') or '')
+    return filename.split('||', 1)[0].strip() if '||' in filename else ''
+
+
+def _with_youtube_videos(target: Any, query: str, result: Any, run_async: Callable) -> Any:
+    """The files search on YouTube shows plain videos too (#2795).
+
+    The YouTube source asks the YouTube Music catalog first and only searches
+    videos when the catalog has nothing. That suits an automatic download, but
+    on the files search it hid every video the catalog doesn't list: a live
+    set, a session, a performance only on someone's channel. When the catalog
+    answered, the video search runs as well and its hits go after the
+    catalog's, each video once."""
+    try:
+        tracks, albums = result
+    except (TypeError, ValueError):
+        return result
+    tracks = list(tracks or [])
+    from_catalog = any((getattr(t, '_source_metadata', None) or {}).get('catalog') for t in tracks)
+    if not from_catalog:
+        return result      # the catalog was empty: this already is the video search
+    try:
+        more, _ = run_async(target.search(query, use_catalog=False))
+    except TypeError:
+        return result      # a source without the switch
+    except Exception as exc:   # noqa: BLE001 - the catalog hits still show
+        logger.warning("youtube video search for %r failed: %s", query, exc)
+        return result
+    seen = {_youtube_video_id(t) for t in tracks}
+    for hit in more or []:
+        vid = _youtube_video_id(hit)
+        if vid and vid not in seen:
+            seen.add(vid)
+            tracks.append(hit)
+    return tracks, albums
 
 
 def _effective_source_metadata(result: Mapping[str, Any]) -> dict:
@@ -121,6 +159,7 @@ def run_basic_search(
     more_queries: Sequence[str] = (),
     track_hint: Optional[Mapping[str, Any]] = None,
     warnings: Optional[list] = None,
+    linked: Optional[tuple] = None,
 ) -> list[dict]:
     """Search ``source`` (or the active/first hybrid source) for ``query``.
 
@@ -148,6 +187,12 @@ def run_basic_search(
         Optional list the caller passes in. Filled with ``{source, indexer,
         error}`` for each prowlarr indexer that failed while others answered,
         so the page can say the results are incomplete (#1831).
+    linked:
+        ``(exact track or None, source track id)`` for a pasted Tidal/Qobuz/
+        Deezer link (#932): the exact track goes first, marked ``linked``,
+        and a search hit with the same id isn't shown twice. Without the
+        exact track (the source can't fetch one), the hit carrying the id
+        is bubbled up and marked instead.
     """
     # A pasted SoundCloud link only resolves on the SoundCloud source (its
     # share URL carries the access token; no other source can find an
@@ -198,6 +243,8 @@ def run_basic_search(
         # prowlarr indexers that failed while others answered (#1831)
         result, found = run_async(collect_search_warnings(hinted()))
         noted.extend(found)
+        if source == 'youtube':
+            result = _with_youtube_videos(target, q, result, run_async)
         return result
 
     queries = list(dict.fromkeys([query, *more_queries]))
@@ -208,6 +255,11 @@ def run_basic_search(
     if warnings is not None:
         # one row per indexer across the queries, latest error wins
         warnings.extend({(n['source'], n['indexer']): n for n in noted}.values())
+
+    link_id = str(linked[1]) if linked and linked[1] else ''
+    if link_id:
+        from core.downloads.track_link import inject_linked_track_first
+        tracks = inject_linked_track_first(list(tracks or []), linked[0], link_id)
 
     verdicts = {}
     if judge is not None:
@@ -236,6 +288,8 @@ def run_basic_search(
         track_dict['quality_score'] = _quality_score(track)
         if id(track) in verdicts:
             track_dict['decision'] = verdicts[id(track)]
+        if link_id and (track is linked[0] or _is_linked(track, link_id)):
+            track_dict['linked'] = True
         processed_tracks.append(_decorate_result(
             track_dict, source=source, entity_context=entity_context))
 
@@ -250,11 +304,17 @@ def run_basic_search(
         elif entity_context.get('album_id') is not None:
             processed_tracks = [row for row in processed_tracks if not is_release(row)]
 
+    # the track a pasted link names first, then by quality
     return sorted(
         processed_albums + processed_tracks,
-        key=lambda x: x.get('quality_score', 0),
+        key=lambda x: (bool(x.get('linked')), x.get('quality_score', 0)),
         reverse=True,
     )
+
+
+def _is_linked(track, link_id: str) -> bool:
+    from core.downloads.track_link import linked_track_id
+    return linked_track_id(track) == link_id
 
 
 # Backwards-compat alias for any callers that haven't been updated yet.

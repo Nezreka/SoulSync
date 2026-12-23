@@ -146,7 +146,16 @@ CREATE TABLE IF NOT EXISTS game_wishlist (
     last_searched_at  TEXT,
     last_result       TEXT,
     added_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- the attempt cap counts a wish's stalled releases from here
+    stall_floor_id    INTEGER NOT NULL DEFAULT 0,
+    -- downloads started for the wish since its attempts were last reset
+    -- (core/games/acq_guard.py: the budget), searches in a row that found
+    -- nothing (the doubling wait), and why it stopped, when it did
+    grab_count        INTEGER NOT NULL DEFAULT 0,
+    search_misses     INTEGER NOT NULL DEFAULT 0,
+    stopped_reason    TEXT,
+    stopped_at        TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_wishlist_status ON game_wishlist (status);
@@ -205,12 +214,47 @@ CREATE TABLE IF NOT EXISTS game_downloads (
     updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- 1: cleared from the Downloads list. a release that failed the check
     -- stays as a cleared row, so it's never grabbed again
-    cleared             INTEGER NOT NULL DEFAULT 0
+    cleared             INTEGER NOT NULL DEFAULT 0,
+    -- the stall clock, in wall-clock epoch seconds (core/games/stall.py):
+    -- when the last good stretch began and how far along it was then, since
+    -- when it's been stuck and why, and a "keep waiting" until
+    progress_at         REAL,
+    progress_mark       REAL,
+    stuck_since         REAL,
+    stuck_kind          TEXT,
+    stall_snoozed_until REAL,
+    -- 1: given up on as stalled. like a failed check, never grabbed again
+    blocklisted         INTEGER NOT NULL DEFAULT 0,
+    -- which try of one search this is
+    attempt             INTEGER NOT NULL DEFAULT 1,
+    -- the last look (a longer gap is downtime, not stuck time) and what the
+    -- clock measures ('bytes' for a torrent, 'pct' for the rest)
+    last_checked_at     REAL,
+    clock_unit          TEXT,
+    -- 1: you skipped it ("Try another release"): blocklisted, not a stall
+    skipped_by_user     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_downloads_status ON game_downloads (status);
 CREATE INDEX IF NOT EXISTS idx_game_downloads_game ON game_downloads (game_id);
 CREATE INDEX IF NOT EXISTS idx_game_downloads_seeding ON game_downloads (seeding_status);
+CREATE INDEX IF NOT EXISTS idx_game_downloads_wish ON game_downloads (wishlist_id);
+CREATE INDEX IF NOT EXISTS idx_game_downloads_created ON game_downloads (created_at);
+
+-- What failed for one wish, never tried for it again (core/games/acq_guard.py):
+-- entry is 'ref:<candidate ref_key>', 'sha1:<file checksum>' or 'peer:<soulseek
+-- user>'. it survives Clear failed and restarts; Reset on the wish clears it.
+CREATE TABLE IF NOT EXISTS game_wish_blocklist (
+    id            INTEGER PRIMARY KEY,
+    wishlist_id   INTEGER NOT NULL REFERENCES game_wishlist(id) ON DELETE CASCADE,
+    entry         TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    reason        TEXT,
+    release_title TEXT,
+    download_id   INTEGER,
+    created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (wishlist_id, entry)
+);
 
 -- Games-specific Downloads surface job records (docs/design-games.md §4):
 --   job_type = 'set_extraction'    -> cartridge full-set selective extraction
@@ -269,6 +313,24 @@ CREATE TABLE IF NOT EXISTS game_cores (
     serialization_verified INTEGER NOT NULL DEFAULT 0,
     installed_at           TEXT,
     updated_at             TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- every installed version of a core (core/games/core_versions.py); game_cores
+-- names the one games run on unless they're held to another
+CREATE TABLE IF NOT EXISTS game_core_versions (
+    id             INTEGER PRIMARY KEY,
+    core_id        TEXT NOT NULL,
+    version_hash   TEXT NOT NULL UNIQUE,
+    source         TEXT NOT NULL DEFAULT 'latest',
+    label          TEXT NOT NULL DEFAULT '',
+    installed_path TEXT NOT NULL,
+    installed_at   TEXT NOT NULL
+);
+
+-- an admin's own settings for a core, for every game on it
+CREATE TABLE IF NOT EXISTS game_core_settings (
+    core_id       TEXT PRIMARY KEY,
+    settings_json TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS game_overrides (
@@ -391,4 +453,93 @@ CREATE TABLE IF NOT EXISTS game_scan_cache (
     mtime_ns INTEGER NOT NULL,
     payload  TEXT NOT NULL,
     PRIMARY KEY (path, system)
+);
+
+-- where each metadata field / art kind of a game came from and whether it's
+-- locked (#2778 #2780). field: a game_metadata column, or 'art:<kind>'.
+-- source: user / gamelist / romm / igdb / screenscraper / libretro. locks are
+-- enforced by triggers (core/games/field_state.py install_lock_triggers)
+CREATE TABLE IF NOT EXISTS game_field_state (
+    game_id    INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    field      TEXT NOT NULL,
+    source     TEXT,
+    locked     INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- when a gaps-only scrape last asked for this empty field and the
+    -- sources had nothing: not asked again for a while (#2778)
+    tried_at   TEXT,
+    PRIMARY KEY (game_id, field)
+) WITHOUT ROWID;
+
+-- artwork, videos and manuals referenced where they already sit (#2779): a
+-- configured media root (game_settings media_roots) plus a path inside it,
+-- or '@managed' for a copy in soulsync's own media folder. game_art rows
+-- point here with local_path 'ref:<key>'. removing a game never touches
+-- the file. status: ok / missing (root readable, file gone) / offline
+-- (root not reachable: the reference is kept for when it's back)
+CREATE TABLE IF NOT EXISTS game_media_refs (
+    key        TEXT PRIMARY KEY,
+    root       TEXT NOT NULL,
+    rel_path   TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'ok',
+    size       INTEGER,
+    checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_media_refs_status ON game_media_refs (status);
+
+-- what a metadata migration already brought in (#2776 #2777 #2781): one row
+-- per source record (a gamelist entry by system + path, a RomM rom by id),
+-- so a rerun updates the same game instead of adding anything twice
+CREATE TABLE IF NOT EXISTS game_import_links (
+    source      TEXT NOT NULL,
+    source_key  TEXT NOT NULL,
+    game_id     INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    fields      TEXT,
+    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (source, source_key)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_game_import_links_game ON game_import_links (game_id);
+CREATE INDEX IF NOT EXISTS idx_game_art_local_path ON game_art (local_path);
+
+-- v21: Remote streaming hosts — PC/Steam (Sunshine/Apollo via Moonlight) and
+-- PlayStation 5/4 (Remote Play via Chiaki). Credentials (TLS client cert/key,
+-- PlayStation RP-Key / Regist-Key / PSN Account ID) live strictly in
+-- credentials_json and are never exposed in public API responses.
+CREATE TABLE IF NOT EXISTS game_remote_hosts (
+    id               TEXT PRIMARY KEY,
+    kind             TEXT NOT NULL CHECK (kind IN ('moonlight', 'chiaki')),
+    name             TEXT NOT NULL,
+    host             TEXT NOT NULL,
+    port             INTEGER NOT NULL DEFAULT 0,
+    mac_address      TEXT,
+    paired           INTEGER NOT NULL DEFAULT 0,
+    credentials_json TEXT NOT NULL DEFAULT '{}',
+    metadata_json    TEXT NOT NULL DEFAULT '{}',
+    last_seen_at     TEXT,
+    created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_remote_hosts_kind ON game_remote_hosts (kind);
+
+-- v22: a console paired again for another PSN account. the first pairing stays
+-- on game_remote_hosts
+CREATE TABLE IF NOT EXISTS game_remote_accounts (
+    id               TEXT PRIMARY KEY,
+    host_id          TEXT NOT NULL REFERENCES game_remote_hosts(id) ON DELETE CASCADE,
+    name             TEXT NOT NULL,
+    credentials_json TEXT NOT NULL DEFAULT '{}',
+    created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- v22: who plays a console or PC, and as which account ('' is the first
+-- pairing). admins always may: a row of theirs only picks the account
+CREATE TABLE IF NOT EXISTS game_remote_players (
+    host_id          TEXT NOT NULL REFERENCES game_remote_hosts(id) ON DELETE CASCADE,
+    profile_id       INTEGER NOT NULL,
+    account_id       TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (host_id, profile_id)
 );

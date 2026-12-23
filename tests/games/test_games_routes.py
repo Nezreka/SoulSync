@@ -150,10 +150,48 @@ def test_dashboard_counts_and_recent_imports(client, tmp_path) -> None:
     assert payload["totals"]["owned_games"] == 1
     recent = payload["recently_imported"]
     assert len(recent) == 1
-    assert recent[0]["game_name"] == "Alpha Quest (USA)"
+    assert recent[0]["game_name"] == "Alpha Quest"  # one card per game: the clean title
     assert recent[0]["system"] == "snes"
     # M1: the filed copy's absolute path never reaches a client.
     assert "path" not in recent[0]
+    assert not {"boxart_path", "snap_path", "cover_url"} & set(recent[0])
+    assert recent[0]["boxart_url"] is None
+    assert (recent[0]["discs"], recent[0]["versions"]) == (1, 1)
+
+
+def test_recently_imported_groups_discs_and_versions(library, monkeypatch) -> None:
+    """eight Zelda NES dumps and both Resident Evil 4 discs were eight and
+    two tiles: one entry per game, with the discs and versions counted"""
+    def row(i, name, system="nes", disc_set=None, game_id=None, size=100):
+        return {
+            "id": i, "rom_id": i, "path": "x", "size": size, "imported_at": f"t{100 - i}",
+            "rom_name": f"{name}.bin", "game_id": game_id or i, "game_name": name,
+            "disc_set": disc_set, "system": system,
+        }
+
+    rows = [
+        row(1, "Legend of Zelda, The (USA) (Rev 1)"),
+        row(2, "Resident Evil 4 (USA) (Disc 2)", "gc", "Resident Evil 4 (USA)"),
+        row(3, "Legend of Zelda, The (Europe)"),
+        row(4, "Resident Evil 4 (USA) (Disc 1)", "gc", "Resident Evil 4 (USA)"),
+        row(5, "Legend of Zelda, The (USA)"),
+        row(6, "Legend of Zelda, The (USA)", game_id=5),  # a second file of the same game
+        row(7, "Legend of Zelda, The - The Wind Waker (USA, Canada)", "gc"),
+        row(8, "Legend of Zelda, The (Japan)", "fds"),
+    ]
+    monkeypatch.setattr(library.db, "recent_imports", lambda limit=20: rows)
+    groups = library.recent_import_groups(limit=20)
+    summary = [(g["game_name"], g["system"], g["discs"], g["versions"], g["files"]) for g in groups]
+    assert summary == [
+        ("Legend of Zelda, The", "nes", 1, 3, 4),
+        ("Resident Evil 4", "gc", 2, 1, 2),
+        ("Legend of Zelda, The - The Wind Waker", "gc", 1, 1, 1),
+        ("Legend of Zelda, The", "fds", 1, 1, 1),
+    ]
+    # the newest copy leads its card
+    assert groups[0]["game_id"] == 1 and groups[1]["game_id"] == 2
+    assert groups[0]["size"] == 400
+    assert len(library.recent_import_groups(limit=2)) == 2
 
 
 def test_library_paging_filters_and_shape(client, tmp_path) -> None:
@@ -412,6 +450,25 @@ def test_import_scan_preview_is_read_only_and_requires_system(client, tmp_path) 
     assert rom_path.exists()
 
 
+def test_reviewed_import_requires_the_scanned_file(client, tmp_path):
+    c, lib = client
+    root = tmp_path / "inbox"
+    root.mkdir()
+    path = root / "mystery.sfc"
+    path.write_bytes(b"unverified")
+    lib.settings.update({"library_folder": str(tmp_path / "games"), "import_folder": str(root)})
+    body = {"folder": str(root), "system": "auto"}
+    item, = c.post("/api/games/import/scan", json=body).get_json()["items"]
+    selection = {"relative_path": item["relative_path"], "sha1": item["sha1"],
+                 "game_id": lib.search_catalog("Alpha")[0]["id"]}
+    assert c.post("/api/games/import", json={**body, "selection": {}}).status_code == 400
+    assert path.exists()
+    response = c.post("/api/games/import", json={**body, "selection": selection})
+    assert response.status_code == 200
+    assert response.get_json()["unchecked"] and response.get_json()["moved"]
+    assert not path.exists()
+
+
 def test_import_unverified_list_and_delete(client, tmp_path) -> None:
     c, lib = client
     game_id = lib.search_catalog("Alpha")[0]["id"]
@@ -630,6 +687,33 @@ def test_console_hub_route(client, tmp_path, monkeypatch):
     assert c.get("/api/games/console/unknown_xyz").status_code == 404
 
 
+def test_console_hub_knows_ps3_xbox_and_xbox360(client, tmp_path, monkeypatch):
+    c, lib = client
+    _complete_setup(c, tmp_path)
+    asked: list[int] = []
+
+    class _FakeIgdb:
+        enabled = True
+
+        def browse_platform(self, platform_id: int, *, limit: int = 36):
+            asked.append(platform_id)
+            return []
+
+    monkeypatch.setattr(lib.enrichment, "igdb_client", _FakeIgdb(), raising=False)
+    want = {"ps3": ("Sony", 2006), "xbox": ("Microsoft", 2001), "xbox360": ("Microsoft", 2005)}
+    for code, (maker, year) in want.items():
+        data = c.get(f"/api/games/console/{code}").get_json()
+        assert data["console"]["code"] == code
+        assert (data["console"]["manufacturer"], data["console"]["release_year"]) == (maker, year)
+        assert "Instant Resume is unavailable" in data["console"]["tagline"]
+    assert c.get("/api/games/console/x360").get_json()["console"]["code"] == "xbox360"
+    # browse by console asks IGDB for each console's own platform
+    for code, pid in (("ps3", 9), ("xbox", 11), ("xbox360", 12)):
+        asked.clear()
+        assert lib.browse_console(code)["error"] is None
+        assert pid in asked
+
+
 def test_a_game_seen_before_enrichment_is_set_up_is_still_enriched_after(library, monkeypatch):
     """the library page marked games queued before checking there was a
     provider: a game seen before IGDB was set up was never enriched"""
@@ -644,3 +728,85 @@ def test_a_game_seen_before_enrichment_is_set_up_is_still_enriched_after(library
     monkeypatch.setattr(library, "_enrichment_available", lambda: True)
     library.library_page()
     assert gid in library._auto_enrich_queued
+
+
+def test_an_owned_game_without_cached_boxart_asks_the_art_chain_again(library, monkeypatch):
+    """a game that came in with an IGDB cover_url but never got art cached
+    (Sims 2, The: no_match on its DAT name) was never retried: the library
+    page and the dashboard's Continue playing both queue a gaps-only pass"""
+    import threading
+
+    asked: list[tuple[int, bool]] = []
+    done = threading.Event()
+
+    def fake_enrich(gid, *, only_missing=False, retry=False):
+        asked.append((gid, only_missing))
+        done.set()
+        return {"state": "complete"}
+
+    monkeypatch.setattr(library.enrichment, "enrich_game", fake_enrich)
+    monkeypatch.setattr(library, "_enrichment_available", lambda: True)
+    gid = library.db.list_games()[0]["id"]
+    monkeypatch.setattr(library.db, "search_games", lambda *a, **k: [
+        {"id": gid, "owned": True, "enrichment_state": "no_match", "cover_url": "https://x/c.jpg"}
+    ])
+    monkeypatch.setattr(library.db, "count_search_games", lambda *a, **k: 1)
+    library.library_page()
+    assert done.wait(5)
+    assert asked == [(gid, True)]
+    # once per run: a second view doesn't ask again
+    library.library_page()
+    assert asked == [(gid, True)]
+
+    # the dashboard's Continue playing queues its own blank cards
+    other = gid + 1000  # any id: the fake enrich only records it
+    done.clear()
+    monkeypatch.setattr(library.saves, "continue_playing_games", lambda profile_id: [
+        {"game_id": other, "boxart_path": None}
+    ])
+    library.dashboard()
+    assert done.wait(5)
+    assert asked[-1] == (other, True)
+
+
+def test_settings_cores_list_installs_and_removes_the_new_console_cores(client, tmp_path, monkeypatch):
+    """Settings -> Emulation & BIOS: RPCS3, xemu and Xenia Edge are listed,
+    install through the same route and say what Vulkan they need"""
+    import io
+    import zipfile
+    from types import SimpleNamespace
+
+    import core.games.emu_host as emu_host
+
+    c, lib = client
+    _complete_setup(c, tmp_path)
+    monkeypatch.setattr(emu_host, "host_vulkan_cached", lambda: False)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("core_libretro.so", b"FAKE-CORE" * 10)
+    monkeypatch.setattr(lib.cores, "_http", SimpleNamespace(
+        get=lambda url, timeout=60: SimpleNamespace(content=buf.getvalue(), raise_for_status=lambda: None)))
+    monkeypatch.setattr(lib.cores, "_cores_dir", tmp_path / "cores")
+    monkeypatch.setattr("core.games.cores.platform.machine", lambda: "x86_64", raising=False)
+
+    cores = {x["core_id"]: x for x in c.get("/api/games/cores").get_json()["cores"]}
+    want = {"rpcs3": ("ps3", "preferred"), "xemu": ("xbox", "preferred"), "xenia_edge": ("xbox360", "required")}
+    for core_id, (system, vk) in want.items():
+        assert cores[core_id]["systems"] == [system]
+        assert cores[core_id]["status"] == "missing" and cores[core_id]["size_bytes"] is None
+        assert (cores[core_id]["vulkan"], cores[core_id]["host_vulkan"]) == (vk, False)
+    # a core that never asks for Vulkan says nothing about it
+    assert (cores["bsnes"]["vulkan"], cores["bsnes"]["host_vulkan"]) == (None, None)
+    assert [x["core_id"] for x in c.get("/api/games/cores?system=xbox360").get_json()["cores"]] == ["xenia_edge"]
+
+    for core_id in want:
+        res = c.post(f"/api/games/cores/{core_id}/install", json={})
+        assert res.status_code == 200, res.get_json()
+        got = res.get_json()
+        got = got.get("core", got)
+        assert got["core_id"] == core_id and got["status"] == "installed"
+        assert got["size_bytes"] == 90
+    assert c.delete("/api/games/cores/xemu").status_code == 200
+    cores = {x["core_id"]: x for x in c.get("/api/games/cores").get_json()["cores"]}
+    assert cores["xemu"]["status"] == "missing" and cores["rpcs3"]["status"] == "installed"
+    assert c.post("/api/games/cores/xbox-one/install", json={}).status_code in (400, 404)

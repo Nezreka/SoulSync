@@ -1,0 +1,504 @@
+// unit tests for src/stream_control.hpp: `make test` (no FFmpeg, no WebRTC needed)
+#include "../src/stream_control.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+
+static int failures = 0;
+#define CHECK(cond)                                                          \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); \
+            failures++;                                                      \
+        }                                                                    \
+    } while (0)
+
+using namespace soulsync;
+
+// a block of `n` core samples through the servo, as the host's resampler does
+static int64_t servoed(const AudioClock &c, int64_t n) { return n + (n * c.servo_delta()) / 48000; }
+
+// a game at full speed: 800 samples a frame at 60 fps, a little scheduling
+// jitter. the sound stays continuous: no gaps, no drops
+static void audio_full_speed_is_continuous() {
+    AudioClock c;
+    int64_t expect = 0;
+    for (int f = 0; f < 600; ++f) {
+        double jitter = (f % 7) * 0.0009;  // up to ~5 ms late
+        auto p = c.place(800, f / 60.0 + jitter);
+        if (f == 0) expect = p.position;
+        CHECK(!p.drop);
+        CHECK(p.gap == 0);
+        CHECK(p.position == expect);
+        expect += 800;
+    }
+    CHECK(c.gaps() == 0);
+    CHECK(c.drops() == 0);
+}
+
+// a core whose sound runs 0.16% fast (800 samples a frame at 60.0988 fps, a
+// NES's rate) for 10 minutes: the servo takes it up, nothing is ever dropped
+// (without it the sound ran 1.6 ms/s ahead and dropped a block every ~30 s)
+static void audio_servo_holds_a_fast_core_without_drops() {
+    AudioClock c;
+    int64_t made = 0;
+    double worst = 0;
+    for (int f = 0; f < 60 * 600; ++f) {
+        double now = f / 60.0;
+        int64_t n = servoed(c, 801);  // 801 vs 800: 0.12% more than real time
+        made += n;
+        auto p = c.place(n, now);
+        CHECK(!p.drop);
+        CHECK(p.gap == 0);
+        if (f > 600) worst = std::max(worst, std::abs(c.lag_ms()));
+    }
+    CHECK(c.drops() == 0);
+    CHECK(c.gaps() == 0);
+    CHECK(worst < 20.0);
+    (void)made;
+}
+
+// the emulator's catch-up: a frame 80 ms late, then frames back to back until
+// it's caught up. placed at each frame's scheduled time (wall minus what the
+// loop still owes) the sound never jumps or drops
+static void audio_catch_up_never_clicks() {
+    AudioClock c;
+    double wall = 0;
+    for (int f = 0; f < 3600; ++f) {
+        double scheduled = f / 60.0;
+        if (f % 600 == 300) wall += 0.080;  // a stall: a save, a slow disc read
+        wall = std::max(wall + 0.001, scheduled);  // catching up: 1 ms a frame until on time
+        double owed = std::max(0.0, wall - scheduled);
+        auto p = c.place(servoed(c, 800), wall - owed);
+        CHECK(!p.drop);
+        CHECK(p.gap == 0);
+    }
+    CHECK(c.gaps() == 0);
+    CHECK(c.drops() == 0);
+    // placed at the wall clock instead, the same stalls stay inside the 125 ms slack too
+    AudioClock w;
+    double t = 0;
+    for (int f = 0; f < 3600; ++f) {
+        if (f % 600 == 300) t += 0.080;
+        t = std::max(t + 0.001, f / 60.0);
+        w.place(servoed(w, 800), t);
+    }
+    CHECK(w.gaps() == 0);
+    CHECK(w.drops() == 0);
+}
+
+// a game at ~53 fps: the timeline jumps forward instead of the lag growing
+static void audio_slow_game_jumps_instead_of_drifting() {
+    AudioClock c;
+    double worst = 0;
+    for (int f = 0; f < 600; ++f) {
+        auto p = c.place(servoed(c, 800), f / 53.0);
+        CHECK(!p.drop);
+        worst = std::max(worst, c.lag_ms());
+    }
+    CHECK(c.gaps() > 0);
+    CHECK(worst <= 125.0);
+    // without the jumps, 600 frames at 53 fps would be ~1.3 s behind
+}
+
+// a pause: the first block after it lands at real time, one gap
+static void audio_pause_is_one_gap() {
+    AudioClock c;
+    for (int f = 0; f < 60; ++f) c.place(800, f / 60.0);
+    auto p = c.place(800, 3.0);
+    CHECK(p.gap > 48000);
+    CHECK(c.gaps() == 1);
+    auto q = c.place(800, 3.0 + 1 / 60.0);
+    CHECK(q.gap == 0);
+    CHECK(q.position == p.position + 800);
+}
+
+// a core making far more sound than real time (a wrong sample rate): past
+// what the servo can take, blocks past the slack are dropped
+static void audio_too_much_sound_is_dropped() {
+    AudioClock c;
+    for (int f = 0; f < 600; ++f) c.place(servoed(c, 900), f / 60.0);  // 54000 samples a second
+    CHECK(c.drops() > 0);
+    CHECK(c.lag_ms() >= -125.0 - 19.0);
+}
+
+static void audio_servo_is_bounded_and_signed() {
+    AudioClock c;
+    c.place(800, 0.0);
+    c.place(800, 1.0 / 60.0 + 0.020);  // 20 ms behind: stretch
+    CHECK(c.servo_delta() > 0);
+    CHECK(c.servo_delta() <= 240);
+    AudioClock d;
+    d.place(800, 0.0);
+    d.place(800, 1.0 / 60.0 - 0.100);  // 100 ms ahead: shrink, at most 0.5%
+    CHECK(d.servo_delta() == -240);
+}
+
+static void keyframe_gate_limits_requests_and_keeps_a_refused_one() {
+    KeyframeGate g(0.3);
+    CHECK(g.request(10.0));
+    CHECK(!g.request(10.1));  // inside the window: waits
+    CHECK(g.pending());
+    CHECK(!g.poll(10.2));
+    CHECK(g.poll(10.31));  // the window opened: answered now, not lost
+    CHECK(!g.poll(10.32));
+    CHECK(g.requests() == 2);
+    CHECK(g.granted() == 2);
+    KeyframeGate first(0.3);
+    CHECK(first.request(0.0));  // the very first request is always answered
+    // any keyframe out (a bitrate change's) answers a waiting ask and starts the window
+    KeyframeGate k(0.3);
+    CHECK(k.request(1.0));
+    CHECK(!k.request(1.1));
+    k.on_key(1.2);
+    CHECK(!k.pending());
+    CHECK(!k.poll(1.6));
+    CHECK(!k.request(1.4));
+}
+
+// 8 Mbps, a burst of heavy loss to the floor of a bad patch, then clean: back
+// to 8 Mbps in under 10 s
+static void rate_recovers_fast_to_what_worked() {
+    RateController r(8000);
+    double now = 0;
+    CHECK(r.on_report(0.0, 20, now += 1) == 0);  // clean at the ceiling: nothing to do
+    while (r.target() > 1000) r.on_report(60.0, 20, now += 1);
+    CHECK(r.last_good() == 8000);
+    double clean_from = now;
+    while (r.target() < 8000 && now - clean_from < 30) r.on_report(0.0, 20, now += 1);
+    CHECK(r.target() == 8000);
+    CHECK(now - clean_from < 10.0);
+}
+
+static void rate_holds_through_light_loss() {
+    RateController r(8000);
+    double now = 0;
+    for (int i = 0; i < 30; ++i) CHECK(r.on_report(i % 2 ? 3.0 : 2.5, 20, now += 1) == 0);  // wifi: hold
+    CHECK(r.target() == 8000);
+    CHECK(r.on_report(6.0, 20, now += 1) == 0);  // >5% once: still hold
+    int t = r.on_report(6.0, 20, now += 1);       // twice running: cut x(1 - 0.03)
+    CHECK(t == 7760);
+    t = r.on_report(20.0, 20, now += 1);  // >10% in one report: x0.9
+    CHECK(t == 6984);
+    // a few clean reports after: it climbs again, never past the ceiling
+    for (int i = 0; i < 30; ++i) r.on_report(1.0, 20, now += 1);
+    CHECK(r.target() == 8000);
+}
+
+static void rate_round_trip_needs_two_rising_reports() {
+    RateController q(8000);
+    double now = 0;
+    for (int i = 0; i < 5; ++i) q.on_report(0.0, 20, now += 1);
+    CHECK(q.on_report(0.0, 150, now += 1) == 0);  // one spike: hold
+    CHECK(q.on_report(0.0, 20, now += 1) == 0);
+    CHECK(q.on_report(0.0, 90, now += 1) == 0);
+    CHECK(q.on_report(0.0, 90, now += 1) == 0);  // high but flat: a standing queue, hold
+    CHECK(q.on_report(0.0, 120, now += 1) == 6800);  // high twice and rising: x0.85
+    CHECK(q.target() == 6800);
+}
+
+// a 6 Mbps link under an 8 Mbps stream: the queue stands full at ~300 ms,
+// flat, and the receiver gets ~5.9 Mbps (most of what was sent). cut to
+// what got through, in a few seconds
+static void rate_standing_queue_cuts_to_what_got_through() {
+    RateController r(8000);
+    double now = 0;
+    for (int i = 0; i < 3; ++i) r.on_report(0.0, 5, now += 1);
+    int reports = 0;
+    while (r.target() > 6000 && reports < 20) {
+        r.on_report(0.0, 300, now += 1, 5900);
+        reports++;
+    }
+    CHECK(r.target() <= 5100);
+    CHECK(reports <= 5);
+    // and it settles at the link (a probe a few % over, found in 4 reports)
+    // instead of climbing back toward 8 Mbps each time
+    int far_over = 0;
+    for (int i = 0; i < 120; ++i) {
+        bool full = r.target() > 6000;
+        if (r.target() > 6900) far_over++;
+        r.on_report(0.0, full ? 300 : 5, now += 1, full ? 5900 : r.target());
+    }
+    CHECK(far_over <= 4);
+    CHECK(r.last_good() < 8000);
+}
+
+// wifi to LTE: the round trip is higher for good and the receiver is still
+// ramping up (far less arriving than sent). a new path, not a queue: the
+// base starts again there, no slide to the floor
+static void rate_new_path_rebases_instead_of_cutting() {
+    RateController r(8000);
+    double now = 0;
+    for (int i = 0; i < 5; ++i) r.on_report(0.0, 20, now += 1, 8000);
+    for (int i = 0; i < 12; ++i) r.on_report(0.0, 90, now += 1, i < 6 ? 1000 : 7900);
+    CHECK(r.target() == 8000);
+    CHECK(r.cuts() == 0);
+    // the new base holds: 90 is normal now, 160 rising twice is a queue
+    CHECK(r.on_report(0.0, 140, now += 1, 7900) == 0);
+    CHECK(r.on_report(0.0, 160, now += 1, 7900) == 6800);
+}
+
+// a new peer forgets the old one's link: its round trips and last_good
+static void rate_reset_link_forgets_the_last_peer() {
+    RateController r(8000);
+    double now = 0;
+    for (int i = 0; i < 5; ++i) r.on_report(0.0, 5, now += 1, 8000);
+    while (r.target() > 2000) r.on_report(50.0, 5, now += 1, 8000);
+    CHECK(r.last_good() == 8000);
+    r.reset_link();
+    CHECK(r.last_good() == 0);
+    // 100 ms is this peer's normal: no queue against the old 5 ms base
+    for (int i = 0; i < 6; ++i) r.on_report(0.0, 100, now += 1, r.target());
+    CHECK(r.cuts() == 4 || r.cuts() == 5 || r.cuts() == 6);  // the loss cuts above, none since
+    int cuts = static_cast<int>(r.cuts());
+    for (int i = 0; i < 6; ++i) r.on_report(0.0, 100, now += 1, r.target());
+    CHECK(static_cast<int>(r.cuts()) == cuts);
+}
+
+// a long thin link sets last_good low; when the link comes back the probe
+// past it turns into a cold climb after 5 s clean instead of 8% a step
+static void rate_thin_link_gone_climbs_back() {
+    RateController r(8000);
+    double now = 0;
+    for (int i = 0; i < 3; ++i) r.on_report(0.0, 5, now += 1);
+    for (int i = 0; i < 40; ++i) {
+        bool full = r.target() > 400;
+        r.on_report(full ? 30.0 : 0.0, full ? 300 : 5, now += 1, full ? 380 : r.target());
+    }
+    CHECK(r.last_good() < 1000);
+    double back = now;
+    while (r.target() < 8000 && now - back < 60) r.on_report(0.0, 5, now += 1, r.target());
+    CHECK(r.target() == 8000);
+    CHECK(now - back <= 25);
+}
+
+static void rate_floor_is_300_and_cold_climb() {
+    RateController r(8000);
+    double now = 0;
+    for (int i = 0; i < 40; ++i) r.on_report(90.0, 20, now += 1);  // a 400 kbps link at 8 Mbps
+    CHECK(r.target() == 300);
+    CHECK(r.floor() == 300);
+    RateController c(8000);
+    c.start_at(1000);
+    now = 0;
+    c.on_report(0.0, 20, now += 1);
+    CHECK(c.on_report(0.0, 20, now += 1) == 1251);  // nothing known: x1.25
+}
+
+// a cut within 5 s of getting back to last_good: it wasn't good
+static void rate_last_good_comes_down_when_it_fails_again() {
+    RateController r(8000);
+    double now = 0;
+    while (r.target() > 2000) r.on_report(50.0, 20, now += 1);
+    while (r.target() < 8000) r.on_report(0.0, 20, now += 1);
+    r.on_report(50.0, 20, now += 1);
+    CHECK(r.last_good() == 6800);
+}
+
+static void bitrate_plan_steps_and_waits() {
+    BitratePlan p(8000, 300, 2.0);
+    CHECK(p.step_for(8000, 8000) == 8000);
+    CHECK(p.step_for(7000, 8000) == 6400);  // down: the step under the target
+    CHECK(p.step_for(7900, 6400) == 8000);  // up: the nearest step
+    CHECK(p.step_for(6500, 6400) == 6400);
+    CHECK(p.step_for(250, 8000) == 300);
+    CHECK(p.update(7000, 0.0) == 6400);
+    CHECK(p.update(3000, 0.3) == 0);     // a cut: 0.5 s after the last cut at most
+    CHECK(p.update(3000, 0.6) == 2621);  // not the 2 s a raise waits
+    CHECK(p.update(8000, 1.5) == 0);     // a raise: one change per 2 s
+    CHECK(p.update(8000, 2.7) == 8000);
+    CHECK(p.update(8000, 4.5) == 0);  // the same step: no change (no IDR)
+    BitratePlan x(8000, 300, 0.0);    // x264: no IDR, no wait
+    CHECK(x.update(5000, 0.0) == 4096);
+    CHECK(x.update(3000, 0.1) == 2621);
+}
+
+static void quality_steps_down_on_a_thin_link_and_back() {
+    QualityStep q;
+    CHECK(q.update(1200, 0.0) == 0);
+    CHECK(q.update(1200, 2.0) == 0);
+    CHECK(q.update(1200, 3.1) == 1);
+    CHECK(q.update(2000, 4.0) == 1);  // between: stays
+    CHECK(q.update(3000, 5.0) == 1);
+    CHECK(q.update(1800, 7.0) == 1);  // dipped: the 5 s start over
+    CHECK(q.update(3000, 8.0) == 1);
+    CHECK(q.update(3000, 13.1) == 0);
+    // a link thinner still: half height at half rate, then back a step at a time
+    CHECK(q.update(400, 20.0) == 0);
+    CHECK(q.update(400, 23.1) == 1);
+    CHECK(q.update(400, 24.0) == 1);
+    CHECK(q.update(400, 26.2) == 1);
+    CHECK(q.update(400, 27.1) == 2);
+    CHECK(q.update(1000, 27.5) == 2);  // between: stays
+    CHECK(q.update(1300, 28.0) == 2);
+    CHECK(q.update(1300, 33.1) == 1);
+    CHECK(q.update(1300, 40.0) == 1);  // under the first step's high: stays
+    CHECK(q.update(3000, 41.0) == 1);
+    CHECK(q.update(3000, 46.1) == 0);
+}
+
+struct Pad {
+    uint32_t mask;
+    int16_t axes[4];
+    uint64_t seq;
+    bool bound;
+};
+
+static void seqlock_never_tears() {
+    SeqLock<Pad> lock;
+    std::atomic<bool> stop{false};
+    std::thread writer([&]() {
+        for (uint32_t i = 1; !stop.load(); ++i) {
+            Pad p{i, {static_cast<int16_t>(i), static_cast<int16_t>(i), static_cast<int16_t>(i),
+                      static_cast<int16_t>(i)}, i, true};
+            lock.store(p);
+        }
+    });
+    // 2 s at least and 2M loads: on a busy machine the two threads only
+    // overlap now and then, and a broken lock has to be caught in that time
+    int torn = 0;
+    auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    for (int n = 0; n < 2000000 || std::chrono::steady_clock::now() < until; ++n) {
+        Pad p = lock.load();
+        if (p.seq != p.mask || p.axes[0] != static_cast<int16_t>(p.mask) ||
+            p.axes[3] != static_cast<int16_t>(p.mask))
+            torn++;
+    }
+    stop.store(true);
+    writer.join();
+    CHECK(torn == 0);
+}
+
+static void vbv_is_one_frame() {
+    CHECK(vbv_bits(8000, 60.0) == 133333);
+    CHECK(vbv_bits(8000, 30.0) == 266667);
+    CHECK(vbv_bits(8000, 0) == 133333);
+    CHECK(vbv_bits(20000, 50.0) == 400000);
+}
+
+static void peer_rate_pool_wan_and_multi_peer() {
+    PeerRatePool pool(18000);
+    double now = 10.0;
+    // Host reports clean LAN link
+    pool.on_report(0, 0.0, 4.0, now);
+    CHECK(pool.effective_target(now) == 18000);
+    CHECK(pool.opus_fec_loss_pct(now) == 0);
+
+    // Remote WAN handoff/co-op guest connects: cold-starts at <= 6000 kbps
+    int wan_start = pool.start_wan_peer(1, now += 1.0);
+    CHECK(wan_start == 6000);
+    CHECK(pool.effective_target(now) == 6000);
+
+    // Remote guest reports heavy loss -> pulls shared stream below 6000 and enables Opus FEC
+    int cut = pool.on_report(1, 20.0, 55.0, now += 1.0);
+    CHECK(cut > 0 && cut < 6000);
+    CHECK(pool.effective_target(now) == cut);
+    CHECK(pool.opus_fec_loss_pct(now) == 20);
+
+    // Host reporting clean LAN does NOT override the active remote peer's lower target
+    pool.on_report(0, 0.0, 4.0, now += 0.5);
+    CHECK(pool.effective_target(now) == cut);
+    CHECK(pool.opus_fec_loss_pct(now) == 20);
+
+    // Remote guest disconnects -> clearing peer 1 immediately restores host target and 0% FEC
+    pool.clear_peer(1);
+    CHECK(pool.effective_target(now) == 18000);
+    CHECK(pool.opus_fec_loss_pct(now) == 0);
+}
+
+// Delay-gradient / jitter-trend reaction on a slow link with 0% packet loss:
+// cuts bitrate proactively before RTT hits +30 ms or packets drop.
+static void rate_delay_gradient_cuts_before_packet_loss() {
+    RateController r(15000);
+    double now = 0.0;
+    for (int i = 0; i < 3; ++i) r.on_report(0.0, 12.0, now += 1.0, 15000.0, 15000.0, 2.0);
+    CHECK(r.target() == 15000);
+    // Slow link begins queuing: 0% loss, RTT only +16 ms over base (<30 ms),
+    // but jitter jumps to 24 ms for two reports -> proactive 0.88x trim.
+    CHECK(r.on_report(0.0, 26.0, now += 1.0, 13000.0, 15000.0, 24.0) == 0);
+    int cut = r.on_report(0.0, 28.0, now += 1.0, 12500.0, 15000.0, 25.0);
+    CHECK(cut > 0 && cut < 15000);
+    CHECK(r.cuts() == 1);
+}
+
+static void binary_input_packet_roundtrip() {
+    uint8_t pkt[24] = {};
+    pkt[0] = 0x53;  // 'S'
+    pkt[1] = 0x01;  // v1 input snapshot
+    pkt[2] = 2;     // slot P2
+    // buttons = 0x00000105 (LE)
+    pkt[4] = 0x05; pkt[5] = 0x01;
+    // axes[0] = -12345 (0xCFC7 LE), axes[1] = 32767 (0x7FFF LE)
+    int16_t lx = -12345, ly = 32767;
+    std::memcpy(pkt + 8, &lx, 2);
+    std::memcpy(pkt + 10, &ly, 2);
+    // seq = 42, epoch = 7
+    pkt[16] = 42;
+    pkt[20] = 7;
+
+    BinaryInputPacket out{};
+    CHECK(parse_binary_input_packet(pkt, sizeof(pkt), out));
+    CHECK(out.slot == 2);
+    CHECK(out.buttons == 0x0105u);
+    CHECK(out.axes[0] == -12345);
+    CHECK(out.axes[1] == 32767);
+    CHECK(out.axes[2] == 0);
+    CHECK(out.seq == 42u);
+    CHECK(out.epoch == 7u);
+    // Bad magic or short packet rejected.
+    pkt[0] = 0x00;
+    CHECK(!parse_binary_input_packet(pkt, sizeof(pkt), out));
+    CHECK(!parse_binary_input_packet(pkt, 12, out));
+}
+
+static void opus_pacing() {
+    using namespace std::chrono;
+    OpusPacer p;
+    OpusPacer::Time t{};
+    uint32_t stamp = UINT32_MAX - 479;
+    CHECK(p.schedule(stamp, t) == t);
+    CHECK(p.schedule(0, t) == t + milliseconds(10));  // RTP wrap
+    CHECK(p.schedule(480, t + milliseconds(17)) == t + milliseconds(20));
+    CHECK(p.schedule(960, t + milliseconds(17)) == t + milliseconds(30));
+    CHECK(p.schedule(1440, t + milliseconds(55)) <= t + milliseconds(55));
+    CHECK(p.schedule(1920, t + seconds(1)) == t + seconds(1));
+    CHECK(p.schedule(9600, t + seconds(1)) == t + seconds(1));
+    for (unsigned i = 1; i <= 10; ++i)
+        CHECK(p.schedule(9600 + 480*i, t + seconds(1)) <= t + milliseconds(1020));
+}
+
+int main() {
+    opus_pacing();
+    audio_full_speed_is_continuous();
+    audio_servo_holds_a_fast_core_without_drops();
+    audio_catch_up_never_clicks();
+    audio_slow_game_jumps_instead_of_drifting();
+    audio_pause_is_one_gap();
+    audio_too_much_sound_is_dropped();
+    audio_servo_is_bounded_and_signed();
+    keyframe_gate_limits_requests_and_keeps_a_refused_one();
+    rate_recovers_fast_to_what_worked();
+    rate_holds_through_light_loss();
+    rate_round_trip_needs_two_rising_reports();
+    rate_standing_queue_cuts_to_what_got_through();
+    rate_new_path_rebases_instead_of_cutting();
+    rate_reset_link_forgets_the_last_peer();
+    rate_thin_link_gone_climbs_back();
+    rate_floor_is_300_and_cold_climb();
+    rate_last_good_comes_down_when_it_fails_again();
+    bitrate_plan_steps_and_waits();
+    quality_steps_down_on_a_thin_link_and_back();
+    seqlock_never_tears();
+    vbv_is_one_frame();
+    peer_rate_pool_wan_and_multi_peer();
+    rate_delay_gradient_cuts_before_packet_loss();
+    binary_input_packet_roundtrip();
+    if (failures) {
+        std::fprintf(stderr, "%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("stream_control: all checks passed\n");
+    return 0;
+}

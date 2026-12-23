@@ -39,7 +39,7 @@ logger = get_logger("video.libraries")
 
 KINDS = ("movie", "show")
 # the download sources a library can order (core.video.download_config.SOURCES)
-SOURCES = ("soulseek", "torrent", "usenet", "extto")
+SOURCES = ("soulseek", "torrent", "usenet", "extto", "friend")
 _CATEGORY_BAD = re.compile(r"[^A-Za-z0-9 ._-]")
 MAX_NAME = 80
 MAX_RULE_TERMS = 30

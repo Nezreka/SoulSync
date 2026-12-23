@@ -1,10 +1,8 @@
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SourceInfo } from '../-discover.your-albums-actions';
 
-import {
-  SOURCE_CONNECTED,
-  SOURCE_NOT_CONNECTED,
-  YOUR_ALBUMS_SOURCE_INFO,
-} from '../-discover.your-albums-actions';
+import { YOUR_ALBUMS_SOURCE_INFO } from '../-discover.your-albums-actions';
 import { ARTISTS_SOURCE_INFO } from '../-discover.your-artists-actions';
 
 /**
@@ -58,6 +56,7 @@ function SourcesModalView({
   onSave,
   onClose,
 }: SourcesModalViewProps) {
+  const { t } = useTranslation();
   return (
     <div
       id={overlayId}
@@ -85,7 +84,11 @@ function SourcesModalView({
                   <div>
                     <div className="ya-source-name">{s.label}</div>
                     <div className="ya-source-status">
-                      {isConnected ? SOURCE_CONNECTED : SOURCE_NOT_CONNECTED}
+                      {isConnected
+                        ? t('discover.sourcesModals.connected', { defaultValue: 'Connected' })
+                        : t('discover.sourcesModals.notConnected', {
+                            defaultValue: 'Not connected',
+                          })}
                     </div>
                   </div>
                 </div>
@@ -106,10 +109,10 @@ function SourcesModalView({
         </div>
         <div className="ya-sources-footer">
           <button type="button" className="ya-sources-cancel-btn" onClick={onClose}>
-            Cancel
+            {t('discover.sourcesModals.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button type="button" className="ya-sources-save-btn" onClick={onSave}>
-            Save
+            {t('discover.sourcesModals.save', { defaultValue: 'Save' })}
           </button>
         </div>
       </div>
@@ -131,8 +134,12 @@ export function YourAlbumsSourcesModal(props: SourcesModalProps) {
   return (
     <SourcesModalView
       overlayId="ya-albums-sources-modal-overlay"
-      title="Your Albums Sources"
-      description="Choose which connected services contribute albums to this section."
+      title={i18nT('discover.sourcesModals.albumsTitle', {
+        defaultValue: 'Your Albums Sources',
+      })}
+      description={i18nT('discover.sourcesModals.albumsDescription', {
+        defaultValue: 'Choose which connected services contribute albums to this section.',
+      })}
       dataAttr="data-yaa-source"
       togglePrefix="yaa-toggle-"
       sources={YOUR_ALBUMS_SOURCE_INFO}
@@ -146,8 +153,12 @@ export function YourArtistsSourcesModal(props: SourcesModalProps) {
   return (
     <SourcesModalView
       overlayId="ya-sources-modal-overlay"
-      title="Your Artists Sources"
-      description="Choose which connected services contribute artists to this section."
+      title={i18nT('discover.sourcesModals.artistsTitle', {
+        defaultValue: 'Your Artists Sources',
+      })}
+      description={i18nT('discover.sourcesModals.artistsDescription', {
+        defaultValue: 'Choose which connected services contribute artists to this section.',
+      })}
       dataAttr="data-source"
       togglePrefix="ya-toggle-"
       sources={ARTISTS_SOURCE_INFO}

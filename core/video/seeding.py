@@ -121,6 +121,9 @@ def _status(ref: str, client_id: Optional[str] = None):
     if adapter is None:
         return None, False
     try:
+        checked = getattr(adapter, "get_status_checked", None)
+        if callable(checked):
+            return run_async(checked(ref))
         return run_async(adapter.get_status(ref)), True
     except Exception:   # noqa: BLE001 - client hiccup: keep managing, retry next sweep
         logger.debug("seeding: status poll failed for %s, retrying next sweep",
@@ -194,7 +197,7 @@ def _sweep_inner() -> Dict[str, Any]:
         if status is None:
             # client forgot it (user removed by hand, or a restart lost it) —
             # nothing left to manage
-            db.update_video_download(dl["id"], seed_released=1)
+            _release(db, dl)
             released += 1
             continue
         reason = goals_met(status, dl, cfg)
@@ -207,7 +210,7 @@ def _sweep_inner() -> Dict[str, Any]:
             else _remove(ref, bool(cfg.get("seed_remove_data", True)))
         )
         if removed:
-            db.update_video_download(dl["id"], seed_released=1)
+            _release(db, dl)
             released += 1
             logger.info("seeding: released '%s' — %s", dl.get("title"), reason)
         else:
@@ -223,6 +226,14 @@ def _sweep_inner() -> Dict[str, Any]:
     if deferred:
         out["deferred"] = deferred
     return out
+
+
+def _release(db, dl: Dict[str, Any]) -> None:
+    """the sweep is done with this torrent. a row Clear already took off the
+    queue (#2825) goes for good now; any other stays, marked released"""
+    db.update_video_download(dl["id"], seed_released=1)
+    if dl.get("cleared_at"):
+        db.forget_cleared_video_download(dl["id"])
 
 
 def _remove(ref: str, delete_files: bool, client_id: Optional[str] = None) -> bool:

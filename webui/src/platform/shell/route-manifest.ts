@@ -70,7 +70,7 @@ export const shellRouteManifest: readonly ShellRouteDefinition[] = [
   { pageId: 'requests', path: '/requests', kind: 'react' },
   { pageId: 'help', path: '/help', kind: 'legacy' },
   { pageId: 'hydrabase', path: '/hydrabase', kind: 'legacy' },
-  { pageId: 'chat', path: '/chat', kind: 'legacy' },
+  { pageId: 'chat', path: '/chat', kind: 'react' },
   { pageId: 'podcasts', path: '/podcasts', kind: 'react' },
   { pageId: 'audiobooks', path: '/audiobooks', kind: 'react' },
   { pageId: 'sample-studio', path: '/sample-studio', kind: 'react' },

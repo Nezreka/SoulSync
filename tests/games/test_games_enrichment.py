@@ -17,7 +17,7 @@ from pathlib import Path
 
 from core.games import libretro
 from core.games.artcache import GamesArtCache
-from core.games.enrichment import GamesEnrichment, clean_title
+from core.games.enrichment import GamesEnrichment, clean_title, title_variants
 from core.games.errors import HttpError, NetworkError
 from core.games.service import GamesLibrary
 from tests.games.conftest import rom_bytes_for
@@ -306,3 +306,77 @@ def test_search_catalog_shape_and_boxart_path(
     assert hits[0]["boxart_path"] is not None
     assert Path(hits[0]["boxart_path"]).exists()
     assert hits[0]["enrichment_state"] == "enriched"
+
+
+def test_title_variants_put_the_article_back_and_try_the_colon() -> None:
+    assert title_variants("Sims 2, The (USA)") == ["Sims 2, The", "The Sims 2"]
+    assert title_variants(
+        "Legend of Zelda, The - Ocarina of Time & Master Quest (USA, Canada)"
+    ) == [
+        "Legend of Zelda, The - Ocarina of Time & Master Quest",
+        "The Legend of Zelda - Ocarina of Time & Master Quest",
+        "The Legend of Zelda: Ocarina of Time & Master Quest",
+    ]
+    assert title_variants("Super Mario 64 (USA)") == ["Super Mario 64"]
+    # a comma that isn't a trailing article is left alone
+    assert title_variants("Hello, A Game (USA)") == ["Hello, A Game"]
+
+
+def test_igdb_tries_the_article_form_when_the_dat_form_misses(
+    library: GamesLibrary, tmp_path: Path
+) -> None:
+    calls: list[str] = []
+
+    class Recording(StubIGDB):
+        def match_game(self, title, system=None):
+            calls.append(title)
+            return super().match_game(title, system)
+
+    game_id = _game_id(library, "Alpha Quest")
+    with library.db.connect() as conn:
+        conn.execute("UPDATE games SET name = 'Quest, The (USA)' WHERE id = ?", (game_id,))
+        conn.commit()
+    ss = StubScreenScraper()
+    ss.enabled = False
+    service = _enrichment(
+        library, tmp_path, Recording({"The Quest": _METADATA}), ss, FakeHTTP())
+    result = service.enrich_game(game_id)
+    assert calls == ["Quest, The", "The Quest"]
+    assert result["metadata"] is True
+    assert library.db.get_metadata(game_id)["igdb_id"] == 1234
+
+
+def test_stored_igdb_cover_fills_boxart_when_the_match_misses(
+    library: GamesLibrary, tmp_path: Path
+) -> None:
+    # a request or download already carried the game's IGDB cover; the DAT
+    # name matching nothing must not leave the card blank
+    http = FakeHTTP()
+    http.add("GET", "igdb.example", FakeResponse(
+        200, content=PNG_BYTES, headers={"Content-Type": "image/jpeg"}))
+    game_id = _game_id(library, "Alpha Quest")
+    library.db.upsert_metadata(game_id, {"cover_url": "https://igdb.example/stored.jpg"})
+    ss = StubScreenScraper()
+    ss.enabled = False
+    service = _enrichment(library, tmp_path, StubIGDB({}), ss, http)
+    result = service.enrich_game(game_id)
+    assert result["art"] == {"boxart": "igdb"}
+    assert result["state"] == "enriched"
+    art = library.db.art_for(game_id, "boxart")
+    assert art["source_url"] == "https://igdb.example/stored.jpg"
+
+
+def test_libretro_names_follow_the_pack_rules() -> None:
+    urls = libretro.thumbnail_urls(
+        "gc", "Legend of Zelda, The - Ocarina of Time & Master Quest (USA, Canada).iso", "boxart"
+    )
+    assert len(urls) == 2
+    assert "Nintendo_-_GameCube/master/Named_Boxarts/" in urls[0]
+    # & is filed as _ in the packs
+    assert "Ocarina%20of%20Time%20_%20Master%20Quest%20%28USA%2C%20Canada%29.png" in urls[0]
+    # a multi-region release falls back to its first region
+    assert urls[1].endswith("Master%20Quest%20%28USA%29.png")
+    assert libretro.thumbnail_urls("ps2", "Sims 2, The (USA).iso", "boxart") == [
+        libretro.thumbnail_url("ps2", "Sims 2, The (USA).iso", "boxart")
+    ]
+    assert libretro.thumbnail_urls("nosuch", "Game (USA).bin", "boxart") == []

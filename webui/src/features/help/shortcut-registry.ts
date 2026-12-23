@@ -142,6 +142,17 @@ export const SHORTCUTS: Shortcut[] = [
     source: { file: THEATER, has: 'npv2PrevTheme(); else npv2CycleTheme();' },
   },
   {
+    id: 'theater.milkdrop',
+    group: 'theater',
+    label: 'Next or previous MilkDrop preset',
+    keys: [['H'], ['Shift', 'H']],
+    join: 'or',
+    source: {
+      file: THEATER,
+      has: 'SoulSyncMilkdrop.previous(); else window.SoulSyncMilkdrop.next();',
+    },
+  },
+  {
     id: 'theater.immersive',
     group: 'theater',
     label: 'Visuals only',

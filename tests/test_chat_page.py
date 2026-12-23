@@ -1,9 +1,11 @@
 """Chat P2 — the Chat page wiring across both sidebars (pin tests).
 
-One #chat-page div serves the whole app: the music nav shows it directly, the
-video nav reveals the SAME div via SHARED_PAGES. These pins hold the seams
-together (nav entries, deep links, page registration, poll gating, and the
-remote-username attribute escaping).
+One chat page serves the whole app. Since the handover it is the React page
+(webui/src/routes/chat), whose root carries #chat-page: the music nav opens
+/chat, the video nav hands /video-chat to /chat?media=video. chat.js keeps
+only its app-wide parts. These pins hold the seams together (nav entries,
+deep links, page registration, the hand-off, and the remote-username
+attribute escaping); the page's own wiring is pinned by its vitest suites.
 """
 
 from __future__ import annotations
@@ -18,6 +20,12 @@ _VSIDE_JS = (_ROOT / "webui" / "static" / "video" / "video-side.js").read_text(
     encoding="utf-8", errors="replace")
 _VSIDE_CSS = (_ROOT / "webui" / "static" / "video" / "video-side.css").read_text(
     encoding="utf-8", errors="replace")
+_REACT_CHAT = _ROOT / "webui" / "src" / "routes" / "chat"
+_PAGE_TSX = (_REACT_CHAT / "-ui" / "chat-page.tsx").read_text(encoding="utf-8", errors="replace")
+
+
+def _react(name):
+    return (_REACT_CHAT / name).read_text(encoding="utf-8", errors="replace")
 
 
 class TestNavAndPage:
@@ -27,59 +35,77 @@ class TestNavAndPage:
         assert 'id="chat-nav-badge"' in _HTML          # unread badge slots (P3)
         assert 'id="video-chat-nav-badge"' in _HTML
 
-    def test_one_page_div_and_script_included(self):
-        assert _HTML.count('id="chat-page"') == 1     # ONE div, two sidebars
+    def test_the_page_is_react_and_chat_js_still_loads(self):
+        # chat.js's #chat-page section left with the handover; the React root
+        # carries the id (style.css scopes its chat layout to it), ONE of it
+        assert 'id="chat-page"' not in _HTML
+        assert "data-chat-messages" not in _HTML
+        assert '<div id="chat-page"' in _PAGE_TSX
+        # chat.js stays for its app-wide parts
         assert "filename='chat.js'" in _HTML
-        for hook in ("data-chat-rooms", "data-chat-convos", "data-chat-messages",
-                     "data-chat-composer", "data-chat-users", "data-chat-input"):
-            assert hook in _HTML, f"missing hook {hook}"
 
 
 class TestRouting:
     def test_music_deeplink_and_loader(self):
         deeplink_pages = _INIT_JS.split("_DEEPLINK_VALID_PAGES", 1)[1].split("]);", 1)[0]
         assert "'chat'" in deeplink_pages
-        assert "case 'chat':" in _INIT_JS
-        assert "window.ChatPage.open()" in _INIT_JS
+        # React owns the page: loadPageData has nothing to open for it, and
+        # chat.js has no open() to call any more
+        assert "case 'chat':" not in _INIT_JS
+        assert "ChatPage.open()" not in _INIT_JS
 
-    def test_video_side_shares_the_music_page(self):
-        assert "'video-chat': 'chat'" in _VSIDE_JS     # SHARED_PAGES mapping
+    def test_video_side_hands_chat_to_the_react_page(self):
+        # not a css-revealed shared music page any more: /video-chat goes to
+        # /chat?media=video, the shell staying on the video side
+        assert "'video-chat': 'chat'" not in _VSIDE_JS
         assert "{ id: 'video-chat', label: 'Chat', shared: true }" in _VSIDE_JS
-        # CSS reveal: the video nav shows the music #chat-page, hides the host
-        assert 'body[data-side="video"][data-video-page="video-chat"] #chat-page' in _VSIDE_CSS
+        assert "if (pageId === 'video-chat') { gotoUnifiedChat(mode); return; }" in _VSIDE_JS
+        assert "wsr.navigateToPage('chat', { query: { media: 'video' }" in _VSIDE_JS
+        assert "if (path === '/chat') return media === 'video' ? 'video-chat' : null;" in _VSIDE_JS
+        assert "'video-chat': 1 }" in _VSIDE_JS            # HANDED_OFF: no url re-assert
+        # CSS reveal: the React host shows on the video side, the video host hides
+        assert 'body[data-side="video"][data-video-page="video-chat"] #webui-react-root' in _VSIDE_CSS
         assert ('body[data-side="video"][data-video-page="video-chat"] #video-page-host'
                 in _VSIDE_CSS)
+        assert '[data-video-page="video-chat"] #chat-page' not in _VSIDE_CSS
+        # and the shell asks video-chat's permission for that view
+        assert "chat: { media: ['video'], videoPage: 'video-chat' }" in _INIT_JS
 
-    def test_react_manifest_knows_chat(self):
+    def test_react_manifest_owns_chat(self):
         ts = (_ROOT / "webui" / "src" / "platform" / "shell" / "route-manifest.ts").read_text(
             encoding="utf-8", errors="replace")
-        assert "{ pageId: 'chat', path: '/chat', kind: 'legacy' }" in ts
+        assert "{ pageId: 'chat', path: '/chat', kind: 'react' }" in ts
 
 
 class TestChatModule:
-    def test_poll_gate_works_on_both_sides(self):
-        # NO .active check — the video side reveals the page by CSS alone, so
-        # visibility must come from computed layout, not the music-side class.
-        assert "page.offsetParent !== null && !document.hidden" in _CHAT_JS
-        assert "classList.contains('active') &&" not in _CHAT_JS.split("function pageVisible")[1].split("}")[0]
-        assert "document.hidden" in _CHAT_JS
+    def test_the_showing_check_works_on_both_sides(self):
+        # the mention toast and the room badge go quiet while the page is on
+        # screen: computed layout, the one signal true on both sides
+        showing = _CHAT_JS.split("function chatShowing")[1].split("\n    }")[0]
+        assert "page.offsetParent !== null && !document.hidden" in showing
+        assert "classList.contains('active')" not in showing
 
     def test_remote_usernames_are_attribute_escaped(self):
-        # Soulseek usernames are remote input. esc() is now a pure string
-        # escaper covering BOTH contexts (quotes included) and attr aliases it
-        # — attribute interpolations stay safe whichever name they use.
+        # Soulseek usernames are remote input. esc() is a pure string escaper
+        # covering BOTH contexts (quotes included) and attr aliases it, for
+        # the cards chat.js still draws; the React page sets attributes
+        # through JSX, which escapes them itself.
         assert "var attr = esc" in _CHAT_JS
         assert ".replace(/\"/g, '&quot;')" in _CHAT_JS
-        assert "data-chat-user=\"' + attr(" in _CHAT_JS
-        assert "data-chat-open-pm=\"' + attr(" in _CHAT_JS
 
-    def test_video_page_event_starts_and_stops_polling(self):
-        assert "soulsync:video-page-shown" in _CHAT_JS
-        assert "e.detail !== 'video-chat') stopPolling()" in _CHAT_JS
+    def test_chat_js_draws_and_polls_nothing(self):
+        # the React page polls and renders; chat.js binding or polling the
+        # React root would double every request and write into its DOM. its
+        # page code is gone, not just unreachable
+        for gone in ("function bind()", "function startPolling", "function refresh()",
+                     "function renderMessages", "function openRoom", "soulsync:video-page-shown",
+                     "function q(sel)", "function pageVisible"):
+            assert gone not in _CHAT_JS, gone
 
     def test_read_only_composer_when_sending_gated(self):
-        assert "Read-only" in _CHAT_JS
-        assert "input.disabled = !state.canSend" in _CHAT_JS
+        assert "'Read-only, chat sending is admin-only on this server'" in _PAGE_TSX
+        composer = _react("-ui/chat-composer.tsx")
+        assert "disabled={!p.canSend}" in composer
 
 
 class TestPush:
@@ -125,10 +151,18 @@ class TestMessageUserHooks:
         """
         dl = (_ROOT / "webui" / "static" / "downloads.js").read_text(
             encoding="utf-8", errors="replace")
-        # Only the download-candidates row remains on the vanilla side.
-        assert dl.count("data-chat-msg-user=") == 1
-        # candidates: only SOULSEEK peers are messageable (torrent rows aren't users)
-        assert "/soulseek/i.test(String(c.source))" in dl
+        # The download-candidates window left the vanilla side too (#2751):
+        # a failed row's search is the one Interactive Search now.
+        assert dl.count("data-chat-msg-user=") == 0
+        search = (_ROOT / "webui" / "src" / "routes" / "library" / "-ui"
+                  / "interactive-search.tsx").read_text(encoding="utf-8", errors="replace")
+        assert "data-chat-msg-user={soulseekPeer(r)}" in search
+        # only SOULSEEK peers are messageable: an indexer (usenet/torrent) row
+        # or another source's "username" isn't a person
+        peer = search[search.index("function soulseekPeer"):]
+        peer = peer[:peer.index("\n}\n")]
+        assert "if (effMeta(r).indexer) return '';" in peer
+        assert "source === 'soulseek'" in peer and ": '';" in peer
 
         # ...and the two that moved. React escapes attribute values itself, so
         # there is no manual quote-stripping to assert here — the thing that
@@ -148,12 +182,11 @@ class TestChatModalStandard:
     Spotify green — and browse failures must be honest + retryable."""
 
     def test_modal_actions_use_the_standard_buttons(self):
-        # all four chat modals' action rows ride modal-button, not chat-*-btn
-        import re
-        for anchor in ("data-chat-card-message", "data-chat-browse-dl",
-                       "data-chat-rooms-close", "data-chat-settings-save"):
-            btn = re.search(r'<button[^>]*' + anchor + r'[^>]*>', _HTML)
-            assert btn and 'modal-button' in btn.group(0), anchor
+        # the chat modals' action rows ride modal-button, not chat-*-btn (the
+        # React page's: browse download, rooms close, settings save)
+        for name in ("chat-browse.tsx", "chat-rooms.tsx", "chat-settings.tsx"):
+            src = (_REACT_CHAT / "-ui" / name).read_text(encoding="utf-8", errors="replace")
+            assert 'className="modal-button modal-button--' in src, name
 
     def test_modal_css_is_accent_var_not_green(self):
         css = (_ROOT / "webui" / "static" / "style.css").read_text(
@@ -165,7 +198,8 @@ class TestChatModalStandard:
         assert "linear-gradient(135deg, rgb(var(--n26-rgb)" in block
 
     def test_browse_failure_offers_retry(self):
-        assert "data-chat-browse-retry" in _CHAT_JS
+        browse = _react("-ui/chat-browse.tsx")
+        assert "chat-browse-retry-row" in browse and "Try again" in browse
         py = (_ROOT / "api" / "chat.py").read_text(encoding="utf-8", errors="replace")
         assert "Trying again often works" in py
         assert "offline or not sharing" not in py      # the victim-blaming line
@@ -173,14 +207,13 @@ class TestChatModalStandard:
     def test_jukebox_controls_live_in_the_page_header(self):
         # Boulder: the jukebox bar (brand + listeners + add-a-song) rides
         # tools-page-header, not the panel; the panel below is queue-only
-        header = _HTML[_HTML.index('class="tools-page-header chat-page-head"'):
-                       _HTML.index('class="chat-shell"')]
-        for hook in ("data-chat-jbx-headbar", "data-chat-jbx-form",
-                     "data-chat-jbx-listeners", "data-chat-jbx-results"):
-            assert hook in header, hook
-        rail = _HTML[_HTML.index('class="chat-rail"'):_HTML.index('data-chat-users')]
-        assert "data-chat-jukebox" in rail             # queue/player card in the right rail
-        assert "data-chat-jbx-form" not in rail        # ...without a second add-song form
+        header = _PAGE_TSX[_PAGE_TSX.index('className="tools-page-header chat-page-head"'):
+                           _PAGE_TSX.index('className="chat-shell"')]
+        assert "<JukeboxBar" in header
+        rail = _PAGE_TSX[_PAGE_TSX.index('className="chat-rail"'):]
+        rail = rail[:rail.index('className="chat-users"')]
+        assert "<JukeboxPanel" in rail                 # queue/player card in the right rail
+        assert "<JukeboxBar" not in rail               # ...without a second add-song form
 
 
 class TestBusSurfacePlacement:
@@ -192,31 +225,31 @@ class TestBusSurfacePlacement:
             encoding="utf-8", errors="replace")
         bar = css[css.index(".chat-pinbar {"):css.index(".chat-pins-title")]
         assert "position: absolute" in bar
-        # the head button carries the count; outside clicks close the popover
-        assert "data-chat-pins-toggle" in _CHAT_JS
-        assert "state.pinsOpen && !e.target.closest('[data-chat-pins-toggle]')" in _CHAT_JS
-
     def test_poll_card_stays_inline_in_the_main_column(self):
-        main = _HTML[_HTML.index('class="chat-main"'):_HTML.index('class="chat-rail"')]
-        assert "data-chat-poll" in main
-        assert "data-chat-jukebox" not in main         # the panel left the main column
+        main = _PAGE_TSX[_PAGE_TSX.index('<main className="chat-main">'):
+                         _PAGE_TSX.index('className="chat-rail"')]
+        assert "<PollCard" in main
+        assert "<JukeboxPanel" not in main             # the panel left the main column
 
 
 class TestTypingIndicators:
     """typ events on the bus — deliberately frugal (every carrier is a
     visible noise line for vanilla clients): composition start + at most
     one refresh per 20s, 25s TTL, cleared instantly when the typer's
-    message lands, and archive replay on room open never ghost-types."""
+    message lands, and archive replay on room open never ghost-types. The
+    React page's since the handover (-chat.store.test.ts "typing")."""
 
     def test_wiring(self):
-        js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8", errors="replace")
-        assert "_maybeSendTyping" in js and "sendProtocol('typ', {})" in js
-        assert "< 20000) return;" in js                        # the frugality throttle
-        assert "_TYP_TTL = 25000" in js
-        assert "_clearTypingFor(res.body.messages)" in js      # message beats indicator
-        assert "typingArmedAt" in js                           # archive replay guard
-        assert "!== state.selfName" in js.split("p.k === 'typ'", 1)[1][:200]
-        assert "data-chat-typing" in _HTML
+        hook, store = _react("-use-chat.ts"), _react("-chat.store.ts")
+        assert "void api.protocol(s.view.room, { k: 'typ' })" in hook
+        assert "export const TYPING_SEND_GAP_MS = 20_000;" in hook      # the frugality throttle
+        assert "Date.now() - lastTypingSent.current < TYPING_SEND_GAP_MS" in hook
+        assert "export const TYPING_TTL_MS = 25_000;" in store
+        assert "typing: clearTypersWhoSpoke(s.typing, merged.added)" in store  # message beats indicator
+        assert "Date.now() > typingArmedAt.current" in hook            # archive replay guard
+        assert "if (!a.user || a.user === selfOf(s)) return s;" in store  # never ourselves
+        # the page shows it under the composer
+        assert "typing={isRoom ? typingLine(" in _PAGE_TSX
         css = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8", errors="replace")
         assert ".chat-typing" in css
 
@@ -224,121 +257,76 @@ class TestTypingIndicators:
 class TestSlashCommands:
     """/play /skip /tune /topic /poll /pin /gif /shrug — power-user glue
     over existing features. Autocomplete shares the mention pop; unknown
-    /words fall through as plain messages (never eaten)."""
+    /words fall through as plain messages (never eaten). The React page's
+    since the handover (-ui/chat-slash.test.tsx drives them)."""
 
     def test_wiring(self):
-        js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8", errors="replace")
-        assert "SLASH_COMMANDS" in js and "_runSlash" in js
-        for cmd in ("'play'", "'skip'", "'tune'", "'topic'", "'poll'", "'pin'", "'gif'", "'shrug'"):
-            assert "cmd === " + cmd in js, cmd
+        slash = _react("-chat.slash.ts")
+        for cmd in ("/play", "/skip", "/tune", "/topic", "/poll", "/pin", "/gif", "/shrug"):
+            assert "{ c: '" + cmd + "'" in slash, cmd
         # unknown commands are sent as text, not swallowed
-        run = js[js.index("function _runSlash"):js.index("function pickMention")]
-        assert run.rstrip().endswith("// unknown /word → plain message\n    }") or "return false;" in run[-200:]
-        # Tab completes the first hit; commands never emit typing noise
-        assert "data-chat-slash-pick" in js
-        assert "=== '/') return;" in js.split("_maybeSendTyping", 2)[2][:600]
-        # send() intercepts before posting
-        send_fn = js[js.index("function send()"):js.index("function send()") + 3000]
-        assert "_runSlash(text)" in send_fn
+        run = _PAGE_TSX[_PAGE_TSX.index("const runSlash = "):]
+        assert "if (!slashNames.has(cmd)) return false;" in run[:200]
+        composer = _react("-ui/chat-composer.tsx")
+        # submit() intercepts before posting
+        submit = composer[composer.index("const submit = () => {"):][:600]
+        assert "parseSlash(value)" in submit and "p.onSlash!(sl.cmd, sl.arg)" in submit
+        # commands never emit typing noise
+        hook = _react("-use-chat.ts")
+        assert "value.startsWith('/')) return;" in hook
 
 
 class TestReactionLiveUpdate:
     """Reactions used to require a full page reload to appear (Boulder):
-    mergeMessages only ADDED new messages, so a reaction on a message already
-    in view never updated; renderMessages also skips a repaint when only
-    reactions change (its fingerprint is newest-timestamp+count). Fixed with
-    reconcile-on-merge + forced repaint + optimistic self-reaction."""
+    the merge only ADDED new messages, so a reaction on a message already in
+    view never updated. The React page reconciles reactions on merge and
+    shows our own at once, pending until the server echoes it
+    (-chat.logic.test.ts, -chat.store.test.ts "reaction echo")."""
 
     def test_merge_reconciles_reactions_on_existing_messages(self):
-        merge = _CHAT_JS[_CHAT_JS.index("function mergeMessages"):
-                         _CHAT_JS.index("function _addReactor")]
-        # existing messages get their reactions reconciled, not just skipped
-        assert "existing.reactions = m.reactions" in merge
-        assert "_reapplyPendingReactions(existing)" in merge
-        # a reaction-only change still forces renderMessages to repaint
-        assert "if (reactionsChanged) state.lastStamp = null;" in merge
+        logic = _react("-chat.logic.ts")
+        assert "const next: ChatMessage = { ...existing, reactions: m.reactions ?? [] };" in logic
+        assert "!sameReactions(existing.reactions, next.reactions)" in logic
 
     def test_send_reaction_is_optimistic_with_pending_guard(self):
-        send = _CHAT_JS[_CHAT_JS.index("function sendReaction"):
-                        _CHAT_JS.index("function sendReaction") + 1600]
-        assert "_addReactor(msg, emoji, state.selfName)" in send   # instant local chip
-        assert "state.pendingReactions[_msgKey(msg) + '|' + emoji] = 1" in send
-        assert "renderMessages(state.msgs)" in send                # repaint now
+        hook = _react("-use-chat.ts")
+        react = hook[hook.index("const react = useCallback("):][:700]
+        assert "dispatch({ type: 'reactPending', key });" in react    # instant local chip
         # a failed send rolls the optimistic mark back
-        assert "delete state.pendingReactions[_msgKey(msg) + '|' + emoji]" in send
+        assert "dispatch({ type: 'reactFailed', key });" in react
 
     def test_pending_reactions_clear_on_server_confirm(self):
-        fn = _CHAT_JS[_CHAT_JS.index("function _reapplyPendingReactions"):
-                      _CHAT_JS.index("function _reapplyPendingReactions") + 900]
-        assert "delete state.pendingReactions[pk]" in fn   # confirmed → stop forcing
-        assert "_addReactor(m, emoji, me)" in fn           # meanwhile keep it visible
+        store = _react("-chat.store.ts")
+        assert "confirmedReactions(msgs, new Set(s.pendingReactions), selfOf(s))" in store
+        assert "s.pendingReactions.filter((k) => !done.has(k))" in store
 
 
 class TestPollHiccupTolerance:
     """#1194 (wishx): "chat is unavailable more often than it's available".
 
-    One slow slskd answer against the 5s hydrate timeout made the page WIPE a
-    working room with the full error screen until the next good poll — on a
-    busy install the 4s loop flapped between chat and the error page all day.
-    A failed poll over rendered content now keeps the room and shows a quiet
-    reconnecting pill; the full problem screen needs a cold load or three
-    consecutive misses.
-    """
+    One slow slskd answer made the page WIPE a working room with the full
+    error screen until the next good poll. A failed poll over rendered
+    content keeps the room and shows a quiet reconnecting note; the full
+    problem screen needs a cold load or three consecutive misses. The React
+    page's since the handover (-chat.store.test.ts "hiccup -> reconnecting
+    -> problem")."""
 
     def test_failed_polls_route_through_the_streak_not_straight_to_the_wipe(self):
-        # both pollers (room + dm) tolerate hiccups
-        assert _CHAT_JS.count("pollProblem(") >= 2
-        assert "pollRecovered()" in _CHAT_JS
-        assert "failStreak" in _CHAT_JS
-        # the full wipe is gated on no-content-yet or a real streak
-        assert "state.failStreak >= 3" in _CHAT_JS
+        store = _react("-chat.store.ts")
+        assert "export const FAIL_STREAK_LIMIT = 3;" in store
+        assert "failStreak: s.failStreak + 1," in store
+        assert "return !s.loaded || s.failStreak >= FAIL_STREAK_LIMIT;" in store
 
-    def test_the_gate_is_per_view_not_the_room_message_store(self):
-        """state.msgs is the ROOM store and openPm does NOT clear it, so
-        reading it from the DM view answers with the room's leftovers: a DM
-        that fails right after you open it would sit on "Loading..." behind a
-        pill instead of saying what is wrong. The gate is a per-view flag,
-        reset on every switch and set only where that view paints."""
-        assert "renderedOk" in _CHAT_JS
-        # read each call's FULL argument span, not just the line the call name
-        # is on: these are multi-line calls, and a line-scoped assertion passed
-        # happily against a deliberately regressed gate (caught by negative-
-        # checking this very test).
-        parts = _CHAT_JS.split("pollProblem(")
-        # parts[0] precedes the first occurrence; a segment whose PRECEDING
-        # text ends in "function " is the definition, not a call site.
-        calls = [seg for head, seg in zip(parts[:-1], parts[1:])
-                 if not head.endswith("function ")]
-        assert len(calls) >= 2
-        for call in calls:
-            depth, args = 1, []
-            for ch in call:
-                if ch == '(':
-                    depth += 1
-                elif ch == ')':
-                    depth -= 1
-                    if depth == 0:
-                        break
-                args.append(ch)
-            args = ''.join(args)
-            assert "state.msgs" not in args, args
-            assert "renderedOk" in args, args
-        # cleared on BOTH view switches
-        open_room = _CHAT_JS.split("function openRoom", 1)[1].split("function ", 1)[0]
-        open_pm = _CHAT_JS.split("function openPm", 1)[1].split("function ", 1)[0]
-        assert "renderedOk = false" in open_room
-        assert "renderedOk = false" in open_pm
+    def test_the_gate_is_per_view(self):
+        """the "painted something" flag is per view: both switches reset it,
+        so a DM that fails right after opening says what is wrong instead of
+        sitting behind the room's leftovers"""
+        store = _react("-chat.store.ts")
+        for case in ("case 'openRoom':", "case 'openPm':"):
+            body = store[store.index(case):][:600]
+            assert "loaded: false," in body and "failStreak: 0," in body, case
 
-    def test_the_pill_never_touches_the_rendered_messages(self):
-        # the pill inserts BEFORE the messages host; innerHTML of the room is
-        # only rewritten by renderProblem (cold load / real outage)
-        assert "insertBefore(pill, head)" in _CHAT_JS
-        assert "chat-reconnect-pill" in _CHAT_JS
-        css = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8", errors="replace")
-        assert ".chat-reconnect-pill" in css
-
-    def test_recovery_clears_both_streak_and_pill(self):
-        recovered = _CHAT_JS.split("function pollRecovered", 1)[1].split("}", 1)[0]
-        assert "failStreak = 0" in recovered
-        body = _CHAT_JS.split("function pollRecovered", 1)[1][:200]
-        assert "_reconnectPill(false)" in body
+    def test_the_note_never_touches_the_rendered_messages(self):
+        assert "{reconnecting(state) ? (" in _PAGE_TSX
+        store = _react("-chat.store.ts")
+        assert "return !!s.problem && s.loaded && s.failStreak < FAIL_STREAK_LIMIT;" in store

@@ -28,7 +28,7 @@ PRESETS: dict[str, dict[str, str]] = {
         "mastersystem": "sms", "megadrive": "genesis", "gamegear": "gg",
         "pcengine": "pce", "atari2600": "atari2600", "psx": "psx", "ps2": "ps2",
         "gamecube": "gc", "dreamcast": "dc", "saturn": "saturn", "segacd": "segacd",
-        "psp": "psp",
+        "psp": "psp", "ps3": "ps3", "xbox": "xbox", "xbox360": "xbox360",
     },
     "romm": {
         "nes": "nes", "famicom": "nes", "snes": "snes", "sfam": "snes", "n64": "n64",
@@ -37,6 +37,7 @@ PRESETS: dict[str, dict[str, str]] = {
         "turbografx16--1": "pce", "turbografx-16-slash-pc-engine": "pce",
         "atari2600": "atari2600", "ps": "psx", "ps2": "ps2", "ngc": "gc", "dc": "dc",
         "saturn": "saturn", "segacd": "segacd", "psp": "psp",
+        "ps3": "ps3", "xbox": "xbox", "xbox360": "xbox360",
     },
     "common": {
         "genesis": "genesis", "megadrive": "genesis", "md": "genesis",
@@ -45,6 +46,9 @@ PRESETS: dict[str, dict[str, str]] = {
         "sms": "sms", "mastersystem": "sms", "gg": "gg", "gamegear": "gg",
         "ps1": "psx", "psx": "psx", "playstation": "psx", "ps": "psx",
         "ps2": "ps2", "playstation2": "ps2", "psp": "psp",
+        "ps3": "ps3", "playstation3": "ps3", "rpcs3": "ps3",
+        "xbox": "xbox", "originalxbox": "xbox", "xemu": "xbox",
+        "xbox360": "xbox360", "x360": "xbox360", "xenia": "xbox360",
         "segacd": "segacd", "megacd": "segacd", "sega cd": "segacd",
         "saturn": "saturn", "atari2600": "atari2600", "2600": "atari2600",
         "famicom": "nes", "superfamicom": "snes", "sfc": "snes",
@@ -54,7 +58,7 @@ PRESETS: dict[str, dict[str, str]] = {
 # names frontends use for consoles SoulSync can't play or catalog: shown as
 # unsupported, never guessed at
 KNOWN_UNSUPPORTED = frozenset({
-    "xbox", "xbox360", "ps3", "switch", "wii", "wiiu", "3ds", "n3ds", "vita", "psvita",
+    "xbox-one", "switch", "wii", "wiiu", "3ds", "n3ds", "vita", "psvita",
     "arcade", "mame", "fbneo", "neogeo", "amiga", "c64", "dos", "scummvm", "ports",
     "32x", "sega32x", "virtualboy", "ngp", "ngpc", "wonderswan", "wonderswancolor",
     "atari7800", "atari5200", "lynx", "jaguar", "3do", "msx", "zxspectrum",

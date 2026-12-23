@@ -20,6 +20,14 @@ database/*.db-shm
 database/*.db-wal*
 database/*.db.backup_*
 database/*.histbak
+# soul city's pack for the tv apps: built by ci and the docker image, or
+# downloaded by a source install into the data folder; never committed
+# (core/screensaver/roku_pack.py)
+webui/static/screensaver/roku/
+database/screensaver-roku/
+database/screensaver-roku.old/
+database/answer_cache/
+database/.roku-pack-*/
 database/backups/
 database/api_call_history.json
 database/connect_cert_*.pem
@@ -69,6 +77,15 @@ MusicVideos/
 # the server's root secret (core/connect/server_key.py) and the player's cache
 database/server_key
 database/player-cache/
+# games: emulator saves, memory cards, shader caches and firmware (thousands of files)
+database/games_saves/
+database/games_saves.zip.backup_*
+# other runtime data the server writes next to the database
+database/avatars/
+database/external_cache/
+database/playlist_covers/
+database/screensaver-roku-mp3/
+storage/*.migrated/
 
 # more of what SoulSync writes while it runs: never part of the repo. a git
 # client that stashes "untracked files" on a branch switch took these off
@@ -98,3 +115,18 @@ services/emu_host/soulsync-emu-host.exe
 services/emu_host/test_core/libtest_retro.so
 services/emu_host/test_core/libtest_retro.dll
 services/emu_host/build/
+services/emu_host/tests/stream_control_test
+services/emu_host/tests/stream_control_test.exe
+services/emu_host/tests/game_keyboard_test
+services/emu_host/tests/game_keyboard_test.exe
+
+# runtime data the server writes next to the database (games saves, avatars,
+# caches, roku screensaver audio) and the folders a data move leaves behind
+database/avatars/
+database/external_cache/
+database/games_saves/
+database/games_saves.zip.backup_*
+database/playlist_covers/
+database/screensaver-roku-mp3/
+storage/avatars/
+storage/*.migrated/

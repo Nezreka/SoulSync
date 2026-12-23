@@ -330,13 +330,31 @@ def _after_approved_import(context, batch):
         logger.warning("[Quarantine] Post-approval media scan failed: %s", scan_exc)
 
 
+def _lift_doubted_copies(context):
+    """the user says this copy is the song: the other copies of it blocked
+    only for a doubt (AcoustID couldn't confirm, shorter than expected) can be
+    picked again (#2865, #2848). fail-open, the approve goes on either way"""
+    try:
+        from core.imports.context import get_import_clean_artist, get_import_clean_title
+        from core.imports.context import get_import_context_artist, get_import_original_search
+        artist_ctx = get_import_context_artist(context)
+        artist = get_import_clean_artist(
+            context, default=(artist_ctx.get("name", "") if isinstance(artist_ctx, dict) else ""))
+        title = get_import_clean_title(context, default=get_import_original_search(context).get("title", ""))
+        lifted = get_database().lift_soft_quarantine_blocks(artist, title)
+        if lifted:
+            logger.info(f"[Quarantine] Approved {artist} - {title}: let {lifted} doubted copies back in")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug(f"[Quarantine] lifting doubted copies skipped: {exc}")
+
+
 @bp.route('/api/quarantine/<entry_id>/approve', methods=['POST'])
 @admin_only
 def approve_quarantine_item(entry_id):
     """One-click approve: restore the file and re-run post-process with the
     quarantine gates skipped for this explicit user-approved pass."""
     try:
-        from core.imports.quarantine import approve_quarantine_entry
+        from core.imports.quarantine import approve_quarantine_entry_detailed
         # Restore inside the soulseek download dir so existing path-resolution
         # logic finds it. Unique subdir keeps it from re-mingling with active
         # transfers.
@@ -356,13 +374,16 @@ def approve_quarantine_item(entry_id):
                 _sibling_ids = find_quarantine_siblings(_get_quarantine_dir(), entry_id)
             except Exception as sib_exc:
                 logger.warning(f"[Quarantine] Sibling lookup for {entry_id} failed: {sib_exc}")
-        result = approve_quarantine_entry(_get_quarantine_dir(), entry_id, restore_dir)
+        result, err_msg, err_status = approve_quarantine_entry_detailed(
+            _get_quarantine_dir(), entry_id, restore_dir
+        )
         if result is None:
             return jsonify({
                 "success": False,
-                "error": "Cannot one-click approve — entry has thin sidecar (no embedded context). Use 'Recover to Staging' instead.",
-            }), 400
+                "error": err_msg or "Approve failed",
+            }), err_status
         restored_path, context, trigger = result
+        _lift_doubted_copies(context)
         # User approval means "import this file"; skip all quarantine gates
         # for this one restored pass so multi-reason failures do not loop.
         context['_skip_quarantine_check'] = 'all'
@@ -581,7 +602,7 @@ def get_quarantine_audit_entry(entry_id):
         osr = ctx.get('original_search_result') if isinstance(ctx.get('original_search_result'), dict) else {}
         username = (osr.get('username') or '') if isinstance(osr, dict) else ''
         streaming = ('tidal', 'youtube', 'qobuz', 'hifi', 'deezer_dl',
-                     'lidarr', 'soundcloud', 'amazon')
+                     'lidarr', 'soundcloud', 'amazon', 'friend')
         ti = ctx.get('track_info') if isinstance(ctx.get('track_info'), dict) else {}
         album_raw = ti.get('album', '')
         album_name = album_raw.get('name', '') if isinstance(album_raw, dict) else str(album_raw or '')

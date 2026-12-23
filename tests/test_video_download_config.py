@@ -24,7 +24,7 @@ def test_modes_are_video_only():
     861936c7a so it can be named explicitly in a hybrid chain; it is still a
     torrent underneath (the grab files it as one), it is just discoverable as
     its own lane."""
-    assert SOURCES == ("soulseek", "torrent", "usenet", "extto")
+    assert SOURCES == ("soulseek", "torrent", "usenet", "extto", "friend")
     assert MODES == ("soulseek", "torrent", "usenet", "extto", "hybrid")
     for music_only in ("spotify", "tidal", "qobuz", "deezer", "youtube"):
         assert music_only not in SOURCES

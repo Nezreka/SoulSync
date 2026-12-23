@@ -55,9 +55,12 @@ import {
   wishlistGameTitle,
 } from '../-games.api';
 import { formatBytes, initialsFor, ownedLabel, ownedState } from '../-games.format';
+import { GameAddons } from './addons';
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
+import { GameEmulator } from './core-manager';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './game-title.module.css';
+import { MetadataFieldsPanel } from './metadata-fields-panel';
 
 interface MediaItem {
   kind: 'video' | 'screenshot' | 'artwork';
@@ -653,7 +656,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   <Badge tone="neutral">IGDB Catalog</Badge>
                 )}
                 {data.unchecked ? (
-                  <span title="A compressed GameCube / Wii disc (.rvz). It plays, but SoulSync couldn't check it against the catalog: that needs DolphinTool, which isn't installed. Put DolphinTool in config/tools and redownload to check it.">
+                  <span title="SoulSync kept this disc by matching its filename. Its contents could not be verified against the catalog.">
                     <Badge tone="warning">Not checked</Badge>
                   </span>
                 ) : null}
@@ -941,6 +944,14 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
         </section>
 
         {/* ── Play Requirements Banner (missing Core / BIOS) ────────── */}
+        {catalogId ? (
+          <GameAddons
+            key={catalogId}
+            gameId={catalogId}
+            system={data.system || system}
+            title={data.name}
+          />
+        ) : null}
         {needsCore || needsBios ? (
           <section className={styles.reqBanner} aria-label="Setup needed to play">
             {needsCore && recommendedCore ? (
@@ -1414,6 +1425,16 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
               </section>
             ) : null}
 
+            {/* where each field came from, and locks (#2780) */}
+            {isAdmin && catalogId != null ? (
+              <section className={styles.section}>
+                <details className={styles.metaDetails}>
+                  <summary className={styles.sectionTitle}>Metadata &amp; locks</summary>
+                  <MetadataFieldsPanel gameId={catalogId} />
+                </details>
+              </section>
+            ) : null}
+
             {/* SRAM Saves, Save States & Backups */}
             {catalogId != null && savesQuery.data ? (
               <section className={styles.section}>
@@ -1671,6 +1692,14 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                         </select>
                       </label>
                     </div>
+                    {isAdmin && installedCores.length > 0 ? (
+                      <GameEmulator
+                        gameId={catalogId}
+                        coreId={data.play_override?.core_id || installedCores[0].core_id}
+                        version={data.play_override?.core_version_hash ?? null}
+                        settings={data.play_override?.core_settings ?? {}}
+                      />
+                    ) : null}
                   </div>
                 ) : null}
               </div>

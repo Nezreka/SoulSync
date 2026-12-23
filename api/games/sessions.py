@@ -8,12 +8,23 @@ from core.games.bios import BiosNotReadyError
 from core.games.clients import ClientCapabilityError
 from core.games.cores import CoreNotInstalledError
 from core.games.sessions import QUICK_ACTIONS, ConcurrencyLimitError, SessionPermissionError
-from core.permissions import signed_in
+from core.permissions import signed_in
 from core.connect.device_access import device_playback
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
 
 logger = get_logger("games_api.sessions")
+
+
+def _request_net_context() -> tuple[str, str, bool, bool]:
+    """Return ``(host_header, client_ip, via_cloudflare, client_is_lan)`` for the current request."""
+    from core.connect import public_url
+    from core.games.stream_network import is_lan_client
+
+    host_header = str(request.host or "")
+    via_cf = public_url.via_cloudflare(request.headers)
+    cip = public_url.client_ip(request.remote_addr or "", request.headers)
+    return host_header, cip, via_cf, is_lan_client(cip, via_cloudflare=via_cf)
 
 
 def _central_admin() -> bool | None:
@@ -261,6 +272,7 @@ def register_routes(bp):
             return jsonify({"error": "session not found"}), 404
         return jsonify({
             "session": public_session(sess),
+            "current_profile_id": _profile_id(),
             "quick_actions": list(QUICK_ACTIONS),
         })
 
@@ -389,6 +401,8 @@ def register_routes(bp):
             return denied
         host = lib.sessions.get_host(session_id)
         payload = host.capture_state_bytes() if host else b"state"
+        if not payload:
+            return jsonify({"error": "No save state available. Save in game before exiting."}), 409
         saved = lib.saves.save_state(
             profile_id=int(sess["host_profile_id"]),
             game_id=int(sess["game_id"]),
@@ -454,11 +468,15 @@ def register_routes(bp):
     def games_session_telemetry(session_id: str):
         from . import get_games_library, json_object_body
 
+        lib = get_games_library()
+        denied = _stream_denied(lib, session_id)
+        if denied is not None:
+            return denied
         body, err = json_object_body()
         if err is not None:
             return err
         try:
-            telemetry = get_games_library().sessions.update_telemetry(session_id, body)
+            telemetry = lib.sessions.update_telemetry(session_id, body)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
         return jsonify({"telemetry": telemetry})
@@ -483,6 +501,19 @@ def register_routes(bp):
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify({"session": public_session(sess)})
+
+    @bp.route("/sessions/<session_id>/ping", methods=["GET"])
+    @device_playback
+    @signed_in
+    def games_session_ping(session_id: str):
+        from . import get_games_library
+
+        denied = _watch_stream_denied(get_games_library(), session_id)
+        if denied is not None:
+            return denied
+        resp = jsonify({"ok": True})
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @bp.route("/sessions/<session_id>/preflight/start", methods=["POST"])
     @device_playback
@@ -532,16 +563,35 @@ def register_routes(bp):
             return jsonify({"error": str(exc)}), 400
         return jsonify({**res, "session": public_session(res["session"])})
 
+    @bp.route("/sessions/<session_id>/return-control", methods=["POST"])
+    @device_playback
+    @signed_in
+    def games_session_return_control(session_id: str):
+        from . import get_games_library
+
+        sessions = get_games_library().sessions
+        sess = sessions.get_session(session_id)
+        if not sess:
+            return jsonify({"error": "Session not found"}), 404
+        if _profile_id() not in (sess["driver_profile_id"], sess["host_profile_id"]):
+            return jsonify({"error": "Only the driver or host can return control."}), 403
+        updated = sessions.guest_disconnect(session_id, guest_profile_id=sess["driver_profile_id"])
+        return jsonify({"session": public_session(updated)})
+
     @bp.route("/sessions/<session_id>/idle-check", methods=["POST"])
     @signed_in
     def games_session_idle_check(session_id: str):
         from . import get_games_library, json_object_body
 
+        lib = get_games_library()
+        denied = _control_denied(lib, session_id, allow_driver=True)
+        if denied is not None:
+            return denied
         body, err = json_object_body()
         if err is not None:
             return err
         try:
-            res = get_games_library().sessions.check_guest_idle(
+            res = lib.sessions.check_guest_idle(
                 session_id,
                 idle_seconds=float(body.get("idle_seconds", 0)),
                 host_present=bool(body.get("host_present", True)),
@@ -650,16 +700,75 @@ def register_routes(bp):
         if err is not None:
             return err
         try:
+            _, _, _, client_is_lan = _request_net_context()
             res = lib.sessions.join_watcher(
                 session_id,
                 profile_id=_profile_id(body),
                 client_kind=str(body.get("client_kind") or "desktop"),
+                prefer_rtc=body.get("prefer_rtc") is True,
+                client_is_lan=client_is_lan,
             )
         except SessionPermissionError as exc:
             return jsonify({"error": str(exc)}), 403
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
         return jsonify({**res, "session": public_session(res["session"])})
+
+    @bp.route("/sessions/<session_id>/watch/rtc", methods=["POST"])
+    @device_playback
+    @signed_in
+    def games_session_watch_rtc(session_id: str):
+        from . import get_games_library, json_object_body
+
+        lib = get_games_library()
+        body, err = json_object_body()
+        if err is not None:
+            return err
+        action = body.get("action")
+        token = body.get("token")
+        if (action not in ("offer", "renew", "close", "ice") or not isinstance(token, str)
+                or len(token) != 32 or not token.isalnum()):
+            return jsonify({"error": "Invalid watch request"}), 400
+        host = lib.sessions.get_host(session_id)
+        if not host or not host.watch_rtc:
+            return jsonify({"ok": False}), 404
+        pid = _profile_id()
+        viewer = f"{pid}:{token}"
+        if action == "close":
+            return jsonify(host.send_rpc("watch_rtc", viewer=viewer, action="close"))
+        sess = lib.sessions.get_session(session_id)
+        if (not sess or not lib.sessions.get_permissions(pid).get("can_watch")
+                or not _watch_rating_ok(lib, sess)
+                or not any(v["profile_id"] == pid and v.get("transport") == "webrtc"
+                           for v in sess["viewers"])):
+            host.send_rpc("watch_rtc", viewer=viewer, action="close")
+            return jsonify({"error": "Watching this game is not allowed."}), 403
+        if action == "renew":
+            return jsonify(host.send_rpc("watch_rtc", viewer=viewer, action="renew"))
+        if action == "ice":
+            candidate = str(body.get("candidate") or "")
+            mid = str(body.get("sdpMid") or body.get("mid") or "")
+            if not candidate or len(candidate) > 4096:
+                return jsonify({"ok": True})
+            return jsonify(host.send_rpc("watch_rtc", viewer=viewer, action="ice",
+                                         candidate=candidate, mid=mid))
+        sdp = body.get("sdp")
+        if not isinstance(sdp, str) or not sdp or len(sdp) > 65536 or "m=application" in sdp:
+            return jsonify({"error": "Expected a media-only offer"}), 400
+        from core.games.stream_network import request_address
+
+        host_header, client_ip, via_cf, client_is_lan = _request_net_context()
+        ports = lib.sessions.settings.stream_udp_ports
+        res = host.send_rpc("watch_rtc", viewer=viewer, action="offer", sdp=sdp,
+                            ice_servers=lib.sessions.settings.ice_servers(client_is_lan=client_is_lan),
+                            **({"port_range": list(ports)} if ports else {}))
+        return jsonify(lib.sessions.reachable_answer(
+            res,
+            request_address(host_header),
+            host_header=host_header,
+            client_ip=client_ip,
+            via_cloudflare=via_cf,
+        ))
 
     @bp.route("/sessions/<session_id>/watch/leave", methods=["POST"])
     @device_playback
@@ -688,7 +797,8 @@ def register_routes(bp):
         if denied is not None:
             return denied
         try:
-            cfg = get_games_library().sessions.webrtc_config(session_id)
+            _, _, _, client_is_lan = _request_net_context()
+            cfg = get_games_library().sessions.webrtc_config(session_id, client_is_lan=client_is_lan)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
         return jsonify(cfg)
@@ -707,11 +817,24 @@ def register_routes(bp):
             return err
         sdp = str(body.get("sdp") or "")
         sdp_type = str(body.get("type") or "offer")
+        # the Android app asks for its sound in a stream of its own (no lip sync)
+        audio_sync = body.get("audio_sync") is not False
         if not sdp:
             return jsonify({"error": "sdp is required"}), 400
         try:
+            from core.games.stream_network import request_address
+
+            host_header, client_ip, via_cf, _ = _request_net_context()
             res = get_games_library().sessions.negotiate_webrtc_offer(
-                session_id, sdp=sdp, sdp_type=sdp_type
+                session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync,
+                profile_id=_profile_id(),
+                native_sync=body.get("native_sync") is True and audio_sync,
+                pixel_scale=body.get("pixel_scale") is True,
+                # the address this device reached SoulSync at, for the stream's own (#2852)
+                client_address=request_address(host_header),
+                host_header=host_header,
+                client_ip=client_ip,
+                via_cloudflare=via_cf,
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
@@ -733,6 +856,7 @@ def register_routes(bp):
         try:
             res = get_games_library().sessions.add_webrtc_ice(
                 session_id,
+                profile_id=_profile_id(),
                 candidate=str(body.get("candidate") or ""),
                 mid=str(body.get("sdpMid") or body.get("mid") or ""),
             )
@@ -752,7 +876,10 @@ def register_routes(bp):
         host = get_games_library().sessions.get_host(session_id)
         if host is None:
             return jsonify({"error": "no live stream for this session"}), 404
-        resp = Response(host.hls_playlist_m3u8(), mimetype="application/vnd.apple.mpegurl")
+        playlist = host.hls_playlist_m3u8()
+        if playlist is None:
+            return jsonify({"error": "Stream starting"}), 503, {"Retry-After": "1", "Cache-Control": "no-store"}
+        resp = Response(playlist, mimetype="application/vnd.apple.mpegurl")
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         return resp
 

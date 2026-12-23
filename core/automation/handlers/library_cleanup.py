@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from core.automation.deps import AutomationDeps
-from core.library.cleanup import run_library_cleanup
+from core.library.cleanup import quarantine_keep_days, run_library_cleanup
 from utils.logging_config import get_logger
 
 logger = get_logger("automation.library_cleanup")
@@ -62,6 +62,7 @@ def auto_library_cleanup(config: Dict[str, Any], deps: AutomationDeps) -> Dict[s
         summary = run_library_cleanup(
             download_path=download_path, transfer_folder=transfer_folder, keep_days=keep_days,
             clear_quarantine=do_quarantine, empty_recycle_bin=do_recycle, say=_say,
+            quarantine_keep_days=quarantine_keep_days(cfg),
         )
     except Exception as exc:  # noqa: BLE001
         logger.exception("library cleanup automation failed")

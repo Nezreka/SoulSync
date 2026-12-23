@@ -62,7 +62,12 @@ SERVICE_ORDER = [
 ]
 
 
-_PERSIST_PATH = os.path.join('database', 'api_call_history.json')
+def _persist_path() -> str:
+    """in the data folder, beside the music database (core/data_dir.py). it
+    was database/ under the working folder: the app folder on a native
+    install, which an update replaces, and inside the image in docker."""
+    from core.data_dir import data_path
+    return data_path('api_call_history.json')
 
 
 class ApiCallTracker:
@@ -299,30 +304,32 @@ class ApiCallTracker:
                 events = [dict(e) for e in self._events if e['ts'] >= cutoff]
 
             payload = {'ts': now, 'history': data, 'events': events}
-            tmp_path = _PERSIST_PATH + '.tmp'
+            persist = _persist_path()
+            tmp_path = persist + '.tmp'
             with open(tmp_path, 'w') as f:
                 json.dump(payload, f)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp_path, _PERSIST_PATH)
+            os.replace(tmp_path, persist)
         except Exception as e:
             logger.error(f"[ApiCallTracker] Failed to save history: {e}")
             # Best-effort cleanup of stale tmp file from a failed write.
             try:
-                if os.path.exists(_PERSIST_PATH + '.tmp'):
-                    os.remove(_PERSIST_PATH + '.tmp')
+                if os.path.exists(_persist_path() + '.tmp'):
+                    os.remove(_persist_path() + '.tmp')
             except Exception as e:
                 logger.debug("remove stale tmp file failed: %s", e)
 
     def _load(self):
         """Restore 24h minute history from disk. Called on init."""
         try:
-            if not os.path.exists(_PERSIST_PATH):
+            persist = _persist_path()
+            if not os.path.exists(persist):
                 return
-            if os.path.getsize(_PERSIST_PATH) == 0:
-                logger.info(f"[ApiCallTracker] History file is empty, starting fresh: {_PERSIST_PATH}")
+            if os.path.getsize(persist) == 0:
+                logger.info(f"[ApiCallTracker] History file is empty, starting fresh: {persist}")
                 return
-            with open(_PERSIST_PATH, 'r') as f:
+            with open(persist, 'r') as f:
                 raw = json.load(f)
             saved_ts = raw.get('ts', 0)
             # Only restore if saved within last 24h
@@ -341,7 +348,7 @@ class ApiCallTracker:
                         self._events.append(e)
             logger.info(f"[ApiCallTracker] Restored history for {len(history)} services, {len(events)} events")
         except json.JSONDecodeError as e:
-            logger.warning(f"[ApiCallTracker] History file is not valid JSON, starting fresh: {_PERSIST_PATH} ({e})")
+            logger.warning(f"[ApiCallTracker] History file is not valid JSON, starting fresh: {persist} ({e})")
         except Exception as e:
             logger.error(f"[ApiCallTracker] Failed to load history: {e}")
 

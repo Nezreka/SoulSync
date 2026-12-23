@@ -79,7 +79,7 @@ def clear_finished_active(download_orchestrator, run_async: Callable,
     return success
 
 
-def _batch_is_running(batch) -> bool:
+def batch_is_running(batch) -> bool:
     """True while any task in the batch's queue is not terminal yet."""
     queue = batch.get('queue', []) if isinstance(batch, dict) else []
     return any(
@@ -124,7 +124,7 @@ def clear_completed_local(statuses=None) -> int:
         # active batch intact; it gets cleaned by a later run once it finishes.
         protected_task_ids: set = set()
         for batch in download_batches.values():
-            if _batch_is_running(batch):
+            if batch_is_running(batch):
                 protected_task_ids.update(batch.get('queue', []))
 
         task_ids_to_remove = [
@@ -157,7 +157,7 @@ def remove_local_task(task_id: str) -> str:
             return 'not_removable'
         for batch in download_batches.values():
             if task_id in (batch.get('queue', []) if isinstance(batch, dict) else []) \
-                    and _batch_is_running(batch):
+                    and batch_is_running(batch):
                 return 'batch_running'
         del download_tasks[task_id]
         _drop_empty_batches()

@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { RateMeta, TitleRating } from './ratings-api';
 
+import { homeOnly } from '../home-only';
 import { styles as s } from '../kit';
 import { notifyError } from '../notice';
 import { rateEdits, ratingQuery, starsText } from './ratings-api';
@@ -100,7 +101,9 @@ export function ServerScore({ kind, id }: { kind: string; id: string }) {
  * album, an episode, an audiobook). your own rating is the Rate button
  * with the main buttons (ratings/rate-sheet.tsx)
  */
-export function HeroRating({ kind, id }: { kind: string; id: string; meta?: RateMeta }) {
+export const HeroRating = homeOnly(HeroRatingHere);
+
+function HeroRatingHere({ kind, id }: { kind: string; id: string; meta?: RateMeta }) {
   return (
     <div className={r.heroRow}>
       <div className={s.ratings}>

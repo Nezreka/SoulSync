@@ -1,5 +1,7 @@
 import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { BackdropVideo } from './backdrop-video';
 
 /**
@@ -85,6 +87,7 @@ export function PromoBanner({
   soundOn = false,
   onSoundChange,
 }: PromoBannerProps) {
+  const { t } = useTranslation();
   const live = playing && Boolean(videoId);
   const toggleSound = () => {
     if (!soundOn) pauseSoulSyncPlayer();
@@ -126,7 +129,11 @@ export function PromoBanner({
             }
           : undefined
       }
-      aria-label={`${eyebrow}: ${title}`}
+      aria-label={t('discover.promoBanner.aria', {
+        defaultValue: '{{eyebrow}}: {{title}}',
+        eyebrow,
+        title,
+      })}
       style={glowRgb ? ({ '--promo-rgb': glowRgb } as React.CSSProperties) : undefined}
     >
       <div className="dsc-promo-bg" aria-hidden="true">
@@ -147,9 +154,19 @@ export function PromoBanner({
         <button
           type="button"
           className={`dsc-promo-sound${soundOn ? ' on' : ''}`}
-          aria-label={soundOn ? 'Mute this video' : 'Play this video with sound'}
+          aria-label={
+            soundOn
+              ? t('discover.promoBanner.muteVideo', { defaultValue: 'Mute this video' })
+              : t('discover.promoBanner.playVideoSound', {
+                  defaultValue: 'Play this video with sound',
+                })
+          }
           aria-pressed={soundOn}
-          title={soundOn ? 'Mute' : 'Tap for sound'}
+          title={
+            soundOn
+              ? t('discover.promoBanner.mute', { defaultValue: 'Mute' })
+              : t('discover.promoBanner.tapForSound', { defaultValue: 'Tap for sound' })
+          }
           onClick={toggleSound}
         >
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
@@ -171,15 +188,29 @@ export function PromoBanner({
               />
             )}
           </svg>
-          {size === 'portrait' ? null : <span>{soundOn ? 'Sound on' : 'Tap for sound'}</span>}
+          {size === 'portrait' ? null : (
+            <span>
+              {soundOn
+                ? t('discover.promoBanner.soundOn', { defaultValue: 'Sound on' })
+                : t('discover.promoBanner.tapForSound', { defaultValue: 'Tap for sound' })}
+            </span>
+          )}
         </button>
       ) : null}
       {videoToggle ? (
         <button
           type="button"
           className={`dsc-promo-video-toggle${videoToggle.on ? ' on' : ''}`}
-          title={videoToggle.on ? 'Turn video backgrounds off' : 'Turn video backgrounds on'}
-          aria-label={videoToggle.on ? 'Turn video backgrounds off' : 'Turn video backgrounds on'}
+          title={
+            videoToggle.on
+              ? t('discover.promoBanner.videoOff', { defaultValue: 'Turn video backgrounds off' })
+              : t('discover.promoBanner.videoOn', { defaultValue: 'Turn video backgrounds on' })
+          }
+          aria-label={
+            videoToggle.on
+              ? t('discover.promoBanner.videoOff', { defaultValue: 'Turn video backgrounds off' })
+              : t('discover.promoBanner.videoOn', { defaultValue: 'Turn video backgrounds on' })
+          }
           aria-pressed={videoToggle.on}
           onClick={videoToggle.onToggle}
         >

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.games.xenia_profiles import Roster
 from utils.logging_config import get_logger
 
 logger = get_logger("games_emu_host")
@@ -128,6 +129,9 @@ class EmuHostHandle:
     serialization_verified: bool = True
     requested_run_ahead: int = 0
     hls_dir: Path | None = None
+    watch_rtc: bool = False
+    player_rtc: bool = False
+    roster: Roster | None = None
     native_proc: subprocess.Popen | None = field(default=None, repr=False)
     # why this session isn't on the native host, in words for the play page
     # ("" when it is): no host on this server, no core file, or the host's
@@ -281,7 +285,15 @@ class EmuHostHandle:
         }
 
     def negotiate_webrtc_offer(
-        self, sdp: str, sdp_type: str = "offer", ice_servers: list[dict[str, Any]] | None = None
+        self,
+        sdp: str,
+        sdp_type: str = "offer",
+        ice_servers: list[dict[str, Any]] | None = None,
+        audio_sync: bool = True,
+        native_sync: bool = False,
+        port_range: tuple[int, int] | None = None,
+        wan: bool = False,
+        pixel_scale: bool = False,
     ) -> dict[str, Any]:
         """Forward browser WebRTC SDP offer to the native sidecar (libdatachannel)."""
         if not self.is_native:
@@ -296,6 +308,13 @@ class EmuHostHandle:
             sdp=sdp,
             type=sdp_type,
             ice_servers=ice_servers or [],
+            # false: the sound in a stream of its own, no lip sync holding the picture back
+            audio_sync=bool(audio_sync),
+            native_sync=bool(native_sync and audio_sync),
+            # the published UDP range to stream from (#2852); an older host ignores it
+            **({"port_range": list(port_range)} if port_range else {}),
+            **({"wan": True} if wan else {}),
+            **({"pixel_scale": True} if pixel_scale else {}),
         )
 
     def add_webrtc_ice(self, candidate: str, mid: str = "") -> dict[str, Any]:
@@ -348,7 +367,7 @@ class EmuHostHandle:
             )
         return {"accepted": True, "slot": slot, "epoch": self.handoff_epoch}
 
-    def transition_driver(self, new_epoch: int) -> None:
+    def transition_driver(self, new_epoch: int, guest: int = 0) -> None:
         """Advance handoff_epoch and inject one all-inputs-zeroed frame (§8 Invariant #1)."""
         self.handoff_epoch = int(new_epoch)
         for st in self.slots.values():
@@ -356,12 +375,13 @@ class EmuHostHandle:
             st.axes = (0, 0, 0, 0)
             st.last_seq = 0
         self.zero_frames_injected += 1
-        self.send_rpc("handoff", epoch=self.handoff_epoch)
+        self.send_rpc("handoff", epoch=self.handoff_epoch, guest=guest)
 
-    def bind_slot(self, slot: int) -> None:
+    def bind_slot(self, slot: int, profile: int = 0) -> None:
         if slot in self.slots:
             self.slots[slot].bound = True
-            self.send_rpc("bind_slot", slot=slot)
+            self.slots[slot].last_seq = 0
+            self.send_rpc("bind_slot", slot=slot, profile=profile)
 
     def unbind_slot(self, slot: int) -> None:
         if slot in self.slots and slot != 1:
@@ -444,37 +464,51 @@ class EmuHostHandle:
         self.active_disc_index = max(0, int(disc_index))
         self.send_rpc("swap_disc", disc_index=self.active_disc_index)
 
-    def hls_playlist_m3u8(self) -> str:
-        """Return live fMP4/LL-HLS playlist from the sidecar when ready, else stub playlist."""
-        base_url = f"/api/games/sessions/{self.session_id}/hls"
-        if self.hls_dir is not None:
-            live = self.hls_dir / "index.m3u8"
-            if live.is_file():
-                try:
-                    raw = live.read_text(encoding="utf-8")
-                    out_lines: list[str] = []
-                    for line in raw.splitlines():
-                        stripped = line.strip()
-                        if stripped.startswith("#EXT-X-MAP:URI=\"") and stripped.endswith("\""):
-                            fname = stripped[len('#EXT-X-MAP:URI="'):-1]
-                            fname = Path(fname).name
-                            out_lines.append(f'#EXT-X-MAP:URI="{base_url}/{fname}"')
-                        elif stripped and not stripped.startswith("#") and "/" not in stripped:
-                            out_lines.append(f"{base_url}/{stripped}")
-                        else:
-                            out_lines.append(line)
-                    return "\n".join(out_lines) + "\n"
-                except OSError as exc:
-                    logger.debug("Could not read live HLS playlist for %s: %s", self.session_id, exc)
-        return (
-            "#EXTM3U\n"
-            "#EXT-X-VERSION:7\n"
-            "#EXT-X-TARGETDURATION:2\n"
-            "#EXT-X-MEDIA-SEQUENCE:1\n"
-            f'#EXT-X-MAP:URI="{base_url}/init.mp4"\n'
-            "#EXTINF:2.000,\n"
-            f"{base_url}/seg_00000.m4s\n"
-        )
+    def hls_playlist_m3u8(self, timeout: float = 5.0) -> str | None:
+        """Wait for the muxer's first complete segment without inventing sequence numbers."""
+        if self.hls_dir is None:
+            return None
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                playlist = self._live_playlist()
+                if playlist:
+                    return playlist
+            except OSError:
+                # The muxer may rotate a segment between reading and checking it.
+                pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            time.sleep(min(remaining, 0.1))
+
+    def _live_playlist(self) -> str | None:
+        assert self.hls_dir is not None
+        raw = (self.hls_dir / "index.m3u8").read_text(encoding="utf-8")
+        # The last watcher leaving closes the muxer. Its final playlist remains
+        # on disk until a new watcher gets a fresh segment.
+        if not raw.startswith("#EXTM3U") or "#EXT-X-ENDLIST" in raw:
+            return None
+        base = f"/api/games/sessions/{self.session_id}/hls"
+        lines = []
+        has_init = has_media = False
+        for line in raw.splitlines():
+            line = line.strip()
+            is_map = line.startswith('#EXT-X-MAP:URI="') and line.endswith('"')
+            if not is_map and (not line or line.startswith("#")):
+                lines.append(line)
+                continue
+            name = Path(line[len('#EXT-X-MAP:URI="'):-1] if is_map else line).name
+            path = self.resolve_hls_segment(name)
+            if path is None or not path.stat().st_size:
+                return None
+            if is_map:
+                has_init = True
+                lines.append(f'#EXT-X-MAP:URI="{base}/{name}"')
+            else:
+                has_media = True
+                lines.append(f"{base}/{name}")
+        return "\n".join(lines) + "\n" if has_init and has_media else None
 
     def resolve_hls_segment(self, filename: str) -> Path | None:
         """Safely resolve a single HLS segment or init file inside ``self.hls_dir``."""
@@ -509,6 +543,7 @@ NO_CORE_REASON = "The emulator core for this system isn't downloaded. Get it in 
 
 _SYSTEM_WORDS = {
     "ps2": "PlayStation 2", "n64": "Nintendo 64", "dc": "Dreamcast",
+    "ps3": "PS3", "xbox": "Xbox", "xbox360": "Xbox 360",
     "gc": "GameCube", "psp": "PSP",
 }
 
@@ -533,6 +568,22 @@ def reason_code(reason: str) -> str:
     if "can't render 3D" in reason:
         return "needs_3d"
     return "host_failed"
+
+
+_ON_WINDOWS = os.name == "nt"
+
+
+def _raise_priority(pid: int) -> None:
+    """the emulator a step above everything else on a windows server
+    (ABOVE_NORMAL): a background job's ffmpeg never takes its core. not on
+    linux, where raising a process takes root"""
+    if not _ON_WINDOWS:
+        return
+    try:
+        import psutil
+        psutil.Process(pid).nice(psutil.ABOVE_NORMAL_PRIORITY_CLASS)
+    except Exception as exc:  # noqa: BLE001 - it runs at normal priority, as before
+        logger.debug("emu-host %s keeps normal priority: %s", pid, exc)
 
 
 def _drain_stderr(proc: subprocess.Popen, tail: deque, session_id: str) -> None:
@@ -572,14 +623,52 @@ def _core_renders_3d(core_id: str) -> bool:
     return bool(spec and spec.renders_3d)
 
 
-def _host_has_3d(first_line: str) -> bool:
+def _host_renderers(first_line: str) -> list[str]:
     """a host with 3D rendering says so in its answer ({"caps": {"hw_render": [...]}})"""
     try:
         got = json.loads(first_line) if first_line else None
     except ValueError:
-        return False
+        return []
     caps = got.get("caps") if isinstance(got, dict) else None
-    return bool(isinstance(caps, dict) and caps.get("hw_render"))
+    renderers = caps.get("hw_render") if isinstance(caps, dict) else None
+    return renderers if isinstance(renderers, list) else []
+
+
+def host_has_vulkan() -> bool:
+    binary = resolve_emu_host_binary()
+    if not binary:
+        return False
+    try:
+        probe = subprocess.run(
+            [str(binary.resolve()), "--caps"], stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, errors="replace", timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return probe.returncode == 0 and "vulkan" in _host_renderers(probe.stdout)
+
+
+_VULKAN_CACHE: dict[tuple[str, float], bool] = {}
+
+
+def host_vulkan_cached() -> bool:
+    """host_has_vulkan, asked once per game host build: the cores list asks on
+    every load and the probe starts the host"""
+    binary = resolve_emu_host_binary()
+    if not binary:
+        return False
+    try:
+        key = (str(binary), binary.stat().st_mtime)
+    except OSError:
+        return False
+    if key not in _VULKAN_CACHE:
+        _VULKAN_CACHE.clear()
+        _VULKAN_CACHE[key] = host_has_vulkan()
+    return _VULKAN_CACHE[key]
+
+
+def _host_has_3d(first_line: str) -> bool:
+    return bool(_host_renderers(first_line))
 
 
 def _host_exit_reason(proc: subprocess.Popen, tail: deque, first_line: str = "") -> str:
@@ -644,7 +733,9 @@ def spawn_emu_host(
     allow_native: bool = True,
     stream_height: int | None = None,
     bitrate_kbps: int | None = None,
+    high_quality: bool = False,
     core_options: dict[str, str] | None = None,
+    roster: Roster | None = None,
 ) -> EmuHostHandle:
     """Spawn a per-session native emu-host binary when available, else control simulator."""
     proc: subprocess.Popen | None = None
@@ -659,11 +750,21 @@ def spawn_emu_host(
             reason = NO_CORE_REASON
         if binary is not None and Path(core_path).is_file():
             hls_dir = Path(tempfile.mkdtemp(prefix=f"soulsync_hls_{session_id[:12]}_"))
-            # every path whole: the host runs from its own folder (its DLLs sit
+            # Xenia Edge reads config/<disc title ID>.config.toml relative to
+            # its working directory. Keep controller sign-ins per SoulSync
+            # profile, never in the shared host installation.
+            work_dir = binary.resolve().parent
+            if core_id == "xenia_edge" and system_dir:
+                xenia_dir = Path(system_dir).resolve() / "Xenia-Edge"
+                if roster is not None:
+                    work_dir = roster.directory.resolve()
+                elif (xenia_dir / "config").is_dir():
+                    work_dir = xenia_dir
+            # every path whole: the host normally runs from its own folder (its DLLs sit
             # beside it), where a relative one points nowhere. the PS2 core
             # looked for its BIOS under the host's folder and refused FF X
             cmd = [
-                str(binary),
+                str(binary.resolve()),
                 "--core", _whole(core_path),
                 "--rom", _whole(rom_launch_path),
                 "--hls-dir", str(hls_dir),
@@ -677,6 +778,8 @@ def spawn_emu_host(
                 cmd.extend(["--sram-path", _whole(sram_path)])
             if stream_height:
                 cmd.extend(["--scale-height", str(int(stream_height))])
+            if high_quality:
+                cmd.append("--high-quality")
             if bitrate_kbps:
                 cmd.extend(["--bitrate-kbps", str(int(bitrate_kbps))])
             if core_options:
@@ -694,8 +797,7 @@ def spawn_emu_host(
                     encoding="utf-8",
                     errors="replace",
                     bufsize=1,
-                    # its folder first: a Windows build's DLLs sit beside it
-                    cwd=str(binary.resolve().parent),
+                    cwd=str(work_dir),
                     # no console window flashing up on a Windows server
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
@@ -704,12 +806,14 @@ def spawn_emu_host(
                 reason = f"The game host couldn't start: {exc}"
                 proc = None
             if proc is not None:
+                _raise_priority(proc.pid)
                 drain = threading.Thread(
                     target=_drain_stderr, args=(proc, tail, session_id),
                     name=f"emu-host-stderr-{session_id[:8]}", daemon=True,
                 )
                 drain.start()
-                ready, first, timed_out = _await_ready(proc, HOST_READY_TIMEOUT_S)
+                timeout = max(180, HOST_READY_TIMEOUT_S) if core_id == "rpcs3" else HOST_READY_TIMEOUT_S
+                ready, first, timed_out = _await_ready(proc, timeout)
                 if not ready:
                     if not timed_out:
                         # it answered (its own error line) or its output ended: it's on its way out
@@ -722,7 +826,9 @@ def spawn_emu_host(
                         reason = _host_exit_reason(proc, tail, first)
                         # a 3D core refuses the game on a host that has no 3D
                         # to give it: say that, not the core's bare refusal
-                        if _LOAD_REFUSED in reason and _core_renders_3d(core_id) and not _host_has_3d(first):
+                        if core_id == "xenia_edge" and "vulkan" not in _host_renderers(first):
+                            reason = "Xbox 360 requires a Vulkan-enabled game host and Vulkan 1.1 GPU driver."
+                        elif _LOAD_REFUSED in reason and _core_renders_3d(core_id) and not _host_has_3d(first):
                             reason = needs_3d_reason(system_code)
                     else:
                         proc.kill()
@@ -731,7 +837,7 @@ def spawn_emu_host(
                         except subprocess.TimeoutExpired:
                             pass
                         reason = (
-                            f"The game host didn't start within {int(HOST_READY_TIMEOUT_S)} s."
+                            f"The game host didn't start within {int(timeout)} s."
                             + (f" Last: {tail[-1]}" if tail else "")
                         )
                     logger.warning("emu-host for %s failed to start: %s", session_id[:8], reason)
@@ -740,6 +846,7 @@ def spawn_emu_host(
                 shutil.rmtree(hls_dir, ignore_errors=True)
                 hls_dir = None
 
+    caps = (json.loads(first).get("caps") or {}) if proc is not None else {}
     return EmuHostHandle(
         session_id=session_id,
         system_code=system_code,
@@ -750,6 +857,9 @@ def spawn_emu_host(
         requested_run_ahead=requested_run_ahead,
         hls_dir=hls_dir,
         native_proc=proc,
+        watch_rtc=bool(caps.get("watch_rtc")),
+        player_rtc=bool(caps.get("player_rtc")),
+        roster=roster if proc is not None else None,
         unavailable_reason=reason if proc is None else "",
         _stderr_tail=tail,
     )

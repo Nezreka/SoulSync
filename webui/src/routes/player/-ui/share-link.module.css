@@ -1,0 +1,105 @@
+/* the one-time link sheet; the title card and main button are the send sheet's */
+
+.url {
+  width: 100%;
+  height: calc(var(--u) * 2.6);
+  margin-top: calc(var(--u) * 1);
+  padding: 0 calc(var(--u) * 0.9);
+  overflow: hidden;
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-md);
+  background: var(--elev-a06);
+  color: var(--pl-text);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.warn {
+  margin-top: calc(var(--u) * 0.8);
+  padding: calc(var(--u) * 0.8) calc(var(--u) * 0.9);
+  border-radius: var(--radius-md);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--pl-text-2);
+  line-height: 1.5;
+}
+
+.warn b {
+  color: var(--pl-text);
+}
+
+.rules {
+  display: grid;
+  gap: calc(var(--u) * 0.4);
+  margin-top: calc(var(--u) * 1);
+  padding-left: calc(var(--u) * 1.1);
+  color: var(--pl-text-2);
+  line-height: 1.5;
+}
+
+.end {
+  height: calc(var(--u) * 2.5);
+  padding: 0 calc(var(--u) * 1.2);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a10);
+  color: var(--pl-text);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.end:hover:not(:disabled) {
+  background: var(--elev-a16);
+}
+
+.end:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* the list in settings */
+.link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: calc(var(--u) * 1);
+  align-items: center;
+  padding: calc(var(--u) * 0.8) calc(var(--u) * 1);
+}
+
+.link + .link {
+  border-top: 1px solid var(--line-a08);
+}
+
+.link[data-state='ended'] {
+  opacity: 0.55;
+}
+
+.art {
+  display: block;
+  width: calc(var(--u) * 3);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  background: var(--elev-a06);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.15);
+  min-width: 0;
+}
+
+.name {
+  overflow: hidden;
+  color: var(--pl-text);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.about {
+  font-weight: 400;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.85);
+}

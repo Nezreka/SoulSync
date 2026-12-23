@@ -161,6 +161,20 @@ def _seed_task(task_id='t1', status='pending', track_info=None, **extra):
 # Early-return guards
 # ---------------------------------------------------------------------------
 
+def test_the_track_judged_against_carries_its_isrc():
+    """a store row with the same isrc may be a few seconds off (validation)"""
+    judged = []
+    _seed_task(track_info={
+        'id': 'sp-1', 'name': 'Money', 'artists': ['Pink Floyd'], 'album': 'DSOTM',
+        'duration_ms': 383000, 'external_ids': {'isrc': 'GBN9Y1100082'},
+    })
+    deps, _ = _build_deps(
+        soulseek=_FakeClient(results=[object()]), matching=_FakeMatchEngine(queries=['pink floyd money']),
+        get_valid_candidates=lambda results, track, query, profile_id=None: judged.append(track) or [])
+    tw.download_track_worker('t1', 'b1', deps)
+    assert judged and judged[0].isrc == 'GBN9Y1100082'
+
+
 def test_existing_wishlist_track_without_duration_can_start_hifi_download(monkeypatch):
     from core.downloads import validation
     from core.download_plugins.types import TrackResult

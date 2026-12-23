@@ -21,7 +21,7 @@ Paste a Spotify, Apple Music, Deezer or MusicBrainz link (or a MusicBrainz id) i
 
 ## Result categories
 
-- **In Your Library** — matches already in your collection, marked with ownership badges
+- **In Your Library** — the artists, albums and songs you have, there before the source has answered. Play an album or a song right from it. Several words match across title and artist ("abbey road beatles"), a song you name comes first, then what you play most. Its own pill lists them all. An album you have complete isn't listed again under the source's results
 - **Artists** — artist cards with images and genre tags
 - **Albums** — full albums with cover art, year, and track count
 - **Singles & EPs** — shorter releases grouped separately
@@ -48,6 +48,8 @@ Paste a Spotify, Apple Music, Deezer or MusicBrainz link (or a MusicBrainz id) i
             lede: 'Query your download sources directly and see exactly what files are available — format, bitrate, uploader, and availability.',
             body: `
 Switch to the **Files** tab to query your configured download source directly. Instead of metadata-first results, you see the raw files available with full detail: format, bitrate, quality score, file size, uploader name, upload speed, and availability. A source chip row above the results lets you pick which configured source to search; with nothing picked, the search uses the orchestrator's default — your single source, or the first source in your hybrid chain.
+
+**YouTube on the Files tab.** Pick YouTube as the source and you get YouTube Music's catalog songs first, then the plain videos the catalog doesn't list: a live set, a session, a performance that only exists on someone's channel. Each video shows once. Or paste a YouTube video or playlist link into the box to see exactly that video. YouTube downloads are always audio only, and **Download** opens the usual chooser: as-is, matched to a release, or **Tag it yourself** (type the artist, title and album, and the file lands on that artist's page).
 
 ## Filters
 
@@ -162,13 +164,14 @@ If a download fails — or no suitable file is found — you can open the cached
 After a file finishes downloading, it moves through an automatic pipeline before appearing in your library:
 
 ::: steps
-1. **AcoustID fingerprint verification** — if AcoustID is configured, the file is fingerprinted and compared against the expected track. Title and artist are fuzzy-matched (title ≥ 70% similarity, artist ≥ 60%). Files that fail verification are **quarantined** instead of added to your library. AcoustID is skipped for streaming sources (Tidal, Qobuz, Deezer, HiFi) since those download by exact track ID — but streaming search results are still verified by artist/title matching *before* download to prevent wrong-track matches.
-2. **Metadata tagging** — the file is tagged with official metadata: title, artist, album artist, album, track and disc numbers, year, genre, and composer. Tags are written with Mutagen (supports MP3, FLAC, OGG, M4A).
-3. **Cover art embedding** — album artwork is downloaded from the metadata source and embedded directly into the audio file.
-4. **File organization** — the file is renamed and moved to your output path following customizable templates. Separate templates exist for albums, singles, and playlists. Available variables include \`$artist\`, \`$album\`, \`$title\`, \`$track\`, \`$year\`, \`$quality\`, and \`$albumtype\` (resolves to Album, Single, EP, or Compilation). For **multi-disc albums**, a \`Disc N/\` subfolder is created automatically when the album has more than one disc — or use \`$disc\` (zero-padded "01") / \`$discnum\` (unpadded "1") in your template for manual control. Both drop out on a single-disc album, so its files are not stamped "01-". If you want the disc on every album, one disc or five, use \`$discalways\` ("01") or \`$discnumalways\` ("1").
-5. **Lyrics (LRC)** — synced lyrics are fetched from the LRClib API and saved as \`.lrc\` sidecar files next to the audio. Compatible players (foobar2000, MusicBee, Plex, etc.) display time-synced lyrics automatically, falling back to plain-text lyrics when synced versions aren't available.
-6. **Lossy copy** — if enabled in settings, a lower-bitrate copy is created alongside the original (useful for mobile device syncing).
-7. **Media server scan** — your media server (Plex/Jellyfin) is notified to scan for the new file. Navidrome auto-detects changes.
+1. **Damage check** — the file is read once from start to end, in any format. One that broke off or got scrambled has sound missing, even when its size and length look right: it's **quarantined** and the next candidate is tried. A file with a small fault that still plays in full is kept. Files you import yourself aren't checked. **Settings > Quality > Checks and imports** turns it off.
+2. **AcoustID fingerprint verification** — if AcoustID is configured, the file is fingerprinted and compared against the expected track. Title and artist are fuzzy-matched (title ≥ 70% similarity, artist ≥ 60%). Files that fail verification are **quarantined** instead of added to your library. AcoustID is skipped for streaming sources (Tidal, Qobuz, Deezer, HiFi) since those download by exact track ID — but streaming search results are still verified by artist/title matching *before* download to prevent wrong-track matches.
+3. **Metadata tagging** — the file is tagged with official metadata: title, artist, album artist, album, track and disc numbers, year, genre, and composer. Tags are written with Mutagen (supports MP3, FLAC, OGG, M4A).
+4. **Cover art embedding** — album artwork is downloaded from the metadata source and embedded directly into the audio file.
+5. **File organization** — the file is renamed and moved to your output path following customizable templates. Separate templates exist for albums, singles, and playlists. Available variables include \`$artist\`, \`$album\`, \`$title\`, \`$track\`, \`$year\`, \`$quality\`, and \`$albumtype\` (resolves to Album, Single, EP, or Compilation). For **multi-disc albums**, a \`Disc N/\` subfolder is created automatically when the album has more than one disc — or use \`$disc\` (zero-padded "01") / \`$discnum\` (unpadded "1") in your template for manual control. Both drop out on a single-disc album, so its files are not stamped "01-". If you want the disc on every album, one disc or five, use \`$discalways\` ("01") or \`$discnumalways\` ("1").
+6. **Lyrics (LRC)** — synced lyrics are fetched from the LRClib API and saved as \`.lrc\` sidecar files next to the audio. Compatible players (foobar2000, MusicBee, Plex, etc.) display time-synced lyrics automatically, falling back to plain-text lyrics when synced versions aren't available.
+7. **Lossy copy** — if enabled in settings, a lower-bitrate copy is created alongside the original (useful for mobile device syncing).
+8. **Media server scan** — your media server (Plex/Jellyfin) is notified to scan for the new file. Navidrome auto-detects changes.
 :::
 
 ![The pipeline is configured in Settings, on the Library tab: the post-processing master toggle, cover art and lyrics options, and per-service tag embedding](settings-processing.jpg)

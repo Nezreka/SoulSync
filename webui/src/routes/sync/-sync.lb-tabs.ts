@@ -5,6 +5,8 @@
  * All pure/wire logic lives here; the tab components render it.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { MirrorPayload } from './-sync.import';
 
 /* ── JSPF unwrap (sync-listenbrainz.js 89-105 / sync-lastfm.js 65-73) ─────── */
@@ -54,17 +56,44 @@ export function unwrapJspfPlaylist(
 export type LbSubTabType = 'created_for_user' | 'user_created' | 'collaborative';
 
 export const LB_SUB_TABS: readonly { type: LbSubTabType; label: string }[] = [
-  { type: 'created_for_user', label: 'For You' },
-  { type: 'user_created', label: 'Playlists' },
-  { type: 'collaborative', label: 'Collaborative' },
+  {
+    type: 'created_for_user',
+    get label() {
+      return i18nT('sync.tabs.lbSubForYou', { defaultValue: 'For You' });
+    },
+  },
+  {
+    type: 'user_created',
+    get label() {
+      return i18nT('sync.tabs.lbSubPlaylists', { defaultValue: 'Playlists' });
+    },
+  },
+  {
+    type: 'collaborative',
+    get label() {
+      return i18nT('sync.tabs.lbSubCollaborative', { defaultValue: 'Collaborative' });
+    },
+  },
 ];
 
 /** The per-sub-tab empty copy (sync-listenbrainz.js 80-84). */
 export const LB_EMPTY_MESSAGES: Readonly<Record<LbSubTabType, string>> = {
-  created_for_user:
-    'No "For You" playlists yet. ListenBrainz publishes Weekly Exploration / Top Discoveries on its own schedule.',
-  user_created: "You haven't created any ListenBrainz playlists yet.",
-  collaborative: 'No collaborative playlists.',
+  get created_for_user() {
+    return i18nT('sync.tabs.lbEmptyForYou', {
+      defaultValue:
+        'No "For You" playlists yet. ListenBrainz publishes Weekly Exploration / Top Discoveries on its own schedule.',
+    });
+  },
+  get user_created() {
+    return i18nT('sync.tabs.lbEmptyUserCreated', {
+      defaultValue: "You haven't created any ListenBrainz playlists yet.",
+    });
+  },
+  get collaborative() {
+    return i18nT('sync.tabs.lbEmptyCollaborative', {
+      defaultValue: 'No collaborative playlists.',
+    });
+  },
 };
 
 export interface LbCategories {
@@ -125,7 +154,13 @@ export interface LbTrack {
 /** The on-demand track fetch + mapping (sync-listenbrainz.js 180-194). */
 export async function fetchLbPlaylistTracks(mbid: string): Promise<LbTrack[]> {
   const response = await fetch(`/api/discover/listenbrainz/playlist/${encodeURIComponent(mbid)}`);
-  if (!response.ok) throw new Error(`Failed to load playlist tracks (${response.status})`);
+  if (!response.ok)
+    throw new Error(
+      i18nT('sync.tabs.failedToLoadPlaylistTracks', {
+        defaultValue: 'Failed to load playlist tracks ({{status}})',
+        status: response.status,
+      }),
+    );
   const data = await response.json();
   const rows = (data.tracks || []) as {
     track_name?: string;
@@ -215,7 +250,13 @@ function ssdFamilyLabel(k: SsdKind): string {
  */
 export async function fetchSsdRecords(): Promise<{ records: SsdRecord[]; error?: string }> {
   const data = await (await fetch('/api/personalized/playlists')).json();
-  if (!data.success) return { records: [], error: String(data.error || 'Failed to load') };
+  if (!data.success)
+    return {
+      records: [],
+      error: String(
+        data.error || i18nT('sync.tabs.failedToLoad', { defaultValue: 'Failed to load' }),
+      ),
+    };
   const existing = (data.playlists || []) as SsdRecord[];
   let kinds: SsdKind[] = [];
   try {
@@ -236,7 +277,9 @@ export async function fetchSsdRecords(): Promise<{ records: SsdRecord[]; error?:
   const records: SsdRecord[] = [];
   const placed = new Set<string>();
   for (const k of ordered) {
-    const group = k.requires_variant ? ssdFamilyLabel(k) : 'Discovery playlists';
+    const group = k.requires_variant
+      ? ssdFamilyLabel(k)
+      : i18nT('sync.tabs.ssdGroupDiscoveryPlaylists', { defaultValue: 'Discovery playlists' });
     const variants = k.requires_variant ? (k.variants || []).map(String) : [''];
     // a built variant the resolver no longer lists (yesterday's sixth daily
     // mix) stays in its family
@@ -344,7 +387,16 @@ export function buildSsdMirrorPayload(
     source_playlist_id: soulsyncSyntheticId(kind, variant || undefined),
     name,
     tracks: buildSsdMirrorTracks(tracks),
-    description: `Personalized ${kind}${variant ? ' · ' + variant : ''} — regenerates on Auto-Sync refresh.`,
+    description: variant
+      ? i18nT('sync.tabs.ssdDescriptionVariant', {
+          defaultValue: 'Personalized {{kind}} · {{variant}} — regenerates on Auto-Sync refresh.',
+          kind,
+          variant,
+        })
+      : i18nT('sync.tabs.ssdDescription', {
+          defaultValue: 'Personalized {{kind}} — regenerates on Auto-Sync refresh.',
+          kind,
+        }),
     owner: 'SoulSync',
     image_url: '',
   };
@@ -392,7 +444,8 @@ export function resolveLbMirrorTarget(
    *  so each keeps its own id and a numbered name */
   sameTitle = 0,
 ): LbMirrorTarget {
-  const title = rawTitle || 'ListenBrainz Playlist';
+  const title =
+    rawTitle || i18nT('sync.tabs.lbPlaylistFallback', { defaultValue: 'ListenBrainz Playlist' });
   let source = title.startsWith('Last.fm Radio:') ? 'lastfm' : 'listenbrainz';
   let sourcePlaylistId = playlistMbid;
   let name = sameTitle > 1 ? `${title} (${sameTitle})` : title;

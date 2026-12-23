@@ -158,6 +158,7 @@ def read_embedded_album_artist(file_path: str) -> Optional[str]:
     try:
         # AIFF/WAV carry raw ID3 the easy view can't map (#1920)
         from core.metadata.easy_tags import open_easy
+        from core.text.release_folder import artist_among
         audio = open_easy(file_path)
         if audio is None:
             return None
@@ -167,7 +168,7 @@ def read_embedded_album_artist(file_path: str) -> Optional[str]:
                 raw = raw[0] if raw else None
             if raw is None:
                 continue
-            text = str(raw).strip()
+            text = artist_among(raw)  # an album folder's name is nobody's (#2930)
             if text:
                 return text
         return None

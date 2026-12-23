@@ -169,6 +169,10 @@
   line-height: 1.45;
 }
 
+.rowHelp a {
+  color: var(--accent-light-ink);
+}
+
 /* segmented control */
 .segGroup {
   display: flex;

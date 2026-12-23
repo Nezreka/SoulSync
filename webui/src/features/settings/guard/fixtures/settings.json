@@ -241,7 +241,7 @@
     "retries_per_query": 7,
     "retry_exhaustive": true,
     "retry_next_candidate_on_mismatch": true,
-    "verify_flac_decode": true,
+    "verify_decode": true,
     "version_mismatch_min_count": 3
   },
   "prowlarr": {
@@ -315,6 +315,8 @@
     "cookies_file": "/config/cookies.txt",
     "download_delay": 5,
     "transcode_bitrate": "320",
-    "transcode_codec": "opus"
+    "transcode_codec": "opus",
+    "ytdlp_auto_update": false,
+    "ytdlp_channel": "nightly"
   }
 }

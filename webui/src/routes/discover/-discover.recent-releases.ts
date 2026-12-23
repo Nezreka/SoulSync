@@ -1,3 +1,4 @@
+import { t as i18nT } from '@/i18n';
 import { browserSafeImageUrl } from '@/platform/artwork-thumb';
 
 /**
@@ -65,7 +66,10 @@ export function recentAlbumId(album: RecentAlbum, source: string): string | unde
 
 /** `No ${source} album ID available` (11502) — names the source that failed. */
 export function recentNoIdMessage(source: string): string {
-  return `No ${source} album ID available`;
+  return i18nT('discover.recentReleases.noAlbumId', {
+    defaultValue: 'No {{source}} album ID available',
+    source,
+  });
 }
 
 /** `discover_album_${albumId}` (11543) — the prefix the download bar keys on. */

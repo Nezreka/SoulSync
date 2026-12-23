@@ -1457,6 +1457,7 @@ class NavidromeClient(MediaServerBase):
                         path, {'path': path, 'favorite': False,
                                'rating': None, 'in_playlist': False})
                     entry['in_playlist'] = True
+                    entry.setdefault('playlists', []).append(str(playlist.get('name') or ''))
 
             if ok:
                 signals[str(username)] = list(per_track.values())

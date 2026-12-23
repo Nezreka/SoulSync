@@ -28,7 +28,8 @@ from core.idle_executor import IdleThreadPool
 # windows (utils/localhost_connect.py)
 from utils.localhost_connect import install as _install_localhost_connect
 _install_localhost_connect()
-from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay
+from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay, swap_in_staged as _swap_in_ytdlp
+_swap_in_ytdlp()
 _activate_ytdlp_overlay()
 from core.webui.mimetypes_fix import corrected_script_content_type, ensure_web_mimetypes
 # Register correct web-asset MIME types before the app serves anything — a bad OS
@@ -39,9 +40,17 @@ from flask import Flask, abort, render_template, request, jsonify, redirect, sen
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from utils.logging_config import SafeFormatter as _SafeFormatter, app_log_path, get_logger, redact as _redact_log_line, setup_logging
 from utils.async_helpers import run_async
+from core.audio_files import MUSIC_EXTENSIONS
 from mutagen.flac import FLAC
 from mutagen.mp4 import MP4
 from mutagen.oggvorbis import OggVorbis
+
+# files an older version kept in the app folder's database/ (the video and
+# audiobook databases, the encryption key, their backups) move into the data
+# folder before anything opens them: an update replaces the app folder on a
+# native install (core/data_dir.py)
+from core.data_dir import run_startup_migration as _run_data_migration
+_data_migration = _run_data_migration()
 
 # a full restore uploaded on the Backups page is swapped in here, before
 # the settings open the music database (core/backup_bundle_boot.py)
@@ -57,10 +66,14 @@ _log_level = config_manager.get('logging.level', 'INFO')
 _log_path = app_log_path(config_manager.get('logging.path', 'logs/app.log'))
 _log_dir = Path(_log_path).parent
 logger = setup_logging(_log_level, _log_path)
+if _data_migration and (_data_migration["moved"] or _data_migration["conflicts"] or _data_migration["errors"]):
+    logger.warning("data folder: moved %d, conflicts %d, errors %d (details above and in System Health): %s",
+                   len(_data_migration["moved"]), len(_data_migration["conflicts"]),
+                   len(_data_migration["errors"]), _data_migration)
 
 # App version — single source of truth for backup metadata, system-info, update check, etc.
 # Semver: MAJOR.MINOR.PATCH. Bump at each dev→main release.
-_SOULSYNC_BASE_VERSION = "3.7.3"
+_SOULSYNC_BASE_VERSION = "3.7.4"
 
 def _build_version_string():
     """Append short commit hash to version when available (e.g. 2.35+abc1234)."""
@@ -174,17 +187,24 @@ from core.wishlist.state import (
 from core.imports.album_naming import resolve_album_group as _resolve_album_group
 from core.imports.paths import artist_letter as _shared_artist_letter
 from core.imports.paths import (
+    _HeldValues,
+    _naming_modes,
+    _split_rendered_path,
     apply_artist_facts,
     apply_content_rating,
     colon_replacement_mode,
     illegal_character_replacement_mode,
+    is_multi_disc,
     lidarr_clean_value,
+    lidarr_track_title,
+    medium_count,
     replace_lidarr_characters,
     substitute_lookalikes,
+    template_uses_disc_family,
     title_the,
     unicode_substitution_enabled,
 )
-from core.text.colons import replace_colons
+from core.text.colons import lidarr_smart_colons, replace_colons
 from core.imports.collab_artist import collab_primary
 from core.library2.artist_lookup import credit_knowledge
 from core.imports.album import build_album_import_match_payload
@@ -320,6 +340,21 @@ app = Flask(
     template_folder=os.path.join(base_dir, 'webui'),
     static_folder=os.path.join(base_dir, 'webui', 'static')
 )
+
+
+from core.data_dir import LegacyDataNotMoved as _LegacyDataNotMoved
+
+
+@app.errorhandler(_LegacyDataNotMoved)
+def _legacy_data_not_moved(err):
+    # a side whose database is still in the app folder: say where, never 500
+    return jsonify({"error": str(err), "code": "data_not_moved"}), 503
+
+# The catalogs go into the document as window.__I18N__, and the bundle is the one
+# place where unescaped UTF-8 is worth it — escaped Cyrillic tripled the payload.
+# It is serialised in `_inject_shell_i18n`, not via `app.json`: making the whole
+# app skip escaping breaks every response that carries a filename Linux hands back
+# as surrogate escapes, because those cannot be encoded at all.
 
 # The browser's media engine buffers audio in bursts: it opens a Range
 # request, kills it once its internal buffer is full, and re-requests as
@@ -587,6 +622,23 @@ def _accent_on_light_rgb(hue, saturation, lightness):
     return (17, 20, 27)
 
 
+def _relative_luminance(rgb):
+    def _lin(c):
+        v = c / 255.0
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * _lin(rgb[0]) + 0.7152 * _lin(rgb[1]) + 0.0722 * _lin(rgb[2])
+
+
+def _on_accent_rgb(rgb):
+    """text on a solid accent fill (the sidebar badges, #2822): black or
+    white, whichever reads better. one of them always clears 4.5:1.
+    init.js accentInk is the same rule for an accent picked live."""
+    lum = _relative_luminance(rgb)
+    on_white = 1.05 / (lum + 0.05)
+    on_black = (lum + 0.05) / 0.05
+    return (255, 255, 255) if on_white >= on_black else (0, 0, 0)
+
+
 def _initial_appearance_context():
     preset = config_manager.get('ui_appearance.accent_preset', '#1db954')
     custom = config_manager.get('ui_appearance.accent_color', '#1db954')
@@ -607,12 +659,14 @@ def _initial_appearance_context():
     light = _hsl_to_rgb(hue, saturation, min(lightness + 0.16, 0.95))
     neon = _hsl_to_rgb(hue, min(saturation + 0.1, 1.0), min(lightness + 0.30, 0.95))
     on_light = _accent_on_light_rgb(hue, saturation, lightness)
+    on_accent = _on_accent_rgb((r, g, b))
     return {
         'initial_accent_color': accent,
         'initial_accent_rgb': f'{r}, {g}, {b}',
         'initial_accent_light_rgb': f'{light[0]}, {light[1]}, {light[2]}',
         'initial_accent_neon_rgb': f'{neon[0]}, {neon[1]}, {neon[2]}',
         'initial_accent_on_light_rgb': f'{on_light[0]}, {on_light[1]}, {on_light[2]}',
+        'initial_on_accent_rgb': f'{on_accent[0]}, {on_accent[1]}, {on_accent[2]}',
         'initial_particles_enabled': particles_enabled,
         'initial_worker_orbs_enabled': worker_orbs_enabled,
         'initial_reduce_effects': reduce_effects,
@@ -709,9 +763,13 @@ def _inject_boot_profile():
     nobody's picked yet, and the page then waits for init.js."""
     from core.security.session_profile import boot_profile
     from core.permissions import can as _can
+    from core import sides
     return {'boot_profile': boot_profile(getattr(g, 'profile_id', None),
                                          lambda pid: get_database().get_profile(pid),
-                                         can=lambda perm: _can(None, perm))}
+                                         can=lambda perm: _can(None, perm)),
+            # the sides off for the whole server (#2783), so a deep link into
+            # one lands on its turned-off page from the first frame
+            'sides_off': sides.off_sides()}
 
 # --- Flask Session Setup (for multi-profile support) ---
 import secrets as _secrets
@@ -798,61 +856,111 @@ MEMBER_SOCKET_ROOM = 'role:member'
 # name on every room message and toasting the refusal (#2191)
 CHAT_SOCKET_ROOM = 'perm:chat'
 set_activity_toast_emitter(_emit_activity_toast)
-# Live overlay-apply progress → 'overlay:progress' socket events (bell + panel).
-from core.video.overlays.service import set_overlay_progress_emitter as _set_overlay_emit
-_set_overlay_emit(socketio.emit)
-# Live collection-cleanup progress → 'collections:cleanup' socket events (studio).
-from core.video.collections.server_cleanup import set_cleanup_progress_emitter as _set_cleanup_emit
-_set_cleanup_emit(socketio.emit)
-# Live collection-sync progress → 'collections:sync' socket events (bell + studio).
-from core.video.collections.sync_job import set_sync_progress_emitter as _set_colsync_emit
-_set_colsync_emit(socketio.emit)
-# Live artwork-refresh progress → 'collections:artwork' socket events (bell + studio).
-from core.video.collections.poster_gen import set_artwork_progress_emitter as _set_colart_emit
-_set_colart_emit(socketio.emit)
-# Live bulk-metadata progress → 'video:bulk' socket events (bell + library bar).
-from core.video.bulk_ops import set_bulk_progress_emitter as _set_bulk_emit
-_set_bulk_emit(socketio.emit)
-# #2523: video's background work stops when nobody uses the video side and an
-# admin paused it (the #1909 switch podcasts and audiobooks already had). the
-# video jobs below and the video server lookup ask this before any work.
-# core/video can't read the music db, so the check is handed in here.
+# #2783: a side nobody uses doesn't load at all. it's off for the server when
+# every profile hid it and an admin paused its jobs (the #1909 card in
+# Settings > Appearance); then none of its workers start and its modules are
+# never imported. each worker registers with core.sides, which starts it now
+# when its side is on and starts or stops it live when a switch flips.
+from core import sides as _sides
+from core import ui_features as _ui_features
+_sides.set_check(lambda side: _ui_features.side_off(get_database(), side))
+# #2523: the video jobs below and the video server lookup still ask this
+# before any work (a job started by hand while the side was on)
 try:
     from core.video import background_gate as _video_gate
-    from core import ui_features as _ui_features
-    _video_gate.set_check(lambda: _ui_features.background_paused(get_database(), "video"))
+    _video_gate.set_check(lambda: _sides.is_off("video"))
 except Exception:   # noqa: BLE001 - video then runs as it always did
     logger.exception("the video background pause couldn't be wired")
 # a setup that said music only, from before this existed: pause video once,
-# unless video is in use or an admin still shows it (core.ui_features)
+# unless video is in use or an admin still shows it (core.ui_features). an
+# install that already paused it never opens the video database for this
 try:
-    from api.video import get_video_db as _gvdb
-    _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'),
-                                  video_in_use=_video_gate.video_in_use(_gvdb()))
+    if "video" not in _ui_features.load_paused(get_database()):
+        from api.video import get_video_db as _gvdb
+        _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'),
+                                      video_in_use=_video_gate.video_in_use(_gvdb()))
 except Exception:   # noqa: BLE001 - nothing paused: video runs as it always did
     logger.warning("the music-only video pause wasn't checked", exc_info=True)
-# Video Library Maintenance (jobs & findings): live 'video:repair:progress'
-# socket events + the scheduler thread (force-runs work even when disabled).
-from core.video.repair.worker import get_video_repair_worker as _get_video_repair
-_get_video_repair().set_emitter(socketio.emit)
-_get_video_repair().start()
-# skip markers (intro / credits / recap): the background job that finds them
-# (core/video/markers/job.py). it waits for scans, syncs and anyone watching
-try:
-    from core.video.markers.job import get_job as _get_marker_job
-    _get_marker_job().start()
-except Exception:   # noqa: BLE001 - no markers is still a working server
-    logger.exception("the skip marker job didn't start")
-# video preview thumbnails (the pictures above the seek bar), library by
-# library, stepping aside for streams (core/video/preview_thumbs_job.py)
-try:
-    from core.video.preview_thumbs_job import get_job as _get_thumbs_job
-    _get_thumbs_job().start()
-except Exception:   # noqa: BLE001 - no previews is still a working server
-    logger.exception("the preview thumbnail job didn't start")
-# ai subtitles: live 'video:subtitles:ai' job progress (player, title page, settings)
-from core.video.subtitles.ai.queue import set_emitter as _set_ai_subs_emit
-_set_ai_subs_emit(socketio.emit)
+
+
+def _wire_video_emitters():
+    """the video side's live progress pushes (bell, panels, studio, player)"""
+    # overlay apply -> 'overlay:progress'
+    from core.video.overlays.service import set_overlay_progress_emitter
+    set_overlay_progress_emitter(socketio.emit)
+    # collection cleanup -> 'collections:cleanup', adoption -> 'collections:adopt'
+    from core.video.collections.server_cleanup import set_cleanup_progress_emitter
+    set_cleanup_progress_emitter(socketio.emit)
+    # collection sync -> 'collections:sync'
+    from core.video.collections.sync_job import set_sync_progress_emitter
+    set_sync_progress_emitter(socketio.emit)
+    # artwork refresh -> 'collections:artwork'
+    from core.video.collections.poster_gen import set_artwork_progress_emitter
+    set_artwork_progress_emitter(socketio.emit)
+    # server artwork refresh -> 'collections:server-art'
+    from core.video.collections.server_art import set_server_art_progress_emitter
+    set_server_art_progress_emitter(socketio.emit)
+    # bulk metadata -> 'video:bulk'
+    from core.video.bulk_ops import set_bulk_progress_emitter
+    set_bulk_progress_emitter(socketio.emit)
+    # ai subtitles -> 'video:subtitles:ai'
+    from core.video.subtitles.ai.queue import set_emitter
+    set_emitter(socketio.emit)
+
+
+def _video_repair():
+    from core.video.repair.worker import get_video_repair_worker
+    return get_video_repair_worker()
+
+
+def _start_video_repair():
+    # Video Library Maintenance (jobs & findings): live 'video:repair:progress'
+    # socket events + the scheduler thread (force-runs work even when disabled)
+    w = _video_repair()
+    w.set_emitter(socketio.emit)
+    w.start()
+
+
+def _marker_job():
+    # skip markers (intro / credits / recap): the background job that finds
+    # them (core/video/markers/job.py). it waits for scans, syncs and viewers
+    from core.video.markers.job import get_job
+    return get_job()
+
+
+def _thumbs_job():
+    # video preview thumbnails (the pictures above the seek bar), library by
+    # library, stepping aside for streams (core/video/preview_thumbs_job.py)
+    from core.video.preview_thumbs_job import get_job
+    return get_job()
+
+
+def _video_turn_on_chores():
+    """what a start does for the video side and a side turned on live would
+    otherwise wait a restart for (#2783): its notification secrets encrypted,
+    its repair jobs' automations seeded. both are idempotent"""
+    try:
+        from core.video.notifications import migrate_connections
+        from api.video import get_video_db
+        migrate_connections(get_video_db())
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not encrypt video connection secrets: %s", e)
+    _seed_repair_job_automations()
+
+
+# at boot the start does both itself (the outbox start and the automation
+# handlers); this one runs each time the side comes on after that
+_video_chores = _sides.register("video", "video turn-on chores", _video_turn_on_chores, start_now=False)
+_video_chores.running = not _sides.is_off("video")
+_sides.register("video", "video live progress", _wire_video_emitters)
+_sides.register("video", "video repair worker", _start_video_repair, lambda: _video_repair().stop(),
+                alive=lambda: _video_repair().running, module="core.video.repair.worker")
+_sides.register("video", "skip markers", lambda: _marker_job().start(), lambda: _marker_job().stop(),
+                alive=lambda: bool(_marker_job()._thread and _marker_job()._thread.is_alive()),
+                module="core.video.markers.job")
+_sides.register("video", "preview thumbnails", lambda: _thumbs_job().start(), lambda: _thumbs_job().stop(),
+                alive=lambda: bool(_thumbs_job()._thread and _thumbs_job()._thread.is_alive()),
+                module="core.video.preview_thumbs_job")
 
 # Plex PIN auth requests stored in memory for polling
 _plex_pin_requests = {}
@@ -959,7 +1067,130 @@ def _device_refusal(status, code, words):
 
 
 @app.before_request
+def _friend_server_gate():
+    """a linked friend's server (core/friends/sharing.py) asking for a title or
+    a stream: signed by its key, read only, a short list of routes, and the
+    share its admin was given. like a paired device, every gate below steps
+    aside for it (g.device_auth), and a credential of any other kind never
+    rides along"""
+    from core.friends import sharing
+    if not sharing.asks(request.headers, request.path):
+        return None
+    from core.connect.rendezvous import CONNECT_ENVIRON_KEY
+    from core.connect.server_key import server_identity
+    from database.player_database import get_player_database
+    try:
+        row, share, hidden, perms = sharing.enter(
+            request, is_connect=bool(request.environ.get(CONNECT_ENVIRON_KEY)),
+            rule=request.url_rule.rule if request.url_rule else None, player_db=get_player_database(),
+            db=get_database(), identity=server_identity(get_database(), config_manager))
+    except sharing.Turned as e:
+        return jsonify({"success": False, "error": e.code}), e.status
+    except Exception:
+        logger.exception("friend server gate failed")
+        return jsonify({"success": False, "error": "try_again"}), 503
+    from core.friends import limits
+    from core.friends import music as friend_music
+    limited = request.headers.get(limits.HEADER)
+    if limited is not None:
+        perms = limits.narrow(perms, limited)     # the visitor's own limits hold here too
+    g.request_start_monotonic = time.perf_counter()
+    g.request_start_cpu = time.thread_time()
+    sharing.become(g, row, share, hidden, perms, limited=limited is not None,
+                   viewer=str(request.headers.get(sharing.VIEWER_HEADER) or ""))
+    if request.url_rule.rule in friend_music.ROUTES:
+        from werkzeug.datastructures import ImmutableMultiDict
+        request.args = ImmutableMultiDict(friend_music.options(request.args))
+        if request.url_rule.rule == friend_music.ARTWORK:
+            with contextlib.closing(get_database()._get_connection()) as conn:
+                if not friend_music.may_open(conn, friend_music.ARTWORK, request.view_args or {}):
+                    return jsonify({"success": False, "error": "not_found"}), 404
+    if request.path.startswith(sharing.PLAY_PREFIXES):
+        args = request.view_args or {}
+        if not sharing.admit_play(g.friend_server, args.get("item_type"), args.get("item_id")):
+            return jsonify({"success": False, "error": "streams_taken",
+                            "message": "This friend's streams are all in use right now."}), 429
+    return None
+
+
+@app.after_request
+def _friend_server_scrub(response):
+    """no file paths or people in what a friend's server is told"""
+    if not g.get("friend_server"):
+        return response
+    from core.friends import limits, music
+    if response.mimetype == "application/json" and not response.is_streamed:
+        from core.friends.sharing import TITLES, scrub, title_page
+        data = json.loads(response.get_data() or b"null")
+        rule = request.url_rule.rule if request.url_rule else ""
+        if rule in TITLES and response.status_code == 200:
+            data = title_page(data)
+        if rule in music.SHAPES and response.status_code == 200:
+            try:
+                with contextlib.closing(get_database()._get_connection()) as conn:
+                    data = music.shape(conn, rule, data)
+            except Exception:
+                logger.exception("a friend's music answer couldn't be made")
+                data = None
+            if data is None:
+                response.status_code = 404
+                data = {"success": False, "error": "not_found"}
+        response.set_data(json.dumps(scrub(data)))
+    if g.friend_server.get("limited"):
+        response.headers[limits.HEADER] = limits.APPLIED
+    response.headers.pop("Set-Cookie", None)
+    return response
+
+
+@app.before_request
+def _share_link_gate():
+    """someone with a one-time link (core/player/share_links.py). a request with
+    one of a link's keys is that link's visitor and nobody else: a short list of
+    routes, GET only, and only for the titles in it. every other route refuses
+    the key, and a cookie that came along counts for nothing"""
+    from core.player import share_links
+    if not share_links.asks(request):
+        return None
+    if g.get("friend_server"):
+        return jsonify({"success": False, "error": "not_found"}), 404
+    from api.player_stream import _cast_secret
+    g.request_start_monotonic = time.perf_counter()
+    g.request_start_cpu = time.thread_time()
+    try:
+        share_links.enter(g, request, get_database(), _cast_secret())
+        # whoever's browser this is, the visitor is nobody, and leaves no cookie
+        session.clear()
+        session.modified = False
+    except share_links.Shut as e:
+        return jsonify({"success": False, "error": e.code, "message": e.words}), e.status
+    except Exception:
+        logger.exception("share link gate failed")
+        return jsonify({"success": False, "error": "try_again"}), 503
+    return None
+
+
+@app.after_request
+def _share_link_answer(response):
+    """a visitor's answers: nothing about the server or its people, and a long
+    download that stops when the link ends"""
+    visit = g.get("share_visit")
+    if not visit:
+        return response
+    from core.player import share_links
+    if response.mimetype == "application/json" and not response.is_streamed:
+        rule = request.url_rule.rule if request.url_rule else ""
+        if rule.startswith("/api/player/"):
+            response.set_data(json.dumps(share_links.tidy(rule, json.loads(response.get_data() or b"null"))))
+    elif request.path.startswith("/api/player/") and (response.is_streamed or response.direct_passthrough):
+        response.response = share_links.while_open(response.response, get_database(), visit["id"])
+    response.headers.pop("Set-Cookie", None)
+    return response
+
+
+@app.before_request
 def _device_token_gate():
+    if g.get("friend_server") or g.get("share_visit"):
+        return None
     from core.connect.device_access import OK, decide, device_access, request_token
     token = request_token(request.headers)
     # music apps (/rest, api/subsonic.py) sign in with their own parameters
@@ -1147,7 +1378,13 @@ _CONNECT_OPEN_PREFIXES = (
     "/api/devices/local/", "/api/devices/redeem", "/api/devices/reachability/",
     "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/",
     "/api/player/token-stream/", "/api/player/token-transcode/", "/api/devices/whoami",
+    "/api/friend-servers/peer/",
+    # a one-time link: its page, what its token opens, and the web app's own
+    # files (the same ones for everyone, nothing of this server's in them)
+    "/api/shared/", "/static/dist/", "/static/tokens.css", "/static/favicon.png",
 )
+# a friend's title for a header-less player, with its signed token (api/friend_place.py)
+_CONNECT_OPEN_PATTERNS = (re.compile(r"^/api/friends/\d+/api/player/token-"), re.compile(r"^/share/[\w-]+$"))
 # a cloudflare tunnel lands on the web port from cloudflared on this machine,
 # so it looks like a home visit. it gets the same rules as the connect port,
 # minus home pairing: that one answers the home network only
@@ -1165,6 +1402,8 @@ def _connect_port_gate():
     if g.get('device_auth') or g.get('help_link_auth') or g.get('profile_key') or request.method == 'OPTIONS':
         return None
     if request.path.startswith(_TUNNEL_OPEN_PREFIXES if tunnel else _CONNECT_OPEN_PREFIXES):
+        return None
+    if any(p.match(request.path) for p in _CONNECT_OPEN_PATTERNS):
         return None
     # the app's reachability probe before pairing (CandidateAddressRacer): a
     # tokenless GET here must answer 401 from the device check, not 403, or
@@ -1639,6 +1878,36 @@ def _guest_plays_only():
         return jsonify({"success": False, "error": "guest_plays_only",
                         "message": "Guests can watch and listen. Ask for your own profile to do more."}), 403
     return None
+
+
+@app.before_request
+def _side_off_refuses_work():
+    """a side that's off for the server (#2783) keeps its routes but answers
+    "turned off": the reads the dashboard and the apps share give their usual
+    shape, empty; other reads 404 and work 409, never starting anything. the
+    same whether its code was loaded at boot or not. after the sign-in
+    gates, so a stranger learns nothing."""
+    if request.method == 'OPTIONS':
+        return None
+    # setup run again saves each side's settings before it finishes; the
+    # side it was told to use comes on when it does
+    if _setup_running():
+        return None
+    shut = _sides.closed(request.method, request.path)
+    if shut is not None:
+        return jsonify(shut[0]), shut[1]
+    if request.method in ('GET', 'HEAD'):
+        side = _sides.side_for_path(request.path)
+        if (side is None or request.url_rule is None
+                or not _sides.is_off(side)):
+            return None
+        from core import side_routes
+        body, status = side_routes.off_answer(side, request.url_rule.rule, request.method)
+        return jsonify(body), status
+    refused = _sides.refuse(request.method, request.path)
+    if refused is None:
+        return None
+    return jsonify(refused), 409
 
 
 def _path_for_log(full_path):
@@ -2408,6 +2677,34 @@ playlist_pipeline_progress_states = {}
 playlist_pipeline_progress_lock = threading.Lock()
 
 
+def _seed_repair_job_automations():
+    """one system automation per repair job (#1289 item 12), music and video.
+    an off video side isn't opened for this (#2783): its rows are seeded when
+    it's turned on (the video side's turn-on chores below)"""
+    if automation_engine is None:
+        return
+    try:
+        from core.automation.migrate_repair_jobs import (
+            ensure_repair_job_automations, register_job_toggle_sink)
+        register_job_toggle_sink(
+            'video_run_repair_job',
+            lambda job_id, enabled: _video_repair().set_job_config(job_id, enabled=enabled))
+        try:
+            _video_db = None
+            if not _sides.is_off("video"):
+                from api.video import get_video_db
+                _video_db = get_video_db()
+        except Exception:
+            _video_db = None
+        _mig = ensure_repair_job_automations(
+            automation_engine, get_database(), config_manager,
+            video_db=_video_db)
+        if _mig.get("created"):
+            logger.info("Seeded %d repair-job automations", _mig["created"])
+    except Exception:
+        logger.exception("Could not seed repair-job automations")
+
+
 def _register_automation_handlers():
     """Register real SoulSync action handlers with the automation engine.
 
@@ -2494,6 +2791,8 @@ def _register_automation_handlers():
         profile_id_getter=get_current_profile_id,
         discover_callable=_discover_callable_for_registry,
     )
+    from core.playlists import source_state
+    source_state.use_registry(_playlist_source_registry)
 
     _automation_deps = AutomationDeps(
         engine=automation_engine,
@@ -2531,7 +2830,8 @@ def _register_automation_handlers():
         run_duplicate_cleaner=_run_duplicate_cleaner,
         run_repair_job_now=(
             lambda job_id, scope=None, respect_enabled=False, then_fix_safe=False: repair_worker.run_job_now(
-                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe)
+                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe,
+                scheduled=True)
             if repair_worker else None
         ),
         bulk_fix_repair_findings=(
@@ -2566,26 +2866,7 @@ def _register_automation_handlers():
     # automation engine (not the worker's staleness queue) drives scheduling.
     # Idempotent — existing rows are never clobbered.
     if automation_engine is not None:
-        try:
-            from core.automation.migrate_repair_jobs import (
-                ensure_repair_job_automations, register_job_toggle_sink)
-            from core.video.repair.worker import get_video_repair_worker
-            register_job_toggle_sink(
-                'video_run_repair_job',
-                lambda job_id, enabled: get_video_repair_worker().set_job_config(
-                    job_id, enabled=enabled))
-            try:
-                from api.video import get_video_db
-                _video_db = get_video_db()
-            except Exception:
-                _video_db = None
-            _mig = ensure_repair_job_automations(
-                automation_engine, get_database(), config_manager,
-                video_db=_video_db)
-            if _mig.get("created"):
-                logger.info("Seeded %d repair-job automations", _mig["created"])
-        except Exception:
-            logger.exception("Could not seed repair-job automations")
+        _seed_repair_job_automations()
     else:
         logger.warning(
             "Automation engine not initialized; repair-job scheduling is disabled. "
@@ -2608,7 +2889,11 @@ def _register_automation_handlers():
     # the engine — notify still works if automations are off.
     try:
         from core.video.download_events import register_event_forwarder as _reg_fw
-        from core.video.notifications import handle_event as _notify_handle
+
+        def _notify_handle(etype, data=None):
+            # the notifications module only loads when a video event fires (#2783)
+            from core.video.notifications import handle_event
+            return handle_event(etype, data)
         _reg_fw(_notify_handle)
     except Exception:
         logger.exception("Could not wire video events -> notifications")
@@ -4199,13 +4484,63 @@ def screensaver_embed():
         '<!doctype html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<title>SoulSync screensaver</title>'
-        + build_webui_vite_assets('head', dev=dev, entry=entry, import_css=True)
+        + build_webui_vite_assets('head', dev=dev, entry=entry)
         + '</head><body><div id="screensaver-root"></div>'
-        + build_webui_vite_assets('body', dev=dev, entry=entry, import_css=True)
+        + build_webui_vite_assets('body', dev=dev, entry=entry)
         + '</body></html>'
     )
     response = make_response(html)
     response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+
+@app.route('/static/screensaver/roku/<path:rel>')
+@public
+@device_playback
+def screensaver_roku_pack(rel):
+    """Soul City's pack for the TV apps (the Roku app, the Shield's native
+    saver): the art they draw it with, at stable urls. The Docker image has it
+    built in; a source install downloads the one CI built for its own source,
+    in the background at startup or on demand (core/screensaver/roku_pack.py).
+    Until it's in, every file answers 503 with what's happening"""
+    from core.screensaver import roku_pack
+    folder, state = roku_pack.locate(rel)
+    if folder is None:
+        if state['status'] == 'failed':
+            words = state.get('error') or "Soul City couldn't be fetched. It'll be tried again in a while."
+        else:
+            words = 'Soul City is on its way to this server. It will be ready in a minute or two.'
+        response = jsonify({'status': state['status'], 'error': words})
+        response.status_code = 503
+        response.headers['Retry-After'] = '30'
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+    # an app asks for art with ?v=<the pack version its city.json said>. art
+    # of another pack would land in the old index's boxes (a tile drawn
+    # stretched and off by up to 78 px on the shield), so a stale v gets 409
+    # and the version being served: the app reads city.json again first.
+    # without v (older apps) the file is served as before
+    # (the index and the manifest are always the current pack's: never refused)
+    fresh = rel in ('city.json', roku_pack.MANIFEST)
+    asked = request.args.get('v')
+    if asked and not fresh:
+        serving = (roku_pack.read_manifest(folder) or {}).get('version')
+        if serving and asked != serving:
+            response = jsonify({'status': 'stale', 'version': serving})
+            response.status_code = 409
+            response.headers['Cache-Control'] = 'no-store'
+            return response
+    # the index and the manifest change with the pack: always revalidated.
+    # the art under them is named once per pack and can be kept a while
+    music = roku_pack.music_mp3(folder, rel) if rel.endswith('.mp3') else None
+    if music is not None:
+        response = send_file(music, mimetype='audio/mpeg', max_age=3600)
+        response.headers['X-Soul-City-Pack'] = state['status']
+        return response
+    response = send_from_directory(folder, rel, max_age=0 if fresh else 3600)
+    if fresh:
+        response.headers['Cache-Control'] = 'no-cache'
+    response.headers['X-Soul-City-Pack'] = state['status']
     return response
 
 
@@ -4427,7 +4762,7 @@ def get_status():
             # don't depend on slskd being reachable — when one of these is the
             # active source, surface "connected" without probing slskd so the
             # dashboard / sidebar indicator stays green.
-            serverless_sources = ('youtube', 'hifi', 'qobuz', 'tidal', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+            serverless_sources = ('youtube', 'hifi', 'qobuz', 'tidal', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
             is_serverless = (download_mode in serverless_sources or
                              (download_mode == 'hybrid' and
                               hybrid_order and any(s in serverless_sources for s in hybrid_order)))
@@ -5266,11 +5601,17 @@ def handle_settings():
                 # saves got 401 profile_required. only this one key, only
                 # before setup is completed; /api/setup/complete clears it
                 _setup_in = new_settings.get('setup')
-                if isinstance(_setup_in, dict) and _setup_in.get('in_progress') is True \
-                        and not config_manager.get('setup.completed', False):
-                    config_manager.set('setup.in_progress', True)
+                if isinstance(_setup_in, dict) and _setup_in.get('in_progress') is True:
+                    if not config_manager.get('setup.completed', False):
+                        config_manager.set('setup.in_progress', True)
+                    else:
+                        # setup run again by an admin (?setup=1): its saves for
+                        # a side that's off get through until it finishes, or
+                        # for an hour if it never does (#2783)
+                        config_manager.set('setup.in_progress', True)
+                        config_manager.set('setup.rerun_at', time.time())
 
-                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
+                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'jackett', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
                     if service in new_settings:
                         if service == 'experimental' and isinstance(_experimental_in, dict):
                             continue
@@ -5495,10 +5836,11 @@ def prowlarr_indexers_endpoint():
     SoulSync. Returns ``[]`` if Prowlarr isn't configured / reachable.
     """
     try:
-        from core.prowlarr_client import ProwlarrClient
-        client = ProwlarrClient()
+        # prowlarr's and jackett's indexers on one card (#2860)
+        from core.indexer_client import IndexerClient
+        client = IndexerClient()
         if not client.is_configured():
-            return jsonify({"success": False, "error": "Prowlarr not configured", "indexers": []}), 200
+            return jsonify({"success": False, "error": "Set up Prowlarr or Jackett first", "indexers": []}), 200
         indexers = run_async(client.get_indexers())
         # resting: it turned down a grab with a 429 (core.prowlarr_throttle)
         from core.prowlarr_throttle import resting_indexers
@@ -5510,14 +5852,37 @@ def prowlarr_indexers_endpoint():
                 'protocol': idx.protocol,
                 'enable': idx.enable,
                 'privacy': idx.privacy,
+                'priority': idx.priority,
+                'source': (idx.capabilities or {}).get('source') or 'prowlarr',
                 'resting_until': int(resting[idx.id]) if idx.id in resting else None,
             }
             for idx in indexers
         ]
+        # Prowlarr's own order (#2858): priority 1 first, then the name
+        items.sort(key=lambda i: (i['priority'], str(i['name'] or '').lower()))
         return jsonify({"success": True, "indexers": items})
     except Exception as e:
         logger.error(f"prowlarr indexers fetch error: {e}")
         return jsonify({"success": False, "error": str(e), "indexers": []}), 500
+
+
+@app.route('/api/prowlarr/indexers/<int:indexer_id>/priority', methods=['POST'])
+@admin_only
+def prowlarr_indexer_priority_endpoint(indexer_id):
+    """Set an indexer's priority in Prowlarr itself (#2858). Body {priority}:
+    1 to 50, 1 searched and preferred first. SoulSync's release ranking reads
+    it back, so the order lives in one place."""
+    from core.indexer_client import IndexerClient
+    from core.prowlarr_client import ProwlarrSearchError
+    data = request.get_json(silent=True) or {}
+    try:
+        # a jackett indexer's priority is kept in soulsync (#2860)
+        value = IndexerClient().set_indexer_priority(indexer_id, data.get('priority'))
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except ProwlarrSearchError as e:
+        return jsonify({"success": False, "error": str(e)}), 502
+    return jsonify({"success": True, "id": indexer_id, "priority": value})
 
 
 @app.route('/api/settings/path-preview', methods=['POST'])
@@ -5706,6 +6071,24 @@ def rebuild_playlist_materialization_endpoint():
         logger.error(f"[Playlist Materialize] Rebuild endpoint failed: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
 
+SETUP_RERUN_S = 3600
+
+
+def _setup_running() -> bool:
+    """the setup wizard is saving (#2783): a first run until it completes, a
+    run again on a finished install for an hour at most, so one left open
+    doesn't keep an off side's routes open"""
+    try:
+        if not config_manager.get('setup.in_progress', False):
+            return False
+        if not config_manager.get('setup.completed', False):
+            return True
+        started = float(config_manager.get('setup.rerun_at', 0) or 0)
+        return 0 <= time.time() - started < SETUP_RERUN_S
+    except Exception:  # noqa: BLE001 - unreadable: the side stays shut
+        return False
+
+
 def _setup_finished() -> bool:
     """first-run setup is done: its flag, or a download source the user set
     up (installs from before the wizard). unreadable counts as done, the
@@ -5737,6 +6120,7 @@ def setup_complete_endpoint():
     purposes = data.get('purposes')
     config_manager.set('setup.completed', True)
     config_manager.set('setup.in_progress', False)
+    config_manager.set('setup.rerun_at', 0)
     # what setup was told soulsync is for, the dashboard checklist reads it
     if isinstance(purposes, list):
         config_manager.set('setup.purposes', [str(p) for p in purposes][:10])
@@ -5753,6 +6137,8 @@ def setup_complete_endpoint():
                                          video_in_use=video_in_use(get_video_db()))
         except Exception as e:  # noqa: BLE001 - setup still finishes, the picker can fix it
             logger.warning("setup: couldn't save visible features: %s", e)
+        # what setup turned off stops now, what it turned on starts (#2783)
+        _sides.changed()
     return jsonify({"success": True})
 
 @app.route('/api/test-connection', methods=['POST'])
@@ -7425,7 +7811,31 @@ def search_music():
     in hybrid mode (e.g. ``"soulseek"``, ``"tidal"``). When omitted, uses
     the active source (single-source mode) or the first hybrid source.
     """
-    data = request.get_json()
+    return _interactive_source_search(request.get_json(silent=True) or {})
+
+
+@app.route('/api/requests/music/pick/search', methods=['POST'])
+@signed_in
+def search_request_pick():
+    """the interactive search for one held request track (#2199, #2751): the
+    same window and verdicts as every other song search, run as the requester."""
+    data = request.get_json(silent=True) or {}
+    # the row as it is: a retype (or a pasted link) is applied by the search
+    owner, track, refused = _held_request_pick(
+        {'profile_id': data.get('profile_id'), 'track_id': data.get('track_id')})
+    if refused:
+        return refused
+    return _interactive_source_search(data, held=(owner, track))
+
+
+def _interactive_source_search(data, held=None):
+    """/api/search's body. ``held`` is ``(owner, formatted track)`` for a
+    request pick: the song is searched for and its tokens bound to the owner.
+
+    A track-scoped search (library track, download task, wishlist row, held
+    request) takes ``name``/``artist`` typed over the song's own, or a pasted
+    Tidal/Qobuz/Deezer/SoundCloud link in ``name`` (#2751: the old task
+    search's link paste and the inspector's retype live here now)."""
     query = data.get('query')
     requested_source = (data.get('source') or '').strip().lower() or None
 
@@ -7445,12 +7855,30 @@ def search_music():
         return jsonify({"error": "Unknown Library entity for this search."}), 400
     _search_ctx = _lib2_ctx
     _bind_lib2 = bool(_lib2_ctx)
-    if download_task_id:
+    _bind_profile = get_current_profile_id()
+    # why the song needs a hand, shown above the results (a failed task's error)
+    _note = ''
+    # (exact track fetched by id or None, its source id) for a pasted link (#932)
+    _linked = None
+    # the row's own title/artist (Edit search starts from them), and whether
+    # a retype can carry into the grab: a library track's grab imports into
+    # that track, so only a pasted link of the same song makes sense there
+    _edit_ctx = _lib2_ctx
+    _retype_ok = False
+    if held:
+        _bind_profile, _held_track = held
+        _search_ctx = entity_search.task_search_context(_held_track)
+        if not _search_ctx:
+            return jsonify({"error": "This request has no track name to search for"}), 400
+        _bind_lib2 = False
+        _edit_ctx, _retype_ok = _search_ctx, True
+    elif download_task_id:
         if not is_admin_request():
             return jsonify({"success": False, "error": "Admin access required"}), 403
         with tasks_lock:
             _task = download_tasks.get(str(download_task_id))
             _task_info = dict(_task.get('track_info') or {}) if isinstance(_task, dict) else None
+            _note = str(_task.get('error_message') or '') if isinstance(_task, dict) else ''
         if _task_info is None:
             return jsonify({"error": "Task not found"}), 404
         from core.downloads.origin import _parse_source_info
@@ -7468,9 +7896,13 @@ def search_music():
                 _task_lib2_ctx = dict(_t_ctx)
                 if _task_info.get('quality_profile_id') is not None:
                     _task_lib2_ctx['quality_profile_id'] = _task_info.get('quality_profile_id')
+                # a mirrored library row may not know the length; the task does
+                if not _task_lib2_ctx.get('duration_ms') and _task_info.get('duration_ms'):
+                    _task_lib2_ctx['duration_ms'] = _task_info.get('duration_ms')
         _search_ctx = _task_lib2_ctx or entity_search.task_search_context(_task_info)
         if not _search_ctx and not query:
             return jsonify({"error": "This download has no track name to search for"}), 400
+        _edit_ctx, _retype_ok = entity_search.task_search_context(_task_info) or _search_ctx, True
         # A task retry resolves its candidate token under profile binding only
         # (/download-candidate has no lib2_track_id binding), so don't pin
         # tokens to a lib2 entity here.
@@ -7490,10 +7922,48 @@ def search_music():
                 _wish_lib2_ctx = dict(_w_ctx)
                 if _wish_track.get('quality_profile_id') is not None:
                     _wish_lib2_ctx['quality_profile_id'] = _wish_track.get('quality_profile_id')
+                # the wishlist mirror's library row has no length; the row does
+                # (spotify_data.duration_ms), so the window shows the wanted one
+                if not _wish_lib2_ctx.get('duration_ms') and _wish_track.get('duration_ms'):
+                    _wish_lib2_ctx['duration_ms'] = _wish_track.get('duration_ms')
         _search_ctx = _wish_lib2_ctx or entity_search.task_search_context(_wish_track)
         if not _search_ctx and not query:
             return jsonify({"error": "This wishlist item has no track name to search for"}), 400
+        _edit_ctx, _retype_ok = entity_search.task_search_context(_wish_track) or _search_ctx, True
         _bind_lib2 = False
+
+    # #2751: a song's search can be retyped (a row with the wrong title or
+    # artist) or pointed at a pasted link; the verdicts still judge against
+    # what was typed, or against the song for a link.
+    #
+    # A retype counts only where it differs from the row's own title/artist
+    # (every credited artist joined, as the window shows them). An artist
+    # sent blank is a free search: the title as typed, no artist added; the
+    # hits are still judged against the song.
+    _linked_query = False
+    _edit = entity_search.edit_fields(_edit_ctx) if _edit_ctx and _edit_ctx.get('track_title') else None
+    if _search_ctx and _search_ctx.get('track_title') and not query:
+        _typed_name = str(data.get('name') or '').strip()
+        _link = _typed_link_query(_typed_name, _search_ctx.get('track_title') or '')
+        if _link['error']:
+            return jsonify({"error": _link['error']}), 400
+        if _link['query']:
+            query = _link['query']
+            requested_source = _link['source'] or requested_source
+            _linked_query = True
+            if _link['track_id']:
+                _linked = (_link['result'], _link['track_id'])
+        elif _retype_ok and _edit:
+            _typed_artist = data.get('artist')
+            if 'artist' in data and not str(_typed_artist or '').strip() and _typed_name:
+                query = _typed_name
+            else:
+                _same = entity_search.same_artist(
+                    _typed_artist, _edit_ctx.get('artist_name'), _edit_ctx.get('track_artists') or ())
+                _new_name = _typed_name if _typed_name and _typed_name != _edit['name'] else ''
+                if _new_name or not _same:
+                    _search_ctx = entity_search.typed_search_context(
+                        _search_ctx, _new_name or None, None if _same else _typed_artist)
 
     # A Library-v2, download-task, or wishlist Interactive Search sends no text:
     # it asks the sources what an automatic download would ask, and every hit
@@ -7512,7 +7982,7 @@ def search_music():
 
     try:
         warnings = []
-        with candidate_binding(get_current_profile_id(),
+        with candidate_binding(_bind_profile,
                                lib2_track_id=(_lib2_ctx or {}).get('track_id') if _bind_lib2 else None,
                                lib2_album_id=(_lib2_ctx or {}).get('album_id') if _bind_lib2 else None):
             results = _search_basic.run_basic_search(
@@ -7520,7 +7990,7 @@ def search_music():
                 source=requested_source, entity_context=_search_ctx, judge=judge,
                 more_queries=queries[1:],
                 track_hint=entity_search.entity_track_hint(_search_ctx) if not query and _search_ctx else None,
-                warnings=warnings)
+                warnings=warnings, linked=_linked)
         add_activity_item("", "Search Complete", f"'{queries[0]}' - {len(results)} results", "Now")
         _qp_id = (_search_ctx or {}).get('quality_profile_id')
         return jsonify({
@@ -7529,6 +7999,10 @@ def search_music():
             "warnings": warnings,
             **({"target": entity_search.entity_search_target(_search_ctx)} if _search_ctx else {}),
             **({"quality_profile_id": _qp_id} if _qp_id is not None else {}),
+            **({"note": _note} if _note else {}),
+            **({"edit": _edit} if _edit else {}),
+            "retype": bool(_retype_ok),
+            "linked_query": _linked_query,
         })
     except ValueError as ve:
         # user-facing config problem (e.g. SoundCloud link with the source
@@ -7537,6 +8011,46 @@ def search_music():
     except Exception as e:
         logger.error(f"Search error: {e}")
         return jsonify({"error": str(e)}), 500
+
+
+def _typed_link_query(text, prefer_title=''):
+    """What a pasted download link typed into a song's interactive search
+    asks for: ``{query, source, track_id, result, error}``, all None when it
+    isn't one.
+
+    A SoundCloud link is its own query (the SoundCloud client resolves it and
+    the basic search forces that source, #865); a Tidal/Qobuz/Deezer link
+    resolves to a clean "artist title" query on its own source (#813), and the
+    exact track is fetched by id where the source can (#932), so the window
+    shows it first even when a text search would never surface it."""
+    out = {'query': None, 'source': None, 'track_id': None, 'result': None, 'error': None}
+    if not text:
+        return out
+    from core.downloads.track_link import parse_download_link
+    from core.soundcloud_client import is_soundcloud_url
+    if is_soundcloud_url(text):
+        return {**out, 'query': text, 'source': 'soundcloud'}
+    link = parse_download_link(text)
+    if not link:
+        return out
+    _mode, available = _list_available_download_sources()
+    if link.source not in {s['id'] for s in available}:
+        name = link.source.title()
+        return {**out, 'error': (f"{name} isn't connected, so a {name} link can't be resolved. "
+                                 "Connect it in Settings, or search by name.")}
+    query, track_id, error = _resolve_link_track_query(
+        link.source, link.entity_id, kind=link.kind, prefer_title=prefer_title)
+    if not query:
+        return {**out, 'error': error or f"Couldn't resolve that {link.source.title()} link."}
+    result = None
+    if track_id:
+        client = download_orchestrator.client(link.source) if download_orchestrator else None
+        if client is not None and hasattr(client, 'get_track_result'):
+            try:
+                result = client.get_track_result(track_id)
+            except Exception as e:  # noqa: BLE001 - the search below still bubbles it up
+                logger.debug(f"linked track fetch failed for {link.source} {track_id}: {e}")
+    return {**out, 'query': query, 'source': link.source, 'track_id': track_id, 'result': result}
 
 
 @app.route('/api/search/youtube-link', methods=['POST'])
@@ -8816,7 +9330,7 @@ def start_download():
                 bind_correlated_grab_transfer(_acq_markers, download_id)
                 # Register download for post-processing (simple transfer to /Transfer)
                 context_key = _make_context_key(username, filename)
-                is_streaming_source = username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+                is_streaming_source = username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
                 # Per-download check overrides (Library v2 interactive search passes
                 # these): skip AcoustID and/or quality-quarantine checks on request.
                 _skip_checks = []
@@ -9474,7 +9988,7 @@ def _sweep_completed_downloads():
         _streaming_listed = True
 
         for download in all_streaming_downloads:
-            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
+            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend'):
                 source_label = download.username.title()
                 # Convert DownloadStatus to transfer format that frontend expects
                 streaming_transfer = {
@@ -9637,7 +10151,7 @@ _DOWNLOAD_SWEEP_SECONDS = 5
 # which client listings the last sweep could read: a download is only called
 # vanished when its own client was read and didn't list it
 _last_sweep_listing: dict = {'slskd': False, 'streaming': False}
-_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
 # release-level sources: a grab is a whole release, which only batch-task
 # post-processing (release import) can map to tracks. this single-file sweep
 # can't import one, so their contexts never keep it awake. a torrent or usenet
@@ -9872,6 +10386,11 @@ def _list_available_download_sources() -> tuple:
         if client:
             sources.append(_make_entry(download_mode))
 
+    # a searched friend is a source without being placed in the order
+    friends = download_orchestrator.client('friend')
+    if friends and friends.is_configured() and all(s['id'] != 'friend' for s in sources):
+        sources.append(_make_entry('friend'))
+
     return download_mode, sources
 
 
@@ -9943,6 +10462,21 @@ def get_task_candidates(task_id):
 
             serialized = [_serialize_candidate(c) for c in candidates if c is not None]
             serialized = [s for s in serialized if s]
+
+        # #2751: the Interactive Search shows these at once; a file you
+        # blacklisted or one that failed import before is marked the way the
+        # fresh search marks it, so the window refuses the first instead of
+        # letting a pick fail quietly, and asks before the second
+        from types import SimpleNamespace
+        from core.downloads.decisions import accept
+        from core.library2.entity_search import _refuse_blocked
+        _db = get_database()
+        for row in serialized:
+            verdict = _refuse_blocked(_db, SimpleNamespace(**{
+                k: row.get(k) for k in ('username', 'filename', 'artist', 'title', 'size', 'source')}),
+                accept())
+            if not verdict.accepted:
+                row['decision'] = verdict.to_dict()
 
         download_mode, available_sources = _list_available_download_sources()
 
@@ -12177,6 +12711,31 @@ def _get_file_not_found_error(file_path):
 from api.content_guard import VOUCHED_KEY as _CONTENT_GUARD_VOUCHED  # noqa: E402
 
 
+def _library_play_path(file_path, lib2_track_id):
+    """the file a queued library song plays from, given the path the player
+    kept and the song's id: (path, better copy or None)"""
+    if not lib2_track_id:
+        return file_path, None
+    # the same recording on another release in better quality (#2679)
+    try:
+        from core.player.sources.music import better_copy_file
+        better_copy = better_copy_file(lib2_track_id)
+    except Exception as e:  # noqa: BLE001 - the song asked for still plays
+        logger.debug("better copy lookup failed: %s", e)
+        better_copy = None
+    if better_copy:
+        return better_copy.pop('path'), better_copy
+    if not os.path.exists(file_path):
+        # a queue saved before the files moved still holds the old path: play
+        # the song's file where it is now
+        try:
+            from core.player.sources.music import moved_file
+            return moved_file(lib2_track_id, file_path) or file_path, None
+        except Exception as e:  # noqa: BLE001 - the path sent is still tried
+            logger.debug("current file lookup failed: %s", e)
+    return file_path, None
+
+
 @app.route('/api/library/play', methods=['POST'])
 @requires("music.access")
 def library_play_track():
@@ -12186,17 +12745,7 @@ def library_play_track():
         if not data or not data.get('file_path'):
             return jsonify({"success": False, "error": "file_path is required"}), 400
 
-        file_path = data['file_path']
-        better_copy = None
-        if data.get('lib2_track_id'):
-            # the same recording on another release in better quality (#2679)
-            try:
-                from core.player.sources.music import better_copy_file
-                better_copy = better_copy_file(data.get('lib2_track_id'))
-            except Exception as e:  # noqa: BLE001 - the song asked for still plays
-                logger.debug("better copy lookup failed: %s", e)
-            if better_copy:
-                file_path = better_copy.pop('path')
+        file_path, better_copy = _library_play_path(data['file_path'], data.get('lib2_track_id'))
 
         # Resolve server-side paths (e.g. /mnt/musicBackup/...) to local transfer path
         resolved = _resolve_library_file_path(file_path)
@@ -12265,6 +12814,7 @@ def library_play_track():
 
 @app.route('/api/library/log-play', methods=['POST'])
 @requires("music.access")
+@device_playback
 def library_log_play():
     """Record a SoulSync web-player play into listening_history + bump the
     track's play_count/last_played (feeds 'recently played' and smart radio).
@@ -12300,6 +12850,7 @@ def library_log_play():
 
 @app.route('/api/library/log-play/eligible', methods=['POST'])
 @requires("music.access")
+@device_playback
 def library_log_play_eligible():
     """Mark a web-player listening_history row as scrobble-eligible.
 
@@ -12335,6 +12886,11 @@ def library_now_playing():
     Body: ``{track: {title, artist, album}, duration_ms}``. Fire-and-forget
     from the player; the send runs in the background, so this answers at
     once with how many account sets were queued. Never a scrobble.
+
+    ``follow`` in the answer: somebody wants to know more than that a song
+    started (Discord status). the player then also says when it pauses, goes
+    on or jumps: ``{track, position_ms, playing, going_on: true}``, which
+    never reaches the accounts.
     """
     try:
         data = request.get_json(silent=True) or {}
@@ -12348,15 +12904,25 @@ def library_now_playing():
         # through record_play's gate: a private session, or a playlist that
         # doesn't count plays, says nothing to last.fm / listenbrainz either.
         # this called queue_now_playing straight and skipped the private check
+        from core.playback import discord_status, playing
         from core.playback.record_play import now_playing
+        from database.player_database import get_player_database
         context = data.get('context') if isinstance(data.get('context'), dict) else None
-        queued = now_playing(get_database(), config_manager, get_current_profile_id(), {
+        song = {
             'title': str(track.get('title') or ''),
             'artist': str(track.get('artist') or ''),
             'album': str(track.get('album') or ''),
             'duration_seconds': duration_seconds,
-        }, context=context)
-        return jsonify({"success": True, "queued": queued})
+        }
+        profile_id = get_current_profile_id()
+        if data.get('going_on') is True:
+            position = data.get('position_ms')
+            playing.say(profile_id, song, context=context, playing=data.get('playing') is True,
+                        position=position / 1000.0 if isinstance(position, (int, float)) else 0)
+            return jsonify({"success": True, "queued": 0})
+        queued = now_playing(get_database(), config_manager, profile_id, song, context=context)
+        return jsonify({"success": True, "queued": queued,
+                        "follow": discord_status.follows(get_player_database(), profile_id)})
     except Exception as e:
         logger.debug(f"now-playing failed (non-fatal): {e}")
         return jsonify({"success": False, "error": str(e)}), 200
@@ -13323,6 +13889,25 @@ def download_request_pick():
 from core.discovery.blocked import WORKS as _BLOCKED_WORKS, hide_blocked_in_response as _hide_blocked_artists  # noqa: E402
 
 
+def _set_radio_rows(kind, set_id, limit):
+    """a radio from an album, an artist or a playlist as player rows, the
+    song it opens with first"""
+    from core.player.radio import set_radio
+    from core.player.sources.music import _scope, hides_explicit
+    from core.radio.smart import rows_for
+    database = get_database()
+    with database._get_connection() as conn:
+        out = set_radio(conn, database, kind, set_id, scope=_scope(), hide_explicit=hides_explicit(),
+                        count=limit, profile_id=get_current_profile_id())
+        ids = [int(t["track_id"]) for t in [out["seed"], *out["tracks"]] if t]
+        rows = rows_for(conn, ids)
+    found = [rows[i] for i in ids if i in rows]
+    for row in found:
+        if row.get('image_url'):
+            row['image_url'] = fix_artist_image_url(row['image_url'])
+    return found
+
+
 @app.route('/api/library/radio')
 @requires("music.access")
 # radio keeps its own holiday check: a christmas seed plays christmas (#2332)
@@ -13330,10 +13915,18 @@ from core.discovery.blocked import WORKS as _BLOCKED_WORKS, hide_blocked_in_resp
 def library_radio():
     """Get a smart queue of similar tracks for radio mode auto-play.
 
-    Two modes: seeded (track_id → similar tracks, the classic radio refill)
-    and seedless (?library=1 → ranked-random across the whole library, the
-    Library Radio starter)."""
+    Three modes: seeded (track_id → similar tracks, the classic radio refill),
+    from a set (?kind=album|artist|playlist&id= → one of its songs, then what
+    fits it: a whole queue to start with) and seedless (?library=1 →
+    ranked-random across the whole library, the Library Radio starter)."""
     try:
+        from core.player.radio import SETS
+        kind, set_id = request.args.get('kind'), request.args.get('id', type=int)
+        if kind:
+            if kind not in SETS or not set_id:
+                return jsonify({"success": False, "error": "kind and id are required"}), 400
+            return jsonify({"success": True, "tracks": _set_radio_rows(
+                kind, set_id, max(1, min(request.args.get('limit', 25, type=int), 100)))})
         track_id = request.args.get('track_id')
         library_mode = request.args.get('library') in ('1', 'true')
         if not track_id and not library_mode:
@@ -13344,10 +13937,20 @@ def library_radio():
         exclude_ids = [eid.strip() for eid in exclude_raw.split(',') if eid.strip()] if exclude_raw else None
 
         database = get_database()
+        from core.radio.smart import radio_tracks, visible_to_me
+        allow = visible_to_me(database)
         if track_id:
-            result = database.get_radio_tracks(track_id, limit=limit, exclude_ids=exclude_ids)
+            # recent: what played before this song, newest first. from: the song
+            # the radio started from. both optional, both steer it
+            recent = [r.strip() for r in request.args.get('recent', '').split(',') if r.strip()]
+            result = radio_tracks(database, [track_id, *recent], limit=limit, exclude=exclude_ids or (),
+                                  anchor=request.args.get('from'), profile_id=get_current_profile_id(),
+                                  allow=allow, analyse=True)
         else:
             result = database.get_library_radio_tracks(limit=limit, exclude_ids=exclude_ids)
+            if allow is not None and result.get('success'):
+                ok = allow([t['id'] for t in result['tracks']])
+                result['tracks'] = [t for t in result['tracks'] if t['id'] in ok]
 
         if not result.get('success'):
             return jsonify(result), 404
@@ -13535,7 +14138,9 @@ def _proxy_stream_url_with_range(stream_url, extra_headers=None, on_error=None):
     return Response(_gen(), status=upstream.status_code, headers=passthrough)
 
 
-def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False):
+def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False,
+                                 progressive=False, expected_size=0,
+                                 progressive_state=None, progressive_wait_s=15.0):
     """Serve an on-disk audio file with HTTP range support (HTML5 seeking).
 
     Shared by /stream/audio (current track) and /stream/library-audio (the
@@ -13545,17 +14150,21 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
     the on-disk extension isn't the audio extension — e.g. the quarantine
     streamer, whose files end in ``.quarantined`` (real type recovered from the
     sidecar). When None, the type is inferred from the file extension as before.
-    """
+
+    ``progressive``: file is still growing on disk (§12d); skips song_convert
+    probe, waits up to ``progressive_wait_s`` for requested bytes to arrive
+    before returning 416, and announces ``expected_size`` as the Content-Range
+    total so the browser keeps requesting newer ranges."""
     if not os.path.exists(file_path):
         return jsonify({"error": "Audio file not found"}), 404
 
-    if for_browser and not mimetype_override:
+    if for_browser and not mimetype_override and not progressive:
         # a song a browser can't play (alac, aiff, wma...) goes out as its
         # converted copy (core/player/song_convert.py), made once and kept.
         # music apps (subsonic) never ask for this: they get the file
         from core.player import song_convert as _song_convert
         try:
-            file_path, converted_mime = _song_convert.for_browser(file_path)
+            file_path, converted_mime = _song_convert.for_browser(file_path, mp4=_song_convert.wants_mp4(request))
         except _song_convert.Failed as e:
             return jsonify({"error": str(e)}), 503
         if converted_mime:
@@ -13564,11 +14173,12 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
     file_ext = os.path.splitext(file_path)[1].lower()
     mimetype = mimetype_override or _AUDIO_MIME_TYPES.get(file_ext, 'audio/mpeg')
     file_size = os.path.getsize(file_path)
+    total_size = max(file_size, int(expected_size or 0)) if progressive else file_size
 
     range_header = request.headers.get('Range', None)
     if range_header:
         byte_start = 0
-        byte_end = file_size - 1
+        byte_end = None
         try:
             range_match = re.match(r'bytes=(\d*)-(\d*)', range_header)
             if range_match:
@@ -13577,13 +14187,47 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
                     byte_start = int(start_str)
                 if end_str:
                     byte_end = int(end_str)
-                else:
-                    byte_end = file_size - 1
         except (ValueError, AttributeError):
             pass
 
+        if progressive and (file_size <= 0 or byte_start >= file_size):
+            # Slow progressive download: wait up to progressive_wait_s for the
+            # requested offset to land on disk instead of answering 416 immediately
+            # (which browsers treat as a fatal media error).
+            deadline = time.monotonic() + max(0.0, float(progressive_wait_s or 0.0))
+            while time.monotonic() < deadline:
+                if progressive_state is not None:
+                    try:
+                        with progressive_state.lock:
+                            still_prog = bool(progressive_state.get("progressive"))
+                            st = progressive_state.get("status")
+                            cur_fp = progressive_state.get("file_path")
+                        if cur_fp and cur_fp != file_path and os.path.exists(cur_fp):
+                            file_path = cur_fp
+                        if not still_prog or st != "ready":
+                            progressive = False
+                            if os.path.exists(file_path):
+                                file_size = os.path.getsize(file_path)
+                                total_size = file_size
+                            break
+                    except Exception:  # noqa: BLE001
+                        logger.debug("progressive range state check failed", exc_info=True)
+                try:
+                    file_size = os.path.getsize(file_path)
+                except OSError:
+                    file_size = 0
+                if file_size > byte_start:
+                    total_size = max(file_size, int(expected_size or 0)) if progressive else file_size
+                    break
+                time.sleep(0.1)
+
+        if file_size <= 0 or byte_start >= file_size:
+            resp = Response(b'', status=416, mimetype=mimetype)
+            resp.headers['Content-Range'] = f'bytes */{total_size}'
+            return resp
+
         byte_start = max(0, byte_start)
-        byte_end = min(file_size - 1, byte_end)
+        byte_end = min(file_size - 1, byte_end if byte_end is not None else file_size - 1)
         content_length = byte_end - byte_start + 1
 
         def generate():
@@ -13602,10 +14246,26 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
                     yield chunk
 
         response = Response(generate(), status=206, mimetype=mimetype, direct_passthrough=True)
-        response.headers.add('Content-Range', f'bytes {byte_start}-{byte_end}/{file_size}')
+        response.headers.add('Content-Range', f'bytes {byte_start}-{byte_end}/{total_size}')
         response.headers.add('Accept-Ranges', 'bytes')
         response.headers.add('Content-Length', str(content_length))
-        response.headers.add('Cache-Control', 'no-cache')
+        response.headers.add('Cache-Control', 'no-store' if progressive else 'no-cache')
+        return response
+    elif progressive:
+        def generate_full():
+            with open(file_path, 'rb') as f:
+                remaining = file_size
+                while remaining > 0:
+                    chunk = f.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+
+        response = Response(generate_full(), status=200, mimetype=mimetype, direct_passthrough=True)
+        response.headers.add('Accept-Ranges', 'bytes')
+        response.headers.add('Content-Length', str(file_size))
+        response.headers['Cache-Control'] = 'no-store'
         return response
     else:
         response = send_file(file_path, as_attachment=False, mimetype=mimetype)
@@ -13637,6 +14297,8 @@ def stream_audio():
             mimetype_override = (sess.get("mimetype_override")
                                  if sess.get("mimetype_override_path") == file_path
                                  else None)
+            progressive = bool(sess.get("progressive"))
+            expected_size = int(sess.get("expected_size") or 0)
 
         # Library track played via the media server's stream API (#809).
         if stream_url:
@@ -13651,7 +14313,11 @@ def stream_audio():
         if file_path != _LAST_SERVED_AUDIO.get('path'):
             _LAST_SERVED_AUDIO['path'] = file_path
             logger.info(f"Serving audio file: {os.path.basename(file_path)}")
-        return _serve_audio_file_with_range(file_path, mimetype_override=mimetype_override, for_browser=True)
+        return _serve_audio_file_with_range(
+            file_path, mimetype_override=mimetype_override, for_browser=True,
+            progressive=progressive, expected_size=expected_size,
+            progressive_state=sess if progressive else None,
+        )
     except Exception as e:
         logger.error(f"Error serving audio file: {e}")
         return jsonify({"error": str(e)}), 500
@@ -13672,6 +14338,8 @@ def stream_library_audio():
         raw_path = request.args.get('path', '')
         if not raw_path:
             return jsonify({"error": "path is required"}), 400
+        # the file /api/library/play will play next, not where it used to be
+        raw_path, _ = _library_play_path(raw_path, request.args.get('lib2_track_id'))
         resolved = _resolve_library_file_path(raw_path)
         if not resolved or not os.path.exists(resolved):
             # Not on disk — same Navidrome stream fallback as /api/library/play
@@ -14748,7 +15416,9 @@ def _sanitize_filename(filename: str) -> str:
     import re
     # the opt-in modes go first, same order as core.imports.paths
     colon = colon_replacement_mode()
-    if colon != 'underscore':
+    if colon == 'smart':
+        filename = lidarr_smart_colons(filename)
+    elif colon != 'underscore':
         filename = replace_colons(filename, colon)
     if illegal_character_replacement_mode() == 'lidarr':
         filename = replace_lidarr_characters(filename)
@@ -15634,6 +16304,8 @@ def parse_youtube_playlist(url):
             return playlist_data
 
     except Exception as e:
+        from core.playlists import source_state
+        source_state.note(source_state.youtube_kind(str(e)))
         logger.error(f"Error parsing YouTube playlist: {e}")
         return None
 
@@ -15903,18 +16575,22 @@ def _get_album_type_display(raw_type, track_count) -> str:
     return 'Album'
 
 
-def _apply_path_template(template: str, context: dict) -> str:
+def _apply_path_template(template: str, context: dict, held=None) -> str:
     """
     Apply template to build file path.
 
     Args:
         template: Template string like "$artist/$album/$track - $title"
         context: Dict with values like {'artist': 'Drake', 'album': 'Scorpion', ...}
+        held: the render's held values (core.imports.paths); None puts them back here.
 
     Returns:
         Processed path string
     """
     import re
+    own_held = held is None
+    if own_held:
+        held = _HeldValues()
     # Sanitize context values BEFORE template substitution
     # This prevents '/' in metadata from creating unintended path components
     clean_context = _sanitize_context_values(context)
@@ -15968,9 +16644,18 @@ def _apply_path_template(template: str, context: dict) -> str:
     # "CD02" etc. when the album has 2+ discs, empty string otherwise.
     # Empty output collapses gracefully via the trailing double-dash cleanup
     # regex, so single-disc albums don't end up with "CD01" in every name.
-    _total_discs = int(clean_context.get('total_discs', 1) or 1)
+    # a known medium count decides, as in core/imports/paths.py
+    _medium_count = medium_count(context.get('media'))
+    _total_discs = (_medium_count if _medium_count is not None
+                    else int(clean_context.get('total_discs', 1) or 1))
     _disc_number = int(clean_context.get('disc_number', 1) or 1)
+    _multi_disc = is_multi_disc(context.get('media'), _total_discs, _disc_number)
     cdnum_value = f"CD{_disc_number:02d}" if _total_discs > 1 else ''
+    # $media: the disc's format, the same rule as core/imports/paths.py
+    from core.imports.paths import media_value
+    _media_raw = media_value(context.get('media'), context.get('media_tag'),
+                             _total_discs, _disc_number)
+    media_value_clean = clean_value(_media_raw) if _media_raw else ''
 
     from core.imports.compilation import is_various_artists_name
 
@@ -15995,8 +16680,14 @@ def _apply_path_template(template: str, context: dict) -> str:
         letter_artist_name = clean_context.get('artist', 'U')
     artist_letter_value = _shared_artist_letter(letter_artist_name)
 
+    # lidarr style trims a title's trailing ' .?' first, as core.imports.paths does
+    title_value = clean_context.get('title', 'Unknown Track')
+    raw_title = context.get('title')
+    if illegal_character_replacement_mode() == 'lidarr' and isinstance(raw_title, str) and raw_title:
+        title_value = lidarr_track_title(raw_title)
+
     # #1859: shared with core.imports.paths, before $albumartist eats the prefix
-    result = apply_artist_facts(result, album_artist_value, context.get('artist'), context)
+    result = apply_artist_facts(result, album_artist_value, context.get('artist'), context, held.hold)
 
     # Support ${var} delimited syntax (e.g. ${albumtype}s → Albums)
     # Must run before $var replacements to prevent partial matching
@@ -16011,58 +16702,60 @@ def _apply_path_template(template: str, context: dict) -> str:
         'artistletter': artist_letter_value,
         'artist': artist_value,
         'album': clean_context.get('album', 'Unknown Album'),
-        'title': clean_context.get('title', 'Unknown Track'),
+        'title': title_value,
         'track': f"{clean_context.get('track_number', 1):02d}",
         'cdnum': cdnum_value,
-        'disc': str(clean_context.get('disc_number', 1)),
-        'discnum': str(clean_context.get('disc_number', 1)),
+        # #981: empty on a single-disc album, as in core.imports.paths
+        'disc': str(_disc_number) if _multi_disc else '',
+        'discnum': str(_disc_number) if _multi_disc else '',
         'year': str(clean_context.get('year', '')),
         'quality': clean_context.get('quality', ''),
         'disambiguation': clean_context.get('disambiguation', ''),
         # #1536: recording disambiguation, distinct from the album's $disambiguation.
         'track_disambiguation': clean_context.get('track_disambiguation', ''),
+        'media': media_value_clean,
     }
     for var_name, val in _bracket_map.items():
-        result = result.replace('${' + var_name + '}', val)
+        result = held.fill(result, '${' + var_name + '}', val)
 
-    result = result.replace('$disambiguation', clean_context.get('disambiguation', ''))
+    result = held.fill(result, '$disambiguation', clean_context.get('disambiguation', ''))
+    result = held.fill(result, '$media', media_value_clean)
     # Longest prefix first: $albumartisttheletter, $albumartistthe and
     # $albumartistletter before $albumartist
     if uses_the:
-        result = result.replace('$albumartisttheletter', album_artist_the_letter_value)
-        result = result.replace('$albumartistthe', album_artist_the_value)
-    result = result.replace('$albumartistletter', album_artist_letter_value)
-    result = result.replace('$albumartist', album_artist_value)
-    result = result.replace('$albumtype', clean_context.get('albumtype', 'Album'))
+        result = held.fill(result, '$albumartisttheletter', album_artist_the_letter_value)
+        result = held.fill(result, '$albumartistthe', album_artist_the_value)
+    result = held.fill(result, '$albumartistletter', album_artist_letter_value)
+    result = held.fill(result, '$albumartist', album_artist_value)
+    result = held.fill(result, '$albumtype', clean_context.get('albumtype', 'Album'))
     # This replacer is a hand-maintained copy of core.imports.paths, so a new
     # variable has to be added here too or it survives into the folder name:
     # an album template of "[$year]$atypes $album" put the M3U in a directory
     # literally called "[2019]$atypes Tokyo".
-    result = result.replace('$atypes', clean_context.get('atypes', ''))
-    result = result.replace('$playlist', clean_context.get('playlist_name', ''))
+    result = held.fill(result, '$atypes', clean_context.get('atypes', ''))
+    result = held.fill(result, '$playlist', clean_context.get('playlist_name', ''))
 
     # Medium length variables
-    result = result.replace('$artistletter', artist_letter_value)
-    result = result.replace('$artist', artist_value)
-    result = result.replace('$album', clean_context.get('album', 'Unknown Album'))
-    result = result.replace('$title', clean_context.get('title', 'Unknown Track'))
+    result = held.fill(result, '$artistletter', artist_letter_value)
+    result = held.fill(result, '$artist', artist_value)
+    result = held.fill(result, '$album', clean_context.get('album', 'Unknown Album'))
+    result = held.fill(result, '$title', title_value)
     # $track_disambiguation must replace before $track: it starts with $track,
     # so the shorter replace would otherwise eat its prefix.
-    result = result.replace('$track_disambiguation', clean_context.get('track_disambiguation', ''))
+    result = held.fill(result, '$track_disambiguation', clean_context.get('track_disambiguation', ''))
     # $cdnum must replace before $track to avoid conflict with variables that
     # start with "$c" — no such variable exists today but this ordering
     # mirrors the "longest first" rule used throughout this function.
-    result = result.replace('$cdnum', cdnum_value)
-    result = result.replace('$track', f"{clean_context.get('track_number', 1):02d}")
-    result = result.replace('$year', str(clean_context.get('year', '')))  # Empty string instead of 'Unknown'
+    result = held.fill(result, '$cdnum', cdnum_value)
+    result = held.fill(result, '$track', f"{clean_context.get('track_number', 1):02d}")
+    result = held.fill(result, '$year', str(clean_context.get('year', '')))  # Empty string instead of 'Unknown'
 
     # Clean up extra spaces that might result from empty variables
-    import re
     result = re.sub(r'\s+', ' ', result)  # Multiple spaces to single space
     result = re.sub(r'\s*-\s*-\s*', ' - ', result)  # Clean up double dashes
     result = result.strip()  # Remove leading/trailing spaces
 
-    return result
+    return held.put_back(result) if own_held else result
 
 def _get_file_path_from_template(context: dict, template_type: str = 'album_path') -> tuple:
     """
@@ -16094,77 +16787,15 @@ def _get_file_path_from_template(context: dict, template_type: str = 'album_path
         }
         template = default_templates.get(template_type, '$artist/$album/$track - $title')
 
-    # Apply template
-    full_path = _apply_path_template(template, context)
+    # Apply template, its values held as marks until each component is tidied
+    held = _HeldValues()
+    # the always-on pair starts with $disc: strip it whole first (#2044)
+    template = template.replace('$discnumalways', '').replace('$discalways', '')
+    full_path = _apply_path_template(template, context, held)
 
-    # Split into folder and filename
-    path_parts = full_path.split('/')
-
-    # Handle $quality and $disc: only substituted in the filename (last component).
-    # In folder components they become empty string to prevent album splits
-    # when tracks arrive in mixed qualities or disc numbers in folder names.
-    import re
-    quality_value = context.get('quality', '')
-    disc_value = f"{context.get('disc_number', 1):02d}"
-    disc_value_raw = str(context.get('disc_number', 1))
-
-    if len(path_parts) > 1:
-        folder_parts = path_parts[:-1]
-        filename_base = path_parts[-1]
-
-        # Strip $quality, $discnum, $disc from folder parts and clean up artifacts
-        # $discnum before $disc — longer match first to prevent partial replacement
-        cleaned_folders = []
-        for part in folder_parts:
-            part = part.replace('$quality', '')
-            # the always-on pair starts with $disc: strip it whole first (#2044)
-            part = part.replace('$discnumalways', '').replace('$discalways', '')
-            part = part.replace('$discnum', '')
-            part = part.replace('$disc', '')
-            part = re.sub(r'\s*\[\s*\]', '', part)   # empty []
-            part = re.sub(r'\s*\(\s*\)', '', part)   # empty ()
-            part = re.sub(r'\s*\{\s*\}', '', part)   # empty {}
-            part = re.sub(r'\s*-\s*$', '', part)     # trailing dash
-            part = re.sub(r'^\s*-\s*', '', part)     # leading dash
-            part = re.sub(r'\s+', ' ', part).strip()
-            if part:
-                cleaned_folders.append(part)
-
-        # Substitute $quality, $discnum, $disc in filename only
-        # $discnum before $disc — longer match first
-        filename_base = filename_base.replace('$quality', quality_value)
-        filename_base = filename_base.replace('$discnum', disc_value_raw)
-        filename_base = filename_base.replace('$disc', disc_value)
-        # Clean up empty brackets/parens from any variable that resolved to empty
-        filename_base = re.sub(r'\s*\[\s*\]', '', filename_base)
-        filename_base = re.sub(r'\s*\(\s*\)', '', filename_base)
-        filename_base = re.sub(r'\s*\{\s*\}', '', filename_base)
-        filename_base = re.sub(r'\s*-\s*$', '', filename_base)
-        # Leading dash cleanup — lets $cdnum (and other optional vars) sit at
-        # the start of the filename without leaving a stray "- " when empty.
-        filename_base = re.sub(r'^\s*-\s*', '', filename_base)
-        filename_base = re.sub(r'\s+', ' ', filename_base).strip()
-
-        # Sanitize each folder component
-        sanitized_folders = [_sanitize_filename(part) for part in cleaned_folders]
-        folder_path = os.path.join(*sanitized_folders) if sanitized_folders else ''
-
-        # Sanitize filename
-        filename = _sanitize_filename(filename_base)
-
-        return folder_path, filename
-    else:
-        # Single component, treat as filename — substitute $quality, $discnum, $disc
-        full_path = full_path.replace('$quality', quality_value)
-        full_path = full_path.replace('$discnum', disc_value_raw)
-        full_path = full_path.replace('$disc', disc_value)
-        full_path = re.sub(r'\s*\[\s*\]', '', full_path)
-        full_path = re.sub(r'\s*\(\s*\)', '', full_path)
-        full_path = re.sub(r'\s*\{\s*\}', '', full_path)
-        full_path = re.sub(r'\s*-\s*$', '', full_path)
-        full_path = re.sub(r'^\s*-\s*', '', full_path)
-        full_path = re.sub(r'\s+', ' ', full_path).strip()
-        return '', _sanitize_filename(full_path)
+    # split and tidy as core.imports.paths does, so the m3u folder is the audio's folder
+    return _split_rendered_path(full_path, context, held,
+                                template_uses_disc_family(template), _naming_modes(), template)
 
 # METADATA & COVER ART HELPERS (Ported from downloads.py)
 # ===================================================================
@@ -16919,7 +17550,7 @@ def ytdlp_status():
     version panel."""
     from core.ytdlp_update import (PYPI_URL, installed_version, is_behind,
                                    normalize_channel, parse_pypi, restart_pending,
-                                   version_on_disk)
+                                   staged_version, version_on_disk)
     channel = normalize_channel(request.args.get('channel'))
     installed = installed_version()
     on_disk = version_on_disk()
@@ -16936,6 +17567,8 @@ def ytdlp_status():
     return jsonify({'success': True, 'installed': installed, 'latest': latest,
                     'on_disk': on_disk,
                     'restart_pending': restart_pending(installed, on_disk),
+                    # a newer build the daily check got ready for the next start
+                    'staged': staged_version(),
                     'channel': channel, 'behind': is_behind(installed, latest),
                     'lookup_error': err})
 
@@ -17590,7 +18223,7 @@ def _attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
 _staging_tag_cache = {}  # full_path -> (mtime, size, meta)
 _staging_cache_lock = threading.Lock()
 
-STAGING_AUDIO_EXTENSIONS = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif'}
+STAGING_AUDIO_EXTENSIONS = MUSIC_EXTENSIONS
 
 
 def _get_staging_file_cache(batch_id):
@@ -17736,7 +18369,7 @@ def _try_source_reuse(task_id, batch_id, track):
     if not source_tracks or not last_source:
         _sr.info("Skipped — no source_tracks or no last_source")
         return False
-    if last_source.get('username') in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
+    if last_source.get('username') in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend'):
         _sr.info(f"Skipped — {last_source.get('username')} source (no folder-based reuse)")
         return False
 
@@ -17838,7 +18471,7 @@ def _store_batch_source(batch_id, username, filename):
     """Browse the successful download's folder and store results on the batch for reuse."""
     _sr = source_reuse_logger
     _sr.info(f"_store_batch_source called: batch={batch_id}, user={username}, file={filename}")
-    if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'torrent', 'usenet'):
+    if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'torrent', 'usenet'):
         _sr.info(f"Skipped — no batch_id or streaming source ({username})")
         return
 
@@ -19299,11 +19932,16 @@ def get_server_playlists():
         active_server = config_manager.get_active_media_server()
         logger.info(f"[ServerPlaylists] Active server: {active_server}")
         if not active_server:
-            return jsonify({"success": False, "error": "No media server configured"}), 400
+            from core.i18n import tr
+
+            return jsonify({"success": False, "error": tr("sync.server.noServerConfigured")}), 400
         base = media_server_engine.client(active_server)
         if not base or not base.is_connected():
             logger.warning(f"[ServerPlaylists] Server '{active_server}' not connected")
-            return jsonify({"success": False, "error": f"{active_server} not connected"}), 400
+            from core.i18n import tr
+
+            return jsonify({"success": False,
+                            "error": tr("sync.server.notConnected", server=active_server)}), 400
 
         from core.sync.server_playlist_access import admin_split, visible_playlists
         scope = _server_playlist_scope(active_server)
@@ -23154,6 +23792,18 @@ def mirror_playlist_endpoint():
 
         database = get_database()
 
+        # one spotify playlist, two ways in: from the account it is kept by its
+        # id, from a pasted link by a hash of the link. when it's already here
+        # the other way, that mirror is the answer, left as it is (a pasted
+        # link can carry fewer songs than the account does)
+        from core.playlists.source_refs import spotify_twin_ref
+        twin = spotify_twin_ref(source, source_playlist_id, data.get('description'))
+        if twin and not database.get_mirrored_playlist_by_source(
+                source, str(source_playlist_id), profile_id):
+            already = database.get_mirrored_playlist_by_source(*twin, profile_id)
+            if already:
+                return jsonify({"success": True, "playlist_id": already['id'], "already_mirrored": True})
+
         # #1656: refuse to REPLACE a non-empty mirror with an empty track
         # list. An empty payload is what a failed client-side fetch looks
         # like, and storing it deletes every track the mirror had — the
@@ -24259,6 +24909,8 @@ _DISCOVER_WARM_PATHS = [
     '/api/discover/seasonal/current',
     '/api/discover/decades/available',
     '/api/discover/moods',
+    # asking also sorts the library again when that's due
+    '/api/discover/sound-mixes',
     '/api/discover/for-you',
     # the made-for-you draws: as the discover page asks for them (the shuffle
     # with its limit), so the warmed answer is the one it reads
@@ -24366,6 +25018,11 @@ def _start_discover_warmer():
 
     def loop():
         _t.sleep(15)  # let boot finish before the first sweep
+        from core.discovery.shelf_store import has_any
+        if has_any(get_database(), "shelf_"):
+            # the pages have the answers from before the restart: leave the
+            # disk to the startup work first, which the sweep slowed down
+            _t.sleep(285)
         while True:
             # #2614: the library upgrade has the database. warming every
             # shelf on top of it slowed every page while it ran
@@ -24461,6 +25118,7 @@ _init_redownload(
     attempt_download_with_candidates_fn=_attempt_download_with_candidates,
     executor=missing_download_executor,
     monitor=download_monitor,
+    download_track_worker_fn=_download_track_worker,
 )
 
 _init_debug_info(
@@ -26059,6 +26717,42 @@ _configure_tasks_api(
 )
 app.register_blueprint(_create_tasks_blueprint())
 
+# the Activity view (#2769): every job system's running jobs and recent history
+# in one list, each read through its own adapter (core/activity/sources.py).
+# the nudge carries nothing: open views and the bell fetch their own list.
+from api.activity import create_blueprint as _create_activity_blueprint
+from core import activity as _activity
+from core.activity import sources as _activity_sources
+from core.activity.store import ActivityHistory as _ActivityHistory
+
+
+def _activity_games_library():
+    # never makes a games database for an install that has no games side
+    import api.games as _games_api
+    if _games_api._games_library is None:
+        from database.games_database import default_path as _games_db_path
+        if not os.path.exists(_games_db_path()):
+            return None
+    return _games_api.get_games_library()
+
+
+def _activity_nudge(owner):
+    socketio.emit('jobs:changed', {}, to=ADMIN_SOCKET_ROOM)
+    if owner is not None:
+        socketio.emit('jobs:changed', {}, to=f'member:{owner}')
+
+
+_activity_history = _ActivityHistory(lambda: get_database()._get_connection())
+_activity.configure(emit=_activity_nudge, recorder=_activity_history.record,
+                    history_reader=_activity_history.since)
+_activity_sources.install(
+    games_library=_activity_games_library,
+    repair_worker=lambda: repair_worker,
+    database=get_database,
+    scan_manager=lambda: web_scan_manager,
+)
+app.register_blueprint(_create_activity_blueprint())
+
 # Download cooldowns for streaming sources (#2414): the status and the cancel
 # of a waiting track (api/source_cooldowns.py), and what a waiting track's
 # retry needs to start as a batch (core/downloads/source_waits.py).
@@ -26170,6 +26864,10 @@ app.register_blueprint(_bp_df())
 from api.file_locations import configure as _cfg_fl, create_blueprint as _bp_fl
 _cfg_fl(get_database_=get_database)
 app.register_blueprint(_bp_fl())
+# a music library folder removed on purpose: preview, then reconcile (api/removed_root.py, #2827).
+from api.removed_root import configure as _cfg_rr, create_blueprint as _bp_rr
+_cfg_rr(get_database_=get_database)
+app.register_blueprint(_bp_rr())
 # Review-queue verification endpoints (api/verification.py).
 from api.verification import configure as _cfg_verif, create_blueprint as _bp_verif
 _cfg_verif(get_database_=get_database, config_manager_=config_manager,
@@ -26229,7 +26927,15 @@ def _client_known_items():
         from core.client_match import music_store
         return music_store().recent()
 
+    def _game_rows():
+        from api.games import peek_games_library
+        library = peek_games_library()
+        if not library:
+            return []
+        return library.db.list_active_downloads() + library.db.list_downloads(statuses=["completed"], limit=200)
+
     return compose_known(
+        game_rows=_game_rows,
         video_rows=_video_rows,
         music_tasks=_music_tasks,
         audiobook_rows=_audiobook_rows,
@@ -26342,6 +27048,7 @@ _cfg_mpl(
     _matching_engine=lambda: matching_engine,
     _get_automation_deps=lambda: _automation_deps,
     _repair_worker=lambda: repair_worker,
+    _media_server_engine=lambda: media_server_engine,
 )
 app.register_blueprint(_bp_mpl())
 
@@ -26349,6 +27056,10 @@ app.register_blueprint(_bp_mpl())
 from api.user_playlists import configure as _cfg_upl, create_blueprint as _bp_upl
 _cfg_upl(get_database=get_database, config_manager=config_manager)
 app.register_blueprint(_bp_upl())
+# smart playlists: rules over the library that keep a playlist filled
+from api.smart_playlists import configure as _cfg_smart, create_blueprint as _bp_smart
+_cfg_smart(get_database=get_database)
+app.register_blueprint(_bp_smart())
 # the /player app's own store: where each profile is in what it plays
 from api.player import create_blueprint as _bp_player
 app.register_blueprint(_bp_player())
@@ -26383,6 +27094,17 @@ app.register_blueprint(_bp_player_info())
 # ...and play on: a phone drives another screen through the server
 from api.player_remote import create_blueprint as _bp_player_remote
 app.register_blueprint(_bp_player_remote())
+from api.discord_status import create_blueprint as _bp_discord_status
+app.register_blueprint(_bp_discord_status())
+# ...and the songs of a queue that aren't in the library
+from api.player_missing import configure as _cfg_missing, create_blueprint as _bp_missing
+_cfg_missing(config_manager=config_manager, deezer=lambda: _get_deezer_client(),
+             proxy=_proxy_stream_url_with_range,
+             serve_file=lambda path: _serve_audio_file_with_range(path, for_browser=True))
+app.register_blueprint(_bp_missing())
+# ...and listening together: a party that plays music
+from api.player_listening import create_blueprint as _bp_player_listening
+app.register_blueprint(_bp_player_listening())
 # ...and one music queue across the web player and music apps
 from api.player_queue import create_blueprint as _bp_player_queue
 app.register_blueprint(_bp_player_queue())
@@ -26460,6 +27182,11 @@ _cfg_is(
     _get_audio_quality_string=_get_audio_quality_string,
 )
 app.register_blueprint(_bp_is())
+
+# what waits on a person, for the dashboard's list (api/attention.py)
+from api.attention import configure as _cfg_att, create_blueprint as _bp_att
+_cfg_att(get_database=get_database)
+app.register_blueprint(_bp_att())
 
 # sample studio: resolve track files with the same resolver playback uses, so
 # a track that plays can also be analyzed, previewed and chopped. warm=False
@@ -26699,22 +27426,16 @@ _cfg_sp(
 )
 app.register_blueprint(_bp_sp())
 
-# Video side API (isolated: reads database/video_library.db only, never music)
-from api.video import create_video_blueprint as _create_video_blueprint
-app.register_blueprint(_create_video_blueprint(), url_prefix='/api/video')
-
-# Games side API (isolated: reads database/games_library.db only, never music/video)
-from api.games import create_games_blueprint as _create_games_blueprint
-app.register_blueprint(_create_games_blueprint(), url_prefix='/api/games')
-
-# Podcasts API (isolated: public discovery, RSS parsing, episode downloads)
-from api.podcasts import create_podcasts_blueprint as _create_podcasts_blueprint
-app.register_blueprint(_create_podcasts_blueprint())
-
-# Audiobooks API (isolated: its own database file, its own download category,
-# never touches the music worker pool, wishlist or batches)
-from api.audiobooks import create_audiobooks_blueprint as _create_audiobooks_blueprint
-app.register_blueprint(_create_audiobooks_blueprint())
+# the side apis: video (/api/video, its own database), games (/api/games),
+# podcasts and audiobooks. a side that's on registers its real blueprint; one
+# that's off gets its routes as light proxies from a manifest and its code
+# isn't imported until it's turned on, live, no restart (#2783,
+# core/side_routes.py)
+from core import side_routes as _side_routes
+_side_routes.set_bypass(lambda: _setup_running())
+for _side in ("video", "games", "podcasts", "audiobooks"):
+    logger.info("side %s: %s", _side,
+                _side_routes.register_side(app, _side, off=_sides.is_off(_side)))
 
 # Sidebar weather (api/sidebar_weather.py): opt-in Open-Meteo fetch with a
 # 30-min lazy cache. Blank weather.location = feature off.
@@ -26736,12 +27457,34 @@ _cfg_dev(get_database=get_database, config_manager=config_manager,
          require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_dev())
 
+# friend servers (api/friend_servers.py): two servers linked by their admins
+from api.friend_servers import configure as _cfg_friends, create_blueprint as _bp_friends
+_cfg_friends(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_friends())
+# a friend's place, for the people here (api/friend_place.py)
+from api.friend_place import configure as _cfg_place, create_blueprint as _bp_place
+_cfg_place(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_place())
+# copies between two friends' libraries (api/friend_copies.py)
+from api.friend_copies import configure as _cfg_copies, create_blueprint as _bp_copies
+_cfg_copies(get_database=get_database)
+app.register_blueprint(_bp_copies())
+
+# one-time share links (api/share_links.py)
+from api.share_links import configure as _cfg_share, create_blueprint as _bp_share
+_cfg_share(get_database=get_database, config_manager=config_manager, require_login_enabled=_require_login_enabled)
+app.register_blueprint(_bp_share())
+
 # reach from anywhere (api/remote_access.py): why the internet can't get in,
 # and the guided tailscale / cloudflare tunnel setup, in Settings > Devices
 from api.remote_access import configure as _cfg_ra, create_blueprint as _bp_ra
 _cfg_ra(get_database=get_database, config_manager=config_manager,
         require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_ra())
+
+# which sides this server runs, and freeing the space of one that's off (#2783)
+from api.sides import create_blueprint as _bp_sides
+app.register_blueprint(_bp_sides())
 
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
@@ -26763,6 +27506,7 @@ _cfg_subsonic(get_database=get_database, config_manager=config_manager,
               flush_scrobbles=lambda: listening_stats_worker.request_scrobble_flush()
               if listening_stats_worker is not None else None,
               otf_search=_subsonic_otf.default_otf_search,
+              otf_twin=_subsonic_otf.primary_twin,
               version=SOULSYNC_VERSION)
 app.register_blueprint(_bp_subsonic())
 
@@ -26771,62 +27515,165 @@ app.register_blueprint(_bp_subsonic())
 # way music and video drain theirs — so it can be paused, rescheduled or run by hand
 # from the Automations page instead of being a thread nobody can see.
 
+# #2783: each side's monitors and watchers register with core.sides: started
+# here when their side is on, never when it's off (not even imported), and
+# started or stopped live when it's switched.
+
 # Follow grabbed audiobooks to completion and file them into the library. Without this
 # a grab is fire-and-forget: the download client fetches something the app never
 # notices finishing.
-try:
-    from core.audiobook_download_monitor import ensure_started as _ensure_audiobook_downloads
-    _ensure_audiobook_downloads()
-except Exception as _ab_monitor_err:  # noqa: BLE001
-    logger.warning(f"Audiobook download monitor did not start: {_ab_monitor_err}")
+def _audiobook_monitor():
+    from core.audiobook_download_monitor import get_monitor
+    return get_monitor()
+
+
+def _start_audiobook_monitor():
+    from core.audiobook_download_monitor import ensure_started
+    ensure_started()
+
+
+_sides.register("audiobooks", "audiobook download monitor", _start_audiobook_monitor,
+                lambda: _audiobook_monitor().stop(), alive=lambda: _audiobook_monitor().running,
+                module="core.audiobook_download_monitor")
+
 
 # Resume video downloads at boot: without this the monitor only starts on a grab or
 # when the Downloads page opens, so in-flight downloads (and orphaned 'searching' rows)
 # after a restart would sit untracked until the user happened to visit the page.
-try:
-    from core.video.download_monitor import ensure_started as _ensure_video_download_monitor
-    from api.video import get_video_db as _get_video_db
-    _ensure_video_download_monitor(_get_video_db)
-except Exception:
-    logger.warning("could not start the video download monitor at boot", exc_info=True)
+# it brings the subtitle wanted loop and the ai subtitle queue along, and its
+# stop stops them too
+def _start_video_download_monitor():
+    from core.video.download_monitor import ensure_started
+    from api.video import get_video_db
+    ensure_started(get_video_db)
+
+
+def _video_download_monitor_stop():
+    from core.video.download_monitor import stop
+    stop()
+
+
+def _video_download_monitor_alive():
+    from core.video.download_monitor import is_running
+    return is_running()
+
+
+_sides.register("video", "video download monitor", _start_video_download_monitor,
+                _video_download_monitor_stop, alive=_video_download_monitor_alive,
+                module="core.video.download_monitor")
+
 
 # Resume games downloads at boot (mirrors video download monitor).
-try:
-    from core.games.download_monitor import ensure_started as _ensure_games_download_monitor
-    _ensure_games_download_monitor(wake=False)
-except Exception:
-    logger.warning("could not start the games download monitor at boot", exc_info=True)
+def _start_games_download_monitor():
+    from core.games.download_monitor import ensure_started
+    ensure_started(wake=False)
+
+
+def _games_download_monitor_stop():
+    from core.games.download_monitor import stop
+    stop()
+
+
+def _games_download_monitor_alive():
+    from core.games.download_monitor import is_running
+    return is_running()
+
+
+_sides.register("games", "games download monitor", _start_games_download_monitor,
+                _games_download_monitor_stop, alive=_games_download_monitor_alive,
+                module="core.games.download_monitor")
+
 
 # the video import folder's automatic pass (#2129). it checks its own setting
 # every pass, so it costs a sleep when the folder isn't set up.
-try:
-    from core.video.import_folder import ensure_started as _ensure_video_import_folder
-    from api.video import get_video_db as _get_video_db_for_import
-    _ensure_video_import_folder(_get_video_db_for_import)
-except Exception:
-    logger.warning("could not start the video import folder worker", exc_info=True)
+def _start_video_import_folder():
+    from core.video.import_folder import ensure_started
+    from api.video import get_video_db
+    ensure_started(get_video_db)
+
+
+def _video_import_folder_stop():
+    from core.video.import_folder import stop
+    stop()
+
+
+def _video_import_folder_alive():
+    from core.video.import_folder import is_running
+    return is_running()
+
+
+_sides.register("video", "video import folder", _start_video_import_folder,
+                _video_import_folder_stop, alive=_video_import_folder_alive,
+                module="core.video.import_folder")
+
 
 # the video folders, watched (core/video/folder_watch.py): with soulsync's own
 # folder scan as the library, a file dropped in shows up within a minute. it
 # watches nothing while plex or jellyfin is the video source.
-try:
-    from core.video.folder_watch import ensure_started as _ensure_video_folder_watch
-    from api.video import get_video_db as _get_video_db_for_watch
-    _ensure_video_folder_watch(_get_video_db_for_watch)
-except Exception:
-    logger.warning("could not start the video folder watch", exc_info=True)
+def _start_video_folder_watch():
+    from core.video.folder_watch import ensure_started
+    from api.video import get_video_db
+    ensure_started(get_video_db)
+
+
+def _video_folder_watch_stop():
+    from core.video.folder_watch import stop
+    stop()
+
+
+def _video_folder_watch_alive():
+    from core.video.folder_watch import is_running
+    return is_running()
+
+
+_sides.register("video", "video folder watch", _start_video_folder_watch,
+                _video_folder_watch_stop, alive=_video_folder_watch_alive,
+                module="core.video.folder_watch")
+
 
 # chapter pictures (core/player/chapter_thumbs.py): a picture per chapter for
 # movies and episodes whose files have chapters, made in the background at
 # the lowest priority. it waits while a scan runs or anyone is watching.
 # never under pytest: a test importing the app must not run ffmpeg over a library
 if 'pytest' not in _sys.modules and os.environ.get('SOULSYNC_NO_LIBRARY_BACKGROUND', '0') != '1':
-    try:
-        from core.player.chapter_thumbs import ensure_started as _ensure_chapter_thumbs
-        from api.video import get_video_db as _get_video_db_for_chapters
-        _ensure_chapter_thumbs(_get_video_db_for_chapters)
-    except Exception:
-        logger.warning("could not start the chapter thumbnail worker", exc_info=True)
+    def _start_chapter_thumbs():
+        from core.player.chapter_thumbs import ensure_started
+        from api.video import get_video_db
+        ensure_started(get_video_db)
+
+    def _chapter_thumbs_stop():
+        from core.player.chapter_thumbs import stop
+        stop()
+
+    def _chapter_thumbs_alive():
+        from core.player.chapter_thumbs import get_worker
+        w = get_worker()
+        return bool(w is not None and w.running)
+
+    _sides.register("video", "chapter pictures", _start_chapter_thumbs, _chapter_thumbs_stop,
+                    alive=_chapter_thumbs_alive, module="core.player.chapter_thumbs")
+
+# player watchlist sync (core/player/watchlist_sync.py, #2845): each linked
+# profile's watchlist kept in step with its own plex watchlist or jellyfin /
+# emby favorites, every 30 minutes and soon after an edit. nothing runs for a
+# profile that linked nothing. never under pytest (it would reach plex.tv)
+if 'pytest' not in _sys.modules:
+    def _start_watchlist_sync():
+        from core.player.watchlist_sync import ensure_started
+        from database.player_database import get_player_database
+        ensure_started(get_player_database)
+
+    def _watchlist_sync_stop():
+        from core.player.watchlist_sync import stop
+        stop()
+
+    def _watchlist_sync_alive():
+        from core.player.watchlist_sync import get_worker
+        w = get_worker()
+        return bool(w is not None and w.running)
+
+    _sides.register("video", "watchlist sync", _start_watchlist_sync, _watchlist_sync_stop,
+                    alive=_watchlist_sync_alive, module="core.player.watchlist_sync")
 
 # Library Manager v2 — the UI-facing API mounted on /api/library/v2/*.
 # NOT opt-in: the cutover happened, lib2_* is the maintained catalogue, and
@@ -26916,6 +27763,11 @@ def _library_v2_scoped_direct_search(tracks, profile_id):
     return payload
 
 
+# songs copied from a friend's server file through the same two paths
+from core.friends import copies_filing as _copies_filing
+_copies_filing.configure(songs=_library_v2_scoped_direct_search, wishes=_library_v2_scoped_wishlist_search)
+
+
 # core.library2.match_status.SERVICES ids that spell their "configured" flag
 # under a different key in _get_enrichment_status() (the enrichment workers'
 # keys carry a '_enrichment' suffix for some services; others match as-is).
@@ -26987,8 +27839,13 @@ def _library_v2_configured_match_services() -> set:
     return configured
 
 
-def _acquisition_runtime_evidence():
-    """Take short, lock-protected copies before any client or DB I/O."""
+def _acquisition_runtime_evidence(*, markers_only=False):
+    """Take short, lock-protected copies before any client or DB I/O.
+
+    ``markers_only``: the quarantine entries carry just the download marker.
+    The monitor runs every 15 s and needs no more; reading every sidecar in
+    full each time (750 of them, 11 MB, twice) kept a sixth of the process's
+    python time busy."""
     with tasks_lock:
         runtime_tasks = {
             str(task_id): dict(task)
@@ -27006,6 +27863,11 @@ def _acquisition_runtime_evidence():
         get_quarantine_entry_context,
         list_quarantine_entries,
     )
+    if markers_only:
+        from core.acquisition.reconciler import marker_context
+        from core.imports.quarantine import list_reduced_contexts
+        return runtime_tasks, matched_contexts, list_reduced_contexts(
+            _get_quarantine_dir(), marker_context)
     quarantine_entries = []
     for entry in list_quarantine_entries(_get_quarantine_dir()):
         item = dict(entry)
@@ -27050,7 +27912,7 @@ def _run_persistent_acquisition_reconciliation(*, dry_run=True):
     from core.acquisition.reconciler import reconcile_persistent_grabs
 
     runtime_tasks, matched_contexts, quarantine_entries = (
-        _acquisition_runtime_evidence()
+        _acquisition_runtime_evidence(markers_only=True)
     )
     client_observations = _acquisition_client_observations()
     conn = get_database()._get_connection()
@@ -27445,7 +28307,25 @@ def _emit_enrichment_status_loop():
             except Exception as e:
                 logger.debug(f"Error emitting {name} status: {e}")
 
-def _emit_video_enrichment_status_loop():
+# each run of the push gets its own stop, so a quick off-on never leaves the
+# old loop running beside the new one (#2783)
+_video_enrichment_status_run = {'stop': None}
+
+
+def _start_video_enrichment_status_loop():
+    if _video_enrichment_status_run['stop'] is not None:
+        return
+    stop = _video_enrichment_status_run['stop'] = threading.Event()
+    socketio.start_background_task(_emit_video_enrichment_status_loop, stop)
+
+
+def _stop_video_enrichment_status_loop():
+    stop, _video_enrichment_status_run['stop'] = _video_enrichment_status_run['stop'], None
+    if stop is not None:
+        stop.set()
+
+
+def _emit_video_enrichment_status_loop(stop_event=None):
     """Push the VIDEO enrichment worker statuses over the socket every 2s, exactly
     like the music enrichment loop — so the video dashboard listens instead of
     polling /api/video/enrichment/<svc>/status (that browser polling was flooding
@@ -27456,7 +28336,8 @@ def _emit_video_enrichment_status_loop():
     # the beat stays at 2s; the COUNT(*)s behind each worker's numbers do not
     # (twelve workers x four counts per kind every tick was 39% of a core)
     stats_cache = WorkerStatsCache()
-    while not globals().get('IS_SHUTTING_DOWN', False):
+    stop_event = stop_event or threading.Event()
+    while not globals().get('IS_SHUTTING_DOWN', False) and not stop_event.is_set():
         socketio.sleep(2)
         if not _has_connected_clients():
             continue
@@ -27975,6 +28856,25 @@ def start_runtime_services():
 
         logger.info("Starting SoulSync runtime services...")
 
+        # CI may publish the matching pack several minutes after an update.
+        # Never block startup or depend on a TV reconnecting to retry.
+        from core.screensaver import roku_pack
+        threading.Thread(target=roku_pack.refresh_until_ready, daemon=True,
+                         name='city-pack-refresh').start()
+
+        # what a profile plays, on this computer's own Discord. asleep until
+        # somebody turns it on (core/playback/discord_status.py)
+        try:
+            from core.playback import discord_status
+            from database.player_database import get_player_database
+            discord_status.start(get_player_database, get_database, config_manager)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("discord status not started: %s", e)
+
+        # folders a killed server left in the temp folder
+        from core import temp_leftovers
+        temp_leftovers.start()
+
         # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)
         try:
             from core import mp4_guard
@@ -28051,11 +28951,18 @@ def start_runtime_services():
         except Exception as _ckpt_err:
             logger.debug(f"could not start the wal checkpoint thread: {_ckpt_err}")
 
+        from core.ytdlp_update import start_daily_check
+        start_daily_check(config_manager.get)
+
         # SoulSync Connect: obtain/renew wildcard TLS cert, serve HTTPS for
         # paired mobile/TV apps, and open the blind rendezvous WebSocket.
         try:
             from core.connect import rendezvous as _connect_rendezvous
             _connect_rendezvous.start_runtime(app, get_database, config_manager)
+            from core.friends.links import start_keeper as _start_friend_keeper
+            _start_friend_keeper()
+            from core.friends.copies_in import start_keeper as _start_copy_keeper
+            _start_copy_keeper()
         except Exception as _connect_err:
             logger.debug(f"could not start connect runtime: {_connect_err}")
 
@@ -28241,16 +29148,30 @@ def start_runtime_services():
             logger.warning("[Startup] Lidarr imports sweep failed to start: %s", _lidarr_sweep_err)
         # seerr in front (#2324, #2516): a round every 20 minutes says what
         # an event missed and repeats an "available" seerr undid
+        # its requests are movies and shows: the video side's (#2783)
         try:
-            from api.seerr_compat import start_status_loop as _seerr_status_loop
-            _seerr_status_loop()
+            from api import seerr_compat as _seerr_compat
+            _sides.register("video", "seerr status loop", _seerr_compat.start_status_loop,
+                            _seerr_compat.stop_status_loop, alive=_seerr_compat.status_loop_running)
         except Exception as _seerr_loop_err:
             logger.warning("seerr status loop failed to start: %s", _seerr_loop_err)
         # readmeabook's audiobook requests (#2592): the poller reads its
         # settings every round, so it is started off and switched on later
+        # audiobook requests, so it's the audiobook side's: off, it never
+        # starts (#2783)
         try:
             from api.readmeabook import start_poller as _rmab_poller
-            _rmab_poller()
+
+            def _rmab_stop():
+                from core.readmeabook.sync import stop
+                stop()
+
+            def _rmab_alive():
+                from core.readmeabook.sync import is_running
+                return is_running()
+
+            _sides.register("audiobooks", "readmeabook poller", _rmab_poller, _rmab_stop, alive=_rmab_alive,
+                            module="core.readmeabook.sync")
         except Exception as _rmab_err:
             logger.warning("readmeabook poller failed to start: %s", _rmab_err)
 
@@ -28373,6 +29294,10 @@ def start_runtime_services():
                 get_outbox().start()
             except Exception as e:
                 logger.error(f"Notification outbox failed to start: {e}")
+            # the video side's own connections (#2783: not opened while it's off;
+            # this runs again on the next start after it's back on)
+            if _sides.is_off("video"):
+                return
             try:
                 from core.video.notifications import migrate_connections
                 from api.video import get_video_db
@@ -28440,7 +29365,10 @@ def start_runtime_services():
         socketio.start_background_task(_emit_enrichment_status_loop)
         # Phase 3 (video): push video enrichment status so the video dashboard
         # listens instead of polling (matches music; no access-log flood).
-        socketio.start_background_task(_emit_video_enrichment_status_loop)
+        # the video side's, so off it never starts (#2783)
+        _sides.register("video", "video enrichment status push", _start_video_enrichment_status_loop,
+                        _stop_video_enrichment_status_loop,
+                        alive=lambda: _video_enrichment_status_run['stop'] is not None)
         # Phase 4: Tool progress pollers
         socketio.start_background_task(_emit_tool_progress_loop)
         # Phase 5: Sync/discovery progress + scans
@@ -28471,14 +29399,31 @@ def start_runtime_services():
         # the player's collections shelf: resolve what's never been resolved (or
         # went stale while the server was off) behind everything else, so the
         # first home after a restart already has every collection
+        # (video collections: nothing to warm while the video side is off, #2783)
+        if _sides.is_on("video"):
+            try:
+                def _warm_collections():
+                    if _sides.is_off("video"):
+                        return
+                    from core.player import collections as _player_collections
+                    from api.video import get_video_db as _get_video_db
+                    _player_collections.refresh_in_background(_get_video_db())
+                _coll_warm = threading.Timer(60.0, _warm_collections)
+                _coll_warm.daemon = True
+                _coll_warm.start()
+            except Exception as _coll_err:
+                logger.error("Player collections warm-up not started: %s", _coll_err)
+
+        # what older versions stored on every wished-for track, dropped once (#2649)
         try:
-            from core.player import collections as _player_collections
-            from api.video import get_video_db as _get_video_db
-            _coll_warm = threading.Timer(60.0, lambda: _player_collections.refresh_in_background(_get_video_db()))
-            _coll_warm.daemon = True
-            _coll_warm.start()
-        except Exception as _coll_err:
-            logger.error("Player collections warm-up not started: %s", _coll_err)
+            from core.wishlist.stored import start_slimming as _start_wishlist_slimming
+            _start_wishlist_slimming(get_database)
+        except Exception as _slim_err:
+            logger.error("Wishlist slimming not started: %s", _slim_err)
+
+        # #2783: a side switched on or off somewhere no switch announces (a
+        # profile deleted, a template edited) is picked up within a minute
+        _sides.start_reconciler()
 
         # the built-in Guest profile (core/guest.py), made once: on unless
         # signing in is required
@@ -28511,6 +29456,62 @@ try:
                          name='PopularityBackfillAutostart').start()
 except Exception as _pb_autostart_err:
     logger.debug(f"could not start popularity backfill autostart: {_pb_autostart_err}")
+
+
+# --- Interface translations (docs/adr/0001-0008) ---
+from core import i18n as _i18n_core
+from api import i18n as _i18n_api
+
+_i18n_api.configure(config_manager=config_manager, get_database=get_database)
+app.register_blueprint(_i18n_api.bp)
+
+
+def _i18n_config_dir():
+    path = getattr(config_manager, "config_path", None)
+    return _i18n_core.Path(path).parent if path else None
+
+
+def _shell_language() -> str:
+    """The language the shell is rendered in: the profile's, else the cookie hint."""
+    lang = None
+    try:
+        profile_id = get_current_profile_id()
+        if profile_id:
+            row = get_database().get_profile(profile_id)
+            if isinstance(row, dict):
+                lang = row.get("language")
+    except Exception as exc:            # never let a language lookup break a page
+        logger.debug("i18n: shell language lookup failed: %s", exc)
+    if not lang:
+        lang = request.cookies.get("soulsync_lang")
+    return _i18n_core.resolve_language(lang, _i18n_config_dir())
+
+
+_i18n_core.set_request_language_resolver(_shell_language)
+_i18n_core.set_request_config_resolver(_i18n_config_dir)
+
+
+@app.context_processor
+def _inject_shell_i18n():
+    language = _shell_language()
+    config_dir = _i18n_config_dir()
+
+    # One merged tree per request, walked per key. Asking `translate` for each of
+    # the 52 keys in index.html re-scanned the layer folders and copied the tree
+    # every time.
+    tree = _i18n_core.merged(language, None, config_dir)
+
+    def t(key: str, **params) -> str:
+        return _i18n_core.translate_in(tree, key, **params)
+
+    # built once per look at the pack folders, not per page: see page_bundle_json
+    bundle_json = _i18n_core.page_bundle_json(language, config_dir=config_dir)
+
+    return {
+        "t": t,
+        "shell_lang": language,
+        "i18n_bundle_json": bundle_json,
+    }
 
 
 # Direct execution: python web_server.py (dev/Windows fallback)

@@ -29,7 +29,7 @@ from core.download_engine import DownloadEngine
 from core.download_plugins.registry import DownloadPluginRegistry, build_default_registry
 from core.download_plugins.types import TrackResult, AlbumResult, DownloadStatus, track_candidates
 from core.quality.selection import load_search_mode
-from core.downloads.source_policy import resolve_source_policy
+from core.downloads.source_policy import place_friends, resolve_source_policy
 from core.quality.source_map import quality_profile_context
 from core.downloads.track_hint import track_hint_context
 
@@ -77,6 +77,7 @@ class DownloadOrchestrator:
         self.hybrid_primary = config_manager.get('download_source.hybrid_primary', 'soulseek')
         self.hybrid_secondary = config_manager.get('download_source.hybrid_secondary', 'youtube')
         self.hybrid_order = config_manager.get('download_source.hybrid_order', ['hifi', 'youtube', 'soulseek'])
+        self.refresh_friends()
 
         logger.info(f"Download Orchestrator initialized - Mode: {self.mode}")
         if self.mode == 'hybrid':
@@ -93,6 +94,7 @@ class DownloadOrchestrator:
         self.hybrid_primary = config_manager.get('download_source.hybrid_primary', 'soulseek')
         self.hybrid_secondary = config_manager.get('download_source.hybrid_secondary', 'youtube')
         self.hybrid_order = config_manager.get('download_source.hybrid_order', ['hifi', 'youtube', 'soulseek'])
+        self.refresh_friends()
 
         # Reload underlying client configs (SLSKD URL, API key, etc.)
         soulseek = self.client('soulseek')
@@ -160,6 +162,17 @@ class DownloadOrchestrator:
                 logger.info(f"{type(client).__name__} download path updated to: {new_path}")
 
         logger.info(f"Download Orchestrator settings reloaded - Mode: {self.mode}")
+
+    def refresh_friends(self):
+        """friends' servers join the order, or leave it (place_friends)"""
+        self.mode, self.hybrid_order = place_friends(
+            config_manager.get('download_source.mode', 'soulseek'),
+            config_manager.get('download_source.hybrid_order', ['hifi', 'youtube', 'soulseek']),
+            self.searches_friends(), primary=self.hybrid_primary, secondary=self.hybrid_secondary)
+
+    def searches_friends(self) -> bool:
+        friends = self.client('friend')
+        return friends is not None and friends.is_configured()
 
     def client(self, name):
         """Generic accessor for a download source client by name.
@@ -410,7 +423,7 @@ class DownloadOrchestrator:
         # 2. Filter and validate results. Score each source family with its
         # own checker — a Soulseek peer first must not force Tidal/YouTube
         # through the P2P path (and vice versa).
-        _streaming_sources = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+        _streaming_sources = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
         streaming = [t for t in tracks if getattr(t, 'username', None) in _streaming_sources]
         p2p = [t for t in tracks if getattr(t, 'username', None) not in _streaming_sources]
 

@@ -181,6 +181,10 @@ export interface VideoBackup {
   name: string;
   created_at?: string | null;
   size_bytes: number;
+  /** kept for good: rotation never removes it (#2783, before Free up space) */
+  pinned?: boolean;
+  /** "before Free up space, Dec 15 2026" for a pinned one */
+  label?: string;
 }
 
 export interface VideoBackupList {

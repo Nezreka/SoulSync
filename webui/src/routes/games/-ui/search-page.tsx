@@ -63,7 +63,10 @@ const SUPPORTED_SYSTEMS: Array<{ code: string; label: string; era: string }> = [
   { code: 'saturn', label: 'Sega Saturn', era: 'Optical Disc' },
   { code: 'psx', label: 'PlayStation', era: 'Optical Disc' },
   { code: 'ps2', label: 'PlayStation 2', era: 'Optical Disc' },
+  { code: 'ps3', label: 'PlayStation 3', era: 'Blu-ray Disc' },
   { code: 'psp', label: 'PSP', era: 'Optical Handheld' },
+  { code: 'xbox', label: 'Xbox', era: 'Optical Disc' },
+  { code: 'xbox360', label: 'Xbox 360', era: 'Optical Disc' },
 ];
 
 const QUICK_DISCOVER = [
@@ -133,6 +136,7 @@ function canonicalSysCode(code: string | null | undefined): string {
   if (c === 'ps1') return 'psx';
   if (c === 'gc' || c === 'gcn') return 'gamecube';
   if (c === 'dc') return 'dreamcast';
+  if (c === 'x360') return 'xbox360';
   return c;
 }
 
@@ -1097,7 +1101,7 @@ export function GamesSearchPage() {
                 <h2 className={styles.sectionTitle}>Browse by console</h2>
               </div>
               <div className={styles.consoleGrid}>
-                {SUPPORTED_SYSTEMS.slice(0, 14).map((sys) => (
+                {SUPPORTED_SYSTEMS.map((sys) => (
                   <Link
                     key={sys.code}
                     to="/games/$system"

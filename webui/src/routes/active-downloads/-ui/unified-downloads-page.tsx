@@ -92,7 +92,8 @@ export function UnifiedDownloadsPage() {
     const count = async () => {
       if (document.hidden) return;
       try {
-        const data = await fetchGamesDownloads();
+        // only the counts are read: ask for one row, not the whole list
+        const data = await fetchGamesDownloads({ limit: 1, jobLimit: 1 });
         if (alive && data.counts) {
           reportActive('games', data.counts.active);
         }

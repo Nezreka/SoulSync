@@ -30,6 +30,8 @@ The artist detail page shows a full discography organized by category:
 
 At the top, **View on** buttons link to the artist on each matched external service (Spotify, Apple Music, MusicBrainz, Deezer, AudioDB, Last.fm, Genius, Tidal, Qobuz). **Service badges** on artist cards also indicate which services have matched this artist.
 
+**Who is in the band** — an artist's page lists the members with their instruments and years, the bands someone is in, and related acts (side projects, collaborations, touring musicians), from MusicBrainz. A name opens that artist, the one in your library when you have them. An album in your library ends on its **credits**: who performs, writes, produces, engineers and made the artwork, with the tracks each is on. Both load after the page and show nothing when MusicBrainz has nothing. **Tools > Customize Artist Page** has a switch for the members.
+
 **Similar Artists** appear as clickable bubbles below the discography for further exploration and discovery.
 
 ![The Flicker Testers artist page with its collection summary and album grid with completion badges](art-detail.jpg)

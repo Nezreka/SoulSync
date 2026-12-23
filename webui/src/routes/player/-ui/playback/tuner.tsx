@@ -65,6 +65,7 @@ export function setLineup(channels: Channel[]) {
 }
 
 function play(t: Tuning, banner = true) {
+  heldKey = null;
   playItems(t.queue, 0, { startAt: t.startAt, live: true });
   const before = tuned.current?.channel;
   emit({
@@ -85,6 +86,12 @@ const KEEP_EVERY_MS = 5_000;
 const MIN_RETUNE_GAP_MS = 3_000;
 let keeper: { timer: number; unsubscribe: () => void } | null = null;
 let lastRetune = 0;
+/** what was paused partway: it plays on from there (see OnAir.heldKey) */
+let heldKey: string | null = null;
+
+function itemKeyOf(state: PlayerState): string | null {
+  return state.item ? `${state.item.type}:${state.item.id}` : null;
+}
 
 function checkTheClock() {
   const t = tuned.current;
@@ -93,7 +100,8 @@ function checkTheClock() {
     stopKeeping();
     return;
   }
-  const itemKey = state.item ? `${state.item.type}:${state.item.id}` : null;
+  const itemKey = itemKeyOf(state);
+  if (state.status === 'paused') heldKey = itemKey;
   // start over is done once its program is: back on the clock
   if (tuned.offClock && itemKey !== t.program.key && state.status !== 'loading') {
     tuned = { ...tuned, offClock: false };
@@ -103,7 +111,7 @@ function checkTheClock() {
   const fresh = tuned.lineup.find((c) => c.id === t.channel.id) ?? t.channel;
   const again = retuneIfDrifted(
     fresh,
-    { itemKey, status: state.status, offClock: tuned.offClock },
+    { itemKey, status: state.status, offClock: tuned.offClock, heldKey },
     now,
   );
   if (!again) return;
@@ -118,6 +126,8 @@ function keepTheClock() {
     const status = getEngine().getState().status;
     if (status === lastStatus) return;
     lastStatus = status;
+    // a pause between the keeper's checks still holds the program
+    if (status === 'paused') heldKey = itemKeyOf(getEngine().getState());
     if (status === 'ended' || status === 'error') checkTheClock();
   });
   keeper = { timer: window.setInterval(checkTheClock, KEEP_EVERY_MS), unsubscribe };

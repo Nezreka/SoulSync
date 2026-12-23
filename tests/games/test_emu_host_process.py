@@ -39,6 +39,10 @@ if mode.startswith("fail"):
     sys.exit(2)
 if mode.startswith("args"):
     open(core + ".args.json", "w").write(json.dumps(args))
+if mode.startswith("xenia"):
+    from pathlib import Path
+    settings = Path("config/4D530A81.config.toml")
+    Path(core + ".settings").write_text(settings.read_text() if settings.exists() else "none")
 if mode.startswith("refuse3d"):
     print(json.dumps({"ok": False, "error": "retro_load_game returned false",
                       "caps": {"hw_render": ["opengl"]}}), flush=True)
@@ -99,6 +103,26 @@ def _stop(h) -> None:
     if h.native_proc is not None and h.native_proc.poll() is None:
         h.send_rpc("stop")
         h.native_proc.wait(timeout=5)
+
+
+def test_xenia_title_settings_are_scoped_to_the_host_profile(fake_host, tmp_path):
+    core = _core(tmp_path, "xenia.so")
+    for profile in ("dad", "kids", "unconfigured"):
+        system = tmp_path / profile
+        if profile != "unconfigured":
+            config = system / "Xenia-Edge" / "config"
+            config.mkdir(parents=True)
+            (config / "4D530A81.config.toml").write_text(profile)
+        host = spawn_emu_host(
+            session_id=profile, system_code="xbox360", core_id="xenia_edge",
+            core_path=core, rom_launch_path=str(tmp_path / "game.iso"), system_dir=system,
+            serialization_verified=False, requested_run_ahead=0,
+        )
+        try:
+            assert host.is_native
+            assert Path(core + ".settings").read_text() == ("none" if profile == "unconfigured" else profile)
+        finally:
+            _stop(host)
 
 
 def test_a_host_that_starts_is_native_and_answers(fake_host, tmp_path):
@@ -280,3 +304,21 @@ def test_every_path_reaches_the_host_whole(fake_host, tmp_path, monkeypatch):
         assert args[args.index("--system-dir") + 1] == str(tmp_path / "config" / "bios")
     finally:
         _stop(h)
+
+
+def test_xenia_uses_prepared_sign_ins_for_this_launch(fake_host, tmp_path):
+    from core.games.xenia_profiles import prepare
+
+    system = tmp_path / "console"
+    roster = prepare(system, "4D530A81", "Dad", {3: "Kids"}, 4)
+    core = _core(tmp_path, "xenia.so")
+    host = spawn_emu_host(
+        session_id="named", system_code="xbox360", core_id="xenia_edge",
+        core_path=core, rom_launch_path=str(tmp_path / "game.iso"), system_dir=system,
+        serialization_verified=False, requested_run_ahead=0, roster=roster,
+    )
+    try:
+        assert host.is_native and host.roster is roster
+        assert Path(core + ".settings").read_text() == (roster.directory / "config/4D530A81.config.toml").read_text()
+    finally:
+        _stop(host)

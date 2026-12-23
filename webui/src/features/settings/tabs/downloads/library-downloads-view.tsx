@@ -59,6 +59,7 @@ const VIDEO_SOURCES: Array<[string, string]> = [
   ['usenet', 'Usenet'],
   ['torrent', 'Torrent'],
   ['extto', 'External'],
+  ['friend', 'Friend servers'],
 ];
 
 const text = (v: unknown) => (typeof v === 'string' ? v : '');

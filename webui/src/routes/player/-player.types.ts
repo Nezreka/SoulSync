@@ -13,13 +13,25 @@ export interface ProgressMeta {
 }
 
 export interface ProgressRow {
+  /** a friend's title (f3_movie): what it is there is `kind` */
   item_type: string;
+  /** set on a friend's title, on this server's own rail */
+  friend?: { id: number; name: string };
+  kind?: string | null;
   item_id: string;
   position_seconds: number;
   duration_seconds: number | null;
   finished: boolean;
   meta: ProgressMeta | null;
   updated_at: string | null;
+  /**
+   * the server's pick by card shape (core/player/card_art.py, #2819): a wide
+   * card takes landscape_url (the episode's still, else its show's backdrop;
+   * a movie's backdrop), a tall one poster_url. null: there is none
+   */
+  landscape_url?: string | null;
+  poster_url?: string | null;
+  still_url?: string | null;
 }
 
 export interface CatalogMovie {
@@ -49,7 +61,8 @@ export interface CatalogMovie {
 }
 
 /** [episode id, season, episode, seconds, title] */
-export type CatalogEpisode = [number, number, number, number | null, string];
+/** [id, season, episode, seconds, title, has_still (1/0, newer servers)] */
+export type CatalogEpisode = [number, number, number, number | null, string, number?];
 
 export interface CatalogShow {
   id: number;
@@ -84,6 +97,9 @@ export interface CatalogRecentEpisode {
   /** the season's own poster, when it has one: home rows show it like plex */
   season_id?: number | null;
   has_season_poster?: boolean;
+  /** the server's pick by card shape (#2819): still, else the show's backdrop; season, else show poster */
+  landscape_url?: string | null;
+  poster_url?: string | null;
   /** where this profile is in it: 0 when not started or finished (api/player.py video-catalog) */
   position_seconds?: number;
   /** its length in seconds, for the bar */

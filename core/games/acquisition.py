@@ -32,8 +32,10 @@ from urllib.parse import quote
 import requests
 
 from core.downloads import seed_rules
-from core.games.hashing import hash_candidate
+from core.games import acq_guard as guard
+from core.games.hashing import KEPT_CONTAINERS, hash_download_candidate, read_chd_header
 from core.games import events as game_events
+from core.games import stall
 from core.games.organization import file_verified_rom
 from core.games.scanner import STATUS_VERIFIED, ScanResult, _identify_candidate
 from core.games.search import GameSearchCandidate, search_all_sources
@@ -45,6 +47,7 @@ from core.games.systems import (
     canonical_system_code,
     is_disc_system,
     is_system_excluded,
+    valid_extensions_for,
 )
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
@@ -62,6 +65,20 @@ _CLIENT_COMPLETE_STATES = frozenset({"seeding", "completed", "complete", "succee
 # isn't here was cut off by a restart
 _VERIFYING_HERE: set[int] = set()
 _VERIFYING_LOCK = threading.Lock()
+# one wishlist run at a time: the hourly automation and "Search all" ran
+# side by side and searched every wish twice
+_WISHLIST_RUN_LOCK = threading.Lock()
+# a wish's fail-and-retry is one step at a time: two failures of one wish
+# landing together each started the next download (two chains, then more)
+_WISH_LOCKS: dict[int, threading.Lock] = {}
+_WISH_LOCKS_GUARD = threading.Lock()
+
+
+def _wish_lock(wishlist_id: int | None) -> threading.Lock:
+    if wishlist_id is None:
+        return threading.Lock()
+    with _WISH_LOCKS_GUARD:
+        return _WISH_LOCKS.setdefault(int(wishlist_id), threading.Lock())
 
 
 def _interrupted(dl: dict, grace_s: float = 120.0) -> bool:
@@ -123,6 +140,10 @@ def default_torrent_grabber(candidate: GameSearchCandidate) -> dict[str, Any]:
                 url,
                 category=category,
                 fallback_magnet=candidate.magnet_url,
+                # a torrent the client already has (added by hand, or by the
+                # music or video side) is tracked, never added again: it's
+                # marked adopted, so a give-up never deletes its files
+                adopt_existing=True,
             )
         )
     except ReleaseRejected as exc:
@@ -137,6 +158,36 @@ def default_torrent_grabber(candidate: GameSearchCandidate) -> dict[str, Any]:
         "client_id": "default",
         "adopted": isinstance(ref, AdoptedRef),
     }
+
+
+def default_shared_ref_check(ref: str) -> bool:
+    """is this torrent also a video download, or a music grab: then its data
+    is never deleted from the games side. an error counts as yes: keeping
+    files is always the safe side"""
+    key = str(ref or "").strip().lower()
+    if not key:
+        return False
+    try:
+        from database.video_database import VideoDatabase
+
+        conn = VideoDatabase().connect()
+        try:
+            if conn.execute("SELECT 1 FROM video_downloads WHERE lower(client_ref) = ? LIMIT 1",
+                            (key,)).fetchone():
+                return True
+        finally:
+            conn.close()
+        from database.music_database import get_database
+
+        mconn = get_database()._get_connection()
+        try:
+            return mconn.execute("SELECT 1 FROM torrent_seed_grabs WHERE lower(torrent_hash) = ? LIMIT 1",
+                                 (key,)).fetchone() is not None
+        finally:
+            mconn.close()
+    except Exception:  # noqa: BLE001
+        logger.debug("shared torrent check failed for %s", key, exc_info=True)
+        return True
 
 
 def default_usenet_grabber(candidate: GameSearchCandidate) -> dict[str, Any]:
@@ -259,6 +310,9 @@ def default_soulseek_list() -> list[dict[str, Any]] | None:
                     "size": int(f.get("size", 0) or 0),
                     "transferred": int(f.get("bytesTransferred", 0) or 0),
                     "speed": int(f.get("averageSpeed", 0) or 0),
+                    # when it was asked for: an old transfer of the same file
+                    # (rejected an hour ago) isn't this download's
+                    "requested_at": str(f.get("requestedAt") or f.get("enqueuedAt") or ""),
                 })
     return out
 
@@ -315,7 +369,9 @@ def _parse_ts(raw: str | None) -> datetime | None:
 
 def _due_for_search(item: dict, now: datetime) -> bool:
     """a not-found wish is searched again once its wait is over: an hour in its
-    first day, 6 hours in its first week, a day after that"""
+    first day, 6 hours in its first week, a day after that. searches in a row
+    that found nothing double it past that (acq_guard.miss_delay_hours: 2h,
+    4h ... a week), like video's wishlist backoff"""
     last = _parse_ts(item.get("last_searched_at"))
     if last is None:
         return True
@@ -327,14 +383,17 @@ def _due_for_search(item: dict, now: datetime) -> bool:
         wait = timedelta(hours=6)
     else:
         wait = timedelta(hours=24)
+    wait = max(wait, timedelta(hours=guard.miss_delay_hours(item.get("search_misses"))))
     # a few minutes' slack: the hourly run shouldn't miss by seconds
     return now - last >= wait - timedelta(minutes=5)
 
 
-# how long a download may make no progress before the next candidate is tried
-STALL_SOULSEEK_QUEUED_MIN = 30   # waiting in a Soulseek peer's upload queue
-STALL_SOULSEEK_MIN = 15          # started, then nothing arrives
-STALL_CLIENT_MIN = 120           # torrent / usenet: no progress at all
+# how long a download may make no progress before the next candidate is
+# tried: core/games/stall.py (torrents by the games settings, Soulseek and
+# usenet by its fixed rules), on a clock stored with the row
+STALL_SOULSEEK_QUEUED_MIN = stall.SOULSEEK_QUEUED_MIN
+STALL_SOULSEEK_MIN = stall.SOULSEEK_MIN
+STALL_CLIENT_MIN = stall.USENET_MIN
 
 
 _MOVED_ARTICLE_RE = re.compile(r"^(.*?), (the|a|an)\b(.*)$", re.IGNORECASE)
@@ -348,7 +407,7 @@ def _base_title_key(name: str | None) -> str:
     m = _MOVED_ARTICLE_RE.match(raw)
     if m:
         raw = f"{m.group(2)} {m.group(1)}{m.group(3)}"
-    raw = re.sub(r"[^a-z0-9]+", " ", raw.casefold()).strip()
+    raw = re.sub(r"[\W_]+", " ", raw.casefold()).strip()
     return raw
 
 
@@ -388,6 +447,7 @@ class GamesAcquisition:
         path_resolver: Callable | None = None,
         slskd_download_dir: str | Path | None = None,
         ensure_dat_fn: Callable[[str], dict] | None = None,
+        shared_ref_fn: Callable[[str], bool] | None = None,
     ):
         self.db = db
         self.settings = settings
@@ -401,9 +461,13 @@ class GamesAcquisition:
         self._usenet_status_fn = usenet_status_fn or default_usenet_status
         self._soulseek_list_fn = soulseek_list_fn or default_soulseek_list
         self._soulseek_cancel_fn = soulseek_canceller or default_soulseek_canceller
-        # each active download's last progress and since when (stall detection;
-        # a restart starts the clock again, which only errs toward patience)
-        self._progress_marks: dict[int, tuple[float, str, float]] = {}
+        # wall-clock epoch seconds: the stall clock is stored on the row
+        # (core/games/stall.py), so a restart no longer starts it again
+        self._clock: Callable[[], float] = time.time
+        self._first_poll_at: float | None = None
+        self._upgrade_grace_until: float | None = None
+        self._give_up_times: list[float] = []   # when the last give-ups happened
+        self._shared_ref_fn = shared_ref_fn
         self._swept_interrupted_jobs = False
         self._path_resolver = path_resolver or default_path_resolver
         self._slskd_download_dir = Path(slskd_download_dir) if slskd_download_dir else None
@@ -442,24 +506,22 @@ class GamesAcquisition:
                     return "iso_to_chd"
         return None
 
-    def _accept_unchecked_rvz(
+    def _accept_unchecked_disc(
         self, scan_results: list[ScanResult], game_id: int, system_id: int
     ) -> list[ScanResult]:
-        """An .rvz that couldn't be checked (DolphinTool isn't installed),
-        accepted for the wanted game when its file name is that game's: the
-        same title, the same disc, and, where the catalog has more than one
-        region of it, the region the name says. Filed as owned and marked
-        unchecked. Anything less certain is refused as before."""
-        rvz = [r for r in scan_results if r.unchecked]
-        if not rvz:
+        """Keep one unambiguous disc whose original bytes cannot be read."""
+        discs = [r for r in scan_results if r.unchecked and r.container_hashes]
+        if len(discs) != 1 or any(r.status != "unknown" for r in scan_results):
             return []
+        res = discs[0]
         target = self.db.get_game(game_id) or {}
         key = _base_title_key(target.get("name"))
-        if not key:
+        if not key or target.get("system_id") != system_id:
             return []
-        res = max(rvz, key=lambda r: (r.container_hashes.size if r.container_hashes else 0))
+        if res.path.suffix.lower() not in valid_extensions_for(target["system"], include_archives=False):
+            return []
         stem = Path(res.path).stem
-        if _base_title_key(stem) != key:
+        if _base_title_key(stem) != key or "[" in stem or "{" in stem:
             return []
 
         def disc_of(name: str | None) -> int:
@@ -486,12 +548,38 @@ class GamesAcquisition:
         roms = self.db.roms_for_game(int(game["id"]))
         if not roms:
             return []
-        logger.info("download: %s kept unchecked as %r (no DolphinTool)", res.path.name, game.get("name"))
+        # A catalog listing the container itself has a comparable hash.
+        # The scanner already tried that hash, so a miss is definitive.
+        if any(Path(r["name"]).suffix.lower() == res.path.suffix.lower() for r in roms):
+            return []
+        named_regions, named_tags = guard.name_tags(stem)
+        regions, tags = guard.name_tags(game["name"])
+        if named_regions and regions and not named_regions.intersection(regions):
+            return []
+
+        def edition(tags):
+            return {t for t in tags if not re.fullmatch(r"disc\s*\d+", t)}
+
+        if edition(named_tags) != edition(tags):
+            return []
+        if res.container_format == "chd":
+            header = read_chd_header(res.path)
+            if not header:
+                return []
+            # A DVD header exposes its raw ISO SHA1 even without chdman.
+            # A conflicting digest rules out this game, agreement alone
+            # doesn't verify the integrity of the compressed payload.
+            expected = {r["sha1"].lower() for r in roms if r.get("sha1")}
+            if not header.is_cd and header.raw_sha1 and expected and header.raw_sha1 not in expected:
+                return []
+        if self.db.owned_files_for_game(int(game["id"])):
+            return []
+        logger.info("download: %s kept unchecked as %r", res.path.name, game.get("name"))
         return [ScanResult(
             path=res.path,
             entry_name=res.entry_name,
             status=STATUS_VERIFIED,
-            reason="kept without a checksum check: DolphinTool isn't installed to read an .rvz",
+            reason=res.reason,
             game_name=game.get("name"),
             rom_name=roms[0]["name"],
             game_id=int(game["id"]),
@@ -499,7 +587,7 @@ class GamesAcquisition:
             region=game.get("region"),
             revision=game.get("revision"),
             hashes=res.hashes,
-            container_format="rvz",
+            container_format=res.container_format,
             container_hashes=res.container_hashes,
             unchecked=True,
         )]
@@ -613,6 +701,16 @@ class GamesAcquisition:
         if not item["monitored"] and not force:
             return {"outcome": "skipped", "reason": "unmonitored", "wishlist": self._decorate_wishlist_item(item)}
 
+        paused = self._paused_reason()
+        if paused:
+            return {"outcome": "skipped", "reason": paused, "wishlist": self._decorate_wishlist_item(item)}
+        if force and (item.get("stopped_reason") or int(item.get("grab_count") or 0) or int(item.get("search_misses") or 0)):
+            # you asked for it: a fresh budget and no wait
+            item = self.db.reset_wish_attempts(wishlist_id) or item
+        elif item.get("stopped_reason"):
+            return {"outcome": "skipped", "reason": item["stopped_reason"],
+                    "wishlist": self._decorate_wishlist_item(item)}
+
         game_id = int(item["game_id"])
         system_code = str(item["system"])
         if is_system_excluded(system_code):
@@ -635,11 +733,16 @@ class GamesAcquisition:
         # a multi-disc game is wanted whole: every disc not filed or on its
         # way is searched, each verified and filed as its own disc
         discs = self.db.disc_set_games(game_id)
+        wish_active = {int(r["game_id"]) for r in self.db.active_downloads_for_wish(wishlist_id)}
         if len(discs) > 1 and not upgrade:
             targets = [d for d in discs
-                       if not self.db.disc_is_owned(d["id"]) and not self.db.has_active_download_for_game(d["id"])]
+                       if not self.db.disc_is_owned(d["id"]) and not self.db.has_active_download_for_game(d["id"])
+                       and int(d["id"]) not in wish_active]
         else:
-            targets = [] if self.db.has_active_download_for_game(game_id) else [
+            # one download per wish at a time: one filed under another
+            # catalog entry still counts (Zelda's ran under the USA entry, so
+            # every hourly run started another chain beside it)
+            targets = [] if (wish_active or self.db.has_active_download_for_game(game_id)) else [
                 {"id": game_id, "name": item["game_name"], "disc_number": 0}]
         if not targets:
             return {
@@ -659,6 +762,7 @@ class GamesAcquisition:
             (grabbed if res.get("download") else misses).append({**res, "disc": target.get("disc_number", 0)})
 
         if grabbed:
+            self.db.update_wishlist_item(wishlist_id, {"search_misses": 0})
             if len(discs) > 1 and not upgrade:
                 total = len(discs)
                 have = sum(1 for d in discs if self.db.disc_is_owned(d["id"]))
@@ -678,9 +782,16 @@ class GamesAcquisition:
         detail = misses[0]["detail"] if misses else "Not found"
         if len(targets) > 1:
             detail = f"{detail} (disc {', '.join(str(m['disc']) for m in misses)})"
+        fresh = self.db.get_wishlist_item(wishlist_id) or item
+        if fresh.get("stopped_reason"):
+            # stopped by its budget or the breaker on the way: that's the news
+            detail = fresh["stopped_reason"]
+        elif any(m.get("paused") for m in misses):
+            detail = next(m["detail"] for m in misses if m.get("paused"))
         updated = self.db.update_wishlist_item(
             wishlist_id,
-            {"status": "not_found", "last_searched_at": now, "last_result": detail},
+            {"status": "not_found", "last_searched_at": now, "last_result": detail,
+             "search_misses": int(fresh.get("search_misses") or 0) + 1},
         )
         return {
             "outcome": "not_found",
@@ -706,9 +817,10 @@ class GamesAcquisition:
             sources=self.settings.acquisition_sources,
             prowlarr_searcher=self._prowlarr_searcher,
             soulseek_searcher=self._soulseek_searcher,
-            # files that already failed verification for this game: skipping
-            # them ends the loop of the same bad file every scheduled search
-            tried_refs=self.db.failed_refs_for_game(game_id),
+            # files that already failed verification for this game, or failed
+            # for this wish in any way: skipping them ends the loop of the
+            # same bad file every scheduled search
+            tried_refs=self._blocked_refs(game_id, wishlist_id),
         )
 
         accepted: list[GameSearchCandidate] = search_res["accepted"]
@@ -724,41 +836,240 @@ class GamesAcquisition:
         # Try up to MAX_GRAB_ATTEMPTS_PER_SEARCH candidates until a client accepts.
         tried: list[str] = []
         grab_errors: list[str] = []
-        for idx, cand in enumerate(accepted[:MAX_GRAB_ATTEMPTS_PER_SEARCH]):
+        sent = 0
+        wish = self.db.get_wishlist_item(wishlist_id)
+        for idx, cand in enumerate(accepted):
+            if sent >= MAX_GRAB_ATTEMPTS_PER_SEARCH:
+                break
             tried.append(cand.ref_key)
-            res = self._dispatch_candidate(cand)
-            if res.get("ok"):
-                remaining = [c.to_dict() for c in accepted[idx + 1 :]]
-                dl = self.db.create_download({
-                    "wishlist_id": wishlist_id,
-                    "game_id": game_id,
-                    "system_code": system_code,
-                    "source": cand.source,
-                    "release_title": cand.release_title,
-                    "indexer_id": cand.indexer_id,
-                    "indexer_name": cand.indexer_name,
-                    "client_ref": res.get("client_ref"),
-                    "client_id": res.get("client_id"),
-                    "download_url": cand.download_url,
-                    "username": cand.username,
-                    "filename": cand.filename,
-                    "size_bytes": cand.size_bytes,
-                    "is_set_pack": 1 if (cand.is_set_pack and allows_set_extraction(system_code)) else 0,
-                    "is_upgrade": 1 if upgrade else 0,
-                    "upgrade_reason": upgrade,
-                    "status": "queued",
-                    "progress": 0.0,
-                    "candidate_pool_json": json.dumps(remaining),
-                    "tried_refs_json": json.dumps(tried),
-                    "ref_key": cand.ref_key,
-                    "verification_status": "pending",
-                    "seeding_status": "none",
-                    "adopted": 1 if res.get("adopted") else 0,
-                })
-                return {"download": dl, "source": cand.source, "release_title": cand.release_title}
+            remaining = [c.to_dict() for c in accepted[idx + 1 :]]
+            res = self._start_download(cand, wish, {
+                "wishlist_id": wishlist_id,
+                "game_id": game_id,
+                "system_code": system_code,
+                "source": cand.source,
+                "release_title": cand.release_title,
+                "indexer_id": cand.indexer_id,
+                "indexer_name": cand.indexer_name,
+                "download_url": cand.download_url,
+                "username": cand.username,
+                "filename": cand.filename,
+                "size_bytes": cand.size_bytes,
+                "is_set_pack": 1 if (cand.is_set_pack and allows_set_extraction(system_code)) else 0,
+                "is_upgrade": 1 if upgrade else 0,
+                "upgrade_reason": upgrade,
+                "status": "queued",
+                "progress": 0.0,
+                "candidate_pool_json": json.dumps(remaining),
+                "tried_refs_json": json.dumps(tried),
+                "ref_key": cand.ref_key,
+                "verification_status": "pending",
+                "seeding_status": "none",
+                # the stall clock starts at the grab
+                "progress_at": self._clock(),
+                "progress_mark": 0,
+                "last_checked_at": self._clock(),
+                "clock_unit": stall.UNIT_BYTES if cand.source == "torrent" else stall.UNIT_PCT,
+            })
+            if res.get("download"):
+                return {"download": res["download"], "source": cand.source, "release_title": cand.release_title}
+            if res.get("stop"):
+                return {"detail": res["stop"], "errors": grab_errors, "rejected_count": 0,
+                        "paused": bool(res.get("paused"))}
+            if res.get("skip"):
+                continue
+            sent += 1
             grab_errors.append(f"{cand.source}: {res.get('error') or 'refused'}")
+        if not grab_errors:
+            return {"detail": f"Not found ({len(accepted)} candidate(s) already tried for this wish)",
+                    "errors": [], "rejected_count": len(search_res["rejected"])}
         return {"detail": f"Not found — all grab attempts failed ({'; '.join(grab_errors)})",
                 "errors": grab_errors, "rejected_count": 0}
+
+    # ── Guards: what stops a wish grabbing forever (core/games/acq_guard.py) ──
+    def _paused_reason(self) -> str | None:
+        state = guard.breaker_state(self.db)
+        if not state:
+            return None
+        return "Game downloads are paused: " + str(state.get("reason") or "the breaker tripped")
+
+    def _blocked_refs(self, game_id: int, wishlist_id: int | None) -> set[str]:
+        """refs never to grab for this game / wish: a failed check or a
+        stall for the game, anything that failed for the wish, and what's
+        downloading right now"""
+        refs = set(self.db.failed_refs_for_game(game_id))
+        if wishlist_id is not None:
+            refs |= {e[4:] for e in self.db.wish_blocked_entries(wishlist_id) if e.startswith("ref:")}
+        return refs
+
+    def _start_download(self, cand: GameSearchCandidate, wish: dict | None,
+                        fields: dict[str, Any]) -> dict[str, Any]:
+        """send one candidate to its client, through every guard. one of
+        {download}, {stop: why} (nothing more for this wish: the breaker, its
+        budget, it's gone or stopped), {skip: why} (not this candidate) or
+        {error: the client's answer}"""
+        paused = self._paused_reason()
+        if paused:
+            return {"stop": paused, "paused": True}
+        if wish is not None:
+            fresh = self.db.get_wishlist_item(int(wish["id"]))
+            if fresh is None:
+                return {"stop": "The wish was removed"}
+            if fresh.get("stopped_reason"):
+                return {"stop": str(fresh["stopped_reason"])}
+            used = int(fresh.get("grab_count") or 0)
+            if used >= guard.WISH_ATTEMPT_BUDGET:
+                reason = (f"Stopped after {used} downloads: none verified as this game. "
+                          "Reset its attempts on the Downloads page to try again.")
+                self._stop_wish(fresh, reason)
+                return {"stop": reason}
+            blocked = self.db.wish_blocked_entries(int(fresh["id"]))
+            if guard.ref_entry(cand.ref_key) in blocked:
+                return {"skip": "already failed for this wish"}
+            if cand.source == "soulseek" and cand.username and guard.peer_entry(cand.username) in blocked:
+                return {"skip": f"files from {cand.username} kept failing for this wish"}
+        if self.db.ref_in_flight(cand.ref_key):
+            # one transfer, one row: two rows on one Soulseek file each
+            # verified it, and each failed it
+            return {"skip": "already downloading"}
+        recent = self.db.grabs_since(guard.BREAKER_WINDOW_MIN * 60)
+        if recent >= guard.BREAKER_MAX_GRABS:
+            state = guard.trip_breaker(self.db, recent)
+            game_events.publish("games_downloads_paused", {"reason": state["reason"]})
+            return {"stop": "Game downloads are paused: " + state["reason"], "paused": True}
+        res = self._dispatch_candidate(cand)
+        if not res.get("ok"):
+            return {"error": res.get("error") or "refused"}
+        row = self.db.create_download({
+            **fields,
+            "client_ref": res.get("client_ref"),
+            "client_id": res.get("client_id"),
+            "adopted": 1 if res.get("adopted") else 0,
+        })
+        if wish is not None:
+            self.db.count_wish_grab(int(wish["id"]))
+        return {"download": row}
+
+    def _stop_wish(self, wish: dict, reason: str) -> None:
+        """the wish used its budget: it stops (searched by hand or after
+        Reset only) and the bell says so, once"""
+        if wish.get("stopped_reason"):
+            return
+        self.db.update_wishlist_item(int(wish["id"]), {
+            "status": "not_found", "stopped_reason": reason, "stopped_at": _utc_now_iso(),
+            "last_result": reason,
+        })
+        logger.warning("games wish %s (%s) stopped: %s", wish["id"], wish.get("game_name"), reason)
+        game_events.publish("games_wish_stopped", {
+            "title": wish.get("game_name") or "", "system": wish.get("system") or "", "reason": reason,
+        })
+
+    def _note_failure(self, dl: dict, reason: str, *, sha1: str | None = None,
+                      peer: bool = False) -> None:
+        """a download failed for its wish: its file (and its checksum) is
+        never tried for that wish again, and a peer whose files keep failing
+        isn't asked again"""
+        wid = dl.get("wishlist_id")
+        if wid is None or self.db.get_wishlist_item(int(wid)) is None:
+            return
+        ref = dl.get("ref_key") or (
+            f"soulseek:{dl['username']}:{dl['filename']}" if dl.get("username") and dl.get("filename") else None)
+        title = dl.get("release_title")
+        if ref:
+            self.db.wish_block(int(wid), guard.ref_entry(ref), "ref", reason=reason,
+                               release_title=title, download_id=dl.get("id"))
+        if sha1:
+            self.db.wish_block(int(wid), guard.sha1_entry(sha1), "sha1", reason=reason,
+                               release_title=title, download_id=dl.get("id"))
+        user = dl.get("username")
+        if peer and dl.get("source") == "soulseek" and user:
+            n = self.db.wish_peer_failures(int(wid), str(user))
+            if n >= guard.PEER_FAIL_LIMIT:
+                self.db.wish_block(int(wid), guard.peer_entry(str(user)), "peer",
+                                   reason=f"{n} files from {user} failed for this wish",
+                                   release_title=None, download_id=dl.get("id"))
+
+    def _slskd_dir(self) -> Path | None:
+        if self._slskd_download_dir is not None:
+            return self._slskd_download_dir
+        try:
+            from core.settings import config_manager
+
+            raw = str(config_manager.get("soulseek.download_path", "") or "").strip()
+        except Exception:  # noqa: BLE001
+            return None
+        return Path(raw) if raw else None
+
+    def _cleanup_client_file(self, dl: dict, path: str | Path | None) -> bool:
+        """delete the file a Soulseek download left in slskd's folder, once
+        it's filed or failed. only that file: inside the slskd folder, written
+        after this download began, and no other games download using it. the
+        folder is shared with music, so nothing else there is ever touched"""
+        if path is None or dl.get("adopted") or dl.get("source") != "soulseek":
+            return False
+        base = self._slskd_dir()
+        try:
+            target = Path(path)
+            if base is None or not target.is_file():
+                return False
+            root = base.resolve()
+            resolved = target.resolve()
+            if root not in resolved.parents:
+                return False
+            started = _parse_ts(dl.get("created_at"))
+            if started is not None:
+                mtime = datetime.fromtimestamp(resolved.stat().st_mtime, timezone.utc)
+                if mtime < started - timedelta(minutes=5):
+                    return False   # older than the download: not its file
+            if self.db.ref_in_flight(str(dl.get("ref_key") or "")):
+                return False   # another download is on the same file (call this once it's settled)
+            resolved.unlink()
+            logger.info("games download %s: removed its file %s from the slskd folder", dl.get("id"), resolved.name)
+            parent = resolved.parent
+            while parent != root and root in parent.parents:
+                try:
+                    parent.rmdir()   # only when empty
+                except OSError:
+                    break
+                parent = parent.parent
+            return True
+        except OSError as exc:
+            logger.warning("games download %s: couldn't remove its file: %s", dl.get("id"), exc)
+            return False
+
+    def _cancel_wish_downloads(self, wishlist_id: int, reason: str, *, keep_id: int | None = None) -> int:
+        """stop every active download of a wish (but keep_id): it's settled,
+        or you asked"""
+        n = 0
+        for row in self.db.active_downloads_for_wish(int(wishlist_id)):
+            if keep_id is not None and int(row["id"]) == int(keep_id):
+                continue
+            if row["status"] in ("extracting", "verifying"):
+                continue   # a verify in flight finishes on its own
+            full = self.db.get_download(int(row["id"]))
+            if full is None:
+                continue
+            if self.db.claim_failed(int(row["id"]), {"error": reason}):
+                self.db.update_download(int(row["id"]), {"status": "cancelled"})
+                self._stop_transfer(full)
+                n += 1
+        return n
+
+    def resume_downloads(self) -> None:
+        guard.resume(self.db)
+
+    def reset_wish(self, wishlist_id: int, *, clear_blocklist: bool = False) -> dict | None:
+        """a fresh budget for a wish (and, asked for, an empty blocklist):
+        searched again on the next run"""
+        wish = self.db.get_wishlist_item(wishlist_id)
+        if wish is None:
+            return None
+        if clear_blocklist:
+            self.db.clear_wish_blocklist(wishlist_id)
+        self.db.reset_wish_attempts(wishlist_id)
+        if wish["status"] == "not_found" and wish.get("monitored"):
+            self.db.update_wishlist_item(wishlist_id, {"status": "wanted", "last_result": "Attempts reset"})
+        return self._decorate_wishlist_item(self.db.get_wishlist_item(wishlist_id))
 
     def process_wishlist(self, *, system: str | None = None, now: datetime | None = None) -> dict[str, Any]:
         """Run acquisition across all monitored wanted/upgrade wishlist entries.
@@ -786,15 +1097,34 @@ class GamesAcquisition:
                             reopened)
         except Exception as e:  # noqa: BLE001
             logger.warning("games wishlist: fulfilled check failed: %s", e)
-        items = self.list_wishlist(system=system, monitored=True)
         summary = {"checked": 0, "grabbed": 0, "not_found": 0, "fulfilled": 0, "skipped": 0,
-                   "waiting": 0, "results": []}
+                   "waiting": 0, "stopped": 0, "results": []}
+        paused = self._paused_reason()
+        if paused:
+            summary["paused"] = paused
+            return summary
+        if not _WISHLIST_RUN_LOCK.acquire(blocking=False):
+            summary["busy"] = True
+            return summary
+        try:
+            return self._process_wishlist_items(system, now, summary)
+        finally:
+            _WISHLIST_RUN_LOCK.release()
+
+    def _process_wishlist_items(self, system: str | None, now: datetime | None,
+                                summary: dict[str, Any]) -> dict[str, Any]:
+        items = self.list_wishlist(system=system, monitored=True)
         clock = now or datetime.now(timezone.utc)
         for item in items:
             if item["status"] in ("downloading", "paused"):
                 summary["skipped"] += 1
                 continue
-            if item["status"] == "not_found" and not item.get("upgrade_reason") and not _due_for_search(item, clock):
+            if item.get("stopped_reason"):
+                summary["stopped"] += 1
+                continue
+            # an upgrade waits like any other wish: an ISO-to-CHD upgrade no
+            # copy exists for was searched every hour, twice (Dec 17)
+            if item["status"] == "not_found" and not _due_for_search(item, clock):
                 summary["waiting"] += 1
                 continue
             if item["owned"] and not item["upgrade_reason"]:
@@ -903,6 +1233,11 @@ class GamesAcquisition:
 
         system_code = canonical_system_code(dl["system_code"])
         game_id = int(dl["game_id"])
+
+        if dl.get("upgrade_reason") == "addon":
+            from core.games.addons import file_download
+
+            return file_download(self.db, dl, src, library_root)
 
         # Auto-sync the system's DAT catalog if it has not been ingested yet.
         if self._ensure_dat_fn is not None:
@@ -1019,7 +1354,7 @@ class GamesAcquisition:
         files = list(iter_rom_files(src, self.settings.scan_exclusions))
         scan_results: list[ScanResult] = []
         for path in files:
-            candidates, failures = hash_candidate(path, system_code)
+            candidates, failures = hash_download_candidate(path, system_code)
             for cand in candidates:
                 scan_results.append(_identify_candidate(self.db, system_id, path, cand))
             for entry_name, err_reason in failures:
@@ -1037,20 +1372,42 @@ class GamesAcquisition:
             if r.status == STATUS_VERIFIED and r.game_id == game_id
         ]
         # The same game under another catalog entry: a 0-ROM IGDB wishlist/Get
-        # stub ("Chrono Trigger") or another region / revision of the wanted
-        # entry ("Super Mario 64 (Europe)" wanted, "Super Mario 64 (USA)"
-        # downloaded). A DAT-verified ROM whose base title (tags off, sequel
-        # numbers kept) matches is filed under the entry it verified as, and
-        # the wish is fulfilled; a different game is still refused.
+        # stub ("Chrono Trigger") or another region of the same release of the
+        # wanted entry ("Super Mario 64 (Europe)" wanted, "Super Mario 64
+        # (USA)" downloaded, a region you take). That DAT-verified ROM is filed
+        # under the entry it verified as, and the wish is fulfilled. Another
+        # edition ("Legend of Zelda, The (USA) (Rev A)" for "(Europe) (Rev 1)
+        # (Virtual Console)") isn't the wanted game: it's filed only when it's
+        # wished for itself, and it's a miss for this wish either way (Dec 17:
+        # every Zelda variant was filed hundreds of times and the wish never
+        # closed). a different game is still refused.
+        other_wish_filing: dict | None = None
         if not matched:
             target_game = self.db.get_game(game_id)
-            target_key = _base_title_key((target_game or {}).get("name"))
+            target_name = (target_game or {}).get("name")
+            target_key = _base_title_key(target_name)
             if target_key:
-                matched = [
+                same = [
                     r for r in scan_results
                     if r.status == STATUS_VERIFIED and _same_title(r.game_name, target_key)
+                    and r.game_id is not None
                 ]
-                if matched and matched[0].game_id is not None:
+                if same and not self._takes_sibling(dl, game_id, target_name, same[0]):
+                    sib_id = int(same[0].game_id)
+                    other = self.db.get_wishlist_for_game(sib_id)
+                    if (other is not None and other["id"] != dl.get("wishlist_id") and other["monitored"]
+                            and other["status"] not in ("fulfilled", "paused") and not other.get("stopped_reason")
+                            and not self.db.game_is_owned(sib_id)):
+                        # wanted for itself: filed for that wish
+                        other_wish_filing = {"wish": other, "from_wish": dl.get("wishlist_id"),
+                                             "name": same[0].game_name}
+                        same = [r for r in same if int(r.game_id) == sib_id]
+                        game_id = sib_id
+                        self.db.update_download(download_id, {"game_id": sib_id, "wishlist_id": other["id"]})
+                        matched = same
+                elif same:
+                    matched = same
+                if matched and other_wish_filing is None and matched[0].game_id is not None:
                     stub_game_id = game_id
                     game_id = int(matched[0].game_id)
                     logger.info(
@@ -1085,10 +1442,8 @@ class GamesAcquisition:
                     if stub_wish is not None and self.db.get_wishlist_for_game(game_id) is None:
                         self.db.move_wishlist_item(stub_wish["id"], game_id)
 
-        if not matched:
-            # an .rvz with no DolphinTool to check it: kept, marked not
-            # checked, when its name is the wanted game's (and disc's)
-            matched = self._accept_unchecked_rvz(scan_results, game_id, system_id)
+        if not matched and not dl.get("is_upgrade") and not dl.get("upgrade_reason"):
+            matched = self._accept_unchecked_disc(scan_results, game_id, system_id)
             if matched and matched[0].game_id is not None and matched[0].game_id != game_id:
                 game_id = int(matched[0].game_id)
                 self.db.update_download(download_id, {"game_id": game_id})
@@ -1109,7 +1464,15 @@ class GamesAcquisition:
                     return 4
 
                 first = min(scan_results, key=_result_priority)
-                if first.status == STATUS_VERIFIED and first.game_id != game_id:
+                wanted_name = (self.db.get_game(game_id) or {}).get("name") or "the wanted game"
+                if (first.status == STATUS_VERIFIED and first.game_id != game_id
+                        and _same_title(first.game_name, _base_title_key(wanted_name))):
+                    reason = (
+                        f"Verified as {first.game_name}, another edition of the game, "
+                        f"not the wanted {wanted_name}"
+                    )
+                    classification = "other_edition"
+                elif first.status == STATUS_VERIFIED and first.game_id != game_id:
                     reason = (
                         f"Hash verified for a different game ({first.game_name!r}), "
                         f"not the wanted title"
@@ -1119,7 +1482,6 @@ class GamesAcquisition:
                     reason = first.reason.removeprefix("could not hash: ")
                     classification = "tool_or_container_error"
                 elif first.status == "unknown":
-                    wanted_name = (self.db.get_game(game_id) or {}).get("name") or "the wanted game"
                     reason = (
                         f"Not {wanted_name}: this file's checksum isn't in the "
                         f"{system_code.upper()} catalog (another game, another system's ROM, "
@@ -1152,7 +1514,8 @@ class GamesAcquisition:
                     "actual_sha1": actual_sha1,
                 }),
             )
-            return self._fail_and_retry(download_id, reason, hash_failed=True)
+            return self._fail_and_retry(download_id, reason, hash_failed=True,
+                                        local_path=src, sha1=actual_sha1)
 
         # Record previous owned paths in case this is an ISO -> CHD upgrade.
         old_upgradeable_paths = []
@@ -1165,11 +1528,17 @@ class GamesAcquisition:
             ]
 
         filed_entries: list[dict[str, Any]] = []
+        unchecked = any(r.unchecked for r in matched)
         filed_chds: dict[tuple[int | None, Path], tuple[Path, bool]] = {}
         for res in matched:
-            chd_key = (res.game_id, res.path) if res.container_format in ("chd", "rvz") else None
+            chd_key = (res.game_id, res.path) if res.container_format in KEPT_CONTAINERS else None
+            same_copy = None if dl.get("is_upgrade") else self._owned_identical(res)
             if chd_key is not None and chd_key in filed_chds:
                 dest, already = filed_chds[chd_key]
+            elif same_copy is not None:
+                # this exact file is in the library already: never written
+                # again (Zelda's was rewritten 290 times over a share)
+                dest, already = same_copy, True
             else:
                 try:
                     dest, already = file_verified_rom(
@@ -1192,7 +1561,7 @@ class GamesAcquisition:
                         status="failed",
                         detail=f"Post-write integrity check failed: {exc}",
                     )
-                    return self._fail_and_retry(download_id, str(exc), hash_failed=True)
+                    return self._fail_and_retry(download_id, str(exc), hash_failed=True, local_path=src)
                 if chd_key is not None:
                     filed_chds[chd_key] = (dest, already)
 
@@ -1211,7 +1580,7 @@ class GamesAcquisition:
                 job_type="hash_verification",
                 source=dl["source"],
                 title=res.rom_name or res.entry_name,
-                status="passed",
+                status="unchecked" if unchecked else "passed",
                 detail=res.reason,
                 stats_json=json.dumps({
                     "entry_name": res.entry_name,
@@ -1236,26 +1605,78 @@ class GamesAcquisition:
         self.db.update_download(download_id, {
             "status": "completed",
             "progress": 100.0,
-            "verification_status": "passed",
-            "verification_detail": f"DAT hash verified ({len(filed_entries)} ROM(s) filed)",
+            "verification_status": "unchecked" if unchecked else "passed",
+            "verification_detail": matched[0].reason if unchecked else f"DAT hash verified ({len(filed_entries)} ROM(s) filed)",
             "dest_path": filed_entries[0]["dest_path"],
             "seeding_status": seeding_status,
             "completed_at": _utc_now_iso(),
         })
-        self._refresh_wishlist_after_filing(game_id)
+        # the copy in slskd's folder is spent: filed (copied) or already in
+        self._cleanup_client_file(self.db.get_download(download_id) or dl, src)
+        if other_wish_filing is not None:
+            self._missed_for_other_wish(dl, other_wish_filing)
+        self._refresh_wishlist_after_filing(game_id, download_id=download_id)
         self._schedule_post_import_enrichment([game_id])
-        game_events.publish("games_download_verified", {
+        game_events.publish("games_download_unchecked" if unchecked else "games_download_verified", {
             "title": (self.db.get_game(game_id) or {}).get("name") or dl.get("release_title") or "",
             "system": system_code,
             "source": dl.get("source") or "",
             "filename": Path(filed_entries[0]["dest_path"]).name if filed_entries else "",
         })
         return {
-            "outcome": "verified_and_filed",
+            "outcome": "unchecked_and_filed" if unchecked else "verified_and_filed",
             "filed": filed_entries,
             "seeding_status": seeding_status,
             "download": self.db.get_download(download_id),
         }
+
+    def _takes_sibling(self, dl: dict, game_id: int, target_name: str | None, res: ScanResult) -> bool:
+        """may a verified copy of another catalog entry of the title stand in
+        for the wanted one: any entry for an IGDB stub (it has no roms of its
+        own), else the same edition in a region you take"""
+        if not self.db.roms_for_game(game_id):
+            return True
+        if not guard.same_edition(target_name, res.game_name):
+            return False
+        regions = guard.name_tags(res.game_name)[0]
+        wish = self.db.get_wishlist_item(int(dl["wishlist_id"])) if dl.get("wishlist_id") is not None else None
+        prefs = {r.strip().lower() for r in (self.effective_region_preferences(wish) if wish
+                                             else self.settings.region_preference_list)}
+        return not prefs or not regions or bool(regions & prefs)
+
+    def _owned_identical(self, res: ScanResult) -> Path | None:
+        """the library's copy of this rom when it's byte for byte this file"""
+        if res.rom_id is None:
+            return None
+        row = self.db.owned_file_for_rom(int(res.rom_id))
+        if not row or not row.get("sha1") or not row.get("path"):
+            return None
+        mine = {h.sha1.lower() for h in (res.hashes, res.container_hashes) if h is not None and h.sha1}
+        if str(row["sha1"]).lower() not in mine:
+            return None
+        if res.container_format in KEPT_CONTAINERS and res.container_hashes is None:
+            return None
+        path = Path(str(row["path"]))
+        try:
+            return path if path.is_file() else None
+        except OSError:
+            return None
+
+    def _missed_for_other_wish(self, dl: dict, filing: dict) -> None:
+        """the copy was another edition, filed for its own wish: for the wish
+        that grabbed it, it's a miss, and that file is never grabbed for it again"""
+        wid = filing.get("from_wish")
+        if wid is None:
+            return
+        wish = self.db.get_wishlist_item(int(wid))
+        if wish is None:
+            return
+        self._note_failure({**dl, "wishlist_id": wid}, f"Was {filing['name']}, filed for its own wish")
+        if wish["status"] != "fulfilled":
+            self.db.update_wishlist_item(int(wid), {
+                "status": "wanted",
+                "last_result": f"Got {filing['name']} instead (filed for its own wish); still looking",
+            })
 
     def _schedule_post_import_enrichment(self, game_ids: list[int]) -> None:
         """Fire a non-blocking enrichment pass (IGDB + ScreenScraper) for newly filed games."""
@@ -1295,7 +1716,7 @@ class GamesAcquisition:
             if dl["source"] == "torrent" and dl.get("client_ref"):
                 self._torrent_remover(
                     str(dl["client_ref"]),
-                    delete_files=not bool(dl.get("adopted")),
+                    delete_files=self._may_delete_files(dl),
                     client_id=dl.get("client_id"),
                 )
             elif dl["source"] == "soulseek" and dl.get("username") and dl.get("filename"):
@@ -1303,43 +1724,179 @@ class GamesAcquisition:
         except Exception:
             logger.warning("couldn't stop the transfer of games download %s", dl.get("id"), exc_info=True)
 
-    def _stalled(self, dl: dict, pct: float, state: str, *, now: float | None = None) -> str | None:
-        """why this download has stalled, or None: no progress (or stuck in a
-        Soulseek peer's queue) for longer than its source's patience"""
-        now = time.monotonic() if now is None else now
-        did = int(dl["id"])
-        mark = self._progress_marks.get(did)
-        if mark is None or abs(mark[0] - pct) >= 0.1 or mark[1] != state:
-            self._progress_marks[did] = (pct, state, now)
-            return None
-        waited = (now - mark[2]) / 60.0
-        if dl["source"] == "soulseek":
-            limit = STALL_SOULSEEK_QUEUED_MIN if state == "queued" else STALL_SOULSEEK_MIN
-        else:
-            limit = STALL_CLIENT_MIN
-        if waited < limit:
-            return None
-        self._progress_marks.pop(did, None)
-        if dl["source"] == "soulseek" and state == "queued":
-            return f"Stuck in the peer's queue for {int(waited)} minutes"
-        return f"No progress for {int(waited)} minutes"
+    def _stall_rules(self) -> stall.StallRules:
+        try:
+            return self.settings.stall_rules()
+        except Exception:  # noqa: BLE001 - a bad setting never stops the poll
+            logger.debug("games stall settings unreadable, using defaults", exc_info=True)
+            return stall.StallRules()
 
-    def _drop_failed_torrent(self, download_id: int) -> None:
+    def _may_give_up(self) -> bool:
+        """may this poll give up on one more stuck download: never in the
+        first minutes after a start (the client is still finding its peers),
+        never in the hour after the upgrade that added the clock, and at most
+        a few a minute (a brake: when a grace ends, a long list of stuck
+        downloads is worked through slowly, not cleared in seconds)"""
+        now = self._clock()
+        if self._first_poll_at is None:
+            self._first_poll_at = now
+        if now - self._first_poll_at < stall.STARTUP_GRACE_SECONDS:
+            return False
+        if self._upgrade_grace_until is None:
+            try:
+                self._upgrade_grace_until = float(self.db.get_setting("stall_grace_until") or 0)
+            except (TypeError, ValueError):
+                self._upgrade_grace_until = 0.0
+        if now < self._upgrade_grace_until:
+            return False
+        self._give_up_times = [t for t in self._give_up_times if now - t < 60]
+        if len(self._give_up_times) >= stall.MAX_GIVE_UPS_PER_MINUTE:
+            return False
+        self._give_up_times.append(now)
+        return True
+
+    def _judge_progress(
+        self, dl: dict, pct: float, state: str, limit_min: float, *, held: str | None = None
+    ) -> str | None:
+        """soulseek / usenet / a lost download: why it's given up on, or None.
+        the clock is stored on the row"""
+        verdict = stall.judge_progress(dl, pct, state, limit_min, self._clock(), held=held)
+        if verdict.give_up and self._may_give_up():
+            return verdict.reason
+        if verdict.patch:
+            self.db.update_active_download(dl["id"], verdict.patch)
+        return None
+
+    def _stall_attempts(self, dl: dict) -> int:
+        """releases given up on as stalled for this wish since it last waited
+        for a new one (a download with no wish: its search's own count)"""
+        if dl.get("wishlist_id") is not None:
+            return max(1, self.db.stalled_attempts_for_wish(int(dl["wishlist_id"])))
+        return int(dl.get("attempt") or 1)
+
+    def _give_up_stalled(
+        self, dl: dict, reason: str, *, keep_files: bool = False, by_user: bool = False
+    ) -> dict[str, Any]:
+        """a stuck download: out of the client (its data too, unless it's kept:
+        adopted, shared, slow but real, or you chose to keep it), that release
+        blocklisted for the game, and the next one tried. past the attempt cap
+        the wish waits for a new release"""
+        if not self.db.claim_failed(dl["id"], {"error": reason, "blocklisted": 1,
+                                               "skipped_by_user": 1 if by_user else 0}):
+            # already handled (Try another release and the monitor at once)
+            return {"outcome": "active", "download": self.db.get_download(dl["id"])}
+        if dl["source"] != "torrent":
+            self._stop_transfer(dl)   # a torrent leaves in _drop_failed_torrent
+        self._note_failure(dl, reason, peer=not by_user)
+        self._drop_failed_torrent(dl["id"], keep_files=keep_files)
+        rules = self._stall_rules()
+        if not by_user:
+            tried = self._stall_attempts(dl)
+            if rules.max_attempts and tried >= int(rules.max_attempts):
+                self._wait_for_new_release(dl, tried, reason)
+                return {"outcome": "failed", "reason": reason, "retry": {"outcome": "capped"},
+                        "download": self.db.get_download(dl["id"])}
+        logger.info("games download %s (%s) stalled: %s; trying the next release",
+                    dl["id"], dl.get("release_title"), reason)
+        retry = self.retry_from_next_source(dl["id"], stalled_reason=reason, by_user=by_user)
+        return {
+            "outcome": "retrying" if retry.get("outcome") == "grabbed" else "failed",
+            "reason": reason,
+            "retry": retry,
+            "download": self.db.get_download(dl["id"]),
+        }
+
+    def _wait_for_new_release(self, dl: dict, tried: int, reason: str, *, by_user: bool = False) -> None:
+        """every release tried stalled (or you skipped the last one): the wish
+        goes back to the wishlist, saying why, and the next scheduled search
+        looks again (the given-up ones are blocklisted, so only a new release
+        is grabbed). the failed trigger fires once for it"""
+        if by_user:
+            text = ("Waiting for a new release: you skipped the last one and "
+                    "there's nothing else to try")
+            if tried:
+                text += f" ({tried} stalled before it)"
+        else:
+            text = (f"Waiting for a new release: tried {tried} release{'s' if tried != 1 else ''}, "
+                    f"each stalled (last: {reason})")
+        if dl.get("wishlist_id") is not None:
+            self.db.update_wishlist_item(dl["wishlist_id"], {
+                "status": "not_found", "last_searched_at": _utc_now_iso(), "last_result": text,
+            })
+            self.db.reset_wish_stall_count(int(dl["wishlist_id"]))
+        game_events.publish("games_download_failed", {
+            "title": (self.db.get_game(int(dl.get("game_id") or 0)) or {}).get("name")
+            or dl.get("release_title") or "",
+            "system": dl.get("system_code") or "",
+            "reason": text,
+        })
+
+    def try_another_release(self, download_id: int, *, delete_files: bool = False) -> dict[str, Any]:
+        """"Try another release now": an active download is stopped and its
+        release blocklisted, then the next one is grabbed (no attempt cap: you
+        asked). its data is kept unless you chose to delete it. a failed one
+        is retried from the next source as before"""
+        dl = self.db.get_download(download_id)
+        if dl is None:
+            raise ValueError(f"download {download_id} not found")
+        if dl.get("status") in ("queued", "downloading"):
+            return self._give_up_stalled(dl, "Skipped: you chose to try another release",
+                                         keep_files=not delete_files, by_user=True)
+        return self.retry_from_next_source(download_id)
+
+    def keep_waiting(self, download_id: int, hours: float = stall.DEFAULT_SNOOZE_HOURS) -> dict | None:
+        """"Keep waiting": this download isn't given up on as stalled for the
+        next ``hours``; after that its clock starts again"""
+        dl = self.db.get_download(download_id)
+        if dl is None:
+            return None
+        try:
+            hours = max(0.25, min(24 * 7, float(hours)))
+        except (TypeError, ValueError):
+            hours = float(stall.DEFAULT_SNOOZE_HOURS)
+        return self.db.update_download(download_id, {
+            "stall_snoozed_until": self._clock() + hours * 3600,
+        })
+
+    def allow_release_again(self, download_id: int) -> bool:
+        return self.db.unblock_download(download_id)
+
+    def clear_game_blocklist(self, game_id: int) -> int:
+        return self.db.clear_game_blocklist(game_id)
+
+    def _may_delete_files(self, dl: dict) -> bool:
+        """a torrent's data may go with it only when the games side alone owns
+        it: not one someone added by hand (adopted), not one another games
+        download still uses, and not one a music or video download has"""
+        ref = str(dl.get("client_ref") or "")
+        if not ref or dl.get("adopted"):
+            return False
+        try:
+            if self.db.client_ref_in_use(ref, int(dl["id"])):
+                return False
+            return not (self._shared_ref_fn or default_shared_ref_check)(ref)
+        except Exception:  # noqa: BLE001 - unknown: keep the files
+            logger.debug("couldn't tell who else uses torrent %s; keeping its files", ref, exc_info=True)
+            return False
+
+    def _drop_failed_torrent(self, download_id: int, *, keep_files: bool = False) -> None:
         """a failed copy is never filed, so no seeding goal would ever release
-        it: it seeded in the client for good. it leaves the client with its
-        data (a torrent someone added by hand, adopted, keeps its files)"""
+        it: it seeded in the client for good. it leaves the client, with its
+        data when nothing else needs it (see _may_delete_files)"""
         dl = self.db.get_download(download_id) or {}
         ref = str(dl.get("client_ref") or "")
         if dl.get("source") != "torrent" or not ref:
             return
+        delete = not keep_files and self._may_delete_files(dl)
         try:
-            removed = self._torrent_remover(ref, delete_files=not dl.get("adopted"), client_id=dl.get("client_id"))
+            removed = self._torrent_remover(ref, delete_files=delete, client_id=dl.get("client_id"))
         except Exception as exc:  # noqa: BLE001 - cleanup never stops the retry
             logger.warning("failed game torrent %s not removed from the client: %s", ref, exc)
             return
         if removed:
             self.db.update_download(download_id, {"seeding_status": "released"})
-            logger.info("removed failed game torrent %s (%s) from the client", ref, dl.get("release_title"))
+            logger.info("removed failed game torrent %s (%s) from the client%s", ref,
+                        dl.get("release_title"), "" if delete else ", its files kept")
 
     def _no_catalog(self, download_id: int, system_code: str) -> dict[str, Any]:
         """no DAT catalog for the console, and it couldn't be fetched: the
@@ -1361,8 +1918,13 @@ class GamesAcquisition:
         return {"outcome": "failed", "reason": reason, "download": self.db.get_download(download_id)}
 
     def _fail_and_retry(
-        self, download_id: int, reason: str, *, hash_failed: bool
+        self, download_id: int, reason: str, *, hash_failed: bool,
+        local_path: str | Path | None = None, sha1: str | None = None, peer: bool = False,
     ) -> dict[str, Any]:
+        """a failed download: never tried for its wish again (nor its
+        checksum; a peer that keeps failing stops being asked), its file out
+        of slskd's folder and a torrent out of the client, then the next
+        candidate, through every guard"""
         status = "hash_failed" if hash_failed else "failed"
         patch: dict[str, Any] = {
             "status": status,
@@ -1372,9 +1934,13 @@ class GamesAcquisition:
             patch["verification_status"] = "failed"
             patch["verification_detail"] = reason
         self.db.update_download(download_id, patch)
+        failed_dl = self.db.get_download(download_id) or {}
+        self._note_failure(failed_dl, reason, sha1=sha1, peer=peer or not hash_failed)
+        if local_path is not None:
+            self._cleanup_client_file(failed_dl, local_path)
         self._drop_failed_torrent(download_id)
         retry = self.retry_from_next_source(download_id)
-        if retry.get("outcome") != "grabbed":
+        if retry.get("outcome") == "exhausted":
             # every source tried: that's the failure the trigger is for
             dl = self.db.get_download(download_id) or {}
             game_events.publish("games_download_failed", {
@@ -1390,53 +1956,85 @@ class GamesAcquisition:
             "download": self.db.get_download(download_id),
         }
 
-    def retry_from_next_source(self, download_id: int) -> dict[str, Any]:
+    def retry_from_next_source(
+        self, download_id: int, *, stalled_reason: str | None = None, by_user: bool = False
+    ) -> dict[str, Any]:
         """Retry a failed or hash-failed download from the next untried candidate."""
         dl = self.db.get_download(download_id)
         if dl is None:
             raise ValueError(f"download {download_id} not found")
 
-        tried = set(_load_json_list(dl.get("tried_refs_json")))
-        pool_raw = _load_json_list(dl.get("candidate_pool_json"))
-        pool = [GameSearchCandidate.from_dict(c) for c in pool_raw if isinstance(c, dict)]
+        wishlist_id = dl.get("wishlist_id")
+        with _wish_lock(wishlist_id):
+            return self._retry_next(dl, stalled_reason=stalled_reason, by_user=by_user)
 
+    def _retry_next(self, dl: dict, *, stalled_reason: str | None, by_user: bool) -> dict[str, Any]:
         wishlist_id = dl.get("wishlist_id")
         game_id = int(dl["game_id"])
         system_code = canonical_system_code(dl["system_code"])
+        wish = self.db.get_wishlist_item(int(wishlist_id)) if wishlist_id is not None else None
+        if wishlist_id is not None:
+            # a settled wish grabs nothing more: the Zelda chains ran on for
+            # hours after the wish's own game was filed
+            if wish is None:
+                return {"outcome": "settled", "reason": "The wish was removed"}
+            if wish["status"] in ("fulfilled", "paused") or not wish["monitored"]:
+                return {"outcome": "settled", "reason": f"The wish is {wish['status']}"}
+            if wish.get("owned") and not dl.get("is_upgrade"):
+                return {"outcome": "settled", "reason": "The game is in the library"}
+            others = [r for r in self.db.active_downloads_for_wish(int(wishlist_id))
+                      if int(r["id"]) != int(dl["id"])]
+            discs = self.db.disc_set_games(int(wish["game_id"]))
+            if others and (len(discs) <= 1 or any(int(r["game_id"]) == game_id for r in others)):
+                # another download of the wish is on its way: one chain only
+                return {"outcome": "already_downloading", "reason": "Another download of this wish is on its way"}
 
+        tried = set(_load_json_list(dl.get("tried_refs_json")))
+        # releases given up on for this game anywhere (a failed check, a
+        # stall), and anything that failed for this wish
+        blocked = self._blocked_refs(game_id, wishlist_id)
+        pool_raw = _load_json_list(dl.get("candidate_pool_json"))
+        pool = [GameSearchCandidate.from_dict(c) for c in pool_raw if isinstance(c, dict)]
+
+        stop_reason: str | None = None
         for idx, cand in enumerate(pool):
-            if cand.ref_key in tried:
+            if cand.ref_key in tried or cand.ref_key in blocked:
                 continue
             tried.add(cand.ref_key)
-            res = self._dispatch_candidate(cand)
-            if res.get("ok"):
-                remaining = [c.to_dict() for c in pool[idx + 1 :]]
-                new_dl = self.db.create_download({
-                    "wishlist_id": wishlist_id,
-                    "game_id": game_id,
-                    "system_code": system_code,
-                    "source": cand.source,
-                    "release_title": cand.release_title,
-                    "indexer_id": cand.indexer_id,
-                    "indexer_name": cand.indexer_name,
-                    "client_ref": res.get("client_ref"),
-                    "client_id": res.get("client_id"),
-                    "download_url": cand.download_url,
-                    "username": cand.username,
-                    "filename": cand.filename,
-                    "size_bytes": cand.size_bytes,
-                    "is_set_pack": 1 if (cand.is_set_pack and allows_set_extraction(system_code)) else 0,
-                    "is_upgrade": 1 if dl.get("is_upgrade") else 0,
-                    "upgrade_reason": dl.get("upgrade_reason"),
-                    "status": "queued",
-                    "progress": 0.0,
-                    "candidate_pool_json": json.dumps(remaining),
-                    "tried_refs_json": json.dumps(sorted(tried)),
-                    "ref_key": cand.ref_key,
-                    "verification_status": "pending",
-                    "seeding_status": "none",
-                    "adopted": 1 if res.get("adopted") else 0,
-                })
+            remaining = [c.to_dict() for c in pool[idx + 1 :]]
+            res = self._start_download(cand, wish, {
+                "wishlist_id": wishlist_id,
+                "game_id": game_id,
+                "system_code": system_code,
+                "source": cand.source,
+                "release_title": cand.release_title,
+                "indexer_id": cand.indexer_id,
+                "indexer_name": cand.indexer_name,
+                "download_url": cand.download_url,
+                "username": cand.username,
+                "filename": cand.filename,
+                "size_bytes": cand.size_bytes,
+                "is_set_pack": 1 if (cand.is_set_pack and allows_set_extraction(system_code)) else 0,
+                "is_upgrade": 1 if dl.get("is_upgrade") else 0,
+                "upgrade_reason": dl.get("upgrade_reason"),
+                "status": "queued",
+                "progress": 0.0,
+                "candidate_pool_json": json.dumps(remaining),
+                "tried_refs_json": json.dumps(sorted(tried)),
+                "ref_key": cand.ref_key,
+                "verification_status": "pending",
+                "seeding_status": "none",
+                "attempt": int(dl.get("attempt") or 1) + 1,
+                "progress_at": self._clock(),
+                "progress_mark": 0,
+                "last_checked_at": self._clock(),
+                "clock_unit": stall.UNIT_BYTES if cand.source == "torrent" else stall.UNIT_PCT,
+            })
+            if res.get("stop"):
+                stop_reason = str(res["stop"])
+                break
+            new_dl = res.get("download")
+            if new_dl is not None:
                 if wishlist_id is not None:
                     self.db.update_wishlist_item(
                         wishlist_id,
@@ -1447,6 +2045,24 @@ class GamesAcquisition:
                     )
                 return {"outcome": "grabbed", "download": new_dl}
 
+        if stop_reason is not None:
+            # the breaker or the wish's budget: nothing more until you act
+            if wishlist_id is not None and wish is not None:
+                fresh = self.db.get_wishlist_item(int(wishlist_id)) or wish
+                if not fresh.get("stopped_reason"):
+                    self.db.update_wishlist_item(int(wishlist_id), {"status": "wanted", "last_result": stop_reason})
+            return {"outcome": "stopped", "reason": stop_reason}
+
+        if stalled_reason is not None:
+            # every release left stalled: back to the wishlist until a new one
+            if not by_user:
+                n = self._stall_attempts(dl)
+            elif dl.get("wishlist_id") is not None:
+                n = self.db.stalled_attempts_for_wish(int(dl["wishlist_id"]))
+            else:
+                n = 0
+            self._wait_for_new_release(dl, n, stalled_reason, by_user=by_user)
+            return {"outcome": "exhausted", "reason": f"Waiting for a new release ({stalled_reason})"}
         # No remaining candidates — truthfully mark wishlist not_found.
         truth = (
             f"Not found — {len(tried)} candidate(s) failed "
@@ -1505,10 +2121,11 @@ class GamesAcquisition:
             n += 1
         return n
 
-    def _refresh_wishlist_after_filing(self, game_id: int) -> None:
+    def _refresh_wishlist_after_filing(self, game_id: int, *, download_id: int | None = None) -> None:
         """Apply Boulder's owned rule (full rom set) to update wishlist status.
         A disc of a multi-disc game updates the game's wish, on whichever
-        disc it was made: the game is owned when every disc is."""
+        disc it was made: the game is owned when every disc is. A wish closes
+        once: its other downloads are stopped then."""
         wish = self.db.get_wishlist_for_game(game_id)
         discs = self.db.disc_set_games(game_id)
         if wish is None:
@@ -1517,12 +2134,16 @@ class GamesAcquisition:
                 if wish is not None:
                     break
         if wish is None:
-            # the title wished under another region or revision (Chrono Cross
-            # wished as Japan, the USA release filed): the wish moves to what
-            # was filed, unless the one it's on is in the library itself
+            # the title wished under another region (Chrono Cross wished as
+            # Japan, the USA release filed): the wish moves to what was filed,
+            # unless the one it's on is in the library itself. only the same
+            # edition, or a stub: the Zelda wish wandered across every variant
+            filed_name = (self.db.get_game(game_id) or {}).get("name")
             for sib in self._title_siblings(game_id):
                 other = self.db.get_wishlist_for_game(sib)
-                if other is not None and not self.db.game_is_owned(sib):
+                sib_name = (self.db.get_game(sib) or {}).get("name")
+                if (other is not None and not self.db.game_is_owned(sib)
+                        and (guard.same_edition(sib_name, filed_name) or not self.db.roms_for_game(sib))):
                     wish = self.db.move_wishlist_item(other["id"], game_id)
                     logger.info("games: the wish for %r follows the copy filed, game %s",
                                 (self.db.get_game(sib) or {}).get("name"), game_id)
@@ -1535,10 +2156,15 @@ class GamesAcquisition:
             game_id, upgrade_policy=wish.get("upgrade_policy", "verified_and_chd")
         )
         if owned and not upgrade:
-            self.db.update_wishlist_item(
-                wish["id"],
-                {"status": "fulfilled", "last_result": "Verified full ROM set filed"},
-            )
+            if wish["status"] != "fulfilled":
+                self.db.update_wishlist_item(
+                    wish["id"],
+                    {"status": "fulfilled", "last_result": "Verified full ROM set filed",
+                     "search_misses": 0},
+                )
+            stopped = self._cancel_wish_downloads(int(wish["id"]), "The wish was fulfilled", keep_id=download_id)
+            if stopped:
+                logger.info("games wish %s fulfilled: stopped its %s other download(s)", wish["id"], stopped)
         elif len(discs) > 1:
             have = sum(1 for d in discs if self.db.disc_is_owned(d["id"]))
             detail = f"Partial progress: {have} of {len(discs)} discs verified"
@@ -1547,6 +2173,12 @@ class GamesAcquisition:
             roms = self.db.roms_for_game(game_id)
             owned_files = self.db.owned_files_for_game(game_id)
             detail = f"Partial progress: {len(owned_files)} of {len(roms)} ROM(s) verified"
+            if wish.get("last_result") == detail:
+                # a second filing that brought nothing new: grabbing again
+                # brings the same part, hourly, forever. it stops and says so
+                self._stop_wish(wish, f"Downloads keep filing {len(owned_files)} of {len(roms)} ROM(s): "
+                                      "it needs a release with the rest")
+                return
             self.db.update_wishlist_item(
                 wish["id"],
                 {"status": "wanted", "last_result": detail},
@@ -1629,6 +2261,8 @@ class GamesAcquisition:
                 self.db.close_interrupted_jobs()
             except Exception:  # noqa: BLE001
                 logger.exception("could not close interrupted download jobs")
+        if self._first_poll_at is None:
+            self._first_poll_at = self._clock()
         active = self.db.list_active_downloads()
         if not active:
             return {"polled": 0, "completed": 0, "failed": 0, "active": 0}
@@ -1661,7 +2295,7 @@ class GamesAcquisition:
                 continue
 
             outcome = res.get("outcome")
-            if outcome == "verified_and_filed":
+            if outcome in {"verified_and_filed", "unchecked_and_filed"}:
                 completed += 1
             elif outcome in ("failed", "hash_failed", "retrying"):
                 failed += 1
@@ -1693,11 +2327,26 @@ class GamesAcquisition:
         pct = raw_progress * 100.0 if raw_progress <= 1.0 else raw_progress
         pct = max(0.0, min(100.0, pct))
         if state not in _CLIENT_COMPLETE_STATES and pct < 100.0:
-            stalled = self._stalled(dl, pct, "downloading")
-            if stalled:
-                self._stop_transfer(dl)
-                return self._fail_and_retry(dl["id"], stalled, hash_failed=False)
-            self.db.update_download(dl["id"], {
+            patch: dict[str, Any] = {}
+            if dl["source"] == "torrent":
+                verdict = stall.judge_torrent(dl, _torrent_reading(status, pct), self._stall_rules(),
+                                              self._clock())
+                if verdict.give_up and self._may_give_up():
+                    return self._give_up_stalled(dl, verdict.reason or "Stalled",
+                                                 keep_files=verdict.keep_files)
+                patch = verdict.patch
+            else:
+                # a job waiting in SAB's queue, or paused there, is held back by
+                # the client, not stuck: a long queue never burns releases
+                held = ("paused" if state == "paused"
+                        else "queued" if getattr(status, "waiting_in_queue", False) is True
+                        else None)
+                why = self._judge_progress(dl, pct, "downloading", stall.USENET_MIN, held=held)
+                if why:
+                    return self._give_up_stalled(dl, why)
+            # only while it's still active: a route may have just failed it
+            self.db.update_active_download(dl["id"], {
+                **patch,
                 "status": "downloading",
                 "progress": pct,
                 "speed_bps": int(getattr(status, "download_speed", 0) or 0),
@@ -1735,10 +2384,8 @@ class GamesAcquisition:
                 "error": None,
                 "completed_at": _utc_now_iso(),
             })
-            self._progress_marks.pop(int(dl["id"]), None)
             return {"outcome": "already_owned"}
-        stalled = self._stalled(dl, -1.0, "gone")
-        if stalled:
+        if self._judge_progress(dl, -1.0, "gone", stall.GONE_MIN):
             return self._fail_and_retry(dl["id"], why, hash_failed=False)
         return {"outcome": "active"}
 
@@ -1749,14 +2396,18 @@ class GamesAcquisition:
             return {"outcome": "active"}
         uname = str(dl.get("username") or "").lower()
         fname = str(dl.get("filename") or "")
-        match = next(
-            (
-                t for t in transfers
-                if str(t.get("username") or "").lower() == uname
-                and str(t.get("filename") or "") == fname
-            ),
-            None,
-        )
+        matches = [
+            t for t in transfers
+            if str(t.get("username") or "").lower() == uname
+            and str(t.get("filename") or "") == fname
+        ]
+        # the newest transfer of the file is this download's. one asked for
+        # before this download began is an old one (a "Completed, Rejected"
+        # left in slskd's list failed every later grab of the file at once)
+        matches.sort(key=lambda t: str(t.get("requested_at") or ""), reverse=True)
+        match = matches[0] if matches else None
+        if match is not None and not dl.get("adopted") and _stale_transfer(match, dl):
+            match = None
         if match is None:
             local = self._find_slskd_file(fname)
             if local is not None:
@@ -1764,14 +2415,18 @@ class GamesAcquisition:
             return {"outcome": "active"}
 
         state_low = str(match.get("state") or "").lower()
-        if "succeeded" in state_low or "completed" in state_low and "errored" not in state_low and "cancelled" not in state_low and "rejected" not in state_low:
+        bad_end = any(bad in state_low for bad in ("errored", "failed", "rejected", "timedout", "aborted", "cancelled"))
+        if "succeeded" in state_low or ("completed" in state_low and not bad_end):
             local = self._find_slskd_file(fname)
             if local is not None:
                 return self.verify_and_file_download(dl["id"], local)
             self.db.update_download(dl["id"], {"progress": 100.0})
             return {"outcome": "active"}
         if any(bad in state_low for bad in ("errored", "failed", "rejected", "timedout", "aborted")):
-            return self._fail_and_retry(dl["id"], f"Soulseek transfer {match.get('state')}", hash_failed=False)
+            # the peer said no: that file (and, past a few, that peer) is
+            # never asked for this wish again, and no instant re-grab
+            return self._fail_and_retry(dl["id"], f"Soulseek transfer {match.get('state')}",
+                                        hash_failed=False, peer=True)
         if "cancelled" in state_low:
             self.db.update_download(dl["id"], {"status": "cancelled", "error": "Cancelled on Soulseek"})
             # back in the wishlist's hands: left "downloading", it was never searched again
@@ -1785,11 +2440,11 @@ class GamesAcquisition:
         done = int(match.get("transferred") or 0)
         pct = round((done / size) * 100.0, 1) if size > 0 else 0.0
         status = "queued" if "queued" in state_low else "downloading"
-        stalled = self._stalled(dl, pct, status)
+        limit = stall.SOULSEEK_QUEUED_MIN if status == "queued" else stall.SOULSEEK_MIN
+        stalled = self._judge_progress(dl, pct, status, limit)
         if stalled:
-            self._stop_transfer(dl)
-            return self._fail_and_retry(dl["id"], stalled, hash_failed=False)
-        self.db.update_download(dl["id"], {
+            return self._give_up_stalled(dl, stalled)
+        self.db.update_active_download(dl["id"], {
             "status": status,
             "progress": pct,
             "speed_bps": int(match.get("speed") or 0),
@@ -1797,19 +2452,19 @@ class GamesAcquisition:
         return {"outcome": "active"}
 
     def _find_slskd_file(self, filename: str) -> Path | None:
-        base_dir = self._slskd_download_dir
-        if base_dir is None:
-            from core.settings import config_manager
-
-            raw = str(config_manager.get("soulseek.download_path", "") or "").strip()
-            if not raw:
-                return None
-            base_dir = Path(raw)
-        if not base_dir.is_dir():
+        base_dir = self._slskd_dir()
+        if base_dir is None or not base_dir.is_dir():
             return None
-        target_name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+        parts = filename.replace("\\", "/").rsplit("/", 2)
+        target_name = parts[-1]
         if not target_name:
             return None
+        # slskd files a download under its remote folder's name: two peers'
+        # "The Legend of Zelda.nes" are told apart there, not by name
+        if len(parts) >= 2 and parts[-2]:
+            in_folder = base_dir / parts[-2] / target_name
+            if in_folder.is_file():
+                return in_folder
         direct = base_dir / target_name
         if direct.is_file():
             return direct
@@ -1831,6 +2486,41 @@ class GamesAcquisition:
                 dl["wishlist_id"], {"status": "wanted", "last_result": "Download cancelled"}
             )
         return updated
+
+
+def _stale_transfer(transfer: dict, dl: dict) -> bool:
+    """an slskd transfer asked for well before this download began. only a
+    stamp that says its zone counts: a local time read as UTC would call a
+    fresh transfer old"""
+    raw = str(transfer.get("requested_at") or "")
+    if not re.search(r"(?:Z|[+-]\d{2}:?\d{2})$", raw):
+        return False
+    asked = _parse_ts(re.sub(r"(\.\d{6})\d+", r"\1", raw))
+    began = _parse_ts(dl.get("created_at"))
+    if asked is None or began is None:
+        return False
+    return asked < began - timedelta(minutes=2)
+
+
+def _torrent_reading(status: Any, pct: float) -> stall.Reading:
+    """what the stall rules need from a client's TorrentStatus"""
+    size = int(getattr(status, "size", 0) or 0)
+    done = getattr(status, "downloaded", None)
+    if not isinstance(done, (int, float)) or done < 0:
+        done = int(size * pct / 100.0) if size > 0 else 0
+    if size > 0:
+        done = min(int(done), size)
+    state = str(getattr(status, "state", "") or "").lower()
+    return stall.Reading(
+        bytes_done=int(done),
+        size=size,
+        seeders=int(getattr(status, "seeders", 0) or 0),
+        peers=int(getattr(status, "peers", 0) or 0),
+        state=state,
+        paused=getattr(status, "paused", False) is True or state == "paused",
+        added_on=getattr(status, "added_on", None) if isinstance(getattr(status, "added_on", None),
+                                                                  (int, float)) else None,
+    )
 
 
 def _seeding_goal_met(

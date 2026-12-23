@@ -73,6 +73,10 @@ class ScanResult:
     archive_member: str | None = None
     # kept without a checksum check (an .rvz with no DolphinTool to read it)
     unchecked: bool = False
+    system: str | None = None
+    # a .cue whose every track verified as one game (core.games.cue_sheets):
+    # those track results, in the sheet's order
+    sheet_tracks: list | None = None
 
 
 def _classify_unmatched(db: GamesDatabase, system_id: int, entry_name: str) -> tuple[str, str]:
@@ -104,17 +108,6 @@ def _identify_candidate(
     db: GamesDatabase, system_id: int, path: Path, candidate: HashedCandidate
 ) -> ScanResult:
     """Match one hashed candidate against the catalog, or classify it."""
-    if candidate.unchecked:
-        return ScanResult(
-            path=path,
-            entry_name=candidate.entry_name,
-            status=STATUS_UNKNOWN,
-            reason="a compressed GameCube / Wii disc that can't be checked without DolphinTool",
-            hashes=candidate.hashes,
-            container_format=candidate.container_format,
-            container_hashes=candidate.container_hashes,
-            unchecked=True,
-        )
     # (hashes, matched_via_stripped_view) — the primary hashes are the
     # header-stripped view when a copier header was present; the raw
     # hashes are the file exactly as it sits on disk. header_stripped
@@ -164,6 +157,19 @@ def _identify_candidate(
                 container_hashes=candidate.container_hashes,
                 archive_member=candidate.archive_member,
             )
+    # Some catalogs list the compressed file itself. Try its hash before
+    # passing an undecodable disc to the download-only name fallback.
+    if candidate.unchecked:
+        return ScanResult(
+            path=path,
+            entry_name=candidate.entry_name,
+            status=STATUS_UNKNOWN,
+            reason=f"Cannot compare this {path.suffix} disc to the DAT without decoding it",
+            hashes=candidate.hashes,
+            container_format=candidate.container_format,
+            container_hashes=candidate.container_hashes,
+            unchecked=True,
+        )
     status, reason = _classify_unmatched(db, system_id, candidate.entry_name)
     return ScanResult(
         path=path,
@@ -207,6 +213,25 @@ def identify_path(
     whether its stored hashes were reused). ``cached`` is the file's
     scan-cache entry (size, mtime_ns, payload), used only while the file's
     size and modified time are unchanged (#2735)"""
+    if system == "auto" and path.suffix.lower() in (".pkg", ".xcp"):
+        code = "ps3" if path.suffix.lower() == ".pkg" else "xbox360"
+        rows, _, _ = identify_path(db, db.system_id_for_code(code) or -1, code, path)
+        return [dataclasses.replace(row, system=code) for row in rows], None, False
+    if system in ("ps3", "xbox360"):
+        from core.games.addon_headers import package
+        from core.games.addons import matching_game
+
+        try:
+            addon = package(path, system)
+        except (ValueError, OSError) as exc:
+            logger.warning("skipping package %s: %s", path, exc)
+            return [ScanResult(path, path.name, STATUS_UNKNOWN, "Invalid or unsupported package")], None, False
+        if addon:
+            game = matching_game(db, addon)
+            name = game["name"] if game else addon["title_id"]
+            label = "Update" if addon["kind"] == "update" else "DLC"
+            return [ScanResult(path, path.name, "addon", f"{label} for {name}", game_name=name,
+                               game_id=game["id"] if game else None)], None, False
     try:
         st = path.stat()
     except OSError:
@@ -222,7 +247,9 @@ def identify_path(
         except (TypeError, ValueError, KeyError):
             candidates = None
     if candidates is None:
-        candidates, failures = hash_candidate(path, system)
+        # Include both stripped and raw views of possible SNES cartridges.
+        hint = "snes" if system == "auto" and path.suffix.lower() in (".smc", ".sfc", ".zip", ".7z") else system
+        candidates, failures = hash_candidate(path, hint)
         # a failed read or an unchecked disc is tried again next time
         if st is not None and candidates and not failures and not any(c.unchecked for c in candidates):
             fresh_row = (str(path), system, st.st_size, st.st_mtime_ns, _candidates_to_json(candidates))
@@ -234,13 +261,51 @@ def identify_path(
         ))
     else:
         for candidate in candidates:
-            results.append(_identify_candidate(db, system_id, path, candidate))
+            if system == "auto":
+                results.append(_across_catalogs(db, path, candidate))
+            else:
+                results.append(_identify_candidate(db, system_id, path, candidate))
         for entry_name, failure_reason in failures:
             results.append(ScanResult(
                 path=path, entry_name=entry_name, status=STATUS_UNKNOWN,
                 reason=f"file could not be read or hashed: {failure_reason}",
             ))
     return results, fresh_row, reused
+
+
+def _across_catalogs(db, path, candidate):
+    """Use indexed hashes to shortlist systems, then run the normal full checks."""
+    matches = {}
+    with db.connect() as conn:
+        for hashes in (candidate.hashes, candidate.raw_hashes):
+            if not hashes:
+                continue
+            for field in ("sha1", "md5", "crc32"):
+                value = getattr(hashes, field)
+                if value:
+                    rows = conn.execute(
+                        "SELECT DISTINCT s.id, s.code FROM game_roms r JOIN games g ON g.id=r.game_id "
+                        f"JOIN game_systems s ON s.id=g.system_id WHERE r.{field}=?", (value,)
+                    )
+                    matches.update((row[0], row[1]) for row in rows)
+                    break
+    verified = []
+    for sid, code in matches.items():
+        result = _identify_candidate(db, sid, path, candidate)
+        if result.status == STATUS_VERIFIED and (not result.strip_header or code == "snes"):
+            result.system = code
+            result.reason = "Exact match in the console catalog."
+            verified.append(result)
+    if len(verified) == 1:
+        return verified[0]
+    result = _identify_candidate(db, -1, path, candidate)
+    if candidate.raw_hashes:
+        result.hashes = candidate.raw_hashes
+    if verified:
+        result.reason = "Matches multiple consoles. Select a specific system and scan again."
+    elif result.status == STATUS_UNKNOWN and not result.unchecked:
+        result.reason = "No exact match in the installed catalogs."
+    return result
 
 
 def scan_folder(
@@ -267,7 +332,7 @@ def scan_folder(
     folder = Path(folder)
     if not folder.is_dir():
         raise ValueError(f"scan folder does not exist: {folder}")
-    system_id = db.system_id_for_code(system)
+    system_id = -1 if system == "auto" else db.system_id_for_code(system)
     if system_id is None:
         raise ValueError(f"no catalog ingested for system {system!r} — ingest its DAT first")
     results: list[ScanResult] = []

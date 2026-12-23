@@ -191,6 +191,14 @@
   ],
   "noSave": [
     {
+      "match": "^input\\[type=\"checkbox\"\\]\\[aria-label=\"Tick ",
+      "why": "ticks devices in the paired list for Unpair, which is its own request: saves nothing"
+    },
+    {
+      "match": "^#vo-hardlinks-folder$",
+      "why": "Check hardlinks (#2763): the folder to test, read only when Check hardlinks is pressed; nothing is saved"
+    },
+    {
       "match": "#stg-library-tags-music input\\[type=\"checkbox\"\\]",
       "why": "Managed library preset: these pick which recommended settings the preset applies, and are only read when Apply is pressed (which saves each picked setting)"
     },
@@ -201,6 +209,14 @@
     {
       "match": "^#video-library-title$",
       "why": "Titles shown as (#2367, Library > Naming, Movies and TV): saved through the video enrichment config's own request, not /api/settings; disabled until its value is read"
+    },
+    {
+      "match": "^#i18n-language$",
+      "why": "Interface language: picking one posts /api/i18n/preference and reloads the page, it writes no /api/settings key"
+    },
+    {
+      "match": "^\\[data-card=\"common\\.language\\.title\"\\] \\[data-row\\] input\\[type=\"file\"\\]$",
+      "why": "Load a translation file: the picker posts the pack to /api/i18n/upload, it writes no /api/settings key"
     },
     {
       "match": "^#music-app-(profile|name)$",
@@ -225,10 +241,6 @@
     {
       "match": "^#log-viewer-",
       "why": "the log viewer: picks what is read (GET /api/logs/tail), nothing is saved"
-    },
-    {
-      "match": "^#ytdlp-channel$",
-      "why": "local state: which yt-dlp channel the status line and the Update button are for"
     },
     {
       "match": "^#(sw|ob)-preview-",
@@ -266,6 +278,7 @@
     "youtube.cookies_file": "shown read-only as the name of the saved cookies file; the paste box (#youtube-cookies-paste) writes cookies_paste and is never filled from the payload"
   },
   "auditOnly": {
+    "verify-flac-decode": "it became #verify-decode, a check of every format that is on by default",
     "folders-music-tab": "the Library tab's old media tab strips (Folders, Organization) went with settings-bic phase 4: the Library page's kind switch per pill (#stg-library-<pill>-kind) replaced them",
     "folders-audiobooks-tab": "the Library tab's old media tab strips (Folders, Organization) went with settings-bic phase 4: the Library page's kind switch per pill (#stg-library-<pill>-kind) replaced them",
     "folders-podcasts-tab": "the Library tab's old media tab strips (Folders, Organization) went with settings-bic phase 4: the Library page's kind switch per pill (#stg-library-<pill>-kind) replaced them",

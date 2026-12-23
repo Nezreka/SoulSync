@@ -19,6 +19,8 @@
  * testable without a DOM.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { Explanation } from './-discover.explanation';
 
 export interface Station {
@@ -76,13 +78,25 @@ export const STATIONS_URL = '/api/discover/stations';
  */
 export async function fetchStations(): Promise<Station[]> {
   const response = await fetch(STATIONS_URL);
-  if (!response.ok) throw new Error(`stations request failed (${response.status})`);
+  if (!response.ok) {
+    throw new Error(
+      i18nT('discover.stations.requestFailedStatus', {
+        defaultValue: 'stations request failed ({{status}})',
+        status: response.status,
+      }),
+    );
+  }
   const data = (await response.json()) as {
     success?: boolean;
     stations?: Station[];
     error?: string;
   };
-  if (!data?.success) throw new Error(data?.error || 'stations request failed');
+  if (!data?.success) {
+    throw new Error(
+      data?.error ||
+        i18nT('discover.stations.requestFailed', { defaultValue: 'stations request failed' }),
+    );
+  }
   return Array.isArray(data.stations) ? data.stations : [];
 }
 
@@ -102,7 +116,13 @@ export async function fetchStationSnapshot(
     error?: string;
   };
   if (!response.ok || !data?.success || !data.snapshot) {
-    throw new Error(data?.error || `station preview failed (${response.status})`);
+    throw new Error(
+      data?.error ||
+        i18nT('discover.stations.previewFailed', {
+          defaultValue: 'station preview failed ({{status}})',
+          status: response.status,
+        }),
+    );
   }
   return data.snapshot;
 }
@@ -116,12 +136,20 @@ export async function fetchStationSnapshot(
  */
 export function stationSubtitle(station: Station): string {
   if (station.with?.length) {
-    return `With ${station.with.join(', ')} and more`;
+    return i18nT('discover.stations.subtitleWith', {
+      defaultValue: 'With {{artists}} and more',
+      artists: station.with.join(', '),
+    });
   }
   if (station.related?.length) {
-    return `Related artists: ${station.related.join(', ')}`;
+    return i18nT('discover.stations.subtitleRelated', {
+      defaultValue: 'Related artists: {{artists}}',
+      artists: station.related.join(', '),
+    });
   }
-  return 'Artist radio from your library';
+  return i18nT('discover.stations.subtitleFallback', {
+    defaultValue: 'Artist radio from your library',
+  });
 }
 
 /**
@@ -141,18 +169,28 @@ export function stationVirtualId(snapshot: StationSnapshot): string {
 }
 
 export function stationTitle(snapshot: StationSnapshot): string {
-  return `${snapshot.station.name} Station`;
+  return i18nT('discover.stations.stationTitle', {
+    defaultValue: '{{name}} Station',
+    name: snapshot.station.name,
+  });
 }
 
 /** "40 tracks from your library" — the finite scope, said out loud. */
 export function stationScopeCopy(snapshot: StationSnapshot): string {
   const count = snapshot.tracks?.length ?? 0;
-  return `${count} track${count === 1 ? '' : 's'} from your library`;
+  return i18nT('discover.stations.scopeCopy', {
+    count,
+    defaultValue: '{{count}} tracks from your library',
+    defaultValue_one: '{{count}} track from your library',
+  });
 }
 
 export function stationSyncCopy(snapshot: StationSnapshot): string {
   const count = snapshot.tracks?.length ?? 0;
-  return `Sync these ${count}`;
+  return i18nT('discover.stations.syncCopy', {
+    count,
+    defaultValue: 'Sync these {{count}}',
+  });
 }
 
 /**
@@ -165,8 +203,17 @@ export function stationSyncCopy(snapshot: StationSnapshot): string {
 export function stationAcquisitionNote(tracks: StationTrack[]): string {
   if (!tracks.length) return '';
   const missing = tracks.filter((t) => !t.available);
-  if (missing.length === 0) return 'Everything selected is already in your library.';
-  return `${missing.length} of ${tracks.length} selected are missing from disk.`;
+  if (missing.length === 0) {
+    return i18nT('discover.stations.alreadyInLibrary', {
+      defaultValue: 'Everything selected is already in your library.',
+    });
+  }
+  return i18nT('discover.stations.missingFromDisk', {
+    count: missing.length,
+    defaultValue: '{{missing}} of {{total}} selected are missing from disk.',
+    missing: missing.length,
+    total: tracks.length,
+  });
 }
 
 export function stationSelectionOf(

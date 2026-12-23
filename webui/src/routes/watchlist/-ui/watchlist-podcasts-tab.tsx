@@ -1,6 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { removeWithUndo, useRemoved } from '@/platform/undo';
 
 import type { WatchlistPodcast } from '../-watchlist.types';
 
@@ -8,6 +10,8 @@ import { removeWatchlistPodcast, watchlistPodcastsQueryOptions } from '../-watch
 import { formatRelativeScanTime } from '../-watchlist.helpers';
 import { PodcastSettingsModal } from './podcast-settings-modal';
 import styles from './watchlist-page.module.css';
+
+const WATCHED_PODCASTS = 'watchlist-podcasts';
 
 interface WatchlistPodcastsTabProps {
   profileId: number;
@@ -19,7 +23,11 @@ export function WatchlistPodcastsTab({ profileId, searchFilter = '' }: Watchlist
   const navigate = useNavigate();
 
   const podcastsQuery = useQuery(watchlistPodcastsQueryOptions(profileId));
-  const podcasts = podcastsQuery.data ?? [];
+  const removed = useRemoved(WATCHED_PODCASTS);
+  const podcasts = useMemo(
+    () => (podcastsQuery.data ?? []).filter((pod) => !removed.has(pod.feed_url)),
+    [podcastsQuery.data, removed],
+  );
 
   const [activeMenuPodcastId, setActiveMenuPodcastId] = useState<number | null>(null);
   const [selectedPodcastForSettings, setSelectedPodcastForSettings] =
@@ -52,25 +60,6 @@ export function WatchlistPodcastsTab({ profileId, searchFilter = '' }: Watchlist
     );
   }, [podcasts, searchFilter]);
 
-  const removeMutation = useMutation({
-    mutationFn: ({ feedUrl, itunesId }: { feedUrl: string; itunesId?: number | null }) =>
-      removeWatchlistPodcast(feedUrl, itunesId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: watchlistPodcastsQueryOptions(profileId).queryKey,
-      });
-      try {
-        window.updateWatchlistButtonCount?.();
-      } catch {
-        /* non-fatal */
-      }
-      setActiveMenuPodcastId(null);
-    },
-    onError: (err: Error) => {
-      window.showToast?.(err.message || 'Could not remove podcast', 'error');
-    },
-  });
-
   const handleOpenShow = (podcast: WatchlistPodcast) => {
     const podcastId = podcast.itunes_id
       ? String(podcast.itunes_id)
@@ -78,16 +67,25 @@ export function WatchlistPodcastsTab({ profileId, searchFilter = '' }: Watchlist
     void navigate({ to: '/podcasts/$podcastId', params: { podcastId } });
   };
 
-  const handleRemove = async (podcast: WatchlistPodcast) => {
+  const handleRemove = (podcast: WatchlistPodcast) => {
     setActiveMenuPodcastId(null);
-    const confirmed = await window.showConfirmDialog?.({
-      title: 'Remove Podcast from Watchlist',
-      message: `Stop monitoring "${podcast.title || 'this podcast'}" for new episodes?`,
-      confirmText: 'Remove',
-      destructive: true,
+    setSelectedPodcastForSettings(null);
+    removeWithUndo({
+      scope: WATCHED_PODCASTS,
+      ids: [podcast.feed_url],
+      message: `Removed ${podcast.title || 'the podcast'} from your watchlist`,
+      commit: async () => {
+        await removeWatchlistPodcast(podcast.feed_url, podcast.itunes_id);
+        await queryClient.invalidateQueries({
+          queryKey: watchlistPodcastsQueryOptions(profileId).queryKey,
+        });
+        try {
+          window.updateWatchlistButtonCount?.();
+        } catch {
+          /* non-fatal */
+        }
+      },
     });
-    if (confirmed === false) return;
-    removeMutation.mutate({ feedUrl: podcast.feed_url, itunesId: podcast.itunes_id });
   };
 
   if (podcasts.length === 0) {
@@ -198,7 +196,7 @@ export function WatchlistPodcastsTab({ profileId, searchFilter = '' }: Watchlist
                         <button
                           type="button"
                           className={`${styles.podcastDropdownItem} ${styles.podcastDropdownItemDanger}`}
-                          onClick={() => void handleRemove(podcast)}
+                          onClick={() => handleRemove(podcast)}
                         >
                           <span>🗑️</span>
                           <span>Remove from Watchlist</span>
@@ -271,6 +269,7 @@ export function WatchlistPodcastsTab({ profileId, searchFilter = '' }: Watchlist
           profileId={profileId}
           isOpen={Boolean(selectedPodcastForSettings)}
           onClose={() => setSelectedPodcastForSettings(null)}
+          onRemove={() => handleRemove(selectedPodcastForSettings)}
         />
       )}
     </div>

@@ -69,6 +69,8 @@ Catalogue tracks and their physical files are managed separately. **File version
 
 **Preview Rename / Organize** shows where each file would go under your naming template before anything moves. You don't have to open it to find out: on the artist page an album row shows **N to rename** when some of its files are not where the template puts them, the artist's toolbar shows the total, and the album's track table marks those files in the **File path** column. Click the count to open the preview. The check runs after the page loads and only while file organization is on and the template is valid.
 
+**One artist under two names** ("Dolphin" and "Дельфин"): open the artist you want to keep, click **Link alias** and search for the other one. **Only show them together** leaves both with their own albums, folders and tags. **Move the music here** makes the other name's albums this artist's, and new downloads and imports under that name are filed and tagged as this artist too. Your files aren't changed by the move: the window goes on to the tag and folder previews, where you see every change first. When a search finds nothing under an artist's name, the linked names are tried as well. The ✕ on the name unlinks it and brings its albums back.
+
 **Folder and tag name** (Artist Settings) shows what new downloads of an artist are filed and tagged as. A download goes under the name your library uses for that artist, found by its Deezer, Spotify or MusicBrainz id, even when the download source spells it another way: if your library calls Machine Gun Kelly **mgk** and Deezer still says Machine Gun Kelly, new releases land in \`mgk/\` and are tagged mgk. A name in another script counts too: when iTunes says **Δέσποινα Βανδή** and your library has **Despina Vandi** (her usual Latin spelling, or one of the MusicBrainz aliases SoulSync stores), the download joins Despina Vandi. Playlist sync and the "already owned" check look an artist up under those names as well. A featured artist keeps its own name. Type a name there to set it yourself (it is also the name SoulSync shows, the same one Edit Metadata sets). Files you already have stay where they are: **Preview rename** and **Preview retag** bring them in line. A name a different artist in your library already uses is refused, so two different artists never share a folder.
 
 On an album's track list, a small **flame** next to a title marks the album's most played tracks on Last.fm: up to three that clearly stand out from the rest. It needs the Last.fm worker to have enriched the album's tracks, and an album where the plays are close together shows none. When Last.fm knows too few of the album's tracks (no key, or a key without Last.fm Pro from December 2026), the flame ranks them on **ListenBrainz** listens instead: the Last.fm worker asks ListenBrainz for the artist's most played recordings once a month and keeps the counts. The two are never mixed on one album, and hovering the flame says which one it is.
@@ -121,6 +123,7 @@ Supports MP3, FLAC, OGG, Opus, M4A, and AIFF via Mutagen with Picard-compatible 
 
 - **Per-field locks and provenance**: open a track's **Tags** tab to see which sources agreed on each field and lock or unlock any individual tag. Locks follow the track across Reorganize and quality upgrades so automatic writers never overwrite a locked field.
 - **One-click tag undo**: recent Re-tag, Make it perfect, and write-through batches appear in the Re-tag modal with one-click **Undo**, restoring previous multi-value tags and embedded covers. Cover backups are deduplicated and pruned automatically.
+- **Whose cover and date** an album keeps: a refresh asks every connected source, but the cover follows your cover art order (the one downloads use) and the date your metadata source order. A source outside the order, and a Discogs or MusicBrainz pressing's date, only fill an album that has none.
 - **Album Tag Health and Make it perfect**: album detail headers show a 0 to 100 Tag Health score and letter grade. Click **Make it perfect** to preview and apply missing catalogue fields, IDs, BPM/key, lyrics, and artwork in the background.
 - **Write UI metadata edits to files**: Album, Artist, and Track edit forms include opt-in checkboxes (off by default) to write your edits to the audio files in the background and optionally lock the edited fields. Artist renames swap only that artist's name inside collaboration credits and multi-value ARTISTS tags.
 `
@@ -294,6 +297,8 @@ The Library previews the affected entries and file paths before removal:
 - **Remove from library database only** — removes the selected library records and keeps the physical files on disk.
 - **Permanently delete files** — removes the corresponding records and disk files after explicit confirmation. Paths outside configured Music Library Paths, or on unavailable storage, are blocked.
 
+Before you delete a song, an album or an artist, the dialog says which of your playlists have it. A song with another copy that stays isn't counted, because the playlists go on playing that one.
+
 File-removal operations are recorded in the deletion journal. Permanent deletion cannot be undone by reopening a finding. Maintenance fixes that move files into the deleted-files quarantine are recorded as quarantine operations instead; the confirmation for that action describes the move.
 `
         },
@@ -308,7 +313,7 @@ A 3-step wizard guides you through redownloading a specific track:
 ::: steps
 1. **Choose metadata source** — confirm the correct track identity (Spotify, iTunes, or Deezer match).
 2. **Choose download source** — search across all configured download sources (Soulseek, Tidal, Qobuz, YouTube, HiFi, Deezer) and pick a specific result.
-3. **Download & replace** — the new file replaces the existing one with updated metadata and tags.
+3. **Download & replace** — the new file replaces the existing one with updated metadata and tags. The one you had is marked in the list, and if the download fails it says so and your file stays.
 :::
 `
         },

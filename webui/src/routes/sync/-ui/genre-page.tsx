@@ -39,6 +39,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { BeatportGenre, BeatportRelease } from '../-beatport.api';
 import type { BeatportDownloadEnv } from '../-beatport.downloads';
 import type { GenreTop10Lists as GenreTop10Data } from '../-beatport.loaders';
@@ -65,6 +67,7 @@ export interface GenrePageProps {
 }
 
 export function GenrePage({ genre, onBack, env }: GenrePageProps) {
+  const { t } = useTranslation();
   return (
     // The stylesheet's base state for .genre-page-content is display:none -
     // the vanilla flipped it visible with an INLINE style.display='block'
@@ -73,7 +76,8 @@ export function GenrePage({ genre, onBack, env }: GenrePageProps) {
     <div className="genre-page-content" style={{ display: 'block' }}>
       <div className="genre-page-header">
         <button type="button" className="genre-back-button" id="genre-back-button" onClick={onBack}>
-          <span className="back-icon">←</span> Back to Genres
+          <span className="back-icon">←</span>{' '}
+          {t('sync.genre.backToGenres', { defaultValue: 'Back to Genres' })}
         </button>
         <h2 className="genre-page-title">{genre.name}</h2>
       </div>
@@ -106,7 +110,9 @@ export function GenrePage({ genre, onBack, env }: GenrePageProps) {
             }}
           >
             <span className="beatport-nav-icon top100-icon" />
-            <span className="beatport-nav-text">Beatport Top 100</span>
+            <span className="beatport-nav-text">
+              {t('sync.beatport.top100Label', { defaultValue: 'Beatport Top 100' })}
+            </span>
           </button>
         </div>
       </div>
@@ -129,6 +135,7 @@ export function GenrePage({ genre, onBack, env }: GenrePageProps) {
  * section heading keeps the original casing (3175).
  */
 function GenreTop10Lists({ genre, env }: { genre: BeatportGenre; env: BeatportDownloadEnv }) {
+  const { t } = useTranslation();
   const [data, setData] = useState<GenreTop10Data | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -156,8 +163,17 @@ function GenreTop10Lists({ genre, env }: { genre: BeatportGenre; env: BeatportDo
     return (
       <div className="genre-top10-lists-container" id="genre-top10-lists-container">
         <div className="genre-top10-error">
-          <h3>❌ Error Loading Top 10 Lists</h3>
-          <p>Could not load Top 10 tracks for {genre.name}</p>
+          <h3>
+            {t('sync.genre.errorLoadingTop10Lists', {
+              defaultValue: '❌ Error Loading Top 10 Lists',
+            })}
+          </h3>
+          <p>
+            {t('sync.genre.couldNotLoadTop10', {
+              defaultValue: 'Could not load Top 10 tracks for {{genre}}',
+              genre: genre.name,
+            })}
+          </p>
           <p className="error-detail">{errorMessage}</p>
         </div>
       </div>
@@ -169,7 +185,9 @@ function GenreTop10Lists({ genre, env }: { genre: BeatportGenre; env: BeatportDo
       <div className="genre-top10-lists-container" id="genre-top10-lists-container">
         <div className="genre-top10-loading-container">
           <div className="genre-loading-spinner" />
-          <p className="genre-loading-text">🎵 Loading Top 10 lists...</p>
+          <p className="genre-loading-text">
+            {t('sync.genre.loadingTop10Lists', { defaultValue: '🎵 Loading Top 10 lists...' })}
+          </p>
         </div>
       </div>
     );
@@ -180,8 +198,18 @@ function GenreTop10Lists({ genre, env }: { genre: BeatportGenre; env: BeatportDo
     <div className="genre-top10-lists-container" id="genre-top10-lists-container">
       <div className="beatport-top10-section">
         <div className="beatport-top10-header">
-          <h2 className="beatport-top10-title">🏆 {genre.name} Top 10 Lists</h2>
-          <p className="beatport-top10-subtitle">Current trending {lower} tracks</p>
+          <h2 className="beatport-top10-title">
+            {t('sync.genre.top10ListsHeading', {
+              defaultValue: '🏆 {{genre}} Top 10 Lists',
+              genre: genre.name,
+            })}
+          </h2>
+          <p className="beatport-top10-subtitle">
+            {t('sync.genre.top10ListsSubtitle', {
+              defaultValue: 'Current trending {{genre}} tracks',
+              genre: lower,
+            })}
+          </p>
         </div>
 
         <div
@@ -199,7 +227,10 @@ function GenreTop10Lists({ genre, env }: { genre: BeatportGenre; env: BeatportDo
             tracks={data.beatport}
             env={env}
             listId="genre-beatport-top10-list"
-            subtitle={`Most popular ${lower} tracks`}
+            subtitle={t('sync.genre.mostPopularTracks', {
+              defaultValue: 'Most popular {{genre}} tracks',
+              genre: lower,
+            })}
             chartName={`${genre.name} Beatport Top 10`}
             listRef={beatportRefs.genre(genre, 'top-10')}
             genreName={genre.name}
@@ -212,7 +243,10 @@ function GenreTop10Lists({ genre, env }: { genre: BeatportGenre; env: BeatportDo
               tracks={data.hype}
               env={env}
               listId="genre-beatport-hype10-list"
-              subtitle={`Editor's trending ${lower} picks`}
+              subtitle={t('sync.genre.editorsTrendingPicks', {
+                defaultValue: "Editor's trending {{genre}} picks",
+                genre: lower,
+              })}
               chartName={`${genre.name} Hype Top 10`}
               listRef={beatportRefs.genre(genre, 'hype-10')}
               genreName={genre.name}
@@ -229,6 +263,7 @@ function GenreTop10Lists({ genre, env }: { genre: BeatportGenre; env: BeatportDo
 type HeroStatus = 'loading' | 'ready' | 'failed';
 
 function GenreHeroSlider({ genre, env }: { genre: BeatportGenre; env: BeatportDownloadEnv }) {
+  const { t } = useTranslation();
   const [releases, setReleases] = useState<BeatportRelease[]>([]);
   const [status, setStatus] = useState<HeroStatus>('loading');
   const [errorMessage, setErrorMessage] = useState('');
@@ -247,7 +282,15 @@ function GenreHeroSlider({ genre, env }: { genre: BeatportGenre; env: BeatportDo
         setStatus('ready');
         // 2847. The count comes from the array, not from `data.count` — the two
         // agree, and reading the array cannot disagree with what is rendered.
-        window.showToast?.(`Loaded ${loaded.length} ${genre.name} releases`, 'success');
+        window.showToast?.(
+          i18nT('sync.genre.loadedReleasesToast', {
+            defaultValue: 'Loaded {{count}} {{genre}} releases',
+            count: loaded.length,
+            hasCount: true,
+            genre: genre.name,
+          }),
+          'success',
+        );
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof Error && error.name === 'AbortError') return;
@@ -266,7 +309,12 @@ function GenreHeroSlider({ genre, env }: { genre: BeatportGenre; env: BeatportDo
           <div className="genre-loading-spinner" />
           {/* 2822 names the genre; the block built at 2717 does not. This is the
               one a user actually sees, since the load starts immediately. */}
-          <p className="genre-loading-text">🎠 Loading {genre.name} hero releases...</p>
+          <p className="genre-loading-text">
+            {t('sync.genre.loadingHeroReleases', {
+              defaultValue: '🎠 Loading {{genre}} hero releases...',
+              genre: genre.name,
+            })}
+          </p>
         </div>
       </div>
     );
@@ -276,10 +324,15 @@ function GenreHeroSlider({ genre, env }: { genre: BeatportGenre; env: BeatportDo
     return (
       <div className="genre-hero-slider-container" id="genre-hero-slider-container">
         <div className="genre-error-container">
-          <p className="genre-error-text">❌ Failed to load {genre.name} releases</p>
+          <p className="genre-error-text">
+            {t('sync.genre.failedToLoadReleases', {
+              defaultValue: '❌ Failed to load {{genre}} releases',
+              genre: genre.name,
+            })}
+          </p>
           <p className="genre-error-details">{errorMessage}</p>
           <button type="button" className="genre-retry-button" onClick={retry}>
-            🔄 Retry
+            {t('sync.genre.retry', { defaultValue: '🔄 Retry' })}
           </button>
         </div>
       </div>
@@ -362,6 +415,7 @@ function GenreHeroSlide({ release, genreName }: { release: BeatportRelease; genr
  * registerDownload call.
  */
 function GenreTop10Releases({ genre, env }: { genre: BeatportGenre; env: BeatportDownloadEnv }) {
+  const { t } = useTranslation();
   const [releases, setReleases] = useState<BeatportRelease[] | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -391,12 +445,22 @@ function GenreTop10Releases({ genre, env }: { genre: BeatportGenre; env: Beatpor
           <div className="beatport-releases-top10-header">
             {/* 3628: the error header drops the genre name that the success
                 header carries, and the subtitle changes too. */}
-            <h2 className="beatport-releases-top10-title">💿 Top 10 Releases</h2>
-            <p className="beatport-releases-top10-subtitle">Error loading releases</p>
+            <h2 className="beatport-releases-top10-title">
+              {t('sync.beatport.top10ReleasesHeading', { defaultValue: '💿 Top 10 Releases' })}
+            </h2>
+            <p className="beatport-releases-top10-subtitle">
+              {t('sync.genre.errorLoadingReleasesSubtitle', {
+                defaultValue: 'Error loading releases',
+              })}
+            </p>
           </div>
           <div className="beatport-releases-top10-container">
             <div className="beatport-releases-top10-error">
-              <h3>❌ Error Loading Releases</h3>
+              <h3>
+                {t('sync.beatport.errorLoadingReleasesBlock', {
+                  defaultValue: '❌ Error Loading Releases',
+                })}
+              </h3>
               <p>{errorMessage}</p>
             </div>
           </div>
@@ -412,7 +476,11 @@ function GenreTop10Releases({ genre, env }: { genre: BeatportGenre; env: Beatpor
       <div className="genre-top10-releases-container" id="genre-top10-releases-container">
         <div className="genre-top10-releases-loading-container">
           <div className="genre-loading-spinner" />
-          <p className="genre-loading-text">💿 Loading Top 10 releases...</p>
+          <p className="genre-loading-text">
+            {t('sync.genre.loadingTop10Releases', {
+              defaultValue: '💿 Loading Top 10 releases...',
+            })}
+          </p>
         </div>
       </div>
     );
@@ -422,9 +490,17 @@ function GenreTop10Releases({ genre, env }: { genre: BeatportGenre; env: Beatpor
     <div className="genre-top10-releases-container" id="genre-top10-releases-container">
       <div className="beatport-releases-top10-section">
         <div className="beatport-releases-top10-header">
-          <h2 className="beatport-releases-top10-title">💿 Top 10 {genre.name} Releases</h2>
+          <h2 className="beatport-releases-top10-title">
+            {t('sync.genre.top10ReleasesHeading', {
+              defaultValue: '💿 Top 10 {{genre}} Releases',
+              genre: genre.name,
+            })}
+          </h2>
           <p className="beatport-releases-top10-subtitle">
-            Most popular albums and EPs for {genre.name}
+            {t('sync.genre.top10ReleasesSubtitle', {
+              defaultValue: 'Most popular albums and EPs for {{genre}}',
+              genre: genre.name,
+            })}
           </p>
         </div>
         <div className="beatport-releases-top10-container">

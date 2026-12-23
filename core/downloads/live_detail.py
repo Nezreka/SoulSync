@@ -29,6 +29,7 @@ SOURCE_LABELS = {
     "lidarr": "Lidarr",
     "soundcloud": "SoundCloud",
     "amazon": "Amazon",
+    "friend": "Friend's server",
     "staging": "Staging",
     "torrent": "Torrent",
     "usenet": "Usenet",

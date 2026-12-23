@@ -219,19 +219,25 @@ _SAME_RECORDING_AS_ORIGINAL = frozenset({'explicit'})
 
 def _alias_aware_artist_sim(expected_artist: str, actual_artist: str,
                             aliases: Optional[Any] = None) -> float:
-    """Best artist similarity across (expected, *aliases) vs actual.
+    """Best artist similarity across direct, multi-artist credit, and alias
+    comparisons.
 
-    Bridges cross-script artist comparisons (kanji↔romaji etc) when MusicBrainz
-    aliases are available. ``aliases`` is an iterable of alias strings, or a
-    callable resolving them lazily (only invoked when direct similarity falls
-    below threshold — keeps the happy path lookup-free).
+    Multi-artist credits (e.g. ``Cartoon`` vs ``Jéja, Cartoon & Daniel Levi``)
+    are always evaluated through :func:`artist_names_match` even when no
+    aliases are supplied or MusicBrainz has none for the artist — keeping the
+    happy path lookup-free while never bypassing credit splitting.
+    ``aliases`` is an iterable of alias strings, or a callable resolving them
+    lazily (only invoked when the non-alias comparison falls below threshold).
     """
     from core.matching.artist_aliases import artist_names_match
 
-    direct = similarity(expected_artist, actual_artist)
-    if aliases is None:
-        return direct
-    if direct >= ARTIST_MATCH_THRESHOLD:
+    matched, direct = artist_names_match(
+        expected_artist, actual_artist, aliases=None,
+        threshold=ARTIST_MATCH_THRESHOLD, similarity=similarity,
+    )
+    if not matched and _same_name_in_one_script(expected_artist, actual_artist):
+        return 1.0
+    if matched or aliases is None:
         return direct
     resolved = aliases() if callable(aliases) else aliases
     if not resolved:
@@ -252,7 +258,64 @@ def _alias_aware_artist_sim(expected_artist: str, actual_artist: str,
             "(direct sim=%.2f, alias %r → score=%.2f)",
             expected_artist, actual_artist, direct, winner, score,
         )
+    if score < CLEAR_MISMATCH_THRESHOLD:
+        score = max(score, _partial_credit_floor(expected_artist, actual_artist, resolved))
     return score
+
+
+def _name_in_both_scripts(name: str) -> tuple:
+    """``("二口魔菜", "Futakuchi Mana")`` for "二口魔菜 Futakuchi Mana", else ().
+
+    Only a name that is one run of each script: a credit that joins two acts
+    ("初音ミク & Kagamine Rin") or a word that mixes both is not one."""
+    words = str(name or "").split()
+    native = []
+    for word in words:
+        letters = [c for c in word if c.isalpha()]
+        latin = [c for c in letters if ord(c) < 0x250]
+        if not letters or (latin and len(latin) != len(letters)) or word.casefold().strip(".") in _CREDIT_WORDS:
+            return ()
+        native.append(not latin)
+    turns = [i for i in range(1, len(words)) if native[i] != native[i - 1]]
+    if len(turns) != 1:
+        return ()
+    return " ".join(words[:turns[0]]), " ".join(words[turns[0]:])
+
+
+_CREDIT_WORDS = frozenset({"feat", "ft", "featuring", "with", "and", "vs", "x", "cv", "presents", "dj", "mc"})
+
+
+def _same_name_in_one_script(a: str, b: str) -> bool:
+    """Whether one side writes the artist in both scripts and the other in one
+    of them: the source says "二口魔菜 Futakuchi Mana", MusicBrainz "二口魔菜"
+    (#2956). The half has to be the other name, letter for letter."""
+    halves_a, halves_b = _name_in_both_scripts(a), _name_in_both_scripts(b)
+    if not halves_a and not halves_b:
+        return False
+    names_a = {normalize(n) for n in (halves_a or (a,))} - {""}
+    names_b = {normalize(n) for n in (halves_b or (b,))} - {""}
+    return any(len(name) > 1 for name in names_a & names_b)
+
+
+def _partial_credit_floor(expected_artist: str, actual_artist: str, aliases) -> float:
+    """CLEAR_MISMATCH_THRESHOLD when one name in a multi-artist credit came
+    close (at least that score, against the expected artist or an alias),
+    else 0.
+
+    A near-miss token no longer raises the artist score (#2788), but on this
+    path it used to, and that kept a correct file ambiguous (SKIP) instead of
+    a clear mismatch (FAIL, quarantined, never retried): "Adele" against
+    "Glee Cast, Lea Michele, Naya Rivera & Adele Adkins". The floor keeps
+    those at SKIP without lifting anything toward PASS."""
+    from core.matching.artist_aliases import split_artist_credit
+
+    credits = split_artist_credit(actual_artist)
+    if len(credits) < 2:
+        return 0.0
+    names = [expected_artist, *(str(a) for a in aliases if a)]
+    near = any(similarity(name, credit) >= CLEAR_MISMATCH_THRESHOLD
+               for name in names for credit in credits)
+    return CLEAR_MISMATCH_THRESHOLD if near else 0.0
 
 
 def _find_best_title_artist_match(recordings, expected_title, expected_artist,

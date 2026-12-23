@@ -61,7 +61,27 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #      place, read-only, a rom inside a zip played from it, #2738 #2739).
 # v15: game_systems.dat_synced_at (#2772); saved collections and durable
 #      jobs live in database/games_jobs.py (#2766 #2774 #2775).
-SCHEMA_VERSION = 15
+# v16: game_field_state + its lock triggers, game_media_refs, game_import_links
+#      (metadata migration, source priority, field locks, media in place,
+#      #2776-#2781).
+# v17: game_downloads stall clock (progress_at, progress_mark,
+#      stuck_since, stuck_kind, stall_snoozed_until), blocklisted (a release
+#      given up on as stalled is never grabbed again for that game),
+#      attempt (which try of one search this is), last_checked_at + clock_unit
+#      (downtime isn't stuck time; percent and byte clocks never mix),
+#      skipped_by_user (a "Try another release" skip, not a stall), and
+#      game_wishlist.stall_floor_id (the attempt cap counts a wish's stalled
+#      releases since it last waited for a new one).
+# v18: game add-ons (codex).
+# v19: game_wishlist.grab_count / search_misses / stopped_reason / stopped_at
+#      and game_wish_blocklist (a wish's attempt budget, its search wait and
+#      what failed for it, never tried again: the Dec 17 Zelda loop).
+# v20: a NES rom's .nes and .unh (headerless) forms are one alt group, so
+#      a game with either filed is owned (the Dec 17 Zelda regrab loop).
+# v21: game_remote_hosts for PC/Steam (Moonlight/Sunshine) and PS5/PS4 (Chiaki) bridges.
+# v22: game_remote_accounts and game_remote_players: a console paired for more
+#      than one PSN account, and who plays it as whom.
+SCHEMA_VERSION = 23
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -95,21 +115,16 @@ def _stamp_dat_synced(conn: sqlite3.Connection, system_id: int) -> None:
 def default_path() -> str:
     """Where the games db lives when nobody passed a path.
 
-    GAMES_DATABASE_PATH wins. Otherwise a games db already at the old
-    default keeps being used, and a new one goes beside the music db
-    (DATABASE_PATH), like player.db does. In Docker that is the /app/data
-    volume: the old default, /app/database, is inside the image, where the
-    app can't write and nothing survives a recreate (#2708).
+    GAMES_DATABASE_PATH wins, else beside the music db (DATABASE_PATH), like
+    player.db. In Docker that is the /app/data volume: the old default,
+    /app/database, is inside the image, where the app can't write and nothing
+    survives a recreate (#2708). One still at the old default is moved at
+    start (core/data_dir.py), never used where it is: on a native install
+    that folder is the app folder, which an update replaces.
     """
-    explicit = os.environ.get("GAMES_DATABASE_PATH")
-    if explicit:
-        return explicit
-    if Path(_DEFAULT_DB_PATH).exists():
-        return _DEFAULT_DB_PATH
-    music = os.environ.get("DATABASE_PATH")
-    if music:
-        return str(Path(music).parent / "games_library.db")
-    return _DEFAULT_DB_PATH
+    from core.data_dir import games_db_path
+
+    return games_db_path()
 
 
 class GamesDatabase:
@@ -120,7 +135,9 @@ class GamesDatabase:
         # sides do, but under a DISTINCT variable so the databases never
         # collide.
         if database_path is None or database_path == _DEFAULT_DB_PATH:
+            from core.data_dir import refuse_fresh_db
             database_path = default_path()
+            refuse_fresh_db("games", database_path)
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize_once()
@@ -193,6 +210,14 @@ class GamesDatabase:
         }
         if "age_rating" not in cols:
             conn.execute("ALTER TABLE game_metadata ADD COLUMN age_rating TEXT")
+        # a game held to one version of its core, and its own core settings
+        ov_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(game_overrides)").fetchall()
+        }
+        for col in ("core_version_hash", "core_settings_json"):
+            if col not in ov_cols:
+                conn.execute(f"ALTER TABLE game_overrides ADD COLUMN {col} TEXT")
         wl_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(game_watchlist)").fetchall()
@@ -209,10 +234,71 @@ class GamesDatabase:
             conn.execute(
                 "ALTER TABLE game_downloads ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0"
             )
+        # the stall clock lives on the row, in wall-clock time: a restart
+        # used to start it again, so a dead torrent waited forever
+        if "progress_at" not in dl_cols:
+            # the first start with the stall clock: an hour before anything is
+            # given up on, so an upgrade never sweeps away downloads at once
+            import time as _time
+
+            conn.execute(
+                "INSERT INTO game_settings (key, value) VALUES ('stall_grace_until', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(_time.time() + 3600),),
+            )
+        for col, ddl in (
+            ("progress_at", "REAL"),
+            ("progress_mark", "REAL"),
+            ("stuck_since", "REAL"),
+            ("stuck_kind", "TEXT"),
+            ("stall_snoozed_until", "REAL"),
+            ("blocklisted", "INTEGER NOT NULL DEFAULT 0"),
+            ("attempt", "INTEGER NOT NULL DEFAULT 1"),
+            ("last_checked_at", "REAL"),
+            ("clock_unit", "TEXT"),
+            ("skipped_by_user", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col not in dl_cols:
+                conn.execute(f"ALTER TABLE game_downloads ADD COLUMN {col} {ddl}")
+        wish_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(game_wishlist)").fetchall()
+        }
+        if "stall_floor_id" not in wish_cols:
+            conn.execute(
+                "ALTER TABLE game_wishlist ADD COLUMN stall_floor_id INTEGER NOT NULL DEFAULT 0"
+            )
+        # v18: the wish's attempt budget, its doubling search wait and why it
+        # stopped (core/games/acq_guard.py)
+        for col, ddl in (
+            ("grab_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("search_misses", "INTEGER NOT NULL DEFAULT 0"),
+            ("stopped_reason", "TEXT"),
+            ("stopped_at", "TEXT"),
+        ):
+            if col not in wish_cols:
+                conn.execute(f"ALTER TABLE game_wishlist ADD COLUMN {col} {ddl}")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_game_downloads_ref ON game_downloads (ref_key)")
         game_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(games)").fetchall()
         }
+        if "title_id" not in game_cols:
+            conn.execute("ALTER TABLE games ADD COLUMN title_id TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_games_title_id ON games(system_id,title_id)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS game_addons (
+                id INTEGER PRIMARY KEY,
+                game_id INTEGER REFERENCES games(id) ON DELETE SET NULL,
+                system_code TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('update','dlc')),
+                title_id TEXT NOT NULL, content_id TEXT NOT NULL, version TEXT NOT NULL,
+                name TEXT NOT NULL, size INTEGER NOT NULL, path TEXT NOT NULL,
+                license_path TEXT, enabled INTEGER NOT NULL DEFAULT 1, error TEXT,
+                UNIQUE(system_code,content_id,version)
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_game_addons_game ON game_addons(game_id)")
         if "disc_set" not in game_cols:
             conn.execute("ALTER TABLE games ADD COLUMN disc_set TEXT")
         if "disc_number" not in game_cols:
@@ -250,6 +336,9 @@ class GamesDatabase:
             refresh_catalog_groups(conn)
         if prev_version < 10:
             _drop_placeholder_states(conn)
+        if 9 <= prev_version < 20:
+            # a NES game's .nes and .unh are one rom (v20)
+            refresh_catalog_groups(conn)
         # downloads saved under a console alias ("gamecube" for "gc") looked
         # for a catalog that doesn't exist and failed every verify. cheap and
         # idempotent, so it runs every start
@@ -259,6 +348,14 @@ class GamesDatabase:
             conn.execute(
                 "UPDATE game_downloads SET system_code = ? WHERE system_code = ?", (code, alias)
             )
+        # field locks hold on every write path, old ones too (#2780)
+        from core.games.field_state import install_lock_triggers
+
+        fs_cols = {r["name"] for r in conn.execute("PRAGMA table_info(game_field_state)").fetchall()}
+        if "tried_at" not in fs_cols:
+            conn.execute("ALTER TABLE game_field_state ADD COLUMN tried_at TEXT")
+
+        install_lock_triggers(conn)
         if "catalog_source" not in game_cols:
             conn.execute(
                 "ALTER TABLE games ADD COLUMN catalog_source TEXT NOT NULL DEFAULT 'dat'"
@@ -492,7 +589,7 @@ class GamesDatabase:
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT g.id, g.system_id, s.code AS system, g.name, g.region, g.revision, "
-                "g.disc_set, g.disc_number "
+                "g.disc_set, g.disc_number, g.title_id "
                 "FROM games g JOIN game_systems s ON s.id = g.system_id WHERE g.id = ?",
                 (game_id,),
             ).fetchone()
@@ -648,7 +745,7 @@ class GamesDatabase:
             rows = conn.execute(
                 "SELECT o.id, o.rom_id, o.path, o.size, o.imported_at, "
                 "r.name AS rom_name, r.game_id AS game_id, "
-                "g.name AS game_name, s.code AS system "
+                "g.name AS game_name, g.disc_set AS disc_set, s.code AS system "
                 "FROM game_owned_files o "
                 "JOIN game_roms r ON r.id = o.rom_id "
                 "JOIN games g ON g.id = r.game_id "
@@ -846,7 +943,9 @@ class GamesDatabase:
         return bool(row["owned"]) if row else False
 
     # ── layer-2 metadata + art ──────────────────────────────────────────
-    def upsert_metadata(self, game_id: int, fields: dict) -> None:
+    def upsert_metadata(
+        self, game_id: int, fields: dict, *, source: str = "igdb", replace: bool = True
+    ) -> None:
         """Insert or update a game's metadata row from a field subset.
 
         Only whitelisted columns are written; ``enrichment_state`` and
@@ -861,30 +960,15 @@ class GamesDatabase:
         (enrichment_state / enrichment_error / enriched_at) describe
         the latest attempt and always take the new value — including
         None, which is how a success clears a previous error.
+
+        ``source`` names who wrote the values (#2778 #2780): a locked
+        field is never changed, a field a better source holds (a hand
+        edit, then the saved gamelist / romm / online order) is only
+        filled when empty, and the written fields remember their source.
+        ``replace=False`` only fills empty fields.
         """
-        writable = {k: v for k, v in fields.items() if k in _METADATA_COLUMNS}
         with self.connect() as conn:
-            if not writable:
-                conn.execute(
-                    "INSERT OR IGNORE INTO game_metadata (game_id) VALUES (?)",
-                    (game_id,),
-                )
-                conn.commit()
-                return
-            columns = ["game_id", *writable]
-            assignments = ", ".join(
-                f"{column} = excluded.{column}"
-                if column in _METADATA_BOOKKEEPING_COLUMNS
-                else f"{column} = COALESCE(excluded.{column}, game_metadata.{column})"
-                for column in writable
-            )
-            conn.execute(
-                f"INSERT INTO game_metadata ({', '.join(columns)}) "
-                f"VALUES ({', '.join('?' for _ in columns)}) "
-                f"ON CONFLICT(game_id) DO UPDATE SET {assignments}, "
-                "updated_at = CURRENT_TIMESTAMP",
-                (game_id, *writable.values()),
-            )
+            upsert_metadata_in(conn, game_id, fields, source=source, replace=replace)
             conn.commit()
 
     def get_metadata(self, game_id: int) -> dict | None:
@@ -1117,7 +1201,7 @@ class GamesDatabase:
         }
 
     # ── P2: downloads + set extraction / hash verification jobs ─────────
-    def create_download(self, fields: dict) -> dict:
+    def create_download(self, fields: dict, *, require_untracked: bool = False) -> dict:
         writable = {k: v for k, v in fields.items() if k in _DOWNLOAD_COLUMNS}
         if writable.get("system_code"):
             # the catalog's code, never an alias (IGDB's "gamecube" is "gc")
@@ -1128,6 +1212,15 @@ class GamesDatabase:
             raise ValueError("download fields required")
         cols = list(writable.keys())
         with self.connect() as conn:
+            if require_untracked:
+                conn.execute("BEGIN IMMEDIATE")
+                if conn.execute(
+                    "SELECT 1 FROM game_downloads WHERE source = ? AND "
+                    "(client_ref = ? OR (source = 'soulseek' AND username = ? AND filename = ?)) "
+                    "AND status IN ('queued','downloading','extracting','verifying','completed') LIMIT 1",
+                    (fields["source"], fields["client_ref"], fields.get("username"), fields.get("filename")),
+                ).fetchone():
+                    raise ValueError("This download is already tracked.")
             cur = conn.execute(
                 f"INSERT INTO game_downloads ({', '.join(cols)}) "
                 f"VALUES ({', '.join('?' for _ in cols)})",
@@ -1138,13 +1231,14 @@ class GamesDatabase:
         return self.get_download(download_id)
 
     def failed_refs_for_game(self, game_id: int) -> set[str]:
-        """candidates that downloaded and then failed verification for this game:
-        never grabbed again for it (they'd fail the same way, forever). older
-        rows without a ref_key are matched by user and file for Soulseek"""
+        """candidates that downloaded and then failed verification for this game,
+        or stalled and were given up on: never grabbed again for it (they'd
+        fail the same way, forever). older rows without a ref_key are matched
+        by user and file for Soulseek"""
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT ref_key, source, username, filename FROM game_downloads "
-                "WHERE game_id = ? AND status = 'hash_failed'",
+                "WHERE game_id = ? AND (status = 'hash_failed' OR blocklisted = 1)",
                 (int(game_id),),
             ).fetchall()
         out: set[str] = set()
@@ -1154,6 +1248,218 @@ class GamesDatabase:
             elif r["source"] == "soulseek" and r["username"] and r["filename"]:
                 out.add(f"soulseek:{r['username']}:{r['filename']}")
         return out
+
+    # ── what stops a wish grabbing forever (core/games/acq_guard.py) ────
+    def wish_block(self, wishlist_id: int, entry: str, kind: str, *, reason: str | None = None,
+                   release_title: str | None = None, download_id: int | None = None) -> bool:
+        """add one entry to a wish's blocklist: True when it's new"""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO game_wish_blocklist "
+                "(wishlist_id, entry, kind, reason, release_title, download_id) VALUES (?, ?, ?, ?, ?, ?)",
+                (int(wishlist_id), str(entry), str(kind), reason, release_title,
+                 int(download_id) if download_id is not None else None),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def wish_blocked_entries(self, wishlist_id: int) -> set[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT entry FROM game_wish_blocklist WHERE wishlist_id = ?", (int(wishlist_id),)
+            ).fetchall()
+        return {str(r["entry"]) for r in rows}
+
+    def wish_blocklist(self, wishlist_id: int | None = None) -> list[dict]:
+        """a wish's blocklist (every wish's when None), newest first"""
+        sql = ("SELECT b.id, b.wishlist_id, b.entry, b.kind, b.reason, b.release_title, b.download_id, "
+               "b.created_at, w.game_id FROM game_wish_blocklist b "
+               "JOIN game_wishlist w ON w.id = b.wishlist_id")
+        args: tuple = ()
+        if wishlist_id is not None:
+            sql += " WHERE b.wishlist_id = ?"
+            args = (int(wishlist_id),)
+        with self.connect() as conn:
+            rows = conn.execute(sql + " ORDER BY b.id DESC", args).fetchall()
+        return [dict(r) for r in rows]
+
+    def clear_wish_blocklist(self, wishlist_id: int) -> int:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM game_wish_blocklist WHERE wishlist_id = ?", (int(wishlist_id),))
+            conn.commit()
+            return int(cur.rowcount)
+
+    def wish_peer_failures(self, wishlist_id: int, username: str) -> int:
+        """files from one Soulseek peer that failed for a wish"""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM game_wish_blocklist b JOIN game_downloads d ON d.id = b.download_id "
+                "WHERE b.wishlist_id = ? AND b.kind = 'ref' AND d.source = 'soulseek' "
+                "AND lower(d.username) = lower(?)",
+                (int(wishlist_id), str(username)),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def count_wish_grab(self, wishlist_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE game_wishlist SET grab_count = grab_count + 1 WHERE id = ?",
+                         (int(wishlist_id),))
+            conn.commit()
+
+    def reset_wish_attempts(self, wishlist_id: int) -> dict | None:
+        """a fresh budget: the count, the search wait and the stop go"""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE game_wishlist SET grab_count = 0, search_misses = 0, stopped_reason = NULL, "
+                "stopped_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (int(wishlist_id),),
+            )
+            conn.commit()
+        return self.get_wishlist_item(wishlist_id)
+
+    def grabs_since(self, seconds: float) -> int:
+        """game downloads started in the last ``seconds`` (the breaker's count).
+        created_at is SQLite's CURRENT_TIMESTAMP text, compared as text on its index"""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM game_downloads WHERE created_at >= datetime('now', ?)",
+                (f"-{int(seconds)} seconds",),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def ref_in_flight(self, ref_key: str) -> bool:
+        """a download of this exact file or release is already active"""
+        if not ref_key:
+            return False
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM game_downloads WHERE ref_key = ? "
+                "AND status IN ('queued', 'downloading', 'extracting', 'verifying') LIMIT 1",
+                (str(ref_key),),
+            ).fetchone()
+        return row is not None
+
+    def active_downloads_for_wish(self, wishlist_id: int) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, game_id, source, username, filename, client_ref, client_id, adopted, status "
+                "FROM game_downloads WHERE wishlist_id = ? "
+                "AND status IN ('queued', 'downloading', 'extracting', 'verifying') ORDER BY id",
+                (int(wishlist_id),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def wish_attempts_overview(self) -> list[dict]:
+        """every wish that has started a download, stopped, or blocked
+        something: its attempts, why it stopped and what it blocked"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT w.id AS wishlist_id, w.game_id, w.status, w.monitored, w.grab_count, w.search_misses, "
+                "w.stopped_reason, w.stopped_at, w.last_result, w.last_searched_at, "
+                "COALESCE(g.disc_set, g.name) AS game_name, s.code AS system, "
+                "(SELECT COUNT(*) FROM game_wish_blocklist b WHERE b.wishlist_id = w.id) AS blocked_count, "
+                "(SELECT COUNT(*) FROM game_downloads d WHERE d.wishlist_id = w.id "
+                " AND d.status IN ('queued', 'downloading', 'extracting', 'verifying')) AS active_count "
+                "FROM game_wishlist w JOIN games g ON g.id = w.game_id "
+                "JOIN game_systems s ON s.id = g.system_id "
+                "WHERE w.grab_count > 0 OR w.stopped_reason IS NOT NULL OR w.search_misses > 0 "
+                "OR EXISTS (SELECT 1 FROM game_wish_blocklist b WHERE b.wishlist_id = w.id) "
+                "ORDER BY (w.stopped_reason IS NULL), w.updated_at DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ── stuck downloads (core/games/stall.py) ───────────────────────────
+    def update_active_download(self, download_id: int, fields: dict) -> bool:
+        """update a download only while it's still queued or downloading: the
+        monitor's write never brings back one a route just failed (it came
+        back 'downloading' and was grabbed twice)"""
+        writable = {k: v for k, v in fields.items() if k in _DOWNLOAD_COLUMNS}
+        if not writable:
+            return False
+        assignments = ", ".join(f"{col} = ?" for col in writable)
+        with self.connect() as conn:
+            cur = conn.execute(
+                f"UPDATE game_downloads SET {assignments}, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ? AND status IN ('queued', 'downloading')",
+                (*writable.values(), int(download_id)),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def claim_failed(self, download_id: int, fields: dict) -> bool:
+        """fail an active download, once: False when something else already
+        did (the monitor and Try another release at the same moment)"""
+        return self.update_active_download(download_id, {**fields, "status": "failed"})
+
+    def client_ref_in_use(self, client_ref: str, exclude_id: int) -> bool:
+        """another games download (not a failed one) holds the same torrent: a
+        shared set, or the same release grabbed for two wishes"""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM game_downloads WHERE client_ref = ? COLLATE NOCASE AND id != ? "
+                "AND status NOT IN ('failed', 'hash_failed', 'cancelled') LIMIT 1",
+                (str(client_ref), int(exclude_id)),
+            ).fetchone()
+        return row is not None
+
+    def stalled_attempts_for_wish(self, wishlist_id: int) -> int:
+        """releases given up on as stalled for a wish since it last waited for
+        a new one (your own "Try another release" skips don't count)"""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM game_downloads d JOIN game_wishlist w "
+                "ON w.id = d.wishlist_id WHERE d.wishlist_id = ? AND d.blocklisted = 1 "
+                "AND d.skipped_by_user = 0 AND d.id > w.stall_floor_id",
+                (int(wishlist_id),),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def reset_wish_stall_count(self, wishlist_id: int) -> None:
+        """the wish waits for a new release: its count starts again"""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE game_wishlist SET stall_floor_id = "
+                "(SELECT COALESCE(MAX(id), 0) FROM game_downloads) WHERE id = ?",
+                (int(wishlist_id),),
+            )
+            conn.commit()
+
+    def blocked_releases(self, game_id: int | None = None) -> list[dict]:
+        """releases blocklisted as stalled or skipped, cleared from the list
+        or not: what "Allow again" works on. newest first"""
+        sql = (
+            "SELECT d.id, d.game_id, g.name AS game_name, d.release_title, d.source, "
+            "d.error, d.skipped_by_user, d.created_at FROM game_downloads d "
+            "LEFT JOIN games g ON g.id = d.game_id WHERE d.blocklisted = 1"
+        )
+        args: tuple = ()
+        if game_id is not None:
+            sql += " AND d.game_id = ?"
+            args = (int(game_id),)
+        with self.connect() as conn:
+            rows = conn.execute(sql + " ORDER BY d.id DESC", args).fetchall()
+        return [dict(r) for r in rows]
+
+    def unblock_download(self, download_id: int) -> bool:
+        """allow a release given up on as stalled to be grabbed again"""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE game_downloads SET blocklisted = 0 WHERE id = ? AND blocklisted = 1",
+                (int(download_id),),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def clear_game_blocklist(self, game_id: int) -> int:
+        """allow every release given up on as stalled for a game again (a
+        failed checksum stays refused: that file is wrong)"""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE game_downloads SET blocklisted = 0 WHERE game_id = ? AND blocklisted = 1",
+                (int(game_id),),
+            )
+            conn.commit()
+            return int(cur.rowcount)
 
     def get_download(self, download_id: int) -> dict | None:
         with self.connect() as conn:
@@ -1176,26 +1482,60 @@ class GamesDatabase:
             conn.commit()
         return self.get_download(download_id)
 
+    @staticmethod
+    def _download_filter(
+        status: str | None, statuses: list[str] | tuple[str, ...] | None, system_code: str | None
+    ) -> tuple[str, list]:
+        """the WHERE tail list_downloads and count_downloads share"""
+        sql = ""
+        params: list = []
+        wanted = [str(s) for s in (statuses or ([status] if status else [])) if s]
+        if wanted:
+            sql += f" AND d.status IN ({','.join('?' * len(wanted))})"
+            params.extend(wanted)
+        if system_code:
+            sql += " AND d.system_code = ?"
+            params.append(str(system_code))
+        return sql, params
+
     def list_downloads(
         self,
         *,
         status: str | None = None,
+        statuses: list[str] | tuple[str, ...] | None = None,
         system_code: str | None = None,
         limit: int = 200,
+        offset: int = 0,
+        active_first: bool = False,
     ) -> list[dict]:
-        sql = f"{_DOWNLOAD_SELECT_SQL} WHERE d.cleared = 0"
-        params: list = []
-        if status:
-            sql += " AND d.status = ?"
-            params.append(str(status))
-        if system_code:
-            sql += " AND d.system_code = ?"
-            params.append(str(system_code))
-        sql += " ORDER BY d.created_at DESC, d.id DESC LIMIT ?"
-        params.append(int(limit))
+        where, params = self._download_filter(status, statuses, system_code)
+        sql = f"{_DOWNLOAD_SELECT_SQL} WHERE d.cleared = 0{where}"
+        # active_first: what's still moving heads page one, however old its row
+        lead = (
+            "d.status IN ('queued', 'downloading', 'extracting', 'verifying') DESC, "
+            if active_first
+            else ""
+        )
+        sql += f" ORDER BY {lead}d.created_at DESC, d.id DESC LIMIT ? OFFSET ?"
+        params += [int(limit), max(0, int(offset))]
         with self.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [_format_download_row(row) for row in rows]
+
+    def count_downloads(
+        self,
+        *,
+        status: str | None = None,
+        statuses: list[str] | tuple[str, ...] | None = None,
+        system_code: str | None = None,
+    ) -> int:
+        """how many rows list_downloads pages through for the same filter"""
+        where, params = self._download_filter(status, statuses, system_code)
+        with self.connect() as conn:
+            row = conn.execute(
+                f"SELECT COUNT(*) FROM game_downloads d WHERE d.cleared = 0{where}", params
+            ).fetchone()
+        return int(row[0])
 
     def list_active_downloads(self) -> list[dict]:
         with self.connect() as conn:
@@ -1228,17 +1568,19 @@ class GamesDatabase:
         return row is not None
 
     def delete_download(self, download_id: int) -> bool:
-        """take a download off the list. one that failed the check is only
-        cleared (kept hidden): it's what stops that release being grabbed again"""
+        """take a download off the list. one that failed the check, or was
+        given up on as stalled, is only cleared (kept hidden): it's what stops
+        that release being grabbed again"""
         with self.connect() as conn:
             cur = conn.execute(
-                "UPDATE game_downloads SET cleared = 1 WHERE id = ? AND status = 'hash_failed' "
-                "AND cleared = 0",
+                "UPDATE game_downloads SET cleared = 1 WHERE id = ? "
+                "AND (status = 'hash_failed' OR blocklisted = 1) AND cleared = 0",
                 (int(download_id),),
             )
             if not cur.rowcount:
                 cur = conn.execute(
-                    "DELETE FROM game_downloads WHERE id = ? AND status != 'hash_failed'",
+                    "DELETE FROM game_downloads WHERE id = ? AND status != 'hash_failed' "
+                    "AND blocklisted = 0",
                     (int(download_id),),
                 )
             conn.commit()
@@ -1248,10 +1590,12 @@ class GamesDatabase:
         """Clear failed downloads from the list (a failed check is kept, hidden)."""
         with self.connect() as conn:
             kept = conn.execute(
-                "UPDATE game_downloads SET cleared = 1 WHERE status = 'hash_failed' AND cleared = 0"
+                "UPDATE game_downloads SET cleared = 1 "
+                "WHERE (status = 'hash_failed' OR (blocklisted = 1 AND status IN ('failed', 'cancelled'))) "
+                "AND cleared = 0"
             ).rowcount
             gone = conn.execute(
-                "DELETE FROM game_downloads WHERE status IN ('failed', 'cancelled')"
+                "DELETE FROM game_downloads WHERE status IN ('failed', 'cancelled') AND blocklisted = 0"
             ).rowcount
             conn.commit()
             return int(kept) + int(gone)
@@ -1519,6 +1863,7 @@ class GamesDatabase:
         job_type: str | None = None,
         status: str | None = None,
         limit: int = 200,
+        offset: int = 0,
     ) -> list[dict]:
         sql = f"{_JOB_SELECT_SQL} WHERE 1=1"
         params: list = []
@@ -1528,11 +1873,23 @@ class GamesDatabase:
         if status:
             sql += " AND j.status = ?"
             params.append(str(status))
-        sql += " ORDER BY j.created_at DESC, j.id DESC LIMIT ?"
-        params.append(int(limit))
+        sql += " ORDER BY j.created_at DESC, j.id DESC LIMIT ? OFFSET ?"
+        params += [int(limit), max(0, int(offset))]
         with self.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [dict(row) for row in rows]
+
+    def download_job_counts(self) -> dict[str, dict[str, int]]:
+        """{job_type: {status: n}}: the per-tab chip totals, whatever page is shown"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT job_type, status, COUNT(*) AS n FROM game_download_jobs "
+                "GROUP BY job_type, status"
+            ).fetchall()
+        out: dict[str, dict[str, int]] = {}
+        for r in rows:
+            out.setdefault(str(r["job_type"]), {})[str(r["status"])] = int(r["n"])
+        return out
 
     def download_counts(self) -> dict:
         with self.connect() as conn:
@@ -1610,7 +1967,12 @@ def _drop_placeholder_states(conn: sqlite3.Connection) -> int:
 
 _DISC_TOKEN_RE = re.compile(r"\s*\(Disc\s*(\d+)\)", re.IGNORECASE)
 # one cartridge image in another byte order: any one of them is the game
-_ALT_EXTS = {"z64", "v64", "n64"}
+# one rom in any of these forms: an N64 cart in its three byte orders, a NES
+# rom with its iNES header (.nes) or without it (.unh). the NES DAT lists
+# every game both ways and a download brings one: wanting both kept Zelda
+# unowned and its wish grabbing it every hour (Dec 17)
+_ALT_FAMILIES = ({"z64", "v64", "n64"}, {"nes", "unh"})
+_ALT_EXTS = set().union(*_ALT_FAMILIES)
 
 
 def refresh_catalog_groups(conn: sqlite3.Connection, system_id: int | None = None) -> None:
@@ -1634,9 +1996,10 @@ def refresh_catalog_groups(conn: sqlite3.Connection, system_id: int | None = Non
                                        rom_where[1]).fetchall():
         stem, _, ext = str(name).rpartition(".")
         if stem and ext.lower() in _ALT_EXTS:
-            by_stem.setdefault((int(gid), stem), []).append(int(rid))
+            family = next(i for i, f in enumerate(_ALT_FAMILIES) if ext.lower() in f)
+            by_stem.setdefault((int(gid), stem, family), []).append(int(rid))
     alt = []
-    for (_gid, stem), rids in by_stem.items():
+    for (_gid, stem, _family), rids in by_stem.items():
         group = f"{stem}#cart" if len(rids) > 1 else None
         alt.extend((group, rid) for rid in rids)
     conn.executemany("UPDATE game_roms SET alt_group = ? WHERE id = ?", alt)
@@ -1679,6 +2042,37 @@ _OWNED_SQL = (
 )
 
 
+def upsert_metadata_in(
+    conn: sqlite3.Connection, game_id: int, fields: dict, *, source: str = "igdb", replace: bool = True
+) -> dict:
+    """GamesDatabase.upsert_metadata on a connection the caller owns (and
+    commits): a batch writes many games in one transaction. returns the
+    fields actually written"""
+    from core.games.field_state import filter_writable, record_sources
+
+    writable = {k: v for k, v in fields.items() if k in _METADATA_COLUMNS}
+    writable = filter_writable(conn, game_id, writable, source, replace=replace)
+    if not writable:
+        conn.execute("INSERT OR IGNORE INTO game_metadata (game_id) VALUES (?)", (game_id,))
+        return {}
+    columns = ["game_id", *writable]
+    assignments = ", ".join(
+        f"{column} = excluded.{column}"
+        if column in _METADATA_BOOKKEEPING_COLUMNS
+        else f"{column} = COALESCE(excluded.{column}, game_metadata.{column})"
+        for column in writable
+    )
+    conn.execute(
+        f"INSERT INTO game_metadata ({', '.join(columns)}) "
+        f"VALUES ({', '.join('?' for _ in columns)}) "
+        f"ON CONFLICT(game_id) DO UPDATE SET {assignments}, "
+        "updated_at = CURRENT_TIMESTAMP",
+        (game_id, *writable.values()),
+    )
+    record_sources(conn, game_id, writable, source)
+    return writable
+
+
 # Columns upsert_metadata may write (the game_id key itself excluded).
 _METADATA_COLUMNS = frozenset({
     "igdb_id", "name", "slug", "summary", "genres", "release_date",
@@ -1697,6 +2091,7 @@ _METADATA_BOOKKEEPING_COLUMNS = frozenset({
 _WISHLIST_COLUMNS = frozenset({
     "region_preference", "monitored", "upgrade_policy",
     "status", "last_searched_at", "last_result",
+    "search_misses", "stopped_reason", "stopped_at",
 })
 
 _DOWNLOAD_COLUMNS = frozenset({
@@ -1707,11 +2102,14 @@ _DOWNLOAD_COLUMNS = frozenset({
     "error", "candidate_pool_json", "tried_refs_json", "ref_key",
     "verification_status", "verification_detail", "dest_path",
     "seeding_status", "adopted", "completed_at",
+    "progress_at", "progress_mark", "stuck_since", "stuck_kind", "stall_snoozed_until",
+    "blocklisted", "attempt", "last_checked_at", "clock_unit", "skipped_by_user",
 })
 
 _WISHLIST_SELECT_SQL = (
     "SELECT w.id, w.game_id, w.region_preference, w.monitored, w.upgrade_policy, "
     "w.status, w.last_searched_at, w.last_result, w.added_at, w.updated_at, "
+    "w.grab_count, w.search_misses, w.stopped_reason, w.stopped_at, "
     # a disc set's wish is the game's: its name, and how many of its discs are in
     "COALESCE(g.disc_set, g.name) AS game_name, g.region AS region, g.revision AS revision, "
     f"{_DISCS_TOTAL_SQL} AS disc_count, {_DISCS_OWNED_SQL} AS discs_owned, "

@@ -58,6 +58,9 @@ def ensure_started(
     pass ``wake=False`` so idle sleep is never interrupted unnecessarily.
     """
     global _started, _thread
+    from core import sides
+    if sides.is_off("games"):   # the games side is off (#2783)
+        return False
     with _lock:
         if _started and _thread is not None and _thread.is_alive():
             if wake:

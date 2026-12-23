@@ -9,8 +9,10 @@ import { createFileRoute, Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useState } from 'react';
 
 import { refusalText } from '@/app/api-client';
+import { SideTurnedOff } from '@/components/not-part-of-profile/side-turned-off';
 import { PageFrame } from '@/components/page-header';
 import { Skeleton } from '@/components/primitives';
+import { useSideOff } from '@/platform/features';
 import { guardPageAccess } from '@/platform/shell/route-guard';
 
 import { fetchGamesSetup } from './-games.api';
@@ -25,10 +27,13 @@ export const Route = createFileRoute('/games')({
 });
 
 function GamesRouteComponent() {
+  // off for the whole server (#2783): a calm page, and nothing asked of it
+  const sideOff = useSideOff('games');
   const setup = useQuery({
     queryKey: ['games', 'setup'],
     queryFn: fetchGamesSetup,
     refetchOnMount: 'always',
+    enabled: !sideOff,
   });
   const href = useRouterState({ select: (s) => s.location.href });
   // the server says why setup failed (an unwritable games db, #2708)
@@ -51,6 +56,14 @@ function GamesRouteComponent() {
     const w = window as Window & { _syncGamesNav?: (path?: string) => void };
     w._syncGamesNav?.(href);
   }, [href]);
+
+  if (sideOff) {
+    return (
+      <PageFrame>
+        <SideTurnedOff side="games" />
+      </PageFrame>
+    );
+  }
 
   if (setup.isPending) {
     return (

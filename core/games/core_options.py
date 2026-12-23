@@ -3,8 +3,7 @@
 The game host answers a core's GET_VARIABLE from a JSON file the server
 writes per session. What goes in it:
 
-  - the renderer: OpenGL, which the host gives every 3D core (a core left on
-    "Auto" may pick Direct3D or Vulkan, which the host doesn't have)
+  - the renderer: prefer Vulkan on newer systems when the driver is ready
   - the internal resolution, matched to the stream (Enhanced 3D graphics): a
     PS2 drawn at 2x for a 1080p stream, a PS1 at 3x
   - the console's start-up intro, on or off (Console start-up intro)
@@ -58,6 +57,13 @@ _RESOLUTION = {
 
 # always: the renderer the host can give, and fixes with no downside
 _ALWAYS = {
+    "rpcs3": {"rpcs3_renderer": ["Vulkan", "OpenGL"], "rpcs3_resolution_scale": ["100"]},
+    "xemu": {"xemu_renderer": ["Vulkan", "OpenGL"]},
+    "xenia_edge": {
+        "xenia_graphics_api": ["Vulkan"],
+        "xenia_draw_resolution_scale": ["1x", "1"],
+        "xenia_internal_display_resolution": ["1280x720"],
+    },
     "swanstation": {
         "swanstation_GPU_Renderer": ["OpenGL"],
         "swanstation_GPU_TrueColor": ["true"],
@@ -96,8 +102,39 @@ def _cache_path(core_path: Path) -> Path:
 
 
 def declared_options(core_path: str | Path, *, system_dir: str | Path | None = None) -> dict[str, list[str]] | None:
-    """{key: [values]} the core declares, cached beside it until the core
-    file changes; None when the game host can't say (not installed, an old
+    """describe_options as {key: [values]}, None when the host can't say"""
+    listed = describe_options(core_path, system_dir=system_dir)
+    return None if listed is None else {o["key"]: o["values"] for o in listed}
+
+
+def checked(listed: list[dict[str, Any]], wanted: Any) -> dict[str, str]:
+    """an admin's own settings for a core: keys it has, values it offers.
+    one left at the core's own default isn't kept. raises ValueError"""
+    if not isinstance(wanted, dict):
+        raise ValueError("settings are {name: value}")
+    by_key = {o["key"]: o for o in listed}
+    out: dict[str, str] = {}
+    for key, value in wanted.items():
+        if value is None or value == "":
+            continue
+        option = by_key.get(str(key))
+        if option is None:
+            raise ValueError(f"this core has no setting called {key!r}")
+        if str(value) not in option["values"]:
+            raise ValueError(f"{option['label'] or key} can't be {value!r}")
+        out[str(key)] = str(value)
+    return out
+
+
+def still_offered(declared: dict[str, list[str]] | None, saved: dict[str, str]) -> dict[str, str]:
+    """the saved settings this core version still has: another version may
+    have dropped one or renamed its values, and a game must still start"""
+    return {k: v for k, v in saved.items() if v in (declared or {}).get(k, ())}
+
+
+def describe_options(core_path: str | Path, *, system_dir: str | Path | None = None) -> list[dict[str, Any]] | None:
+    """[{key, label, default, values}] the core declares, cached beside it until
+    the core file changes; None when the game host can't say (not installed, an old
     build without --list-options, a core that won't load)."""
     from core.games.emu_host import resolve_emu_host_binary
 
@@ -112,8 +149,8 @@ def declared_options(core_path: str | Path, *, system_dir: str | Path | None = N
     cache = _cache_path(core)
     try:
         cached = json.loads(cache.read_text(encoding="utf-8"))
-        if cached.get("stamp") == stamp and isinstance(cached.get("options"), dict):
-            return cached["options"]
+        if cached.get("stamp") == stamp and isinstance(cached.get("listed"), list):
+            return cached["listed"]
     except (OSError, ValueError):
         pass
 
@@ -147,16 +184,17 @@ def declared_options(core_path: str | Path, *, system_dir: str | Path | None = N
         return None
     if not isinstance(answer, dict) or not answer.get("ok") or not isinstance(answer.get("options"), list):
         return None
-    options = {
-        str(o["key"]): [str(v) for v in (o.get("values") or [])]
+    listed = [
+        {"key": str(o["key"]), "label": str(o.get("label") or ""), "default": str(o.get("default") or ""),
+         "values": [str(v) for v in (o.get("values") or [])]}
         for o in answer["options"]
         if isinstance(o, dict) and o.get("key")
-    }
+    ]
     try:
-        cache.write_text(json.dumps({"stamp": stamp, "options": options}), encoding="utf-8")
+        cache.write_text(json.dumps({"stamp": stamp, "listed": listed}), encoding="utf-8")
     except OSError:
         pass  # read again next time
-    return options
+    return listed
 
 
 def _pick(declared: dict[str, list[str]], key: str, candidates: list[str]) -> str | None:
@@ -184,6 +222,8 @@ def overrides_for(
     stream_height: int,
     enhanced: bool,
     intro: bool,
+    vulkan: bool = True,
+    lrps2_vulkan: bool = False,
 ) -> dict[str, str]:
     """the options file for one session of core_id: only keys and values
     the core declared"""
@@ -197,6 +237,10 @@ def overrides_for(
             out[key] = value
 
     for key, candidates in _ALWAYS.get(core_id, {}).items():
+        if key in {"rpcs3_renderer", "xemu_renderer"} and not vulkan:
+            candidates = ["OpenGL"]
+        if key == "pcsx2_renderer" and vulkan and lrps2_vulkan:
+            candidates = ["Vulkan", "OpenGL"]
         put(key, candidates)
     if enhanced:
         for key, by_height in _RESOLUTION.get(core_id, {}).items():

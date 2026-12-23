@@ -10,18 +10,26 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
+import { type LeftOutThing, useLeftOut } from '@/features/left-out/left-out';
+import { currentPlace } from '@/platform/place';
+import { usePermOn } from '@/platform/shell/my-permissions';
+
 import type { PlayItem } from '../-engine/types';
 import type { DownloadItemType } from '../-lib/downloads';
 import type { ShareItem } from '../-player.types';
 
 import { resumeFrom } from '../-engine/resume';
+import { listeningRoom } from '../-lib/listening';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
+import { radioSetOf } from '../-lib/radio';
 import { backdropUrl } from '../-lib/rails';
+import { SHARE_LINKS_PERMISSION, shareLinkFor } from '../-lib/share-links';
 import {
   addToWatchlist,
   albumQuery,
   booksQuery,
+  markWatched,
   movieDetailQuery,
   progressLookupQuery,
   removeFromWatchlist,
@@ -32,33 +40,41 @@ import {
 } from '../-player.api';
 import { openAddToVideoPlaylist } from './add-to-video-playlist';
 import m from './context-menu.module.css';
+import { COPIED_AS, COPIES_KEY, copyHome, copyKindOf, useCopying } from './copy-button';
 import { DownloadSheet } from './download-sheet';
 import {
+  CheckIcon,
   DownloadIcon,
   HeartIcon,
   InfoIcon,
+  LinkIcon,
   MoreIcon,
+  PeopleIcon,
   PlayIcon,
   PlusIcon,
   SendIcon,
   ShuffleIcon,
   SparkIcon,
+  TasteIcon,
   WatchlistIcon,
   XIcon,
 } from './icons';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
-import { openAdventure, startRadio } from './music/sonic-adventure';
+import { openAdventure, startRadio, startSetRadio } from './music/sonic-adventure';
 import { StartOverIcon } from './playback/icons';
-import { getEngine, playFromStart, playItems } from './playback/use-player';
+import { getEngine, playFromStart, playInto, playItems } from './playback/use-player';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
+import { openShareLink } from './share-link';
+import { canListenTogether, openListenTogether } from './social/listen-together';
 import { shareArtwork, SHAREABLE, useSocial } from './social/reactions';
 import { openSendSheet } from './social/send-store';
 import { inPlayer } from './trailer';
 
 export interface ContextMenuExtraAction {
   label: string;
+  icon?: ReactNode;
   onSelect: () => void;
   danger?: boolean;
 }
@@ -79,6 +95,8 @@ export interface ContextMenuTarget {
     | 'podcast'
     | 'youtube'
     | 'other';
+  /** what an 'other' is, in its header */
+  kindLabel?: string;
   id?: string | null;
   title: string;
   subtitle?: string | null;
@@ -114,6 +132,50 @@ export interface ContextMenuTarget {
   page?: boolean;
   /** how far through it is (a card's progress line, 0 to 1) */
   progress?: number;
+  /** whether it reads watched now (a card's check, a page's badge); null: some
+   *  of it is (a show part way), so both marks are offered */
+  watched?: boolean | null;
+  /** what its watched mark covers, when it isn't the kind and id (a whole
+   *  podcast's episodes, a season's library id); null: no mark */
+  watchedItems?: { type: string; ids: string[] } | null;
+}
+
+/** player progress kinds the media server knows nothing of: no row is unwatched */
+const PLAYER_ONLY = new Set(['audiobook', 'youtube', 'podcast_episode', 'home']);
+
+/**
+ * the watched mark a menu target offers (/api/player/watched): what it marks,
+ * and whether it reads watched now. state null when that isn't known (a film
+ * with no check here may be watched on plex): both ways are offered. either
+ * way the next play starts at the beginning
+ */
+export function watchedFor(
+  target: ContextMenuTarget,
+  saved?: { finished?: boolean | null } | null,
+): { type: string; ids: string[]; state: boolean | null } | null {
+  if (target.owned === false) return null;
+  let items: { type: string; ids: string[] } | null = null;
+  if (target.watchedItems !== undefined) items = target.watchedItems;
+  else if (target.info?.type === 'home') items = { type: 'home', ids: [target.info.id] };
+  // an episode's place is kept under its key (the target's id), not the info sheet's sub:key
+  else if (target.kind === 'podcast' && target.info?.type === 'podcast_episode' && target.id)
+    items = { type: 'podcast_episode', ids: [target.id] };
+  else if (
+    target.id &&
+    (target.kind === 'movie' ||
+      target.kind === 'episode' ||
+      target.kind === 'show' ||
+      target.kind === 'audiobook' ||
+      target.kind === 'youtube')
+  )
+    items = { type: target.kind, ids: [target.id] };
+  if (!items || !items.ids.length) return null;
+  let state: boolean | null = target.watched ?? null;
+  if (target.watched === undefined && items.ids.length === 1) {
+    if (saved) state = !!saved.finished;
+    else if (PLAYER_ONLY.has(items.type)) state = false;
+  }
+  return { ...items, state };
 }
 
 /** what a target saves its place as (its progress row), when it's one thing that does */
@@ -173,13 +235,32 @@ export function infoFor(target: ContextMenuTarget): { type: InfoItemType; id: st
   return type ? { type, id: target.id } : null;
 }
 
+/** the song "don't learn my taste from this" is about, when the menu knows it by name */
+function tasteThing(target: ContextMenuTarget): LeftOutThing | null {
+  if (target.kind === 'track' && target.song?.artist)
+    return { kind: 'track', name: target.song.title, artist: target.song.artist };
+  return null;
+}
+
 type Listener = (target: ContextMenuTarget | null) => void;
 const listeners = new Set<Listener>();
 let currentTarget: ContextMenuTarget | null = null;
 
 export function openContextMenu(target: ContextMenuTarget) {
-  currentTarget = target;
-  listeners.forEach((fn) => fn(target));
+  // a friend's title plays and queues; keeping it, liking it or reporting it
+  // is for titles that are here
+  const shown = currentPlace()
+    ? {
+        ...target,
+        song: null,
+        onToggleLike: undefined,
+        downloadType: null,
+        downloadId: null,
+        report: null,
+      }
+    : target;
+  currentTarget = shown;
+  listeners.forEach((fn) => fn(shown));
 }
 
 export function closeContextMenu() {
@@ -200,6 +281,7 @@ export function inferContextTargetFromCard(
     preview?: { kind: 'movie' | 'show'; id: number };
     play?: { kind: string; id?: number | string };
     progress?: number;
+    have?: string;
   },
   opts?: {
     onOpen?: () => void;
@@ -298,6 +380,13 @@ export function inferContextTargetFromCard(
     extraActions: opts?.extraActions,
     info,
     progress: card.progress,
+    // the card's check or bar says which way its watched mark goes
+    watched:
+      card.have === 'Watched' || card.have === 'All watched'
+        ? true
+        : card.progress !== undefined && card.progress > 0 && card.progress < 1
+          ? false
+          : undefined,
   };
 }
 
@@ -364,6 +453,10 @@ export function ContextMenuHost() {
   const offline = useQuery({ ...offlineSettingsQuery(), retry: false });
   const downloadsOff = !!offline.data && !offline.data.allow_downloads && !offline.data.is_admin;
   const social = useSocial();
+  const copying = useCopying();
+  // your own taste: not in a friend's place
+  const taste = useLeftOut(target && !currentPlace() ? tasteThing(target) : null);
+  const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
   const saved = useQuery({
@@ -617,14 +710,29 @@ export function ContextMenuHost() {
     }
   };
 
+  const runMarkWatched = async (mark: { type: string; ids: string[] }, on: boolean) => {
+    setBusyMsg(on ? 'Marking watched…' : 'Marking unwatched…');
+    try {
+      await markWatched(mark.type, mark.ids, on);
+      // every page, card, rail and place catches up (all of it is ['player', ...])
+      void qc.invalidateQueries({ queryKey: ['player'] });
+      closeAndReturn();
+    } catch {
+      setBusyMsg(null);
+      setStatusNote("Couldn't save that");
+    }
+  };
+
   const isOwned = target.owned !== false;
+  // a song that isn't in the library plays too, when its list says how
+  const plays = isOwned || (target.kind === 'track' && !!target.onPlay);
   const info = infoFor(target);
   const download = downloadsOff ? null : downloadFor(target);
   const report = target.report ?? null;
 
   const canPlayDirect =
     !target.page &&
-    isOwned &&
+    plays &&
     (!!target.onPlay ||
       target.kind === 'movie' ||
       target.kind === 'show' ||
@@ -633,7 +741,7 @@ export function ContextMenuHost() {
 
   const canQueue =
     !target.page &&
-    isOwned &&
+    plays &&
     (!!target.onQueue ||
       target.kind === 'album' ||
       target.kind === 'movie' ||
@@ -668,13 +776,14 @@ export function ContextMenuHost() {
       keepOpen: true,
     });
   }
-  if (isOwned && target.onPlayNext) {
+  if (plays && target.onPlayNext) {
     const fn = target.onPlayNext;
     items.push({ key: 'next', label: 'Play next', icon: <QueueIcon />, run: fn });
   }
   // a song's radio and a journey from it (the app's, plexamp's): the songs
-  // that sound like it, or the way from it to another song
-  if (isOwned && target.kind === 'track' && target.id) {
+  // that sound like it, or the way from it to another song. a friend's server
+  // doesn't share those
+  if (isOwned && target.kind === 'track' && target.id && !currentPlace()) {
     const seed = {
       type: 'track' as const,
       id: target.id,
@@ -696,6 +805,35 @@ export function ContextMenuHost() {
       run: () => openAdventure(seed),
     });
   }
+  const radioFrom =
+    target.page || !isOwned || currentPlace()
+      ? null
+      : target.kind === 'album' && target.id
+        ? { kind: 'album' as const, id: target.id }
+        : target.kind === 'other'
+          ? radioSetOf(target.href)
+          : null;
+  if (radioFrom) {
+    items.push({
+      key: 'radio',
+      label: 'Start radio',
+      icon: <SparkIcon />,
+      run: () => void startSetRadio(radioFrom, target.title),
+    });
+    // in a room already, playing it plays it there
+    if (canPlayDirect && canListenTogether() && !listeningRoom())
+      items.push({
+        key: 'together',
+        label: 'Listen together',
+        icon: <PeopleIcon />,
+        run: () =>
+          playInto(
+            (songs, index) => openListenTogether({ items: songs, index, title: target.title }),
+            () => runPlay(false),
+          ),
+        keepOpen: true,
+      });
+  }
   if (canQueue) {
     items.push({
       key: 'queue',
@@ -714,7 +852,7 @@ export function ContextMenuHost() {
       run: fn,
     });
   }
-  if (isOwned && (target.song || target.kind === 'album')) {
+  if (isOwned && !currentPlace() && (target.song || target.kind === 'album')) {
     const song = target.song;
     items.push({
       key: 'playlist',
@@ -722,6 +860,19 @@ export function ContextMenuHost() {
       icon: <PlusIcon />,
       run: song ? () => openAddToPlaylist([song]) : () => runAddAlbumToPlaylist(),
       keepOpen: !song,
+    });
+  }
+  const copyKind = copyKindOf(target.kind);
+  if (isOwned && copying && copyKind && target.id && copying.kinds.includes(COPIED_AS[copyKind])) {
+    const { place } = copying;
+    items.push({
+      key: 'copy',
+      label: 'Copy to our server',
+      icon: <DownloadIcon />,
+      run: () =>
+        void copyHome(place, { kind: copyKind, id: String(target.id) }, target.title).then(() =>
+          qc.invalidateQueries({ queryKey: COPIES_KEY }),
+        ),
     });
   }
   const videoPlaylistKind: 'movie' | 'episode' | 'youtube' | 'home' | null =
@@ -753,6 +904,15 @@ export function ContextMenuHost() {
       label: 'Send to…',
       icon: <SendIcon />,
       run: () => openSendSheet({ item: send }),
+    });
+  }
+  const link = canShareLinks && !currentPlace() ? shareLinkFor(target) : null;
+  if (link) {
+    items.push({
+      key: 'share-link',
+      label: 'Share a one-time link',
+      icon: <LinkIcon />,
+      run: () => openShareLink(link),
     });
   }
   // a title page has its own Rate with the main buttons: its ⋯ doesn't repeat it
@@ -803,6 +963,29 @@ export function ContextMenuHost() {
           },
     );
   }
+  // watched or not, at every level. a card that has its own (continue
+  // watching's "Mark as finished", youtube's card menu) keeps that one
+  const ownMark = (target.extraActions ?? []).some((a) => a.label.startsWith('Mark '));
+  const mark = ownMark ? null : watchedFor(target, savedRow);
+  if (mark) {
+    const all = mark.ids.length > 1 || mark.type === 'show' || mark.type === 'season';
+    if (mark.state !== true)
+      items.push({
+        key: 'watched',
+        label: all ? 'Mark all watched' : 'Mark watched',
+        icon: <CheckIcon />,
+        run: () => runMarkWatched(mark, true),
+        keepOpen: true,
+      });
+    if (mark.state !== false)
+      items.push({
+        key: 'unwatched',
+        label: all ? 'Mark all unwatched' : 'Mark unwatched',
+        icon: <XIcon />,
+        run: () => runMarkWatched(mark, false),
+        keepOpen: true,
+      });
+  }
   if (download) {
     items.push({
       key: 'download',
@@ -817,6 +1000,14 @@ export function ContextMenuHost() {
       label: 'Info',
       icon: <InfoIcon />,
       run: () => openItemInfo({ ...info, title: target.title }),
+    });
+  }
+  if (taste.offered) {
+    items.push({
+      key: 'left-out',
+      label: taste.label,
+      icon: <TasteIcon />,
+      run: () => void taste.toggle(),
     });
   }
   if (report) {
@@ -840,7 +1031,7 @@ export function ContextMenuHost() {
     items.push({
       key: `extra:${act.label}`,
       label: act.label,
-      icon: <DotIcon />,
+      icon: act.icon ?? <DotIcon />,
       tone: act.danger ? 'danger' : undefined,
       run: act.onSelect,
     });
@@ -902,7 +1093,7 @@ export function ContextMenuHost() {
             <div className={m.headText}>
               <div className={m.headTitle}>{target.title}</div>
               <div className={m.headSub}>
-                {KIND_LABELS[target.kind]}
+                {target.kindLabel ?? KIND_LABELS[target.kind]}
                 {target.subtitle ? ` · ${target.subtitle}` : ''}
               </div>
             </div>

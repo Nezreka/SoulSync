@@ -12,6 +12,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { DiscoverButtonState } from './-ui/explorer-picker';
 
 /** The window event core.js mirrors each `discovery:progress` frame onto. */
@@ -135,7 +137,10 @@ export function useExplorerDiscovery(onRefresh: () => void): ExplorerDiscovery {
         // so hand over to the Sync page's mirrored tab.
         setDiscoverStates((current) => ({ ...current, [playlistId]: 'idle' }));
         window.showToast?.(
-          'This playlist needs more tracks discovered before exploring. Redirecting to Sync...',
+          i18nT('sync.explorer.needsDiscoveryRedirect', {
+            defaultValue:
+              'This playlist needs more tracks discovered before exploring. Redirecting to Sync...',
+          }),
           'info',
         );
         // the sidebar-aware entry; the raw bridge leaves Explorer highlighted
@@ -145,7 +150,13 @@ export function useExplorerDiscovery(onRefresh: () => void): ExplorerDiscovery {
         }, 200);
       } catch (error) {
         setDiscoverStates((current) => ({ ...current, [playlistId]: 'idle' }));
-        window.showToast?.(`Discovery failed: ${(error as Error)?.message}`, 'error');
+        window.showToast?.(
+          i18nT('sync.explorer.discoveryFailed', {
+            defaultValue: 'Discovery failed: {{message}}',
+            message: (error as Error)?.message ?? '',
+          }),
+          'error',
+        );
       }
     },
     [startPoller],

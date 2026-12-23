@@ -291,32 +291,57 @@ _status_loop = {"started": False}
 def status_tick() -> None:
     """one round of telling seerr what changed and checking what it was told
     (#2516): a decision or a landing whose event was missed is said on the
-    next round, and an "available" seerr undid is said again."""
+    next round, an "available" seerr undid is said again, and a request that
+    was never answered because its title seemed on its way is filed again
+    once it isn't (#2922)."""
     if not enabled() or seerr_remote() is None:
         return
     br = bridge()
     br.sync()
+    br.refile_stranded()
     br.verify()
 
 
 def start_status_loop(every_s: int = STATUS_EVERY_S) -> bool:
     """the background round, once per process (web_server's runtime start).
     the events stay the quick path; this is the net under them."""
+    # its requests are movies and shows: off with the video side (#2783)
+    from core import sides
+    if sides.is_off("video"):
+        return False
     with _sync_guard:
         if _status_loop["started"]:
             return False
         _status_loop["started"] = True
+        stop = _status_loop["stop"] = threading.Event()
 
     def loop():
-        while True:
-            time.sleep(every_s)
+        while not stop.wait(every_s):
             try:
                 status_tick()
             except Exception:  # noqa: BLE001 - the next round tries again
                 logger.exception("seerr compat: status round failed")
 
-    threading.Thread(target=loop, name="seerr-status-loop", daemon=True).start()
+    t = _status_loop["thread"] = threading.Thread(target=loop, name="seerr-status-loop", daemon=True)
+    t.start()
     return True
+
+
+def stop_status_loop(timeout: float = 5.0) -> bool:
+    """stop the round (#2783). True when its thread is gone."""
+    with _sync_guard:
+        t, stop = _status_loop.get("thread"), _status_loop.get("stop")
+        _status_loop.update(started=False, thread=None, stop=None)
+    if stop is not None:
+        stop.set()
+    if t is not None and t.is_alive() and t is not threading.current_thread():
+        t.join(timeout)
+    return t is None or not t.is_alive()
+
+
+def status_loop_running() -> bool:
+    t = _status_loop.get("thread")
+    return bool(t is not None and t.is_alive())
 
 
 def on_video_event(etype, _data=None):

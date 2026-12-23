@@ -13,7 +13,7 @@ import time
 from flask import Blueprint, g, jsonify, request
 
 from core.connect.device_access import device_pick, device_playback
-from core.permissions import device_only, public
+from core.permissions import device_only, public, signed_in
 from core.security.rate_limit import AttemptLimiter
 from core.profile_context import admin_only
 from core.security.step_up import recent_auth
@@ -126,6 +126,31 @@ def revoke_device(device_id):
     return jsonify({"success": True})
 
 
+# a list this long is every device of a very big house, not a mistake
+MAX_UNPAIR = 2000
+
+
+@bp.route("/api/devices/unpair", methods=["POST"])
+@admin_only
+def revoke_devices():
+    """{ids}: unpair these, at once. ones already gone are left out of the
+    count, so two admins clearing the same list both get an answer."""
+    from core.connect import device_tokens as T
+    ids = (request.get_json(silent=True) or {}).get("ids")
+    if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
+        return jsonify({"success": False, "error": "Pick the devices to unpair"}), 400
+    if len(ids) > MAX_UNPAIR:
+        return jsonify({"success": False, "error": f"Unpair {MAX_UNPAIR} at a time at most"}), 400
+    db = get_database()
+    gone = T.revoke_many(db, ids)
+    _drop_app_passwords(db, [d["id"] for d in gone])
+    if gone:
+        names = ", ".join(str(d.get("name") or "Device") for d in gone[:5])
+        more = f" and {len(gone) - 5} more" if len(gone) > 5 else ""
+        _audit("devices_unpaired", detail=f"{len(gone)} device(s): {names}{more}")
+    return jsonify({"success": True, "revoked": len(gone)})
+
+
 @bp.route("/api/devices/profiles/<int:profile_id>/revoke", methods=["POST"])
 @admin_only
 def revoke_profile_devices(profile_id):
@@ -217,7 +242,117 @@ def device_pick_list():
                         "message": "This device already has its profile."}), 409
     from core.connect.pick import pick_list
     profiles = pick_list(get_database(), dev.get("kind") or "", login_mode=bool(_require_login_enabled()))
-    return jsonify({"success": True, "profiles": profiles})
+    for p in profiles:
+        own, _, version = str(p.get("avatar_url") or "").partition("?")
+        if own == f"/api/profiles/{p['id']}/avatar":
+            # that one is for a device with a profile; this is the same picture
+            p["avatar_url"] = f"/api/devices/me/profiles/{p['id']}/avatar" + (f"?{version}" if version else "")
+    return jsonify({"success": True, "profiles": profiles, "sign_in": _sign_in_view(profiles)})
+
+
+@bp.route("/api/devices/me/profiles/<int:profile_id>/avatar", methods=["GET"])
+@device_only
+@device_pick
+def device_pick_avatar(profile_id):
+    """the picture of a profile on this device's pick list. anyone else's is
+    "not found", the same as a profile with no picture."""
+    dev = _device()
+    if dev is None:
+        return _no_device()
+    if dev.get("profile_id") is not None:
+        return jsonify({"success": False, "error": "device_already_picked",
+                        "message": "This device already has its profile."}), 409
+    from api.profile_admin import avatar_response
+    from core.connect.pick import pick_list
+    listed = pick_list(get_database(), dev.get("kind") or "", login_mode=bool(_require_login_enabled()))
+    if not any(p.get("id") == profile_id for p in listed):
+        return jsonify({"success": False, "error": "No avatar"}), 404
+    return avatar_response(profile_id)
+
+
+def _sign_in_view(profiles):
+    """how this device gets a profile (#2846), beside its pick list"""
+    from core.connect.pick import sign_in_view
+    from core.security.oidc_only import is_on
+    return sign_in_view(login_mode=bool(_require_login_enabled()), sso_only=bool(is_on(config_manager)),
+                        guest=any(p.get("guest") for p in profiles))
+
+
+def _profile_out(profile):
+    return {
+        "id": int(profile["id"]),
+        "name": profile.get("name"),
+        "avatar_color": profile.get("avatar_color"),
+        "avatar_url": profile.get("avatar_url"),
+        "guest": bool(profile.get("is_guest")),
+    }
+
+
+@bp.route("/api/devices/me/sign-in", methods=["POST"])
+@device_only
+@device_pick
+def device_sign_in():
+    """{username, password}: the device signs in as that account (#2846), the
+    web's own sign-in (api/login.py) with its lockout and its one answer for
+    a wrong name or password, so nobody learns who is on the server. a device
+    at its pick takes the account; a device already on a profile switches to it."""
+    from core.security.oidc_only import is_on
+    if is_on(config_manager):
+        return jsonify({"success": False, "error": "sso_only",
+                        "message": "This server signs in with single sign-on only. "
+                                   "Ask the admin for an invite code made for your account."}), 403
+    dev = _device()
+    if dev is None:
+        return _no_device()
+    body = request.get_json(silent=True) or {}
+    username = str(body.get("username") or "").strip()
+    password = str(body.get("password") or "")
+    if not username or not password:
+        return jsonify({"success": False, "error": "Username and password required"}), 400
+    from api.login import login_limiter
+    ip, now = request.remote_addr or "unknown", time.time()
+    locked, retry_after = login_limiter.is_locked(ip, username, now)
+    if locked:
+        return (jsonify({"success": False, "error": "Too many attempts. Wait a moment and try again."}),
+                429, {"Retry-After": str(retry_after)})
+    db = get_database()
+    found = db.get_profile_by_name(username)
+    profile = db.get_profile(found["id"]) if found else None
+    if profile and profile.get("disabled") and not profile.get("is_admin"):
+        profile = None
+    if not profile or profile.get("is_guest") or not db.verify_profile_password(profile["id"], password):
+        login_limiter.record_failure(ip, username, now)
+        return jsonify({"success": False, "error": "Invalid username or password"}), 401
+    login_limiter.record_success(ip, username)
+    from core.connect.pick import may_use
+    # past the password, saying why is fine: it's their own account
+    if not may_use(db, profile, dev.get("kind") or ""):
+        return jsonify({"success": False, "error": "not_allowed",
+                        "message": "This account isn't allowed to use SoulSync apps. Ask the admin."}), 403
+    from core.connect import device_tokens as T
+    if dev.get("profile_id") is None:
+        if not T.pick_profile(db, dev["id"], profile["id"]):
+            return jsonify({"success": False, "error": "device_pick_expired",
+                            "message": "No one signed in in time. Pair this device again."}), 409
+        _audit("device_paired", detail=dev.get("name"), target_id=profile["id"], target_name=profile.get("name"))
+    elif not T.switch_profile(db, dev["id"], profile["id"]):
+        return jsonify({"success": False, "error": "switch_failed",
+                        "message": "Could not switch profile on this device."}), 409
+    return jsonify({"success": True, "profile": _profile_out(profile)})
+
+
+@bp.route("/api/devices/me/sign-out", methods=["POST"])
+@device_only
+@device_playback
+def device_sign_out():
+    """the device leaves its account and is back at sign-in (#2846); pairing stays"""
+    dev = _device()
+    if dev is None:
+        return _no_device()
+    from core.connect import device_tokens as T
+    if not T.sign_out(get_database(), dev["id"]):
+        return jsonify({"success": False, "error": "Not signed in"}), 409
+    return jsonify({"success": True, "seconds_to_sign_in": T.PICK_WINDOW})
 
 
 @bp.route("/api/devices/me/profile", methods=["POST"])
@@ -270,10 +405,16 @@ def device_switch_profiles():
     from core.connect.pick import pick_list
     db = get_database()
     current_pid = dev.get("profile_id")
-    profiles = pick_list(db, dev.get("kind") or "", login_mode=bool(_require_login_enabled()))
+    login_mode = bool(_require_login_enabled())
+    profiles = pick_list(db, dev.get("kind") or "", login_mode=login_mode)
+    if login_mode and current_pid is not None and not any(p.get("id") == current_pid for p in profiles):
+        # the account it's signed in as; anyone else signs in themselves (#2846)
+        me = db.get_profile(current_pid)
+        if me:
+            profiles.insert(0, {**_profile_out(me), "needs": None})
     for p in profiles:
         p["active"] = (p.get("id") == current_pid)
-    return jsonify({"success": True, "profiles": profiles})
+    return jsonify({"success": True, "profiles": profiles, "sign_in": _sign_in_view(profiles)})
 
 
 @bp.route("/api/devices/me/switch-profile", methods=["POST"])
@@ -506,6 +647,7 @@ def redeem_code():
     token, device_id = T.create(db, name=str(body.get("name") or ""), platform=str(body.get("platform") or ""),
                                 app=app_name, kind=kind, ip=ip, invite_code_id=code_id, now=now)
     C.mark_device(db, code_id, device_id)
+    joined = _join_granted_profile(db, code_id, device_id, kind, now)
     try:  # the service drops the registration the moment a code is redeemed
         from core.connect import rendezvous
 
@@ -517,8 +659,168 @@ def redeem_code():
     T.sweep_expired(db, now=now)
     _audit("device_code_used", detail=str(body.get("name") or "")[:80] or None,
            actor=(None, "a device", False))
-    return jsonify({"success": True, "token": token, "device_id": device_id,
-                    "pick_seconds": T.PICK_WINDOW, "server": public_view(_identity())}), 201
+    out = {"success": True, "token": token, "device_id": device_id,
+           "pick_seconds": T.PICK_WINDOW, "server": public_view(_identity())}
+    if joined is not None:
+        # a linked device's grant named its profile (DESIGN-CONNECT 11.5): no pick
+        out["profile"] = joined
+        out["pick_seconds"] = 0
+    return jsonify(out), 201
+
+
+def _join_granted_profile(db, code_id, device_id, kind, now):
+    """bind a new device to the profile its grant was minted for, when that
+    profile may still use this kind of app. None leaves the normal pick"""
+    from core.connect import device_tokens as T
+    from core.connect import invite_codes as C
+    from core.connect.pick import may_use
+    try:
+        profile_id = C.profile_for(db, code_id)
+        if profile_id is None:
+            return None
+        profile = db.get_profile(profile_id)
+        if not profile or profile.get("is_guest") or not may_use(db, profile, kind):
+            return None
+        if not T.pick_profile(db, device_id, profile_id, now=now):
+            return None
+    except Exception:  # noqa: BLE001 - the device can still pick on its own
+        logger.debug("linked device profile bind failed", exc_info=True)
+        return None
+    return {"id": profile_id, "name": profile.get("name"), "avatar_color": profile.get("avatar_color"),
+            "avatar_url": profile.get("avatar_url"), "guest": False}
+
+
+# ── link a device by the code on its screen (DESIGN-CONNECT 11) ──────────
+
+def _link_caller():
+    """(profile, is_admin, own_devices) for the signed-in caller"""
+    from core.connect import device_link as L
+    from core.profile_context import get_current_profile_id, is_admin_request
+    pid = get_current_profile_id()
+    profile = get_database().get_profile(pid) if pid is not None else None
+    return profile, is_admin_request(), L.own_devices_on(config_manager.get)
+
+
+def _link_refused():
+    return jsonify({"success": False, "error": "not_allowed",
+                    "message": "Ask an admin to link this device."}), 403
+
+
+@bp.route("/api/devices/link", methods=["GET"])
+@signed_in
+def link_view():
+    """can this person link a device right now: the service has to offer
+    short codes, and the caller has to be allowed to claim one"""
+    from core.connect import device_link as L
+    from core.connect import rendezvous as RV
+    profile, is_admin, own = _link_caller()
+    allowed = L.may_claim(get_database(), profile, is_admin=is_admin, own_devices=own)
+    available = RV.device_codes_available()
+    words = None
+    if not available:
+        words = ("Linking with a code isn't available right now. This server has to be connected "
+                 "to connect.ssync.net, and the service has to support it.")
+    try:  # the device's Verify step checks against this (DESIGN-CONNECT 6)
+        fingerprint = _identity().fingerprint if allowed else None
+    except Exception:  # noqa: BLE001 - a damaged key file: the page still loads
+        fingerprint = None
+    return jsonify({"success": True, "available": available, "allowed": allowed, "words": words,
+                    "fingerprint": fingerprint,
+                    "binds_profile": L.binds_profile(own_devices=own),
+                    "profile_name": (profile or {}).get("name"), "own_devices": own,
+                    "is_admin": bool(is_admin)})
+
+
+@bp.route("/api/devices/link/claim", methods=["POST"])
+@signed_in
+def link_claim():
+    """{code} -> who is asking: the device name and app from the service,
+    to approve or deny. every failure reads the same"""
+    from core.connect import device_link as L
+    from core.connect import rendezvous as RV
+    profile, is_admin, own = _link_caller()
+    db = get_database()
+    if not L.may_claim(db, profile, is_admin=is_admin, own_devices=own):
+        return _link_refused()
+    if not RV.device_codes_available():
+        return jsonify({"success": False, "error": "unavailable",
+                        "message": "Linking with a code isn't available right now."}), 503
+    pid = int(profile["id"])
+    now = time.time()
+    locked, retry = L.failed_claims_locked(pid, now)
+    if locked:
+        return (jsonify({"success": False, "error": "rate_limited",
+                         "message": "Too many codes that didn't work. Try again later.",
+                         "retry_after_seconds": retry}), 429, {"Retry-After": str(retry)})
+    code = L.normalize((request.get_json(silent=True) or {}).get("code"))
+    reply = RV.claim_short_code(code) if code else None
+    if reply is None or not L.valid_reply(reply):
+        L.record_failed_claim(pid, now)
+        return jsonify({"success": False, "error": "claim_failed",
+                        "message": "That code didn't work. Check the code on the device's screen, "
+                                   "or start again there for a new one."}), 404
+    view = L.remember(reply, code, claimer_id=pid, bind=L.binds_profile(own_devices=own), now=now)
+    return jsonify({"success": True, "claim": view, "profile_name": profile.get("name")})
+
+
+@bp.route("/api/devices/link/<claim_id>/approve", methods=["POST"])
+@signed_in
+@recent_auth
+def link_approve(claim_id):
+    """mint the grant and send the sealed answer the device opens"""
+    from core.connect import device_link as L
+    from core.connect import invite_codes as C
+    from core.connect import rendezvous as RV
+    from core.connect.identity import b64url_decode
+    profile, is_admin, own = _link_caller()
+    db = get_database()
+    if not L.may_claim(db, profile, is_admin=is_admin, own_devices=own):
+        return _link_refused()
+    row = L.take(claim_id, int(profile["id"]))
+    if row is None:
+        return jsonify({"success": False, "error": "gone",
+                        "message": "That request ran out. Start again on the device."}), 404
+    db, secret = _code_db_secret()
+    try:
+        grant, _code_row = C.create(db, secret, created_by=int(profile["id"]),
+                                    note=f"linked: {row['device_name']}"[:80],
+                                    profile_id=int(profile["id"]) if row["bind"] else None)
+    except C.TooManyLive:
+        RV.deny_short_code(row["short_code"])
+        return jsonify({"success": False, "error": "too_many_codes",
+                        "message": f"{C.MAX_LIVE} codes are already waiting. Cancel one and try again."}), 409
+    if not RV.approve_short_code(row["request_id"], row["short_code"], row["session_hash"],
+                                 b64url_decode(row["device_pubkey"]), grant):
+        return jsonify({"success": False, "error": "unavailable",
+                        "message": "Lost the connection to connect.ssync.net. Start again on the device."}), 503
+    _audit("device_linked", detail=f"{row['device_name']} ({row['app'] or 'app'})"[:80])
+    return jsonify({"success": True, "device_name": row["device_name"], "binds_profile": row["bind"]})
+
+
+@bp.route("/api/devices/link/<claim_id>/deny", methods=["POST"])
+@signed_in
+def link_deny(claim_id):
+    from core.connect import device_link as L
+    from core.connect import rendezvous as RV
+    profile, _is_admin, _own = _link_caller()
+    row = L.take(claim_id, int((profile or {}).get("id") or 0))
+    if row is not None:
+        RV.deny_short_code(row["short_code"])
+    return jsonify({"success": True})
+
+
+@bp.route("/api/devices/link/settings", methods=["PUT"])
+@admin_only
+def link_settings():
+    """{own_devices: bool}: may every profile link its own devices"""
+    from core.connect import device_link as L
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body.get("own_devices"), bool):
+        return jsonify({"success": False, "error": "own_devices is true or false"}), 400
+    config_manager.set(L.SETTING_OWN_DEVICES, body["own_devices"])
+    _audit("device_link_setting", detail="profiles link their own devices: "
+           + ("on" if body["own_devices"] else "off"))
+    return jsonify({"success": True, "own_devices": body["own_devices"]})
 
 
 # ── addresses and the reachability check ─────────────────────────────────

@@ -251,6 +251,11 @@ def get_import_clean_title(
         track_info = get_import_track_info(context)
         title = _first_value(track_info, "name", "title", default="")
     title = str(title or default)
+    # a metadata title's leading numbers are real ("02 Panic Room"); raw contexts carry the old flag
+    if isinstance(context, dict) and context.get(
+        "has_clean_metadata", context.get("has_clean_spotify_data", False)
+    ):
+        return title
     # #890: strip a leading track-number prefix that leaked from a filename stem
     # (e.g. "01 - Sun It Rises" → "Sun It Rises") so it matches the canonical title.
     # Conservative — clean source titles ("7 Rings" etc.) pass through untouched.

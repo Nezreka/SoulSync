@@ -144,3 +144,80 @@ def test_games_off_closes_the_whole_side_but_watching(tmp_path, monkeypatch):
     assert client.get("/api/games/sessions/s5/hls/index.m3u8").status_code == 404  # no host in a test
     who["admin"] = True
     assert client.get("/api/games/downloads").status_code == 200
+
+
+def test_controller_signaling_follows_server_owned_seats(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    client, lib, games, who = _app(tmp_path, monkeypatch)
+    _session(lib, games["Kirby Super Star (USA)"], "multi", host=7, driver=9)
+    _coop(lib, "multi", 8)
+    host = Mock(player_rtc=True, is_native=False)
+    host.encode_config.return_value = {}
+    host.send_rpc.return_value = {"ok": True}
+    host.negotiate_webrtc_offer.return_value = {"ok": True}
+    host.add_webrtc_ice.return_value = {"ok": True}
+    monkeypatch.setattr(lib.sessions, "get_host", lambda sid: host)
+    base = "/api/games/sessions/multi"
+    for profile, seat in [(8, 2), (9, 1)]:
+        who["profile"] = profile
+        for route, cmd in [("offer", "webrtc_offer"), ("ice", "webrtc_ice")]:
+            response = client.post(f"{base}/webrtc/{route}", json={
+                "sdp": "v=0", "candidate": "x", "peer_slot": 0, "profile_id": 7,
+            })
+            assert response.status_code == 200
+            args, kw = host.send_rpc.call_args
+            assert args == (cmd,)
+            assert (kw["peer_slot"], kw["peer_profile"]) == (seat, profile)
+    host.negotiate_webrtc_offer.assert_not_called()
+    host.add_webrtc_ice.assert_not_called()
+    assert not lib.sessions.process_input_packet("multi", profile_id=9, slot=2)["accepted"]
+    who["profile"] = 8
+    assert client.post(base + "/return-control", json={}).status_code == 403
+    host.player_rtc = False
+    assert client.post(base + "/webrtc/offer", json={"sdp": "v=0"}).status_code != 200
+    host.negotiate_webrtc_offer.assert_not_called()
+    who["profile"] = 7
+    assert client.post(base + "/webrtc/offer", json={"sdp": "v=0"}).status_code == 200
+    host.negotiate_webrtc_offer.assert_called_once()
+    with lib.db.connect() as conn:
+        conn.execute("UPDATE game_sessions SET handoff_state='GUEST_DRIVING' WHERE id='multi'")
+        conn.commit()
+    who["profile"] = 9
+    returned = client.post(base + "/return-control", json={})
+    assert returned.get_json()["session"]["driver_profile_id"] == 7
+    host.transition_driver.assert_called_once_with(2, guest=0)
+    assert client.post(base + "/webrtc/offer", json={"sdp": "v=0"}).status_code == 403
+
+
+def test_controller_monitor_reclaims_and_releases_disconnected_seat(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import core.games.sessions as sessions
+
+    _, lib, games, _ = _app(tmp_path, monkeypatch)
+    _session(lib, games["Kirby Super Star (USA)"], "seats", host=7, driver=9)
+    _coop(lib, "seats", 8)
+    with lib.db.connect() as conn:
+        conn.execute("UPDATE game_sessions SET handoff_state='GUEST_DRIVING' WHERE id='seats'")
+        conn.commit()
+    host = Mock(player_rtc=True, is_native=True, effective_run_ahead=0)
+    host.encode_config.return_value = {}
+    host.send_rpc.side_effect = [
+        {"ok": True, "connected": [1, 2], "epoch": 1, "reclaim": True},
+        {"ok": True, "connected": [], "epoch": 2, "reclaim": False},
+        {"ok": True, "connected": [], "epoch": 2, "reclaim": False},
+    ]
+    monkeypatch.setattr(lib.sessions, "get_host", lambda sid: host)
+    tasks = []
+    monkeypatch.setattr(sessions, "threading", SimpleNamespace(
+        Thread=lambda **kw: SimpleNamespace(start=lambda: tasks.append(kw["target"]))))
+    ticks = iter([0, 4])
+    monkeypatch.setattr(sessions, "time", SimpleNamespace(sleep=lambda _: None, monotonic=lambda: next(ticks)))
+    lib.sessions._monitor_players("seats", host)
+    tasks[0]()
+    assert lib.sessions.get_session("seats")["driver_profile_id"] == 7
+    assert not lib.sessions.get_session("seats")["slots"]
+    host.transition_driver.assert_called_once_with(2, guest=0)
+    host.unbind_slot.assert_called_once_with(2)

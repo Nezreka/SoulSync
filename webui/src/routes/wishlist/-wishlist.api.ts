@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { HTTPError, TimeoutError } from 'ky';
 
 import { apiClient, readJson } from '@/app/api-client';
@@ -97,6 +97,52 @@ export function wishlistTracksQueryOptions(profileId: number, category: 'albums'
   });
 }
 
+/** rows per page of the music list (#2649): ~1 MB compact, the first page
+ *  draws while the rest come in behind it */
+export const WISHLIST_TRACKS_PAGE = 2000;
+
+/** the offset of the page after this one, or undefined when it was the last */
+export function nextWishlistTracksOffset(
+  page: WishlistTracksResponse,
+  offset: number,
+  pageSize: number = WISHLIST_TRACKS_PAGE,
+): number | undefined {
+  const got = page.tracks?.length ?? 0;
+  const loaded = offset + got;
+  if (got < pageSize) return undefined;
+  if (typeof page.total === 'number' && loaded >= page.total) return undefined;
+  return loaded;
+}
+
+/**
+ * one category's tracks a page at a time (#2649). the whole category in one
+ * read was 18k rows the page waited on before drawing anything; now the
+ * first page draws and the page asks for the next once the last answered,
+ * one read per category at a time
+ */
+export function wishlistTrackPagesQueryOptions(profileId: number, category: 'albums' | 'singles') {
+  return infiniteQueryOptions({
+    queryKey: [...WISHLIST_QUERY_KEY, 'tracks', profileId, category, 'pages'] as const,
+    queryFn: ({ pageParam }) =>
+      readJson<WishlistTracksResponse>(
+        apiClient.get('wishlist/tracks', {
+          searchParams: {
+            category,
+            view: 'compact',
+            images: '0',
+            offset: pageParam,
+            limit: WISHLIST_TRACKS_PAGE,
+          },
+          timeout: WISHLIST_READ_TIMEOUT_MS,
+        }),
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _pages, lastOffset) =>
+      nextWishlistTracksOffset(lastPage, lastOffset),
+    retry: retryWishlistRead,
+  });
+}
+
 /** names asked for artist photos at a time: the page asks for the biggest
  *  orbs first, a chunk at a time, while the list is already up */
 export const WISHLIST_ARTIST_IMAGE_CHUNK = 200;
@@ -165,6 +211,7 @@ export async function removeWishlistAlbum(albumName: string, artistName: string)
   const payload = await readJson<SuccessResponse>(
     apiClient.post('wishlist/remove-album', {
       json: { album_name: albumName, artist_name: artistName },
+      keepalive: true,
     }),
   );
   assertSuccess(payload, 'Failed');
@@ -172,7 +219,11 @@ export async function removeWishlistAlbum(albumName: string, artistName: string)
 
 export async function removeWishlistTrack(trackId: string): Promise<void> {
   const payload = await readJson<SuccessResponse>(
-    apiClient.post('wishlist/remove-track', { json: { spotify_track_id: trackId } }),
+    apiClient.post('wishlist/remove-track', {
+      json: { spotify_track_id: trackId },
+      // the undo toast may send it as the page closes
+      keepalive: true,
+    }),
   );
   assertSuccess(payload, 'Failed');
 }
@@ -191,7 +242,10 @@ export async function bulkWishlistAction(
   if (action === 'grab' && options.lidarrWholeAlbum !== undefined) {
     json.lidarr_whole_album = options.lidarrWholeAlbum;
   }
-  return readJson<WishlistBulkResponse>(apiClient.post('wishlist/bulk', { json }));
+  return readJson<WishlistBulkResponse>(
+    // a skip is a removal, which the undo toast may send as the page closes
+    apiClient.post('wishlist/bulk', { json, keepalive: action === 'skip' }),
+  );
 }
 
 /** "Whole album via Lidarr": undefined leaves the server's default. */

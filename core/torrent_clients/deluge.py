@@ -14,7 +14,7 @@ from __future__ import annotations
 import base64
 import threading
 from itertools import count
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 
 import requests as http_requests
 
@@ -70,6 +70,9 @@ class DelugeAdapter:
         'label',
         # the tracker's host name (deluge already drops the announce path)
         'tracker_host',
+        # when it was added (the games stall clock's backfill)
+        'time_added',
+        'private',
     ]
 
     def __init__(self) -> None:
@@ -270,6 +273,19 @@ class DelugeAdapter:
         self._rpc_sync('label.add', [label])
         self._rpc_sync('label.set_torrent', [torrent_hash, label])
 
+    async def list_files(self, torrent_id: str) -> Optional[List[str]]:
+        """every file of this torrent, as paths under its save folder
+        (its own top folder first, the way it sits on disk), or None when
+        the client can't say. how a finished torrent whose folder isn't
+        named like the torrent is still found (#2824)"""
+        return await run_control(self._list_files_sync, torrent_id)
+
+    def _list_files_sync(self, torrent_id: str) -> Optional[List[str]]:
+        got = self._rpc_sync('core.get_torrent_status', [torrent_id, ['files']])
+        if not isinstance(got, dict) or not isinstance(got.get('files'), list):
+            return None
+        return [str(f.get('path')) for f in got['files'] if isinstance(f, dict) and f.get('path')]
+
     async def set_wanted_files(self, torrent_id: str, keep: List[str], *,
                                only: bool = True) -> bool:
         """``only``: download just ``keep`` (the rest is skipped). Otherwise
@@ -316,6 +332,12 @@ class DelugeAdapter:
 
     def _get_status_sync(self, torrent_id: str) -> Optional[TorrentStatus]:
         return board_of(self).get(torrent_id)
+
+    async def get_status_checked(self, torrent_id: str) -> Tuple[Optional[TorrentStatus], bool]:
+        return await run_control(self._get_status_checked_sync, torrent_id)
+
+    def _get_status_checked_sync(self, torrent_id: str) -> Tuple[Optional[TorrentStatus], bool]:
+        return board_of(self).query(torrent_id)
 
     def _fetch_many_sync(self, ids: List[str]) -> Optional[List[TorrentStatus]]:
         """One get_torrents_status filtered to the watched hashes (the
@@ -396,6 +418,9 @@ class DelugeAdapter:
             category=str(item.get('label') or '') or None,
             tracker=tracker_host(item.get('tracker_host')),
             paused=(item.get('state') or '') == 'Paused',
+            added_on=float(item['time_added']) if isinstance(item.get('time_added'), (int, float))
+            and item['time_added'] > 0 else None,
+            private=item['private'] if isinstance(item.get('private'), bool) else None,
         )
 
     async def remove(self, torrent_id: str, delete_files: bool = False) -> bool:

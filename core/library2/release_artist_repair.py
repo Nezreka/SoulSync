@@ -474,15 +474,18 @@ def _whole_credit_proposal(conn, album, tagged, resolve_alias_group, find_artist
     return {"target": lead, "reason": "whole_credit"}
 
 
-def _apply(conn: Any, proposal: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _apply(conn: Any, proposal: Dict[str, Any],
+           on_moved: Optional[Callable[[List[int]], Any]] = None) -> Optional[Dict[str, Any]]:
     """move one proposed release, alone: a merge that fails half way leaves
-    nothing. answers the outcome and the tracks it moved, None when it stayed."""
+    nothing. answers the outcome and the tracks it moved, None when it stayed.
+    ``on_moved`` gets those tracks while the move can still be undone."""
     from core.library2.artist_aliases import resolve_alias_group
     from core.library2.autolink import _find_or_create_artist
     album = proposal["album"]
     old_group = _old_group(conn, album, resolve_alias_group)
-    track_ids = [int(r[0]) for r in conn.execute(
-        "SELECT id FROM lib2_tracks WHERE album_id=?", (int(album["id"]),))]
+    track_ids, file_ids = ([int(r[0]) for r in conn.execute(sql, (int(album["id"]),))] for sql in (
+        "SELECT id FROM lib2_tracks WHERE album_id=?",
+        "SELECT f.id FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id WHERE t.album_id=?"))
     conn.execute("SAVEPOINT rehome_release")
     try:
         target_id = _find_or_create_artist(conn, proposal["target"],
@@ -497,6 +500,13 @@ def _apply(conn: Any, proposal: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return None
         outcome = _rehome(conn, album, old_group, int(target_id), proposal["artist_name"],
                           proposal.get("release"))
+        if outcome == "merged":
+            # a song both rows had: its files hang off the kept row's track now
+            track_ids = sorted({*track_ids, *(int(r[0]) for r in conn.execute(
+                "SELECT track_id FROM lib2_track_files WHERE id IN (SELECT value FROM json_each(?))",
+                (json.dumps(file_ids),)))})
+        if on_moved is not None:
+            on_moved(track_ids)
     except Exception as exc:  # noqa: BLE001 - this album stays where it is
         conn.execute("ROLLBACK TO rehome_release")
         conn.execute("RELEASE rehome_release")
@@ -512,13 +522,17 @@ def _apply(conn: Any, proposal: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 def rehome_track_lead_releases(
     conn: Any, *, fetch_snapshot: Optional[Callable[[Any, int, str], Any]] = fetch_tag_snapshot,
     max_file_reads: int = MAX_FILE_READS, album_ids: Optional[Iterable[int]] = None,
+    on_moved: Optional[Callable[[List[int]], Any]] = None, commit_each: bool = False,
 ) -> Dict[str, Any]:
     """put releases filed under a track's lead (or their whole credit line)
     back under their own artist. a locked album stays, and the lock remembers
     the attempt for the album's page (``locks.blocks``). answers the counts,
     the moved tracks (``track_ids``, for the projection jobs), the albums a
     lock kept (``held``) and those whose provider has to be asked first
-    (``waiting``). does not commit."""
+    (``waiting``). ``on_moved`` hears each release's tracks, in the same
+    savepoint as its move. does not commit, unless ``commit_each``: then each
+    release is its own transaction, so hundreds of them don't hold the write
+    lock from the first to the last and a stop keeps the ones already done."""
     stats: Dict[str, Any] = {"albums_checked": 0, "albums_moved": 0, "albums_merged": 0,
                              "albums_held": 0, "file_reads": 0}
     proposals = plan_rehomes(conn, album_ids=album_ids, fetch_snapshot=fetch_snapshot,
@@ -534,8 +548,17 @@ def rehome_track_lead_releases(
                          LOCK_SCOPE if LOCK_SCOPE in held_scopes else sorted(held_scopes)[0],
                          "Release back under its album artist", conn=conn)
             held.append(proposal["album_id"])
+            if commit_each:
+                conn.commit()
             continue
-        done = _apply(conn, proposal)
+        if commit_each and not conn.in_transaction:
+            # the write turn first: a transaction that starts with a read is
+            # refused at its first write, without waiting, once anyone else
+            # wrote in between ("database is locked")
+            conn.execute("BEGIN IMMEDIATE")
+        done = _apply(conn, proposal, on_moved)
+        if commit_each:
+            conn.commit()
         if done is None:
             continue
         moved.extend(done["track_ids"])

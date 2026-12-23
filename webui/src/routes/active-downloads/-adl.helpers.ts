@@ -174,6 +174,7 @@ const SOURCE_LABELS: Record<string, string> = {
   amazon: 'Amazon',
   lidarr: 'Lidarr',
   soundcloud: 'SoundCloud',
+  friend: "Friend's server",
 };
 
 /** Known source → display name; an unknown one shows raw, none shows 'Release'. */
@@ -272,6 +273,11 @@ export interface VerifBadge {
   title: string;
 }
 
+/** AcoustID had no entry, and the setting that lets those in found the id and
+ *  the length right (#2963). not "verified": nothing listened to it */
+export const ID_MATCHED_TITLE =
+  'Matched by ID: AcoustID has no entry for this song, and its MusicBrainz ID and length match.';
+
 /** The ✔/⚠/⚑/🛡✔ chip. Completed rows only; null for anything else. */
 export function verificationBadge(dl: AdlDownload): VerifBadge | null {
   if (dl.status !== 'completed') return null;
@@ -303,6 +309,8 @@ export function verificationBadge(dl: AdlDownload): VerifBadge | null {
         title:
           'Human verified: you confirmed this file is the right track. The AcoustID scanner skips it.',
       };
+    case 'id_matched':
+      return { className: 'verif-badge verif-human', glyph: '✔', title: ID_MATCHED_TITLE };
     default:
       return null;
   }
@@ -374,6 +382,7 @@ const STREAMING_SOURCES = [
   'amazon',
   'torrent',
   'usenet',
+  'friend',
 ];
 
 export function quarantineSourceLabel(entry: AdlQuarantineEntry): string {

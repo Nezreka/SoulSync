@@ -43,6 +43,7 @@ from core.imports.file_integrity import (
     duration_reference_for_context,
     expected_duration_for_check,
     probe_decoded_duration,
+    ran_longer_than_tolerance,
     resolve_duration_tolerance,
 )
 from core.imports.filename import extract_track_number_from_filename
@@ -191,7 +192,9 @@ def _batch_force_replace(context: dict) -> bool:
     if (context or {}).get('_approved_quarantine_trigger'):
         return True
     try:
-        batch_id = (context or {}).get('batch_id')
+        # the verification wrapper pops batch_id, and every download comes
+        # through it: read off the context alone this was always False
+        batch_id = owning_batch_id(context or {})
         if not batch_id:
             return False
         return bool((download_batches.get(batch_id) or {}).get('force_replace'))
@@ -525,6 +528,7 @@ class _UpgradeSnapshot:
     profile_fingerprint: str
     acquired_quality_json: str | None = None
     retention_json: str | None = None
+    verified: bool = False
 
 
 def _claim_upgrade_lock(track_id: int) -> threading.Lock:
@@ -581,6 +585,7 @@ def _load_upgrade_snapshot(track_id: int) -> _UpgradeSnapshot:
         primary_resolved_path=resolved,
         acquired_quality_json=(primary.get("acquired_quality_json") if primary else None),
         retention_json=(primary.get("retention_json") if primary else None),
+        verified=bool(primary) and primary.get("verification_status") in ("verified", "human_verified"),
         profile=dict(profile),
         profile_fingerprint=_profile_fingerprint(dict(profile)),
     )
@@ -602,6 +607,23 @@ def _decide_snapshot_upgrade(snapshot: _UpgradeSnapshot, incoming_path: str):
         acquired_quality_json=snapshot.acquired_quality_json,
         retention_json=snapshot.retention_json,
     )
+
+
+def _keep_the_verified_file(snapshot: _UpgradeSnapshot, decision, context: dict):
+    """An automatic upgrade never trades a file known to be this song for one
+    AcoustID looked at and couldn't confirm (#2957).
+
+    AcoustID knew the old file, so it knows this recording: a better copy of it
+    should be known too. "Not found" is then a sign of another cut, not of a
+    song nobody submitted. An outage or AcoustID switched off says nothing and
+    is no reason, and approving the file in Quarantine still imports it."""
+    if not (decision.applicable and decision.allowed and snapshot.verified
+            and context.get('_acoustid_unconfirmed')):
+        return decision
+    from dataclasses import replace
+    said = context.get('_acoustid_message') or 'no match'
+    return replace(decision, allowed=False,
+                   reason=f"the file you have is verified and AcoustID could not confirm this one ({said})")
 
 
 def _upgrade_snapshot_still_current(snapshot: _UpgradeSnapshot) -> bool:
@@ -1032,6 +1054,42 @@ def _settle_wishlist_for_completed_track(context, completed_path):
     return True
 
 
+def _album_template_uses_media(album_info) -> bool:
+    """does the album or compilation template name $media?"""
+    if not (isinstance(album_info, dict) and album_info.get('is_album')):
+        return False
+    if not config_manager.get('file_organization.enabled', True):
+        return False
+    templates = config_manager.get('file_organization.templates', {}) or {}
+    return any(token in str(templates.get(key) or '')
+               for key in ('album_path', 'compilation_path')
+               for token in ('$media', '${media}'))
+
+
+def _put_release_media_on_album(context, album_info, file_path=None) -> bool:
+    """for a $media album template, put the release's per-disc formats from tagging and the
+    file's MEDIA tag on the album context. True when they can move the file (multi-disc)."""
+    if not _album_template_uses_media(album_info):
+        return False
+    album = get_import_context_album(context)
+    if not album:
+        return False
+    media = list(context.get('_release_media') or [])
+    from core.metadata.musicbrainz_tags import tagged_media
+    media_tag = tagged_media(file_path) if file_path else ""
+    if not media and not media_tag:
+        return False
+    if media:
+        album['media'] = media
+    if media_tag:
+        album['media_tag'] = media_tag
+    from core.imports.paths import is_multi_disc
+    from core.imports.track_number import normalize_disc_number
+    return (normalize_disc_number(album.get('total_discs')) > 1
+            or normalize_disc_number(album_info.get('disc_number')) > 1
+            or is_multi_disc(media, album.get('total_discs'), album_info.get('disc_number')))
+
+
 def _maybe_stage_album_track(context, final_path):
     """#999 atomic album publishing (opt-in, default off). When this track belongs
     to a FRESH whole-album batch and ``album_downloads.atomic_publish`` is on,
@@ -1146,15 +1204,25 @@ def _maybe_stage_album_track(context, final_path):
 
 def _persist_verification_status(context, final_path):
     """Compute + persist the verification status (verified / unverified /
-    force_imported) for a finished import: embedded tag on the file, plus
+    id_matched / force_imported) for a finished import: embedded tag on the file, plus
     context['_verification_status'] for the history row and the Downloads UI.
     MUST be called on EVERY success exit of post-processing (main, playlist
     folder mode, simple download) — a missed exit means no badge and no tag.
     Never raises."""
     try:
-        from core.matching.verification_status import status_for_import
+        from core.imports.id_approval import approve_unknown
+        from core.matching.verification_status import ID_MATCHED, UNVERIFIED, status_for_import
         from core.tag_writer import write_verification_status
         status = status_for_import(context)
+        # here and not in the AcoustID step: the MusicBrainz ids are only in
+        # the file once it's tagged (#2963)
+        if status == UNVERIFIED and approve_unknown(context, final_path):
+            status = ID_MATCHED
+            _journal_pipeline_check(
+                context, check='acoustic_id', status='passed',
+                reason_code='acoustid_unknown_id_matched',
+                message=context.get('_acoustid_message'),
+                payload={'decision': 'approved_by_id', 'raw_result': 'skip'})
         if status:
             context['_verification_status'] = status
             if final_path:
@@ -1596,8 +1664,10 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                     file_path,
                     _expected_duration_ms,
                     length_tolerance_s=_duration_tolerance_override,
-                    verify_flac_decode=bool(
-                        config_manager.get('post_processing.verify_flac_decode', False)),
+                    # not for the person's own files: there's no next
+                    # candidate for them, and it may be the only copy
+                    verify_decode=not _is_local_import and bool(
+                        config_manager.get('post_processing.verify_decode', True)),
                 )
             except Exception as integrity_error:
                 logger.error(f"[Integrity] Check raised unexpectedly (continuing): {integrity_error}")
@@ -1662,6 +1732,10 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 f"length={integrity.checks.get('actual_length_s', 0):.1f}s, "
                 f"drift={integrity.checks.get('length_drift_s', 'n/a')})"
             )
+            # it only got in on the longer-file allowance (#937): longer than
+            # the normal tolerance. AcoustID not knowing it on top of that
+            # points to another recording (a live take), see #2870 below
+            context['_ran_longer_than_tolerance'] = ran_longer_than_tolerance(integrity.checks)
 
         # Audio-completeness guard — runs right where the length is verified,
         # BEFORE the AcoustID/quality gates, so a truncated file (container
@@ -1897,6 +1971,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         _skip_acoustid = _should_skip_quarantine_check(context, 'acoustid')
         if _skip_acoustid:
             _automatic_fallback = bool(context.get('_version_mismatch_fallback'))
+            context['_acoustid_unconfirmed'] = _automatic_fallback
             logger.info(
                 "[AcoustID] Skipped (%s) for %s",
                 "version-mismatch fallback" if _automatic_fallback else "user approval",
@@ -1970,6 +2045,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         logger.info(f"AcoustID verification result: {verification_result.value} - {verification_msg}")
                         raw_result = str(verification_result.value or '').lower()
                         context['_acoustid_result'] = verification_result.value
+                        context['_acoustid_unconfirmed'] = raw_result == 'skip'
                         # Deep-dive A7: the concrete AcoustID reason is otherwise lost the
                         # moment this function returns — stash it now so the lib2 autolink
                         # callback can persist it onto the file row for the Info-tab.
@@ -1987,7 +2063,28 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                             'acoustid_required',
                             config_manager.get('acoustid.require_verified', False))
                         _skip_as_fail = raw_result == 'skip' and require_verified
-                        if _skip_as_fail:
+                        # #2870: a file that only passed the length check on
+                        # the longer-file allowance AND that AcoustID can't
+                        # confirm is another version more often than not (a
+                        # live take of the album track): it tries the next
+                        # candidate, as require-verified would. each signal
+                        # alone still lets the file in
+                        _longer_unconfirmed = (
+                            raw_result == 'skip' and not _skip_as_fail
+                            and context.get('_ran_longer_than_tolerance') is True
+                            and _resolve_context_quality_profile(context).get(
+                                'reject_unconfirmed_longer', True) is not False
+                        )
+                        if _longer_unconfirmed:
+                            verification_msg = (
+                                f"runs longer than expected and AcoustID could not confirm it, "
+                                f"likely another version ({verification_msg})"
+                            )
+                            context['_acoustid_message'] = verification_msg
+                            logger.warning("[AcoustID] Longer and unconfirmed, SKIP treated as FAIL: %s",
+                                           verification_msg)
+                            _skip_as_fail = True
+                        if _skip_as_fail and not _longer_unconfirmed:
                             verification_msg = (
                                 f"AcoustID could not confirm the track and 'require verified' "
                                 f"is on — rejecting unverified file ({verification_msg})"
@@ -2002,7 +2099,9 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         if verification_failed:
                             check_status = 'failed'
                             reason_code = (
-                                'acoustid_unverified_required'
+                                'acoustid_unverified_longer'
+                                if _longer_unconfirmed
+                                else 'acoustid_unverified_required'
                                 if _skip_as_fail
                                 else 'acoustid_mismatch'
                             )
@@ -2536,7 +2635,11 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             logger.debug(
                 "[Import] batch-album distrust pre-check traceback", exc_info=True)
 
-        final_path, _final_is_replace = build_final_path_for_track(context, artist_context, album_info, file_ext)
+        # with $media the folder waits for the rebuild after tagging (no stray "Unknown")
+        _media_in_template = _album_template_uses_media(album_info)
+        final_path, _final_is_replace = build_final_path_for_track(
+            context, artist_context, album_info, file_ext,
+            create_dirs=not _media_in_template)
         if _group_upgraded_from and not _final_is_replace:
             # M5: this track upgraded the group — relocate tracks already
             # filed under the standard folder so the album isn't split
@@ -2549,7 +2652,9 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         # for fresh whole-album batches; returns final_path unchanged otherwise.
         # Upgrades publish at the live destination before retiring an old copy;
         # a private album staging path is not a completed replacement.
-        if not is_quality_upgrade and _upgrade_snapshot is None:
+        # With $media the album folder it judges is only known after tagging.
+        _stage_after_tagging = _media_in_template and not is_quality_upgrade and _upgrade_snapshot is None
+        if not is_quality_upgrade and _upgrade_snapshot is None and not _media_in_template:
             final_path = _maybe_stage_album_track(context, final_path)
         logger.info(f"Resolved path: '{final_path}'")
         context['_final_processed_path'] = final_path
@@ -2568,6 +2673,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             else:
                 logger.info("[Metadata Input] album_info: None (single track)")
             _enhance_started = time.time()
+            # a reused context must not carry an earlier attempt's release
+            context.pop('_release_media', None)
             context['_metadata_enhanced'] = bool(enhance_file_metadata(file_path, context, artist_context, album_info, runtime=metadata_runtime))
             # The enhancement block is the pipeline's biggest variable cost
             # (external source lookups) and used to be a silent multi-minute
@@ -2590,6 +2697,25 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 # release id. Strip only the album-identity ids; everything
                 # else stays exactly as the #804 protection requires.
                 strip_musicbrainz_identity_tags(file_path)
+
+        # the release's disc formats arrive with tagging: rebuild the destination with them
+        _rebuilt, _rebuilt_is_replace = final_path, _final_is_replace
+        if _put_release_media_on_album(context, album_info, file_path) and _upgrade_snapshot is None:
+            _rebuilt, _rebuilt_is_replace = build_final_path_for_track(
+                context, artist_context, album_info, file_ext)
+            if not is_quality_upgrade:
+                _rebuilt = _maybe_stage_album_track(context, _rebuilt)
+        elif _stage_after_tagging:
+            # no rebuild: the first build's destination decides
+            _rebuilt = _maybe_stage_album_track(context, final_path)
+        if _rebuilt != final_path:
+            logger.info(f"Resolved path after metadata enhancement: '{_rebuilt}'")
+            final_path, _final_is_replace = _rebuilt, _rebuilt_is_replace
+            context['_final_processed_path'] = final_path
+            _in_flight.hold(final_path)
+            if _held_final:
+                _in_flight.release(_held_final)
+            _held_final = final_path
 
         _ext_changed_from = None
         if _upgrade_snapshot is None:
@@ -2634,8 +2760,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             # an upgrade publishes at the live destination, never into album
             # staging: the old copy is retired as soon as it lands
             context['_final_processed_path'] = final_path
-            _upgrade_decision = _decide_snapshot_upgrade(
-                _upgrade_snapshot, file_path)
+            _upgrade_decision = _keep_the_verified_file(
+                _upgrade_snapshot, _decide_snapshot_upgrade(_upgrade_snapshot, file_path), context)
             if _upgrade_decision.applicable and not _upgrade_decision.allowed:
                 reason = f"Upgrade rejected: {_upgrade_decision.reason}"
                 context['_upgrade_rejected'] = True
@@ -2999,13 +3125,13 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 if _rg_ffmpeg_ok():
                     lufs, peak_dbfs = _rg_analyze(final_path)
                     gain_db = _rg_target(config_manager) - lufs   # #1060 target setting
-                    _rg_write(final_path, gain_db, peak_dbfs)
+                    _rg_write(final_path, gain_db, peak_dbfs, new_track_gain=True)
                     # the lossy copy is made before the move now, so it no
                     # longer inherits these from the source: same values
                     for _companion in context.get('_companion_file_paths') or ():
                         try:
                             if os.path.isfile(_companion):
-                                _rg_write(_companion, gain_db, peak_dbfs)
+                                _rg_write(_companion, gain_db, peak_dbfs, new_track_gain=True)
                         except Exception as _rg_companion_err:  # noqa: BLE001
                             pp_logger.debug(f"ReplayGain on {_companion} skipped: {_rg_companion_err}")
                     pp_logger.info(f"ReplayGain: {gain_db:+.2f} dB, peak {peak_dbfs:.2f} dBFS — {os.path.basename(final_path)}")

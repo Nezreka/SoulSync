@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from contextlib import closing
 from typing import Any, Dict, Optional
 
@@ -40,7 +41,7 @@ UNKNOWN_ARTIST = "Unknown Artist"
 
 _PROVIDER_ID_PLACEHOLDERS = {
     "auto_import", "explicit_album", "explicit_artist", "from_sync_modal",
-    "library_v2", "staging", "wishlist_album",
+    "library_v2", "staging", "wishlist", "wishlist_album",
 }
 _PROVIDER_ID_PLACEHOLDER_PREFIXES = ("lib2-album:", "lib2-artist:", "lib2-track:")
 
@@ -53,6 +54,13 @@ def _clean_provider_id(value: Any) -> Optional[str]:
             or lowered.startswith(_PROVIDER_ID_PLACEHOLDER_PREFIXES)):
         return None
     return text
+
+
+def _download_id_names(context: Any, provider_id: Optional[str], *,
+                       source: Optional[str] = None) -> list:
+    """every name the download pairs ``provider_id`` with (#2762)"""
+    from core.library2.artist_id_names import download_id_names
+    return download_id_names(context, _clean_provider_id(provider_id), source=source)
 
 
 def _metadata_source(*values: Any) -> Optional[str]:
@@ -261,13 +269,54 @@ def _conflicting_provider_id(row, namespace: Optional[str],
     return bool(held) and held != provider_id
 
 
+def _user_cleared(conn, artist_id: int, service: Optional[str]) -> bool:
+    """the user cleared this artist's match for ``service`` (Clear match):
+    a download never puts an id there again on its own (#2786)"""
+    if not service:
+        return False
+    try:
+        from core.library2.match_status import _CLEARED_DETAIL
+        row = conn.execute(
+            "SELECT status, detail FROM lib2_provider_attempts "
+            "WHERE entity_type='artist' AND entity_id=? AND service=?",
+            (int(artist_id), str(service))).fetchone()
+    except Exception:  # noqa: BLE001 - no ledger, nothing cleared
+        return False
+    return bool(row) and row[0] == "manual" and row[1] == _CLEARED_DETAIL
+
+
+def _id_holder_fits(conn, name: str, artist_id: int) -> bool:
+    """a group credit ("Mulan - Cast") found by its id is only ever the artist
+    that is that credit: a person holding the id holds it by mistake (#2762)"""
+    from core.library2.artist_id_names import holder_fits_credit, is_ensemble_credit
+    if not is_ensemble_credit(name):
+        return True
+    row = conn.execute("SELECT name FROM lib2_artists WHERE id=?", (int(artist_id),)).fetchone()
+    return row is None or holder_fits_credit(conn, name, row[0])
+
+
 def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
                            source: Optional[str] = None,
-                           create: bool = True) -> Optional[int]:
+                           create: bool = True,
+                           id_names: Any = ()) -> Optional[int]:
+    """the artist a credit belongs to: the one it names, or the main artist of
+    an alias that files its music there (#2948)"""
+    from core.library2.alias_filing import filing_id
+    return filing_id(conn, _named_artist(conn, name, spotify_id=spotify_id, source=source,
+                                         create=create, id_names=id_names))
+
+
+def _named_artist(conn, name: str, *, spotify_id: Optional[str] = None,
+                  source: Optional[str] = None,
+                  create: bool = True,
+                  id_names: Any = ()) -> Optional[int]:
     """``create=False`` makes this a pure lookup: no id backfill, no INSERT,
     ``None`` when the artist has no catalogue row yet. ldp-02's discovery mode
     needs to ask "do we already have this artist?" on a plain GET without
-    turning a read into a write."""
+    turning a read into a write.
+
+    ``id_names``: every name the caller's download pairs ``spotify_id`` with.
+    the id is used (to find, to store) only when it is ``name``'s (#2762)."""
     # ID match first: cheap (indexed) and — unlike name matching — survives
     # name-spelling variants of the same provider identity (e.g. a kanji vs.
     # romaji release credit), the case G8's alias-awareness gap calls out.
@@ -278,11 +327,17 @@ def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
         # "Various Artists" is a credit, never this artist's id (#2229)
         provider_id = namespace = None
     if provider_id:
+        # an id goes with its own name: one the download also pairs with
+        # another credit, or a cast's id on a person, is nobody's here (#2762)
+        from core.library2.artist_id_names import id_fits_name
+        if not id_fits_name(conn, name, namespace or source, provider_id, id_names):
+            provider_id = namespace = None
+    if provider_id:
         if namespace == "spotify":
             row = conn.execute(
                 "SELECT id FROM lib2_artists WHERE spotify_id = ? LIMIT 1",
                 (provider_id,)).fetchone()
-            if row:
+            if row and _id_holder_fits(conn, name, row["id"]):
                 return row["id"]
         elif namespace is not None:
             # A real qualified id wins over the old poisoned-column fallback.
@@ -305,13 +360,14 @@ def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
                 )
             for candidate in conn.execute(*lookup):
                 ids = _row_external_ids(candidate["external_ids"])
-                if ids.get(namespace) == provider_id:
+                if ids.get(namespace) == provider_id and \
+                        _id_holder_fits(conn, name, candidate["id"]):
                     return candidate["id"]
             row = conn.execute(
                 "SELECT id FROM lib2_artists WHERE spotify_id = ? LIMIT 1",
                 (provider_id,),
             ).fetchone()
-            if row:
+            if row and _id_holder_fits(conn, name, row["id"]):
                 return row["id"]
         else:
             # Unknown namespaces may only hit the legacy poisoned column;
@@ -321,7 +377,7 @@ def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
                 "SELECT id FROM lib2_artists WHERE spotify_id = ? LIMIT 1",
                 (provider_id,),
             ).fetchone()
-            if row:
+            if row and _id_holder_fits(conn, name, row["id"]):
                 return row["id"]
 
     key = normalize_name(name)
@@ -358,6 +414,8 @@ def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
     if row is not None:
         if not create:
             return row["id"]
+        if namespace and _user_cleared(conn, row["id"], namespace):
+            namespace = provider_id = None
         if namespace == "spotify":
             # Backfill so the next finished download for this artist can take
             # the indexed ID path above instead of falling through to here.
@@ -559,6 +617,28 @@ def _adopt_release_mbid(conn, album_id: int, release_mbid: str) -> None:
     _adopt_external_id(conn, "lib2_albums", int(album_id), "musicbrainz", release_mbid)
 
 
+def _record_release_media(conn, album_id: Any, context: Dict[str, Any]) -> None:
+    """the tagged release's per-disc formats, on the album's default edition when that
+    edition names the same release or none (tagging doesn't follow the album's pin)."""
+    formats = context.get("_release_media") if isinstance(context, dict) else None
+    if not album_id or not isinstance(formats, list) or not formats:
+        return
+    try:
+        from core.library2.edition_retag import edition_media
+        from core.library2.editions import default_edition_id
+        edition_id = default_edition_id(conn, int(album_id))
+        if edition_id is None:
+            return
+        stored = json.dumps(edition_media(formats))
+        tagged = str((context.get("_embedded_id_tags") or {}).get("MUSICBRAINZ_RELEASE_ID") or "").strip()
+        conn.execute(
+            "UPDATE lib2_release_editions SET media=?, updated_at=CURRENT_TIMESTAMP"
+            " WHERE id=? AND media IS NOT ? AND COALESCE(musicbrainz_id, '') IN ('', ?)",
+            (stored, edition_id, stored, tagged))
+    except Exception as exc:  # noqa: BLE001 - bookkeeping must not fail an import
+        logger.debug("release media not recorded for album %s: %s", album_id, exc)
+
+
 def _fill_track_length(conn, track_id: int, file_path: str) -> None:
     """Give a track with no length its file's (milliseconds). Never replaces one."""
     try:
@@ -573,6 +653,53 @@ def _fill_track_length(conn, track_id: int, file_path: str) -> None:
                 (length, int(track_id)))
     except Exception as exc:  # noqa: BLE001 - a length is never worth failing an import
         logger.debug("track length fill failed (%s): %s", file_path, exc)
+
+
+def _slot(row: Any) -> tuple:
+    return (row["disc_number"] if row["disc_number"] is not None else 1, row["track_number"])
+
+
+def _closest_first(rows: list, title: str, track_number: Optional[int],
+                   disc_number: Optional[int]) -> list:
+    """rows that could be the song: the title as written first, then the one
+    in the song's own place, then as stored"""
+    written = normalize_name(title)
+    place = (disc_number if disc_number is not None else 1, track_number)
+    return sorted(rows, key=lambda row: (normalize_name(row["title"]) != written,
+                                         track_number is None or _slot(row) != place))
+
+
+def _other_guest_versions(conn, album_id: int, rows: list, title: str, *,
+                          track_number: Optional[int], disc_number: Optional[int],
+                          namespace: Optional[str], provider_id: Optional[str]) -> set:
+    """ids of the rows that are the album's OTHER version of this song: "To
+    the Wilder" when "To the Wilder feat. Elle Fanning" comes in (#2950).
+
+    A row is only that when something says so: the album's tracklist names
+    both, or the two sit in different places and are different entries at the
+    same provider, or (no tracklist to ask) in different places with the row
+    already holding a file."""
+    from core.library2.guest_versions import _tracklists, album_has_both, differ_by_guest
+    found = set()
+    for row in rows:
+        if not differ_by_guest(row["title"], title):
+            continue
+        if album_has_both(conn, album_id, row["title"], title):
+            found.add(row["id"])
+            continue
+        if track_number is None or row["track_number"] is None or \
+                _slot(row) == (disc_number if disc_number is not None else 1, track_number):
+            continue
+        held = (row["spotify_id"] if namespace == "spotify"
+                else _row_external_ids(row["external_ids"]).get(namespace) if namespace else None)
+        if provider_id and held and str(held) != str(provider_id):
+            found.add(row["id"])
+        elif not _tracklists(conn, album_id) and conn.execute(
+                "SELECT 1 FROM lib2_track_files WHERE track_id=? "
+                "AND COALESCE(file_state,'active') NOT IN ('deleted','missing_confirmed') LIMIT 1",
+                (row["id"],)).fetchone():
+            found.add(row["id"])
+    return found
 
 
 def _find_or_create_track(conn, album_id: int, artist_id: int, title: str, *,
@@ -601,13 +728,18 @@ def _find_or_create_track(conn, album_id: int, artist_id: int, title: str, *,
         for row in rows:
             if row["spotify_id"] == provider_id:
                 return row["id"]
-    for row in rows:
-        # dedup_title_key (§39) drops feat.-annotations so a finished
-        # download's title matches a fileless wanted-row that spells the
-        # credit differently — without it, a bare exact-title match misses
-        # this (the most common real-world case) and creates a duplicate
-        # track row whose wanted-row keeps re-downloading forever (G4).
-        if dedup_title_key(row["title"]) == key:
+    # dedup_title_key (§39) drops feat.-annotations so a finished
+    # download's title matches a fileless wanted-row that spells the
+    # credit differently — without it, a bare exact-title match misses
+    # this (the most common real-world case) and creates a duplicate
+    # track row whose wanted-row keeps re-downloading forever (G4).
+    # an album can hold the song twice though, once with a guest: that one
+    # is its own track (#2949, #2950)
+    same_song = [row for row in rows if dedup_title_key(row["title"]) == key]
+    others = _other_guest_versions(conn, album_id, same_song, title, track_number=track_number,
+                                   disc_number=disc_number, namespace=namespace, provider_id=provider_id)
+    for row in _closest_first(same_song, title, track_number, disc_number):
+        if row["id"] not in others:
             if namespace == "spotify" and provider_id and not row["spotify_id"]:
                 conn.execute(
                     "UPDATE lib2_tracks SET spotify_id=?, updated_at=CURRENT_TIMESTAMP "
@@ -628,7 +760,7 @@ def _find_or_create_track(conn, album_id: int, artist_id: int, title: str, *,
         wanted_disc = disc_number if disc_number is not None else 1
         for row in rows:
             row_disc = row["disc_number"] if row["disc_number"] is not None else 1
-            if row["track_number"] != track_number or row_disc != wanted_disc:
+            if row["track_number"] != track_number or row_disc != wanted_disc or row["id"] in others:
                 continue
             if versions_differ(row["title"] or "", title or ""):
                 continue
@@ -779,6 +911,12 @@ def _pipeline_result_json(context: Dict[str, Any]) -> str:
     mbids = context.get("_acoustid_recording_mbids")
     if mbids:
         result["acoustid_recording_mbids"] = [str(m) for m in mbids if m]
+        # and what the import concluded about them: a later scan may only
+        # take "same recording" as confirmation of a file the import passed,
+        # never of one it couldn't confirm either (#2886)
+        verdict = str(context.get("_acoustid_result") or "").strip().lower()
+        if verdict:
+            result["acoustid_result"] = verdict
     version = context.get("_version_mismatch_fallback")
     if version:
         result["version_mismatch_fallback"] = str(version)
@@ -811,13 +949,36 @@ def _warm_new_artwork(database, conn, album_id: Optional[int]) -> None:
         logger.debug("autolink artwork warm-up skipped: %s", e)
 
 
-def _split_artist_title(stem: str) -> tuple[Optional[str], str]:
+# the end of a peeled numbering when it is a number with only a space after it,
+# which may be a word of the name: "99 Problems", "07 - 50 Cent - Many Men". not
+# "01 Song", which nobody calls a song, nor "12 - Song" or "1-12 Song"
+_BARE_NUMBER = re.compile(r"(?:^|\s)([1-9]\d{0,2})\s+$")
+_FRONT_NUMBER = re.compile(r"\s*(\d{1,3})(?!\d)")
+
+
+def _folder_counts(folder: str, number: int) -> bool:
+    """whether the files of a folder are numbered, so ``number`` at the front of
+    one is its place: the one before or after it is there, or a "01"."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return False
+    fronts = (m.group(1) for m in map(_FRONT_NUMBER.match, names) if m)
+    return any(front.startswith("0") or abs(int(front) - number) == 1 for front in fronts)
+
+
+def _split_artist_title(stem: str, folder: str = "") -> tuple[Optional[str], str]:
     """Read ``Artist - Title`` out of a bare filename stem.
 
     A leading track/disc numbering is peeled first, so ``01 - Song`` yields a
-    title and no artist rather than an artist literally called "01".
+    title and no artist rather than an artist literally called "01". A number
+    that may be a word of the name ("99 Problems") is only peeled when the
+    files next to it in ``folder`` are numbered too, and it is the first one.
     """
     _number, rest = split_track_numbering(stem)
+    bare = _BARE_NUMBER.search(stem[:len(stem) - len(rest)])
+    if bare and (stem[:bare.start(1)].strip() or not _folder_counts(folder, int(bare.group(1)))):
+        rest = stem[bare.start(1):]
     rest = rest.strip()
     for separator in (" - ", " – ", " — "):
         if separator in rest:
@@ -853,11 +1014,14 @@ def _fallback_identity(context: Dict[str, Any],
     except Exception as exc:  # noqa: BLE001
         logger.debug("fallback tag read failed (%s): %s", file_path, exc)
     title = str(tags.get("title") or "").strip()
-    artist = str(tags.get("artist") or tags.get("album_artist") or "").strip()
+    # an album folder's name in either tag is nobody's (#2930)
+    from core.text.release_folder import artist_among
+    artist = artist_among(tags.get("artist"), tags.get("album_artist"))
     # the release belongs to its album artist ("Various Artists" for a
     # compilation), the performer is the track's credit: 3.6.1 grouped a
     # rescanned folder by album artist, so a compilation stayed one album
-    album_artist = str(tags.get("album_artist") or "").strip()
+    from core.imports.compilation import tagged_album_artist
+    album_artist = artist_among(tagged_album_artist(tags, file_path))
     album = str(tags.get("album") or "").strip()
 
     if not title or not artist:
@@ -869,7 +1033,7 @@ def _fallback_identity(context: Dict[str, Any],
         stem = os.path.splitext(name)[0].strip()
         if not stem:
             return None
-        parsed_artist, parsed_title = _split_artist_title(stem)
+        parsed_artist, parsed_title = _split_artist_title(stem, os.path.dirname(str(file_path or "")))
         title = title or parsed_title or stem
         artist = artist or parsed_artist or UNKNOWN_ARTIST
 
@@ -971,6 +1135,19 @@ def _link_companion_file(
     return cur.lastrowid
 
 
+def context_track_id(context: Dict[str, Any]) -> Optional[Any]:
+    """the library song a download was started for, None when it wasn't started
+    from one"""
+    from core.downloads.origin import _parse_source_info
+    ti = context.get("track_info")
+    if not (isinstance(ti, dict) and ti):
+        ti = context.get("search_result")
+    ti = ti if isinstance(ti, dict) else {}
+    entity = context.get("lib2_entity") or ti.get("lib2_entity") or {}
+    return ((entity.get("track_id") if isinstance(entity, dict) else None)
+            or _parse_source_info(ti.get("source_info")).get("lib2_track_id"))
+
+
 def link_download_into_library_v2(context: Dict[str, Any], *,
                                   raise_on_error: bool = False,
                                   fill_known_tags: bool = False) -> Optional[int]:
@@ -1040,7 +1217,7 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
             nested_track.get("source"), source_info.get("metadata_source"),
             context.get("provider"), get_import_source(context),
         )
-        direct_track_id = lib2_ctx.get("track_id") or source_info.get("lib2_track_id")
+        direct_track_id = context_track_id(context)
         direct_album_id = lib2_ctx.get("album_id") or source_info.get("lib2_album_id")
 
         title = _get(ti, "name", "title")
@@ -1177,16 +1354,21 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
                 )
                 context_artist_id = (_clean_provider_id(source_ids.get("artist_id"))
                                      if same_artist else None)
+                chosen_artist_id = (
+                    qualified_artist_id
+                    or context_artist_id
+                    or _primary_artist_provider_id(ti)
+                    or None
+                ) if use_provider_ids else None
                 artist_id = _find_or_create_artist(
                     conn,
                     artist_name,
-                    spotify_id=(
-                        qualified_artist_id
-                        or context_artist_id
-                        or _primary_artist_provider_id(ti)
-                        or None
-                    ) if use_provider_ids else None,
+                    spotify_id=chosen_artist_id,
                     source=identity_source,
+                    # every name this download gives that id: the id is the
+                    # artist's only when they all are this artist (#2762)
+                    id_names=_download_id_names(context, chosen_artist_id,
+                                                source=identity_source),
                 )
                 if artist_id is None:
                     return None
@@ -1238,6 +1420,7 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
                 # how this download filed the release, for a later reorganize
                 from core.library2.reorganize_plan import record_filed_release
                 record_filed_release(conn, album_id, context)
+                _record_release_media(conn, album_id, context)
             elif fallback.get("isrc"):
                 # identified from its own tags (the standalone full refresh,
                 # a simple download): its isrc comes along (#1921)
@@ -1446,6 +1629,14 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
             if context.get('_monitor_album_extra') is True:
                 from core.library2.import_monitor import monitor_imported_extra
                 monitor_imported_extra(conn, track_id, context)
+            # a file for a release only an alias listed (#2948). asked from the
+            # track: a grab that names its album never looked up an artist
+            from core.library2.alias_filing import settle
+            _holder = conn.execute(
+                "SELECT al.primary_artist_id FROM lib2_tracks t JOIN lib2_albums al ON al.id=t.album_id"
+                " WHERE t.id=?", (track_id,)).fetchone()
+            if _holder and _holder[0]:
+                settle(conn, int(_holder[0]))
             conn.commit()
             # perf25-04: an artist/album born from a finished download is not
             # covered by the last precache run, so warm its artwork now instead

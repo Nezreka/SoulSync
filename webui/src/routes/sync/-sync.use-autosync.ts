@@ -23,6 +23,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { AutoSyncWeeklyDraft } from './-ui/autosync-weekly';
 
 import {
@@ -76,6 +78,12 @@ const POLL_MS = 3000;
 const toast = (message: string, kind: string) => {
   window.showToast?.(message, kind);
 };
+
+const errorToast = (err: unknown) =>
+  i18nT('sync.autosyncHook.errorToast', {
+    defaultValue: 'Error: {{message}}',
+    message: err instanceof Error ? err.message : String(err),
+  });
 
 const confirm = async (title: string, message: string): Promise<boolean> =>
   (await window.showConfirmDialog?.({ title, message })) ?? false;
@@ -133,10 +141,20 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
       const automations = (await automationRes.json()) as { error?: string };
       const historyData = (await historyRes.json()) as { error?: string };
       if (!automationRes.ok || automations.error) {
-        throw new Error(automations.error || 'Failed to load automations');
+        throw new Error(
+          automations.error ||
+            i18nT('sync.autosyncHook.loadAutomationsFailed', {
+              defaultValue: 'Failed to load automations',
+            }),
+        );
       }
       if (!historyRes.ok || historyData.error) {
-        throw new Error(historyData.error || 'Failed to load pipeline run history');
+        throw new Error(
+          historyData.error ||
+            i18nT('sync.autosyncHook.loadPipelineHistoryFailed', {
+              defaultValue: 'Failed to load pipeline run history',
+            }),
+        );
       }
 
       // 620-636. Best-effort: a kinds failure must never break the board, so
@@ -250,7 +268,13 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
       ? await updateAutomation(existingId, payload)
       : await createAutomation(payload);
     const data = (await res.json()) as { error?: string };
-    if (!res.ok || data.error) throw new Error(data.error || 'Failed to save Auto-Sync schedule');
+    if (!res.ok || data.error)
+      throw new Error(
+        data.error ||
+          i18nT('sync.autosyncHook.saveScheduleFailed', {
+            defaultValue: 'Failed to save Auto-Sync schedule',
+          }),
+      );
     return data;
   };
 
@@ -260,7 +284,12 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
       const playlist = findPlaylist(playlistId);
       if (!playlist) return;
       if (!autoSyncCanSchedulePlaylist(playlist)) {
-        toast('That playlist source cannot be refreshed by Auto-Sync.', 'info');
+        toast(
+          i18nT('sync.autosyncHook.sourceCannotRefresh', {
+            defaultValue: 'That playlist source cannot be refreshed by Auto-Sync.',
+          }),
+          'info',
+        );
         return;
       }
       await dropOpposing(playlistId, 'hourly');
@@ -280,7 +309,7 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
         );
         await refresh();
       } catch (err) {
-        toast(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        toast(errorToast(err), 'error');
       }
     },
     [refresh],
@@ -292,14 +321,24 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
       const playlist = findPlaylist(draft.playlistId);
       if (!playlist) return;
       if (!autoSyncCanSchedulePlaylist(playlist)) {
-        toast('That playlist source cannot be refreshed by Auto-Sync.', 'info');
+        toast(
+          i18nT('sync.autosyncHook.sourceCannotRefresh', {
+            defaultValue: 'That playlist source cannot be refreshed by Auto-Sync.',
+          }),
+          'info',
+        );
         return;
       }
       const triggerConfig = autoSyncWeeklyTrigger(draft);
       // 2249-2252: refused here as well as in the editor, because a drop reaches
       // this without passing through the editor at all.
       if (!triggerConfig.days.length) {
-        toast('Pick at least one day for the weekly schedule.', 'error');
+        toast(
+          i18nT('sync.autosyncHook.pickAtLeastOneDay', {
+            defaultValue: 'Pick at least one day for the weekly schedule.',
+          }),
+          'error',
+        );
         return;
       }
       await dropOpposing(draft.playlistId, 'weekly');
@@ -316,7 +355,7 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
         );
         await refresh();
       } catch (err) {
-        toast(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        toast(errorToast(err), 'error');
       }
     },
     [refresh],
@@ -329,26 +368,50 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
       const schedule = map[String(playlistId)];
       if (!schedule) return;
       const playlist = findPlaylist(playlistId);
+      const confirmedName =
+        playlist?.name ||
+        i18nT('sync.autosyncHook.thisPlaylist', { defaultValue: 'this playlist' });
       const ok = await confirm(
-        kind === 'hourly' ? 'Remove Auto-Sync' : 'Remove Weekly Schedule',
         kind === 'hourly'
-          ? `Remove Auto-Sync schedule for "${playlist?.name || 'this playlist'}"?`
-          : `Remove weekly schedule for "${playlist?.name || 'this playlist'}"?`,
+          ? i18nT('sync.autosyncHook.removeAutoSyncTitle', { defaultValue: 'Remove Auto-Sync' })
+          : i18nT('sync.autosyncHook.removeWeeklyTitle', {
+              defaultValue: 'Remove Weekly Schedule',
+            }),
+        kind === 'hourly'
+          ? i18nT('sync.autosyncHook.removeAutoSyncMessage', {
+              defaultValue: 'Remove Auto-Sync schedule for "{{name}}"?',
+              name: confirmedName,
+            })
+          : i18nT('sync.autosyncHook.removeWeeklyMessage', {
+              defaultValue: 'Remove weekly schedule for "{{name}}"?',
+              name: confirmedName,
+            }),
       );
       if (!ok) return;
       try {
         const res = await deleteAutomation(schedule.automation_id);
         const data = (await res.json()) as { error?: string };
         if (!res.ok || data.error) {
-          throw new Error(data.error || 'Failed to remove Auto-Sync schedule');
+          throw new Error(
+            data.error ||
+              i18nT('sync.autosyncHook.removeScheduleFailed', {
+                defaultValue: 'Failed to remove Auto-Sync schedule',
+              }),
+          );
         }
         toast(
-          kind === 'hourly' ? 'Auto-Sync schedule removed' : 'Weekly schedule removed',
+          kind === 'hourly'
+            ? i18nT('sync.autosyncHook.autoSyncScheduleRemoved', {
+                defaultValue: 'Auto-Sync schedule removed',
+              })
+            : i18nT('sync.autosyncHook.weeklyScheduleRemoved', {
+                defaultValue: 'Weekly schedule removed',
+              }),
           'success',
         );
         await refresh();
       } catch (err) {
-        toast(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        toast(errorToast(err), 'error');
       }
     },
     [refresh],
@@ -368,25 +431,46 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
           stateRef.current.playlistSchedules[String(playlistId)] ||
           stateRef.current.weeklySchedules[String(playlistId)];
         if (!sched?.automation_id) {
-          toast('Schedule it first, then Run now.', 'info');
+          toast(
+            i18nT('sync.autosyncHook.scheduleFirst', {
+              defaultValue: 'Schedule it first, then Run now.',
+            }),
+            'info',
+          );
           return;
         }
         try {
           const res = await runAutomation(sched.automation_id);
           const data = (await res.json()) as { error?: string };
-          if (!res.ok || data.error) throw new Error(data.error || 'Failed to run');
-          toast(`Running ${playlist.name}…`, 'success');
+          if (!res.ok || data.error)
+            throw new Error(
+              data.error || i18nT('sync.autosyncHook.runFailed', { defaultValue: 'Failed to run' }),
+            );
+          toast(
+            i18nT('sync.autosyncHook.running', {
+              defaultValue: 'Running {{name}}…',
+              name: playlist.name,
+            }),
+            'success',
+          );
           // pick up the run straight away so the card shows and polling starts
           await refresh();
         } catch (err) {
-          toast(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+          toast(errorToast(err), 'error');
         }
         return;
       }
       // A real mirrored playlist goes to the PORTED pipeline controller, which
       // the page injects — see UseAutoSyncOptions.runPipeline for why this is
       // not a window lookup.
-      runPipeline(playlistId, playlist.name || `Playlist #${playlistId}`);
+      runPipeline(
+        playlistId,
+        playlist.name ||
+          i18nT('sync.autosyncHook.playlistNumber', {
+            defaultValue: 'Playlist #{{id}}',
+            id: playlistId,
+          }),
+      );
     },
     [runPipeline, refresh],
   );
@@ -397,7 +481,13 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
       try {
         const res = await patchMirroredPreferences(playlistId, { organize_by_playlist: enabled });
         const data = (await res.json()) as { error?: string };
-        if (!res.ok || data.error) throw new Error(data.error || 'Failed to update preference');
+        if (!res.ok || data.error)
+          throw new Error(
+            data.error ||
+              i18nT('sync.autosyncHook.updatePreferenceFailed', {
+                defaultValue: 'Failed to update preference',
+              }),
+          );
         setState((prev) => ({
           ...prev,
           playlists: prev.playlists.map((p) =>
@@ -406,12 +496,16 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
         }));
         toast(
           enabled
-            ? 'Auto-Sync will use playlist folders'
-            : 'Auto-Sync will use standard download layout',
+            ? i18nT('sync.autosyncHook.organizeFolders', {
+                defaultValue: 'Auto-Sync will use playlist folders',
+              })
+            : i18nT('sync.autosyncHook.standardLayout', {
+                defaultValue: 'Auto-Sync will use standard download layout',
+              }),
           'success',
         );
       } catch (err) {
-        toast(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        toast(errorToast(err), 'error');
         await refresh();
       }
     },
@@ -425,18 +519,32 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
         (p) => p.source === source && autoSyncCanSchedulePlaylist(p),
       );
       if (!targets.length) {
-        toast(`No schedulable ${autoSyncSourceLabel(source)} playlists`, 'info');
+        toast(
+          i18nT('sync.autosyncHook.noSchedulablePlaylists', {
+            defaultValue: 'No schedulable {{source}} playlists',
+            source: autoSyncSourceLabel(source),
+          }),
+          'info',
+        );
         return;
       }
       const label = autoSyncSourceLabel(source);
       const ok = await confirm(
-        `Schedule ${targets.length} ${label} playlist${targets.length === 1 ? '' : 's'}`,
+        i18nT('sync.autosyncHook.bulkScheduleTitle', {
+          count: targets.length,
+          source: label,
+          defaultValue_one: 'Schedule {{count}} {{source}} playlist',
+          defaultValue_other: 'Schedule {{count}} {{source}} playlists',
+        }),
         // 1325: the INTERVAL label with its leading 'Every ' stripped, not the
         // short bucket label — 'Every 12 hours.', not 'Every 12h.'. The success
         // toast below really does use the short form, so the two differ.
-        `Every ${autoSyncIntervalLabel(hours)
-          .toLowerCase()
-          .replace(/^every /, '')}. Existing schedules in this source will be updated.`,
+        i18nT('sync.autosyncHook.bulkScheduleConfirmMessage', {
+          defaultValue: 'Every {{interval}}. Existing schedules in this source will be updated.',
+          interval: autoSyncIntervalLabel(hours)
+            .toLowerCase()
+            .replace(/^every /, ''),
+        }),
       );
       if (!ok) return;
       let done = 0;
@@ -455,10 +563,26 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
           failed += 1;
         }
       }
+      const interval = autoSyncBucketLabel(hours);
       toast(
-        `Scheduled ${done} ${label} playlist${done === 1 ? '' : 's'} at ${autoSyncBucketLabel(hours)}${
-          failed ? ` (${failed} failed)` : ''
-        }`,
+        failed
+          ? i18nT('sync.autosyncHook.bulkScheduledFailed', {
+              count: done,
+              source: label,
+              interval,
+              failed,
+              defaultValue_one:
+                'Scheduled {{count}} {{source}} playlist at {{interval}} ({{failed}} failed)',
+              defaultValue_other:
+                'Scheduled {{count}} {{source}} playlists at {{interval}} ({{failed}} failed)',
+            })
+          : i18nT('sync.autosyncHook.bulkScheduled', {
+              count: done,
+              source: label,
+              interval,
+              defaultValue_one: 'Scheduled {{count}} {{source}} playlist at {{interval}}',
+              defaultValue_other: 'Scheduled {{count}} {{source}} playlists at {{interval}}',
+            }),
         failed ? 'warning' : 'success',
       );
       await refresh();
@@ -479,12 +603,26 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
       );
       const label = autoSyncSourceLabel(source);
       if (!targets.length) {
-        toast(`No scheduled ${label} playlists to unschedule`, 'info');
+        toast(
+          i18nT('sync.autosyncHook.noScheduledPlaylists', {
+            defaultValue: 'No scheduled {{source}} playlists to unschedule',
+            source: label,
+          }),
+          'info',
+        );
         return;
       }
       const ok = await confirm(
-        `Unschedule ${targets.length} ${label} playlist${targets.length === 1 ? '' : 's'}`,
-        'Removes the Auto-Sync schedules, hourly and weekly. Mirrored playlists themselves stay.',
+        i18nT('sync.autosyncHook.bulkUnscheduleTitle', {
+          count: targets.length,
+          source: label,
+          defaultValue_one: 'Unschedule {{count}} {{source}} playlist',
+          defaultValue_other: 'Unschedule {{count}} {{source}} playlists',
+        }),
+        i18nT('sync.autosyncHook.bulkUnscheduleMessage', {
+          defaultValue:
+            'Removes the Auto-Sync schedules, hourly and weekly. Mirrored playlists themselves stay.',
+        }),
       );
       if (!ok) return;
       let done = 0;
@@ -501,7 +639,18 @@ export function useAutoSync({ open, now = () => Date.now(), runPipeline }: UseAu
         }
       }
       toast(
-        `Removed ${done} schedule${done === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}`,
+        failed
+          ? i18nT('sync.autosyncHook.bulkUnscheduledFailed', {
+              count: done,
+              failed,
+              defaultValue_one: 'Removed {{count}} schedule ({{failed}} failed)',
+              defaultValue_other: 'Removed {{count}} schedules ({{failed}} failed)',
+            })
+          : i18nT('sync.autosyncHook.bulkUnscheduled', {
+              count: done,
+              defaultValue_one: 'Removed {{count}} schedule',
+              defaultValue_other: 'Removed {{count}} schedules',
+            }),
         failed ? 'warning' : 'success',
       );
       await refresh();

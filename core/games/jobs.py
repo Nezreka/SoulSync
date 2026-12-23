@@ -69,6 +69,17 @@ def _store(library):
     return library.db.jobs
 
 
+def _nudge() -> None:
+    """a job started, changed or finished: the Activity view (#2769) and the
+    bell fetch again. games jobs are the server's, so it goes to the admins"""
+    try:
+        from core import activity
+
+        activity.notify(None)
+    except Exception:  # noqa: BLE001 - a nudge is a nicety
+        logger.debug("activity nudge failed", exc_info=True)
+
+
 def reconcile(library) -> None:
     """a 'running' row no thread runs: the server restarted under it"""
     store = _store(library)
@@ -182,6 +193,22 @@ def list_jobs(library, *, kind=None, collection_id=None, active=None, limit=50) 
     return [public(library, r) for r in rows]
 
 
+def peek_jobs(library, *, active: bool, limit: int = 50) -> list[dict]:
+    """list_jobs for a read that must not write (the Activity view, #2769):
+    no reconcile. a 'running' row no thread runs is shown the way reconcile
+    would leave it, interrupted, and the next pause, resume, cancel or games
+    page read writes that down"""
+    rows = _store(library).list_jobs(active=active, limit=limit)
+    with _lock:
+        live = set(_live)
+    out = []
+    for row in rows:
+        if row["state"] == "running" and row["id"] not in live:
+            row = {**row, "state": "interrupted"}
+        out.append(public(library, row))
+    return out
+
+
 def get_job(library, job_id: str, *, with_report: bool = True) -> dict | None:
     reconcile(library)
     row = _store(library).get_job(job_id)
@@ -219,6 +246,7 @@ def start_index(library, collection: dict, *, only_folders: list[str] | None = N
         _release(job_id)
         return public(library, store.get_job(clash.job_id))
     _launch(library, live, state)
+    _nudge()
     return public(library, store.get_job(job_id))
 
 
@@ -306,6 +334,7 @@ def _launch(library, live: _Live, state: dict) -> None:
                     cancel(library, job_id)
                 elif again:
                     resume(library, job_id)
+            _nudge()
 
     thread = threading.Thread(target=run, name=f"games-index-{job_id}", daemon=True)
     live.thread = thread
@@ -334,6 +363,7 @@ def pause(library, job_id: str) -> dict | None:
             live.signal = "pause"
             live.resume_after = False
             live.phase = "Pausing after this file"
+    _nudge()
     return get_job(library, job_id, with_report=False)
 
 
@@ -380,6 +410,7 @@ def cancel(library, job_id: str) -> dict | None:
                             finished_at=time.time(), report=_final_report(row)):
             break
         # it changed under us (a resume started it): signal the new run
+    _nudge()
     return get_job(library, job_id, with_report=False)
 
 
@@ -415,6 +446,7 @@ def resume(library, job_id: str) -> dict | None:
         _release(job_id)  # cancelled (or resumed) in the meantime: leave it be
         return get_job(library, job_id, with_report=False)
     _launch(library, live, state)
+    _nudge()
     return get_job(library, job_id, with_report=False)
 
 
@@ -482,6 +514,8 @@ def start_dat_sync(library, systems: list[str], *, force: bool = False) -> dict:
                            finished_at=time.time(), error="catalog sync failed")
         finally:
             _release(job_id)
+            _nudge()
 
     threading.Thread(target=run, name=f"games-dat-sync-{job_id}", daemon=True).start()
+    _nudge()
     return public(library, store.get_job(job_id))

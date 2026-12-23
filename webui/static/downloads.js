@@ -626,6 +626,64 @@ async function openDownloadMissingModalForYouTube(virtualPlaylistId, playlistNam
     hideLoadingOverlay();
 }
 
+// ── play it when it's ready ──────────────────────────────────────────────────
+// a song or an album on its way can go into the player as it comes in
+// (playWhenReady in media-player.js): a button in the window while it runs,
+// and the same on a note when the window is closed
+
+function showWhenReadyButton(playlistId, tracks) {
+    const process = activeDownloadProcesses[playlistId];
+    const cancelBtn = document.getElementById(`cancel-all-btn-${playlistId}`);
+    if (!process || !cancelBtn || !tracks.length) return;
+    process.whenReady = {
+        tracks,
+        name: tracks.length === 1 ? tracks[0].name : (process.album?.name || process.playlist.name),
+    };
+    let btn = document.getElementById(`when-ready-btn-${playlistId}`);
+    if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'download-control-btn secondary';
+        btn.id = `when-ready-btn-${playlistId}`;
+        btn.onclick = () => toggleWhenReady(playlistId);
+        cancelBtn.before(btn);
+    }
+    refreshWhenReadyButton(playlistId);
+}
+
+// the wording follows the player, and it goes when the download is over
+function refreshWhenReadyButton(playlistId) {
+    const btn = document.getElementById(`when-ready-btn-${playlistId}`);
+    if (!btn) return;
+    const process = activeDownloadProcesses[playlistId];
+    btn.style.display = process?.status === 'running' ? 'inline-block' : 'none';
+    btn.textContent = whenReadyLabel(process?.batchId);
+    btn.setAttribute('aria-pressed', String(isWaitingToPlay(process?.batchId)));
+}
+
+function toggleWhenReady(playlistId) {
+    const process = activeDownloadProcesses[playlistId];
+    if (!process?.batchId || !process.whenReady) return;
+    if (isWaitingToPlay(process.batchId)) cancelPlayWhenReady(process.batchId);
+    else playWhenReady(process.batchId, process.whenReady.tracks, process.whenReady.name);
+    refreshWhenReadyButton(playlistId);
+}
+
+// once: closing the window again doesn't ask again
+function offerWhenReady(playlistId) {
+    const process = activeDownloadProcesses[playlistId];
+    if (!process.whenReady || process.whenReady.offered || isWaitingToPlay(process.batchId)) return;
+    process.whenReady.offered = true;
+    const { tracks, name } = process.whenReady;
+    showToast(`Downloading ${name}`, 'info', null, {
+        journal: false,
+        action: {
+            label: whenReadyLabel(process.batchId),
+            run: () => playWhenReady(process.batchId, tracks, name),
+        },
+    });
+}
+
 async function closeDownloadMissingModal(playlistId) {
     const process = activeDownloadProcesses[playlistId];
     if (!process) {
@@ -640,6 +698,7 @@ async function closeDownloadMissingModal(playlistId) {
     // If the process is running, just hide the modal.
     // If it's idle, complete, or cancelled, perform a full cleanup.
     if (process.status === 'running') {
+        offerWhenReady(playlistId);
         console.log(`Hiding active download modal for playlist ${playlistId}.`);
         process.modalElement.style.display = 'none';
 
@@ -1372,7 +1431,7 @@ async function _wishlistBatchTracks(batchId) {
         if (!response.ok) return null;
         const data = await response.json();
         const tasks = Array.isArray(data.tasks) ? data.tasks : [];
-        if (!tasks.length) return null;
+        if (!tasks.length) return await _wishlistBatchRows(data.wishlist_rows);
         const tracks = [];
         tasks.forEach(task => {
             const i = Number(task.track_index);
@@ -1393,6 +1452,37 @@ async function _wishlistBatchTracks(batchId) {
         console.warn('wishlist batch tracks unavailable', e);
         return null;
     }
+}
+
+/**
+ * A batch with no tasks yet (queued, analysing, an album bundle downloading)
+ * shows its own wishlist rows, each at its run index. The fallback below
+ * loaded the whole wishlist instead and called it this batch: one hearted
+ * song read as its album, every row "On Wishlist" (#2782). null when the
+ * server names no rows for it.
+ */
+async function _wishlistBatchRows(rows) {
+    // no rows said (an older server, a batch of no run, an empty list) reads the wishlist as before
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const wanted = new Map();
+    rows.forEach(row => {
+        const i = Number(row && row.index);
+        if (row && row.key && Number.isInteger(i) && i >= 0) wanted.set(String(row.key), i);
+    });
+    const tracks = [];
+    if (wanted.size) {
+        const response = await fetch('/api/wishlist/tracks');
+        if (!response.ok) return null;
+        const data = await response.json();
+        (data.tracks || []).forEach(track => {
+            const key = String(track.spotify_track_id || track.id || '');
+            if (wanted.has(key)) tracks[wanted.get(key)] = track;
+        });
+    }
+    for (let i = 0; i < tracks.length; i++) {
+        if (!tracks[i]) tracks[i] = { name: '…', artists: [] };
+    }
+    return tracks;
 }
 
 async function openDownloadMissingWishlistModal(category = null, selectedTrackIds = null, batchId = null) {
@@ -2017,6 +2107,7 @@ async function startMissingTracksProcess(playlistId) {
         }
 
         startModalDownloadPolling(playlistId);
+        if (_isAlbumContext || _isSearchTrack) showWhenReadyButton(playlistId, selectedTracks);
     } catch (error) {
         showToast(`Failed to start process: ${error.message}`, 'error');
         process.status = 'cancelled';
@@ -2886,375 +2977,22 @@ function _ensureBundleClickListener(el, playlistId) {
     });
 }
 
-async function showCandidatesModal(taskId) {
-    try {
-        const resp = await fetch(`/api/downloads/task/${encodeURIComponent(taskId)}/candidates`);
-        if (!resp.ok) { console.error('Failed to fetch candidates:', resp.status); return; }
-        const data = await resp.json();
-        _renderCandidatesModal(data);
-    } catch (err) {
-        console.error('Error fetching candidates:', err);
+// #2751: a failed or quarantined row's Search opens the one Interactive
+// Search the rest of the app uses (React, routes/library/-ui/
+// interactive-search-host), in task mode: what every source has, the
+// pipeline's verdict on each, a retype or pasted link, and a pick retries
+// this task inside its batch through /download-candidate.
+function _mayRetryDownloadTask() {
+    return typeof window.canSearchDownloadTask !== 'function' || window.canSearchDownloadTask();
+}
+
+async function showCandidatesModal(taskId, track) {
+    if (!taskId) return;
+    if (typeof window.openDownloadTaskInspector !== 'function') {
+        if (typeof showToast === 'function') showToast('Interactive Search is still loading. Try again in a moment.', 'error');
+        return;
     }
-}
-
-// Format helpers used by both auto-candidates and manual-search rendering.
-function _candidatesFmtSize(bytes) {
-    if (!bytes) return '-';
-    const units = ['B', 'KB', 'MB', 'GB'];
-    let s = bytes, u = 0;
-    while (s >= 1024 && u < units.length - 1) { s /= 1024; u++; }
-    return `${s.toFixed(1)} ${units[u]}`;
-}
-
-function _candidatesFmtDur(ms) {
-    if (!ms) return '-';
-    const sec = Math.floor(ms / 1000);
-    return `${Math.floor(sec / 60)}:${(sec % 60).toString().padStart(2, '0')}`;
-}
-
-// Build a single <tr> for the candidates table. ``rowClass`` lets the
-// manual-search renderer distinguish its rows from the auto-candidates
-// rows (different click binding scope). ``showSourceBadge`` adds a small
-// per-row source pill — used in hybrid "All sources" mode where the user
-// otherwise can't tell which source a row came from.
-// Display label for a candidate's filename. Encoded ``id||title`` sources
-// (youtube/tidal/qobuz/hifi) carry the title after ``||`` — a '/' in that title
-// is part of the name, NOT a path separator, so it must not be basename-split
-// (issue #835: "YouSeeBIGGIRL/T:T" was showing as just "T:T"). Real file paths
-// (Soulseek) keep the rightmost-segment basename.
-function _ssShortFileLabel(filename) {
-    if (!filename) return '-';
-    if (filename.includes('||')) return filename.split('||').slice(1).join('||');
-    return filename.split(/[/\\]/).pop();
-}
-
-function _renderCandidateRow(c, index, rowClass, showSourceBadge) {
-    const shortFile = _ssShortFileLabel(c.filename);
-    const qBadge = c.quality
-        ? `<span class="candidates-quality-badge candidates-quality-${c.quality.toLowerCase()}">${c.quality.toUpperCase()}</span>`
-        : '';
-    const sourceBadge = (showSourceBadge && c.source)
-        ? `<span class="candidates-source-badge" title="Source">${escapeHtml(c.source)}</span> `
-        : '';
-    return `<tr class="${rowClass}">
-        <td class="candidates-col-index">${index + 1}</td>
-        <td class="candidates-col-file" title="${escapeHtml(c.filename || '')}">${sourceBadge}${escapeHtml(shortFile)}</td>
-        <td class="candidates-col-quality">${qBadge}${c.bitrate ? ` ${c.bitrate}kbps` : ''}</td>
-        <td class="candidates-col-size">${_candidatesFmtSize(c.size)}</td>
-        <td class="candidates-col-duration">${_candidatesFmtDur(c.duration)}</td>
-        <td class="candidates-col-user" title="Queue: ${c.queue_length || 0} | Slots: ${c.free_upload_slots || 0}">${
-            // only SOULSEEK peers are messageable (torrent/youtube "usernames" aren't Soulseek users)
-            (c.username && (!c.source || /soulseek/i.test(String(c.source))))
-                ? `<button type="button" class="chat-user-link" data-chat-msg-user="${escapeHtml(c.username).replace(/"/g, '&quot;')}" title="Message this user on Soulseek">${escapeHtml(c.username)}</button>`
-                : escapeHtml(c.username || '-')
-        }</td>
-        <td class="candidates-col-action"><button class="candidates-download-btn" data-index="${index}" title="Download this file">⬇</button></td>
-    </tr>`;
-}
-
-function _renderCandidatesModal(data) {
-    let overlay = document.getElementById('candidates-modal-overlay');
-    if (overlay) overlay.remove();
-
-    const trackName = data.track_info?.name || 'Unknown Track';
-    const trackArtist = data.track_info?.artist || 'Unknown Artist';
-    const candidates = data.candidates || [];
-    const errorMsg = data.error_message || '';
-    const downloadMode = data.download_mode || 'soulseek';
-    const availableSources = Array.isArray(data.available_sources) ? data.available_sources : [];
-    // Hybrid mode shows the dropdown; everything else implies a single source.
-    const isHybrid = downloadMode === 'hybrid';
-
-    let tableRows = '';
-    if (candidates.length === 0) {
-        tableRows = `<tr><td colspan="7" style="text-align:center; color: rgba(255,255,255,0.5); padding: 30px;">
-            No candidates were found during search.</td></tr>`;
-    } else {
-        // Auto-candidates only show source badges in hybrid mode (where the
-        // user can't infer source from the dropdown).
-        candidates.forEach((c, i) => {
-            tableRows += _renderCandidateRow(c, i, 'candidates-row-auto', isHybrid);
-        });
-    }
-
-    // ----- Manual search bar -----
-    let sourceControl;
-    if (isHybrid && availableSources.length > 0) {
-        const optionsHtml = ['<option value="all">All sources</option>']
-            .concat(availableSources.map(s =>
-                `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)}</option>`
-            ))
-            .join('');
-        sourceControl = `<select class="candidates-manual-source" id="candidates-manual-source">${optionsHtml}</select>`;
-    } else {
-        // Single-source mode — render a small static label, not a dropdown.
-        const onlySrc = availableSources[0];
-        const label = onlySrc ? onlySrc.label : (downloadMode || 'configured source');
-        sourceControl = `<span class="candidates-manual-source-label">Searching ${escapeHtml(label)}</span>`;
-    }
-
-    const manualSearchHtml = `
-        <div class="candidates-manual-search">
-            <div class="candidates-manual-search-header">Manual search</div>
-            <div class="candidates-manual-search-controls">
-                <input type="text"
-                       class="candidates-manual-search-input"
-                       id="candidates-manual-search-input"
-                       placeholder="Search, or paste a Tidal / Qobuz / Deezer link..."
-                       maxlength="300" />
-                ${sourceControl}
-                <button class="candidates-manual-search-btn"
-                        id="candidates-manual-search-btn"
-                        disabled>Search</button>
-            </div>
-            <div class="candidates-manual-search-hint" id="candidates-manual-search-hint">Type at least 2 characters</div>
-            <div class="candidates-manual-search-results" id="candidates-manual-search-results"></div>
-        </div>`;
-
-    overlay = document.createElement('div');
-    overlay.id = 'candidates-modal-overlay';
-    overlay.className = 'candidates-modal-overlay';
-    overlay.onclick = (e) => { if (e.target === overlay) closeCandidatesModal(); };
-    overlay.innerHTML = `
-        <div class="candidates-modal">
-            <div class="candidates-modal-header">
-                <div>
-                    <h2 class="candidates-modal-title">Search Results</h2>
-                    <div class="candidates-modal-subtitle">${escapeHtml(trackName)} — ${escapeHtml(trackArtist)}</div>
-                </div>
-                <button class="candidates-modal-close" onclick="closeCandidatesModal()">&#x2715;</button>
-            </div>
-            <div class="candidates-modal-body">
-                ${errorMsg ? `<div class="candidates-error-summary">${escapeHtml(errorMsg)}</div>` : ''}
-                ${manualSearchHtml}
-                <div class="candidates-auto-section">
-                    <div class="candidates-count">${candidates.length} candidate${candidates.length !== 1 ? 's' : ''} found${candidates.length > 0 ? ' but none passed filters' : ''}</div>
-                    <div class="candidates-table-wrapper">
-                        <table class="candidates-table">
-                            <thead><tr>
-                                <th>#</th><th>File</th><th>Quality</th><th>Size</th><th>Duration</th><th>User</th><th></th>
-                            </tr></thead>
-                            <tbody>${tableRows}</tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>`;
-
-    document.body.appendChild(overlay);
-    requestAnimationFrame(() => overlay.classList.add('visible'));
-
-    // Bind auto-candidate download buttons (existing behavior, scoped to
-    // .candidates-row-auto so manual-search rows don't double-trigger).
-    overlay.querySelectorAll('.candidates-row-auto .candidates-download-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const idx = parseInt(btn.dataset.index);
-            const c = candidates[idx];
-            if (c) downloadCandidate(data.task_id, c, trackName);
-        });
-    });
-
-    // Wire manual search controls.
-    _wireManualSearch(overlay, data.task_id, trackName, isHybrid);
-}
-
-// Manual-search wiring — input/button/dropdown. Kept separate from
-// _renderCandidatesModal so the existing render path stays readable and
-// any future refactor can lift this into its own module.
-function _wireManualSearch(overlay, taskId, trackName, isHybrid) {
-    const input = overlay.querySelector('#candidates-manual-search-input');
-    const button = overlay.querySelector('#candidates-manual-search-btn');
-    const hint = overlay.querySelector('#candidates-manual-search-hint');
-    const resultsContainer = overlay.querySelector('#candidates-manual-search-results');
-    const sourceSelect = overlay.querySelector('#candidates-manual-source');
-    if (!input || !button || !resultsContainer) return;
-
-    // Aggregated results across all source streams for the current query.
-    // Cleared at the start of each new search.
-    let currentResults = [];
-    let inFlight = false;
-    let abortController = null;
-
-    const updateButtonState = () => {
-        const q = (input.value || '').trim();
-        const tooShort = q.length < 2;
-        button.disabled = tooShort || inFlight;
-        if (hint) {
-            if (tooShort) {
-                hint.textContent = 'Type at least 2 characters';
-                hint.style.display = '';
-            } else {
-                hint.style.display = 'none';
-            }
-        }
-    };
-
-    const _renderTableShell = (query) => {
-        resultsContainer.innerHTML = `
-            <div class="candidates-manual-search-status" id="candidates-manual-search-status">Searching...</div>
-            <div class="candidates-table-wrapper" style="display: none;" id="candidates-manual-table-wrapper">
-                <table class="candidates-table">
-                    <thead><tr>
-                        <th>#</th><th>File</th><th>Quality</th><th>Size</th><th>Duration</th><th>User</th><th></th>
-                    </tr></thead>
-                    <tbody id="candidates-manual-tbody"></tbody>
-                </table>
-            </div>`;
-    };
-
-    const _appendRows = (newCandidates, query) => {
-        if (!newCandidates || newCandidates.length === 0) return;
-        const startIdx = currentResults.length;
-        currentResults = currentResults.concat(newCandidates);
-
-        const wrapper = resultsContainer.querySelector('#candidates-manual-table-wrapper');
-        const tbody = resultsContainer.querySelector('#candidates-manual-tbody');
-        const statusEl = resultsContainer.querySelector('#candidates-manual-search-status');
-        if (!tbody || !wrapper) return;
-
-        let rowsHtml = '';
-        newCandidates.forEach((c, i) => {
-            rowsHtml += _renderCandidateRow(c, startIdx + i, 'candidates-row-manual', isHybrid);
-        });
-        tbody.insertAdjacentHTML('beforeend', rowsHtml);
-        wrapper.style.display = '';
-        if (statusEl) {
-            statusEl.textContent = `${currentResults.length} result${currentResults.length !== 1 ? 's' : ''} so far...`;
-        }
-
-        // Wire newly-appended buttons
-        tbody.querySelectorAll('.candidates-download-btn').forEach(btn => {
-            if (btn._candidatesWired) return;
-            btn._candidatesWired = true;
-            btn.addEventListener('click', () => {
-                const idx = parseInt(btn.dataset.index);
-                const c = currentResults[idx];
-                if (c) downloadCandidate(taskId, c, trackName);
-            });
-        });
-    };
-
-    const _setStatus = (text) => {
-        const statusEl = resultsContainer.querySelector('#candidates-manual-search-status');
-        if (statusEl) statusEl.textContent = text;
-    };
-
-    const _setError = (msg) => {
-        resultsContainer.innerHTML = `<div class="candidates-manual-search-error">${escapeHtml(msg)}</div>`;
-    };
-
-    const runSearch = async () => {
-        const q = (input.value || '').trim();
-        if (q.length < 2 || inFlight) return;
-
-        if (abortController) {
-            try { abortController.abort(); } catch (_) { }
-        }
-        abortController = new AbortController();
-
-        const source = sourceSelect ? sourceSelect.value : 'all';
-        inFlight = true;
-        button.disabled = true;
-        const originalLabel = button.textContent;
-        button.textContent = 'Searching...';
-        currentResults = [];
-        _renderTableShell(q);
-
-        try {
-            const resp = await fetch(`/api/downloads/task/${encodeURIComponent(taskId)}/manual-search`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ query: q, source: source }),
-                signal: abortController.signal,
-            });
-            if (!resp.ok) {
-                let errMsg = 'Search failed';
-                try {
-                    const payload = await resp.json();
-                    if (payload && payload.error) errMsg = payload.error;
-                } catch (_) { }
-                _setError(errMsg);
-                return;
-            }
-
-            const reader = resp.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = '';
-            const errors = [];
-
-            while (true) {
-                const { value, done } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-
-                let lineEnd;
-                while ((lineEnd = buffer.indexOf('\n')) >= 0) {
-                    const line = buffer.slice(0, lineEnd).trim();
-                    buffer = buffer.slice(lineEnd + 1);
-                    if (!line) continue;
-                    let msg;
-                    try { msg = JSON.parse(line); } catch (_) { continue; }
-
-                    if (msg.type === 'source_results') {
-                        _appendRows(msg.candidates || [], q);
-                    } else if (msg.type === 'source_error') {
-                        errors.push(`${msg.source}: ${msg.error}`);
-                    } else if (msg.type === 'done') {
-                        if (currentResults.length === 0) {
-                            const errorNote = errors.length
-                                ? `<div class="candidates-manual-search-empty-note">${errors.length} source${errors.length !== 1 ? 's' : ''} failed</div>`
-                                : '';
-                            resultsContainer.innerHTML = `
-                                <div class="candidates-manual-search-empty">No manual search results for "${escapeHtml(q)}"</div>
-                                ${errorNote}`;
-                        } else {
-                            _setStatus(`${currentResults.length} result${currentResults.length !== 1 ? 's' : ''}`);
-                        }
-                    }
-                }
-            }
-        } catch (err) {
-            if (err.name === 'AbortError') return;
-            console.error('Manual search failed:', err);
-            _setError('Search request failed');
-        } finally {
-            inFlight = false;
-            button.textContent = originalLabel;
-            updateButtonState();
-        }
-    };
-
-    input.addEventListener('input', updateButtonState);
-    input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !button.disabled) {
-            e.preventDefault();
-            runSearch();
-        }
-    });
-    button.addEventListener('click', runSearch);
-
-    updateButtonState();
-}
-
-async function downloadCandidate(taskId, candidate, trackName) {
-    if (!await showConfirmDialog({ title: 'Download File', message: `Download this file as "${trackName}"?\n\n${candidate.filename?.split(/[/\\]/).pop() || 'Unknown file'}\nfrom ${candidate.username || 'Unknown user'}`, confirmText: 'Download' })) return;
-    try {
-        const resp = await fetch(`/api/downloads/task/${encodeURIComponent(taskId)}/download-candidate`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(candidate)
-        });
-        const result = await resp.json();
-        if (result.success) {
-            closeCandidatesModal();
-            showToast(result.message || 'Download initiated', 'success');
-        } else {
-            showToast(`Failed: ${result.error}`, 'error');
-        }
-    } catch (err) {
-        console.error('Error initiating manual download:', err);
-        showToast('Failed to initiate download', 'error');
-    }
+    window.openDownloadTaskInspector(taskId, track || {});
 }
 
 async function approveQuarantineFromDownloadRow(button) {
@@ -3300,14 +3038,6 @@ async function approveQuarantineFromDownloadRow(button) {
 // Quarantine actions (Listen / Accept & Import / Search) now live in the
 // track-detail modal (static/track-detail.js), which a quarantined row opens
 // via _ensureCandidatesClickListener + dataset.detailOpen.
-
-function closeCandidatesModal() {
-    const overlay = document.getElementById('candidates-modal-overlay');
-    if (overlay) {
-        overlay.classList.remove('visible');
-        setTimeout(() => overlay.remove(), 300);
-    }
-}
 
 function _downloadModalBundleProgressPercent(bundle) {
     if (!bundle) return 0;
@@ -3392,6 +3122,8 @@ function processModalStatusUpdate(playlistId, data) {
     // This function contains ALL the existing polling logic from startModalDownloadPolling
     // Extracted so it can be called from both individual and batched polling
     const process = activeDownloadProcesses[playlistId];
+    // once this update is through, whatever way it ends
+    queueMicrotask(() => refreshWhenReadyButton(playlistId));
     if (!process) {
         console.debug(`⚠️ [Status Update] No process found for ${playlistId}, skipping update`);
         return;
@@ -3615,6 +3347,8 @@ function processModalStatusUpdate(playlistId, data) {
                             statusText += ' <span class="verif-badge verif-ok" title="AcoustID verified: audio fingerprint matches the expected track.">✔</span>';
                         } else if (task.verification_status === 'human_verified') {
                             statusText += ' <span class="verif-badge verif-human" title="Human verified: you confirmed this file is the right track.">🛡✔</span>';
+                        } else if (task.verification_status === 'id_matched') {
+                            statusText += ' <span class="verif-badge verif-human" title="Matched by ID: AcoustID has no entry for this song, and its MusicBrainz ID and length match.">✔</span>';
                         }
                         completedCount++;
                         break;
@@ -3682,11 +3416,14 @@ function processModalStatusUpdate(playlistId, data) {
                     statusEl.dataset.taskId = task.task_id;
                     statusEl.dataset.detailOpen = '1';
                     _ensureCandidatesClickListener(statusEl);
-                } else if (task.status === 'not_found' || task.status === 'failed' || task.status === 'cancelled') {
+                } else if ((task.status === 'not_found' || task.status === 'failed' || task.status === 'cancelled')
+                    && ((isQuarantinedTask && task.quarantine_entry_id) || _mayRetryDownloadTask())) {
                     // Clickable to recover: quarantined -> track-detail modal
                     // (Listen / Accept / Search); plain failed/not-found ->
                     // straight to the search modal. detailOpen is set/cleared
                     // each render so a row that changes kind stays correct.
+                    // A member can't retry a task, so a plain failed row
+                    // isn't clickable for them (#2751).
                     statusEl.classList.add('has-candidates');
                     statusEl.dataset.taskId = task.task_id;
                     if (isQuarantinedTask && task.quarantine_entry_id) {
@@ -5030,6 +4767,7 @@ window.addEventListener('ss:webui-profile-context-changed', function () {
 });
 
 function _notifResetForProfile() {
+    _activityJobs = { running: 0, jobs: [] };
     _notifState.history = [];
     _notifState.unreadCount = 0;
     _notifState.pending = [];
@@ -5105,6 +4843,7 @@ const _notifGlyphs = {
     down: _NOTIF_SVG('<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>'),
     clock: _NOTIF_SVG('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
     chip: _NOTIF_SVG('<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>'),
+    jobs: _NOTIF_SVG('<path d="M4 6h10M4 12h16M4 18h7"/><circle cx="18" cy="6" r="2"/><circle cx="15" cy="18" r="2"/>'),
 };
 // what each kind is called where a symbol alone would not say it
 const _NOTIF_KIND_LABEL = { success: 'Done', error: 'Problem', warning: 'Warning', info: 'Info' };
@@ -5774,7 +5513,7 @@ function _adminTasksActive() {
 
 function _updateOverlayBell() {
     const btn = document.getElementById('notif-bell-btn');
-    if (btn) btn.classList.toggle('notif-bell-working', _adminTasksActive() || _musicTasksActive());
+    if (btn) btn.classList.toggle('notif-bell-working', _adminTasksActive() || _musicTasksActive() || _activityTasksActive());
     _ensureTaskPolling();
 }
 
@@ -5783,7 +5522,7 @@ function _updateOverlayBell() {
 // strand an Active card in its last "running" state. Stops itself when idle.
 let _taskPollTimer = null;
 function _ensureTaskPolling() {
-    const active = _adminTasksActive() || _musicTasksActive();
+    const active = _adminTasksActive() || _musicTasksActive() || _activityTasksActive();
     if (active && !_taskPollTimer) {
         _taskPollTimer = setInterval(_seedNotifTasks, 12000);
     } else if (!active && _taskPollTimer) {
@@ -5975,6 +5714,10 @@ function _patchOverlayActive() {
 // ("Fetching full discography...") is said once, not kept (#2191)
 // opts.action = { label, page } or { label, run } gives the note one thing to
 // do, on the toast and in the panel
+// opts.duration is how long it stands, opts.onClose runs once when it leaves
+// (its clock, a click, a fourth toast): src/platform/undo.ts. such a toast is
+// never dropped as a repeat, somebody waits for it to close
+// true when it is on screen
 const _TOAST_MAX = 3;                       // more than this and the bell counts, the screen does not fill
 const _TOAST_MS = { success: 3800, info: 3800, warning: 6000, error: 8000 };
 
@@ -5982,8 +5725,18 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     const toastKey = `${type}:${message}`;
     const now = Date.now();
 
-    // Deduplication — suppress identical toasts within 5 seconds
-    if (_recentToastKeys.has(toastKey) && now - _recentToastKeys.get(toastKey) < 5000) return;
+    // Deduplication — suppress identical toasts within 5 seconds. one somebody
+    // waits for (onClose) always stands. one with a button is about something
+    // new (its Undo undoes this edit, not the last one), so it takes the
+    // standing one's place instead
+    const onClose = opts && typeof opts.onClose === 'function' ? opts.onClose : null;
+    const again = _recentToastKeys.has(toastKey) && now - _recentToastKeys.get(toastKey) < 5000;
+    if (again && !onClose) {
+        if (!(opts && opts.action && opts.action.label)) return false;
+        document.querySelectorAll('#toast-container .toast-compact').forEach((el) => {
+            if (el.dataset.key === toastKey) _dismissToast(el);
+        });
+    }
     _recentToastKeys.set(toastKey, now);
     for (const [k, t] of _recentToastKeys) { if (now - t > 10000) _recentToastKeys.delete(k); }
 
@@ -6003,7 +5756,7 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     }
 
     const container = document.getElementById('toast-container');
-    if (!container) return;
+    if (!container) return false;
 
     // up to three stand, newest nearest the bell. a fourth takes the oldest's
     // place: the count on the bell is what says there were more
@@ -6013,6 +5766,7 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     const kind = _notifIcons[type] ? type : 'info';
     const toast = document.createElement('div');
     toast.className = `toast-compact toast-${kind}`;
+    toast.dataset.key = toastKey;
     toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
     toast.innerHTML = `<span class="toast-compact-icon">${_notifIcons[kind]}</span>`
         + `<span class="toast-compact-msg">${_notifMessageHTML(message)}</span>`;
@@ -6029,7 +5783,7 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     else if (helpSection) addButton('Learn more', () => { if (typeof navigateToDocsSection === 'function') navigateToDocsSection(helpSection); });
 
     // the line along the bottom is the time left. it stops while you point at it
-    const life = (_TOAST_MS[kind] || 3800) + (helpSection || action ? 1500 : 0);
+    const life = (opts && opts.duration) || (_TOAST_MS[kind] || 3800) + (helpSection || action ? 1500 : 0);
     const timer = document.createElement('span');
     timer.className = 'toast-compact-timer';
     timer.style.animationDuration = life + 'ms';
@@ -6043,16 +5797,19 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
         toast._fallback = setTimeout(() => _dismissToast(toast), life);
     });
     toast.onclick = () => _dismissToast(toast);
+    toast._onClose = onClose;
 
     container.appendChild(toast);
     requestAnimationFrame(() => toast.classList.add('toast-enter'));
     _notifState.currentToast = toast;
+    return true;
 }
 
 function _dismissToast(toast) {
     if (!toast || toast.classList.contains('toast-exit')) return;
     clearTimeout(toast._fallback);
     toast.classList.add('toast-exit');
+    if (toast._onClose) toast._onClose();
     setTimeout(() => { toast.remove(); }, 260);
     if (_notifState.currentToast === toast) _notifState.currentToast = null;
 }
@@ -6261,6 +6018,105 @@ function toggleNotifPanel() {
     }
 }
 
+// ── the Activity view (#2769) ───────────────────────────────────────────────
+// every job system's running jobs, in one list (/api/jobs, core/activity):
+// a member's own, an admin's every one. the bell glows while any runs, counts
+// them on its Activity button, and pins a card for the ones it has no card of
+// its own for (indexing a games collection, syncing catalogs, the backup
+// download, the library upgrade). the button and "See all" open the Activity
+// drawer (src/features/activity), which shows them all with their history.
+// a page load reads the list once, so a job started before a refresh lights
+// the bell again; the server's 'jobs:changed' nudge (core.js) reads it again.
+// only what goes on by itself (running, queued, cancelling) lights the bell and
+// keeps it polling: a paused or interrupted job waits for someone, so it sits
+// under "Needs you" and costs nothing until it is resumed.
+const _ACTIVITY_PINNED = ['games', 'backup', 'library-upgrade'];
+const _ACTIVITY_WAITING = ['paused', 'interrupted'];
+let _activityJobs = { running: 0, waiting: 0, jobs: [] };
+let _activitySeedTimer = null;
+let _activityAsk = 0;
+
+function _activityTasksActive() {
+    return (_activityJobs.running || 0) > 0;
+}
+
+function _activityButtonTitle() {
+    const n = _activityJobs.running || 0;
+    return n ? `Activity: ${n} ${n === 1 ? 'job' : 'jobs'} running` : 'Activity: running jobs and recent history';
+}
+
+function _activitySaw(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    const jobs = Array.isArray(payload.active) ? payload.active : [];
+    // the server's count, never the list's length: the list has paused jobs too
+    _activityJobs = { running: Number(payload.running) || 0, waiting: Number(payload.waiting) || 0, jobs };
+    const bell = document.getElementById('notif-bell-btn');
+    if (bell) bell.title = _activityJobs.running ? `Notifications · ${_activityButtonTitle().replace('Activity: ', '')}` : 'Notifications';
+    const btn = document.querySelector('#notif-panel [data-notif-jobs]');
+    if (btn) { btn.title = _activityButtonTitle(); btn.setAttribute('aria-label', _activityButtonTitle()); }
+    _updateOverlayBell();
+    _patchOverlayActive();
+}
+
+// several nudges in a row (a job's start, its first checkpoint) read once
+function _seedActivityJobs() {
+    if (_activitySeedTimer) return;
+    _activitySeedTimer = setTimeout(() => {
+        _activitySeedTimer = null;
+        const ask = ++_activityAsk;
+        fetch('/api/jobs?history=0', { headers: { Accept: 'application/json' } })
+            .then(r => (r.ok ? r.json() : null))
+            .then(d => { if (d && ask === _activityAsk) _activitySaw(d); })
+            .catch(() => {});
+    }, 250);
+}
+
+// "ran 45m": how long a job that waits had run before it stopped
+function _activityRan(seconds) {
+    const s = Math.max(0, Math.round(Number(seconds) || 0));
+    if (s < 60) return `ran ${s}s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `ran ${m}m`;
+    return `ran ${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function _activityCardHTML(j, waiting) {
+    const p = j.progress;
+    const pct = p && p.total ? (Number(p.done) / Number(p.total)) * 100 : null;
+    const bits = [waiting ? (j.state === 'interrupted' ? 'Stopped by a restart' : 'Paused') : j.phase, j.scope]
+        .filter(Boolean).map(_escToast);
+    if (p && p.total && p.unit !== 'bytes' && p.unit !== '%') {
+        bits.push(`${Math.round(p.done).toLocaleString()} / ${Math.round(p.total).toLocaleString()} ${_escToast(p.unit || '')}`.trim());
+    }
+    if (waiting && j.elapsed_s) bits.push(_activityRan(j.elapsed_s));
+    // the line ellipsizes in its own span, so the link at its end never clips
+    const line = `<span class="notif-active-line">${bits.join(' · ') || _escToast(j.type)}</span>`;
+    return _taskCardHTML(j.title || j.type, pct, line, waiting ? 'done' : '',
+        `<button type="button" class="notif-active-link" onclick="_openJobsActivity()">${waiting ? 'Resume in Activity' : 'Open Activity'}</button>`);
+}
+
+// the running jobs the bell has no card of its own for
+function _activityActiveHTML() {
+    return (_activityJobs.jobs || [])
+        .filter(j => _ACTIVITY_PINNED.includes(j.source) && !_ACTIVITY_WAITING.includes(j.state))
+        .map(j => _activityCardHTML(j, false)).join('');
+}
+
+// every job that waits for someone (paused, cut off by a restart), any source
+function _activityWaitingHTML() {
+    return (_activityJobs.jobs || []).filter(j => _ACTIVITY_WAITING.includes(j.state))
+        .map(j => _activityCardHTML(j, true)).join('');
+}
+
+function _openJobsActivity(tab) {
+    _closeNotifPanel();
+    if (window.SoulSyncJobs) window.SoulSyncJobs.open(tab);
+}
+
+window.SoulSyncJobsBell = { saw: _activitySaw };
+window.addEventListener('ss:jobs-changed', _seedActivityJobs);
+window.addEventListener('ss:webui-profile-context-changed', _seedActivityJobs);
+
 // ── running now ──────────────────────────────────────────────────────────────
 // Every long job pins a row here. Three show; the rest fold under one line, so
 // a busy night does not push the notes off the panel.
@@ -6269,6 +6125,7 @@ const _NOTIF_JOBS_SHOWN = 3;
 // what Running now asks the server for. a member asks for their own things
 // only: the server's jobs answer an admin alone (#2170)
 function _seedNotifTasks() {
+    _seedActivityJobs();
     _seedMusicAutomationTask();
     _seedMusicDownloadTask();
     _seedLastfmImportTask();
@@ -6285,19 +6142,29 @@ function _seedNotifTasks() {
 function _renderActiveHost() {
     const host = document.querySelector('#notif-panel [data-notif-active-host]');
     if (!host) return;
-    const cards = _musicActiveHTML() + (_notifViewerIsAdmin()
+    const cards = _musicActiveHTML() + _activityActiveHTML() + (_notifViewerIsAdmin()
         ? _overlayActiveHTML() + _colSyncActiveHTML() + _colArtActiveHTML() + _videoBulkActiveHTML()
         : '');
+    const waiting = _activityWaitingHTML();
     const scratch = document.createElement('div');
     scratch.innerHTML = cards;
     const jobs = Array.from(scratch.children);
-    if (!jobs.length) { host.innerHTML = ''; return; }
-    const open = !!_notifState.jobsOpen;
-    const extra = Math.max(0, jobs.length - _NOTIF_JOBS_SHOWN);
-    jobs.forEach((job, i) => { if (!open && i >= _NOTIF_JOBS_SHOWN) job.classList.add('notif-active--folded'); });
-    host.innerHTML = `<div class="notif-section"><span>Running now</span><b>${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}</b></div>`
-        + jobs.map(j => j.outerHTML).join('')
-        + (extra ? `<button type="button" class="notif-active-more" onclick="_toggleNotifJobs()">${open ? 'Show fewer' : `and ${extra} more running`}</button>` : '');
+    if (!jobs.length && !waiting) { host.innerHTML = ''; return; }
+    let html = '';
+    if (jobs.length) {
+        const open = !!_notifState.jobsOpen;
+        const extra = Math.max(0, jobs.length - _NOTIF_JOBS_SHOWN);
+        jobs.forEach((job, i) => { if (!open && i >= _NOTIF_JOBS_SHOWN) job.classList.add('notif-active--folded'); });
+        html += `<div class="notif-section"><span>Running now</span><b>${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}</b>`
+            + `<button type="button" class="notif-active-link" onclick="_openJobsActivity()">See all</button></div>`
+            + jobs.map(j => j.outerHTML).join('')
+            + (extra ? `<button type="button" class="notif-active-more" onclick="_toggleNotifJobs()">${open ? 'Show fewer' : `and ${extra} more running`}</button>` : '');
+    }
+    if (waiting) {
+        const n = (_activityJobs.jobs || []).filter(j => _ACTIVITY_WAITING.includes(j.state)).length;
+        html += `<div class="notif-section"><span>Needs you</span><b>${n} ${n === 1 ? 'job' : 'jobs'}</b></div>` + waiting;
+    }
+    host.innerHTML = html;
 }
 
 // ── working in the background ────────────────────────────────────────────────
@@ -6512,6 +6379,7 @@ function _openNotifPanel() {
         <div class="notif-panel-header">
             <span class="notif-panel-title">Notifications</span>
             <span class="notif-health" data-notif-health>${_notifHealthHTML()}</span>
+            <button class="notif-icon-btn" type="button" data-notif-jobs onclick="_openJobsActivity()" title="${_activityButtonTitle()}" aria-label="${_activityButtonTitle()}">${_notifGlyphs.jobs}</button>
             <button class="notif-icon-btn" type="button" onclick="_openNotifHistory()" title="History" aria-label="History">${_notifGlyphs.history}</button>
             <button class="notif-icon-btn" type="button" data-notif-clear onclick="_clearNotifHistory()" title="Clear this list" aria-label="Clear this list">${_notifGlyphs.clear}</button>
         </div>

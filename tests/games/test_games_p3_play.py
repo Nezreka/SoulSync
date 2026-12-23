@@ -279,6 +279,16 @@ def test_webrtc_signaling_and_hls_segment_serving(
     host = library.sessions.get_host(sid)
     assert host is not None
     host.hls_dir = hls_dir
+    manifest = hls_dir / "index.m3u8"
+    live = manifest.read_text()
+    manifest.unlink()
+    assert host.hls_playlist_m3u8(timeout=0) is None
+    manifest.write_text(live + "#EXT-X-ENDLIST\n")
+    assert host.hls_playlist_m3u8(timeout=0) is None
+    manifest.write_text(live.replace("seg_00000", "seg_00001"))
+    assert host.hls_playlist_m3u8(timeout=0) is None
+    manifest.write_text(live.replace("#EXTM3U", "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0"))
+    assert "#EXT-X-MEDIA-SEQUENCE:0" in host.hls_playlist_m3u8(timeout=0)
 
     app = Flask(__name__)
     app.secret_key = "test"
@@ -304,6 +314,24 @@ def test_webrtc_signaling_and_hls_segment_serving(
     )
     assert sim_offer.status_code == 503
     assert sim_offer.get_json()["simulated"] is True
+
+    # the Android app's sound in a stream of its own: the ask reaches the host
+    seen = {}
+    real = host.negotiate_webrtc_offer
+
+    def spy(sdp, sdp_type="offer", ice_servers=None, audio_sync=True, native_sync=False, port_range=None):
+        seen["native_sync"] = native_sync
+        seen["audio_sync"] = audio_sync
+        return real(sdp, sdp_type, ice_servers=ice_servers, audio_sync=audio_sync, native_sync=native_sync,
+                    port_range=port_range)
+
+    monkeypatch.setattr(host, "negotiate_webrtc_offer", spy)
+    client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={"sdp": "v=0\r\n", "audio_sync": False})
+    assert seen["audio_sync"] is False
+    client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={"sdp": "v=0\r\n"})
+    assert seen == {"audio_sync": True, "native_sync": False}
+    client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={"sdp": "v=0\r\n", "native_sync": True})
+    assert seen == {"audio_sync": True, "native_sync": True}
 
     ice = client.post(
         f"/api/games/sessions/{sid}/webrtc/ice",

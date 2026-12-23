@@ -8,7 +8,7 @@ Cartridge vs disc strategy (docs/design-games.md §5):
 - **Cartridge systems** (SNES, NES, GBA, N64, Genesis, ...): runs single-title
   queries AND cartridge full-set queries (No-Intro sets) so the pipeline can
   grab a full set and extract only wanted titles.
-- **Disc systems** (PS1/PS2/GameCube/Dreamcast/Saturn/Sega CD/PSP): runs
+- **Disc systems** (PS1/PS2/PS3/Xbox/Xbox 360/GameCube/Dreamcast/Saturn/Sega CD/PSP): runs
   single-title queries ONLY. Redump full sets are hundreds of GB to TBs and
   are explicitly rejected.
 - **Soulseek (slskd)**: first-class acquisition source alongside Prowlarr
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -29,6 +30,8 @@ import requests
 
 from core.games.organization import clean_game_title
 from core.games.systems import (
+    ARCHIVE_EXTS,
+    SYSTEM_SPECS,
     allows_set_extraction,
     is_disc_system,
     is_system_excluded,
@@ -47,7 +50,7 @@ _UNSAFE_EXTS = frozenset({
 })
 
 _SET_PACK_RE = re.compile(
-    r"(?i)(?:\b(?:no[-.\s_]?intro|redump|rom\s*set|romset|full\s*set|complete\s*set|"
+    r"(?i)(?:\b(?:rom\s*set|romset|full\s*set|complete\s*set|"
     r"complete\s*rom|goodset|good(?:snes|nes|gba|gbx|n64|gen)|all\s*roms|"
     r"1g1r\s*(?:set|pack|collection)|full\s*collection|complete\s*collection|"
     r"mega\s*pack|rom\s*pack|game\s*pack|series\s*pack|franchise\s*pack|"
@@ -62,6 +65,12 @@ _SET_PACK_RE = re.compile(
 _SOFT_BUNDLE_RE = re.compile(r"(?i)\b(?:collection|bundle|pack)\b")
 
 _BAD_DUMP_TITLE_RE = re.compile(r"\[(?:b\d*|h[^\]]*|t\d*|T[+-][^\]]*)\]", re.IGNORECASE)
+# a fan patch of the game ("The Legend of Zelda [Relocalized] (North America)"):
+# never in a DAT, so it can never verify
+_FAN_PATCH_RE = re.compile(
+    r"[\[(][^\])]*\b(?:relocali[sz]ed|hack(?:ed)?|translat(?:ed|ion)|fan[\s_-]*patch|patched)\b[^\])]*[\])]",
+    re.IGNORECASE,
+)
 _CHD_HINT_RE = re.compile(r"(?i)(?:\.chd\b|\bchd\b)")
 _ISO_HINT_RE = re.compile(r"(?i)(?:\.(?:iso|bin|cue|img|gdi|gcm|pbp|ccd|ecm|mdf|mds)\b|\b(?:iso|bin/cue|bin\+cue|pbp)\b)")
 _RVZ_HINT_RE = re.compile(r"(?i)(?:\.rvz\b|\brvz\b)")
@@ -73,7 +82,12 @@ _NON_GAME_MEDIA_RE = re.compile(
     r"\b(?:2160p|1080p|720p|480p|WEB-DL|WEBRip|BluRay|BDRip|BRRip|HDRip|HDTV|DVDRip|"
     r"x264|x265|H\.?264|H\.?265|HEVC|REMUX|AMZN|NF|DSNP|HMAX|PCOK|ATVP)\b|"
     r"\b(?:OST|Original\s+Soundtrack|Soundtrack|FLAC|320kbps|V0|MP3|Audiobook|EPUB|PDF|CBR|CBZ)\b|"
-    r"\.(?:mkv|mp4|avi|mov|m4v|flac|mp3|ogg|wav|m4a|epub|pdf|cbr|cbz)\b)"
+    r"\.(?:mkv|mp4|avi|mov|m4v|flac|mp3|ogg|wav|m4a|epub|pdf|cbr|cbz)\b|"
+    # game music rips share a game's exact name and console tag: VGMPP / hcs64
+    # packs, "[MUSIC RIPS ONLY_NOT ROMS]", "Nintendo Music (Tracks)", "[Nintendo AFC]"
+    # (Twilight Princess, Wind Waker, SSX 3 and RE4 were grabbed as games)
+    r"\b(?:VGMPP|VGM|hcs64|BGM|music[\s_-]*rips?|not[\s_-]*roms|nintendo[\s_-]*music|"
+    r"sound[\s_-]*tracks?|game[\s_-]*music)\b|\(tracks\)|\b(?:nintendo|ea)?[\s_-]*afc\])"
 )
 
 # Platform fingerprints used to reject releases explicitly tagged for a DIFFERENT
@@ -89,17 +103,24 @@ _PLATFORM_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ps5", re.compile(r"(?i)(?<![a-z0-9])(?:ps5|playstation\s*5|ppsa[-_ ]?\d{5})(?![a-z0-9])")),
     ("psp", re.compile(r"(?i)(?<![a-z0-9])(?:psp|playstation\s*portable|ppsspp|u[lc](?:us|es|js)[-_ ]?\d{5})(?![a-z0-9])")),
     ("vita", re.compile(r"(?i)(?<![a-z0-9])(?:ps\s*vita|psvita|vita)(?![a-z0-9])")),
-    ("xbox", re.compile(r"(?i)(?<![a-z0-9])(?:xbox|x360|xbox\s*360|xbox\s*one|xsx)(?![a-z0-9])")),
+    ("xbox360", re.compile(r"(?i)(?<![a-z0-9])(?:x360|xbox[\s_-]*360)(?![a-z0-9])")),
+    ("xbox-one", re.compile(r"(?i)(?<![a-z0-9])(?:xbox[\s_-]*(?:one|series)|xsx)(?![a-z0-9])")),
+    ("xbox", re.compile(r"(?i)(?<![a-z0-9])xbox(?![\s_-]*(?:360|one|series)|[a-z0-9])")),
     ("switch", re.compile(r"(?i)(?<![a-z0-9])(?:nintendo\s*switch|nsw|nsp|xci|ryujinx|yuzu)(?![a-z0-9])")),
-    ("wiiu", re.compile(r"(?i)(?<![a-z0-9])(?:wii\s*u|wiiu|cemu)(?![a-z0-9])")),
-    ("wii", re.compile(r"(?i)(?<![a-z0-9])(?:wii|wbfs)(?![a-z0-9])")),
+    ("wiiu", re.compile(r"(?i)(?<![a-z0-9])(?:wii[\s._-]*u|cemu)(?![a-z0-9])")),
+    ("wii", re.compile(r"(?i)(?<![a-z0-9])(?:wii(?![\s._-]*u\b)|wbfs)(?![a-z0-9])")),
     ("3ds", re.compile(r"(?i)(?<![a-z0-9])(?:3ds|cia|citra)(?![a-z0-9])")),
     ("gc", re.compile(r"(?i)(?<![a-z0-9])(?:gamecube|gcn|ngc)(?![a-z0-9])")),
     ("dc", re.compile(r"(?i)(?<![a-z0-9])(?:dreamcast)(?![a-z0-9])")),
     ("saturn", re.compile(r"(?i)(?<![a-z0-9])(?:sega\s*saturn|saturn)(?![a-z0-9])")),
     ("snes", re.compile(r"(?i)(?<![a-z0-9])(?:snes|super\s*nintendo|super\s*famicom)(?![a-z0-9])")),
-    ("nes", re.compile(r"(?i)(?<![a-z0-9])(?:nes|famicom)(?![a-z0-9])")),
+    ("nes", re.compile(r"(?i)(?<![a-z0-9])(?:nes|(?<!super )famicom|(?<!super )nintendo entertainment system)(?![a-z0-9])")),
     ("n64", re.compile(r"(?i)(?<![a-z0-9])(?:n64|nintendo\s*64)(?![a-z0-9])")),
+    ("gb", re.compile(r"(?i)(?<![a-z0-9])(?:gb|game\s*boy(?!\s*(?:advance|color)))(?![a-z0-9])")),
+    ("sms", re.compile(r"(?i)\b(?:sms|master system)\b")),
+    ("gg", re.compile(r"(?i)\b(?:gg|game gear)\b")),
+    ("pce", re.compile(r"(?i)\b(?:pc engine|pce|tg16|turbografx-?16)\b")),
+    ("atari2600", re.compile(r"(?i)\batari\s*2600\b")),
     ("gba", re.compile(r"(?i)(?<![a-z0-9])(?:gba|game\s*boy\s*advance)(?![a-z0-9])")),
     ("gbc", re.compile(r"(?i)(?<![a-z0-9])(?:gbc|game\s*boy\s*color)(?![a-z0-9])")),
     ("nds", re.compile(r"(?i)(?<![a-z0-9])(?:nds|nintendo\s*ds)(?![a-z0-9])")),
@@ -109,19 +130,20 @@ _PLATFORM_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 # Tokens that are harmless release metadata (not sequel/spin-off words) when checking
 # if a release adds a sequel number or subtitle that wasn't in the wanted game title.
-_SEQUEL_NUM_RE = re.compile(r"^(?:[2-9]|1[0-9]|ii|iii|iv|vi|vii|viii|ix|x)$", re.IGNORECASE)
 _EDITION_NOISE = frozenset({
     "usa", "us", "eur", "eu", "europe", "jpn", "jp", "japan", "world", "aus", "australia",
     "ntsc", "pal", "en", "fr", "de", "es", "it", "pt", "multi", "multi5", "multi3",
     "rev", "v1", "v2", "disc", "disk", "cd", "track", "redump", "nointro", "intro",
     "chd", "iso", "bin", "cue", "img", "pbp", "rvz", "zip", "7z", "rar", "rom", "roms",
-    "ps1", "psx", "psone", "ps2", "psp", "snes", "nes", "n64", "gba", "gbc", "gb", "nds",
+    "playstation1", "playstation2", "playstation3", "nintendo64", "wii", "ps1", "psx", "psone", "ps2", "psp", "snes", "nes", "n64", "gba", "gbc", "gb", "nds",
     "gc", "gcn", "gamecube", "dc", "dreamcast", "saturn", "genesis", "megadrive", "mega",
+    "ps3", "xbox", "xbox360", "x360", "microsoft", "jtag", "rgh", "xiso",
     # scene release tags: not a subtitle ("Twisted Metal 2 repack" isn't a spin-off)
     "repack", "proper", "rerip", "internal",
     "drive", "sega", "sony", "playstation", "nintendo", "greatest", "hits", "platinum",
     "classics", "edition", "collection", "complete", "retail", "dump", "verified", "slus",
     "scus", "sles", "slps", "sces", "ucus", "ulus", "full", "eng", "english",
+    "blus", "bles", "bljs", "bcus", "bces", "bcjs", "bcas", "blas",
 })
 
 _REGION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -160,6 +182,7 @@ class GameSearchCandidate:
     score: float = 0.0
     accepted: bool = True
     reject_reason: str | None = None
+    ps3_category: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -167,6 +190,7 @@ class GameSearchCandidate:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> GameSearchCandidate:
         return cls(
+            ps3_category=bool(raw.get("ps3_category")),
             source=str(raw.get("source") or "torrent"),
             release_title=str(raw.get("release_title") or ""),
             ref_key=str(raw.get("ref_key") or ""),
@@ -193,16 +217,21 @@ def search_words(text: str) -> str:
     return " ".join(_SEARCH_PUNCT_RE.sub(" ", raw).split()) or raw
 
 
-def detect_set_pack(title: str, *, game_name: str | None = None) -> bool:
+def detect_set_pack(title: str, *, game_name: str | None = None, system_code: str = "") -> bool:
     """True when a release title describes a multi-game ROM set / franchise bundle."""
     text = str(title or "")
+    # No-Intro and Redump are also labels on individual dumps. Only infer
+    # a set from a bare catalog label plus a system name, never a game title.
+    if _NO_INTRO_RE.search(text):
+        label = re.sub(r"[\s._-]+", " ", _NO_INTRO_RE.sub("", text)).strip()
+        if any(label.casefold() == alias.casefold() for alias in search_aliases_for(system_code)):
+            return True
+    if game_name:
+        # A collection can itself be the requested game.
+        text = re.sub(re.escape(clean_game_title(game_name)), " ", text, flags=re.I)
     if _SET_PACK_RE.search(text):
         return True
-    if _SOFT_BUNDLE_RE.search(text):
-        # Don't flag when the game's own canonical name includes "Collection" / "Pack".
-        if not game_name or not _SOFT_BUNDLE_RE.search(str(game_name)):
-            return True
-    return False
+    return bool(_SOFT_BUNDLE_RE.search(text))
 
 
 def detect_region(title: str) -> str | None:
@@ -241,9 +270,11 @@ def is_unsafe_filename(name: str | None) -> bool:
     return _ext_of(name) in _UNSAFE_EXTS
 
 
-def _title_tokens(text: str) -> set[str]:
-    cleaned = re.sub(r"[^a-z0-9]+", " ", str(text or "").lower())
-    return {tok for tok in cleaned.split() if len(tok) >= 2}
+def _title_tokens(text: str) -> list[str]:
+    folded = unicodedata.normalize("NFKD", text.casefold())
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    words = re.findall(r"[^\W_]+", folded)
+    return [str(_ROMAN.get(word, word)) if i else word for i, word in enumerate(words)]
 
 
 def _canonical_sys(system_code: str) -> str:
@@ -256,13 +287,18 @@ def _canonical_sys(system_code: str) -> str:
         "dreamcast": "dc",
         "megadrive": "genesis",
         "md": "genesis",
+        "x360": "xbox360",
+        "playstation3": "ps3",
     }.get(raw, raw)
 
 
 def _detected_platforms(text: str) -> set[str]:
+    # DAT edition labels describe the release, not its ROM format.
+    text = re.sub(r"(?i)\(gamecube edition\)", " ", text)
+    normalized = re.sub(r"[\s._-]+", " ", text)
     found: set[str] = set()
     for code, pat in _PLATFORM_MARKERS:
-        if pat.search(text):
+        if pat.search(normalized) or (code.startswith("ps") and pat.search(text)):
             found.add(code)
     return found
 
@@ -272,12 +308,16 @@ def _conflicts_with_platform(release_title: str, filename: str | None, system_co
     target = _canonical_sys(system_code)
     combined = f"{release_title or ''} {filename or ''}"
     found = _detected_platforms(combined)
-    if not found or target in found:
-        return False
-    # Special case: "Sony - PlayStation" folder sometimes matches only via full name
-    if target == "psx" and re.search(r"(?i)\bplaystation\b(?!\s*[2345p]|\s*portable|\s*vita)", combined):
-        return False
-    return True
+    # A parent folder can name the target even when the file says otherwise.
+    if found - {target}:
+        return True
+    ext = _ext_of(filename or release_title)
+    return target in _KNOWN_SYSTEMS and ext in _GAME_EXTENSIONS and ext not in valid_extensions_for(target)
+
+
+_KNOWN_SYSTEMS = frozenset(spec.code for spec in SYSTEM_SPECS)
+_GAME_EXTENSIONS = frozenset(ext for spec in SYSTEM_SPECS for ext in spec.extensions)
+_FILE_EXTENSIONS = _GAME_EXTENSIONS | ARCHIVE_EXTS
 
 
 def _confirms_target_platform(release_title: str, filename: str | None, system_code: str) -> bool:
@@ -293,52 +333,20 @@ def _confirms_target_platform(release_title: str, filename: str | None, system_c
 
 def _strip_brackets_and_ext(text: str) -> str:
     s = str(text or "")
-    s = re.sub(r"\.[a-z0-9]{2,4}$", "", s, flags=re.IGNORECASE)
+    if _ext_of(s) in _FILE_EXTENSIONS:
+        s = s.rsplit(".", 1)[0]
     s = re.sub(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}", " ", s)
     return s
 
 
-def _has_wrong_sequel(release_title: str, game_name: str) -> bool:
-    """True when release is clearly a DIFFERENT sequel (e.g. 'Twisted Metal 2' or
-    'Twisted Metal Black' when the user asked for 'Twisted Metal')."""
-    wanted_clean = _strip_brackets_and_ext(clean_game_title(game_name))
-    rel_clean = _strip_brackets_and_ext(release_title)
-
-    wanted_words = [w.lower() for w in re.findall(r"[a-z0-9]+", wanted_clean)]
-    rel_words = [w.lower() for w in re.findall(r"[a-z0-9]+", rel_clean)]
-    if not wanted_words or not rel_words:
-        return False
-
-    # Check if the wanted title itself has a sequel number (e.g. "Twisted Metal 2")
-    wanted_nums = {w for w in wanted_words if _SEQUEL_NUM_RE.match(w)}
-    # Strip trailing 4-digit release years (1980-2030) from release words
-    rel_non_year = [w for w in rel_words if not (len(w) == 4 and w.isdigit() and 1975 <= int(w) <= 2035)]
-
-    # Find where the wanted title ends inside the release title and inspect the
-    # immediately following token(s).
-    last_wanted = wanted_words[-1]
-    for idx, tok in enumerate(rel_non_year):
-        if tok == last_wanted and set(wanted_words).issubset(set(rel_non_year[: idx + 1])):
-            tail = rel_non_year[idx + 1 :]
-            if tail:
-                nxt = tail[0]
-                # Multi-game numbered bundle like "Twisted Metal 1, 2, 3, 4"
-                if nxt == "1" and len(tail) >= 2 and tail[1] == "2":
-                    return True
-                # "Twisted Metal 2" / "Twisted Metal III" / "Twisted Metal 4" when wanted has no sequel number
-                if _SEQUEL_NUM_RE.match(nxt) and nxt not in wanted_nums:
-                    # Don't confuse "Disc 2" / "Rev 2" / "Track 2" (already handled because nxt follows title directly)
-                    return True
-                # Major spin-off/subtitle right after a short base title (e.g. "Twisted Metal Black",
-                # "Twisted Metal Head On", "Twisted Metal Small Brawl")
-                if nxt not in _EDITION_NOISE and not nxt.isdigit() and len(nxt) >= 3:
-                    # Allow serial codes like "slus00062" or "scus94..."
-                    if not re.match(r"^(?:slus|scus|sles|slps|sces|slpm)\d+", nxt):
-                        # Only reject if it's a clearly distinct subtitle word (not a system alias/format)
-                        if nxt not in wanted_words:
-                            return True
-            break
-    return False
+def _unmoved_title(game_name: str) -> str:
+    """the wanted title as a release says it: a DAT's moved article back in
+    front ("Legend of Zelda, The" is "The Legend of Zelda"). a wish for NES
+    Zelda took "Link no Bouken - The Legend of Zelda 2": the sequel checks
+    looked for "legend of zelda the" and never found it"""
+    title = _strip_brackets_and_ext(clean_game_title(game_name)).strip()
+    m = re.match(r"^(.*?),\s*(the|a|an)$", title, re.IGNORECASE)
+    return f"{m.group(2)} {m.group(1)}" if m else title
 
 
 _ROMAN = {"ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10,
@@ -348,25 +356,28 @@ _ROMAN = {"ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix"
 def _sequel_value(tok: str) -> int | None:
     """a title word as a sequel number: 2..19 or II..XIII"""
     t = tok.lower()
-    if t.isdigit():
+    if t.isdigit() and len(t) <= 2:
         n = int(t)
         return n if 2 <= n <= 19 else None
     return _ROMAN.get(t)
 
 
-def _missing_wanted_sequel(release_title: str, game_name: str) -> bool:
-    """the wanted title is a numbered sequel ("Twisted Metal 2") and the
-    release doesn't carry that number (2 or II): it's another game in the
-    series. The plain title-word check can't see it, single characters
-    aren't words there, so "Twisted Metal (USA)" matched every word"""
-    wanted_words = re.findall(r"[a-z0-9]+", _strip_brackets_and_ext(clean_game_title(game_name)).lower())
-    # the number after the first word is the sequel's ("Final Fantasy X", "Twisted Metal 2")
-    wanted_nums = {v for w in wanted_words[1:] if (v := _sequel_value(w)) is not None}
-    if not wanted_nums:
-        return False
-    rel_words = re.findall(r"[a-z0-9]+", _strip_brackets_and_ext(release_title).lower())
-    have = {v for w in rel_words if (v := _sequel_value(w)) is not None}
-    return not wanted_nums <= have
+def _alternate_sequel_query(title: str) -> str | None:
+    """Try one alternate spelling when a provider requires literal terms."""
+    words = title.split()
+    for i, word in enumerate(words[1:], start=1):
+        number = _sequel_value(word)
+        if number is None:
+            continue
+        if word.isdigit():
+            alternate = next((r.upper() for r, value in _ROMAN.items() if value == number), None)
+            if not alternate:
+                continue
+            words[i] = alternate
+        else:
+            words[i] = str(number)
+        return " ".join(words)
+    return None
 
 
 def _extra_sequel(release_title: str, game_name: str) -> bool:
@@ -374,7 +385,7 @@ def _extra_sequel(release_title: str, game_name: str) -> bool:
     carries one right after the wanted words ("Twisted Metal III", "Twisted
     Metal 4"): a later game in the series. a wish for the first game kept
     grabbing Twisted Metal III, every word of the wanted title was there"""
-    wanted_words = re.findall(r"[a-z0-9]+", _strip_brackets_and_ext(clean_game_title(game_name)).lower())
+    wanted_words = re.findall(r"[a-z0-9]+", _unmoved_title(game_name).lower())
     if not wanted_words or any(_sequel_value(w) is not None for w in wanted_words[1:]):
         return False
     rel_words = re.findall(r"[a-z0-9]+", _strip_brackets_and_ext(release_title).lower())
@@ -399,9 +410,31 @@ _PC_RELEASE_RE = re.compile(
     r"\bdodi\b|\bgog\b|\bsteam(?:rip)?\b|\belamigos\b|[-.](?:codex|skidrow|plaza|cpy|empress)\b|\.exe\b|"
     # a store build's tells: a dated version, its DLCs, a build number
     # ("Resident Evil 4 (v2026.02.03 & All DLCs)" is the PC remake)
-    r"\bv\d{4}[.-]\d{1,2}[.-]\d{1,2}\b|\ball\s+dlcs?\b|\+\s*\d*\s*dlcs?\b|\bbuild\s*\d{5,}\b",
+    r"\bv\d{4}[.-]\d{1,2}[.-]\d{1,2}\b|\ball\s+dlcs?\b|\+\s*\d*\s*dlcs?\b|\bbuild\s*\d{5,}\b|"
+    # a PS3 wish took "Final Fantasy X HD Remaster PC game with JAP voice
+    # ^^nosTEAM^^" and "Grand Theft Auto IV Complete Edition v.1.0.7.0/1.1.2.0"
+    # (Dec 17): said in words, a scene group, a four-part patch version
+    r"\bpc[\s_-]*(?:game|version|edition|release|dvd|port|repack)s?\b|\bfor\s+(?:pc|windows)\b|"
+    r"\b(?:razor1911|reloaded|prophet|hoodlum|tinyiso|darksiders|kaos|xatab|nosteam|tenoke|rune|"
+    r"flt|cpy|empress|fairlight|deviance|vitality|bat|simplex|chronos|doge|i[_-]?know|gog|codex)\b|"
+    r"\bv\.?\s?\d{1,3}\.\d{1,3}\.\d{1,4}\.\d{1,4}\b",
     re.IGNORECASE,
 )
+# a bare "PC" names the platform ("Halo PC", "Games\\PC\\..."): never a console
+# game. PC Engine / PC-FX / PC-98 are consoles of their own, so they're spared
+_BARE_PC_RE = re.compile(r"(?<![a-z0-9])pc(?![a-z0-9])(?![\s_-]*(?:engine|fx|-?\d{2}\b|cd))", re.IGNORECASE)
+_PC_FAMILY_SYSTEMS = frozenset({"pce", "pcfx", "pc88", "pc98", "pcecd", "dos", "pc", "windows", "scummvm"})
+# multiplatform consoles that share every title with the PC version: a release
+# for one must say so (a PS3 / BLUS code, "Xbox 360") or carry the Redump name
+_MARKER_REQUIRED = frozenset({"ps3", "ps4", "ps5", "xbox360", "xbox-one"})
+
+
+def _is_pc_release(text: str | None, system_code: str) -> bool:
+    """a PC game or a PC scene/repack release, for a console wish"""
+    raw = text or ""
+    if _canonical_sys(system_code) in _PC_FAMILY_SYSTEMS:
+        return False
+    return bool(_PC_RELEASE_RE.search(raw) or _BARE_PC_RE.search(raw))
 
 
 _DISC_NO_RE = re.compile(r"\b(?:disc|disk|cd)\s*[-_ ]?(\d{1,2})\b", re.IGNORECASE)
@@ -447,24 +480,45 @@ def is_nkit(text: str) -> bool:
 
 def _title_matches_game(release_title: str, game_name: str, system_code: str) -> bool:
     """Check whether a single-title release plausibly refers to the wanted game."""
-    clean = clean_game_title(game_name)
-    wanted = _title_tokens(clean)
+    wanted = _title_tokens(_unmoved_title(game_name))
     if not wanted:
-        return True
-    have = _title_tokens(release_title)
-    overlap = wanted & have
-    # Require strong token overlap (all tokens for short 1-2 word titles, >=75% for longer).
-    if len(wanted) <= 2:
-        if overlap != wanted:
-            return False
-    elif (len(overlap) / len(wanted)) < 0.75:
         return False
-    if _missing_wanted_sequel(release_title, game_name) or _extra_sequel(release_title, game_name):
-        return False
-    return not _has_wrong_sequel(release_title, game_name)
+    # A platform number is not a sequel.
+    release = re.sub(r"(?i)\b(playstation|xbox|nintendo)[\s._-]+(360|64|[1-5])\b",
+                     r"\1\2", release_title)
+    release = _NO_INTRO_RE.sub(" ", release)
+    have = _title_tokens(_unmoved_title(release))
+    # Paired remasters can spell out the companion installment (X / X-2).
+    if "remaster" in wanted and "remaster" in have and have[:len(wanted)] != wanted:
+        for i in range(1, len(have) - 1):
+            if have[i - 1].isdigit() and have[i:i + 2] == [have[i - 1], "2"]:
+                have = have[:i] + have[i + 2:]
+                break
+    # As in music matching, require the base title before scoring quality.
+    # A 75% overlap can lose the one word distinguishing two installments.
+    n = len(wanted)
+    for i in range(len(have) - n + 1):
+        if have[i:i + n] != wanted:
+            continue
+        prefix = have[:i]
+        if any(word not in _EDITION_NOISE and not word.isdigit()
+               and not _detected_platforms(word) for word in prefix):
+            continue
+        tail = have[i + n:]
+        if not tail:
+            return True
+        first = tail[0]
+        if first.isdigit():
+            return len(first) == 4 and 1975 <= int(first) <= 2035
+        if (first in _EDITION_NOISE or _detected_platforms(first)) and len(tail) > 1:
+            if first not in {"disc", "disk", "cd", "rev", "track", "playstation", "xbox"} and _sequel_value(tail[1]):
+                return False
+        return (first in _EDITION_NOISE or bool(_detected_platforms(first))
+                or any(tail[:len(words)] == words for alias in search_aliases_for(system_code)
+                       if (words := _title_tokens(alias))))
+    return False
 
 
-# cartridge ROM files, never a disc system's game
 _CART_EXT_RE = re.compile(
     r"\.(?:gb|gbc|gba|nes|fds|sfc|smc|n64|z64|v64|md|gen|smd|sms|gg|nds|3ds|pce|ngp|ngc|ws|wsc|a26|lnx|32x)$",
     re.IGNORECASE,
@@ -485,24 +539,62 @@ _DISC_MAX_BYTES = {
     "psx": 4_500_000_000, "saturn": 4_500_000_000, "segacd": 2_500_000_000,
     "dc": 5_500_000_000, "gc": 6_000_000_000, "psp": 3_000_000_000,
     "ps2": 20_000_000_000, "wii": 20_000_000_000,
+    # dual-layer DVD for both xboxes, a 50 GB Blu-ray for the PS3
+    "xbox": 10_000_000_000, "xbox360": 10_000_000_000, "ps3": 55_000_000_000,
 }
 
 
-def _is_canonical_name(cand: GameSearchCandidate, game_name: str) -> bool:
-    """the file (or release) is named like a DAT entry of this game: its title
-    then only (tags) - "Alpha Quest (Europe)", "Twisted Metal 2 (USA) (Rev 1)".
-    Any region of the game counts (a verified copy of another region is filed
-    under that entry); the region preference orders them"""
+def _canonical_stem(cand: GameSearchCandidate, game_name: str) -> str | None:
+    """the file (or release) name when it's named like a DAT entry of this
+    game: its title then only (tags) - "Alpha Quest (Europe)", "Twisted Metal
+    2 (USA) (Rev 1)". None when it isn't"""
     title = _strip_brackets_and_ext(clean_game_title(game_name)).strip()
     if not title:
-        return False
-    pat = re.compile(rf"^{re.escape(title)}(?:\s*\([^()]+\))+$", re.IGNORECASE)
+        return None
+    titles = {title}
+    # a DAT's moved article: "Legend of Zelda, The (USA)" is how the file is named
+    m = re.match(r"^(the|a|an)\s+(.+)$", title, re.IGNORECASE)
+    if m:
+        titles.add(f"{m.group(2)}, {m.group(1)}")
+    pats = [re.compile(rf"^{re.escape(t)}(?:\s*\([^()]+\))+$", re.IGNORECASE) for t in titles]
     for raw in (cand.filename or "", cand.release_title or ""):
         base = re.split(r"[\\/]", raw)[-1].strip()
         stem = re.sub(r"\.(?:chd|iso|bin|cue|rvz|gdi|cso|pbp|zip|7z|rar|[a-z0-9]{2,4})$", "", base, flags=re.IGNORECASE)
-        if pat.match(stem.strip()):
-            return True
-    return False
+        if any(p.match(stem.strip()) for p in pats):
+            return stem.strip()
+    return None
+
+
+def _is_canonical_name(cand: GameSearchCandidate, game_name: str) -> bool:
+    """named like a DAT entry of this game. Any region of the game counts (a
+    verified copy of another region is filed under that entry); the region
+    preference orders them"""
+    return _canonical_stem(cand, game_name) is not None
+
+
+def _variant_verdict(cand: GameSearchCandidate, game_name: str, game_region: str | None,
+                     prefs: list[str]) -> str | None:
+    """how a DAT-named candidate stands to the wanted catalog entry: "exact"
+    (its edition and a region of it), "region" (the same edition, another
+    region you'd take), or why it's refused. None when either name says
+    nothing (an IGDB wish has no tags; a file named its own way is left to
+    the checksum)"""
+    from core.games.acq_guard import has_tags, name_tags, variant_label
+
+    if not has_tags(game_name):
+        return None
+    stem = _canonical_stem(cand, game_name)
+    if stem is None or not has_tags(stem):
+        return None
+    want_regions, want_edition = name_tags(game_name)
+    got_regions, got_edition = name_tags(stem)
+    if got_edition != want_edition:
+        return f"another edition of the game {variant_label(stem)}, not {variant_label(game_name)}"
+    if not want_regions or not got_regions or (want_regions & got_regions):
+        return "exact"
+    if not prefs or any(r in prefs for r in got_regions):
+        return "region"
+    return f"another region {variant_label(stem)}, not one you take"
 
 
 def _not_a_disc_image(cand: GameSearchCandidate, system_code: str) -> str | None:
@@ -603,6 +695,7 @@ def evaluate_and_rank_candidates(
     upgrade_reason: str | None = None,
     tried_refs: set[str] | None = None,
     source_priority: list[str] | None = None,
+    addon_title: str | None = None,
 ) -> list[GameSearchCandidate]:
     """Filter and rank candidates across Prowlarr and Soulseek.
 
@@ -630,7 +723,7 @@ def evaluate_and_rank_candidates(
         seen_refs.add(cand.ref_key)
 
         cand.is_set_pack = cand.is_set_pack or detect_set_pack(
-            cand.release_title, game_name=game_name
+            cand.release_title, game_name=game_name, system_code=system_code
         )
         if cand.region is None:
             cand.region = detect_region(cand.release_title) or detect_region(cand.filename or "")
@@ -649,7 +742,10 @@ def evaluate_and_rank_candidates(
             deduped.append(cand)
             continue
 
-        if is_unsafe_filename(cand.filename) or is_unsafe_filename(cand.release_title):
+        # a pkg is only ever a PS3 update or DLC: never in a game search
+        allow_pkg = bool(addon_title) and system_code == "ps3" and cand.ps3_category
+        if any(is_unsafe_filename(name) and not (allow_pkg and _ext_of(name) == ".pkg")
+               for name in (cand.filename, cand.release_title)):
             cand.accepted = False
             cand.reject_reason = "unsafe executable file extension"
             deduped.append(cand)
@@ -661,7 +757,9 @@ def evaluate_and_rank_candidates(
             deduped.append(cand)
             continue
 
-        if _BAD_DUMP_TITLE_RE.search(cand.release_title) or _BAD_DUMP_TITLE_RE.search(cand.filename or ""):
+        if (_BAD_DUMP_TITLE_RE.search(cand.release_title) or _BAD_DUMP_TITLE_RE.search(cand.filename or "")
+                or ((_FAN_PATCH_RE.search(cand.release_title) or _FAN_PATCH_RE.search(cand.filename or ""))
+                    and not _FAN_PATCH_RE.search(game_name or ""))):
             cand.accepted = False
             cand.reject_reason = "title carries bad-dump, hack, trainer, or translation tag"
             deduped.append(cand)
@@ -677,14 +775,14 @@ def evaluate_and_rank_candidates(
             continue
 
         if not cand.is_set_pack and (
-            _PC_RELEASE_RE.search(cand.release_title) or _PC_RELEASE_RE.search(cand.filename or "")
+            _is_pc_release(cand.release_title, system_code) or _is_pc_release(cand.filename, system_code)
         ):
             cand.accepted = False
             cand.reject_reason = f"a PC release, not {system_code.upper()}"
             deduped.append(cand)
             continue
 
-        if not cand.is_set_pack and _conflicts_with_platform(
+        if _conflicts_with_platform(
             cand.release_title, cand.filename, system_code
         ):
             cand.accepted = False
@@ -692,7 +790,42 @@ def evaluate_and_rank_candidates(
             deduped.append(cand)
             continue
 
-        if disc and not cand.is_set_pack:
+        match_title = cand.release_title
+        if addon_title:
+            text = f"{cand.release_title} {cand.filename or ''}"
+            if (not re.search(rf"(?i)(?<![a-z0-9]){re.escape(addon_title)}(?![a-z0-9])", text) or
+                    not re.search(r"(?i)\b(?:dlc|update|patch|tu\d*)\b", text.replace("_", " "))):
+                cand.accepted = False
+                cand.reject_reason = "missing add-on tag or title ID"
+                deduped.append(cand)
+                continue
+            match_title = re.sub(re.escape(addon_title), " ", match_title, flags=re.I)
+            match_title = re.sub(r"(?i)\b(?:v?\d+\.\d+(?:\.\d+)*|tu\d+|dlc|update|patch)\b", " ", match_title)
+        if (
+            _canonical_sys(system_code) in _MARKER_REQUIRED
+            and not cand.is_set_pack
+            and not addon_title
+            and not _confirms_target_platform(cand.release_title, cand.filename, system_code)
+            and not _is_canonical_name(cand, game_name)
+        ):
+            cand.accepted = False
+            cand.reject_reason = (f"doesn't say it's {system_code.upper()} (no console tag or disc code), "
+                                  "and the same title ships for PC")
+            deduped.append(cand)
+            continue
+
+        # another edition of the wanted catalog entry ("Legend of Zelda, The
+        # (USA) (Rev A)" for "(Europe) (Rev 1) (Virtual Console)"): it can
+        # never verify as the wanted one, so it's never grabbed for it. one
+        # named only by region is let through when you'd take that region
+        variant = None if (cand.is_set_pack or addon_title) else _variant_verdict(cand, game_name, game_region, prefs)
+        if variant is not None and variant != "exact" and variant != "region":
+            cand.accepted = False
+            cand.reject_reason = variant
+            deduped.append(cand)
+            continue
+
+        if disc and not cand.is_set_pack and not addon_title:
             why = _not_a_disc_image(cand, system_code)
             if why:
                 cand.accepted = False
@@ -714,7 +847,7 @@ def evaluate_and_rank_candidates(
                 deduped.append(cand)
                 continue
         else:
-            if not _title_matches_game(cand.release_title, game_name, system_code):
+            if not _title_matches_game(match_title, game_name, system_code):
                 cand.accepted = False
                 cand.reject_reason = "release title does not match wanted game"
                 deduped.append(cand)
@@ -801,7 +934,8 @@ def evaluate_and_rank_candidates(
         cand.score = round(score, 2)
         deduped.append(cand)
 
-    deduped.sort(key=lambda c: (1 if c.accepted else 0, c.score, c.seeders, c.peer_score), reverse=True)
+    # A set is a last resort, even when its source has higher priority.
+    deduped.sort(key=lambda c: (c.accepted, not c.is_set_pack, c.score, c.seeders, c.peer_score), reverse=True)
     return deduped
 
 
@@ -840,6 +974,7 @@ def search_prowlarr(
     *,
     sources: list[str] | None = None,
     prowlarr_client=None,
+    has_match: Callable[[list[GameSearchCandidate]], bool] = bool,
     interactive: bool = False,
 ) -> tuple[list[GameSearchCandidate], list[str]]:
     """Query Prowlarr for torrent and/or usenet game releases in parallel.
@@ -850,11 +985,11 @@ def search_prowlarr(
     if not wanted_protocols:
         return [], []
     if prowlarr_client is None:
-        from core.prowlarr_client import ProwlarrClient
+        from core.indexer_client import IndexerClient
 
-        prowlarr_client = ProwlarrClient()
+        prowlarr_client = IndexerClient()   # prowlarr and/or jackett (#2860)
     if not prowlarr_client.is_configured():
-        return [], ["Prowlarr is not configured"]
+        return [], ["Neither Prowlarr nor Jackett is set up"]
 
     cats = newznab_categories_for(system_code)
     indexer_ids = _protocol_indexer_ids(prowlarr_client, wanted_protocols)
@@ -870,35 +1005,35 @@ def search_prowlarr(
     # 2. Secondary alias query (e.g. "Twisted Metal PSX") — uncategorized.
     # 3. Clean broad title (e.g. "Twisted Metal") — with Console/Games categories first.
     # Plus 1 cartridge set query when allowed (SNES/NES/GBA/etc.).
-    plan: list[tuple[str, list[int], bool]] = []
+    plan: list[tuple[str, list[int]]] = []
     seen_plan: set[tuple[str, tuple[int, ...]]] = set()
 
-    def _add_plan(qtext: str, use_cats: list[int], is_set: bool = False) -> None:
+    def _add_plan(qtext: str, use_cats: list[int]) -> None:
         key = (qtext.strip().lower(), tuple(use_cats))
         if qtext.strip() and key not in seen_plan:
             seen_plan.add(key)
-            plan.append((qtext.strip(), use_cats, is_set))
+            plan.append((qtext.strip(), use_cats))
 
     if single_qs:
         # First alias query (e.g. "Twisted Metal PS1") without restrictive category filter
-        _add_plan(single_qs[0]["query"], [], False)
+        _add_plan(single_qs[0]["query"], [])
     if len(single_qs) >= 2:
         # Second alias query (e.g. "Twisted Metal PSX") without restrictive category filter
-        _add_plan(single_qs[1]["query"], [], False)
+        _add_plan(single_qs[1]["query"], [])
     if single_qs:
         # Broad clean title (last single query in build_search_queries) with Console/Games cats
         broad_q = single_qs[-1]["query"]
-        _add_plan(broad_q, list(cats), False)
+        _add_plan(broad_q, list(cats))
     if set_qs:
-        _add_plan(set_qs[0]["query"], [], True)
+        _add_plan(set_qs[0]["query"], [])
         if not interactive and len(set_qs) > 1:
-            _add_plan(set_qs[1]["query"], [], True)
+            _add_plan(set_qs[1]["query"], [])
 
     per_query_timeout = 18 if interactive else 25
     max_wait = 10.0 if interactive else 15.0
 
-    def _run_one(item: tuple[str, list[int], bool]) -> tuple[list[GameSearchCandidate], str | None]:
-        query_text, use_cats, is_set_query = item
+    def _run_one(item: tuple[str, list[int]]) -> tuple[list[GameSearchCandidate], str | None]:
+        query_text, use_cats = item
         try:
             raw_results = prowlarr_client._search_sync(
                 query_text,
@@ -930,19 +1065,18 @@ def search_prowlarr(
                 continue
             guid = str(getattr(res, "guid", "") or dl_url or magnet or title)
             idx_name = getattr(res, "indexer_name", None) or getattr(res, "indexer", None)
-            is_pack = is_set_query or detect_set_pack(title)
             out_cands.append(
                 GameSearchCandidate(
                     source=protocol,
                     release_title=title,
                     ref_key=f"{protocol}:{guid}",
+                    ps3_category=1080 in (getattr(res, "categories", None) or []),
                     size_bytes=int(getattr(res, "size", 0) or 0),
                     download_url=dl_url or magnet,
                     magnet_url=magnet,
                     indexer_id=getattr(res, "indexer_id", None),
                     indexer_name=idx_name,
                     seeders=int(getattr(res, "seeders", 0) or 0),
-                    is_set_pack=is_pack,
                 )
             )
         return out_cands, None
@@ -960,11 +1094,15 @@ def search_prowlarr(
                 if err:
                     errors.append(err)
 
-    # Last-chance uncategorized broad fallback when every targeted query returned 0 hits
-    if not candidates and single_qs:
+    # Retry without categories, then with an alternate numeral if necessary.
+    if single_qs and not has_match(candidates):
         broad_q = single_qs[-1]["query"]
-        if (broad_q.strip().lower(), ()) not in seen_plan:
-            cands, err = _run_one((broad_q, [], False))
+        for fallback in (broad_q, _alternate_sequel_query(broad_q)):
+            if not fallback or (fallback.strip().lower(), ()) in seen_plan:
+                continue
+            if fallback != broad_q and has_match(candidates):
+                break
+            cands, err = _run_one((fallback, []))
             candidates.extend(cands)
             if err:
                 errors.append(err)
@@ -1043,7 +1181,6 @@ def parse_slskd_responses(
                     filename=filename,
                     peer_score=pscore,
                     region=detect_region(base) or detect_region(filename),
-                    is_set_pack=detect_set_pack(base),
                     format_hint=detect_format_hint(base, filename),
                 )
             )
@@ -1055,6 +1192,7 @@ def search_soulseek(
     system_code: str,
     *,
     http_session=None,
+    has_match: Callable[[list[GameSearchCandidate]], bool] = bool,
     poll_seconds: float = 8.0,
     interactive: bool = False,
 ) -> tuple[list[GameSearchCandidate], list[str]]:
@@ -1065,7 +1203,7 @@ def search_soulseek(
     ``Sony - PlayStation\\Twisted Metal (USA).chd`` or ``PSX\\...`` (not
     ``PS1``), we search the clean game title FIRST and filter strictly by valid
     system extensions + platform markers, falling back to an alias-qualified
-    query only when the broad search yields nothing.
+    query only when the broad search yields no usable match.
     """
     base, headers = _slskd_conn()
     if not base:
@@ -1091,9 +1229,13 @@ def search_soulseek(
             if len(slskd_plan) >= 2:
                 break
 
+    alternate = _alternate_sequel_query(broad_first)
+    if alternate and alternate not in slskd_plan:
+        slskd_plan.append(alternate)
+
     max_wait = 8.0 if interactive else _SLSKD_DEFAULT_WAIT_SECONDS
     for query_text in slskd_plan:
-        if candidates:
+        if has_match(candidates):
             break
         slot = reserve_search_slot(_SLSKD_MIN_GAP_SECONDS, max_wait_seconds=max_wait)
         if slot is None:
@@ -1151,6 +1293,7 @@ def search_soulseek(
                         parsed = parse_slskd_responses(data, system_code)
                         if parsed:
                             best_parsed = parsed
+                        if parsed and (first_hit_at is not None or has_match(parsed)):
                             if first_hit_at is None:
                                 first_hit_at = time.monotonic()
                             # Once we have plenty of hits or waited 2.2s after the first hit
@@ -1186,6 +1329,7 @@ def search_all_sources(
     sources: list[str] | None = None,
     tried_refs: set[str] | None = None,
     interactive: bool = False,
+    addon_title: str | None = None,
     prowlarr_searcher: Callable[..., tuple[list[GameSearchCandidate], list[str]]] | None = None,
     soulseek_searcher: Callable[..., tuple[list[GameSearchCandidate], list[str]]] | None = None,
 ) -> dict[str, Any]:
@@ -1200,29 +1344,11 @@ def search_all_sources(
         prefer_chd=prefer_chd,
     )
 
-    raw_candidates: list[GameSearchCandidate] = []
-    errors: list[str] = []
+    if addon_title:
+        queries = [{"query": f"{search_words(clean_game_title(game_name))} {addon_title} {tag}", "is_set_query": False}
+                   for tag in ("update", "DLC")]
 
-    if any(s in ("torrent", "usenet") for s in active_sources):
-        if prowlarr_searcher is not None:
-            cands, errs = prowlarr_searcher(queries, system_code, sources=active_sources)
-        else:
-            cands, errs = search_prowlarr(
-                queries, system_code, sources=active_sources, interactive=interactive
-            )
-        raw_candidates.extend(cands)
-        errors.extend(errs)
-
-    if "soulseek" in active_sources:
-        if soulseek_searcher is not None:
-            cands, errs = soulseek_searcher(queries, system_code)
-        else:
-            cands, errs = search_soulseek(queries, system_code, interactive=interactive)
-        raw_candidates.extend(cands)
-        errors.extend(errs)
-
-    ranked = evaluate_and_rank_candidates(
-        raw_candidates,
+    options = dict(
         game_name=game_name,
         system_code=system_code,
         system_name=system_name,
@@ -1232,7 +1358,34 @@ def search_all_sources(
         upgrade_reason=upgrade_reason,
         tried_refs=tried_refs,
         source_priority=active_sources,
+        addon_title=addon_title,
     )
+
+    def has_match(batch: list[GameSearchCandidate]) -> bool:
+        return any(c.accepted and not c.is_set_pack for c in evaluate_and_rank_candidates(batch, **options))
+
+    raw_candidates: list[GameSearchCandidate] = []
+    errors: list[str] = []
+
+    if any(s in ("torrent", "usenet") for s in active_sources):
+        if prowlarr_searcher is not None:
+            cands, errs = prowlarr_searcher(queries, system_code, sources=active_sources)
+        else:
+            cands, errs = search_prowlarr(
+                queries, system_code, sources=active_sources, interactive=interactive, has_match=has_match
+            )
+        raw_candidates.extend(cands)
+        errors.extend(errs)
+
+    if "soulseek" in active_sources:
+        if soulseek_searcher is not None:
+            cands, errs = soulseek_searcher(queries, system_code)
+        else:
+            cands, errs = search_soulseek(queries, system_code, interactive=interactive, has_match=has_match)
+        raw_candidates.extend(cands)
+        errors.extend(errs)
+
+    ranked = evaluate_and_rank_candidates(raw_candidates, **options)
     accepted = [c for c in ranked if c.accepted]
     rejected = [c for c in ranked if not c.accepted]
     return {
