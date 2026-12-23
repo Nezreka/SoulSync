@@ -1312,9 +1312,10 @@ def _date_to_write(existing: Optional[str], year) -> str:
         if len(existing) > 4 and len(year_str) >= 4 and existing[:4] == year_str[:4]:
             if _normalize_date_str(existing) == _normalize_date_str(year_str):
                 return existing
-            # A partial date cannot correct a day it does not specify.
+            # A partial date cannot correct a day it does not specify, and the
+            # first of January is what a bare year is padded to.
             # Full dates still win over conflicting (even longer) timestamps.
-            if len(year_str) <= 4:
+            if len(year_str) <= 4 or year_str.endswith('-01-01'):
                 return existing
             if (re.fullmatch(r'\d{4}-(?:0[1-9]|1[0-2])', year_str)
                     and existing.startswith(year_str + '-')):

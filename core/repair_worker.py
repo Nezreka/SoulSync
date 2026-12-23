@@ -8641,7 +8641,7 @@ class RepairWorker:
             return {'success': True, 'action': 'nothing_to_change',
                     'message': 'The album has no files left to read'}
         done = tags_to_library.apply(
-            self.db, track_ids, profile_id=int((details or {}).get('library_owner_id') or 1))
+            self.db, track_ids, profile_id=int((details or {}).get('library_owner_id') or 1), like_retag=True)
         failed = done.get('failed') or []
         parts = []
         if done.get('albums_renamed'):

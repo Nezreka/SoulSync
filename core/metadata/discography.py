@@ -604,7 +604,7 @@ def _build_artist_detail_release_card(release: Dict[str, Any],
         if typed_album.release_date:
             card['release_date'] = typed_album.release_date
         elif release_year:
-            card['release_date'] = f"{release_year}-01-01"
+            card['release_date'] = str(release_year)
         return card
 
     release_id = _extract_lookup_value(release, 'id', 'album_id', 'release_id')
@@ -652,7 +652,7 @@ def _build_artist_detail_release_card(release: Dict[str, Any],
     if release_date:
         card['release_date'] = release_date
     elif release_year:
-        card['release_date'] = f"{release_year}-01-01"
+        card['release_date'] = str(release_year)
 
     return card
 

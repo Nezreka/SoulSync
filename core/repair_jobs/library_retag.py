@@ -31,7 +31,7 @@ from __future__ import annotations
 from core.repair_jobs import register_job
 from core.library2.retag import RETAG_SOURCES
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, drop_hand_tagged_albums, scope_findings_only,
+    JobContext, JobResult, RepairJob, close_clean_findings, drop_hand_tagged_albums, scope_findings_only,
     scoped_file_subjects, stop_or_pause,
 )
 from utils.logging_config import get_logger
@@ -45,25 +45,7 @@ _BATCH = 100
 
 
 def _resolve_clean(db, job_id: str, track_ids: list) -> None:
-    """A track whose tags now check out has nothing left to fix. Its open
-    finding stayed open forever: a check that changed (a joiner or a curly
-    apostrophe no longer counts) left thousands of rows nobody could act on."""
-    if not track_ids:
-        return
-    conn = db._get_connection()
-    try:
-        ids = [f"lib2:{t}" for t in track_ids]
-        conn.execute(
-            "UPDATE repair_findings SET status = 'resolved', user_action = 'obsolete', "
-            "resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
-            "WHERE job_id = ? AND status = 'pending' AND finding_type = 'library_retag' "
-            f"AND entity_type = 'track' AND entity_id IN ({','.join('?' for _ in ids)})",
-            [job_id, *ids])
-        conn.commit()
-    except Exception as exc:  # noqa: BLE001 - tidying old rows never fails a scan
-        logger.debug("[Library Re-tag] resolving clean findings failed: %s", exc)
-    finally:
-        conn.close()
+    close_clean_findings(db, job_id, 'library_retag', [f"lib2:{t}" for t in track_ids])
 
 
 def judged_files(subjects) -> dict:
