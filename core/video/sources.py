@@ -30,6 +30,10 @@ logger = get_logger("video_sources")
 # However, connection attempts (TCP SYN) must fail quickly (8s) to avoid stalling
 # Gunicorn workers on unreachable or offline servers.
 PLEX_CONNECT_TIMEOUT = 8
+# what a listing of ids leaves out, and how many it asks for at once
+_PLEX_BULKY = ("Media,Genre,Country,Guid,Rating,Collection,Director,Writer,Role,Producer,"
+               "Similar,Image,UltraBlurColors")
+_PLEX_ID_PAGE = 2000
 PLEX_SCAN_TIMEOUT = 120
 
 _plex_srv_cache: Dict[str, Any] = {"srv": None, "at": 0.0, "key": ""}
@@ -839,7 +843,11 @@ class PlexVideoSource:
                 items = section.search(sort="addedAt:desc", maxresults=100)   # first run: recent window
             for m in items:
                 try:
-                    yield self._movie(m)
+                    d = self._movie(m)
+                    # the library it lives in, as shows have: a collection is one
+                    # library's, and takes no title of another (#2966)
+                    d["library"] = getattr(section, "title", None) or d.get("library")
+                    yield d
                 except Exception:
                     logger.exception("Plex: skipping movie %s", getattr(m, "title", "?"))
 
@@ -1107,9 +1115,11 @@ class PlexVideoSource:
                 "view_offset_ms": offset}
 
     # ── Collections (SoulSync-managed) ────────────────────────────────────────
-    def _collection_section(self, kind: str):
+    def _collection_section(self, kind: str, library=None):
         """The library section collections of a kind live in — the mapped one,
-        else the first section of that kind."""
+        else the first section of that kind. ``library``: that one or none."""
+        if library:
+            return next(iter(self._sections(kind, library)), None)
         names = _title_list(self._movies_lib if kind == "movie" else self._tv_lib)
         # several TV libraries picked: collections live in the MAIN one (first)
         secs = self._sections(kind, names[0]) if names else self._sections(kind)
@@ -1124,8 +1134,8 @@ class PlexVideoSource:
                 logger.debug("Plex: fetchItem %s failed for collection op", i)
         return items
 
-    def find_collection(self, kind: str, name: str):
-        sec = self._collection_section(kind)
+    def find_collection(self, kind: str, name: str, library=None):
+        sec = self._collection_section(kind, library)
         if not sec:
             return None
         try:
@@ -1136,8 +1146,8 @@ class PlexVideoSource:
             logger.exception("Plex: find_collection failed")
         return None
 
-    def create_collection(self, kind: str, name: str, member_ids) -> dict:
-        sec = self._collection_section(kind)
+    def create_collection(self, kind: str, name: str, member_ids, library=None) -> dict:
+        sec = self._collection_section(kind, library)
         if not sec:
             return {"ok": False, "error": f"no {kind} library configured on Plex"}
         items = self._fetch_items(member_ids)
@@ -1243,17 +1253,25 @@ class PlexVideoSource:
     def collection_reorder(self, collection_id, ordered_server_ids) -> dict:
         """Arrange the collection's members in the given order (custom sort).
         plexapi moveItem: no ``after`` moves to the front, then each next item
-        is placed after the previous one."""
+        is placed after the previous one. Each move is a request, so one that's
+        in place already isn't moved."""
         try:
             col = self._server.fetchItem(int(collection_id))
             by_key = {str(i.ratingKey): i for i in col.items()}
-            prev = None
-            for sid in ordered_server_ids or []:
-                item = by_key.get(str(sid))
+            # the listing is the hand-made order only while the collection shows it
+            shown = self._PLEX_SORT.get(str(getattr(col, "collectionSort", None))) == "custom"
+            line = list(by_key) if shown else None
+            place, prev = 0, None
+            for sid in dict.fromkeys(map(str, ordered_server_ids or [])):
+                item = by_key.get(sid)
                 if item is None:
                     continue
-                col.moveItem(item, after=prev)
-                prev = item
+                if line is None or line[place] != sid:
+                    col.moveItem(item, after=prev)
+                    if line is not None:
+                        line.remove(sid)
+                        line.insert(place, sid)
+                place, prev = place + 1, item
             return {"ok": True}
         except Exception as e:   # noqa: BLE001
             logger.exception("Plex: collection_reorder failed")
@@ -1291,6 +1309,42 @@ class PlexVideoSource:
                         "labels": labels,
                         "smart": bool(getattr(c, "smart", False)),
                     })
+        return out
+
+    def collection_info(self, collection_id) -> dict | None:
+        """One collection as it is now, or None when it's gone. holds: what's
+        in it (movie, show, season or episode)."""
+        try:
+            c = self._server.fetchItem(int(collection_id))
+        except Exception:   # noqa: BLE001 - gone, or not an id of ours
+            logger.debug("Plex: no collection %s", collection_id, exc_info=True)
+            return None
+        section = getattr(c, "librarySectionTitle", None)
+        if not section:                  # some servers only say its number
+            key = str(getattr(c, "librarySectionID", None) or "")
+            section = next((s.title for s in self._server.library.sections() if str(s.key) == key), None)
+        return {"server_id": str(c.ratingKey), "name": getattr(c, "title", "") or "",
+                "count": int(getattr(c, "childCount", 0) or 0),
+                "smart": bool(getattr(c, "smart", False)),
+                "holds": getattr(c, "subtype", None) or None, "section": section}
+
+    def library_item_ids(self, kind: str) -> dict:
+        """{library name: [ids]} for every library of a kind. For the titles
+        scanned before their library was kept (#2966): just the ids, in pages."""
+        out: dict = {}
+        for sec in self._sections(kind):
+            ids: list = []
+            while True:
+                root = self._server.query(
+                    f"/library/sections/{sec.key}/all?type={1 if kind == 'movie' else 2}"
+                    f"&includeGuids=0&excludeElements={_PLEX_BULKY}&excludeFields=summary,tagline",
+                    headers={"X-Plex-Container-Start": str(len(ids)),
+                             "X-Plex-Container-Size": str(_PLEX_ID_PAGE)})
+                page = [el.attrib["ratingKey"] for el in root if el.attrib.get("ratingKey")]
+                ids += page
+                if len(page) < _PLEX_ID_PAGE:
+                    break
+            out[sec.title] = ids
         return out
 
     def collection_art_index(self) -> dict:
@@ -1482,6 +1536,8 @@ class PlexVideoSource:
             "genres": self._tags(getattr(m, "genres", None)),
             "runtime_minutes": int(dur / 60000) if dur else None,
             "files": self._part_files(m),
+            # only as loaded: getattr would reload a partial item for it
+            "library": (getattr(m, "__dict__", None) or {}).get("librarySectionTitle") or None,
         }
         d["file"] = (d["files"] or [None])[0]
         d.update(_parse_plex_guids(m))
@@ -1918,7 +1974,8 @@ class JellyfinVideoSource:
         base = (self._c.base_url or "").rstrip("/")
         return base, jellyfin_auth_headers(self._c.api_key)
 
-    def find_collection(self, kind: str, name: str):
+    def find_collection(self, kind: str, name: str, library=None):
+        # a box set isn't one library's here, so ``library`` says nothing
         resp = self._req(f"/Users/{self.uid}/Items", params={
             "IncludeItemTypes": "BoxSet", "Recursive": "true", "SearchTerm": name}) or {}
         for it in resp.get("Items", []):
@@ -1926,7 +1983,7 @@ class JellyfinVideoSource:
                 return str(it.get("Id"))
         return None
 
-    def create_collection(self, kind: str, name: str, member_ids) -> dict:
+    def create_collection(self, kind: str, name: str, member_ids, library=None) -> dict:
         import requests
         base, headers = self._jf()
         if not base:
@@ -2260,7 +2317,9 @@ class JellyfinVideoSource:
                 items = self._paged(path, params)
             for it in items:
                 try:
-                    yield self._movie(it)
+                    d = self._movie(it)
+                    d["library"] = view.get("Name")
+                    yield d
                 except Exception:
                     logger.exception("Jellyfin: skipping movie %s", it.get("Name", "?"))
 

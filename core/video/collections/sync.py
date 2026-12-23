@@ -63,6 +63,14 @@ def _ranked_default(definition: Dict[str, Any]) -> bool:
             and _is_ranked_list(definition))
 
 
+def _keeps_rank(definition: Dict[str, Any]) -> bool:
+    """A collection that was on the server first, and is kept in its list's
+    order there (``rank_order``, #2966). Only while its own sort on the server
+    is the hand-made one, the only one that shows an order."""
+    return (bool(((definition or {}).get("definition") or {}).get("rank_order"))
+            and (definition or {}).get("sort_order") == "custom" and _is_ranked_list(definition))
+
+
 def members_signature(definition: Dict[str, Any], server_ids) -> str:
     """Signature of everything a sync would push: the member set + the settings
     that affect the server object. Unchanged signature → skip the sync. ``server_ids``
@@ -83,8 +91,9 @@ def members_signature(definition: Dict[str, Any], server_ids) -> str:
         "mode": (definition or {}).get("collection_mode"),
         # ORDER is captured whenever it drives the server object: an explicit custom order, or a
         # ranked list/chart (so re-ranking the source re-syncs + re-orders, not only add/remove).
-        "order": ((((definition or {}).get("definition") or {}).get("order")) if so == "custom"
-                  else (ids if _ranked_default(definition) else None)),
+        "order": (ids if _ranked_default(definition) or _keeps_rank(definition)
+                  else ((definition or {}).get("definition") or {}).get("order") if so == "custom"
+                  else None),
     }
     return hashlib.sha1(json.dumps(sub, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
@@ -166,6 +175,7 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
         return {"ok": True, "skipped": "out_of_season", "definition_id": did,
                 "name": name, "removed_server": removed_server}
 
+    definition = _in_its_library(db, definition, source)
     res: ResolvedCollection = resolve_collection(db, definition, list_fetcher=list_fetcher)
     # the player's collections read these saved members, it never resolves on a request
     from core.player.collections import remember
@@ -233,16 +243,19 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
     added = removed = 0
     do_diff = False
 
+    # one for a single library is looked for and made there
+    library = (definition.get("definition") or {}).get("server_library")
+    where = {"library": library} if library else {}
     if collection_id is None:
         try:
-            found = source.find_collection(kind, name)
+            found = source.find_collection(kind, name, **where)
         except Exception as e:   # noqa: BLE001
             return {"ok": False, "definition_id": did, "name": name, "error": f"find failed: {e}"}
         if found:
             collection_id = str(found)
             do_diff = True
         elif desired:
-            cr = source.create_collection(kind, name, list(desired))
+            cr = source.create_collection(kind, name, list(desired), **where)
             if not cr.get("ok"):
                 return {"ok": False, "definition_id": did, "name": name,
                         "error": cr.get("error") or "create failed"}
@@ -265,6 +278,15 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
             return {"ok": False, "definition_id": did, "name": name, "error": f"member read failed: {e}"}
         to_add = [i for i in desired if i not in current]
         to_remove = [i for i in current if i not in desired_set] if sync_mode == "sync" else []
+        if to_remove and is_adopted(definition):
+            # it was on the server first (#2966). a title the library can't
+            # tell apart may well belong, so it stays; and left empty, plex
+            # would delete it with its poster, text and place
+            if not desired:
+                return {"ok": False, "definition_id": did, "name": name,
+                        "error": "nothing in the library matches it now, so it was left as it is"}
+            known = _known_ids(db, source, to_remove)
+            to_remove = [i for i in to_remove if i in known]
         if to_add:
             r = source.collection_add(collection_id, to_add)
             if not r.get("ok"):
@@ -320,9 +342,12 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
     # the member diff so every ordered member exists. Two ordered cases:
     #   • sort_order == 'custom' → the definition's stored order (e.g. the MCU in timeline order)
     #   • a ranked list/chart with no explicit sort → the list's rank (res.owned is already in it)
-    if hasattr(source, "collection_reorder") and (adopted_push is None or "sort_order" in adopted_push):
+    if hasattr(source, "collection_reorder") and (
+            adopted_push is None or "sort_order" in adopted_push or _keeps_rank(definition)):
         ordered = None
-        if definition.get("sort_order") == "custom":
+        if _keeps_rank(definition):
+            ordered = _dedup(res.server_ids)
+        elif definition.get("sort_order") == "custom":
             order = (definition.get("definition") or {}).get("order") or []
             ordered = _ordered_server_ids(order, res.owned)
         elif _ranked_default(definition):
@@ -339,6 +364,34 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
 
     return {"ok": True, "definition_id": did, "name": name, "server_id": collection_id,
             "total": len(desired_set), "added": added, "removed": removed, "missing": res.missing}
+
+
+def _in_its_library(db, definition, source) -> Dict[str, Any]:
+    """The definition, with its library's name as the server has it now, for
+    one that keeps to a single library (``server_library``). The collection
+    itself says what the library is called, so renaming it on the server never
+    looks as if its titles had left: they get the new name along with it."""
+    body = definition.get("definition") or {}
+    old = body.get("server_library")
+    if not old or definition.get("id") is None or not hasattr(source, "collection_info"):
+        return definition
+    prev = db.get_collection_sync(definition["id"]) or {}
+    if prev.get("server_source") != source.server_name or not prev.get("server_id"):
+        return definition
+    now = (source.collection_info(prev["server_id"]) or {}).get("section")
+    if not now or now == old:
+        return definition
+    logger.info("Collection %s: its library %r is called %r now", definition.get("name"), old, now)
+    body = dict(body, server_library=now)
+    db.rename_server_library(definition.get("media_type") or "movie", source.server_name, old, now)
+    db.update_collection_definition(definition["id"], definition=body)
+    return dict(definition, definition=body)
+
+
+def _known_ids(db, source, server_ids) -> set:
+    """Of these titles on the server, the ones the library can tell apart."""
+    return {r["server_id"] for r in db.items_by_server_ids(server_ids, server_source=source.server_name)
+            if r.get("tmdb_id") is not None}
 
 
 def _adopted_changes(db, definition):
