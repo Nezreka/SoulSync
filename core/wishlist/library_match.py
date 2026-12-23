@@ -343,6 +343,13 @@ ALBUM_SCOPED_SOURCE_TYPES = frozenset({'album', 'discography', 'watchlist', 'wat
 THIS_EDITION = 'this edition'
 
 
+def asks_for_its_edition(batch) -> bool:
+    """An album somebody force downloaded. The wish of its failed song keeps
+    which edition was asked for, never the force: a wishlist batch replaces
+    nothing."""
+    return bool(batch.get('is_album_download') and batch.get('force_replace'))
+
+
 def names_its_edition(track) -> bool:
     """A song of an album somebody force downloaded. That is how the deluxe
     comes to a library that has the standard album: the same song on the other
@@ -377,5 +384,5 @@ def wishlist_row_requires_album(track) -> bool | str:
     return False
 
 
-__all__ = ["artist_names", "find_owned_match", "names_its_edition", "wishlist_row_requires_album",
-           "ALBUM_SCOPED_SOURCE_TYPES", "THIS_EDITION"]
+__all__ = ["artist_names", "asks_for_its_edition", "find_owned_match", "names_its_edition",
+           "wishlist_row_requires_album", "ALBUM_SCOPED_SOURCE_TYPES", "THIS_EDITION"]

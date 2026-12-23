@@ -775,8 +775,9 @@ def build_wishlist_source_context(batch: Dict[str, Any], current_time: datetime 
     # track whose own playlist wins drops these again (the resolver below)
     if batch.get('is_album_download'):
         context['is_album_download'] = True
-        if batch.get('force_replace'):
-            context['this_edition'] = True      # library_match.names_its_edition
+        from core.wishlist.library_match import asks_for_its_edition
+        if asks_for_its_edition(batch):
+            context['this_edition'] = True
         album_ctx = batch.get('album_context')
         if isinstance(album_ctx, dict):
             context['album_context'] = album_ctx
