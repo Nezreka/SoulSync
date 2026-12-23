@@ -22,7 +22,13 @@ button for these yet.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import re
+import shutil
+import sqlite3
+import time
+import zipfile
 from typing import Any, Dict, List, Tuple
 
 from utils.logging_config import get_logger
@@ -95,18 +101,21 @@ def backup_companions(stamp: str, max_keep: int) -> List[Dict[str, Any]]:
 
 # ── game saves ────────────────────────────────────────────────────────────
 
-def _game_saves_folder(games_db: str) -> str:
-    """the saves folder the games side was given, else its default"""
-    import sqlite3
+def picked_saves_folder(games_db: str) -> str:
+    """the saves folder picked in the games settings, "" for the default one"""
     try:
-        with sqlite3.connect(f"file:{games_db}?mode=ro", uri=True) as conn:
+        with contextlib.closing(sqlite3.connect(f"file:{games_db}?mode=ro", uri=True)) as conn:
             row = conn.execute("SELECT value FROM game_settings WHERE key = 'saves_folder'").fetchone()
-        if row and str(row[0] or "").strip():
-            return str(row[0]).strip()
+        return str(row[0] or "").strip() if row else ""
     except sqlite3.Error:
         logger.debug("games saves folder not read", exc_info=True)
+        return ""
+
+
+def _game_saves_folder(games_db: str) -> str:
+    """the saves folder the games side was given, else its default"""
     from core.data_dir import games_saves_dir
-    return games_saves_dir()
+    return picked_saves_folder(games_db) or games_saves_dir()
 
 
 # where the consoles keep what a player saved, under the games saves folder.
@@ -127,6 +136,7 @@ _SAVE_PLACES = (
 )
 # the GameCube core's own, beside its saves in sram/profile_<n>/User
 _MADE_AGAIN = {"Cache", "Logs", "Dump"}
+_ON_WINDOWS = os.name == "nt"
 
 
 def _save_files(root: str) -> List[Tuple[str, str]]:
@@ -138,40 +148,39 @@ def _save_files(root: str) -> List[Tuple[str, str]]:
             name = file.relative_to(root)
             if name.parts[0] == "sram" and name.parts[2:3] == ("User",) and set(name.parts[3:4]) & _MADE_AGAIN:
                 continue
+            if name.suffix == ".part":  # a save being written this moment
+                continue
             if file.is_file():
                 out[str(file)] = name.as_posix()
     return sorted(out.items(), key=lambda pair: pair[1])
 
 
-def backup_game_saves(stamp: str, max_keep: int) -> Dict[str, Any] | None:
+def zip_game_saves(games_db: str, dest: str) -> Dict[str, Any] | None:
     """the in-game saves (a cartridge's battery save, a memory card, a
-    console's own disk) zipped as ``games_saves.zip.backup_<stamp>`` in the
-    backup folder, the newest ``max_keep`` kept. the scheduled Backup Game
-    Saves copies them inside the saves folder, so a lost drive took both.
-    save states are left out: they're large, and a game's own save is what
-    people lose. so is an Xbox: its saves are inside a whole hard disk.
-    a file a running game holds is left out and said (``skipped``), the rest
-    is backed up. None when the games side has no saves; never raises."""
-    import re
-    import zipfile
-    from core.db_integrity import new_backup_path, room_for
-    games = dict(companion_databases()).get("games")
-    if not games:
+    console's own disk) in one checked zip. save states are left out: they're
+    large, and a game's own save is what people lose. so is an Xbox: its saves
+    are inside a whole hard disk. a file a running game holds is left out and
+    said: {"files": how many, "skipped": [names]}. None when there are none;
+    raises OSError when there's no zip but should be"""
+    from core.db_integrity import room_for
+    picked = picked_saves_folder(games_db)
+    if picked and not os.path.isdir(picked):
+        raise OSError(f"the games saves folder ({picked}) can't be reached")
+    files = _save_files(_game_saves_folder(games_db))
+    if not files:
         return None
-    base = "games_saves.zip"
-    part = None
+
+    def size_of(path: str) -> int:
+        with contextlib.suppress(OSError):
+            return os.path.getsize(path)
+        return 0
+
+    short = room_for(dest, sum(size_of(f) for f, _ in files))
+    if short:
+        raise OSError(short)
+    part = dest + ".part"
     skipped: List[str] = []
     try:
-        files = _save_files(_game_saves_folder(games))
-        if not files:
-            return None
-        # the picked backup folder (a gone one is said), else beside the games db
-        dest = new_backup_path(os.path.join(os.path.dirname(games), base), stamp)
-        folder = os.path.dirname(dest) or "."
-        short = room_for(dest, sum(os.path.getsize(f) for f, _ in files))
-        if short:
-            raise OSError(short)
-        part = dest + ".part"
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
             for f, name in files:
                 try:
@@ -191,18 +200,93 @@ def backup_game_saves(stamp: str, max_keep: int) -> Dict[str, Any] | None:
         if bad:
             raise OSError(f"the saves backup didn't read back ({bad})")
         os.replace(part, dest)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(part)
+    return {"files": len(files) - len(skipped), "skipped": skipped}
+
+
+def unzip_game_saves(path: str, folder: str) -> Dict[str, Any]:
+    """a saves zip (zip_game_saves) unpacked into an empty folder, each file
+    with the time it had: of several files of one game the newest is the one
+    it plays on. {"files": how many, "skipped": [names this system can't
+    hold]}. raises ValueError for a zip that isn't one, OSError without room"""
+    from core.db_integrity import room_for
+    tops = {place.split("/")[0] for place in _SAVE_PLACES}
+    os.makedirs(folder, exist_ok=True)
+    skipped: List[str] = []
+    with zipfile.ZipFile(path) as z:
+        entries = [e for e in z.infolist() if not e.is_dir()]
+        for e in entries:
+            parts = e.filename.split("/")
+            if parts[0] not in tops or len(parts) < 2 or not all(p.strip(" .") for p in parts):
+                raise ValueError(f"it names a file it shouldn't: {e.filename!r}")
+        short = room_for(os.path.join(folder, "x"), sum(e.file_size for e in entries))
+        if short:
+            raise OSError(short)
+        for e in entries:
+            # a game's name from linux can have these. windows has no such
+            # files, and takes a colon for a drive
+            if _ON_WINDOWS and re.search(r'[<>:"|?*\x00-\x1f]', e.filename):
+                logger.warning("game save %s can't be put on windows", e.filename)
+                skipped.append(e.filename)
+                continue
+            target = os.path.join(folder, *e.filename.split("/"))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with z.open(e) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+            with contextlib.suppress(OSError, OverflowError, ValueError):
+                written = time.mktime((*e.date_time, 0, 0, -1))
+                os.utime(target, (written, written))
+    return {"files": len(entries) - len(skipped), "skipped": skipped}
+
+
+def known_game_saves(games_db: str) -> int:
+    """how many in-game saves the games database has seen"""
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{games_db}?mode=ro", uri=True)) as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM game_saves").fetchone()[0])
+    except sqlite3.Error:
+        logger.debug("games saves not counted", exc_info=True)
+        return 0
+
+
+def forget_saves_folder(games_db: str) -> None:
+    """the default saves folder again, in a games database nothing has open"""
+    with contextlib.closing(sqlite3.connect(games_db, timeout=30)) as conn:
+        conn.execute("DELETE FROM game_settings WHERE key = 'saves_folder'")
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+def count_game_saves(folder: str) -> int:
+    return len(_save_files(folder)) if os.path.isdir(folder) else 0
+
+
+def backup_game_saves(stamp: str, max_keep: int) -> Dict[str, Any] | None:
+    """the in-game saves zipped as ``games_saves.zip.backup_<stamp>`` in the
+    backup folder, the newest ``max_keep`` kept. the scheduled Backup Game
+    Saves copies them inside the saves folder, so a lost drive took both.
+    None when the games side has no saves; never raises."""
+    from core.db_integrity import new_backup_path
+    games = dict(companion_databases()).get("games")
+    if not games:
+        return None
+    base = "games_saves.zip"
+    try:
+        # the picked backup folder (a gone one is said), else beside the games db
+        dest = new_backup_path(os.path.join(os.path.dirname(games), base), stamp)
+        made = zip_game_saves(games, dest)
+        if made is None:
+            return None
+        folder = os.path.dirname(dest) or "."
         copies = sorted(n for n in os.listdir(folder) if re.match(re.escape(base) + r"\.backup_\d{8}_\d{6}$", n))
         for old in copies[:-max(1, max_keep)]:
             os.remove(os.path.join(folder, old))
         return {"name": "game_saves", "ok": True, "file": os.path.basename(dest),
-                "size_bytes": os.path.getsize(dest), **({"skipped": skipped} if skipped else {})}
+                "size_bytes": os.path.getsize(dest), **({"skipped": made["skipped"]} if made["skipped"] else {})}
     except (OSError, zipfile.BadZipFile) as e:
         logger.error("game saves backup failed: %s", e)
-        if part and os.path.exists(part):
-            try:
-                os.remove(part)
-            except OSError:
-                pass
         return {"name": "game_saves", "ok": False, "error": str(e)}
 
 
@@ -224,8 +308,6 @@ def backup_key_file(stamp: str, max_keep: int = KEY_KEEP) -> Dict[str, Any]:
     the newest ``max_keep`` kept. it guards against the key being deleted or
     damaged; a restore on ANOTHER machine needs the key downloaded with the
     backup (the Backups page offers it). never raises."""
-    import re
-    import shutil
     path = key_file_path()
     if not os.path.isfile(path):
         return {"name": "key", "ok": False, "error": "no key file"}
@@ -289,7 +371,6 @@ def restore_companion(name: str, filename: str) -> Dict[str, Any]:
     then is the backup written over the live file, through sqlite's backup
     api so a reader in the middle of a query is not handed a torn file.
     raises CompanionRestoreError, with nothing changed, when it can't."""
-    import sqlite3
     from datetime import datetime
 
     from core import db_integrity as dbi
@@ -337,7 +418,6 @@ def restore_companion(name: str, filename: str) -> Dict[str, Any]:
 
 
 def _prune_pre_restore(path: str) -> None:
-    import re
     from core.db_integrity import remove_backup
     folder, base = os.path.dirname(path) or ".", os.path.basename(path)
     try:

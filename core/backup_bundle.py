@@ -7,8 +7,9 @@ zip of all of it, and takes one back.
 
 the zip:
   README.txt             what this is, and whether the key is in it
-  databases/<name>.db    music, video, player, audiobooks: each a checked snapshot
+  databases/<name>.db    music, video, player, audiobooks, games: each a checked snapshot
   artwork/<set>/<file>   uploaded profile pictures and playlist covers
+  saves/games_saves.zip  every profile's in-game saves (core/backup_companions.py)
   encryption_key         only when the admin ticked it
   manifest.json          written last: versions, schema per database, size and
                          sha256 of every file
@@ -39,25 +40,33 @@ import threading
 import time
 import uuid
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from core import backup_bundle_boot as boot
+from core import backup_companions as companions
 from core import db_integrity as dbi
-from core.data_dir import audiobook_db_path, video_db_path
+from core.data_dir import audiobook_db_path, games_db_path, games_saves_dir, video_db_path
 from utils.logging_config import get_logger
 
 logger = get_logger("backup.bundle")
 
 FORMAT = "soulsync-backup"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 MANIFEST = "manifest.json"
 README = "README.txt"
 KEY_MEMBER = "encryption_key"
-DB_ROLES = ("music", "video", "player", "audiobooks")
+SAVES_MEMBER = "saves/games_saves.zip"
+#: what the first format didn't have. a SoulSync from before it is told to
+#: update first; a backup without them is still the first format
+_SINCE_2 = {"databases/games.db", SAVES_MEMBER}
+#: the in-game saves, unpacked, in the staged folder
+SAVES_STAGED = "game_saves"
+DB_ROLES = ("music", "video", "player", "audiobooks", "games")
 ARTWORK_SETS = ("avatars", "playlist_covers")
-LABELS = {"music": "Music", "video": "Video", "player": "Player", "audiobooks": "Audiobooks",
-          "avatars": "Profile pictures", "playlist_covers": "Playlist covers"}
+LABELS = {"music": "Music", "video": "Video", "player": "Player", "audiobooks": "Audiobooks", "games": "Games",
+          "avatars": "Profile pictures", "playlist_covers": "Playlist covers", "game_saves": "In-game saves"}
 
 READ_CHUNK = 1024 * 1024
 #: what the browser sends per request. small enough for a reverse proxy's
@@ -67,7 +76,8 @@ EXPORT_PREFIX = ".bundle-export-"
 UPLOAD_PREFIX = ".bundle-upload-"
 
 _SQLITE_MAGIC = b"SQLite format 3\x00"
-_MEMBER = re.compile(r"^(databases/(music|video|player|audiobooks)\.db"
+_MEMBER = re.compile(r"^(databases/(music|video|player|audiobooks|games)\.db"
+                     r"|saves/games_saves\.zip"
                      r"|artwork/(avatars|playlist_covers)/[A-Za-z0-9][A-Za-z0-9._-]{0,199}"
                      r"|encryption_key)$")
 _ART_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
@@ -109,6 +119,7 @@ def database_paths() -> Dict[str, str]:
     # beside the music database unless its variable says otherwise (it used
     # to default to the working folder's database/, core/data_dir.py)
     out["audiobooks"] = audiobook_db_path()
+    out["games"] = games_db_path()
     return out
 
 
@@ -203,15 +214,18 @@ def _db_bytes(path: str) -> int:
 
 
 def _live_schema(role: str, path: str) -> Optional[int]:
-    """the schema this install runs for a database. video knows its own
-    number; the others are what their file says (same as the restore that
-    exists). can't tell is None, and None refuses nothing."""
-    if role == "video":
+    """the schema this install runs for a database. video and games know
+    their own number; the others are what their file says (same as the
+    restore that exists). can't tell is None, and None refuses nothing."""
+    if role in ("video", "games"):
         try:
-            from database.video_database import SCHEMA_VERSION
+            if role == "video":
+                from database.video_database import SCHEMA_VERSION
+            else:
+                from database.games_database import SCHEMA_VERSION
             return int(SCHEMA_VERSION)
         except Exception:  # noqa: BLE001
-            logger.debug("video schema version not known", exc_info=True)
+            logger.debug("%s schema version not known", role, exc_info=True)
     return dbi.schema_version(path) if os.path.isfile(path) else None
 
 
@@ -275,7 +289,7 @@ def _tell_finished(st: Optional[Dict[str, Any]]) -> None:
 def _public_export() -> Optional[Dict[str, Any]]:
     if not _export:
         return None
-    keys = ("id", "state", "stage", "done", "total", "error", "include_key", "size", "created")
+    keys = ("id", "state", "stage", "done", "total", "error", "include_key", "size", "created", "note")
     return {k: _export.get(k) for k in keys}
 
 
@@ -388,13 +402,16 @@ def _prepare(job_id: str, folder: str, dbs: List[Tuple[str, str]], include_key: 
                 if _ART_NAME.match(n) and os.path.isfile(p) and not os.path.islink(p):
                     files.append({"path": f"artwork/{name}/{n}", "src": p, "kind": "artwork", "name": name})
         _stop_if_cancelled(job_id)
+        saves, note = _pack_saves(job_id, folder, dict(dbs).get("games"))
+        files += saves
+        _stop_if_cancelled(job_id)
         music_snap = os.path.join(folder, "music.db")
         tokens = encrypted_values(music_snap) if os.path.isfile(music_snap) else []
         key = _read_key(key_path())
         with _lock:
             if _export.get("id") != job_id:
                 return
-            _export.update(state="ready", stage="Ready", done=_export.get("total"), files=files,
+            _export.update(state="ready", stage="Ready", done=_export.get("total"), files=files, note=note,
                            key=key if include_key else None, key_fingerprint=key_fingerprint(key),
                            encrypted_settings=len(tokens), key_needed=bool(tokens) and not (include_key and key),
                            size=sum(os.path.getsize(f["src"]) for f in files))
@@ -419,6 +436,33 @@ def _prepare(job_id: str, folder: str, dbs: List[Tuple[str, str]], include_key: 
         _fail_export(job_id, f"The download could not be prepared: {e}")
     finally:
         dbi.backup_lock.release()
+
+
+def _pack_saves(job_id: str, folder: str, games_db: Optional[str]) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """the in-game saves in a zip of their own, and what to say when they
+    aren't all in it: the databases are worth having without them. none at
+    all is an empty zip, so a restore knows there were none"""
+    if not games_db:
+        return [], None
+    with _lock:
+        if _export.get("id") == job_id:
+            _export["stage"] = "Packing the in-game saves"
+    packed = os.path.join(folder, "games_saves.zip")
+    try:
+        made = companions.zip_game_saves(games_db, packed)
+        if made is None:
+            known = companions.known_game_saves(games_db)
+            if known:
+                raise OSError(f"none of the {known} the games side knows are in its saves folder")
+            zipfile.ZipFile(packed, "w").close()
+            made = {"files": 0, "skipped": []}
+    except (OSError, zipfile.BadZipFile) as e:
+        logger.warning("the in-game saves aren't in the backup download: %s", e)
+        return [], f"The in-game saves aren't in it: {e}."
+    left = made["skipped"]
+    return ([{"path": SAVES_MEMBER, "src": packed, "kind": "saves", "name": "game_saves"}],
+            f"Without {len(left)} in-game save{'s' if len(left) != 1 else ''} that couldn't be read: "
+            f"{', '.join(left[:3])}{' and more' if len(left) > 3 else ''}." if left else None)
 
 
 def _stop_if_cancelled(job_id: str) -> None:
@@ -481,16 +525,17 @@ def _zipinfo(path: str, when: datetime, compress: bool) -> zipfile.ZipInfo:
     return info
 
 
-def readme_text(include_key: bool, key_needed: bool, created: str, app_version: str) -> str:
+def readme_text(include_key: bool, key_needed: bool, created: str, app_version: str, note: str = "") -> str:
     lines = [
         "SoulSync backup",
         "",
         f"made {created} by SoulSync {app_version}",
         "",
-        "everything SoulSync keeps that a rescan can't bring back: the music, video, player and",
-        "audiobook databases, profile pictures and playlist covers. put it back from",
-        "Settings > System > Backups > Restore from a file.",
+        "everything SoulSync keeps that a rescan can't bring back: the music, video, player,",
+        "audiobook and games databases, the in-game saves, profile pictures and playlist covers.",
+        "put it back from Settings > System > Backups > Restore from a file.",
         "",
+        *([note, ""] if note else []),
     ]
     if include_key:
         lines += ["the encryption key IS in this file. anyone who has it can read the logins and api",
@@ -529,7 +574,8 @@ def _stream(job: Dict[str, Any]) -> Iterator[bytes]:
         members: List[Dict[str, Any]] = []
         with zipfile.ZipFile(pipe, "w", allowZip64=True) as zf:
             zf.writestr(_zipinfo(README, when, True), readme_text(
-                bool(job.get("key")), bool(job.get("key_needed")), created, job.get("app_version") or ""))
+                bool(job.get("key")), bool(job.get("key_needed")), created, job.get("app_version") or "",
+                job.get("note") or ""))
             yield pipe.take()
             for f in job["files"]:
                 digest, size = hashlib.sha256(), 0
@@ -558,7 +604,7 @@ def _stream(job: Dict[str, Any]) -> Iterator[bytes]:
                                 "sha256": hashlib.sha256(key).hexdigest()})
             manifest = {
                 "format": FORMAT,
-                "format_version": FORMAT_VERSION,
+                "format_version": FORMAT_VERSION if any(m["path"] in _SINCE_2 for m in members) else 1,
                 "app_version": job.get("app_version"),
                 "created": created,
                 "artwork_sets": list(artwork_dirs().keys()),
@@ -888,14 +934,47 @@ def verify(part: str, folder: str, app_version: str,
         artwork.append({"name": name, "label": LABELS[name], "target": os.path.abspath(have[name]),
                         "incoming": incoming, "current": current})
 
+    saves = None
+    if any(m["path"] == SAVES_MEMBER for m in members):
+        progress(stage="Checking the in-game saves")
+        saves = _check_saves(files, databases)
+
     try:
         from core.video.backup_restore import pending_restore
         video_pending = any(d["name"] == "video" for d in databases) and pending_restore()
     except Exception:  # noqa: BLE001
         video_pending = False
     return {"kind": "bundle", "created": manifest.get("created"), "app_version": manifest.get("app_version"),
-            "this_version": app_version, "databases": databases, "artwork": artwork, "key": key,
+            "this_version": app_version, "databases": databases, "artwork": artwork, "saves": saves, "key": key,
             "video_restore_pending": video_pending, "size": total}
+
+
+def _check_saves(files: str, databases: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """the in-game saves unpacked, and where they go: the saves folder picked
+    in the backup's games settings when this server has it. else our own, and
+    the pick goes, or the games would look for them where they aren't"""
+    packed = os.path.join(files, *SAVES_MEMBER.split("/"))
+    try:
+        got = companions.unzip_game_saves(packed, os.path.join(files, SAVES_STAGED))
+        os.remove(packed)
+    except (ValueError, zipfile.BadZipFile, zlib.error) as e:
+        raise BundleError(f"The in-game saves in the backup can't be read ({e}). Nothing was changed.", 409) from e
+    except OSError as e:
+        raise BundleError(f"The in-game saves couldn't be unpacked ({e}). Nothing was changed.", 507) from e
+    notes = []
+    games = next((d for d in databases if d["name"] == "games"), None)
+    staged_db = os.path.join(files, "databases", "games.db")
+    picked = companions.picked_saves_folder(staged_db if games else games_db_path())
+    target = picked if picked and os.path.isdir(picked) else games_saves_dir()
+    if games and picked and target != picked:
+        companions.forget_saves_folder(staged_db)
+        games["incoming"]["size"] = os.path.getsize(staged_db)
+        notes.append(f"They go in {target}: the folder picked in the backup ({picked}) isn't on this server.")
+    if got["skipped"]:
+        notes.append(f"{len(got['skipped'])} can't be put on this system: {', '.join(got['skipped'][:3])}.")
+    return {"name": "game_saves", "label": LABELS["game_saves"], "target": os.path.abspath(target),
+            "picked": target == picked, "incoming": got["files"], "current": companions.count_game_saves(target),
+            "note": " ".join(notes) or None}
 
 
 def _current(target: str, schema: Optional[int]) -> Optional[Dict[str, Any]]:
@@ -958,8 +1037,8 @@ def _verify_single(part: str, folder: str) -> Dict[str, Any]:
     elif {"movies", "video_settings"} <= tables:
         role = "video"
     else:
-        raise BundleError("That database isn't a music or video database. The player and audiobook databases "
-                          "come back with a full backup. Nothing was changed.")
+        raise BundleError("That database isn't a music or video database. The player, audiobook and games "
+                          "databases come back with a full backup. Nothing was changed.")
     target = database_paths()[role]
     incoming = dbi.schema_version(part)
     ours = _live_schema(role, target)
@@ -1030,6 +1109,9 @@ def _stage(plan: Dict[str, Any], folder: str) -> Dict[str, Any]:
     for a in plan["artwork"]:
         items.append({"kind": "artwork", "name": a["name"], "staged": f"artwork/{a['name']}",
                       "target": a["target"]})
+    if plan.get("saves"):
+        items.append({"kind": "saves", "name": "game_saves", "staged": SAVES_STAGED,
+                      "target": plan["saves"]["target"], "must_exist": plan["saves"]["picked"]})
     # the key only travels with the music database whose logins it opens:
     # swapping it alone would lock this server out of its own
     if plan["key"].get("status") == "included":
@@ -1043,6 +1125,7 @@ def _stage(plan: Dict[str, Any], folder: str) -> Dict[str, Any]:
                "staged_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "items": items,
                "summary": {"databases": [d["label"] for d in plan["databases"]],
                            "artwork": [a["label"] for a in plan["artwork"]],
+                           "saves": bool(plan.get("saves")),
                            "key": plan["key"].get("status")}}
     tmp = os.path.join(files, boot.PLAN + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
