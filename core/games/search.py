@@ -217,6 +217,17 @@ def search_words(text: str) -> str:
     return " ".join(_SEARCH_PUNCT_RE.sub(" ", raw).split()) or raw
 
 
+def _without_title(text: str, game_name: str) -> str:
+    """``text`` with the wanted game's own title taken out, however its words are
+    joined ("Namco.Museum.Collection"): what's left is what the release says"""
+    words = [re.findall(r"[^\W_]+", t) for t in (clean_game_title(game_name), _unmoved_title(game_name))]
+    for title in words:
+        if title:
+            text = re.sub(r"(?<![^\W_])" + r"[\W_]+".join(map(re.escape, title)) + r"(?![^\W_])", " ",
+                          text, flags=re.I)
+    return text
+
+
 def detect_set_pack(title: str, *, game_name: str | None = None, system_code: str = "") -> bool:
     """True when a release title describes a multi-game ROM set / franchise bundle."""
     text = str(title or "")
@@ -228,7 +239,7 @@ def detect_set_pack(title: str, *, game_name: str | None = None, system_code: st
             return True
     if game_name:
         # A collection can itself be the requested game.
-        text = re.sub(re.escape(clean_game_title(game_name)), " ", text, flags=re.I)
+        text = _without_title(text, game_name)
     if _SET_PACK_RE.search(text):
         return True
     return bool(_SOFT_BUNDLE_RE.search(text))
@@ -292,9 +303,16 @@ def _canonical_sys(system_code: str) -> str:
     }.get(raw, raw)
 
 
+# a catalog's own label about another console: "(GameCube Edition)" is an N64
+# rom, and every Game Boy Color game that also runs on the old one says "(GB Compatible)"
+_OTHER_CONSOLE_LABEL_RE = re.compile(
+    r"(?i)\((?:gamecube edition|(?:s?gb|gbc|gba|nds|dsi|cgb)[\s._-]*(?:compatible|enhanced|only)"
+    r"(?:\s*,\s*(?:s?gb|gbc|gba|nds|dsi|cgb)[\s._-]*(?:compatible|enhanced|only))*)\)")
+
+
 def _detected_platforms(text: str) -> set[str]:
     # DAT edition labels describe the release, not its ROM format.
-    text = re.sub(r"(?i)\(gamecube edition\)", " ", text)
+    text = _OTHER_CONSOLE_LABEL_RE.sub(" ", text)
     normalized = re.sub(r"[\s._-]+", " ", text)
     found: set[str] = set()
     for code, pat in _PLATFORM_MARKERS:
@@ -303,11 +321,13 @@ def _detected_platforms(text: str) -> set[str]:
     return found
 
 
-def _conflicts_with_platform(release_title: str, filename: str | None, system_code: str) -> bool:
+def _conflicts_with_platform(release_title: str, filename: str | None, system_code: str,
+                             game_name: str = "") -> bool:
     """True when the release/path explicitly names a DIFFERENT console/PC platform."""
     target = _canonical_sys(system_code)
     combined = f"{release_title or ''} {filename or ''}"
-    found = _detected_platforms(combined)
+    # a console's name in the game's own title says nothing ("Rune", "Saturn Bomberman")
+    found = _detected_platforms(_without_title(combined, game_name) if game_name else combined)
     # A parent folder can name the target even when the file says otherwise.
     if found - {target}:
         return True
@@ -429,9 +449,10 @@ _PC_FAMILY_SYSTEMS = frozenset({"pce", "pcfx", "pc88", "pc98", "pcecd", "dos", "
 _MARKER_REQUIRED = frozenset({"ps3", "ps4", "ps5", "xbox360", "xbox-one"})
 
 
-def _is_pc_release(text: str | None, system_code: str) -> bool:
-    """a PC game or a PC scene/repack release, for a console wish"""
-    raw = text or ""
+def _is_pc_release(text: str | None, system_code: str, game_name: str = "") -> bool:
+    """a PC game or a PC scene/repack release, for a console wish. a group's
+    name in the game's own title isn't one ("Prophet", "Darksiders", "Doge")"""
+    raw = _without_title(text or "", game_name) if game_name else text or ""
     if _canonical_sys(system_code) in _PC_FAMILY_SYSTEMS:
         return False
     return bool(_PC_RELEASE_RE.search(raw) or _BARE_PC_RE.search(raw))
@@ -775,7 +796,8 @@ def evaluate_and_rank_candidates(
             continue
 
         if not cand.is_set_pack and (
-            _is_pc_release(cand.release_title, system_code) or _is_pc_release(cand.filename, system_code)
+            _is_pc_release(cand.release_title, system_code, game_name)
+            or _is_pc_release(cand.filename, system_code, game_name)
         ):
             cand.accepted = False
             cand.reject_reason = f"a PC release, not {system_code.upper()}"
@@ -783,7 +805,7 @@ def evaluate_and_rank_candidates(
             continue
 
         if _conflicts_with_platform(
-            cand.release_title, cand.filename, system_code
+            cand.release_title, cand.filename, system_code, game_name
         ):
             cand.accepted = False
             cand.reject_reason = f"release is for a different platform (wanted {system_code.upper()})"

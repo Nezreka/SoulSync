@@ -39,7 +39,7 @@ def cores(tmp_path):
 
 
 def _daily(cores, body, day="Mon, 21 Dec 2026 07:26:16 GMT"):
-    cores._http = Http(body, headers={"Last-Modified": day})
+    cores._http = Http(MAGIC + body, headers={"Last-Modified": day})
     return cores.install_core("lrps2", machine="x86_64")
 
 
@@ -57,7 +57,7 @@ def test_an_update_keeps_the_version_before_it(cores):
     versions = V.view(cores, "lrps2")
     assert [v["label"] for v in versions if v["is_default"]] == ["Daily build, 2026-12-21"]
     assert {v["hash"] for v in versions} == {first["version_hash"], second["version_hash"]}
-    assert Path(V.one(cores, first["version_hash"])["installed_path"]).read_bytes() == b"one"
+    assert Path(V.one(cores, first["version_hash"])["installed_path"]).read_bytes() == MAGIC + b"one"
     assert len(V.view(cores, "lrps2")) == 2 and _daily(cores, b"two") and len(V.view(cores, "lrps2")) == 2
 
 
@@ -78,7 +78,7 @@ def test_a_game_is_held_to_a_version_and_the_rest_are_not(cores):
     game, other = _game(cores), _game(cores, "Burnout")
     cores.set_game_override(game, {"core_version_hash": old})
     assert cores.resolve_core_for_game(game, "ps2")["version_hash"] == old
-    assert Path(cores.resolve_core_for_game(game, "ps2")["installed_path"]).read_bytes() == b"works"
+    assert Path(cores.resolve_core_for_game(game, "ps2")["installed_path"]).read_bytes() == MAGIC + b"works"
     assert cores.resolve_core_for_game(other, "ps2")["version_hash"] == new
     assert [v["games"] for v in V.view(cores, "lrps2") if v["hash"] == old] == [[{"id": game, "name": "Freekstyle"}]]
     # held: it can't be removed from under the game, and saving something else keeps it

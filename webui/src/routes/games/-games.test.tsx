@@ -78,6 +78,11 @@ const dashboard: GamesDashboard = {
   ],
 };
 
+/** what this profile may do is asked of the page around the app */
+function asAdmin() {
+  vi.stubGlobal('getCurrentProfileContext', () => ({ profileId: 1, isAdmin: true }));
+}
+
 function mockReadyApis() {
   vi.spyOn(gamesApi, 'fetchGamesSetup').mockResolvedValue(readySetup);
   vi.spyOn(gamesApi, 'fetchGamesDashboard').mockResolvedValue(dashboard);
@@ -87,6 +92,7 @@ describe('games routes', () => {
   beforeEach(() => {
     window.SoulSyncWebShellBridge = createShellBridge();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('shows the finish-setup screen with the missing pieces named', async () => {
@@ -580,11 +586,7 @@ describe('games routes', () => {
       item: null,
     });
     const searchAllSpy = vi.spyOn(gamesApi, 'searchAllGamesWishlist').mockResolvedValue({
-      checked: 1,
-      grabbed: 1,
-      not_found: 0,
-      fulfilled: 0,
-      skipped: 0,
+      started: true,
     });
 
     renderGamesRoute(['/games/wishlist']);
@@ -607,8 +609,17 @@ describe('games routes', () => {
     });
   });
 
+  it('a wishlist that could not be read says so, not that it is empty', async () => {
+    mockReadyApis();
+    vi.spyOn(gamesApi, 'fetchGamesWishlist').mockRejectedValue(new Error('The database is busy.'));
+    renderGamesRoute(['/games/wishlist']);
+    expect(await screen.findByText('The database is busy.')).toBeInTheDocument();
+    expect(screen.queryByText('Your Games Wishlist is empty')).not.toBeInTheDocument();
+  });
+
   it('adds a missing game to the wishlist from the detail page', async () => {
     mockReadyApis();
+    asAdmin();
     const detail: GamesDetail = {
       id: 3,
       system_id: 1,
@@ -723,9 +734,20 @@ describe('games routes', () => {
           missing_games: 2,
         },
       ],
-      hash_drift: [],
-      missing_on_disk: [],
-      healthy: true,
+    });
+    const check = vi.spyOn(gamesApi, 'gamesFileCheck').mockResolvedValue({
+      status: 'done',
+      done: 1,
+      total: 1,
+      result: {
+        healthy: false,
+        hash_drift: [{ game_id: 1, game_name: 'Chrono', system: 'snes', rom_name: 'Chrono.sfc' }],
+        hash_drift_count: 1,
+        missing_on_disk: [],
+        missing_on_disk_count: 0,
+        unreadable: [],
+        unreadable_count: 0,
+      },
     });
     vi.spyOn(gamesApi, 'fetchGamesDuplicates').mockResolvedValue({
       groups: [],
@@ -777,6 +799,7 @@ describe('games routes', () => {
       ],
     });
 
+    asAdmin();
     renderGamesRoute(['/games/tools']);
     await waitFor(
       () => {
@@ -784,8 +807,15 @@ describe('games routes', () => {
       },
       { timeout: 5000 },
     );
-    expect(await screen.findByText('Client capability matrix')).toBeInTheDocument();
+    expect(await screen.findByText('What each device can do')).toBeInTheDocument();
     expect(screen.getByText('Roku')).toBeInTheDocument();
+    // what went bad is named, not only counted
+    expect(await screen.findByText('Chrono.sfc')).toBeInTheDocument();
+    check.mockResolvedValue({ status: 'running', done: 40, total: 900 });
+    fireEvent.click(screen.getByRole('button', { name: 'Check files' }));
+    expect(await screen.findByText('40 of 900 games')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await waitFor(() => expect(check).toHaveBeenLastCalledWith('delete'));
   });
 
   it('renders the desktop play page with telemetry HUD and IGDB-gated co-op', async () => {
@@ -838,6 +868,8 @@ describe('games routes', () => {
       },
       { timeout: 5000 },
     );
+    expect(document.querySelector('[data-games-telemetry-hud]')).toBeNull(); // until asked for
+    fireEvent.click(screen.getByRole('button', { name: 'Stats' }));
     expect(document.querySelector('[data-games-telemetry-hud]')).not.toBeNull();
     expect(screen.getByText('Up to 2P co-op')).toBeInTheDocument();
   });
@@ -883,7 +915,7 @@ describe('games routes', () => {
       can_request_control: true,
       can_join_coop: true,
     });
-    vi.spyOn(gamesApi, 'fetchGameSession').mockResolvedValue({
+    vi.spyOn(gamesApi, 'fetchWatchedSession').mockResolvedValue({
       session: watchSession,
       quick_actions: [{ id: 'ask_help', label: 'Ask for help' }],
     });

@@ -106,8 +106,12 @@ async function rpc(msg) {
         ids,
       );
     const all = ['player', 'first', 'second', 'coop', 'third', 'fourth'];
-    await page.waitForTimeout(3500);
-    const before = await sample(all);
+    // a busy PC's first encoder and first Chrome take their time
+    let before = [];
+    for (let i = 0; i < 24 && !(i > 6 && before.flat().every((n) => n > 0)); i++) {
+      await page.waitForTimeout(500);
+      before = await sample(all);
+    }
     console.log('Decoded frames and received audio packets', before);
     assert.ok(before.flat().every((n) => n > 0));
     await input('coop', 1, 999, 1);

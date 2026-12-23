@@ -1,8 +1,9 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 
 import { appURL } from '@/platform/url-base';
 
 import { joinGameWatch, leaveGameWatch, signalGameWatcher } from '../-games.api';
+import { setStereoOffer } from './stream-offer';
 
 // The muxer publishes complete two-second segments. Keep one segment of
 // runway for the next download, including on browsers using native HLS.
@@ -16,16 +17,20 @@ export function catchUpGameStream(video: HTMLVideoElement) {
   }
 }
 
+const MAX_TRIES = 3;
+
 export function GameStream({
   sessionId,
   videoRef,
   videoClass,
   placeholderClass,
+  buttonClass,
 }: {
   sessionId: string;
   videoRef: RefObject<HTMLVideoElement | null>;
   videoClass: string;
   placeholderClass: string;
+  buttonClass: string;
 }) {
   const [error, setError] = useState('');
   const [blocked, setBlocked] = useState(false);
@@ -33,6 +38,7 @@ export function GameStream({
   const [joinAttempt, retryJoin] = useState(0);
   const [url, setUrl] = useState('');
   const [live, setLive] = useState(false);
+  const tries = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -54,7 +60,7 @@ export function GameStream({
       video.srcObject = null;
       void signalGameWatcher(sessionId, token, 'close').catch(() => undefined);
     };
-    const useHls = async () => {
+    const useHls = async (why?: unknown) => {
       if (!active || fallback) return;
       fallback = true;
       close();
@@ -62,7 +68,11 @@ export function GameStream({
       setBlocked(false);
       try {
         const result = await joinGameWatch(sessionId, 'desktop');
-        if (active) setUrl(result.hls_url);
+        if (!active) return;
+        if (result.hls_url) setUrl(result.hls_url);
+        // a PC or PlayStation stream has no second way in: it said "Joining
+        // live game…" for good, whatever had gone wrong
+        else setError(typeof why === 'string' && why ? why : 'The live stream stopped.');
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : 'Could not join the stream.');
       }
@@ -76,7 +86,7 @@ export function GameStream({
         return;
       }
       const peer = (pc = new RTCPeerConnection({ iceServers: result.watch_ice }));
-      deadline = window.setTimeout(useHls, 10000);
+      deadline = window.setTimeout(() => void useHls(), 10000);
       const stream = new MediaStream();
       peer.onconnectionstatechange = () => {
         if (peer.connectionState === 'failed') void useHls();
@@ -112,7 +122,7 @@ export function GameStream({
         else pendingIce.push(entry);
       };
       for (const kind of ['video', 'audio']) peer.addTransceiver(kind, { direction: 'recvonly' });
-      await peer.setLocalDescription(await peer.createOffer());
+      await setStereoOffer(peer);
       if (peer.iceGatheringState !== 'complete') {
         await new Promise<void>((resolve) => {
           const timer = window.setTimeout(resolve, 1800);
@@ -128,7 +138,7 @@ export function GameStream({
       offerSnapshotted = true;
       const answer = await signalGameWatcher(sessionId, token, 'offer', peer.localDescription?.sdp);
       if (!active || fallback) return;
-      if (!answer.ok || !answer.sdp) return useHls();
+      if (!answer.ok || !answer.sdp) return useHls(answer.error);
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       if (!active || fallback) return;
       offerAccepted = true;
@@ -154,6 +164,7 @@ export function GameStream({
     if (!url || !video) return;
     let active = true;
     let player: import('hls.js').default | undefined;
+    let again: number | undefined;
     const start = async () => {
       const Hls = await import('hls.js').then((m) => m.default).catch(() => null);
       if (!active) return;
@@ -169,12 +180,14 @@ export function GameStream({
         });
         player.on(Hls.Events.ERROR, (_, data) => {
           if (!active || !data.fatal) return;
-          const code = data.response?.code;
-          setError(
-            code === 403
-              ? 'Access to this stream was denied.'
-              : 'Stream failed (' + data.details + (code ? ', HTTP ' + code : '') + ').',
-          );
+          if (data.response?.code === 403) {
+            setError('Access to this stream was denied.');
+          } else if (tries.current < MAX_TRIES) {
+            // a hiccup: it comes back by itself, a few times
+            again = window.setTimeout(() => retry((n) => n + 1), 1000 * 2 ** tries.current++);
+          } else {
+            setError('The stream was lost. The game may have ended.');
+          }
         });
         player.attachMedia(video);
         player.loadSource(src);
@@ -199,6 +212,7 @@ export function GameStream({
     });
     return () => {
       active = false;
+      clearTimeout(again);
       player?.destroy();
       video.removeAttribute('src');
     };
@@ -214,6 +228,7 @@ export function GameStream({
         style={(!live && !url) || error || blocked ? { display: 'none' } : undefined}
         onPlaying={(event) => {
           setBlocked(false);
+          tries.current = 0;
           catchUpGameStream(event.currentTarget);
         }}
         onTimeUpdate={(event) => catchUpGameStream(event.currentTarget)}
@@ -226,7 +241,9 @@ export function GameStream({
               <span>{error}</span>
               <button
                 type="button"
+                className={buttonClass}
                 onClick={() => {
+                  tries.current = 0;
                   if (!url) retryJoin((n) => n + 1);
                   setError('');
                   setBlocked(false);
@@ -239,6 +256,7 @@ export function GameStream({
           ) : blocked ? (
             <button
               type="button"
+              className={buttonClass}
               onClick={() => {
                 setBlocked(false);
                 void videoRef.current?.play().catch(() => setError('Could not start playback.'));

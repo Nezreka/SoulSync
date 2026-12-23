@@ -3,7 +3,7 @@
  * mouse & keyboard passthrough helpers and stage hook.
  */
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +17,7 @@ import {
   ML_MOD_CTRL,
   ML_MOD_EXTENDED,
   ML_MOD_SHIFT,
+  MouseMoves,
   type PcKeyPayload,
   pressSender,
   type PcMousePayload,
@@ -120,7 +121,7 @@ describe('typing in an emulated game', () => {
 });
 
 describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)', () => {
-  it('forwards mouse clicks/moves/wheel, blocks right-click menu, and releases stuck keys on blur', () => {
+  it('forwards mouse clicks/moves/wheel, blocks right-click menu, and releases stuck keys on blur', async () => {
     const sentMouse: PcMousePayload[] = [];
     const sentKeys: PcKeyPayload[] = [];
     const onPress = vi.fn();
@@ -162,7 +163,10 @@ describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)',
     });
 
     // Absolute right-click sends mouse_pos then mouse_btn(RIGHT, down/up) and blocks context menu
-    fireEvent.pointerDown(video, { button: 2, clientX: 960, clientY: 540 });
+    const capture = vi.fn();
+    video.setPointerCapture = capture;
+    fireEvent.pointerDown(video, { button: 2, clientX: 960, clientY: 540, pointerId: 5 });
+    expect(capture).toHaveBeenCalledWith(5); // let go of anywhere, it's heard here
     fireEvent.pointerUp(video, { button: 2, clientX: 960, clientY: 540 });
     const ctxEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     video.dispatchEvent(ctxEv);
@@ -175,7 +179,8 @@ describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)',
 
     // Wheel sends high-res scroll
     sentMouse.length = 0;
-    fireEvent.wheel(video, { deltaY: -100, deltaX: 0, deltaMode: 0 });
+    // (and the page stays where it is)
+    expect(fireEvent.wheel(video, { deltaY: -100, deltaX: 0, deltaMode: 0 })).toBe(false);
     expect(sentMouse).toEqual([{ type: 'mouse_wheel', dx: 0, dy: 120 }]);
 
     // Relative mouse movement when Pointer Lock is active on the video
@@ -185,7 +190,15 @@ describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)',
     Object.defineProperty(moveEv, 'movementX', { value: 14 });
     Object.defineProperty(moveEv, 'movementY', { value: -9 });
     video.dispatchEvent(moveEv);
-    expect(sentMouse).toEqual([{ type: 'mouse_move', dx: 14, dy: -9 }]);
+    await waitFor(() => expect(sentMouse).toEqual([{ type: 'mouse_move', dx: 14, dy: -9 }]));
+    // a browser with the raw moves: those count, and the later copy doesn't
+    sentMouse.length = 0;
+    for (const type of ['pointerrawupdate', 'pointermove']) {
+      const e = Object.assign(new Event(type, { bubbles: true }), { movementX: 3, movementY: 0 });
+      video.dispatchEvent(e);
+    }
+    await new Promise((done) => setTimeout(done, 20));
+    expect(sentMouse).toEqual([{ type: 'mouse_move', dx: 3, dy: 0 }]);
     Object.defineProperty(document, 'pointerLockElement', { configurable: true, value: null });
 
     // Keyboard passthrough forwards KeyW, skips F9, skips typing in <input>
@@ -201,6 +214,43 @@ describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)',
       { type: 'key', vk: 0x57, down: true, mods: 0 },
       { type: 'key', vk: 0x57, down: false, mods: 0 },
     ]);
+  });
+});
+
+describe('MouseMoves', () => {
+  it('adds up what a fast mouse says and always sends where it stopped', () => {
+    vi.useFakeTimers();
+    try {
+      const sent: PcMousePayload[] = [];
+      const moves = new MouseMoves((m) => sent.push(m), 4);
+      for (let i = 0; i < 8; i++) moves.by(1.25, 0); // 8 kHz: all inside one wait
+      expect(sent).toEqual([{ type: 'mouse_move', dx: 1, dy: 0 }]);
+      vi.advanceTimersByTime(4);
+      vi.advanceTimersByTime(4);
+      expect(sent.slice(1)).toEqual([{ type: 'mouse_move', dx: 9, dy: 0 }]); // 10 in all
+      sent.length = 0;
+      vi.advanceTimersByTime(50);
+      const at = (x: number): PcMousePayload => ({
+        type: 'mouse_pos',
+        x,
+        y: 0,
+        ref_w: 100,
+        ref_h: 100,
+      });
+      moves.to(at(1));
+      moves.to(at(2));
+      moves.to(at(3));
+      vi.advanceTimersByTime(10);
+      expect(sent).toEqual([at(1), at(3)]);
+      moves.to(at(4));
+      moves.to(at(5));
+      moves.flush(); // a press goes after the move it was made at
+      expect(sent.at(-1)).toEqual(at(5));
+      vi.advanceTimersByTime(50);
+      expect(sent).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

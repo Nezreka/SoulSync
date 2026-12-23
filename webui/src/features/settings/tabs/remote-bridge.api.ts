@@ -53,6 +53,15 @@ export interface RemoteApp {
   hdr_supported?: boolean;
 }
 
+export interface RemoteStreamStats {
+  video_codec: string | null;
+  upstream_rtt_ms: number | null;
+  /** what the PC takes to capture and encode a frame (Sunshine and Apollo say) */
+  host_latency_ms: number | null;
+  upstream_frames_lost: number | null;
+  sent_kbps: number | null;
+}
+
 export interface RemotePlaySession {
   session_id: string;
   host_id: string;
@@ -72,6 +81,8 @@ export interface RemotePlaySession {
   quit_reason?: string | null;
   quit_reason_code?: string | null;
   upstream_connected?: boolean;
+  /** the way from the PC or console to the server, which the player can't measure */
+  stream?: RemoteStreamStats | null;
   can_request_control: boolean;
   can_join_coop: boolean;
   created_at: string;

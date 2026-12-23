@@ -19,14 +19,14 @@ import pytest
 
 from core.games.service import GamesLibrary
 from core.games.sessions import ConcurrencyLimitError
-from tests.games.conftest import rom_bytes_for
+from tests.games.conftest import CORE_MAGIC, rom_bytes_for
 
 
 class _FakeCoreHttp:
     def get(self, url: str, timeout: int = 60):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("bsnes_libretro.so", b"BSNES-CORE")
+            zf.writestr("bsnes_libretro.so", CORE_MAGIC + b"BSNES-CORE")
         return SimpleNamespace(content=buf.getvalue(), raise_for_status=lambda: None)
 
 
@@ -132,6 +132,18 @@ def test_a_connected_stream_keeps_a_quiet_session_alive(two_games, monkeypatch):
     assert fresh == 1
 
 
+def test_a_paused_game_whose_host_is_stuck_starts_again(two_games, monkeypatch):
+    # it answered 500 until the liveness pass got round to it
+    library, alpha, _ = two_games
+    sid = library.sessions.start_session(alpha)["session"]["id"]
+    library.sessions.pause_or_park(sid)
+    monkeypatch.setattr(library.sessions._hosts[sid], "resume", lambda: False)
+    got = library.sessions.start_session(alpha)
+    assert got["session"]["id"] != sid and got["session"]["state"] == "playing"
+    assert got["resumed_from"] == "instant_resume"  # what it still had is kept
+    assert _state(library, sid) == "ended"
+
+
 def test_a_host_that_died_is_cleaned_up(two_games):
     library, alpha, beta = two_games
     sid = library.sessions.start_session(alpha)["session"]["id"]
@@ -204,7 +216,7 @@ def test_console_disk_has_one_writer_and_empty_state_exits(two_games, monkeypatc
         "serialization_verified": False, "override": None,
     })
     monkeypatch.setattr(manager, "_allow_native_host", True)
-    monkeypatch.setattr(emu_host, "host_has_vulkan", lambda: False)
+    monkeypatch.setattr(emu_host, "host_vulkan_cached", lambda: False)
     with pytest.raises(ValueError, match="Vulkan"):
         manager.start_session(alpha)
     monkeypatch.setattr(manager, "_allow_native_host", False)

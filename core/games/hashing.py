@@ -32,9 +32,11 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 import zipfile
 import zlib
 from collections.abc import Callable
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
@@ -621,7 +623,7 @@ def hash_chd_candidate(
     return candidates, []
 
 
-def _extract_7z_all(archive_path: Path, dest_dir: Path) -> None:
+def extract_7z_all(archive_path: Path, dest_dir: Path) -> None:
     """Extract a ``.7z`` archive into ``dest_dir`` using ``7z`` or ``bsdtar``."""
     extractor = find_7z_extractor()
     if extractor is None:
@@ -641,6 +643,48 @@ def _extract_7z_all(archive_path: Path, dest_dir: Path) -> None:
         raise RuntimeError(f"could not extract .7z archive: {snippet}")
 
 
+_open_7z = threading.local()
+
+
+@contextmanager
+def keep_7z_open():
+    """While this is open (on this thread) the last .7z read stays unpacked. It's
+    packed as one piece, so a disc of 20 tracks was unpacked 20 times over."""
+    if getattr(_open_7z, "kept", None) is not None:
+        yield  # an outer one holds it
+        return
+    _open_7z.kept = {}
+    try:
+        yield
+    finally:
+        kept, _open_7z.kept = _open_7z.kept, None
+        for tmp in kept.values():
+            tmp.cleanup()
+
+
+@contextmanager
+def _unpacked_7z(path: Path):
+    kept = getattr(_open_7z, "kept", None)
+    st = path.stat()
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    if kept is not None and key in kept:
+        yield Path(kept[key].name).resolve()
+        return
+    if kept:
+        for other in list(kept):  # one at a time: a folder of them would fill the disk
+            kept.pop(other).cleanup()
+    tmp = tempfile.TemporaryDirectory(prefix="soulsync_7z_", ignore_cleanup_errors=True)
+    try:
+        root = Path(tmp.name).resolve()
+        extract_7z_all(path, root)
+        if kept is not None:
+            kept[key] = tmp
+        yield root
+    finally:
+        if kept is None or kept.get(key) is not tmp:
+            tmp.cleanup()
+
+
 def extract_7z_member(
     archive_path: Path,
     member_rel: str,
@@ -649,9 +693,7 @@ def extract_7z_member(
     strip_header: bool = False,
 ) -> None:
     """Extract one verified member from a ``.7z`` archive to ``dest_path``."""
-    with tempfile.TemporaryDirectory(prefix="soulsync_7z_file_") as tmp_dir:
-        root = Path(tmp_dir).resolve()
-        _extract_7z_all(archive_path, root)
+    with _unpacked_7z(archive_path) as root:
         target = (root / member_rel).resolve()
         try:
             target.relative_to(root)
@@ -674,10 +716,9 @@ def hash_7z_candidate(
     """Extract a ``.7z`` archive to a temp dir and hash every contained ROM file."""
     candidates: list[HashedCandidate] = []
     failures: list[tuple[str, str]] = []
-    with tempfile.TemporaryDirectory(prefix="soulsync_7z_scan_") as tmp_dir:
-        root = Path(tmp_dir).resolve()
+    with ExitStack() as opened:
         try:
-            _extract_7z_all(path, root)
+            root = opened.enter_context(_unpacked_7z(path))
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             return [], [(path.name, str(exc))]
 

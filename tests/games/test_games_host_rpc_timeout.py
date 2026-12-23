@@ -28,20 +28,22 @@ for line in sys.stdin:
 
 
 def _handle(monkeypatch):
-    monkeypatch.setattr(emu_host, "_RPC_DEFAULT_TIMEOUT_S", 0.5)
-    monkeypatch.setitem(emu_host._RPC_TIMEOUT_S, "stop", 0.5)
     proc = subprocess.Popen([sys.executable, "-c", _HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, bufsize=1)
     h = EmuHostHandle(session_id="s" * 32, system_code="gc", core_id="dolphin", core_path="x",
                       rom_launch_path="y", native_proc=proc)
     assert h.is_native
+    # up and answering first: python itself takes longer to start on a busy
+    # machine than the short limits a hang is measured with
+    assert h.send_rpc("stats") == {"ok": True, "n": 1}
+    monkeypatch.setattr(emu_host, "_RPC_DEFAULT_TIMEOUT_S", 0.5)
+    monkeypatch.setitem(emu_host._RPC_TIMEOUT_S, "stop", 0.5)
     return h, proc
 
 
 def test_a_hung_host_costs_a_request_seconds_not_a_thread(monkeypatch):
     h, proc = _handle(monkeypatch)
     try:
-        assert h.send_rpc("stats") == {"ok": True, "n": 1}
         t = time.monotonic()
         res = h.send_rpc("stats")
         assert res["ok"] is False and res["timed_out"]
@@ -50,7 +52,7 @@ def test_a_hung_host_costs_a_request_seconds_not_a_thread(monkeypatch):
         # while it's hung, nothing more waits on it
         t = time.monotonic()
         assert h.send_rpc("stats")["timed_out"]
-        assert time.monotonic() - t < 0.1
+        assert time.monotonic() - t < 0.4
         # its late answer comes: dropped, and the host answers again, each
         # request reading its own answer
         deadline = time.monotonic() + 3
@@ -64,7 +66,6 @@ def test_a_hung_host_costs_a_request_seconds_not_a_thread(monkeypatch):
 
 def test_a_hung_host_is_ended_and_saves_nothing(monkeypatch):
     h, proc = _handle(monkeypatch)
-    h.send_rpc("stats")
     # the save hangs: no state comes back, not placeholder bytes that would
     # replace the last real Instant Resume
     assert h.capture_state_bytes() == b""

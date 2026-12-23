@@ -200,7 +200,10 @@ private:
  *
  *   hold   2-10% loss, or a round trip up once: no cut, no climb (wifi's
  *          everyday loss is repaired by NACK and isn't the bitrate's fault)
- *   cut    x(1 - loss/2) on >10% loss in one report or >5% two in a row;
+ *   cut    x(1 - loss/2) on >10% loss in one report or >5% two in a row; with
+ *          a queue behind the loss (or a quarter lost) straight to 0.85x of
+ *          what the receiver got: a link that shrank from 15 to 4 Mbps was a
+ *          frozen picture for as long as small cuts took to get there;
  *          on a round trip past max(1.5x base, base + 30 ms) two reports
  *          running and still rising (a queue building): 0.85x; or four
  *          running (a queue standing full: a link sent exactly what it
@@ -211,7 +214,9 @@ private:
  *          trip's base starts again there instead of sliding to the floor
  *   climb  after 2 clean reports: x1.5 a second back to 85% of last_good (the
  *          rate before this episode's first cut), +8% a second to last_good,
- *          then +8% per 2 s probing past it to the ceiling. with no last_good
+ *          then +8% per 2 s probing past it to the ceiling; never more than
+ *          twice what is being sent (an encoder follows in steps, and a rate
+ *          nobody sent proves nothing). with no last_good
  *          (a cold start) x1.25 a second. a cut within 5 s of getting back to
  *          last_good means it wasn't good: last_good comes down 15%; a cut
  *          after climbing (still short of last_good) makes the rate that
@@ -266,6 +271,7 @@ public:
     int on_report(double loss_pct, double rtt_ms, double now_s, double recv_kbps = 0.0,
                   double applied_kbps = 0.0, double jitter_ms = 0.0) {
         if (applied_kbps <= 0) applied_kbps = target_;
+        drain_ms_ = 0.0;
         bool high = false, rtt_trigger = false, jitter_trigger = false;
         standing_ = false;
         double base = 0.0;
@@ -313,13 +319,19 @@ public:
             if (jitter_trigger) factor = std::min(factor, 0.88);
             int next = std::max(floor_, static_cast<int>(target_ * factor));
             // the link's real size: what got through
-            if (standing_ && recv_kbps > 0) next = std::max(floor_, std::min(next, static_cast<int>(recv_kbps * 0.85)));
+            const bool drowned = loss_pct > 10.0 && (high || loss_pct > 25.0) && recv_kbps < applied_kbps * 0.9;
+            if ((standing_ || drowned) && recv_kbps > 0)
+                next = std::max(floor_, std::min(next, static_cast<int>(recv_kbps * 0.85)));
+            if (drowned && base > 0) drain_ms_ = std::clamp(rtt_ms - base, 0.0, 500.0);
+            // what was really sent when it failed: the encoder follows the
+            // target in steps, and a target it never reached worked for nobody
+            const int sent = std::max(floor_, std::min(target_, static_cast<int>(applied_kbps)));
             if (rtt_trigger) high_run_ = 0;
             if (jitter_trigger) high_jitter_run_ = 0;
             if (in_episode_ && raised_in_episode_) {
                 // climbed back and failed again: the rate that just failed is
                 // the most this link takes for now
-                last_good_ = std::max(floor_, std::min(last_good_, target_));
+                last_good_ = std::min(last_good_, sent);
                 raised_in_episode_ = false;
             }
             if (!in_episode_) {
@@ -328,7 +340,7 @@ public:
                 if (last_good_ > 0 && now_s - reached_good_at_ < 5.0) {
                     last_good_ = std::max(floor_, static_cast<int>(last_good_ * 0.85));
                 } else {
-                    last_good_ = target_;
+                    last_good_ = sent;
                 }
             }
             last_cut_ = now_s;
@@ -358,7 +370,7 @@ public:
             // set it low)
             next = static_cast<int>(target_ * 1.25) + 1;
         }
-        next = std::min(ceiling_, next);
+        next = std::min({ceiling_, next, static_cast<int>(applied_kbps * 2.0) + 1});
         if (next <= target_) return 0;
         if (in_episode_ && last_good_ > 0 && next >= last_good_) {
             in_episode_ = false;
@@ -375,6 +387,9 @@ public:
     int ceiling() const { return ceiling_; }
     int floor() const { return floor_; }
     int last_good() const { return last_good_; }
+    // after the last report: how much is still queued on a link that couldn't
+    // carry it (ms). whatever is sent now waits behind that, or falls off
+    double drain_ms() const { return drain_ms_; }
     uint64_t cuts() const { return cuts_; }
     uint64_t raises() const { return raises_; }
 
@@ -382,6 +397,7 @@ private:
     int ceiling_ = 8000;
     int floor_ = kFloorKbps;
     int target_ = 8000;
+    double drain_ms_ = 0.0;
     int last_good_ = 0;
     bool in_episode_ = false;
     bool raised_in_episode_ = false;
@@ -404,41 +420,41 @@ private:
  * ceiling's ~25% steps (ceiling x 0.8^k), and at most one change per
  * `min_interval` (NVENC turns every bitrate change into an IDR: FFmpeg's
  * reconfig resets the encoder). Down: the step at or under the target. Up:
- * the nearest step, so a target 1% under the ceiling isn't held a step low. */
+ * a step the target nearly reaches (7%), so 1% under the ceiling isn't held a
+ * step low.
+ *
+ * An encoder that has to be opened again for it (AMF, VAAPI) gets bigger steps
+ * and a longer wait after a cut (`step`, `cut_gap`). */
 class BitratePlan {
 public:
-    BitratePlan(int ceiling_kbps, int floor_kbps, double min_interval_s)
+    BitratePlan(int ceiling_kbps, int floor_kbps, double min_interval_s, double step = 0.8, double cut_gap_s = 0.5)
         : ceiling_(ceiling_kbps), floor_(std::min(floor_kbps, ceiling_kbps)), min_interval_(min_interval_s),
-          applied_(ceiling_kbps) {}
+          step_(step), cut_gap_(std::min(cut_gap_s, min_interval_s)), applied_(ceiling_kbps) {}
 
     int step_for(int target, int current) const {
         if (target >= ceiling_) return ceiling_;
-        double below = ceiling_, above = ceiling_;
-        for (double l = ceiling_; l >= floor_; l *= 0.8) {
-            above = below;
+        // the same margin both ways: a step taken for a target a little under
+        // it would be left again the next moment, and taken again
+        if (target < current && target >= current * kNear) return current;
+        const double reach = target < current ? target : target / kNear;
+        double below = floor_;
+        for (double l = ceiling_; l >= floor_; l *= step_) {
+            if (l > reach) continue;
             below = l;
-            if (l <= target) break;
+            break;
         }
-        if (below > target) {  // under the last step
-            above = below;
-            below = floor_;
-        }
-        int down = std::max(floor_, static_cast<int>(std::lround(below)));
-        if (target < current) return down;
-        int up = static_cast<int>(std::lround(above));
-        // nearest on a log scale, never under what's running
-        int pick = std::log(static_cast<double>(up) / target) < std::log(static_cast<double>(target) / down) ? up : down;
-        return std::max(pick, current);
+        const int pick = std::max(floor_, static_cast<int>(std::lround(below)));
+        return target < current ? pick : std::max(pick, current);
     }
 
     // the new encoder bitrate, or 0 for no change now. raises wait out
     // min_interval; a cut doesn't (a link that just shrank can't wait 2 s),
-    // only 0.5 s after the last cut at most
+    // only `cut_gap` after the last cut
     int update(int target, double now_s) {
         int want = step_for(target, applied_);
         if (want == applied_) return 0;
         if (want > applied_ && now_s - last_change_ < min_interval_) return 0;
-        if (want < applied_ && now_s - last_down_ < std::min(0.5, min_interval_)) return 0;
+        if (want < applied_ && now_s - last_down_ < cut_gap_) return 0;
         if (want < applied_) last_down_ = now_s;
         applied_ = want;
         last_change_ = now_s;
@@ -448,9 +464,12 @@ public:
     int applied() const { return applied_; }
 
 private:
+    static constexpr double kNear = 0.93;
     int ceiling_;
     int floor_;
     double min_interval_;
+    double step_;
+    double cut_gap_;
     int applied_;
     double last_change_ = -100.0;
     double last_down_ = -100.0;
@@ -597,6 +616,15 @@ public:
         return 0;
     }
 
+    // RateController::drain_ms, while nobody else is on the stream: a guest's
+    // full link doesn't stop everyone's picture
+    double drain_ms(size_t idx, double now_s) const {
+        if (idx >= kMaxPeers) return 0.0;
+        for (size_t i = 0; i < kMaxPeers; ++i)
+            if (i != idx && now_s - seen_at_[i] <= kStaleSeconds) return 0.0;
+        return peers_[idx].drain_ms();
+    }
+
     int effective_target(double now_s) const {
         int best = ceiling_;
         bool any = false;
@@ -651,17 +679,25 @@ private:
  *   [8..15] axes[0..3]   (4 x int16 LE)
  *   [16..19] seq         (uint32 LE)
  *   [20..23] epoch       (uint32 LE)
+ * and version 2 (type 0x02, 26 bytes), the same and then how far the two
+ * triggers are pulled, which a remote play bridge has always taken:
+ *   [24]    l2           (0..255)
+ *   [25]    r2           (0..255)
  * Eliminates JSON allocation & parsing on the 250 Hz gamepad poll hot path. */
 struct BinaryInputPacket {
     int slot = 1;
     uint32_t buttons = 0;
     std::array<int16_t, 4> axes{0, 0, 0, 0};
+    uint8_t l2 = 0;
+    uint8_t r2 = 0;
     uint64_t seq = 0;
     uint64_t epoch = 1;
 };
 
 inline bool parse_binary_input_packet(const uint8_t *data, size_t size, BinaryInputPacket &out) {
-    if (!data || size < 24 || data[0] != 0x53u || data[1] != 0x01u) return false;
+    if (!data || size < 24 || data[0] != 0x53u) return false;
+    const bool pulls = data[1] == 0x02u;
+    if ((!pulls && data[1] != 0x01u) || (pulls && size < 26)) return false;
     auto u16 = [&](size_t off) -> uint16_t {
         return static_cast<uint16_t>(data[off]) | (static_cast<uint16_t>(data[off + 1]) << 8);
     };
@@ -675,7 +711,141 @@ inline bool parse_binary_input_packet(const uint8_t *data, size_t size, BinaryIn
     for (size_t i = 0; i < 4; ++i) out.axes[i] = static_cast<int16_t>(u16(8 + i * 2));
     out.seq = u32(16);
     out.epoch = u32(20);
+    out.l2 = pulls ? data[24] : uint8_t{0};
+    out.r2 = pulls ? data[25] : uint8_t{0};
     return true;
 }
+
+// a trigger as a core reads it (RETRO_DEVICE_INDEX_ANALOG_BUTTON, 0..0x7fff):
+// how far it's pulled, or all the way for one that's only a button
+inline int16_t trigger_axis(uint8_t pull, bool pressed) {
+    if (pull > 0) return static_cast<int16_t>(static_cast<int>(pull) * 0x7fff / 255);
+    return pressed ? int16_t{0x7fff} : int16_t{0};
+}
+
+/**
+ * What a game wants each controller's two motors to do. A core sets one motor
+ * at a time and most set both every frame: each call went out as a message of
+ * its own with the other motor at 0, so the two cancelled each other sixty
+ * times a second. This keeps both, and says when there's something to send:
+ * a change at once, a rumble that's still on every `again` seconds (a client
+ * plays it for a moment only, so a lost message never leaves a pad buzzing).
+ */
+class PadRumble {
+public:
+    static constexpr int kPorts = 4;
+    struct Motors {
+        float strong = 0.0f;
+        float weak = 0.0f;
+        bool operator==(const Motors &o) const { return strong == o.strong && weak == o.weak; }
+        bool off() const { return strong <= 0.0f && weak <= 0.0f; }
+    };
+
+    void set(int port, bool strong_motor, float strength) {
+        if (port < 0 || port >= kPorts) return;
+        (strong_motor ? want_[port].strong : want_[port].weak) = std::clamp(strength, 0.0f, 1.0f);
+    }
+    void stop() { want_ = {}; }
+
+    // once a frame: true when `out` is to be sent to this port's player
+    bool due(int port, double now, Motors &out, double again = 0.1) {
+        if (port < 0 || port >= kPorts) return false;
+        const Motors &w = want_[port];
+        const bool changed = !(w == sent_[port]);
+        if (!changed && (w.off() || now - sent_at_[port] < again)) return false;
+        sent_[port] = w;
+        sent_at_[port] = now;
+        out = w;
+        return true;
+    }
+
+private:
+    std::array<Motors, kPorts> want_{};
+    std::array<Motors, kPorts> sent_{};
+    std::array<double, kPorts> sent_at_{};
+};
+
+/**
+ * How many run-ahead frames a machine can afford. Each one is the whole game
+ * run again inside one frame's time: past what the server can do, the game
+ * itself slowed down, which is worse than the lag it was hiding. The spare
+ * frames go one at a time while the work takes too much of the frame (at once
+ * when it takes more than all of it: bsnes began each game at half speed for
+ * three seconds), and one comes back after a minute with plenty of room.
+ */
+class RunAheadBudget {
+public:
+    // `want` frames asked for; `ms` the last tick's work, `period_ms` its time
+    int allow(int want, double ms, double period_ms, double now) {
+        if (want <= 0 || period_ms <= 0.0) return std::max(0, want);
+        // the plain average at first: one slow frame at the start isn't the machine
+        if (ms > 0.0) avg_ += (ms - avg_) * std::max(0.03, 1.0 / ++seen_);
+        const double share = avg_ / period_ms;
+        if (seen_ >= kEnough && (share > 1.0 || now - moved_at_ >= kSettle)) {
+            if (share > kTooMuch && cap_ > 0 && std::min(cap_, want) > 0) {
+                // past the whole frame: straight to what fits, each frame costs the same
+                const int runs = std::min(cap_, want) + 1;
+                const int fits = share > 1.0 ? static_cast<int>(kTooMuch * runs / share) : runs - 1;
+                cap_ = std::max(0, fits - 1);
+                moved(now);
+            } else if (cap_ < want && share < kPlenty && now - moved_at_ >= wait_) {
+                cap_++;
+                wait_ *= 2.0;  // one that didn't hold isn't tried again so soon
+                moved(now);
+            }
+        }
+        return std::min(want, cap_);
+    }
+
+private:
+    static constexpr double kTooMuch = 0.8;
+    static constexpr double kPlenty = 0.35;
+    static constexpr double kSettle = 2.0;
+    static constexpr int kEnough = 15;  // frames
+    void moved(double now) {
+        moved_at_ = now;
+        avg_ = 0.0;
+        seen_ = 0;
+    }
+    double avg_ = 0.0;
+    int seen_ = 0;
+    double moved_at_ = -1e9;
+    double wait_ = 60.0;
+    int cap_ = 8;
+};
+
+/**
+ * When a picture that stopped changing is sent again. A paused game, a menu a
+ * core doesn't redraw: no new frame came, so a new viewer saw nothing, a
+ * receiver's ask for a keyframe was never answered, and a last frame whose
+ * packets were lost stayed broken (nothing came after it to show the gap).
+ * Twice after it stops, then only when a keyframe is asked for.
+ */
+class StillPicture {
+public:
+    // a new frame went out at `now` (seconds)
+    void frame(double now) {
+        last_ = now;
+        repeats_ = 0;
+    }
+    // how long to wait for a new frame before asking due()
+    double wait_s() const { return repeats_ == 0 ? kFirst : kPoll; }
+    // no new frame came: send the last one again?
+    bool due(double now, bool key_wanted) {
+        const double still = now - last_ + kSlack;  // a timer that woke a hair early
+        const bool settle = (repeats_ == 0 && still >= kFirst) || (repeats_ == 1 && still >= kSecond);
+        if (!settle && !(key_wanted && still >= kPoll)) return false;
+        if (repeats_ < 2) repeats_++;
+        return true;
+    }
+
+private:
+    static constexpr double kFirst = 0.1;
+    static constexpr double kSecond = 0.4;
+    static constexpr double kPoll = 0.05;
+    static constexpr double kSlack = 0.005;
+    double last_ = 0.0;
+    int repeats_ = 2;
+};
 
 }  // namespace soulsync

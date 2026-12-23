@@ -33,7 +33,7 @@ def _default_tick() -> dict:
     lib = get_games_library()
     if not lib.setup_state().get("ready"):
         return {"active": 0}
-    return lib.poll_downloads()
+    return lib.poll_downloads(verify_apart=True)
 
 
 def _loop(tick_fn: Callable[[], dict]) -> None:
