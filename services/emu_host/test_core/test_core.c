@@ -24,7 +24,8 @@
  *            way a game is (keyframe sizes against the frames between them)
  * and, with any mode:
  *   SOULSYNC_TEST_CORE_DUPE=1     every other frame is a dupe (video_cb NULL)
- *   SOULSYNC_TEST_CORE_SLOW_MS=n  each frame takes n ms (an emulator below full speed) */
+ *   SOULSYNC_TEST_CORE_SLOW_MS=n  each frame takes n ms (an emulator below full speed)
+ *   SOULSYNC_TEST_CORE_KEYBOARD=1 takes a keyboard, and says on stderr what's typed */
 enum { MODE_DEFAULT = 0, MODE_LATENCY, MODE_AV, MODE_BUSY };
 static int g_mode = MODE_DEFAULT;
 static int g_dupe = 0;
@@ -58,6 +59,13 @@ struct core_state {
 };
 
 static struct core_state g_state;
+
+static void on_key(bool down, unsigned code, uint32_t character, uint16_t mods) {
+    fprintf(stderr, "test key %s %u '%c' mods %u state %d\n", down ? "down" : "up", code,
+            character >= 32 && character < 127 ? (char)character : '.', (unsigned)mods,
+            g_input ? g_input(3, RETRO_DEVICE_KEYBOARD, 0, code) : -1);
+    fflush(stderr);
+}
 
 static bool disk_set_eject(bool ejected) {
     g_state.ejected = ejected ? 1u : 0u;
@@ -119,6 +127,10 @@ void retro_init(void) {
         g_env(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
         g_env(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &g_rumble);
         g_env(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &g_disk_cb);
+        if (getenv("SOULSYNC_TEST_CORE_KEYBOARD")) {
+            struct retro_keyboard_callback kb = { on_key };
+            g_env(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &kb);
+        }
     }
 }
 

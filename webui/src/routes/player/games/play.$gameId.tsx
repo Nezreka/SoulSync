@@ -191,6 +191,7 @@ function PlayerGamePlayPage() {
     remotePlay && (sess?.system_code === 'ps5' || sess?.system_code === 'ps4');
   const isPcRemote = remotePlay && sess?.system_code === 'pc';
   const [pcKeyboardOn, setPcKeyboardOn] = useState(true);
+  const [typeInGame, setTypeInGame] = useState(false);
   const latencyFlashRef = useRef<() => void>(() => {});
 
   const {
@@ -213,7 +214,7 @@ function PlayerGamePlayPage() {
     handoffEpoch: sess?.handoff_epoch ?? 1,
     slot: initialSlot ?? 1,
     gamepadIndex: selectedIndex,
-    disableRetroKeyboard: isPcRemote && pcKeyboardOn,
+    disableRetroKeyboard: typeInGame || (isPcRemote && pcKeyboardOn),
     onInputPress: () => latencyFlashRef.current(),
     videoRef,
   });
@@ -239,6 +240,7 @@ function PlayerGamePlayPage() {
     pcVideoProps,
   } = useStagePcTools({
     isPcRemote,
+    typeInGame,
     videoRef,
     sendMouse,
     sendKey,
@@ -570,6 +572,19 @@ function PlayerGamePlayPage() {
                 {pcKeyboardEnabled ? 'PC keyboard ✓' : 'PC keyboard off'}
               </button>
             </>
+          ) : null}
+
+          {liveTelemetry?.host?.keyboard ? (
+            <button
+              type="button"
+              className={typeInGame ? k.btnPrimary : k.btn}
+              aria-pressed={typeInGame}
+              title="Your keyboard types in the game instead of playing as a controller"
+              onClick={() => setTypeInGame((on) => !on)}
+              data-nav
+            >
+              {typeInGame ? 'Typing in the game ✓' : 'Type in the game'}
+            </button>
           ) : null}
 
           {isPlayStationRemote ? (

@@ -129,6 +129,7 @@ extern "C" {
 #endif
 
 #include "core_options.hpp"
+#include "game_keyboard.hpp"
 #include "hw_gl.hpp"
 #include "cuda_gl_interop.hpp"
 #include "hw_vulkan.hpp"
@@ -380,6 +381,9 @@ public:
                                             uint64_t seq, uint64_t epoch)>;
     // a receiver report off the data channel ({"type":"net",...})
     using NetHandler = std::function<void(double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms)>;
+    // a key ({"type":"key","vk":..,"down":..,"mods":..}), or vk 0: the player
+    // opened a keyboard, or closed it ({"type":"keyboard","open":..})
+    using KeyHandler = std::function<void(int vk, bool down, int mods)>;
     void set_allow_hevc(bool allow) { allow_hevc_.store(allow); }
     bool allow_hevc() const { return allow_hevc_.load(); }
     bool offers_hevc() const { return offers_hevc_.load(); }
@@ -392,6 +396,10 @@ public:
     void set_net_handler(NetHandler fn) {
         std::lock_guard<std::mutex> lk(mu_);
         net_handler_ = std::move(fn);
+    }
+    void set_key_handler(KeyHandler fn) {
+        std::lock_guard<std::mutex> lk(mu_);
+        key_handler_ = std::move(fn);
     }
     // a receiver's PLI / FIR, or a new viewer: the encoder's next frame a keyframe
     void set_keyframe_handler(std::function<void()> fn) {
@@ -545,6 +553,20 @@ public:
                         if (nh)
                             nh(parsed.value("loss_pct", 0.0), parsed.value("rtt_ms", 0.0),
                                parsed.value("recv_kbps", 0.0), parsed.value("jitter_ms", 0.0));
+                        return;
+                    }
+                    const std::string kind = parsed.value("type", "");
+                    if (kind == "key" || kind == "keyboard") {
+                        KeyHandler kh;
+                        {
+                            std::lock_guard<std::mutex> hlk(mu_);
+                            if (!input_dc_ || source.lock() != input_dc_) return;
+                            kh = key_handler_;
+                        }
+                        if (!kh) return;
+                        if (kind == "keyboard") kh(0, parsed.value("open", true), 0);
+                        else if (const int vk = parsed.value("vk", 0); vk > 0)
+                            kh(vk, parsed.value("down", false), parsed.value("mods", 0));
                         return;
                     }
                     int slot = parsed.value("slot", 1);
@@ -1014,6 +1036,7 @@ private:
 
     mutable std::mutex mu_;
     InputHandler input_handler_;
+    KeyHandler key_handler_;
     NetHandler net_handler_;
     std::function<void()> keyframe_handler_;
     std::function<void()> open_handler_;
@@ -1087,6 +1110,15 @@ public:
     }
     void set_player_handler(int slot, InputHandler fn) {
         players_[slot-1].set_input_handler(std::move(fn));
+    }
+    void set_player_key_handler(int slot, KeyHandler fn) {
+        players_[slot-1].set_key_handler(std::move(fn));
+    }
+    // somebody who plays is connected
+    bool any_player_connected() const {
+        if (connected()) return true;
+        for (const auto &p : players_) if (p.connected()) return true;
+        return false;
     }
     void set_player_net_handler(int slot, NetHandler fn) {
         players_[slot-1].set_net_handler(std::move(fn));
@@ -2710,11 +2742,13 @@ public:
                                          uint64_t seq, uint64_t epoch) {
             apply_input(slot, buttons, axes, seq, epoch, 0);
         });
+        webrtc_.set_key_handler([this](int vk, bool down, int mods) { apply_key(vk, down, mods, 0); });
         for (int seat = 1; seat <= 4; ++seat) {
             webrtc_.set_player_handler(seat, [this, seat](int slot, uint32_t buttons,
                     const std::array<int16_t, 4> &axes, uint64_t seq, uint64_t epoch) {
                 if (slot == seat) apply_input(slot, buttons, axes, seq, epoch, seat);
             });
+            webrtc_.set_player_key_handler(seat, [this, seat](int vk, bool down, int mods) { apply_key(vk, down, mods, seat); });
             webrtc_.set_player_net_handler(seat, [this, seat](double loss_pct, double rtt_ms, double recv_kbps, double jitter_ms) {
                 on_net_report(loss_pct, rtt_ms, recv_kbps, static_cast<size_t>(seat), jitter_ms);
             });
@@ -2886,7 +2920,20 @@ public:
         return true;
     }
 
+    // a typed key, from whoever sits in a seat: the host's own player while the
+    // first one is theirs (source 0), a guest in the seat they were given
+    void apply_key(int vk, bool down, int mods, int source) {
+        {
+            std::lock_guard<std::mutex> lk(input_mu_);
+            if (source == 0 ? remote_[0] : !(remote_[source-1] && slots_[source-1].bound)) return;
+        }
+        if (vk > 0) keyboard_.key(vk, down, mods);
+        else if (down) keyboard_.open();
+        else keyboard_.let_go();
+    }
+
     void advance_handoff_epoch(uint64_t explicit_epoch = 0, int guest = 0) {
+        keyboard_.let_go();
         webrtc_.assign(1, guest);
         if (guest <= 0) {
             std::lock_guard<std::mutex> rlk(rate_mu_);
@@ -2911,7 +2958,7 @@ public:
 
     int effective_run_ahead(int requested_frames) const {
         // a 3D core's state save reads the GPU: run-ahead would do it every frame
-        if (!serialization_ok_ || requested_frames <= 0 || hw_active_) return 0;
+        if (!serialization_ok_ || requested_frames <= 0 || hw_active_ || keyboard_.used()) return 0;
         std::lock_guard<std::mutex> lk(input_mu_);
         int bound_slots = 0;
         for (const auto &st : slots_) {
@@ -3001,6 +3048,7 @@ public:
             if (buf.empty()) return {{"ok", false}, {"error", "empty state"}};
             size_t expected = serialize_size_fn_();
             bool ok = !(expected > 0 && buf.size() != expected) && unserialize_fn_(buf.data(), buf.size());
+            if (ok) keyboard_.unplugged();
             if (!ok && frames_emulated_ == 0) {
                 // some cores start their emulator inside the first retro_run
                 // (mupen64plus_next): until then a state is refused, or its
@@ -3104,6 +3152,8 @@ public:
             // the latency work: keyframes only when asked, a one-frame VBV, sender
             // reports, render-on-decode, the input echo, the bitrate under loss
             {"intra_refresh", media_.intra_refresh()},
+            // the game can be typed in: a player's menu offers a keyboard
+            {"keyboard", keyboard_.wanted()},
             {"keyframes_sent", media_.keyframes_sent()},
             {"keyframe_requests", media_.keyframe_requests()},
             {"pli_received", webrtc_.pli_received()},
@@ -3420,12 +3470,29 @@ private:
         run_tasks();  // anything still waiting gets its answer
     }
 
+    void step_keyboard() {
+        if (!keyboard_.used()) return;
+        // the player's connection is gone, the release with it
+        const bool here = webrtc_.any_player_connected();
+        if (keyboard_here_ && !here) keyboard_.let_go();
+        keyboard_here_ = here;
+        std::array<bool, 4> seated{};
+        {
+            std::lock_guard<std::mutex> lk(input_mu_);
+            for (size_t i = 0; i < 4; ++i) seated[i] = slots_[i].bound;
+        }
+        keyboard_.step(seated, [this](unsigned port, unsigned device) {
+            if (set_port_device_fn_) set_port_device_fn_(port, device);
+        });
+    }
+
     void step_one_frame() {
         if (!run_fn_ || !game_loaded_.load()) return;
         snapshot_input();
 
         // Snapshot zero-input frame flag for this tick (§8 Invariant #1).
         tick_force_zero_input_ = pending_zero_frame_.exchange(false);
+        step_keyboard();
 
         int ra = effective_run_ahead(requested_run_ahead_.load());
         if (ra > 0 && serialize_size_fn_ && serialize_fn_ && unserialize_fn_) {
@@ -3693,7 +3760,13 @@ private:
                 return true;
             case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
                 return true;  // RETRO_DEVICE_ID_JOYPAD_MASK answers every button at once
+            case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:
+                if (!data) return false;
+                self->keyboard_.set_callback(reinterpret_cast<const struct retro_keyboard_callback *>(data)->callback);
+                return true;
             case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
+                if (data) self->keyboard_.set_controller_info(reinterpret_cast<const struct retro_controller_info *>(data));
+                return true;
             case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
             case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
             case RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS:
@@ -3871,6 +3944,7 @@ private:
     static int16_t s_input_state_cb(unsigned port, unsigned device, unsigned index, unsigned id) {
         auto *self = active_instance_;
         if (!self || port >= 4 || self->tick_force_zero_input_.load(std::memory_order_relaxed)) return 0;
+        if (device == RETRO_DEVICE_KEYBOARD) return self->keyboard_.state(id);
         // a threaded core reads from its own thread: a whole snapshot, never half of one
         const FrameInput snap = self->frame_input_.load();
         const auto &st = snap.slots[port];
@@ -3955,6 +4029,8 @@ private:
     bool emulate_ = true;
     std::atomic<int64_t> frame_period_us_{16667};
     std::atomic<bool> pending_zero_frame_{false};
+    GameKeyboard keyboard_;
+    bool keyboard_here_ = false;  // the emulation thread's
     std::atomic<bool> tick_force_zero_input_{false};
     bool suppress_av_ = false;
     std::vector<uint8_t> ra_buf_;

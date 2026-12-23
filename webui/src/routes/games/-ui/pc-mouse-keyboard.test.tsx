@@ -86,6 +86,39 @@ describe('PC / Steam mouse & keyboard pure helpers', () => {
   });
 });
 
+describe('typing in an emulated game', () => {
+  it('sends the keys only while it is on, lets go when it stops, and never a mouse', () => {
+    const sentKeys: PcKeyPayload[] = [];
+    const sentMouse: PcMousePayload[] = [];
+    function Harness({ on }: { on: boolean }) {
+      const videoRef = useRef<HTMLVideoElement | null>(null);
+      const tools = useStagePcTools({
+        isPcRemote: false,
+        typeInGame: on,
+        videoRef,
+        sendMouse: (m) => sentMouse.push(m),
+        sendKey: (k) => sentKeys.push(k),
+      });
+      return <video ref={videoRef} data-testid="game-video" {...tools.pcVideoProps} />;
+    }
+    const { rerender } = render(<Harness on={false} />);
+    fireEvent.keyDown(window, { code: 'KeyA', key: 'a' });
+    expect(sentKeys).toEqual([]);
+
+    rerender(<Harness on />);
+    fireEvent.keyDown(window, { code: 'KeyA', key: 'a' });
+    fireEvent.pointerDown(screen.getByTestId('game-video'));
+    expect(sentKeys.map((k) => [k.vk, k.down])).toEqual([[0x41, true]]);
+    expect(sentMouse).toEqual([]);
+
+    rerender(<Harness on={false} />);
+    expect(sentKeys.map((k) => [k.vk, k.down])).toEqual([
+      [0x41, true],
+      [0x41, false],
+    ]);
+  });
+});
+
 describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)', () => {
   it('forwards mouse clicks/moves/wheel, blocks right-click menu, and releases stuck keys on blur', () => {
     const sentMouse: PcMousePayload[] = [];

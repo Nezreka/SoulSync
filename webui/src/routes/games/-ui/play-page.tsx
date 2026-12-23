@@ -120,6 +120,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     isRemoteGameSession(sessionId) && (activeSystemCode === 'ps5' || activeSystemCode === 'ps4');
   const isPcRemote = isRemoteGameSession(sessionId) && activeSystemCode === 'pc';
   const [pcKeyboardOn, setPcKeyboardOn] = useState(true);
+  const [typeInGame, setTypeInGame] = useState(false);
   const latencyFlashRef = useRef<() => void>(() => {});
 
   const {
@@ -142,7 +143,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     sessionId,
     handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
     keyOverrides: customKeys,
-    disableRetroKeyboard: isPcRemote && pcKeyboardOn,
+    disableRetroKeyboard: typeInGame || (isPcRemote && pcKeyboardOn),
     onInputPress: () => latencyFlashRef.current(),
     videoRef,
   });
@@ -168,6 +169,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     pcVideoProps,
   } = useStagePcTools({
     isPcRemote,
+    typeInGame,
     videoRef,
     sendMouse,
     sendKey,
@@ -352,6 +354,17 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                   {pcKeyboardEnabled ? 'PC keyboard ✓' : 'PC keyboard off'}
                 </button>
               </>
+            ) : null}
+            {liveTelemetry?.host?.keyboard ? (
+              <button
+                className={typeInGame ? styles.button : styles.buttonPlain}
+                type="button"
+                aria-pressed={typeInGame}
+                title="Your keyboard types in the game instead of playing as a controller"
+                onClick={() => setTypeInGame((on) => !on)}
+              >
+                {typeInGame ? 'Typing in the game ✓' : 'Type in the game'}
+              </button>
             ) : null}
             {isPlayStationRemote ? (
               <>

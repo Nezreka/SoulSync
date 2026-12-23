@@ -1299,6 +1299,8 @@ export async function sendGameWebRtcIce(
 
 /** the game host's own numbers, live (the server asks the host each second) */
 export interface GameHostStats {
+  /** the game can be typed in (few consoles take a keyboard) */
+  keyboard?: boolean;
   emu_fps: number | null;
   sent_fps: number | null;
   target_fps: number | null;
