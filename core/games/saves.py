@@ -207,7 +207,8 @@ class GamesSaveManager:
         bsnes and the PS2 core write a file of their own, named after the
         game's: a game renamed since, or last played on the other Super
         Nintendo core, started without its save. an older save that's in the
-        way is kept as a backup first.
+        way is kept as a backup first. of two games whose files have the same
+        name, the second gets a folder of its own to keep it in.
 
         a PS2 game gets a memory card of its own, made here. one played while
         all games and profiles shared a single card (``shared_card``) starts
@@ -215,7 +216,11 @@ class GamesSaveManager:
         ours = self.sram_file(profile_id, game_id)
         ours.parent.mkdir(parents=True, exist_ok=True)
         named = ours.with_name(Path(launch_path).stem + OWN_SAVE_ENDINGS.get(core_id, ".srm"))
+        folder = ours.with_suffix("")
+        if folder.is_dir() or self._is_anothers(named, profile_id, game_id):
+            named = folder / named.name
         target = named if core_id in OWN_SAVE_ENDINGS else ours
+        target.parent.mkdir(exist_ok=True)
         places = [target]
         if system == "snes":
             places += [ours, named]
@@ -233,6 +238,18 @@ class GamesSaveManager:
         elif newest is None and target.suffix == ".ps2":
             write_whole(target, self._first_card(profile_id, game_id, shared_card))
         return target
+
+    def _is_anothers(self, file: Path, profile_id: int, game_id: int) -> bool:
+        """whether another of this profile's games keeps its save in this file"""
+        if not file.is_file():
+            return False
+        with self.db.connect() as conn:
+            others = conn.execute(
+                "SELECT sram_path FROM game_saves WHERE profile_id = ? AND game_id != ?",
+                (int(profile_id), int(game_id)),
+            ).fetchall()
+        same_name = (self._recorded_file(o) for o in others if str(o["sram_path"]).endswith(file.name))
+        return any(other is not None and other.samefile(file) for other in same_name)
 
     def _first_card(self, profile_id: int, game_id: int, shared_card: Path | None) -> bytes:
         if shared_card is not None and shared_card.is_file() and self._played_before(profile_id, game_id):

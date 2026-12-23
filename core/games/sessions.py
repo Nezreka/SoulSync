@@ -814,7 +814,7 @@ class GamesSessionManager:
             serialization_verified=core_info["serialization_verified"],
             requested_run_ahead=req_ra,
             system_dir=staging_dir,
-            save_dir=sram_dir,
+            save_dir=save_file.parent if save_file else sram_dir,
             sram_path=sram_file,
             allow_native=self._allow_native_host,
             stream_height=stream_height,
