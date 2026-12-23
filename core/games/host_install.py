@@ -39,6 +39,7 @@ SOURCE_FILES = (
     "src/hw_vulkan.hpp",
     "include/libretro_vulkan.h",
     "src/core_options.hpp",
+    "src/controller_ports.hpp",
     "src/game_keyboard.hpp",
     "src/utf8.rc",
     "src/utf8.manifest",

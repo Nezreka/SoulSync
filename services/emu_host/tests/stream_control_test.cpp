@@ -297,6 +297,55 @@ static void rate_last_good_comes_down_when_it_fails_again() {
     CHECK(r.last_good() == 6800);
 }
 
+static void a_link_that_shrank_is_followed_at_once() {
+    RateController r(15000);
+    double now = 0.0;
+    for (int i = 0; i < 5; ++i) r.on_report(0.0, 25, now += 1, 15000, 15000);
+    CHECK(r.target() == 15000);
+    // 4 Mbps left: half of it lost behind a full queue
+    r.on_report(55.0, 320, now += 1, 4100, 15000);
+    CHECK(r.target() == 3485);  // 0.85 x 4100, in one step
+    CHECK(r.drain_ms() == 295.0);  // and that much is still on its way
+    CHECK(r.last_good() == 15000);
+    // loss alone, on a link that isn't full (wifi), isn't a size
+    RateController w(15000);
+    for (int i = 0; i < 5; ++i) w.on_report(0.0, 25, i + 1.0, 15000, 15000);
+    w.on_report(12.0, 26, 6.0, 13000, 15000);
+    CHECK(w.target() == 14100);
+    CHECK(w.drain_ms() == 0.0);
+    // and with nothing known of what arrived, the loss decides
+    RateController u(15000);
+    u.on_report(50.0, 25, 1.0);
+    CHECK(u.target() == 11250);
+}
+
+static void a_full_link_drains_only_when_nobody_else_watches() {
+    PeerRatePool pool(15000);
+    for (int i = 1; i < 4; ++i) pool.on_report(0, 0.0, 25, i, 15000, 15000);
+    pool.on_report(0, 55.0, 320, 4.0, 4100, 15000);
+    CHECK(pool.drain_ms(0, 4.0) == 295.0);
+    pool.on_report(0, 0.0, 25, 5.0, 3000, 3146);
+    CHECK(pool.drain_ms(0, 5.0) == 0.0);
+    for (int i = 6; i < 9; ++i) pool.on_report(1, 0.0, 25, i, 3000, 3146);
+    pool.on_report(1, 55.0, 320, 9.0, 1000, 3146);
+    CHECK(pool.drain_ms(1, 9.0) == 0.0);  // seat 0 was here 4 s ago
+    CHECK(pool.drain_ms(1, 11.0) == 295.0);
+}
+
+static void a_rate_nobody_sent_is_no_good_rate() {
+    RateController r(15000);
+    double now = 0.0;
+    r.on_report(0.0, 25, now += 1, 15000, 15000);
+    r.on_report(55.0, 320, now += 1, 4100, 15000);
+    // the encoder still sends 3240: the target waits for it at twice that
+    for (int i = 0; i < 12; ++i) r.on_report(0.0, 25, now += 1, 3200, 3240);
+    CHECK(r.target() == 6481);
+    // and what failed is what was sent, not what was hoped for
+    r.on_report(40.0, 320, now += 1, 4000, 5400);
+    CHECK(r.last_good() == 5400);
+    CHECK(r.target() == 3400);
+}
+
 static void bitrate_plan_steps_and_waits() {
     BitratePlan p(8000, 300, 2.0);
     CHECK(p.step_for(8000, 8000) == 8000);
@@ -313,6 +362,18 @@ static void bitrate_plan_steps_and_waits() {
     BitratePlan x(8000, 300, 0.0);    // x264: no IDR, no wait
     CHECK(x.update(5000, 0.0) == 4096);
     CHECK(x.update(3000, 0.1) == 2621);
+    // an encoder opened again for each change: few of them, and big ones
+    BitratePlan again(15000, 300, 6.0, 0.6, 2.0);
+    CHECK(again.update(14000, 0.0) == 0);     // close enough
+    CHECK(again.update(13000, 0.1) == 9000);
+    CHECK(again.update(8000, 1.0) == 0);
+    CHECK(again.update(8000, 2.2) == 5400);
+    CHECK(again.update(6900, 9.0) == 0);      // not worth one
+    CHECK(again.update(8500, 9.1) == 9000);
+    for (double at = 9.2; at < 12.0; at += 0.1) CHECK(again.update(8500, at) == 0);  // and it stays there
+    CHECK(again.update(15000, 12.0) == 0);    // and up not before 6 s
+    CHECK(again.update(1000, 12.1) == 700);   // a link that fell apart: at once, one time
+    CHECK(again.update(15000, 18.2) == 15000);
 }
 
 static void quality_steps_down_on_a_thin_link_and_back() {
@@ -584,6 +645,9 @@ int main() {
     rate_thin_link_gone_climbs_back();
     rate_floor_is_300_and_cold_climb();
     rate_last_good_comes_down_when_it_fails_again();
+    a_link_that_shrank_is_followed_at_once();
+    a_full_link_drains_only_when_nobody_else_watches();
+    a_rate_nobody_sent_is_no_good_rate();
     bitrate_plan_steps_and_waits();
     quality_steps_down_on_a_thin_link_and_back();
     seqlock_never_tears();

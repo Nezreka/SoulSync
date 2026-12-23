@@ -74,7 +74,7 @@ all: $(TARGET)
 info:
 	@echo "WINDOWS=$(WINDOWS) HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC) HAS_GL=$(HAS_GL) TARGET=$(TARGET)"
 
-$(TARGET): src/main.cpp src/hw_gl.hpp src/cuda_gl_interop.hpp src/hw_vulkan.hpp include/libretro_vulkan.h src/core_options.hpp src/game_keyboard.hpp src/opus_red.hpp src/pixel_scale.hpp src/save_files.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h $(WIN_RES)
+$(TARGET): src/main.cpp src/hw_gl.hpp src/cuda_gl_interop.hpp src/hw_vulkan.hpp include/libretro_vulkan.h src/core_options.hpp src/controller_ports.hpp src/game_keyboard.hpp src/opus_red.hpp src/pixel_scale.hpp src/save_files.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h $(WIN_RES)
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(WIN_RES) $(LDFLAGS)
 
 # Windows: the whole process speaks UTF-8 (src/utf8.manifest), a core's own
@@ -90,6 +90,7 @@ $(TEST_CORE): test_core/test_core.c include/libretro_min.h
 # the stream's decisions (audio clock, keyframe gate, rate control), no FFmpeg needed
 UNIT_TEST := tests/stream_control_test$(EXE)
 KEYBOARD_TEST := tests/game_keyboard_test$(EXE)
+PORTS_TEST := tests/controller_ports_test$(EXE)
 SAVES_TEST := tests/save_files_test$(EXE)
 PIXELS_TEST := tests/pixel_scale_test$(EXE)
 
@@ -99,9 +100,10 @@ test-vulkan:
 	$(CXX) $(CXXFLAGS) -o tests/test_vulkan$(EXE) tests/test_vulkan.cpp $(LDFLAGS)
 	./tests/test_vulkan$(EXE)
 
-test: $(UNIT_TEST) $(KEYBOARD_TEST) $(SAVES_TEST) $(PIXELS_TEST)
+test: $(UNIT_TEST) $(KEYBOARD_TEST) $(PORTS_TEST) $(SAVES_TEST) $(PIXELS_TEST)
 	./$(UNIT_TEST)
 	./$(KEYBOARD_TEST)
+	./$(PORTS_TEST)
 	./$(SAVES_TEST)
 	./$(PIXELS_TEST)
 
@@ -117,5 +119,8 @@ $(UNIT_TEST): tests/stream_control_test.cpp src/stream_control.hpp
 $(KEYBOARD_TEST): tests/game_keyboard_test.cpp src/game_keyboard.hpp include/libretro_host.h include/libretro.h
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -Iinclude -pthread -o $@ tests/game_keyboard_test.cpp
 
+$(PORTS_TEST): tests/controller_ports_test.cpp src/controller_ports.hpp include/libretro_host.h include/libretro.h
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Iinclude -o $@ tests/controller_ports_test.cpp
+
 clean:
-	rm -f $(TARGET) $(TEST_CORE) $(WIN_RES) $(UNIT_TEST) $(KEYBOARD_TEST) $(SAVES_TEST) $(PIXELS_TEST) tests/test_vulkan$(EXE)
+	rm -f $(TARGET) $(TEST_CORE) $(WIN_RES) $(UNIT_TEST) $(KEYBOARD_TEST) $(PORTS_TEST) $(SAVES_TEST) $(PIXELS_TEST) tests/test_vulkan$(EXE)

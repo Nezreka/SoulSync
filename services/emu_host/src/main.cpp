@@ -45,6 +45,7 @@
 #include <future>
 #include <iostream>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -130,6 +131,7 @@ extern "C" {
 #endif
 
 #include "core_options.hpp"
+#include "controller_ports.hpp"
 #include "game_keyboard.hpp"
 #include "hw_gl.hpp"
 #include "cuda_gl_interop.hpp"
@@ -667,7 +669,10 @@ public:
                         shaper->rate_kbps.store(test_link_kbps_.load());
                         pkt->addToChain(shaper);
                     }
-                    pkt->addToChain(std::make_shared<rtc::RtcpNackResponder>());
+                    // the packets of the last third of a second at 25 Mbps, to
+                    // send again: the default 512 were gone before an ask came
+                    // back over a slow link
+                    pkt->addToChain(std::make_shared<rtc::RtcpNackResponder>(1024));
                     auto pli = std::make_shared<rtc::PliHandler>([this]() {
                         pli_received_++;
                         std::function<void()> kf;
@@ -1527,9 +1532,18 @@ public:
     }
 
     // the bitrate the rate controller wants (kbps); the encoder takes it in
-    // steps (BitratePlan) on a coming frame, either in-place (NVENC/x264) or
-    // via a clean reopen on AMF/QSV/VAAPI/VideoToolbox.
+    // steps (BitratePlan) on a coming frame, either in place (NVENC, x264, and
+    // QSV since FFmpeg 6.0) or by opening it again (AMF, VAAPI, VideoToolbox)
     void set_target_bitrate(int kbps) { target_kbps_.store(kbps); }
+    // a link with a full queue in front of it: no picture until that is gone,
+    // and then a whole one. a keyframe sent into it lost its tail like
+    // everything else, and the player looked at a still picture for seconds
+    void let_link_drain(double ms) {
+        if (ms <= 0) return;
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        hold_until_.store(now + ms / 1000.0);
+        draining_.store(true);
+    }
     void set_audio_loss_pct(int pct) { opus_loss_pct_.store(std::clamp(pct, 0, 100), std::memory_order_relaxed); }
     int bitrate_kbps() const { return applied_kbps_.load(); }
     bool bitrate_fixed() const { return !bitrate_dynamic_.load(); }
@@ -1693,6 +1707,16 @@ private:
         }
     }
 
+    // true while the link drains (let_link_drain); the first frame after is a keyframe.
+    // a spectator's recording goes on
+    bool draining_locked(double now_s) {
+        if (!draining_.load()) return false;
+        if (now_s < hold_until_.load() && !hls_aac_enabled_.load()) return true;
+        draining_.store(false);
+        force_key_.store(true);
+        return false;
+    }
+
     void encode_video(const void *data, unsigned width, unsigned height,
                       ptrdiff_t pitch, enum retro_pixel_format pix_fmt, bool smooth, int64_t index,
                       double at, std::chrono::steady_clock::time_point enqueued_at,
@@ -1710,6 +1734,7 @@ private:
 
         auto t0 = std::chrono::steady_clock::now();
         const double now_s = std::chrono::duration<double>(t0.time_since_epoch()).count();
+        if (draining_locked(now_s)) return;
         smooth_ = smooth;
         is_2d_.store(!smooth);
         const bool want_hevc =
@@ -1731,8 +1756,8 @@ private:
                 if ((stream_height_locked() & ~1) != old_h || stream_fps_locked() != old_fps)
                     close_video_encoder_locked();
             }
-            // Hardware encoders that cannot change bitrate in-place (AMF, QSV,
-            // VAAPI, VideoToolbox) reopen cleanly on BitratePlan steps.
+            // an encoder that can't change its bitrate while it runs (AMF,
+            // VAAPI, VideoToolbox) is opened again, in big steps and seldom
             const int want_kbps = target_kbps_.load();
             if (vcodec_ctx_ && !bitrate_in_place_ && want_kbps > 0 && bitrate_dynamic_.load() && plan_ &&
                 !hls_aac_enabled_.load()) {
@@ -1854,6 +1879,7 @@ private:
         std::lock_guard<std::mutex> lk(video_mu_);
         auto t0 = std::chrono::steady_clock::now();
         const double now_s = std::chrono::duration<double>(t0.time_since_epoch()).count();
+        if (draining_locked(now_s)) return;
         smooth_ = true;
         is_2d_.store(false);
         const bool want_hevc =
@@ -2192,7 +2218,7 @@ private:
         stream_h_.store(out_h_);
 
         // Probe hardware encoders first (HEVC when negotiated & offered, then
-        // H.264 NVENC -> VideoToolbox -> AMF -> QSV -> VAAPI -> libx264).
+        // H.264 NVENC -> VideoToolbox -> AMF -> VAAPI -> QSV -> libx264).
         struct Attempt {
             const char *name;
             bool intra_refresh;
@@ -2206,10 +2232,10 @@ private:
             candidates.push_back({"hevc_videotoolbox", false, true});
 #endif
             candidates.push_back({"hevc_amf", false, true});
-            candidates.push_back({"hevc_qsv", false, true});
 #ifdef __linux__
-            candidates.push_back({"hevc_vaapi", false, true});
+            candidates.push_back({"hevc_vaapi", false, true});  // Intel's own way in on Linux
 #endif
+            candidates.push_back({"hevc_qsv", false, true});
         }
         candidates.push_back({"h264_nvenc", true, false});
         candidates.push_back({"h264_nvenc", false, false});
@@ -2217,19 +2243,28 @@ private:
         candidates.push_back({"h264_videotoolbox", false, false});
 #endif
         candidates.push_back({"h264_amf", false, false});
-        candidates.push_back({"h264_qsv", false, false});
 #ifdef __linux__
         candidates.push_back({"h264_vaapi", false, false});
 #endif
+        candidates.push_back({"h264_qsv", false, false});
         candidates.push_back({"libx264", true, false});
         candidates.push_back({"libx264", false, false});
 
         const int fps = stream_fps_locked();
         const int kbps = applied_kbps_.load() > 0 ? applied_kbps_.load() : profile_.bitrate_kbps;
+        const auto now = std::chrono::steady_clock::now();
         for (const auto &attempt : candidates) {
             const char *name = attempt.name;
             const AVCodec *codec = avcodec_find_encoder_by_name(name);
             if (!codec) continue;
+            // one that wouldn't open a moment ago isn't asked again (looking for
+            // a card that isn't there takes a tenth of a second, and the game's
+            // picture waits). a minute later it is: a full card may have room
+            const std::string attempt_key = std::string(name) + (attempt.intra_refresh ? "+refresh" : "");
+            const auto refused = refused_.find(attempt_key);
+            if (refused != refused_.end() && now - refused->second < std::chrono::seconds(60) &&
+                std::strcmp(name, "libx264") != 0) continue;
+            refused_[attempt_key] = now;  // until it opens
             AVCodecContext *ctx = avcodec_alloc_context3(codec);
             if (!ctx) continue;
             ctx->width = out_w_;
@@ -2287,6 +2322,7 @@ private:
 
                             if (avcodec_open2(ctx, codec, &zc_opts) == 0) {
                                 av_dict_free(&zc_opts);
+                                refused_.erase(attempt_key);
                                 hw_device_ctx_ = cuda_dev;
                                 vcodec_ctx_ = ctx;
                                 enc_pix_fmt_ = AV_PIX_FMT_RGB0;
@@ -2356,7 +2392,9 @@ private:
                 }
                 ctx->pix_fmt = AV_PIX_FMT_VAAPI;
                 ctx->hw_frames_ctx = av_buffer_ref(vaapi_frames);
-            } else if (is_vt) {
+            } else if (is_vt || is_qsv) {
+                // the one plain layout QSV takes: with YUV420P it never opened,
+                // and a server with Intel graphics encoded on its processor
                 ctx->pix_fmt = AV_PIX_FMT_NV12;
             } else {
                 ctx->pix_fmt = rgb_in ? AV_PIX_FMT_BGR0 : AV_PIX_FMT_YUV420P;
@@ -2413,6 +2451,7 @@ private:
 
             if (avcodec_open2(ctx, codec, &opts) == 0) {
                 av_dict_free(&opts);
+                refused_.erase(attempt_key);
                 if (vaapi_frames) av_buffer_unref(&vaapi_frames);
                 hw_device_ctx_ = vaapi_dev;
                 vcodec_ctx_ = ctx;
@@ -2422,13 +2461,18 @@ private:
                 profile_.encoder_name = name;
                 intra_refresh_ = attempt.intra_refresh;
                 applied_kbps_.store(kbps);
-                bool x264 = std::strcmp(name, "libx264") == 0;
-                const char *reopen_env = std::getenv("SOULSYNC_EMU_DYNAMIC_HW_REOPEN");
-                bool allow_reopen = reopen_env && std::strcmp(reopen_env, "1") == 0;
-                bitrate_in_place_ = (is_nvenc || x264);
-                bitrate_dynamic_.store(bitrate_in_place_ || allow_reopen);
-                double step_interval = x264 ? 0.0 : (is_nvenc ? 2.0 : 4.0);
-                if (!plan_) plan_.emplace(profile_.bitrate_kbps, RateController::kFloorKbps, step_interval);
+                const bool x264 = std::strcmp(name, "libx264") == 0;
+                bitrate_in_place_ = is_nvenc || x264 || (is_qsv && LIBAVCODEC_VERSION_MAJOR >= 60);
+                if (WebRtcBridge::test_hooks() && std::getenv("SOULSYNC_EMU_TEST_REOPEN")) bitrate_in_place_ = false;
+                const char *reopen_env = std::getenv("SOULSYNC_EMU_DYNAMIC_HW_REOPEN");  // "0": never
+                bitrate_dynamic_.store(bitrate_in_place_ || !reopen_env || std::strcmp(reopen_env, "0") != 0);
+                if (!plan_) {
+                    const int top = profile_.bitrate_kbps, floor = RateController::kFloorKbps;
+                    // each change opens the encoder again, a keyframe with it:
+                    // fewer and bigger ones than where a change is nearly free
+                    if (!bitrate_in_place_) plan_.emplace(top, floor, 6.0, 0.6, 2.0);
+                    else plan_.emplace(top, floor, x264 ? 0.0 : 2.0);
+                }
                 break;
             }
             av_dict_free(&opts);
@@ -2490,7 +2534,8 @@ private:
     }
 
     // a new bitrate from the rate controller, on the open encoder: NVENC and
-    // x264 take it on the next frame (NVENC with an IDR); AMF and QSV never get here
+    // x264 take it on the next frame (NVENC with an IDR), QSV too. the others
+    // are opened again instead
     void apply_bitrate_locked(int kbps) {
         applied_kbps_.store(kbps);
         if (!vcodec_ctx_) return;
@@ -2742,6 +2787,7 @@ private:
     AVFrame *hw_frame_ = nullptr;
     AVFrame *box_cuda_frame_ = nullptr;
     bool bitrate_in_place_ = true;
+    std::map<std::string, std::chrono::steady_clock::time_point> refused_;  // encoders that wouldn't open
     AVCodecContext *aac_ctx_ = nullptr;
     AVFormatContext *hls_ctx_ = nullptr;
     AVStream *hls_vstream_ = nullptr;
@@ -2835,6 +2881,8 @@ private:
     KeyframeGate key_gate_{0.3};
     std::atomic<int> target_kbps_{0};
     std::atomic<int> applied_kbps_{0};
+    std::atomic<double> hold_until_{0.0};
+    std::atomic<bool> draining_{false};
     std::atomic<bool> bitrate_dynamic_{true};
     std::optional<BitratePlan> plan_;
     QualityStep quality_;
@@ -2923,6 +2971,7 @@ public:
         net_rtt_ms_ = rtt_ms;
         int next = rate_.on_report(peer_idx, loss_pct, rtt_ms, now, recv_kbps, media_.bitrate_kbps(), jitter_ms);
         if (next > 0) media_.set_target_bitrate(next);
+        media_.let_link_drain(rate_.drain_ms(peer_idx, now));
         media_.set_audio_loss_pct(rate_.opus_fec_loss_pct(now));
         WebRtcBridge::set_sound_twice(media_.bitrate_kbps() >= 1500);
     }
@@ -3488,9 +3537,7 @@ private:
         // a controller in every port, as a frontend says after loading:
         // Dolphin reads a port only once it's told what's plugged into it,
         // and Zelda ignored every button without this
-        if (set_port_device_fn_) {
-            for (unsigned port = 0; port < 4; ++port) set_port_device_fn_(port, RETRO_DEVICE_JOYPAD);
-        }
+        if (set_port_device_fn_) ports_.plug_all(set_port_device_fn_);
 
         struct retro_system_av_info av{};
         if (get_av_info_fn_) get_av_info_fn_(&av);
@@ -3665,25 +3712,29 @@ private:
         }
     }
 
+    std::array<bool, 4> seats_taken() {
+        std::array<bool, 4> seated{};
+        std::lock_guard<std::mutex> lk(input_mu_);
+        for (size_t i = 0; i < 4; ++i) seated[i] = slots_[i].bound;
+        return seated;
+    }
+
     void step_keyboard() {
         if (!keyboard_.used()) return;
         // the player's connection is gone, the release with it
         const bool here = webrtc_.any_player_connected();
         if (keyboard_here_ && !here) keyboard_.let_go();
         keyboard_here_ = here;
-        std::array<bool, 4> seated{};
-        {
-            std::lock_guard<std::mutex> lk(input_mu_);
-            for (size_t i = 0; i < 4; ++i) seated[i] = slots_[i].bound;
-        }
-        keyboard_.step(seated, [this](unsigned port, unsigned device) {
-            if (set_port_device_fn_) set_port_device_fn_(port, device);
+        keyboard_.step(seats_taken(), [this](unsigned port, unsigned device) {
+            if (!set_port_device_fn_) return;
+            set_port_device_fn_(port, device == RETRO_DEVICE_JOYPAD ? ports_.pad(port) : device);
         });
     }
 
     void step_one_frame() {
         if (!run_fn_ || !game_loaded_.load()) return;
         step_players();
+        if (set_port_device_fn_) ports_.step(seats_taken(), set_port_device_fn_);
         snapshot_input();
 
         // Snapshot zero-input frame flag for this tick (§8 Invariant #1).
@@ -4060,7 +4111,11 @@ private:
                 self->keyboard_.set_callback(reinterpret_cast<const struct retro_keyboard_callback *>(data)->callback);
                 return true;
             case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
-                if (data) self->keyboard_.set_controller_info(reinterpret_cast<const struct retro_controller_info *>(data));
+                if (data) {
+                    const auto *info = reinterpret_cast<const struct retro_controller_info *>(data);
+                    self->ports_.set_info(info);
+                    self->keyboard_.set_controller_info(info);
+                }
                 return true;
             case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
             case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
@@ -4241,7 +4296,11 @@ private:
     // the clients time press-to-screen with)
     void snapshot_input() {
         std::lock_guard<std::mutex> lk(input_mu_);
-        frame_input_.store(FrameInput{slots_});
+        FrameInput now{slots_};
+        // the game has no stick: the left one is its d-pad
+        if (!reads_sticks_.load(std::memory_order_relaxed))
+            for (auto &st : now.slots) st.buttons_mask |= stick_as_dpad(st.axes[0], st.axes[1]);
+        frame_input_.store(now);
         for (size_t i = 0; i < 4; ++i) frame_seqs_[i] = slots_[i].bound ? slots_[i].last_seq : 0;
     }
 
@@ -4263,6 +4322,7 @@ private:
             return 0;
         }
         if (device == RETRO_DEVICE_ANALOG) {
+            if (index == RETRO_DEVICE_INDEX_ANALOG_LEFT) self->reads_sticks_.store(true, std::memory_order_relaxed);
             if (index == RETRO_DEVICE_INDEX_ANALOG_LEFT && id == RETRO_DEVICE_ID_ANALOG_X) return st.axes[0];
             if (index == RETRO_DEVICE_INDEX_ANALOG_LEFT && id == RETRO_DEVICE_ID_ANALOG_Y) return st.axes[1];
             if (index == RETRO_DEVICE_INDEX_ANALOG_RIGHT && id == RETRO_DEVICE_ID_ANALOG_X) return st.axes[2];
@@ -4346,6 +4406,8 @@ private:
     bool emulate_ = true;
     std::atomic<int64_t> frame_period_us_{16667};
     std::atomic<bool> pending_zero_frame_{false};
+    ControllerPorts ports_;
+    std::atomic<bool> reads_sticks_{false};  // the core asked for the left stick
     GameKeyboard keyboard_;
     bool keyboard_here_ = false;  // the emulation thread's
     std::array<bool, 4> seat_here_{};  // the emulation thread's

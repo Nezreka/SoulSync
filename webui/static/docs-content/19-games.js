@@ -111,6 +111,7 @@ Play needs the **game host**, the program that runs a game on your server and st
 - **Docker:** it's built into the image. Nothing to do.
 - **Windows (running SoulSync directly):** press **Install game host**. SoulSync downloads the build made for its own version, checks it, and puts it in place. After a SoulSync update it may say **Update ready**; press it again.
 - It uses your graphics card's video encoder when there is one (NVIDIA, AMD or Intel) and the processor otherwise.
+- **The picture follows your connection.** When it gets slower, the stream drops to a lower bitrate within a second or two, and climbs back when there's room again.
 - **3D systems** (PlayStation, N64, PlayStation 2, Dreamcast, GameCube, PSP) draw on your graphics card through OpenGL. On Windows that's the card's own driver. In Docker it needs the card passed to the container (the NVIDIA runtime, or \`/dev/dri\` for Intel and AMD).
 
 ## Emulator versions and settings
@@ -156,6 +157,12 @@ Turn on a second controller and press a button on it: it's player 2, on the same
 - **In the browser**, a player's **×** in the co-op list hands their controller back to player 1. **Add a player here** lets it join again.
 - **In the app**, **Controllers** in the in-game menu switches between a player each and all player 1.
 - **On another screen**, a friend opens the game under **Watching now** and joins co-op from there.
+- **Super Nintendo with three or four players:** the third controller plugs in a Multitap, for the games that know it.
+
+## Sticks and rumble
+
+- **PlayStation:** your controller is plugged in as a DualShock, so both sticks work and it shakes in games that do.
+- **Consoles without a stick** (NES, Super Nintendo, Genesis, Game Boy and so on): the left stick works as the d-pad too.
 
 In the app, the game also waits while you're somewhere else on the phone or TV, and goes on when you're back.
 

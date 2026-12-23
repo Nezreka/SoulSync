@@ -200,7 +200,10 @@ private:
  *
  *   hold   2-10% loss, or a round trip up once: no cut, no climb (wifi's
  *          everyday loss is repaired by NACK and isn't the bitrate's fault)
- *   cut    x(1 - loss/2) on >10% loss in one report or >5% two in a row;
+ *   cut    x(1 - loss/2) on >10% loss in one report or >5% two in a row; with
+ *          a queue behind the loss (or a quarter lost) straight to 0.85x of
+ *          what the receiver got: a link that shrank from 15 to 4 Mbps was a
+ *          frozen picture for as long as small cuts took to get there;
  *          on a round trip past max(1.5x base, base + 30 ms) two reports
  *          running and still rising (a queue building): 0.85x; or four
  *          running (a queue standing full: a link sent exactly what it
@@ -211,7 +214,9 @@ private:
  *          trip's base starts again there instead of sliding to the floor
  *   climb  after 2 clean reports: x1.5 a second back to 85% of last_good (the
  *          rate before this episode's first cut), +8% a second to last_good,
- *          then +8% per 2 s probing past it to the ceiling. with no last_good
+ *          then +8% per 2 s probing past it to the ceiling; never more than
+ *          twice what is being sent (an encoder follows in steps, and a rate
+ *          nobody sent proves nothing). with no last_good
  *          (a cold start) x1.25 a second. a cut within 5 s of getting back to
  *          last_good means it wasn't good: last_good comes down 15%; a cut
  *          after climbing (still short of last_good) makes the rate that
@@ -266,6 +271,7 @@ public:
     int on_report(double loss_pct, double rtt_ms, double now_s, double recv_kbps = 0.0,
                   double applied_kbps = 0.0, double jitter_ms = 0.0) {
         if (applied_kbps <= 0) applied_kbps = target_;
+        drain_ms_ = 0.0;
         bool high = false, rtt_trigger = false, jitter_trigger = false;
         standing_ = false;
         double base = 0.0;
@@ -313,13 +319,19 @@ public:
             if (jitter_trigger) factor = std::min(factor, 0.88);
             int next = std::max(floor_, static_cast<int>(target_ * factor));
             // the link's real size: what got through
-            if (standing_ && recv_kbps > 0) next = std::max(floor_, std::min(next, static_cast<int>(recv_kbps * 0.85)));
+            const bool drowned = loss_pct > 10.0 && (high || loss_pct > 25.0) && recv_kbps < applied_kbps * 0.9;
+            if ((standing_ || drowned) && recv_kbps > 0)
+                next = std::max(floor_, std::min(next, static_cast<int>(recv_kbps * 0.85)));
+            if (drowned && base > 0) drain_ms_ = std::clamp(rtt_ms - base, 0.0, 500.0);
+            // what was really sent when it failed: the encoder follows the
+            // target in steps, and a target it never reached worked for nobody
+            const int sent = std::max(floor_, std::min(target_, static_cast<int>(applied_kbps)));
             if (rtt_trigger) high_run_ = 0;
             if (jitter_trigger) high_jitter_run_ = 0;
             if (in_episode_ && raised_in_episode_) {
                 // climbed back and failed again: the rate that just failed is
                 // the most this link takes for now
-                last_good_ = std::max(floor_, std::min(last_good_, target_));
+                last_good_ = std::min(last_good_, sent);
                 raised_in_episode_ = false;
             }
             if (!in_episode_) {
@@ -328,7 +340,7 @@ public:
                 if (last_good_ > 0 && now_s - reached_good_at_ < 5.0) {
                     last_good_ = std::max(floor_, static_cast<int>(last_good_ * 0.85));
                 } else {
-                    last_good_ = target_;
+                    last_good_ = sent;
                 }
             }
             last_cut_ = now_s;
@@ -358,7 +370,7 @@ public:
             // set it low)
             next = static_cast<int>(target_ * 1.25) + 1;
         }
-        next = std::min(ceiling_, next);
+        next = std::min({ceiling_, next, static_cast<int>(applied_kbps * 2.0) + 1});
         if (next <= target_) return 0;
         if (in_episode_ && last_good_ > 0 && next >= last_good_) {
             in_episode_ = false;
@@ -375,6 +387,9 @@ public:
     int ceiling() const { return ceiling_; }
     int floor() const { return floor_; }
     int last_good() const { return last_good_; }
+    // after the last report: how much is still queued on a link that couldn't
+    // carry it (ms). whatever is sent now waits behind that, or falls off
+    double drain_ms() const { return drain_ms_; }
     uint64_t cuts() const { return cuts_; }
     uint64_t raises() const { return raises_; }
 
@@ -382,6 +397,7 @@ private:
     int ceiling_ = 8000;
     int floor_ = kFloorKbps;
     int target_ = 8000;
+    double drain_ms_ = 0.0;
     int last_good_ = 0;
     bool in_episode_ = false;
     bool raised_in_episode_ = false;
@@ -404,41 +420,41 @@ private:
  * ceiling's ~25% steps (ceiling x 0.8^k), and at most one change per
  * `min_interval` (NVENC turns every bitrate change into an IDR: FFmpeg's
  * reconfig resets the encoder). Down: the step at or under the target. Up:
- * the nearest step, so a target 1% under the ceiling isn't held a step low. */
+ * a step the target nearly reaches (7%), so 1% under the ceiling isn't held a
+ * step low.
+ *
+ * An encoder that has to be opened again for it (AMF, VAAPI) gets bigger steps
+ * and a longer wait after a cut (`step`, `cut_gap`). */
 class BitratePlan {
 public:
-    BitratePlan(int ceiling_kbps, int floor_kbps, double min_interval_s)
+    BitratePlan(int ceiling_kbps, int floor_kbps, double min_interval_s, double step = 0.8, double cut_gap_s = 0.5)
         : ceiling_(ceiling_kbps), floor_(std::min(floor_kbps, ceiling_kbps)), min_interval_(min_interval_s),
-          applied_(ceiling_kbps) {}
+          step_(step), cut_gap_(std::min(cut_gap_s, min_interval_s)), applied_(ceiling_kbps) {}
 
     int step_for(int target, int current) const {
         if (target >= ceiling_) return ceiling_;
-        double below = ceiling_, above = ceiling_;
-        for (double l = ceiling_; l >= floor_; l *= 0.8) {
-            above = below;
+        // the same margin both ways: a step taken for a target a little under
+        // it would be left again the next moment, and taken again
+        if (target < current && target >= current * kNear) return current;
+        const double reach = target < current ? target : target / kNear;
+        double below = floor_;
+        for (double l = ceiling_; l >= floor_; l *= step_) {
+            if (l > reach) continue;
             below = l;
-            if (l <= target) break;
+            break;
         }
-        if (below > target) {  // under the last step
-            above = below;
-            below = floor_;
-        }
-        int down = std::max(floor_, static_cast<int>(std::lround(below)));
-        if (target < current) return down;
-        int up = static_cast<int>(std::lround(above));
-        // nearest on a log scale, never under what's running
-        int pick = std::log(static_cast<double>(up) / target) < std::log(static_cast<double>(target) / down) ? up : down;
-        return std::max(pick, current);
+        const int pick = std::max(floor_, static_cast<int>(std::lround(below)));
+        return target < current ? pick : std::max(pick, current);
     }
 
     // the new encoder bitrate, or 0 for no change now. raises wait out
     // min_interval; a cut doesn't (a link that just shrank can't wait 2 s),
-    // only 0.5 s after the last cut at most
+    // only `cut_gap` after the last cut
     int update(int target, double now_s) {
         int want = step_for(target, applied_);
         if (want == applied_) return 0;
         if (want > applied_ && now_s - last_change_ < min_interval_) return 0;
-        if (want < applied_ && now_s - last_down_ < std::min(0.5, min_interval_)) return 0;
+        if (want < applied_ && now_s - last_down_ < cut_gap_) return 0;
         if (want < applied_) last_down_ = now_s;
         applied_ = want;
         last_change_ = now_s;
@@ -448,9 +464,12 @@ public:
     int applied() const { return applied_; }
 
 private:
+    static constexpr double kNear = 0.93;
     int ceiling_;
     int floor_;
     double min_interval_;
+    double step_;
+    double cut_gap_;
     int applied_;
     double last_change_ = -100.0;
     double last_down_ = -100.0;
@@ -595,6 +614,15 @@ public:
         const int next_eff = effective_target(now_s);
         if (next_eff != prev_eff || step > 0) return next_eff;
         return 0;
+    }
+
+    // RateController::drain_ms, while nobody else is on the stream: a guest's
+    // full link doesn't stop everyone's picture
+    double drain_ms(size_t idx, double now_s) const {
+        if (idx >= kMaxPeers) return 0.0;
+        for (size_t i = 0; i < kMaxPeers; ++i)
+            if (i != idx && now_s - seen_at_[i] <= kStaleSeconds) return 0.0;
+        return peers_[idx].drain_ms();
     }
 
     int effective_target(double now_s) const {

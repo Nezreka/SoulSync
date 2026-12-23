@@ -122,6 +122,8 @@ services/emu_host/tests/pixel_scale_test.exe
 services/emu_host/tests/save_files_test
 services/emu_host/tests/save_files_test.exe
 services/emu_host/src/utf8.res.o
+services/emu_host/tests/controller_ports_test
+services/emu_host/tests/controller_ports_test.exe
 services/emu_host/tests/game_keyboard_test
 services/emu_host/tests/game_keyboard_test.exe
 services/remote_bridge/tests/bridge_core_test

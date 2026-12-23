@@ -392,7 +392,9 @@ public:
                 }
                 auto sr = std::make_shared<rtc::RtcpSrReporter>(vcfg);
                 vpkt->addToChain(sr);
-                vpkt->addToChain(std::make_shared<rtc::RtcpNackResponder>());
+                // a third of a second at 50 Mbps, to send again (the default 512
+                // packets are a tenth of one)
+                vpkt->addToChain(std::make_shared<rtc::RtcpNackResponder>(2048));
                 auto pli = std::make_shared<rtc::PliHandler>([this]() {
                     if (const auto cbs = callbacks(); cbs->keyframe) cbs->keyframe();
                 });
