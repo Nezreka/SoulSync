@@ -1124,6 +1124,19 @@ def _link_companion_file(
     return cur.lastrowid
 
 
+def context_track_id(context: Dict[str, Any]) -> Optional[Any]:
+    """the library song a download was started for, None when it wasn't started
+    from one"""
+    from core.downloads.origin import _parse_source_info
+    ti = context.get("track_info")
+    if not (isinstance(ti, dict) and ti):
+        ti = context.get("search_result")
+    ti = ti if isinstance(ti, dict) else {}
+    entity = context.get("lib2_entity") or ti.get("lib2_entity") or {}
+    return ((entity.get("track_id") if isinstance(entity, dict) else None)
+            or _parse_source_info(ti.get("source_info")).get("lib2_track_id"))
+
+
 def link_download_into_library_v2(context: Dict[str, Any], *,
                                   raise_on_error: bool = False,
                                   fill_known_tags: bool = False) -> Optional[int]:
@@ -1193,7 +1206,7 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
             nested_track.get("source"), source_info.get("metadata_source"),
             context.get("provider"), get_import_source(context),
         )
-        direct_track_id = lib2_ctx.get("track_id") or source_info.get("lib2_track_id")
+        direct_track_id = context_track_id(context)
         direct_album_id = lib2_ctx.get("album_id") or source_info.get("lib2_album_id")
 
         title = _get(ti, "name", "title")

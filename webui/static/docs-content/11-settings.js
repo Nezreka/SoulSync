@@ -173,7 +173,7 @@ These live on other tabs, not Downloads:
 
 ## Verification & enhancement
 
-- **AcoustID verification** — fingerprints each download and quarantines files that don't match the expected track
+- **AcoustID verification** — fingerprints each download and quarantines files that don't match the expected track. A song AcoustID has no entry for is imported and waits in Review, unless **Approve songs AcoustID doesn't know** is on (Connections › AcoustID, off by default): then it's kept without asking when the MusicBrainz ID in its tags is the song's and its length is within 3 seconds, and shows as **Matched by ID**. That checks the ID and the length, not the sound, so a cover or a live take of the same length would get in too. The AcoustID Scanner keeps checking those songs, and a quality profile that only allows AcoustID-verified tracks still quarantines them
 - **Duration tolerance** (Library › Tags and artwork): how far a file's length can drift from the expected length before it's quarantined. **0 = auto**: 3s short (5s for tracks over 10 minutes) or 15s long. Raise it if good files keep landing in quarantine for being a few seconds off, which is common with CD rips (pregaps, trimmed silence) and alternate masters. A set value applies both ways, so anything under 15 also tightens the long side. Max 60
 
 - **While Spotify is unavailable** (Connections › Metadata source, shown when Spotify is the primary source): during a Spotify rate limit or after its sign-in lapses, metadata comes from Deezer (the default), iTunes or MusicBrainz until Spotify is back. The switch and the return are written to the log once each, so an import made during a ban can be traced

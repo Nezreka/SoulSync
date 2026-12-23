@@ -2460,7 +2460,7 @@ function renderDownloadAuditHero(entry) {
     const pills = [];
     if (entry.download_source) pills.push(_auditHeroPill('source', entry.download_source));
     if (entry.quality) pills.push(_auditHeroPill('quality', entry.quality));
-    const _vsLabels = { verified: 'Verified', unverified: 'Unverified', force_imported: 'Force-imported', human_verified: 'Human verified' };
+    const _vsLabels = { verified: 'Verified', unverified: 'Unverified', force_imported: 'Force-imported', human_verified: 'Human verified', id_matched: 'Matched by ID' };
     if (entry.verification_status && _vsLabels[entry.verification_status]) {
         pills.push(_auditHeroPill('verify', _vsLabels[entry.verification_status], entry.verification_status));
     } else if (entry._quarantined) {
@@ -2999,6 +2999,7 @@ function auditVerifyStatus(entry) {
     if (entry._quarantined) return 'error';
     if (entry.verification_status === 'human_verified') return 'complete';
     if (entry.verification_status === 'verified') return 'complete';
+    if (entry.verification_status === 'id_matched') return 'complete';
     if (entry.verification_status === 'force_imported') return 'partial';
     if (entry.verification_status === 'unverified') return 'partial';
     return auditStatusFromAcoustid(entry.acoustid_result);
@@ -3016,6 +3017,9 @@ function buildVerificationDetail(entry) {
     }
     if (entry.verification_status === 'unverified') {
         return 'Imported but not hard-confirmed: AcoustID could not verify this file (ambiguous / cross-script metadata / no fingerprint match). Review it under Unverified/Quarantine on the Downloads page.';
+    }
+    if (entry.verification_status === 'id_matched') {
+        return 'Matched by ID: AcoustID has no entry for this song, and the file\'s MusicBrainz ID and length match. The AcoustID scanner keeps checking it.';
     }
     if (entry.verification_status === 'verified') {
         return 'AcoustID fingerprint matched the expected track.';

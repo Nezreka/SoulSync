@@ -230,6 +230,13 @@ function verifyStep(dl: AdlDownload, detail?: AdlTaskDetail | null): JourneyStep
         title: 'You verified it',
         detail: 'The AcoustID scanner skips it now',
       };
+    case 'id_matched':
+      return {
+        key: 'verify',
+        state: 'done',
+        title: 'Matched by ID',
+        detail: 'AcoustID has no entry for this song. Its MusicBrainz ID and length match.',
+      };
     case 'unverified':
       return {
         key: 'verify',

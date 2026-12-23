@@ -3347,6 +3347,8 @@ function processModalStatusUpdate(playlistId, data) {
                             statusText += ' <span class="verif-badge verif-ok" title="AcoustID verified: audio fingerprint matches the expected track.">✔</span>';
                         } else if (task.verification_status === 'human_verified') {
                             statusText += ' <span class="verif-badge verif-human" title="Human verified: you confirmed this file is the right track.">🛡✔</span>';
+                        } else if (task.verification_status === 'id_matched') {
+                            statusText += ' <span class="verif-badge verif-human" title="Matched by ID: AcoustID has no entry for this song, and its MusicBrainz ID and length match.">✔</span>';
                         }
                         completedCount++;
                         break;

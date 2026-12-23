@@ -545,6 +545,8 @@ Bulk: **✔ Approve all**, **🧹 Clean orphaned** (removes dead log rows whose 
 > [!TIP]
 > Approve means "I listened, it's the right track" — the file is marked human-verified and nothing flags it again.
 
+New and small releases often aren't in AcoustID at all. If you'd rather not approve those by hand, turn on **Approve songs AcoustID doesn't know** (Settings → Connections → AcoustID, off by default): a file AcoustID has no entry for skips this list when the MusicBrainz ID in its tags is the song's and its length is within 3 seconds. It shows as **Matched by ID**. A mismatch or an unclear answer still waits here.
+
 ### 🛡 Quarantine
 Files that **failed** verification and were **not** imported. Trigger badges: **DURATION / INTEGRITY**, **ACOUSTID MISMATCH**, **ACOUSTID UNVERIFIED**, **BIT DEPTH FILTER**. Alternative rejected candidates for the same track fold behind "▾ N more"; **🗑 Delete all N** clears a whole candidate group. The ⋯ menu also deletes one kind at a time (in your library, not confirmed, failed integrity check, AcoustID mismatch, bit depth filter), each with its count, so you can clear the noise before going through the rest.
 

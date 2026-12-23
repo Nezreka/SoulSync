@@ -1,6 +1,6 @@
 """Verification-status vocabulary for imported tracks.
 
-Three states, persisted in the DB (``tracks.verification_status``) AND as an
+The states, persisted in the DB (``lib2_track_files.verification_status``) AND as an
 embedded file tag (``SOULSYNC_VERIFICATION``) so the information survives DB
 resets and travels with the file:
 
@@ -12,6 +12,11 @@ resets and travels with the file:
                        ``post_processing.accept_version_mismatch_fallback``).
                        A later library scan will still re-check these but
                        reports them as informational, clearly marked.
+- ``id_matched``     — AcoustID has no entry for the song, and the file's
+                       MusicBrainz recording and length match (#2963, opt-in:
+                       ``acoustid.approve_unknown``). Not ``verified``: nothing
+                       listened to it, so it never outranks another file and
+                       the scanner keeps checking it.
 
 Quarantined files are never imported, so they carry no status.
 """
@@ -19,11 +24,12 @@ Quarantined files are never imported, so they carry no status.
 VERIFIED = 'verified'
 UNVERIFIED = 'unverified'
 FORCE_IMPORTED = 'force_imported'
+ID_MATCHED = 'id_matched'
 # Set by the user via the review queue ("yes, this file IS the right track").
 # Outranks machine states: the scanner skips these entirely.
 HUMAN_VERIFIED = 'human_verified'
 
-ALL_STATUSES = (VERIFIED, UNVERIFIED, FORCE_IMPORTED, HUMAN_VERIFIED)
+ALL_STATUSES = (VERIFIED, UNVERIFIED, FORCE_IMPORTED, ID_MATCHED, HUMAN_VERIFIED)
 
 # The file tag name (Vorbis comment key / ID3 TXXX desc / MP4 freeform).
 TAG_NAME = 'SOULSYNC_VERIFICATION'

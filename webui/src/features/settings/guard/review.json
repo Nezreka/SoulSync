@@ -191,6 +191,10 @@
   ],
   "noSave": [
     {
+      "match": "^input\\[type=\"checkbox\"\\]\\[aria-label=\"Tick ",
+      "why": "ticks devices in the paired list for Unpair, which is its own request: saves nothing"
+    },
+    {
       "match": "^#vo-hardlinks-folder$",
       "why": "Check hardlinks (#2763): the folder to test, read only when Check hardlinks is pressed; nothing is saved"
     },

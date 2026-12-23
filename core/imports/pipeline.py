@@ -1204,15 +1204,25 @@ def _maybe_stage_album_track(context, final_path):
 
 def _persist_verification_status(context, final_path):
     """Compute + persist the verification status (verified / unverified /
-    force_imported) for a finished import: embedded tag on the file, plus
+    id_matched / force_imported) for a finished import: embedded tag on the file, plus
     context['_verification_status'] for the history row and the Downloads UI.
     MUST be called on EVERY success exit of post-processing (main, playlist
     folder mode, simple download) — a missed exit means no badge and no tag.
     Never raises."""
     try:
-        from core.matching.verification_status import status_for_import
+        from core.imports.id_approval import approve_unknown
+        from core.matching.verification_status import ID_MATCHED, UNVERIFIED, status_for_import
         from core.tag_writer import write_verification_status
         status = status_for_import(context)
+        # here and not in the AcoustID step: the MusicBrainz ids are only in
+        # the file once it's tagged (#2963)
+        if status == UNVERIFIED and approve_unknown(context, final_path):
+            status = ID_MATCHED
+            _journal_pipeline_check(
+                context, check='acoustic_id', status='passed',
+                reason_code='acoustid_unknown_id_matched',
+                message=context.get('_acoustid_message'),
+                payload={'decision': 'approved_by_id', 'raw_result': 'skip'})
         if status:
             context['_verification_status'] = status
             if final_path:

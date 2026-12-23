@@ -11797,6 +11797,24 @@
       "asked": false,
       "shows": ["acoustid.enabled"]
     },
+    "#acoustid-approve-unknown": {
+      "sel": "#acoustid-approve-unknown",
+      "kind": "checkbox",
+      "only": "music",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "acoustid": {
+            "approve_unknown": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["acoustid.approve_unknown"]
+    },
     "#listenbrainz-token": {
       "sel": "#listenbrainz-token",
       "kind": "text",
@@ -18154,6 +18172,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-view-advanced-backups \"Export or import settings\"": {
+      "label": "Export or import settings",
+      "anchor": "stg-view-advanced-backups",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-view-advanced-activity \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-advanced-activity",
@@ -18274,7 +18299,7 @@
     "\"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "",
-      "count": 21,
+      "count": 22,
       "sides": ["music", "video"],
       "scenario": "music"
     },

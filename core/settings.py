@@ -976,7 +976,10 @@ class ConfigManager:
             "acoustid": {
                 "api_key": "",
                 "user_key": "",
-                "enabled": False  # Disabled by default - requires API key and fpcalc
+                "enabled": False,  # Disabled by default - requires API key and fpcalc
+                # #2963: a song AcoustID has no entry for skips Review when its
+                # musicbrainz recording and length match (core/imports/id_approval.py)
+                "approve_unknown": False
             },
             # #2335: give back to acoustid and musicbrainz. every part is off
             # until the person turns it on (Settings, Connections, Give back)

@@ -1625,6 +1625,21 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
       </span>
     );
   }
+  // approved by its id while AcoustID had no entry for it (#2963, opt-in): not
+  // "Verified", nothing listened to it, and nothing to review either
+  if (file.verification_status === 'id_matched') {
+    return (
+      <span
+        className={`${styles.verificationBadge} ${styles.verificationHuman}`}
+        title={
+          detail ||
+          'AcoustID has no entry for this song. Its MusicBrainz recording and length match'
+        }
+      >
+        Matched by ID
+      </span>
+    );
+  }
   if (file.acoustid_status === 'skip') {
     return (
       <span

@@ -754,7 +754,10 @@ class AcoustIDScannerJob(RepairJob):
             if context.report_progress:
                 context.report_progress(log_line=f'No match: {fname}', log_type='skip')
             self._persist_inconclusive(
-                context, track_id, fpath, expected, message)
+                context, track_id, fpath, expected,
+                # still nothing on a song approved by its id: the reason it
+                # was approved stays on it (#2963)
+                None if verif_status == 'id_matched' else message)
             return
         if not any(r.get('title') for r in recordings):
             self._persist_inconclusive(
@@ -825,7 +828,8 @@ class AcoustIDScannerJob(RepairJob):
 
         # Persist the scan outcome so it feeds the same review pipeline as
         # import-time verification: PASS backfills 'verified' on untagged or
-        # previously-unverified files; SKIP (ambiguous / cross-script / no
+        # previously-unverified files, and on ones approved by their id while
+        # AcoustID didn't know the song (#2963); SKIP (ambiguous / cross-script / no
         # hard confirmation) marks untagged files 'unverified' so they surface
         # in the Downloads-page review queue. force_imported is never blessed
         # here (normalize() strips version words, so an instrumental can PASS
@@ -836,7 +840,7 @@ class AcoustIDScannerJob(RepairJob):
         # `new_status` still starts from it so a file whose tag went missing
         # gets it written back rather than replaced with the scan's guess.
         new_status = verif_status
-        if outcome.decision == Decision.PASS and verif_status in (None, '', 'unverified'):
+        if outcome.decision == Decision.PASS and verif_status in (None, '', 'unverified', 'id_matched'):
             new_status = 'verified'
         elif outcome.decision == Decision.SKIP and not verif_status:
             new_status = 'unverified'

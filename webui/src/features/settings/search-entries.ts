@@ -409,6 +409,16 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     open: { service: 'acoustid' },
   },
   {
+    label: "Approve songs AcoustID doesn't know",
+    tab: 'connections',
+    anchor: id('acoustid-approve-unknown'),
+    file: 'connections-extras.tsx',
+    hint: 'by MusicBrainz ID and length',
+    keywords: 'acoustid not found unverified review approve automatically musicbrainz',
+    side: 'music',
+    open: { service: 'acoustid' },
+  },
+  {
     label: 'Pollinations API key',
     tab: 'connections',
     anchor: id('pollinations-api-key'),

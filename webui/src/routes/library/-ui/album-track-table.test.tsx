@@ -823,6 +823,18 @@ describe('library v2 album track table', () => {
     );
   });
 
+  it('says a song was matched by its id, and why (#2963)', () => {
+    const file = trackFile({ verification_status: 'id_matched', acoustid_status: 'skip' });
+    const { rerender } = render(<TrackCheckBadge file={file} />);
+    expect(screen.getByText('Matched by ID')).toHaveAttribute(
+      'title',
+      expect.stringContaining('AcoustID has no entry for this song'),
+    );
+    // a scan that hears another song in it is the news then
+    rerender(<TrackCheckBadge file={{ ...file, acoustid_status: 'fail' }} />);
+    expect(screen.getByText('Mismatch')).toBeInTheDocument();
+  });
+
   it('calls a genuine no-match "Unverified", not "Skipped" — the check DID run', () => {
     // Reported: collapsing "AcoustID ran and found nothing confident" into
     // the same "Skipped" word as "the check never ran at all" (force/retry

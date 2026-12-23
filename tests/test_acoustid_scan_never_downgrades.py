@@ -70,7 +70,7 @@ class _ConfirmingClient:
 @pytest.fixture
 def scan(tmp_path, monkeypatch):
     """Run one file through the scanner and report what was persisted."""
-    def _run(*, db_status, tag_status, client=None):
+    def _run(*, db_status, tag_status, client=None, pipeline=None):
         db_path = tmp_path / f"scan-{db_status}-{tag_status}.db"
         path = tmp_path / "02 - Apetitan.flac"
         path.write_bytes(b"audio")
@@ -88,7 +88,7 @@ def scan(tmp_path, monkeypatch):
         conn.execute(
             "INSERT INTO lib2_track_files (id, track_id, path, format, is_primary, "
             "verification_status, pipeline_result_json) VALUES (1, 42, ?, 'flac', 1, ?, ?)",
-            (str(path), db_status, json.dumps({})),
+            (str(path), db_status, json.dumps(pipeline or {})),
         )
         conn.commit()
         conn.close()
@@ -130,10 +130,11 @@ def scan(tmp_path, monkeypatch):
 
         c = sqlite3.connect(str(db_path))
         stored = c.execute(
-            "SELECT verification_status, acoustid_status FROM lib2_track_files "
-            "WHERE id = 1").fetchone()
+            "SELECT verification_status, acoustid_status, "
+            "json_extract(pipeline_result_json, '$.acoustid_message') "
+            "FROM lib2_track_files WHERE id = 1").fetchone()
         c.close()
-        return SimpleNamespace(status=stored[0], acoustid=stored[1],
+        return SimpleNamespace(status=stored[0], acoustid=stored[1], message=stored[2],
                                tags_written=tags_written, findings=findings)
 
     return _run
@@ -190,3 +191,55 @@ def test_the_tag_still_wins_when_the_catalogue_has_nothing(scan):
 
     assert out.status == "verified"
     assert out.tags_written == []
+
+
+class _NoEntryClient:
+    def lookup_with_status(self, path):
+        return {"status": "no_match", "recordings": [],
+                "error": "Track not found in AcoustID database"}
+
+
+class _OtherSongClient:
+    def lookup_with_status(self, path):
+        return {
+            "status": "ok", "best_score": 1.0, "recording_mbids": ["mb-2"],
+            "recordings": [{"mbid": "mb-2", "title": "Hotel California",
+                            "artist": "Eagles", "score": 1.0}],
+        }
+
+
+def test_a_song_approved_by_its_id_is_verified_once_acoustid_knows_it(scan):
+    # #2963: the import trusted the id, this scan heard it
+    out = scan(db_status="id_matched", tag_status="id_matched",
+               client=_ConfirmingClient())
+
+    assert out.status == "verified"
+    assert out.tags_written == ["verified"]
+
+
+@pytest.mark.parametrize("client", [_Client, _NoEntryClient])
+def test_a_song_approved_by_its_id_stays_that_while_acoustid_cannot_tell(scan, client):
+    out = scan(db_status="id_matched", tag_status="id_matched", client=client())
+
+    assert out.status == "id_matched"
+    assert out.acoustid == "skip"
+    assert out.tags_written == [] and out.findings == []
+
+
+def test_why_it_was_approved_stays_on_it_until_the_scan_knows_more(scan):
+    approved = {"acoustid_message": "Approved because the recording is the song's"}
+    still = scan(db_status="id_matched", tag_status="id_matched",
+                 client=_NoEntryClient(), pipeline=approved)
+    knows = scan(db_status="id_matched", tag_status=None,
+                 client=_ConfirmingClient(), pipeline=approved)
+
+    assert still.message == approved["acoustid_message"]
+    assert knows.message != approved["acoustid_message"]
+
+
+def test_a_song_approved_by_its_id_is_a_finding_when_it_is_another_song(scan):
+    out = scan(db_status="id_matched", tag_status="id_matched",
+               client=_OtherSongClient())
+
+    assert out.acoustid == "fail"
+    assert len(out.findings) == 1
