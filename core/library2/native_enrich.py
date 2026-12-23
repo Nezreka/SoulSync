@@ -848,6 +848,12 @@ def enrich_native_entity_for_service(
             candidate_name = normalize_fn(candidate.get("name"))
             if not wanted or not candidate_name:
                 continue
+            if canonical == "artist" and candidate_key[0] == "musicbrainz":
+                # match_artist asked first and found nobody: a near miss of the
+                # name is not the artist without an owned album to say so (#2974)
+                from core.library2.musicbrainz_identity import NAME, how_it_answers
+                if how_it_answers(row["name"], candidate.get("name")) != NAME:
+                    continue
             if canonical != "artist":
                 # The fuzzy fold above erased whatever separates a slowed /
                 # sped-up / sequel release from its original, so the score alone

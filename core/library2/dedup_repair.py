@@ -1426,10 +1426,12 @@ def _link_alias_named_twins(conn: Any, stats: Dict[str, Any]) -> int:
     among its aliases, and that is the evidence. it is a link, never a fold, so
     nothing moves and an unlink puts it back. left alone: a row with its own
     musicbrainz id (it is someone musicbrainz tells apart), an alias two
-    identified artists both claim, ids that say two artists, and a pair a
-    person kept apart."""
+    identified artists both claim, ids that say two artists, a pair a person
+    kept apart, one word of the artist's own name ("Turner" is no other name of
+    Big Joe Turner), and a list that is somebody else's (#2974)."""
     from core.library2.artist_aliases import AliasLinkError, link_artist_alias
     from core.library2.artist_merges import kept_apart
+    from core.library2.musicbrainz_identity import may_be, one_word_of
     rows = conn.execute(
         "SELECT id, name, spotify_id, musicbrainz_id, external_ids, "
         "canonical_artist_id, aliases FROM lib2_artists").fetchall()
@@ -1459,6 +1461,9 @@ def _link_alias_named_twins(conn: Any, stats: Dict[str, Any]) -> int:
         if _provably_different(mine, _stored_ids(owner)):
             continue
         if kept_apart(conn, owner["id"], row["id"]) or _reviewed(conn, "artist", owner["id"], row["id"]):
+            continue
+        listed = [name for name in json.loads(owner["aliases"]) if isinstance(name, str)]
+        if one_word_of(row["name"], owner["name"]) or not may_be(owner["name"], listed[0], listed[1:]):
             continue
         try:
             link_artist_alias(conn, row["id"], owner["id"])
@@ -1517,6 +1522,8 @@ def merge_artist_twins(conn: Any, stats: Dict[str, Any]) -> set:
                     linked_to = member["canonical_artist_id"]
                     if linked_to is not None and int(linked_to) == int(canonical["id"]):
                         continue
+                    if kept_apart(conn, member["id"], canonical["id"]):
+                        continue    # a person took this very link away
                     if linked_to is not None:
                         unlink_artist_alias(conn, member["id"])
                         if cluster_of.get(int(linked_to)) != cluster_of[int(member["id"])]:

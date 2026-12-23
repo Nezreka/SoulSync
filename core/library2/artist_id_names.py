@@ -84,10 +84,11 @@ def _keys(name: Any) -> Set[str]:
     """every comparison spelling of a name: folded, accents and a leading
     "The" off, discogs' namesake number off, quotes and punctuation out,
     "&"/"and" one, spacing aside, "!" and "$" as themselves and as "i"/"s"
-    (P!nk, Ke$ha)"""
+    (P!nk, Ke$ha), a latin letter with a stroke as the plain one (Equinøx)"""
     import unicodedata
 
-    from core.text.normalize import artist_name_key
+    from core.matching.script_compat import has_strong_nonlatin
+    from core.text.normalize import artist_name_key, normalize_for_comparison
     text = _DISCOGS_NUMBER.sub("", str(name or "").strip())
     decomposed = unicodedata.normalize("NFKD", artist_name_key(text))
     base = " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
@@ -95,16 +96,24 @@ def _keys(name: Any) -> Set[str]:
     if re.search(r"[^\W\d_]", base):
         # "!" and "$" read as letters only beside letters: "!!!" is not "III"
         variants.append(base.replace("!", "i").replace("$", "s"))
+    if not has_strong_nonlatin(base):
+        # "ø", "ł" and "ß" are letters of their own, no accent to take off. a
+        # keyboard without them types "o", "l" and "ss"
+        variants += [normalize_for_comparison(v) for v in list(variants)]
     out: Set[str] = set()
     for variant in variants:
         v = _AND.sub(" and ", variant)
         v = re.sub(r"[^\w\s]", " ", v)
         v = " ".join(v.split())
         # a leading article off only when a name is left that isn't one:
-        # "The The" is not "The"
-        m = re.match(r"(?:the|a)\s+(.+)$", v)
-        if m and m.group(1) not in ("the", "a"):
-            v = m.group(1)
+        # "The The" is not "The". an "a" only when it is a word: "A.G." is
+        # not "G", and "A-ha" not "Ha"
+        m = re.match(r"(the|a)\s+(.+)$", v)
+        if m and m.group(2) not in ("the", "a") and (
+                m.group(1) == "the" or re.match(r"\s*a\s", variant)):
+            if m.group(1) == "a":
+                out |= {v, v.replace(" ", "")}
+            v = m.group(2)
         if v:
             out.add(v)
             out.add(v.replace(" ", ""))

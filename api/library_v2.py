@@ -2832,10 +2832,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("alias_of must be an integer artist id")
         from core.library2.alias_filing import file_under_main
         from core.library2.artist_aliases import AliasLinkError, link_artist_alias
+        from core.library2.artist_merges import forget_apart
         moved = None
         with closing(_conn()) as conn:
             try:
                 link_artist_alias(conn, artist_id, alias_of)
+                forget_apart(conn, artist_id, alias_of)
                 if body.get("move_music") is True:
                     moved = file_under_main(conn, artist_id)["albums"]
             except AliasLinkError as exc:
@@ -2855,13 +2857,19 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @_route("/api/library/v2/artists/<int:artist_id>/link-alias", methods=["DELETE"])
     def lib2_unlink_artist_alias(artist_id):
         """§40: detach ``artist_id`` from its canonical artist, if any. Music
-        that was moved for it (#2948) comes back to it."""
+        that was moved for it (#2948) comes back to it. The pair stays apart:
+        a check at the next start made the same link again (#2974)."""
         from core.library2.artist_aliases import AliasLinkError, unlink_artist_alias
+        from core.library2.artist_merges import keep_apart
         with closing(_conn()) as conn:
+            main = conn.execute("SELECT canonical_artist_id FROM lib2_artists WHERE id=?",
+                                (artist_id,)).fetchone()
             try:
                 unlink_artist_alias(conn, artist_id)
             except AliasLinkError as exc:
                 return _fail(str(exc), exc.status)
+            if main and main[0] is not None:
+                keep_apart(conn, artist_id, main[0], "unlinked by hand")
             conn.commit()
         from core.imports.library_names import clear_cache
         clear_cache()
