@@ -734,6 +734,7 @@ def recover_uncaptured_failed_tracks(
             failure_reason=task.get('error_message', 'Download failed'),
             candidates=task.get('cached_candidates', []),
         )
+        recovered_track_info['upgrade_settled'] = bool(task.get('upgrade_settled'))
         permanently_failed_tracks.append(recovered_track_info)
         recovered_count += 1
         logger.error(

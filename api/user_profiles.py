@@ -1443,7 +1443,9 @@ def set_my_listening_privacy():
             # blends on everyone's shelf change with one person's answer
             try:
                 from api.discover_routes import invalidate_discover_shelf_cache
+                from core.player.discovery import forget_for_you
                 invalidate_discover_shelf_cache('get_for_you_mixes')
+                forget_for_you()
             except Exception as e:  # noqa: BLE001 - the cache runs out on its own
                 logger.debug(f"for-you cache drop failed: {e}")
         elif body.get('asked'):

@@ -481,6 +481,8 @@ _ADDED_COLUMNS = (
     # one vocabulary (core/library2/genre_source.py). NULL: from before
     ("lib2_artists", "genres_source", "ALTER TABLE lib2_artists ADD COLUMN genres_source TEXT"),
     ("lib2_albums", "genres_source", "ALTER TABLE lib2_albums ADD COLUMN genres_source TEXT"),
+    # which provider wrote the release date and year (#2951, album_facts)
+    ("lib2_albums", "date_source", "ALTER TABLE lib2_albums ADD COLUMN date_source TEXT"),
     # The media-server link. lib2 had no way to say "this row is the server's
     # <id>", which is the only handle a play-count sync or an incremental scan
     # has — see §50.4.4.25. Both halves are needed: the id is only unique

@@ -684,6 +684,9 @@ def _apply_descriptive_metadata(
         if wrote_genres:
             from core.library2.genre_source import record_source
             record_source(conn, f"lib2_{entity_type}s", entity_id, provider)
+        if entity_type == "album" and (getattr(metadata, "release_date", None) or getattr(metadata, "year", None)):
+            from core.library2.album_facts import record_date_source
+            record_date_source(conn, entity_id, provider)
     return getattr(metadata, "image_url", None)
 
 
@@ -961,7 +964,11 @@ def enrich_native_entity_for_service(
                 "WHERE id=?", (image_url, int(entity_id)),
             )
     elif canonical == "album":
-        if not image_url:
+        from core.library2.album_facts import takes_cover
+        stored = conn.execute("SELECT image_url FROM lib2_albums WHERE id=?", (int(entity_id),)).fetchone()[0]
+        if not takes_cover(stored, actual_source):
+            image_url = stored
+        elif not image_url:
             conn.commit()  # artwork lookup is another provider call
             from core.library2.provider_adapters import fetch_artwork_url
             artwork = fetch_artwork_url(
@@ -2503,7 +2510,12 @@ def refresh_native_entity_metadata(conn, entity_type, entity_id, source_ids,
         old = conn.execute('SELECT release_date FROM lib2_albums WHERE id=?', (entity_id,)).fetchone()[0]
         from core.metadata.source import _more_precise_date
         metadata = replace(metadata, release_date=_more_precise_date(old, metadata.release_date))
-    _apply_descriptive_metadata(conn, entity_type, entity_id, metadata,
+    kept = metadata
+    if entity_type == 'album' and fill_identity_only:
+        # every provider is asked in turn: the last one must not win (#2951)
+        from core.library2.album_facts import keep_better
+        kept = keep_better(conn, entity_id, metadata, metadata.provider)
+    _apply_descriptive_metadata(conn, entity_type, entity_id, kept,
                                 fill_identity_only=fill_identity_only,
                                 provider=metadata.provider)
     if entity_type == 'track' and metadata.isrc:

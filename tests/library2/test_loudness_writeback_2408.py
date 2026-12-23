@@ -77,9 +77,9 @@ def test_measured_files_still_missing_replaygain_are_queued(legacy_db, imported_
     _, files = _measured_with_writing_off(legacy_db, imported_conn, monkeypatch)
     queued = [r["file_id"] for r in W.next_unwritten(imported_conn, 0)]
     assert queued == sorted(f[1] for f in files)
-    # once the tag cache has replaygain the file leaves the queue
-    imported_conn.execute("UPDATE lib2_track_files SET tags_json='{\"replaygain_track_gain\": \"-8 dB\"}' "
-                          "WHERE id=?", (files[0][1],))
+    # once the tag cache has replaygain, the album's too, the file leaves the queue
+    imported_conn.execute("UPDATE lib2_track_files SET tags_json='{\"replaygain_track_gain\": \"-8 dB\", "
+                          "\"replaygain_album_gain\": \"-6 dB\"}' WHERE id=?", (files[0][1],))
     imported_conn.commit()
     assert [r["file_id"] for r in W.next_unwritten(imported_conn, 0)] == [files[1][1]]
 

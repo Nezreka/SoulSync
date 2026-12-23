@@ -18,6 +18,12 @@ written. turn the switch on later and what was measured while it was off goes
 into the files too, from the db, without running ffmpeg again (#2408). a
 file that already has ReplayGain is never written over.
 
+an album downloaded song by song has a track gain in every file and no album
+gain anywhere (#2961). those are visited too, last: the album's gain is worked
+out from the track gains, no ffmpeg, and put next to them. it follows the
+album when another song of it arrives; an album gain another tagger wrote
+stays.
+
 how it stays out of the way:
 - one file at a time, ffmpeg on one thread under nice 19 / idle io
 - a scan or a sync pauses it (core/background_pause), as it does the
@@ -92,6 +98,37 @@ def next_backlog_file(conn, after_id: int, now: Optional[float] = None) -> Optio
     return dict(row) if row else None
 
 
+def next_album_without_gain(conn, after_album_id: int) -> Optional[int]:
+    """the next album past ``after_album_id`` whose songs all have a track gain
+    and at least one has no album gain, in its tags or worked out here"""
+    from core.loudness import TABLE
+    tag = "json_extract(CASE WHEN json_valid(f.tags_json) THEN f.tags_json END, '$.replaygain_{}_gain')"
+    row = conn.execute(
+        f"""SELECT t.album_id FROM lib2_tracks t
+              JOIN lib2_track_files f ON f.track_id = t.id AND f.is_primary = 1
+              LEFT JOIN {TABLE} a ON a.file_id = f.id AND a.source <> 'failed'
+             WHERE t.album_id > ? AND {_live_file_sql('f')}
+             GROUP BY t.album_id
+            HAVING COUNT(DISTINCT t.id) > 1
+               AND SUM(COALESCE({tag.format('track')}, a.track_gain) IS NULL) = 0
+               AND SUM(COALESCE({tag.format('album')}, a.album_gain) IS NULL) > 0
+             ORDER BY t.album_id LIMIT 1""", (int(after_album_id),)).fetchone()
+    return int(row[0]) if row else None
+
+
+def _same_gain(one: Optional[float], two: Optional[float]) -> bool:
+    """equal but for what a tag rounds off (R128 counts in 1/256 dB)"""
+    return one is not None and two is not None and abs(float(one) - float(two)) < 0.02
+
+
+def _takes_album_gain(own: Optional[float], written: Optional[float], album_gain: Optional[float]) -> bool:
+    """may this album gain go into a file that has ``own``? when it has none, or
+    has the one SoulSync wrote (``written``) and the album has changed since"""
+    if album_gain is None or _same_gain(own, album_gain):
+        return False
+    return own is None or _same_gain(own, written)
+
+
 def album_files(conn, album_id: int) -> List[Dict[str, Any]]:
     """each track's primary file on the album, for its album gain"""
     tracks = conn.execute(
@@ -134,6 +171,8 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
     stats = {"measured": 0, "from_tags": 0, "failed": 0, "album": 0}
     # what this pass measured: file_id -> track id
     fresh: Dict[int, int] = {}
+    # files with their own track gain that could take the album's
+    lacking: Dict[int, int] = {}
 
     with db._get_connection() as conn:
         files = album_files(conn, album_id)
@@ -237,11 +276,30 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
                             "track_gain": have.get("track_gain"), "track_peak": have.get("track_peak"),
                             "album_gain": album_gain, "album_peak": album_peak}, ref)
                     stats["album"] += 1
+                written = {int(r[0]): r[1] for r in conn.execute(
+                    f"SELECT file_id, album_written FROM {L.TABLE} WHERE file_id IN "
+                    f"(SELECT value FROM json_each(?))", (json.dumps([f["file_id"] for f in on_album]),))}
                 conn.commit()
-    if write_tags and fresh:
+            for f in on_album:
+                tags = _tag_cache(f)
+                if tags["track_gain"] is not None and _takes_album_gain(
+                        tags["album_gain"], written.get(f["file_id"]), album_gain):
+                    lacking[f["file_id"]] = int(f["track_id"])
+    if write_tags and (fresh or lacking):
         # after the album gain is stored: Re-tag writes what the db holds
-        stats["written"] = write_through_retag(db, fresh)
+        stats["written"] = write_through_retag(db, {**lacking, **fresh})
     return stats
+
+
+def _tag_cache(file: Dict[str, Any]) -> Dict[str, Optional[float]]:
+    import json
+
+    from core import loudness as L
+    try:
+        tags = json.loads(file.get("tags_json") or "{}")
+    except (TypeError, ValueError):
+        tags = {}
+    return L.from_tags(tags if isinstance(tags, dict) else {})
 
 
 def _peak_db(linear: Optional[float]) -> Optional[float]:
@@ -288,12 +346,15 @@ def write_through_retag(db: Any, file_tracks: Dict[int, int]) -> int:
     return int(stats.get("replaygain") or 0)
 
 
-def _write_file(db: Any, fid: int, local: str, stored: str, track_id: int, gain: float,
-                tp_db: float, album_gain: Optional[float], album_peak_db: Optional[float], *,
+def _write_file(db: Any, fid: int, local: str, stored: str, track_id: int, gain: Optional[float],
+                tp_db: Optional[float], album_gain: Optional[float], album_peak_db: Optional[float], *,
                 keys=None, write: Optional[WriteFn] = None) -> bool:
     """one file's ReplayGain in, then its tags read back into the tag cache.
-    a hand-tagged file, or one on a hand-tagged album, is left alone"""
+    a hand-tagged file, or one on a hand-tagged album, is left alone. ``gain``
+    None: only the album's goes in, next to the file's own track gain"""
+    from core.loudness import TABLE
     from core.metadata.common import get_file_lock
+    from core.replaygain import write_album_gain
     from core.repair_jobs.base import is_hand_tagged_path
 
     if write is None:
@@ -306,7 +367,8 @@ def _write_file(db: Any, fid: int, local: str, stored: str, track_id: int, gain:
             if album_is_hand_tagged(conn, int(track_id)):
                 return False
         with get_file_lock(local):
-            ok = write(local, gain, tp_db, album_gain, album_peak_db)
+            ok = (write_album_gain(local, album_gain, album_peak_db) if gain is None
+                  else write(local, gain, tp_db, album_gain, album_peak_db))
         if ok is False:
             logger.debug("loudness: couldn't write replaygain into file %s", fid)
             return False
@@ -314,6 +376,8 @@ def _write_file(db: Any, fid: int, local: str, stored: str, track_id: int, gain:
         from core.library2.tag_cache import read_and_persist_tag_cache
         with db._get_connection() as conn:
             read_and_persist_tag_cache(conn, fid, local)
+            if album_gain is not None:
+                conn.execute(f"UPDATE {TABLE} SET album_written = ? WHERE file_id = ?", (album_gain, fid))
             conn.commit()
         return True
     except Exception as e:  # noqa: BLE001 - the db keeps the measurement either way
@@ -360,13 +424,29 @@ def stored_measurement(conn, file_id: int, reference: float) -> Optional[Dict[st
             "album_peak_db": _peak_db(row["album_peak"]) if album_gain is not None else None}
 
 
-def _file_has_replaygain(local: str) -> bool:
+def _own_replaygain(local: str) -> Optional[Dict[str, Optional[float]]]:
+    """what the file itself says, None when it can't be read"""
     from core import loudness as L
     from core.replaygain import read_replaygain_tags
     try:
-        return L.from_tags(read_replaygain_tags(local)).get("track_gain") is not None
+        return L.from_tags(read_replaygain_tags(local))
     except Exception:  # noqa: BLE001 - can't read it, so don't write into it either
-        return True
+        return None
+
+
+def _stored_album_gain(conn, file_id: int, reference: float) -> Optional[Dict[str, Any]]:
+    """the album gain worked out for a file, and the one SoulSync wrote into it"""
+    from core import loudness as L
+    try:
+        row = conn.execute(
+            f"SELECT track_gain, track_peak, album_gain, album_peak, album_written, reference_lufs, source "
+            f"FROM {L.TABLE} WHERE file_id = ?", (int(file_id),)).fetchone()
+    except Exception:  # noqa: BLE001 - no table yet
+        return None
+    values = L._row_values(row, reference)
+    if not values or values["album_gain"] is None:
+        return None
+    return {"gain": values["album_gain"], "peak_db": _peak_db(values["album_peak"]), "written": row["album_written"]}
 
 
 def write_stored(db: Any, file_id: int, track_id: int, stored_path: str, *, local: Optional[str] = None,
@@ -376,7 +456,8 @@ def write_stored(db: Any, file_id: int, track_id: int, stored_path: str, *, loca
     ffmpeg: Re-tag's ReplayGain step, under its file lock. never a file that
     already has ReplayGain (its own tags win, like everywhere else) unless
     ``replace`` (the user approved this write), a hand-tagged file, or one
-    on a hand-tagged album. True when it was written"""
+    on a hand-tagged album. a file with a track gain and no album gain gets
+    the album's (#2961). True when it was written"""
     from core import loudness as L
     local = local or (resolve or _default_resolve)(stored_path)
     if not local:
@@ -384,9 +465,19 @@ def write_stored(db: Any, file_id: int, track_id: int, stored_path: str, *, loca
     ref = L.reference_lufs() if reference is None else reference
     with db._get_connection() as conn:
         have = stored_measurement(conn, file_id, ref)
-    if not have:
+        album = _stored_album_gain(conn, file_id, ref)
+    if not have and not album:
         return False
-    if not replace and _file_has_replaygain(local):
+    if keys is None:
+        from core.repair_jobs.base import hand_tagged_path_keys
+        keys = hand_tagged_path_keys(db)
+    own = _own_replaygain(local)
+    if not have or (not replace and (own is None or own["track_gain"] is not None)):
+        if (own and album and own["track_gain"] is not None
+                and _takes_album_gain(own["album_gain"], album["written"], album["gain"])
+                and _write_file(db, int(file_id), local, stored_path, int(track_id), None, None,
+                                album["gain"], album["peak_db"], keys=keys)):
+            return True
         # the tag cache missed it: catch it up so it leaves the queue
         try:
             from core.library2.tag_cache import read_and_persist_tag_cache
@@ -396,26 +487,26 @@ def write_stored(db: Any, file_id: int, track_id: int, stored_path: str, *, loca
         except Exception as e:  # noqa: BLE001
             logger.debug("loudness: tag cache catch up for file %s failed: %s", file_id, e)
         return False
-    if keys is None:
-        from core.repair_jobs.base import hand_tagged_path_keys
-        keys = hand_tagged_path_keys(db)
     return _write_file(db, int(file_id), local, stored_path, int(track_id), have["track_gain"],
                        have["track_peak_db"], have["album_gain"], have["album_peak_db"],
                        keys=keys, write=write)
 
 
 def next_unwritten(conn, after_id: int, limit: int = WRITE_BATCH) -> List[Dict[str, Any]]:
-    """measured files whose tags still have no ReplayGain, past ``after_id``.
-    walks the analysis table's key, so only files SoulSync measured"""
+    """files whose tags still lack what is known here, past ``after_id``: all
+    ReplayGain of a measured one, or the album gain worked out next to a
+    file's own track gain. walks the analysis table's key"""
     from core.loudness import TABLE
     try:
         rows = conn.execute(
             f"""SELECT a.file_id, f.track_id, f.path FROM {TABLE} a
                   JOIN lib2_track_files f ON f.id = a.file_id
-                 WHERE a.file_id > ? AND a.source = 'measured' AND a.integrated_lufs IS NOT NULL
-                   AND {_live_file_sql('f')} AND f.path IS NOT NULL
-                   AND json_extract(CASE WHEN json_valid(f.tags_json) THEN f.tags_json END,
-                                    '$.replaygain_track_gain') IS NULL
+                 WHERE a.file_id > ? AND {_live_file_sql('f')} AND f.path IS NOT NULL
+                   AND CASE WHEN json_extract(CASE WHEN json_valid(f.tags_json) THEN f.tags_json END,
+                                              '$.replaygain_track_gain') IS NULL
+                            THEN a.source = 'measured' AND a.integrated_lufs IS NOT NULL
+                            ELSE a.source <> 'failed' AND a.album_gain IS NOT NULL
+                                 AND json_extract(f.tags_json, '$.replaygain_album_gain') IS NULL END
                  ORDER BY a.file_id LIMIT ?""", (int(after_id), int(limit))).fetchall()
     except Exception as e:  # noqa: BLE001 - no table yet
         logger.debug("loudness: unwritten walk failed: %s", e)
@@ -442,6 +533,7 @@ class LoudnessWorker:
         self._lock = threading.Lock()
         self._priority: "collections.OrderedDict[int, Optional[int]]" = collections.OrderedDict()
         self._cursor = 0
+        self._album_cursor = 0
         self._write_cursor = 0
         self._write_idle_until = 0.0
         self.current: Optional[int] = None
@@ -553,8 +645,13 @@ class LoudnessWorker:
                 return self._priority.popitem(last=False)
         with self.db._get_connection() as conn:
             row = next_backlog_file(conn, self._cursor)
-        if row is None:
-            return None
+            if row is None:
+                # every song has its own gain: now the albums without one
+                album_id = next_album_without_gain(conn, self._album_cursor)
+                if album_id is None:
+                    return None
+                self._album_cursor = album_id
+                return album_id, None
         self._cursor = int(row["id"])
         return int(row["album_id"]), int(row["id"])
 
@@ -592,7 +689,7 @@ class LoudnessWorker:
                 job = self._next()
                 if job is None:
                     # the whole library walked: start over later (new files, retries)
-                    self._cursor = 0
+                    self._cursor = self._album_cursor = 0
                     self._sleep(IDLE_SLEEP_S)
                     continue
                 album_id, file_id = job
@@ -649,5 +746,5 @@ def bump_track(conn, track_id: int, file_id: Optional[int]) -> None:
 
 
 __all__ = ["LoudnessWorker", "album_files", "bump_track", "get_worker", "measure_album",
-           "next_backlog_file", "next_unwritten", "start_worker", "stored_measurement",
+           "next_album_without_gain", "next_backlog_file", "next_unwritten", "start_worker", "stored_measurement",
            "store_measurement", "write_stored", "write_through_retag", "writes_on"]

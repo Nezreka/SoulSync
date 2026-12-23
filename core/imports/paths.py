@@ -2202,11 +2202,16 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
 
         # Check if the release or album artist indicates a compilation
         from core.imports.compilation import is_various_artists_name
-        if (not raw_album_type or raw_album_type == "album") and (
+        if raw_album_type != "compilation" and (
             is_various_artists_name(_album_artist_name) or is_various_artists_name(artist_name)
         ):
+            # a single or an ep by various artists too: its file is tagged as
+            # a compilation either way, and it got a "Various Artists" artist
+            # folder next to the real artists (#2962). $albumtype still says
+            # Single or EP, that is what it is
+            if raw_album_type in ("", "album"):
+                album_type_display = "Compilation"
             raw_album_type = "compilation"
-            album_type_display = "Compilation"
 
         # $artist is the track's artist, $albumartist the album's. only checking
         # compilations named a label comp credited to its dj after the dj, while

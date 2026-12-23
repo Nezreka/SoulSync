@@ -5938,6 +5938,15 @@ class RepairWorker:
         from core.library2 import retag
         options = retag.retag_options(details['retag_options']) if details.get('retag_options') is not None else None
         left_for_review = []
+        if options is not None and 'fields' not in options and details.get('diff'):
+            # the Re-tag job stores its options in every finding it files, and
+            # they carry no field list: the rows it showed still leave out a
+            # difference the settings leave alone (#2476, #2955)
+            quiet = retag.stored_diff_options(details)
+            if quiet is not None:
+                if not quiet['fields']:
+                    return {'success': False, 'skipped_by_design': True, 'error': RETAG_ONLY_QUIET}
+                options = {**options, 'fields': quiet['fields']}
         if options is None and details.get('diff'):
             # filed by the Re-tag job with the rows it showed: a difference the
             # settings leave alone (Flag Year Differences off) is not written,

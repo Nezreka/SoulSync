@@ -56,8 +56,8 @@ def test_unrelated_kana_artist_is_not_an_exact_match():
     engine = MusicMatchingEngine()
     sp = _track("Song Title", ["Metallica"])
     cand = _slskd(r"music\ずんだもん\Album\01 Song Title.flac")
-    engine.calculate_slskd_match_confidence(sp, cand)
-    assert cand.artist_score < 0.5
+    # refused outright: only the share folder "music" was a bit like "metallica"
+    assert engine.calculate_slskd_match_confidence(sp, cand) == 0.0
 
 
 # The scorer is only the first gate: the final artist check in

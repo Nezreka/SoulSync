@@ -484,3 +484,83 @@ def test_a_profile_that_hides_explicit_gets_no_explicit_covers(mdb, lib, monkeyp
         return next(c["cover_tiles"] for c in cards if c["key"] == "daily-1")
     assert "http://x/explicit.jpg" in tiles(False)
     assert tiles(True) == ["http://x/clean.jpg"]
+
+
+# ── the for-you mixes stay on the shelf ─────────────────────────────────────
+
+MIXES = {"mixes": [
+    {"key": key, "name": key, "subtitle": "", "tracks": [{"title": "Geyser", "artist": "Mitski"}]}
+    for key in ("moment", "on_repeat", "era_1990_trip_hop", "best_7")]}
+
+
+@pytest.fixture
+def page(mdb, monkeypatch):
+    """the discover page's own cache and routes, answering with MIXES"""
+    import api.discover_routes as dr
+    monkeypatch.setattr(dr, "_DISCOVER_SHELF_CACHE", {})
+    monkeypatch.setattr(dr, "get_database", lambda: mdb)
+    monkeypatch.setattr(dr, "get_current_profile_id", lambda: 1)
+    app = Flask(__name__)
+
+    @dr._discover_shelf_cache(dr._discover_taste_key)
+    def get_for_you_mixes():
+        return MIXES
+
+    app.add_url_rule("/api/discover/for-you", view_func=get_for_you_mixes)
+    yield app.test_client(), dr
+
+
+def _for_you_keys(db, pid=1):
+    return [c["key"] for c in D._for_you_shelf(db, pid)]
+
+
+def test_the_mixes_stay_when_discovers_copy_runs_out(mdb, page, monkeypatch):
+    web, dr = page
+    warmed = []
+    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid: warmed.append(pid))
+    assert web.get("/api/discover/for-you").status_code == 200
+    everything = ["moment", "on-repeat", "best-7", "era-1990-trip-hop"]
+    assert _for_you_keys(mdb) == everything
+    dr._DISCOVER_SHELF_CACHE.clear()
+    assert _for_you_keys(mdb) == everything and warmed == []
+    # another profile's shelf is its own
+    assert _for_you_keys(mdb, 2) == [] and warmed == [2]
+
+    now = D.time.monotonic()
+    monkeypatch.setattr(D.time, "monotonic", lambda: now + D._MOMENT_TTL + 1)
+    # still there, made again meanwhile. only the one for that hour is gone
+    assert _for_you_keys(mdb) == everything[1:] and warmed == [2, 1]
+
+
+@pytest.mark.parametrize("reader", ["en", "de"])
+def test_after_a_restart_the_kept_answer_is_shown(mdb, page, monkeypatch, reader):
+    from core.discovery.warm_refresh import refresh
+    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid: pytest.fail("there is an answer"))
+    web, dr = page
+    with refresh():
+        assert web.get("/api/discover/for-you").status_code == 200
+    dr._DISCOVER_SHELF_CACHE.clear()
+    with web.application.test_request_context("/api/player/discover"):
+        g.soulsync_lang = reader
+        assert "best-7" in _for_you_keys(mdb)
+
+
+def test_the_background_makes_the_whole_shelf(mdb, page, monkeypatch):
+    import threading
+    built = []
+    monkeypatch.setattr("core.personalized.for_you.build_for_you", lambda db, pid: built.append(pid) or MIXES)
+    assert _for_you_keys(mdb) == []
+    for t in threading.enumerate():
+        if t.name == "for-you-warm-1":
+            t.join(10)
+    assert "era-1990-trip-hop" in _for_you_keys(mdb)
+    assert "best-7" in _for_you_keys(mdb) and built == [1]
+
+
+def test_nobodys_blend_outlives_their_answer(mdb, page, monkeypatch):
+    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid: None)
+    D._keep_shelf(mdb, 1, D._mix_cards({"mixes": [
+        {"key": "blend_2", "name": "You + Sam", "tracks": [{"title": "Geyser", "artist": "Mitski"}]}]}))
+    assert _for_you_keys(mdb) == ["blend-2"]
+    D.forget_for_you()
+    assert _for_you_keys(mdb) == []

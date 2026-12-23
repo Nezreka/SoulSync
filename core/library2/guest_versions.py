@@ -68,6 +68,12 @@ def _tracklists(conn: Any, album_id: int) -> List[List[str]]:
             for tracks in stored(conn, album_id)]
 
 
+def stored_lists_name_both(conn: Any, album_id: Any, one: Any, two: Any) -> bool:
+    """a provider tracklist stored for the album has a song for each"""
+    return differ_by_guest(one, two) and any(
+        names_both(titles, one, two) for titles in _tracklists(conn, int(album_id)))
+
+
 def album_has_both(conn: Any, album_id: Any, one: Any, two: Any) -> bool:
     """``one`` and ``two`` are two songs of this album, not two spellings.
 
@@ -123,4 +129,5 @@ def other_versions(database: Any, title: Any, album: Any) -> List[str]:
     return found
 
 
-__all__ = ["album_has_both", "differ_by_guest", "guests", "is_other_song", "names_both", "other_versions"]
+__all__ = ["album_has_both", "differ_by_guest", "guests", "is_other_song", "names_both", "other_versions",
+           "stored_lists_name_both"]

@@ -1,7 +1,7 @@
 """Conservative, profile-aware decisions for replacing library audio (#1270)."""
 
 from core.imports.file_ops import probe_audio_quality
-from core.quality.model import rank_candidate
+from core.quality.model import is_small_lossy_gain, rank_candidate
 from core.quality.selection import targets_from_profile
 from utils.logging_config import get_logger
 
@@ -40,7 +40,7 @@ def is_profile_upgrade(existing_path: str, incoming_path: str, profile: dict) ->
             if not all((existing.sample_rate, existing.bit_depth,
                         incoming.sample_rate, incoming.bit_depth)):
                 return False
-        return new_score > old_score
+        return new_score > old_score and not is_small_lossy_gain(existing, incoming)
     except Exception:
         # A probe/profile error must never fall through the pipeline's
         # legacy metadata-error handler into an unconditional overwrite.

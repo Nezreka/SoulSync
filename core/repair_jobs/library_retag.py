@@ -331,7 +331,16 @@ class LibraryRetagJob(RepairJob):
                     diff = entry.get("diff") or []
                     manual_fields = [d.get("field") for d in diff if d.get("manual")]
                 if options['auto_apply']:
-                    stats = retag.write_tags(context.db, [entry['track_id']], options=options,
+                    # a year or genre the settings leave alone is not written
+                    # here either, as for an applied finding (#2955)
+                    write_options = options
+                    loud = retag.stored_diff_options({'diff': diff, 'validation': entry.get('validation')})
+                    if loud is not None:
+                        write_options = {**options, 'fields': loud['fields']}
+                        if not loud['fields']:
+                            clean.append(int(entry['track_id']))
+                            continue
+                    stats = retag.write_tags(context.db, [entry['track_id']], options=write_options,
                         protect_hand_tagged=True, file_ids=[f['file_id'] for f in files if f.get('file_id')],
                         lyrics_value=entry.get('lyrics_value'), record_changes=True)
                     result.errors += stats.get('failed', 0)

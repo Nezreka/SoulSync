@@ -23,8 +23,8 @@ where they came from.
 
 tags in the files (music_analysis.write_tags): "new" (default) fills a
 missing bpm or key into files added since the setting started, "all" into
-every file, "off" none. only a missing tag is ever written, never a hand
-tagged file or album.
+every file, "off" none. only a missing tag is ever written (a bpm of 0 is a
+missing one), never a hand tagged file or album. each write is in the log.
 
 a song that fails is tried three times, a day apart. a file that can't be
 reached (a nas that's off) isn't a failure: it's left for the next pass, and
@@ -542,7 +542,11 @@ class MusicAnalysisWorker:
             added = _ts(row.get("added_at"))
             if added is None or added < since:
                 return False
-        need_bpm = chosen.get("bpm_source") == "analysis" and not _first(tags.get("bpm"))
+        # "0" is no tempo, and a file without one takes the provider's bpm the
+        # library already shows, not only our own guess (#2954)
+        from core.library2.tag_cache import plausible_bpm
+        need_bpm = (chosen.get("bpm_source") in ("analysis", "metadata")
+                    and plausible_bpm(_first(tags.get("bpm"))) is None)
         need_key = chosen.get("key_source") == "analysis" and not any(
             _first(tags.get(k)) for k in ("initialkey", "key", "tkey"))
         if not (need_bpm or need_key):
@@ -572,6 +576,9 @@ class MusicAnalysisWorker:
             with self.db._get_connection() as conn:
                 read_and_persist_tag_cache(conn, int(row["id"]), local)
                 conn.commit()
+            logger.info("Song analysis filled %s in %s",
+                        " and ".join(([f"BPM {int(round(bpm))}"] if bpm else []) + ([f"key {key}"] if key else [])),
+                        row["path"])
             return True
         except Exception as exc:  # noqa: BLE001 - the db keeps it either way
             logger.debug("couldn't write bpm/key into %s: %s", local, exc)
