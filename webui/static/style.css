@@ -5490,6 +5490,7 @@ body.np-modal-open #gsearch-bar,
 body.np-modal-open #gsearch-aura,
 body.np-modal-open #notif-bell-btn,
 body.np-modal-open #helper-float-btn,
+body.np-modal-open #activity-float-btn,
 /* a settings sheet's foot (Test, Done) sits where the floating buttons do */
 body.src-modal-open #notif-bell-btn,
 body.src-modal-open #helper-float-btn,

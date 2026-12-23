@@ -423,12 +423,12 @@ export function clampPercent(value: number | null | undefined): number {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
-/** `duration` travels in milliseconds (`lib2_tracks.duration`) end to end. */
 /** "1 match", "7,561 artists", and "10,000+ songs" where the count was cut short. */
 function counted(count: number, one: string, many: string, capped = false): string {
   return `${count.toLocaleString()}${capped ? '+' : ''} ${count === 1 && !capped ? one : many}`;
 }
 
+/** `duration` travels in milliseconds (`lib2_tracks.duration`) end to end. */
 function formatDuration(ms: number | null | undefined): string {
   if (ms == null || ms <= 0) return '—';
   const totalSeconds = Math.round(ms / 1000);

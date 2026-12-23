@@ -64,7 +64,7 @@ describe('the sidebar hands video tools off to the React page', () => {
     const handoff = between(SIDE, 'function gotoUnifiedTools(', 'function navigate(');
     expect(handoff).toContain('if (job) query.job = job;');
     const listener = between(SIDE, "addEventListener('soulsync:video-navigate'", '});');
-    expect(listener).toContain('navigate(pageId, undefined, job || undefined)');
+    expect(listener).toContain('navigate(pageId, undefined, d.job || d.at || undefined)');
     // the settings signpost is React (library-video-organization.tsx, SETTINGS_PORT.md video pass V2b)
     expect(SETTINGS).toContain("detail: { page: 'video-tools', job: MISSING_SUBS_JOB },");
     expect(ISSUES).toContain("{ detail: { page: 'video-tools', job: 'duplicate_movies' } }");
