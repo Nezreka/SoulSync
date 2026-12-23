@@ -51,7 +51,6 @@ CODE_FILES = (
     f"{SAVER_SRC}/journey.ts",
     f"{SAVER_SRC}/city-life.ts",
     f"{SAVER_SRC}/city-motion.ts",
-    f"{SAVER_SRC}/expeditions.ts",
     f"{SAVER_SRC}/holidays.ts",
     f"{SAVER_SRC}/weather.ts",
     f"{SAVER_SRC}/city-seasons.ts",

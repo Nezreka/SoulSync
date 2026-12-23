@@ -14,12 +14,9 @@ import { describe, expect, it } from 'vitest';
  *
  * full-bleed panorama strips (a layer's image and its variants)
  * are supposed to be opaque to their edges; they are not sprites
- * and are exempt. additive sprites (glows and wisps rendered with
- * 'screen' blending) carry no alpha matte at all: their gate is
- * that their border RGB falls to ~black instead.
+ * and are exempt.
  *
- * all three scenes are held to the gate outright. the sea has
- * one grounded exception (below); the city has a family of them,
+ * the city has a family of grounded exceptions,
  * each tied to how the builder provably covers that edge — a
  * kitbash base's bottom is the ground line it stands on (its
  * top corners are gated: the roof above draws centered and
@@ -27,7 +24,7 @@ import { describe, expect, it } from 'vitest';
  * its footing on the part below, a ground sprite's bottom is
  * the ground line it stands on, a water gap's art is a
  * bottom-weighted silhouette whose mass sits at the waterline.
- * every other city edge is gated like the voyage's. the v5
+ * every other city edge is gated. the v5
  * city phase burned the old ratchet baseline (worst: kb-base-27
  * at 63% border-opaque) down to these cited classes.
  */
@@ -161,10 +158,6 @@ function artStrings(node: unknown, out: Set<string>): void {
 interface Classification {
   strips: Set<string>;
   sprites: Set<string>;
-  voyageSprites: Set<string>;
-  seaSprites: Set<string>;
-  groundedSea: Set<string>;
-  additive: Set<string>;
   citySprites: Set<string>;
   /** city sprite defs pinned to the ground line (y: 'ground') */
   groundedCity: Set<string>;
@@ -180,15 +173,11 @@ function classify(): Classification {
   };
   const strips = new Set<string>();
   const sprites = new Set<string>();
-  const voyageSprites = new Set<string>();
-  const seaSprites = new Set<string>();
-  const groundedSea = new Set<string>();
-  const additive = new Set<string>();
   const citySprites = new Set<string>();
   const groundedCity = new Set<string>();
   const spanCity = new Set<string>();
   const opensCity = new Set<string>();
-  for (const scene of raw.scenes) {
+  for (const scene of raw.scenes as Record<string, unknown>[]) {
     const sceneArt = new Set<string>();
     artStrings(scene, sceneArt);
     const layers = (scene.layers as Record<string, unknown>[]) ?? [];
@@ -198,19 +187,6 @@ function classify(): Classification {
         for (const name of Array.isArray(v) ? v : [v]) {
           if (typeof name === 'string' && name) strips.add(name);
         }
-      }
-      const field = layer.field as Record<string, unknown> | undefined;
-      const add = field?.additive;
-      if (Array.isArray(add)) {
-        for (const name of add) if (typeof name === 'string') additive.add(name);
-      }
-      // every art reference inside a reef def — the parts, the
-      // scatter satellites, the zone pools, the wreck's gap art —
-      // is a grounded seabed piece (see GROUNDED_SEA below)
-      if (scene.id === 'sea' && layer.reef) {
-        const reefArt = new Set<string>();
-        artStrings(layer.reef, reefArt);
-        for (const name of reefArt) groundedSea.add(name);
       }
       if (scene.id === 'city') {
         // the kitbash districts carry the city's open stretches:
@@ -246,46 +222,20 @@ function classify(): Classification {
     for (const name of sceneArt) {
       if (strips.has(name)) continue;
       sprites.add(name);
-      if (scene.id === 'voyage') voyageSprites.add(name);
-      if (scene.id === 'sea') seaSprites.add(name);
       if (scene.id === 'city') citySprites.add(name);
     }
   }
   for (const name of strips) sprites.delete(name);
-  for (const name of strips) groundedSea.delete(name);
   for (const name of strips) citySprites.delete(name);
   return {
     strips,
     sprites,
-    voyageSprites,
-    seaSprites,
-    groundedSea,
-    additive,
     citySprites,
     groundedCity,
     spanCity,
     opensCity,
   };
 }
-
-/**
- * the grounded exception (sea): a reef part's bottom edge is
- * allowed to carry art, because the engine never exposes it.
- * drawReef (engine.ts) draws every cluster with its image bottom
- * exactly at the seabed — `const ground = SCENE_HEIGHT`,
- * `const top = ground - it.h` — and the satellites tuck at the
- * same base (`it.h - d.satH` inside the cluster's box, or
- * `ground - satH` on the fallback path), and the wreck's gap art
- * is drawn at `ground - h` too. the bottom row of a grounded
- * piece therefore coincides with the bottom row of the scene
- * itself, and the sea-front strip layer (330 tall, anchored
- * bottom, drawn after the reef layers) overlays the join. the
- * top, left and right edges of a grounded piece are exposed to
- * open water and are held to the full gate, top corners included;
- * only the bottom edge and the bottom corners are exempt.
- */
-const GROUNDED_SEA_REASON =
-  'bottom edge exempt: drawReef stands the piece on SCENE_HEIGHT, so the edge is the screen edge';
 
 /* ------------------------------------------------------------------ */
 /* the measurements                                                  */
@@ -303,19 +253,6 @@ const BORDER_TOLERANCE = 0.005;
  */
 const CORNER_BLOCK = 8;
 const CORNER_TOLERANCE = 0.5;
-/** additive sprites: mean border luminance must stay under this */
-const ADDITIVE_BORDER_LUM = 10;
-/**
- * additive sprites, per segment: the mean above can dilute one
- * bright border stub (a sliced glow edge running a short way
- * along one side) under its threshold, so every 32px segment of
- * the border band is gated on its own mean. the shipped wisps
- * measure 0 in every segment; the bound leaves a little
- * headroom for re-encodes.
- */
-const ADDITIVE_SEGMENT_LUM = 4;
-const ADDITIVE_SEGMENT = 32;
-
 function borderOpaqueFraction(img: PngImage): number {
   const { width: w, height: h, data } = img;
   let opaque = 0;
@@ -415,69 +352,6 @@ function sideOpaqueFractionAbove(
     }
   }
   return total ? opaque / total : 0;
-}
-
-function borderMeanLuminance(img: PngImage): number {
-  const { width: w, height: h, data } = img;
-  let sum = 0;
-  let total = 0;
-  const lumAt = (x: number, y: number) => {
-    const i = (y * w + x) * 4;
-    return (data[i] + data[i + 1] + data[i + 2]) / 3;
-  };
-  for (let x = 0; x < w; x++) {
-    for (let y = 0; y < BORDER; y++) {
-      total += 2;
-      sum += lumAt(x, y) + lumAt(x, h - 1 - y);
-    }
-  }
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < BORDER; x++) {
-      total += 2;
-      sum += lumAt(x, y) + lumAt(w - 1 - x, y);
-    }
-  }
-  return total ? sum / total : 0;
-}
-
-/** the worst mean luminance of any 32px segment of the border band */
-function borderWorstSegmentLuminance(img: PngImage): number {
-  const { width: w, height: h, data } = img;
-  const lumAt = (x: number, y: number) => {
-    const i = (y * w + x) * 4;
-    return (data[i] + data[i + 1] + data[i + 2]) / 3;
-  };
-  let worst = 0;
-  const run = (points: readonly (readonly [number, number])[]) => {
-    let sum = 0;
-    for (const [x, y] of points) sum += lumAt(x, y);
-    if (points.length) worst = Math.max(worst, sum / points.length);
-  };
-  for (let x0 = 0; x0 < w; x0 += ADDITIVE_SEGMENT) {
-    const top: [number, number][] = [];
-    const bottom: [number, number][] = [];
-    for (let x = x0; x < Math.min(x0 + ADDITIVE_SEGMENT, w); x++) {
-      for (let y = 0; y < BORDER; y++) {
-        top.push([x, y]);
-        bottom.push([x, h - 1 - y]);
-      }
-    }
-    run(top);
-    run(bottom);
-  }
-  for (let y0 = 0; y0 < h; y0 += ADDITIVE_SEGMENT) {
-    const left: [number, number][] = [];
-    const right: [number, number][] = [];
-    for (let y = y0; y < Math.min(y0 + ADDITIVE_SEGMENT, h); y++) {
-      for (let x = 0; x < BORDER; x++) {
-        left.push([x, y]);
-        right.push([w - 1 - x, y]);
-      }
-    }
-    run(left);
-    run(right);
-  }
-  return worst;
 }
 
 const decoded = new Map<string, PngImage>();
@@ -584,88 +458,7 @@ const CITY_OPEN_REASON =
 const CITY_OPEN_GROUND_FRAC = 0.15;
 
 describe('the asset gate', () => {
-  const {
-    voyageSprites,
-    seaSprites,
-    groundedSea,
-    additive,
-    citySprites,
-    groundedCity,
-    spanCity,
-    opensCity,
-  } = classify();
-
-  it('the voyage sprites keep their art off their own frame edges', () => {
-    const failures: string[] = [];
-    for (const name of [...voyageSprites].sort()) {
-      if (!name.endsWith('.png')) continue;
-      if (additive.has(name)) continue;
-      const img = load(name);
-      const bf = borderOpaqueFraction(img);
-      if (bf > BORDER_TOLERANCE) {
-        failures.push(`${name}: ${(bf * 100).toFixed(1)}% of its border is opaque`);
-      }
-      const corner = cornerMeanAlpha(img);
-      if (corner > CORNER_TOLERANCE) {
-        failures.push(`${name}: a corner holds mean alpha ${corner.toFixed(2)} (an unkeyed box)`);
-      }
-    }
-    expect(failures).toEqual([]);
-  }, 300_000);
-
-  it('the sea sprites keep their art off their exposed edges', () => {
-    expect(seaSprites.size).toBeGreaterThan(0);
-    expect(groundedSea.size).toBeGreaterThan(0);
-    const failures: string[] = [];
-    for (const name of [...seaSprites].sort()) {
-      if (!name.endsWith('.png')) continue;
-      const img = load(name);
-      if (groundedSea.has(name)) {
-        // GROUNDED_SEA_REASON: only the bottom edge is exempt.
-        for (const edge of ['top', 'left', 'right'] as const) {
-          const ef = edgeOpaqueFraction(img, edge);
-          if (ef > BORDER_TOLERANCE) {
-            failures.push(
-              `${name}: ${(ef * 100).toFixed(1)}% of its exposed ${edge} edge is opaque (${GROUNDED_SEA_REASON})`,
-            );
-          }
-        }
-        const corner = cornerMeanAlpha(img, true);
-        if (corner > CORNER_TOLERANCE) {
-          failures.push(`${name}: a top corner holds mean alpha ${corner.toFixed(2)}`);
-        }
-      } else {
-        const bf = borderOpaqueFraction(img);
-        if (bf > BORDER_TOLERANCE) {
-          failures.push(`${name}: ${(bf * 100).toFixed(1)}% of its border is opaque`);
-        }
-        const corner = cornerMeanAlpha(img);
-        if (corner > CORNER_TOLERANCE) {
-          failures.push(`${name}: a corner holds mean alpha ${corner.toFixed(2)} (an unkeyed box)`);
-        }
-      }
-    }
-    expect(failures).toEqual([]);
-  }, 300_000);
-
-  it('additive sprites fall to black at their borders', () => {
-    expect(additive.size).toBeGreaterThan(0);
-    const failures: string[] = [];
-    for (const name of [...additive].sort()) {
-      const img = load(name);
-      const lum = borderMeanLuminance(img);
-      if (lum > ADDITIVE_BORDER_LUM) {
-        failures.push(`${name}: border luminance ${lum.toFixed(1)} does not fall to black`);
-      }
-      const seg = borderWorstSegmentLuminance(img);
-      if (seg > ADDITIVE_SEGMENT_LUM) {
-        failures.push(
-          `${name}: a ${ADDITIVE_SEGMENT}px border segment holds luminance ${seg.toFixed(1)} — a bright border stub the border mean would dilute`,
-        );
-      }
-    }
-    expect(failures).toEqual([]);
-  }, 300_000);
+  const { citySprites, groundedCity, spanCity, opensCity } = classify();
 
   it('the city sprites keep their art off their exposed edges', () => {
     expect(citySprites.size).toBeGreaterThan(0);
@@ -697,7 +490,6 @@ describe('the asset gate', () => {
     };
     for (const name of [...citySprites].sort()) {
       if (!name.endsWith('.png')) continue;
-      if (additive.has(name)) continue;
       const img = load(name);
       if (name.startsWith('kb-base-')) {
         // CITY_BASE_REASON: the bottom is the ground line; the

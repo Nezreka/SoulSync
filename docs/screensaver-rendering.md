@@ -2,9 +2,9 @@
 
 The player serves the art and scene descriptions under `/static/screensaver/`. Resolve paths relative to the configured SoulSync base URL, including any reverse proxy prefix.
 
-* `manifest.json` contains the three scenes, their audio settings, sprites and layer definitions. Keep the active scene's assets in memory and release the previous scene when the replacement is ready.
+* `manifest.json` contains the two scenes, City and Toybox '98, their audio settings, sprites and layer definitions. Keep the active scene's assets in memory and release the previous scene when the replacement is ready.
 * `journey.json` version 1 extends that manifest. The web bundle imports this file at build time. Rebuild the web UI after changing it. Native clients can fetch it alongside the main manifest. Use the base manifest alone when the extension is unavailable.
-* The city route replaces the base city's generated buildings and traffic. Keep the sky, stars, holiday cast and weather. Sea and Voyage add the listed PNGs to their existing art.
+* The city route replaces the base city's generated buildings and traffic. Keep the sky, stars, holiday cast and weather. Toybox draws its own ten `toy-*.webp` sheets (`toybox.ts`) and has no weather, holidays or finds.
 
 ## City
 

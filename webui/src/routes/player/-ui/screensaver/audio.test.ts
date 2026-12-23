@@ -134,23 +134,6 @@ async function wake(ctx: FakeAudioContext) {
 }
 
 describe('the ambient pad', () => {
-  it('schedules two brief bridge tones only when cockpit audio is enabled', async () => {
-    const audio = new AmbientAudio();
-    audio.start(PAD, [], true);
-    const ctx = FakeAudioContext.instances[0];
-    expect(ctx.oscs).toHaveLength(0);
-    await wake(ctx);
-    expect(ctx.oscs).toHaveLength(6);
-    for (const tone of ctx.oscs.slice(4)) {
-      expect(tone.stop.mock.calls[0][0] - tone.start.mock.calls[0][0]).toBeCloseTo(0.16);
-    }
-    audio.stop();
-    audio.start(PAD);
-    const other = FakeAudioContext.instances[1];
-    await wake(other);
-    expect(other.oscs).toHaveLength(4);
-    audio.stop();
-  });
   it.each(['city', 'sea', 'voyage'])(
     'keeps the original and rotates both %s arrangements in one context',
     async (id) => {

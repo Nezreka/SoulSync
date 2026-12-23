@@ -3,21 +3,14 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { decodePng } from './assets.test';
-import { buildKitbashCycle, SceneRenderer, seededRandom, type KitDistrictOpt } from './engine';
+import { buildKitbashCycle, seededRandom, type KitDistrictOpt } from './engine';
 import {
   BUILTIN_SCENES,
-  MAX_BEACONS,
-  MAX_FIELD_PARTS,
   MAX_GLOW_POINTS,
-  MAX_REEF_PARTS,
   MAX_SCENE_DIM,
   MAX_SPRITE_COUNT,
   MAX_STAR_COUNT,
-  MIN_DISTRICT_LENGTH,
-  MIN_FIELD_WIDTH,
-  MIN_REEF_WIDTH,
   parseManifest,
-  SCENE_HEIGHT,
   sceneImages,
 } from './scenes';
 
@@ -91,8 +84,8 @@ describe('the manifest', () => {
     expect(someJunk.audio?.chords).toEqual([[220, 330], [440]]);
   });
 
-  it('the builtin scenes are the three launches, each with art to load', () => {
-    expect(BUILTIN_SCENES.map((s) => s.id)).toEqual(['city', 'sea', 'voyage']);
+  it('the builtin scenes are the current launches, each with art to load', () => {
+    expect(BUILTIN_SCENES.map((s) => s.id)).toEqual(['city', 'toybox']);
     for (const scene of BUILTIN_SCENES) {
       expect(scene.layers.length).toBeGreaterThan(0);
       expect(sceneImages(scene).length).toBeGreaterThan(0);
@@ -108,20 +101,6 @@ describe('the manifest', () => {
     expect(served).toEqual(BUILTIN_SCENES);
     // and the served copy survives the manifest cleaner untouched
     expect(parseManifest(JSON.parse(raw))).toEqual(BUILTIN_SCENES);
-  });
-
-  it('far sea layers are faded back', () => {
-    const sea = BUILTIN_SCENES[1];
-    // depth: the murk behind everything is a faint tinted band,
-    // and the reef planes sit on rising depth planes — the far
-    // reef melts toward the haze, the near one stays rich
-    expect(sea.layers[0].opacity).toBeLessThan(0.5);
-    expect(sea.layers[0].tintAmount).toBeGreaterThan(0);
-    expect(sea.layers[1].depth).toBeLessThan(sea.layers[3].depth ?? 0);
-    expect(sea.haze).toBeDefined();
-    expect(sea.hazeAmount).toBeGreaterThan(0.5);
-    // and far layers crawl while near ones move
-    expect(sea.layers[1].speed).toBeLessThan(sea.layers[3].speed);
   });
 
   it('the city runs two traffic lanes that cannot overlap', () => {
@@ -183,35 +162,6 @@ describe('the manifest', () => {
     expect(city.fog?.[0].after).toBe(2);
     expect(city.skyDawn).toBeDefined();
     expect(city.skyDusk).toBeDefined();
-  });
-
-  it('the sea builds its reefs from parts and grades them by depth', () => {
-    const sea = BUILTIN_SCENES[1];
-    // three reef planes are kitbash assemblies now, not tiled
-    // strips: only the murk behind and the framing silhouette in
-    // front keep whole art
-    for (const l of sea.layers.slice(1, 4)) {
-      expect(l.reef).toBeDefined();
-      expect(l.image).toBe('');
-      expect(l.variants).toBeUndefined();
-    }
-    expect(sceneImages(sea)).toContain('sea-wreck.png');
-    expect(sceneImages(sea)).toContain('rw-chest.png');
-    expect(sceneImages(sea)).not.toContain('sea-near.png');
-    // the reef planes' depths rise toward the viewer, and the
-    // grade is the scene's own: no sprite carries a private tint
-    const depths = sea.layers.slice(1, 4).map((l) => l.depth ?? -1);
-    expect(depths).toEqual([...depths].sort((a, b) => a - b));
-    for (const sp of sea.sprites) expect(sp.tint).toBeUndefined();
-    // micro-life: bubbles on, and the turtle is a rare far-lane visit
-    expect(sea.bubbles).toBe(true);
-    const turtle = sea.sprites.find((sp) => sp.image === 'turtle-a.png');
-    expect(turtle?.layer).toBe(1);
-    expect(turtle?.spawnEveryMin).toBeGreaterThanOrEqual(150);
-  });
-
-  it('the voyage gets shooting stars', () => {
-    expect(BUILTIN_SCENES[2].shootingStars).toBe(true);
   });
 
   it('the blimp stays small', () => {
@@ -496,201 +446,6 @@ describe('the manifest', () => {
     expect(ghost?.spawnEveryMin).toBeGreaterThanOrEqual(200);
   });
 
-  it('the sea animates: bending fish, pulsing jellies, a ribbon school', () => {
-    const sea = BUILTIN_SCENES[1];
-    // the mid-lane fish bend as they swim
-    for (const name of ['angel-1.png', 'grouper-1.png', 'needle-1.png']) {
-      expect(sea.sprites.find((sp) => sp.image === name)?.swim, name).toBeGreaterThan(0);
-    }
-    // the bait school is one ribbon entity, not a cloned grid: it
-    // carries a schoolOf count and no swim-slice distortion
-    const school = sea.sprites.find((sp) => sp.schoolOf !== undefined);
-    expect(school?.image).toBe('bait-1.png');
-    expect(school?.schoolOf).toBeGreaterThanOrEqual(20);
-    expect(school?.swim).toBeUndefined();
-    expect(school?.layer).toBe(2);
-    // jellies are two pieces: a pulsing bell over live tentacles,
-    // in two distinct species — plus the christmas jelly in its
-    // santa hat, which only joins the cast in season
-    const jellies = sea.sprites.filter((sp) => sp.pulse);
-    expect(jellies.map((sp) => sp.image)).toEqual([
-      'jelly-a-bell.png',
-      'jelly-b-bell.png',
-      'jelly-c-bell.png',
-    ]);
-    expect(jellies[2].holiday).toBe('christmas');
-    for (const jelly of jellies) {
-      expect(jelly.underside).toBeDefined();
-      expect(jelly.undersideOverlap).toBeGreaterThan(0);
-      expect(jelly.undersideOverlap).toBeLessThan(0.5);
-    }
-    // the turtles paddle
-    for (const name of ['turtle-a.png', 'turtle-b.png']) {
-      expect(sea.sprites.find((sp) => sp.image === name)?.wobble, name).toBeGreaterThan(0);
-    }
-  });
-
-  it('the sea has residents: clownfish at their anemones, seahorses, a crab', () => {
-    const sea = BUILTIN_SCENES[1];
-    // two anemones, each with its own clownfish variant darting at it
-    const anemones = sea.sprites.filter(
-      (sp) => sp.image === 'rn-anemone-1.png' || sp.image === 'rn-anemone-2.png',
-    );
-    expect(anemones).toHaveLength(2);
-    for (const a of anemones) expect(a.y).toBe('ground');
-    const clowns = sea.sprites.filter(
-      (sp) => sp.image === 'clown-1.png' || sp.image === 'clown-2.png',
-    );
-    expect(clowns.length).toBeGreaterThanOrEqual(2);
-    for (const clown of clowns) {
-      expect(clown.behavior).toBe('dart');
-      expect(clown.dartRange).toBeGreaterThan(0);
-      // a clown hovers at its anemone's height, on the reef plane
-      expect(clown.y).toBe('ground');
-      expect(clown.groundOffset).toBeGreaterThan(0);
-      expect(clown.layer).toBe(3);
-      // and it shares its anchor with an anemone
-      expect(anemones.some((a) => a.x === clown.x)).toBe(true);
-    }
-    const tang = sea.sprites.find((sp) => sp.image === 'tang-blue.png');
-    expect(tang?.behavior).toBe('school');
-    // seahorses cling at the seabed in two variants; the crab and
-    // the shrimp work the ground beside them
-    for (const name of ['seahorse-1.png', 'seahorse-2.png']) {
-      const horse = sea.sprites.find((sp) => sp.image === name);
-      expect(horse?.y, name).toBe('ground');
-      expect(horse?.wobble).toBeGreaterThan(0);
-    }
-    for (const name of ['crab-1.png', 'shrimp-1.png']) {
-      expect(sea.sprites.find((sp) => sp.image === name)?.y, name).toBe('ground');
-    }
-  });
-
-  it('the sea keeps its lanes: giants far, cameos mid, nothing far in front', () => {
-    const sea = BUILTIN_SCENES[1];
-    const whale = sea.sprites.find((sp) => sp.image === 'whale-a.png');
-    const shark = sea.sprites.find((sp) => sp.image === 'shark-a.png');
-    for (const giant of [whale, shark]) {
-      // the far lane is the reef's first plane: behind everything
-      // with detail, hazed by depth and fading at the edges
-      expect(giant?.layer).toBe(1);
-      expect(giant?.fade).toBe(true);
-      expect(giant?.spawnEveryMin).toBeGreaterThanOrEqual(480);
-      expect(giant?.depth).toBeLessThanOrEqual(0.1);
-    }
-    expect(whale?.width).toBeGreaterThanOrEqual(600);
-    expect(whale?.opacity).toBeLessThanOrEqual(0.4);
-    // mantas and turtles share the far lane, in two variants each —
-    // variants, never clones
-    for (const name of ['manta-a.png', 'manta-b.png', 'turtle-a.png', 'turtle-b.png']) {
-      const sp = sea.sprites.find((s) => s.image === name);
-      expect(sp?.layer, name).toBe(1);
-      expect(sp?.depth).toBeLessThanOrEqual(0.3);
-    }
-    const mantas = sea.sprites.filter((sp) => sp.image?.startsWith('manta-'));
-    expect(mantas).toHaveLength(2);
-    for (const m of mantas) expect(m.flap).toBeGreaterThan(0);
-    // lane enforcement: nothing that lives on the far plane (layer
-    // 1) may carry a near-plane depth, and nothing on the near
-    // plane may pretend to be far
-    for (const sp of sea.sprites) {
-      if (sp.layer === 1 && sp.depth !== undefined) expect(sp.depth).toBeLessThanOrEqual(0.35);
-      if (sp.layer === 3 && sp.depth !== undefined) expect(sp.depth).toBeGreaterThanOrEqual(0.8);
-    }
-    // the cameos: a yellow submarine cruising the mid lane on a
-    // long timer, a diver with a lamp at the wreck's plane
-    const sub = sea.sprites.find((sp) => sp.image === 'sub-1.png');
-    expect(sub?.layer).toBe(2);
-    expect(sub?.spawnEveryMin).toBeGreaterThanOrEqual(300);
-    const diver = sea.sprites.find((sp) => sp.image === 'diver-1.png');
-    expect(diver?.layer).toBe(3);
-    expect(diver?.spawnEveryMin).toBeGreaterThanOrEqual(300);
-  });
-
-  it('the voyage is a journey: field planes, five regions, painterly heroes', () => {
-    const voyage = BUILTIN_SCENES[2];
-    // the flat vector cast is gone for good: one painterly direction
-    const files = sceneImages(voyage);
-    for (const gone of [
-      'planet.png',
-      'moonlet.png',
-      'asteroid.png',
-      'asteroid-2.png',
-      'satellite.png',
-      'astronaut.png',
-    ]) {
-      expect(files).not.toContain(gone);
-    }
-    expect(voyage.sprites.some((sp) => sp.ring)).toBe(false);
-    const fields = voyage.layers.filter((l) => l.field);
-    expect(fields).toHaveLength(2);
-    for (const l of fields) {
-      expect(l.field!.regions?.map((r) => r.name)).toEqual([
-        'nebula',
-        'giant',
-        'belt',
-        'station',
-        'deep',
-      ]);
-      expect(l.field!.cycleMin).toBeGreaterThan(0);
-    }
-    // the three heroes ride the far plane's region gaps
-    const far = fields[0].field!;
-    const giant = far.regions!.find((r) => r.name === 'giant');
-    expect(giant?.gap?.art).toBe('vf-giant.png');
-    const station = far.regions!.find((r) => r.name === 'station');
-    expect(station?.gap?.art).toBe('vf-station.png');
-    expect(station?.gap?.beacons?.length).toBeGreaterThanOrEqual(3);
-    const deep = far.regions!.find((r) => r.name === 'deep');
-    expect(deep?.gap?.art).toBe('vf-blackhole.png');
-    expect(deep?.light).toBeLessThan(-0.5);
-    // the backdrop is one offset-healed panorama: no variant
-    // cycle (three unrelated nebulas tiled in turn showed their
-    // joins), and the belt deals eight distinct rocks
-    expect(voyage.layers[0].image).toBe('nebula.jpg');
-    expect(voyage.layers[0].variants).toBeUndefined();
-    const belt = far.regions!.find((r) => r.name === 'belt');
-    const beltRocks = (belt?.parts ?? []).filter((p) => p.startsWith('vm-rock-'));
-    expect(new Set(beltRocks).size).toBe(8);
-    // the near plane's wisps render additively, on black-backed art
-    const near = fields[1].field!;
-    expect(near.additive).toEqual(['vm-wisp-1.png', 'vm-wisp-2.png']);
-  });
-
-  it('the voyage cast: comet, probe, rocket, shuttle, astronaut, derelict', () => {
-    const voyage = BUILTIN_SCENES[2];
-    const comet = voyage.sprites.find((sp) => sp.image === 'sp-comet.png');
-    expect(comet?.speed).toBeLessThan(0);
-    expect(comet?.layer).toBe(2);
-    const probe = voyage.sprites.find((sp) => sp.image === 'sp-probe.png');
-    expect(probe?.blink).toBe(true);
-    expect(probe?.layer).toBe(0);
-    const rocket = voyage.sprites.find((sp) => sp.image === 'sp-rocket.png');
-    expect(rocket?.flip).toBe(true);
-    const shuttle = voyage.sprites.find((sp) => sp.image === 'sp-shuttle.png');
-    expect(shuttle?.flip).toBe(true);
-    const astronaut = voyage.sprites.find((sp) => sp.image === 'sp-astro.png');
-    expect(astronaut?.spin).toBeGreaterThan(0);
-    const derelict = voyage.sprites.find((sp) => sp.image === 'sp-derelict.png');
-    expect(derelict?.fade).toBe(true);
-    expect(derelict?.spin).toBeGreaterThan(0);
-  });
-
-  it('voyage foreground framing stays rare: every framer is a timed visitor', () => {
-    const voyage = BUILTIN_SCENES[2];
-    // the framers ride the front pass (no layer pin): the astronaut,
-    // the derelict, the moon limb, the rocks. framing only frames
-    // when it is rare — none of them may be a permanent resident,
-    // and none returns in under four minutes
-    const front = voyage.sprites.filter((sp) => sp.layer === undefined);
-    expect(front.length).toBeGreaterThanOrEqual(4);
-    for (const sp of front) {
-      expect(sp.spawnEveryMin).toBeDefined();
-      expect(sp.spawnEveryMin!).toBeGreaterThanOrEqual(240);
-      expect(sp.spawnEveryMax!).toBeGreaterThan(sp.spawnEveryMin!);
-    }
-  });
-
   it('every scene stacks deep: many planes, far slower than near', () => {
     const city = BUILTIN_SCENES[0];
     // the city's skyline planes are kitbash assemblies now, not
@@ -715,37 +470,6 @@ describe('the manifest', () => {
     expect(city.layers[1].twinkle).toBe(true);
     const cars = city.sprites.filter((sp) => sp.image === 'car.png');
     for (const lane of cars) expect(lane.layer).toBe(4);
-
-    const sea = BUILTIN_SCENES[1];
-    expect(sea.layers.map((l) => l.image)).toEqual(['sea-murk.png', '', '', '', 'sea-front.png']);
-    for (const l of sea.layers.slice(1, 4)) expect(l.reef).toBeDefined();
-    expect(sea.shimmer).toBe(true);
-    expect(sea.motes).toBe(true);
-    // the framing silhouettes are the darkest, slowest plane of all
-    const front = sea.layers[sea.layers.length - 1];
-    expect(front.speed).toBeLessThanOrEqual(0.5);
-
-    const voyage = BUILTIN_SCENES[2];
-    expect(voyage.starBand).toBe(true);
-    expect(voyage.motes).toBe(true);
-    // foreground asteroids drift the front, rarely, fading at the edges:
-    // no layer pin, so they ride the front pass, and listed last so
-    // they cross in front of everything
-    const rock = voyage.sprites.find((sp) => sp.image === 'vm-rock-3.png');
-    expect(rock?.fade).toBe(true);
-    expect(rock?.spin).toBeGreaterThan(0);
-    expect(rock?.layer).toBeUndefined();
-    expect(voyage.sprites[voyage.sprites.length - 1]).toBe(rock);
-    expect(rock?.spawnEveryMin).toBeGreaterThanOrEqual(240);
-    expect(rock?.images).toEqual([
-      'vm-rock-1.png',
-      'vm-rock-2.png',
-      'vm-rock-4.png',
-      'vm-rock-5.png',
-      'vm-rock-6.png',
-      'vm-rock-7.png',
-      'vm-rock-8.png',
-    ]);
   });
 });
 
@@ -1294,7 +1018,7 @@ describe('the cleaning layer guards', () => {
     expect(scene.layers[0].glow).toBeUndefined();
   });
 
-  it('the v3 sprite fields round-trip, and their junk drops off', () => {
+  it('the sprite fields round-trip, and their junk drops off', () => {
     const full = {
       image: 'jelly.png',
       width: 100,
@@ -1302,34 +1026,17 @@ describe('the cleaning layer guards', () => {
       speed: 5,
       count: 2,
       images: ['jelly-b.png'],
-      underside: 'tent.png',
-      undersides: ['tent-b.png'],
-      undersideOverlap: 0.15,
       tints: ['#b84a6e', '#3f7fbf'],
       yJitter: 0.03,
-      swim: 6,
-      pulse: true,
-      wobble: 0.07,
-      flap: 1,
-      spin: 0.2,
       fade: true,
-      blink: true,
       hover: 4,
       flutter: 26,
-      behavior: 'dart',
-      dartRange: 90,
       holiday: 'christmas',
     };
     const scene = parse({ sprites: [full] });
     expect(scene.sprites[0]).toEqual(full);
     // and the scene can enumerate every piece of art the sprite needs
-    expect(sceneImages(scene)).toEqual([
-      'a.png',
-      'jelly.png',
-      'jelly-b.png',
-      'tent.png',
-      'tent-b.png',
-    ]);
+    expect(sceneImages(scene)).toEqual(['a.png', 'jelly.png', 'jelly-b.png']);
 
     const junk = parse({
       sprites: [
@@ -1341,33 +1048,23 @@ describe('the cleaning layer guards', () => {
           count: 1,
           images: ['ok.png', 7, ''],
           tints: ['#b84a6e', 'rose', '#fff'],
-          undersideOverlap: 7,
           hover: -3,
-          behavior: 'teleport',
-          pulse: 'yes',
         },
       ],
     });
     const sp = junk.sprites[0];
     expect(sp.images).toEqual(['ok.png']);
     expect(sp.tints).toEqual(['#b84a6e']);
-    // an out-of-range overlap clamps into the sane band
-    expect(sp.undersideOverlap).toBe(0.9);
     expect(sp.hover).toBeUndefined();
-    expect(sp.behavior).toBeUndefined();
-    expect(sp.pulse).toBeUndefined();
   });
 
-  it('the depth fields round-trip: layer twinkle, scene shimmer/motes/starBand', () => {
+  it('layer twinkle round-trips', () => {
     const scene = parseManifest({
       scenes: [
         {
           id: 'deep',
           name: 'Deep',
           background: '#000',
-          shimmer: true,
-          motes: true,
-          starBand: true,
           layers: [{ image: 'a.png', speed: 1, height: 10, twinkle: true }],
           sprites: [],
         },
@@ -1375,117 +1072,18 @@ describe('the cleaning layer guards', () => {
           id: 'junk',
           name: 'Junk',
           background: '#000',
-          shimmer: 'yes',
-          motes: 1,
           layers: [{ image: 'a.png', speed: 1, height: 10, twinkle: 'yes' }],
           sprites: [],
         },
       ],
     });
     expect(scene).toHaveLength(2);
-    expect(scene[0].shimmer).toBe(true);
-    expect(scene[0].motes).toBe(true);
-    expect(scene[0].starBand).toBe(true);
     expect(scene[0].layers[0].twinkle).toBe(true);
-    expect(scene[1].shimmer).toBeUndefined();
-    expect(scene[1].motes).toBeUndefined();
     expect(scene[1].layers[0].twinkle).toBeUndefined();
   });
 });
 
-describe('the sea reef', () => {
-  it('zones the mid and near reefs, with the wreck as a guaranteed place', () => {
-    const sea = BUILTIN_SCENES[1];
-    for (const layer of [sea.layers[2], sea.layers[3]]) {
-      const names = (layer.reef?.zones ?? []).map((z) => z.name);
-      expect(names).toContain('shallows');
-      expect(names).toContain('kelp forest');
-      expect(names).toContain('abyss');
-    }
-    const near = sea.layers[3].reef!;
-    const wreck = near.zones?.find((z) => z.name === 'shipwreck');
-    expect(wreck?.gap?.art).toBe('sea-wreck.png');
-    // the wreck's debris lives in the near pool for its zone to roll
-    for (const f of [
-      'rw-anchor.png',
-      'rw-cannon.png',
-      'rw-chest.png',
-      'rw-mast.png',
-      'rw-wheel.png',
-    ]) {
-      expect(near.parts).toContain(f);
-    }
-    // zone light spans the sea's range: sunlit shallows to the abyss
-    const lights = (near.zones ?? []).map((z) => z.light ?? 0);
-    expect(Math.max(...lights)).toBeGreaterThanOrEqual(0.5);
-    expect(Math.min(...lights)).toBeLessThanOrEqual(-0.8);
-    // every zone part, sway part and signature part resolves into
-    // its own layer's pool — a zone may only roll what the plane
-    // actually carries
-    for (const layer of sea.layers) {
-      if (!layer.reef) continue;
-      for (const z of layer.reef.zones ?? []) {
-        for (const f of z.parts ?? []) expect(layer.reef.parts).toContain(f);
-      }
-      for (const f of layer.reef.sway ?? []) expect(layer.reef.parts).toContain(f);
-      for (const f of layer.reef.signature ?? []) expect(layer.reef.parts).toContain(f);
-      for (const f of layer.reef.tall ?? []) expect(layer.reef.parts).toContain(f);
-      for (const f of layer.reef.scatter ?? []) expect(sceneImages(sea)).toContain(f);
-    }
-    // the rock arches are signatures on the planes that carry
-    // them: two of the same arch in one frame was the sea's
-    // loudest clone tell in the v4-07 capture
-    expect(sea.layers[1].reef?.signature).toEqual(['rf-rock-2.png']);
-    expect(sea.layers[2].reef?.signature).toEqual(['rm-rock-2.png']);
-    // and the height cap's exemptions are the kelp, plane by plane
-    expect(sea.layers[1].reef?.tall).toEqual(['rf-kelp-1.png']);
-    expect(sea.layers[2].reef?.tall).toEqual(['rm-kelp-1.png', 'rm-kelp-2.png']);
-    expect(sea.layers[3].reef?.tall).toEqual(['rn-kelp-1.png']);
-  });
-
-  it('floors sliver reef widths, and the floored scene still sets', () => {
-    const scenes = parseManifest({
-      version: 1,
-      scenes: [
-        {
-          id: 'sliver',
-          name: 'Sliver',
-          background: '#000',
-          layers: [
-            {
-              image: '',
-              speed: 1,
-              height: 100,
-              reef: { parts: ['a.png', 'b.png'], minWidth: 0.001, maxWidth: 0.002 },
-            },
-          ],
-          sprites: [],
-        },
-      ],
-    });
-    const reef = scenes[0].layers[0].reef!;
-    // a thousandth-of-a-unit cluster is a hang wearing a manifest:
-    // the cleaner floors it to the minimum sane cluster width
-    expect(reef.minWidth).toBe(MIN_REEF_WIDTH);
-    expect(reef.maxWidth).toBeGreaterThanOrEqual(reef.minWidth);
-    // and the scene the cleaner hands over actually lands: the
-    // renderer builds its cycle without hanging or throwing
-    const canvas = document.createElement('canvas');
-    canvas.width = 1920;
-    canvas.height = SCENE_HEIGHT;
-    const renderer = new SceneRenderer(canvas);
-    const img = { width: 100, height: 80 } as unknown as HTMLImageElement;
-    expect(() =>
-      renderer.setScene(
-        scenes[0],
-        new Map([
-          ['a.png', img],
-          ['b.png', img],
-        ]),
-      ),
-    ).not.toThrow();
-  });
-
+describe('the cycle lengths', () => {
   it('cycles come back around in minutes: the reachability bounds', () => {
     // one pass of a layer's stretches at the layer's speed is the
     // longest a viewer can wait for a place to come back around;
@@ -1510,46 +1108,18 @@ describe('the sea reef', () => {
     expect(cityPass.avg).toBeGreaterThanOrEqual(4.5);
     expect(cityPass.avg).toBeLessThanOrEqual(7.5);
     expect(nearCity.kitbash!.cycleMin).toBeLessThanOrEqual(4500);
-    const sea = BUILTIN_SCENES[1];
-    const nearSea = sea.layers[3];
-    const seaPass = passMinutes(nearSea.reef!.zones!, Math.abs(nearSea.speed));
-    expect(seaPass.avg).toBeGreaterThanOrEqual(4.5);
-    expect(seaPass.avg).toBeLessThanOrEqual(8.5);
-    expect(nearSea.reef!.cycleMin).toBeLessThanOrEqual(4000);
     // every assembled layer carries a shortened cycle now
-    for (const scene of [city, sea]) {
-      for (const layer of scene.layers) {
-        const cycleMin = layer.kitbash?.cycleMin ?? layer.reef?.cycleMin;
-        if (layer.kitbash || layer.reef) expect(cycleMin).toBeDefined();
-        if (cycleMin !== undefined) expect(cycleMin).toBeLessThan(6000);
-      }
-    }
-    // the voyage's journey obeys the same reachability: the mid
-    // plane — the one a viewer lives in — brings every region back
-    // in roughly five to seven minutes, and even the far plane's
-    // long hero dwells come back inside twenty
-    const voyage = BUILTIN_SCENES[2];
-    const midVoyage = voyage.layers[2];
-    const voyagePass = passMinutes(midVoyage.field!.regions!, Math.abs(midVoyage.speed));
-    expect(voyagePass.avg).toBeGreaterThanOrEqual(4.5);
-    expect(voyagePass.avg).toBeLessThanOrEqual(8.5);
-    expect(midVoyage.field!.cycleMin).toBeLessThanOrEqual(4000);
-    const farVoyage = voyage.layers[1];
-    const farPass = passMinutes(farVoyage.field!.regions!, Math.abs(farVoyage.speed));
-    expect(farPass.max).toBeLessThanOrEqual(21);
-    for (const layer of voyage.layers) {
-      if (layer.field) {
-        expect(layer.field.cycleMin).toBeDefined();
-        expect(layer.field.cycleMin!).toBeLessThan(6000);
-      }
+    for (const layer of city.layers) {
+      if (!layer.kitbash) continue;
+      expect(layer.kitbash.cycleMin).toBeDefined();
+      expect(layer.kitbash.cycleMin!).toBeLessThan(6000);
     }
     // share is the other half of reachability: the far planes
     // crawl, so a hero place only exists for a viewer in
     // proportion to its slice of the cycle. the final fix round
     // fattened the heroes' slices — the far waterfront (bridge
-    // included) and the deep field (the black hole) now hold
-    // outsized shares of their far cycles, and the near
-    // waterfront's promenade a real slice of the near one
+    // included) now holds an outsized share of its far cycle, and
+    // the near waterfront's promenade a real slice of the near one
     const avgLen = (d: { minLength: number; maxLength: number }) => (d.minLength + d.maxLength) / 2;
     const farCity = city.layers[2];
     const farDistricts = farCity.kitbash!.districts!;
@@ -1562,10 +1132,6 @@ describe('the sea reef', () => {
     const nearWater = nearDistricts.find((d) => d.name === 'waterfront')!;
     expect(avgLen(nearWater) / nearTotal).toBeGreaterThanOrEqual(0.27);
     expect(nearWater.gap!.minLength).toBeGreaterThanOrEqual(700);
-    const farRegions = farVoyage.field!.regions!;
-    const farVoyageTotal = farRegions.reduce((a, d) => a + avgLen(d), 0);
-    const deep = farRegions.find((r) => r.name === 'deep')!;
-    expect(avgLen(deep) / farVoyageTotal).toBeGreaterThanOrEqual(0.3);
     // and the near waterfront's recurrence is demanded, not hoped
     // for: the near def makes the builder keep laying passes until
     // the promenade has opened up twice in the one cycle, so the
@@ -1652,242 +1218,5 @@ describe('the sea reef', () => {
         }
       }
     }
-  });
-
-  it('cleans a hostile reef manifest down to safe numbers', () => {
-    const scenes = parseManifest({
-      version: 1,
-      scenes: [
-        {
-          id: 'hostile',
-          name: 'Hostile',
-          background: '#000',
-          layers: [
-            {
-              image: '',
-              speed: 1,
-              height: 100,
-              reef: {
-                parts: Array.from({ length: 90 }, (_, i) => `p${i}.png`),
-                scatter: ['s.png'],
-                minWidth: 10,
-                maxWidth: 99999,
-                zones: [
-                  { name: 'tiny', minLength: 5, maxLength: 9 },
-                  {
-                    name: 'huge',
-                    minLength: 100,
-                    maxLength: 200,
-                    scale: 99,
-                    light: -42,
-                    density: 77,
-                    gap: { minLength: 10, maxLength: 20 },
-                  },
-                ],
-              },
-            },
-          ],
-          sprites: [{ image: 'b.png', width: 30, y: 0.3, speed: 5, count: 1, schoolOf: 100000 }],
-        },
-      ],
-    });
-    const reef = scenes[0].layers[0].reef!;
-    expect(reef).toBeDefined();
-    expect(reef.parts.length).toBeLessThanOrEqual(MAX_REEF_PARTS);
-    expect(reef.maxWidth).toBeLessThanOrEqual(MAX_SCENE_DIM);
-    const tiny = reef.zones!.find((z) => z.name === 'tiny')!;
-    expect(tiny.minLength).toBeGreaterThanOrEqual(MIN_DISTRICT_LENGTH);
-    const huge = reef.zones!.find((z) => z.name === 'huge')!;
-    expect(huge.scale).toBeLessThanOrEqual(1.8);
-    expect(huge.light).toBe(-1);
-    expect(huge.density).toBe(1);
-    // a 10-unit gap is under the floor: the cleaner raises it to
-    // the floor rather than honouring a slit
-    expect(huge.gap).toEqual({ minLength: 250, maxLength: 250 });
-    expect(scenes[0].sprites[0].schoolOf).toBe(MAX_SPRITE_COUNT);
-  });
-
-  it('drops a reef whose widths are junk, and keeps an imageless reef layer', () => {
-    const scenes = parseManifest({
-      version: 1,
-      scenes: [
-        {
-          id: 'reefy',
-          name: 'Reefy',
-          background: '#000',
-          layers: [
-            {
-              image: '',
-              speed: 1,
-              height: 100,
-              reef: { parts: ['a.png'], minWidth: 100, maxWidth: 200 },
-            },
-            {
-              image: '',
-              speed: 1,
-              height: 100,
-              reef: { parts: ['a.png'], minWidth: -5, maxWidth: 200 },
-            },
-            { speed: 1, height: 100 },
-          ],
-          sprites: [],
-        },
-      ],
-    });
-    // the good reef layer survives with no strip image at all; the
-    // junk-width reef drops to a plain (imageless, dropped) layer
-    expect(scenes[0].layers).toHaveLength(1);
-    expect(scenes[0].layers[0].reef?.parts).toEqual(['a.png']);
-  });
-
-  it('cleans a hostile field manifest down to safe numbers', () => {
-    const scenes = parseManifest({
-      version: 1,
-      scenes: [
-        {
-          id: 'hostile-field',
-          name: 'Hostile Field',
-          background: '#000',
-          layers: [
-            {
-              image: '',
-              speed: 1,
-              height: 100,
-              field: {
-                parts: Array.from({ length: 90 }, (_, i) => `p${i}.png`),
-                minWidth: 0.001,
-                maxWidth: 99999,
-                bandTop: 0.9,
-                bandBottom: 0.1,
-                spin: ['p1.png', 'ghost.png'],
-                regions: [
-                  { name: 'tiny', minLength: 5, maxLength: 9 },
-                  {
-                    name: 'huge',
-                    minLength: 100,
-                    maxLength: 200,
-                    scale: 99,
-                    light: -42,
-                    density: 77,
-                    gap: {
-                      minLength: 10,
-                      maxLength: 20,
-                      art: 'hero.png',
-                      y: 42,
-                      beacons: Array.from({ length: 30 }, (_, i) => ({
-                        x: i * 0.1 - 1,
-                        y: 0.5,
-                      })),
-                    },
-                  },
-                ],
-              },
-            },
-          ],
-          sprites: [],
-        },
-      ],
-    });
-    const field = scenes[0].layers[0].field!;
-    expect(field).toBeDefined();
-    expect(field.parts.length).toBeLessThanOrEqual(MAX_FIELD_PARTS);
-    // the reef's sliver lesson: sliver widths floor at MIN_FIELD_WIDTH
-    expect(field.minWidth).toBe(MIN_FIELD_WIDTH);
-    expect(field.maxWidth).toBeLessThanOrEqual(MAX_SCENE_DIM);
-    // a crossed band drops off entirely: the engine floats the
-    // parts across the full frame instead of a broken band
-    expect(field.bandTop).toBeUndefined();
-    expect(field.bandBottom).toBeUndefined();
-    // spin keeps only files the pool actually holds
-    expect(field.spin).toEqual(['p1.png']);
-    const tiny = field.regions!.find((r) => r.name === 'tiny')!;
-    expect(tiny.minLength).toBeGreaterThanOrEqual(MIN_DISTRICT_LENGTH);
-    const huge = field.regions!.find((r) => r.name === 'huge')!;
-    expect(huge.scale).toBeLessThanOrEqual(1.8);
-    expect(huge.light).toBe(-1);
-    expect(huge.density).toBe(1);
-    expect(huge.gap!.minLength).toBe(250);
-    // the hero's height clamps into the frame, its lights cap out
-    expect(huge.gap!.y).toBeLessThanOrEqual(1.2);
-    expect(huge.gap!.beacons!.length).toBe(MAX_BEACONS);
-    expect(huge.gap!.beacons![0].x).toBe(0);
-  });
-
-  it('drops a field whose widths are junk, and keeps an imageless field layer', () => {
-    const scenes = parseManifest({
-      version: 1,
-      scenes: [
-        {
-          id: 'fieldy',
-          name: 'Fieldy',
-          background: '#000',
-          layers: [
-            {
-              image: '',
-              speed: 1,
-              height: 100,
-              field: { parts: ['a.png'], minWidth: 100, maxWidth: 200 },
-            },
-            {
-              image: '',
-              speed: 1,
-              height: 100,
-              field: { parts: ['a.png'], minWidth: -5, maxWidth: 200 },
-            },
-          ],
-          sprites: [],
-        },
-      ],
-    });
-    expect(scenes[0].layers).toHaveLength(1);
-    expect(scenes[0].layers[0].field?.parts).toEqual(['a.png']);
-  });
-
-  it('lands a hostile field scene in the renderer without throwing', () => {
-    const scenes = parseManifest({
-      version: 1,
-      scenes: [
-        {
-          id: 'hostile-field-2',
-          name: 'Hostile Field 2',
-          background: '#000',
-          layers: [
-            {
-              image: '',
-              speed: 1,
-              height: 100,
-              field: {
-                parts: ['a.png', 'b.png'],
-                minWidth: 0.001,
-                maxWidth: 0.002,
-                regions: [
-                  {
-                    name: 'sliver',
-                    minLength: 100,
-                    maxLength: 120,
-                    gap: { minLength: 250, maxLength: 300, art: 'a.png' },
-                  },
-                ],
-              },
-            },
-          ],
-          sprites: [],
-        },
-      ],
-    });
-    const canvas = document.createElement('canvas');
-    canvas.width = 1920;
-    canvas.height = SCENE_HEIGHT;
-    const renderer = new SceneRenderer(canvas);
-    const img = { width: 100, height: 80 } as unknown as HTMLImageElement;
-    expect(() =>
-      renderer.setScene(
-        scenes[0],
-        new Map([
-          ['a.png', img],
-          ['b.png', img],
-        ]),
-      ),
-    ).not.toThrow();
   });
 });

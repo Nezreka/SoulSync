@@ -59,7 +59,8 @@ export function ScreensaverOverlay({
 
   const sceneAt = useCallback(
     (list: SceneDef[]) => {
-      const at = list.findIndex((sc) => sc.id === prefs.sceneId);
+      const id = prefs.sceneId === 'sea' || prefs.sceneId === 'voyage' ? 'toybox' : prefs.sceneId;
+      const at = list.findIndex((sc) => sc.id === id);
       return at >= 0 ? at : 0;
     },
     [prefs.sceneId],
@@ -267,7 +268,7 @@ export function ScreensaverOverlay({
     if (!prefs.audio || !scene?.audio || !selected) return;
     const audio = new AmbientAudio();
     audioRef.current = audio;
-    audio.start(selected.audio, choice === 'Rotate' ? scores : [selected], scene.id === 'voyage');
+    audio.start(selected.audio, choice === 'Rotate' ? scores : [selected]);
     return () => {
       audio.stop();
       audioRef.current = null;
