@@ -143,6 +143,11 @@ def _verify_group_artist_context(group: "WishlistAlbumGroup") -> None:
             names.setdefault(name.strip().casefold(), name.strip())
     if len(names) == 1:
         actual_norm = next(iter(names))
+        from core.matching.artist_credit import split_names
+        if actual_norm in {name.strip().casefold() for name in split_names(claimed)}:
+            # the album is by a duo and its songs name one of them: the
+            # credit is right, cut down it opened a second album (#2946)
+            return
         if claimed_norm and actual_norm != claimed_norm:
             actual = names[actual_norm]
             logger.warning(

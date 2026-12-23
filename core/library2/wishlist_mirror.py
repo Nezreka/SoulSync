@@ -82,7 +82,11 @@ def library_album_artist_names(conn, album_id: int, primary_artist_id: int) -> L
     headliners (never a featured guest). the download names the album folder
     and spots a various artists release from these; without them a wanted
     track of a compilation or a split release was filed under the track's
-    own artist."""
+    own artist.
+
+    a joint credit the album's files were filed under stays whole: the library
+    lists "Kristen Anderson-Lopez & Robert Lopez" under the first of them, and
+    the next song of the album opened a second folder for that one (#2946)."""
     names: List[str] = []
     for row in conn.execute(
             """SELECT ar.name FROM lib2_artists ar WHERE ar.id = ?
@@ -95,7 +99,27 @@ def library_album_artist_names(conn, album_id: int, primary_artist_id: int) -> L
         name = str(row[0] or "").strip()
         if name and name.casefold() not in {n.casefold() for n in names}:
             names.append(name)
-    return names
+    joint = _joint_credit_of_files(conn, album_id, names[0]) if names else None
+    return [joint] if joint else names
+
+
+def _joint_credit_of_files(conn, album_id: int, primary: str) -> Optional[str]:
+    """the album artist most of the album's files are tagged with, when it is
+    ``primary`` together with others. None for a plain name, or a tag that
+    doesn't name ``primary`` at all (the library was corrected since)."""
+    from core.library2.importer import normalize_name, split_artist_credits
+    row = conn.execute(
+        """SELECT TRIM(json_extract(f.tags_json, '$.albumartist')) AS tagged, COUNT(*) AS files
+             FROM lib2_track_files f JOIN lib2_tracks t ON t.id = f.track_id
+            WHERE t.album_id = ? AND COALESCE(f.file_state,'active') = 'active'
+              AND json_valid(f.tags_json)
+              AND COALESCE(json_type(f.tags_json, '$.albumartist'), '') = 'text'
+            GROUP BY tagged ORDER BY files DESC, tagged LIMIT 1""", (album_id,)).fetchone()
+    tagged = str(row[0] or "") if row else ""
+    if not tagged or normalize_name(tagged) == normalize_name(primary):
+        return None
+    pieces = {normalize_name(name) for name in split_artist_credits(tagged)}
+    return tagged if len(pieces) > 1 and normalize_name(primary) in pieces else None
 
 
 def _wishlist_source_ids(conn, t) -> tuple:

@@ -606,7 +606,52 @@ def _strong_evidence(a: dict, b: dict) -> bool:
     return False
 
 
-def _candidate_pair(a: dict, b: dict, settings: dict, companion_exts: set) -> bool:
+class _GuestVersions:
+    """Is a pair the album's two versions of one song, "To the Wilder" and "To
+    the Wilder feat. Elle Fanning" (#2950)? Asked last, for pairs that would
+    otherwise be filed, and remembered: almost no pair gets past the titles.
+
+    The files' own tags are asked too. Two files the catalogue once hung on
+    one track are copies by every other rule, whatever they say they are."""
+
+    def __init__(self, database):
+        self._database, self._tagged, self._known = database, {}, {}
+
+    def _tag_title(self, conn, file_id) -> str:
+        if file_id not in self._tagged:
+            row = conn.execute("SELECT tags_json FROM lib2_track_files WHERE id=?", (int(file_id),)).fetchone()
+            try:
+                tags = json.loads(row[0] or "{}") if row else {}
+            except (TypeError, ValueError):
+                tags = {}
+            self._tagged[file_id] = str((tags.get("title") if isinstance(tags, dict) else None) or "")
+        return self._tagged[file_id]
+
+    def apart(self, a: dict, b: dict) -> bool:
+        from core.library2.guest_versions import album_has_both, differ_by_guest
+        if a.get("content_hash") and a["content_hash"] == b.get("content_hash"):
+            return False
+        if a["track_id"] != b["track_id"]:
+            for key in ("isrc", "musicbrainz_id"):
+                one, two = (str(x.get(key) or "").strip().casefold() for x in (a, b))
+                if one and one == two:
+                    return False
+        with closing(self._database._get_connection()) as conn:
+            for one, two in ((a.get("title"), b.get("title")),
+                             (self._tag_title(conn, a["file_id"]), self._tag_title(conn, b["file_id"]))):
+                if not differ_by_guest(one, two):
+                    continue
+                for album_id in {a["album_id"], b["album_id"]}:
+                    key = (album_id, one, two)
+                    if key not in self._known:
+                        self._known[key] = album_has_both(conn, album_id, one, two)
+                    if self._known[key]:
+                        return True
+        return False
+
+
+def _candidate_pair(a: dict, b: dict, settings: dict, companion_exts: set,
+                    guest_versions: "_GuestVersions | None" = None) -> bool:
     if a["owner_profile_id"] != b["owner_profile_id"] or not same_recording(a, b):
         return False
     if settings["ignore_cross_album"] and a["album_id"] != b["album_id"]:
@@ -635,8 +680,10 @@ def _candidate_pair(a: dict, b: dict, settings: dict, companion_exts: set) -> bo
     inode = _physical_key(a["resolved_path"])
     if inode and inode == _physical_key(b["resolved_path"]):
         return False
-    return not (a.get("derived_from_file_id") == b["file_id"] or b.get("derived_from_file_id") == a["file_id"]
-                or is_lossy_companion_pair(a["resolved_path"], b["resolved_path"], companion_exts))
+    if (a.get("derived_from_file_id") == b["file_id"] or b.get("derived_from_file_id") == a["file_id"]
+            or is_lossy_companion_pair(a["resolved_path"], b["resolved_path"], companion_exts)):
+        return False
+    return guest_versions is None or not guest_versions.apart(a, b)
 
 
 def _mount_aliases(a: dict, b: dict) -> bool:
@@ -880,6 +927,7 @@ def _review_files(database, config_manager, files, options, *, scope=None, check
                 if SequenceMatcher(None, name, other).ratio() >= options['artist_similarity']:
                     buckets[(owner, 'artist_pair', (name, other))] = artists[(owner, name)] + artists[(owner, other)]
     neighbors = defaultdict(set)
+    guest_versions = _GuestVersions(database)
     for members in buckets.values():
         for i, a in enumerate(members):
             if check_stop and check_stop():
@@ -887,7 +935,7 @@ def _review_files(database, config_manager, files, options, *, scope=None, check
             for b in members[i + 1:]:
                 if b["file_id"] in neighbors.get(a["file_id"], ()):
                     continue
-                if _candidate_pair(a, b, options, companion_exts):
+                if _candidate_pair(a, b, options, companion_exts, guest_versions):
                     neighbors[a["file_id"]].add(b["file_id"])
                     neighbors[b["file_id"]].add(a["file_id"])
     by_id = {f["file_id"]: f for f in files}
@@ -1040,9 +1088,10 @@ def _keep_best_plan(database, review: dict, *, config_manager, keep_file_id, con
     settle_playlists(files, keeper, move=move)
     options = {**DEFAULT_SETTINGS, **(review.get("settings") or {})}
     companions = lossy_companion_exts(config_manager, database)
+    guest_versions = _GuestVersions(database)
     for i, a in enumerate(files):
         for b in files[i + 1:]:
-            if not _candidate_pair(a, b, options, companions):
+            if not _candidate_pair(a, b, options, companions, guest_versions):
                 raise ValueError("The reviewed copies no longer form a compatible duplicate group")
             if (not _strong_evidence(a, b) or a["norm_title"] != b["norm_title"]) and confirm_recording is not True:
                 raise NeedsRecordingConfirmation(

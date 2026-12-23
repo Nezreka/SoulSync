@@ -1472,6 +1472,27 @@ class PlaylistSyncService:
             logger.debug("wishlist add limit: bell not rung", exc_info=True)
         return True
 
+    @staticmethod
+    def _known_recording(database, spotify_track, original_track_data) -> tuple:
+        """what the library knows about this exact recording, and its own wish
+        for it when it's an open track of an album you have. never raises."""
+        from contextlib import closing
+
+        from core.library2.recording_presence import recording_ids, recording_presence, wish_payload
+        try:
+            ids = recording_ids(spotify_track, original_track_data)
+            if not ids or database is None:
+                return None, None
+            with closing(database._get_connection()) as conn:
+                known = recording_presence(
+                    conn, ids, duration_ms=getattr(spotify_track, 'duration_ms', None),
+                    profile_id=_sync_profile_id.get() or 1)
+                wish = wish_payload(conn, known["track_id"]) if known and known["state"] == "wanted" else None
+                return known, wish
+        except Exception as exc:  # noqa: BLE001 - no answer is the usual wish
+            logger.debug("recording lookup for '%s' skipped: %s", getattr(spotify_track, 'name', '?'), exc)
+            return None, None
+
     def _wishlist_unmatched(self, playlist, unmatched_tracks, *, add_to_wishlist=True) -> int:
         """put the tracks the library doesn't have on the wishlist, returns
         how many went on. a db write per track, so the sync runs this off the
@@ -1530,9 +1551,6 @@ class PlaylistSyncService:
                     wishlist_covered_count += 1  # you have it: nothing is missing
                     continue
 
-                if not add_to_wishlist:
-                    continue
-
                 # Check if we have original track data with full album objects
                 original_track_data = None
                 if hasattr(self, '_original_tracks_map') and self._original_tracks_map:
@@ -1540,8 +1558,28 @@ class PlaylistSyncService:
                         str(getattr(spotify_track, "source_track_id", None) or spotify_track.id)
                     )
 
+                # the same recording under another edition's name (#2946)
+                known, library_wish = self._known_recording(
+                    getattr(wishlist_service, 'database', None), spotify_track, original_track_data)
+                if known and known["state"] == "owned":
+                    match_result.owned_in_library = True
+                    logger.info("Skipping wishlist for '%s': the library has this recording (track %s)",
+                                spotify_track.name, known["track_id"])
+                    wishlist_covered_count += 1
+                    continue
+
+                if not add_to_wishlist:
+                    continue
+
+                if known and known["state"] == "removed" and not _sync_user_initiated.get():
+                    logger.info("Skipping wishlist for '%s': you deleted it from the library", spotify_track.name)
+                    drop_reasons["deleted by you"] = drop_reasons.get("deleted by you", 0) + 1
+                    continue
+
                 # Use original data if available (preserves album images), otherwise convert
-                if original_track_data:
+                if library_wish:
+                    spotify_track_data = library_wish
+                elif original_track_data:
                     spotify_track_data = original_track_data
                 else:
                     spotify_track_data = {
@@ -1567,7 +1605,8 @@ class PlaylistSyncService:
                         'playlist_name': playlist.name,
                         'playlist_id': playlist.id,
                         'sync_type': 'automatic_sync',
-                        'timestamp': datetime.now().isoformat()
+                        'timestamp': datetime.now().isoformat(),
+                        **({'lib2_track_id': known["track_id"]} if library_wish else {}),
                     },
                     profile_id=_sync_profile_id.get() or 1,
                     user_initiated=_sync_user_initiated.get(),

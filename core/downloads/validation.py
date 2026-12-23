@@ -552,7 +552,49 @@ def _select(results, spotify_track, query, profile_id, why):
 
     if p2p:
         accepted.extend(_match_filename_candidates(p2p, spotify_track, profile_id, why=why))
+    accepted = _keep_the_right_guest(accepted, spotify_track, why)
     return _keep_the_named_recording(accepted, spotify_track, why)
+
+
+def _keep_the_right_guest(accepted, spotify_track, why):
+    """an album with "Song" and "Song (feat. X)" on it: the scoring drops the
+    credit, so either answers for the other, and on a soundtrack they can be
+    the same length too (#2949, #2950). asked for the plain one, a result that
+    names X is the other song. asked for X's, results that name X win over the
+    ones that don't; when none does, the lengths have already spoken."""
+    title = getattr(spotify_track, 'name', '') or ''
+    album = getattr(spotify_track, 'album', None)
+    if not accepted or not title or not album:
+        return accepted
+    from core.library2.guest_versions import guests, other_versions
+    try:
+        from database.music_database import get_database
+        others = other_versions(get_database(), title, album)
+    except Exception as exc:  # noqa: BLE001 - no proof is the usual scoring
+        logger.debug("guest version lookup for %r skipped: %s", title, exc)
+        return accepted
+    if not others:
+        return accepted
+    wanted = guests(title)
+    unwanted = frozenset().union(*(guests(other) for other in others)) - wanted
+
+    def names(row, who):
+        text = matching_engine.normalize_string(
+            ' '.join(str(getattr(row, key, '') or '') for key in ('artist', 'title', 'filename')))
+        return any((key := matching_engine.normalize_string(name)) and
+                   re.search(r'\b' + re.escape(key) + r'\b', text) for name in who)
+
+    kept = [row for row in accepted if not names(row, unwanted)]
+    if wanted and any(names(row, wanted) for row in kept):
+        kept = [row for row in kept if names(row, wanted)]
+    if why is not None:
+        kept_ids = {id(row) for row in kept}
+        for row in accepted:
+            if id(row) not in kept_ids:
+                _note(why, row, 'version_conflict',
+                      "the album has this song with and without a guest, and this is the other one",
+                      getattr(row, 'confidence', None))
+    return kept
 
 
 def _keep_the_named_recording(accepted, spotify_track, why):

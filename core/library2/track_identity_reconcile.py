@@ -13,7 +13,8 @@ import json
 from collections import Counter
 from typing import Any, Dict, Iterable, Mapping, Optional
 
-from core.library2.importer import dedup_title_key
+from core.library2.guest_versions import guests
+from core.library2.importer import dedup_title_key, normalize_name
 from core.library2.provider_adapters import (
     TracklistProviderResult,
     fetch_matched_album_tracklists,
@@ -98,6 +99,19 @@ def _choose_track(
         ]
         if len(positioned) == 1:
             return positioned[0]
+
+    # The album holds the song twice, once with a guest (#2950): a row that
+    # spells out the same guest is that one, wherever it sits. The plain title
+    # proves nothing here, so it still needs its place.
+    if provider_title_counts[title_key] > 1 and guests(provider_track.title):
+        written = normalize_name(provider_track.title)
+        spelled = [
+            track
+            for track in tracks
+            if track["id"] not in used_track_ids
+            and normalize_name(track["title"]) == written
+        ]
+        return spelled[0] if len(spelled) == 1 else None
 
     # Numbering can differ across providers, but a title unique on both exact
     # release tracklists is still safe. Duplicate interludes/reprises are left

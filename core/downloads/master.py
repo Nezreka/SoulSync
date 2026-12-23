@@ -328,7 +328,11 @@ def match_track_in_library(db, track_data, *, album_tracks_map, album_context,
         # whichever scores higher wins.
         best_sim = 0.0
         best_track = None
+        from core.library2.guest_versions import is_other_song
         for db_title_lower, db_track in album_tracks_map.items():
+            if is_other_song(db, track_name, db_track):
+                # "Song" is on disk, "Song (feat. X)" of the same album isn't (#2949)
+                continue
             sim_raw = db._string_similarity(track_name_lower, db_title_lower)
             sim_norm = db._string_similarity(normalized_title, db_title_lower) if normalized_title else 0.0
             sim = max(sim_raw, sim_norm)

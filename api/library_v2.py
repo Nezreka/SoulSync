@@ -2501,7 +2501,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if not titles or not artist_name:
             return jsonify({"success": True, "statuses": {}})
         from core.library2.autolink import find_or_create_artist
-        from core.library2.importer import dedup_title_key
+        from core.library2.importer import dedup_title_key, normalize_name
         with closing(_conn()) as conn:
             artist_id = find_or_create_artist(
                 conn, artist_name, spotify_id=provider_id or None,
@@ -2536,13 +2536,20 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 # same recording — the question is "is this wanted", not
                 # "which row id happens to sort first".
                 by_key: Dict[str, Any] = {}
+                by_title: Dict[str, Any] = {}
                 for row in rows:
+                    # "Song" and "Song (feat. X)" can both be tracks (#2949):
+                    # the title as written answers before the shared key
+                    as_written = normalize_name(row["title"] or "")
+                    current = by_title.get(as_written)
+                    if current is None or (row["monitored"] and not current["monitored"]):
+                        by_title[as_written] = row
                     key = dedup_title_key(row["title"] or "")
                     current = by_key.get(key)
                     if current is None or (row["monitored"] and not current["monitored"]):
                         by_key[key] = row
                 for title in titles:
-                    match = by_key.get(dedup_title_key(title))
+                    match = by_title.get(normalize_name(title)) or by_key.get(dedup_title_key(title))
                     if match is not None:
                         statuses[title] = {"track_id": int(match["id"]),
                                            "monitored": bool(match["monitored"])}
