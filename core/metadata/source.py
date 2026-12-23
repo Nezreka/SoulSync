@@ -3445,7 +3445,15 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
             metadata["album_art_url"] = album_image
 
     if reference:
-        for key, ref_key in (('date', 'year'), ('genre', 'genres'), ('album_art_url', 'thumb_url')):
+        # the library's whole release date, as Library Re-tag writes it. its
+        # year alone cut "2024-05-24" down to "2024" on every upgrade, and only
+        # MusicBrainz could put it back (#2953). a year alone doesn't shorten
+        # the source's date either, unless it was set by hand
+        ref_date = str(reference.get('release_date') or reference.get('year') or '').strip()
+        if ref_date:
+            by_hand = 'year' in (reference.get('_manual_fields') or {})
+            metadata['date'] = ref_date if by_hand else _more_precise_date(metadata.get('date'), ref_date)
+        for key, ref_key in (('genre', 'genres'), ('album_art_url', 'thumb_url')):
             if reference.get(ref_key):
                 value = reference[ref_key]
                 metadata[key] = ', '.join(value) if isinstance(value, list) else str(value)

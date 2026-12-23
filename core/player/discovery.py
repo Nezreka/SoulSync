@@ -474,7 +474,11 @@ _for_you_shelves: Dict[Any, Tuple[float, Dict[str, Dict[str, Any]]]] = {}
 _MOMENT_TTL = 3600.0
 
 
+_for_you_said = [0]     # goes up when they're forgotten
+
+
 def _forget_for_you() -> None:
+    _for_you_said[0] += 1
     _for_you_seen.clear()
     _for_you_shelves.clear()
 
@@ -501,7 +505,12 @@ def _warm_for_you_bg(db: Any, pid: int) -> None:
     def _run() -> None:
         try:
             from core.personalized.for_you import build_for_you
-            _keep_shelf(db, pid, _mix_cards(build_for_you(db, pid)))
+            said = _for_you_said[0]
+            cards = _mix_cards(build_for_you(db, pid))
+            # somebody stopped sharing while these were made: a blend with
+            # them would be back on the shelf
+            if said == _for_you_said[0]:
+                _keep_shelf(db, pid, cards)
         except Exception:  # noqa: BLE001 - optional mixes
             logger.debug("for-you bg warm failed", exc_info=True)
         finally:

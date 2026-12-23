@@ -1291,6 +1291,10 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                     return False
 
                 logger.info(f"[Modal Worker] Download started successfully for '{filename}'. Download ID: {download_id}")
+                with tasks_lock:
+                    # another source had a better copy after all
+                    if task_id in download_tasks:
+                        download_tasks[task_id].pop('upgrade_settled', None)
                 return True  # Success!
             else:
                 from core.acquisition.manual_grab import fail_prepared_correlated_grab
@@ -1346,6 +1350,11 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                 _conn.close()
             logger.info("[Modal Worker] Upgrade for '%s' found nothing better: %d wishlist row(s) "
                         "step aside until its next turn", track.name, removed)
+            # the end of the batch puts failed songs back on the Wishlist, and
+            # undid this a few minutes later (#2957)
+            with tasks_lock:
+                if task_id in download_tasks:
+                    download_tasks[task_id]['upgrade_settled'] = True
         except Exception as e:  # noqa: BLE001 - the next run asks again, as before
             logger.debug("upgrade attempt settle failed: %s", e)
     return False

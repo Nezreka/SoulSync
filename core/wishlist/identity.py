@@ -53,6 +53,10 @@ def wishlist_row_key(track_id: Any, album_id: Any = None, *,
     if allow_duplicates is None:
         allow_duplicates = allow_duplicate_wishlist_rows(config_get)
     if allow_duplicates and album:
+        # a failed song's payload can carry the row key it came from: the
+        # album went on twice, a second row for the same release (#2957)
+        if track.endswith(f"{_SEPARATOR}{album}"):
+            return track
         return f"{track}{_SEPARATOR}{album}"
     return track
 

@@ -399,6 +399,8 @@ def write_replaygain_tags(
     track_peak_dbfs: float,
     album_gain_db: Optional[float] = None,
     album_peak_dbfs: Optional[float] = None,
+    *,
+    new_track_gain: bool = False,
 ) -> bool:
     """
     Write ReplayGain tags to an audio file.
@@ -409,6 +411,9 @@ def write_replaygain_tags(
         track_peak_dbfs: Track true peak in dBFS.
         album_gain_db: Album gain in dB, or None to skip writing album tags.
         album_peak_dbfs: Album true peak in dBFS, or None to skip album tags.
+        new_track_gain: the file was just measured without its album: an album
+            gain it came with was worked out from another copy, by another
+            tagger, and doesn't belong next to this track gain (#2961).
 
     Returns:
         True on success, False on failure.
@@ -430,6 +435,8 @@ def write_replaygain_tags(
         if audio is None:
             return False
 
+        if new_track_gain and album_gain_db is None:
+            _drop_album_rg(audio)
         if ext == '.mp3':
             _write_id3_rg(audio, track_gain_str, track_peak_str, album_gain_str, album_peak_str)
         elif ext in ('.flac', '.ogg', '.oga', '.opus') and _is_opus(audio, ext):
@@ -447,6 +454,54 @@ def write_replaygain_tags(
         return bool(save_audio_file(audio, get_mutagen_symbols()))
     except Exception:
         return False
+
+
+def write_album_gain(file_path: str, album_gain_db: float, album_peak_dbfs: Optional[float] = None) -> bool:
+    """the album's gain into a file whose track gain stays as it is"""
+    import os
+    ext = os.path.splitext(file_path)[1].lower()
+    gain = f"{album_gain_db:+.2f} dB"
+    peak = format_peak(album_peak_dbfs) if album_peak_dbfs is not None else None
+    try:
+        from mutagen import File as MutagenFile
+        audio = MutagenFile(file_path, easy=False)
+        if audio is None or audio.tags is None:
+            return False
+        _drop_album_rg(audio)
+        if ext == '.mp3':
+            from mutagen.id3 import TXXX
+            for desc, value in ((_TAG_ALBUM_GAIN, gain), (_TAG_ALBUM_PEAK, peak)):
+                if value is not None:
+                    audio.tags.add(TXXX(encoding=3, desc=desc, text=[value]))
+        elif ext in ('.flac', '.ogg', '.oga', '.opus'):
+            if _is_opus(audio, ext):
+                audio[_R128_ALBUM.lower()] = [str(rg_gain_to_r128(album_gain_db))]
+            else:
+                audio[_TAG_ALBUM_GAIN.lower()] = [gain]
+            if peak is not None:
+                audio[_TAG_ALBUM_PEAK.lower()] = [peak]
+        elif ext in ('.m4a', '.mp4'):
+            from mutagen.mp4 import MP4FreeForm
+            for name, value in ((_TAG_ALBUM_GAIN, gain), (_TAG_ALBUM_PEAK, peak)):
+                if value is not None:
+                    audio[f"----:com.apple.iTunes:{name}"] = [MP4FreeForm(value.encode('utf-8'))]
+        else:
+            return False
+        from core.metadata.common import save_audio_file, get_mutagen_symbols
+        return bool(save_audio_file(audio, get_mutagen_symbols()))
+    except Exception as e:  # noqa: BLE001 - like the full write: the file stays as it was
+        logger.debug("writing the album gain into %s failed: %s", os.path.basename(file_path), e)
+        return False
+
+
+def _drop_album_rg(audio) -> None:
+    """take a file's album gain and peak off, whatever its container calls them"""
+    if audio.tags is None:
+        return
+    names = {_TAG_ALBUM_GAIN.upper(), _TAG_ALBUM_PEAK.upper(), _R128_ALBUM.upper()}
+    for key in list(audio.keys()):
+        if str(key).rsplit(':', 1)[-1].upper() in names:
+            del audio[key]
 
 
 def _write_id3_rg(audio, track_gain: str, track_peak: str,

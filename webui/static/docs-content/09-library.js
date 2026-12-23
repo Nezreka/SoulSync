@@ -123,6 +123,7 @@ Supports MP3, FLAC, OGG, Opus, M4A, and AIFF via Mutagen with Picard-compatible 
 
 - **Per-field locks and provenance**: open a track's **Tags** tab to see which sources agreed on each field and lock or unlock any individual tag. Locks follow the track across Reorganize and quality upgrades so automatic writers never overwrite a locked field.
 - **One-click tag undo**: recent Re-tag, Make it perfect, and write-through batches appear in the Re-tag modal with one-click **Undo**, restoring previous multi-value tags and embedded covers. Cover backups are deduplicated and pruned automatically.
+- **Whose cover and date** an album keeps: a refresh asks every connected source, but the cover follows your cover art order (the one downloads use) and the date your metadata source order. A source outside the order, and a Discogs or MusicBrainz pressing's date, only fill an album that has none.
 - **Album Tag Health and Make it perfect**: album detail headers show a 0 to 100 Tag Health score and letter grade. Click **Make it perfect** to preview and apply missing catalogue fields, IDs, BPM/key, lyrics, and artwork in the background.
 - **Write UI metadata edits to files**: Album, Artist, and Track edit forms include opt-in checkboxes (off by default) to write your edits to the audio files in the background and optionally lock the edited fields. Artist renames swap only that artist's name inside collaboration credits and multi-value ARTISTS tags.
 `

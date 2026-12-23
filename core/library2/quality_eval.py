@@ -68,7 +68,7 @@ def decide_probed_upgrade(old_quality, new_quality, profile: Dict[str, Any], *,
     Callers own file lookup, locking and probing. This decision uses the same
     profile, cutoff and intentional-retention rules for both consumers.
     """
-    from core.quality.model import rank_candidate
+    from core.quality.model import is_small_lossy_gain, rank_candidate
     from core.quality.retention import best_quality_for_targets
 
     base = {
@@ -102,6 +102,13 @@ def decide_probed_upgrade(old_quality, new_quality, profile: Dict[str, Any], *,
             True, False, "Downloaded quality is outside the profile and fallback is disabled", **base,
         )
 
+    if new_rank == old_rank and new_score > old_score and is_small_lossy_gain(effective_old_quality, new_quality):
+        return UpgradeDecision(
+            True, False,
+            f"Downloaded quality {new_quality.label()} is hardly better than "
+            f"{effective_old_quality.label()}, not worth replacing the file",
+            **base,
+        )
     strictly_better = (
         new_rank < old_rank
         or (

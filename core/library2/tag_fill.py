@@ -60,7 +60,8 @@ SETTING = 'metadata_enhancement.fill_empty_tags'
 MODES = ('off', 'fill', 'update')
 
 #: the tags a fill may write: the ones the tag check compares, plus a cover
-#: when the file has none and the library already has one for the album
+#: when the file has none and the library already has one for the album, and
+#: the bpm of a file that has none (_bpm_to_fill)
 FILL_FIELDS = ('title', 'artist', 'album', 'album_artist', 'year', 'genre',
                'track_number', 'disc_number', 'total_tracks', 'total_discs')
 _NUMBER_FIELDS = frozenset({'track_number', 'disc_number', 'total_tracks', 'total_discs'})
@@ -168,6 +169,18 @@ def _check_fields(checks: Dict[str, Any], mode: str) -> List[str]:
     return sorted(fields)
 
 
+def _bpm_to_fill(conn, track_id, tags: Dict[str, Any]) -> bool:
+    """The library knows this song's tempo and the file has none (or a 0).
+
+    the tag check doesn't compare bpm, so a tempo that came from Deezer after
+    the import never reached the file on its own (#2954)"""
+    from core.library2.tag_cache import plausible_bpm
+    if plausible_bpm(tags.get('bpm')) is not None:
+        return False
+    row = conn.execute("SELECT bpm FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
+    return bool(row) and plausible_bpm(row[0]) is not None
+
+
 def _held_fields(conn, file_id: int) -> set:
     """Fields never filled again for this file: filled once already (blank
     again means someone cleared it), undone, or written without reading
@@ -270,8 +283,12 @@ def plan_file(database, file_id: int, mode: str, config=None) -> Dict[str, Any]:
         row = _file_row(conn, file_id)
         if not row or row['state'] == 'deleted':
             return {'skip': 'gone'}
-        checks = (_coerce_tags(row['tags_json']).get('_validation') or {}).get('checks') or {}
+        tags = _coerce_tags(row['tags_json'])
+        checks = (tags.get('_validation') or {}).get('checks') or {}
         fields = _check_fields(checks, mode)
+        # only for a file whose tags were read: an empty snapshot says nothing
+        if checks and _bpm_to_fill(conn, row['track_id'], tags):
+            fields = sorted({*fields, 'bpm'})
         if not fields:
             return {'skip': 'nothing'}
         ensure_schema(conn)
@@ -371,8 +388,10 @@ def fill_file(database, file_id: int, *, mode: Optional[str] = None, config=None
     # would write it again on every pass
     with closing(database._get_connection()) as conn:
         row = conn.execute('SELECT tags_json FROM lib2_track_files WHERE id=?', (int(file_id),)).fetchone()
-    checks = (_coerce_tags(row[0] if row else None).get('_validation') or {}).get('checks') or {}
-    still = set(_check_fields(checks, mode)) & set(plan['fields'])
+        tags = _coerce_tags(row[0] if row else None)
+        no_bpm = 'bpm' in plan['fields'] and _bpm_to_fill(conn, plan['track_id'], tags)
+    checks = (tags.get('_validation') or {}).get('checks') or {}
+    still = (set(_check_fields(checks, mode)) & set(plan['fields'])) | ({'bpm'} if no_bpm else set())
     if not change and not still:
         return {'skip': 'nothing'}
     fill_id = _record(database, batch_id=batch_id or now_batch(source), source=source, mode=mode,

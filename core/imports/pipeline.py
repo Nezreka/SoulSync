@@ -528,6 +528,7 @@ class _UpgradeSnapshot:
     profile_fingerprint: str
     acquired_quality_json: str | None = None
     retention_json: str | None = None
+    verified: bool = False
 
 
 def _claim_upgrade_lock(track_id: int) -> threading.Lock:
@@ -584,6 +585,7 @@ def _load_upgrade_snapshot(track_id: int) -> _UpgradeSnapshot:
         primary_resolved_path=resolved,
         acquired_quality_json=(primary.get("acquired_quality_json") if primary else None),
         retention_json=(primary.get("retention_json") if primary else None),
+        verified=bool(primary) and primary.get("verification_status") in ("verified", "human_verified"),
         profile=dict(profile),
         profile_fingerprint=_profile_fingerprint(dict(profile)),
     )
@@ -605,6 +607,23 @@ def _decide_snapshot_upgrade(snapshot: _UpgradeSnapshot, incoming_path: str):
         acquired_quality_json=snapshot.acquired_quality_json,
         retention_json=snapshot.retention_json,
     )
+
+
+def _keep_the_verified_file(snapshot: _UpgradeSnapshot, decision, context: dict):
+    """An automatic upgrade never trades a file known to be this song for one
+    AcoustID looked at and couldn't confirm (#2957).
+
+    AcoustID knew the old file, so it knows this recording: a better copy of it
+    should be known too. "Not found" is then a sign of another cut, not of a
+    song nobody submitted. An outage or AcoustID switched off says nothing and
+    is no reason, and approving the file in Quarantine still imports it."""
+    if not (decision.applicable and decision.allowed and snapshot.verified
+            and context.get('_acoustid_unconfirmed')):
+        return decision
+    from dataclasses import replace
+    said = context.get('_acoustid_message') or 'no match'
+    return replace(decision, allowed=False,
+                   reason=f"the file you have is verified and AcoustID could not confirm this one ({said})")
 
 
 def _upgrade_snapshot_still_current(snapshot: _UpgradeSnapshot) -> bool:
@@ -1942,6 +1961,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         _skip_acoustid = _should_skip_quarantine_check(context, 'acoustid')
         if _skip_acoustid:
             _automatic_fallback = bool(context.get('_version_mismatch_fallback'))
+            context['_acoustid_unconfirmed'] = _automatic_fallback
             logger.info(
                 "[AcoustID] Skipped (%s) for %s",
                 "version-mismatch fallback" if _automatic_fallback else "user approval",
@@ -2015,6 +2035,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         logger.info(f"AcoustID verification result: {verification_result.value} - {verification_msg}")
                         raw_result = str(verification_result.value or '').lower()
                         context['_acoustid_result'] = verification_result.value
+                        context['_acoustid_unconfirmed'] = raw_result == 'skip'
                         # Deep-dive A7: the concrete AcoustID reason is otherwise lost the
                         # moment this function returns — stash it now so the lib2 autolink
                         # callback can persist it onto the file row for the Info-tab.
@@ -2729,8 +2750,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             # an upgrade publishes at the live destination, never into album
             # staging: the old copy is retired as soon as it lands
             context['_final_processed_path'] = final_path
-            _upgrade_decision = _decide_snapshot_upgrade(
-                _upgrade_snapshot, file_path)
+            _upgrade_decision = _keep_the_verified_file(
+                _upgrade_snapshot, _decide_snapshot_upgrade(_upgrade_snapshot, file_path), context)
             if _upgrade_decision.applicable and not _upgrade_decision.allowed:
                 reason = f"Upgrade rejected: {_upgrade_decision.reason}"
                 context['_upgrade_rejected'] = True
@@ -3094,13 +3115,13 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 if _rg_ffmpeg_ok():
                     lufs, peak_dbfs = _rg_analyze(final_path)
                     gain_db = _rg_target(config_manager) - lufs   # #1060 target setting
-                    _rg_write(final_path, gain_db, peak_dbfs)
+                    _rg_write(final_path, gain_db, peak_dbfs, new_track_gain=True)
                     # the lossy copy is made before the move now, so it no
                     # longer inherits these from the source: same values
                     for _companion in context.get('_companion_file_paths') or ():
                         try:
                             if os.path.isfile(_companion):
-                                _rg_write(_companion, gain_db, peak_dbfs)
+                                _rg_write(_companion, gain_db, peak_dbfs, new_track_gain=True)
                         except Exception as _rg_companion_err:  # noqa: BLE001
                             pp_logger.debug(f"ReplayGain on {_companion} skipped: {_rg_companion_err}")
                     pp_logger.info(f"ReplayGain: {gain_db:+.2f} dB, peak {peak_dbfs:.2f} dBFS — {os.path.basename(final_path)}")

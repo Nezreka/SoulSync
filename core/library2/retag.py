@@ -514,6 +514,13 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
         conn, row["album_artist_id"], row["album_artist_name"])
     own_artist = row["own_artist"] if "own_artist" in row.keys() else None
     artists = _performers(artists, album_artist_name, own_artist, row['album_artist_name'])
+    if artists:
+        # a guest the library has no artist for is still on the song: without
+        # this Re-tag proposed taking them out of a correct file (#2959)
+        from core.library2.provider_credits import guests_not_in_library
+        from core.text.normalize import dedupe_credit_names
+        artists = dedupe_credit_names(
+            artists + guests_not_in_library(conn, row["id"], (own_artist, row["title"])))
     track_artist = _artist_joiner().join(artists) if artists else (album_artist_name or "")
     data: Dict[str, Any] = {
         "title": row["title"],

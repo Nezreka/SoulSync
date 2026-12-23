@@ -1201,6 +1201,9 @@ class DeezerClient:
                 'external_urls': {'deezer': item.get('link', '')},
                 '_source': 'deezer'
             }
+            if item.get('isrc'):
+                # where spotify has it, so a tracklist fills it (#2952)
+                normalized_track['external_ids'] = {'isrc': item['isrc']}
             tracks.append(normalized_track)
 
         tracks.sort(key=lambda t: (t.get('disc_number', 1), t.get('track_number', 0)))

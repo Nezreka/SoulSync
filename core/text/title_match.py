@@ -194,7 +194,7 @@ _VERSION_MARKER_TOKENS = frozenset({
     "sessions", "mono", "stereo", "duet", "rework", "dub", "vip", "single",
     "radio", "alt", "alternate", "alternative", "take", "edition", "orchestral",
     "symphonic", "piano", "acapella", "cappella", "nightcore", "vocal",
-    "clean", "explicit",
+    "clean", "explicit", "arrangement", "arranged", "arrange",
     # Distinct-track qualifiers — '(Interlude)' etc. are SEPARATE short tracks
     # that share the base name with the full song; never treat as subtitles.
     "interlude", "intro", "outro", "skit", "freestyle", "medley", "snippet",
