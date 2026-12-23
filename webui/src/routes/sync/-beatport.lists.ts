@@ -15,6 +15,8 @@
  * release card still opens its album download.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** what a card asks for. a ref when the card knows its list, a url for charts. */
 export interface BeatportListRequest {
   ref?: string;
@@ -49,10 +51,22 @@ export async function importBeatportList(request: BeatportListRequest): Promise<
   try {
     data = (await response.json()) as BeatportImportResult;
   } catch {
-    throw new Error(`Couldn't import ${request.label} (${response.status})`);
+    throw new Error(
+      i18nT('sync.beatport.importStatusFailed', {
+        defaultValue: "Couldn't import {{label}} ({{status}})",
+        label: request.label,
+        status: response.status,
+      }),
+    );
   }
   if (!data.success || typeof data.playlist_id !== 'number') {
-    throw new Error(data.error || `Couldn't import ${request.label}`);
+    throw new Error(
+      data.error ||
+        i18nT('sync.beatport.importFailed', {
+          defaultValue: "Couldn't import {{label}}",
+          label: request.label,
+        }),
+    );
   }
   return data.playlist_id;
 }
@@ -96,6 +110,12 @@ export async function saveBeatportSnapshot(ref: string): Promise<BeatportSnapsho
   try {
     return (await response.json()) as BeatportSnapshotResult;
   } catch {
-    return { success: false, error: `Snapshot failed (${response.status})` };
+    return {
+      success: false,
+      error: i18nT('sync.beatport.snapshotFailedStatus', {
+        defaultValue: 'Snapshot failed ({{status}})',
+        status: response.status,
+      }),
+    };
   }
 }

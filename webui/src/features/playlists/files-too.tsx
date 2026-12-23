@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 
 import { formatBytes } from '@/features/video-library/format';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import styles from './files-too.module.css';
 
@@ -34,33 +35,110 @@ export interface FilesDeleted {
 }
 
 /** the first that applies is why a song stays */
-const STAYS: [string, string][] = [
-  ['other_playlist', 'in another playlist'],
-  ['liked', 'liked or rated'],
-  ['library', 'also added another way'],
-  ['busy', 'on a wishlist or downloading'],
-  ['unsure', 'maybe not from this playlist'],
+const STAYS: [string, (n: number) => string][] = [
+  [
+    'other_playlist',
+    (n) =>
+      i18nT('common.playlists.staysReasonOtherPlaylist', {
+        count: n,
+        formatted: n.toLocaleString(),
+        defaultValue: '{{formatted}} in another playlist',
+      }),
+  ],
+  [
+    'liked',
+    (n) =>
+      i18nT('common.playlists.staysReasonLiked', {
+        count: n,
+        formatted: n.toLocaleString(),
+        defaultValue: '{{formatted}} liked or rated',
+      }),
+  ],
+  [
+    'library',
+    (n) =>
+      i18nT('common.playlists.staysReasonLibrary', {
+        count: n,
+        formatted: n.toLocaleString(),
+        defaultValue: '{{formatted}} also added another way',
+      }),
+  ],
+  [
+    'busy',
+    (n) =>
+      i18nT('common.playlists.staysReasonBusy', {
+        count: n,
+        formatted: n.toLocaleString(),
+        defaultValue: '{{formatted}} on a wishlist or downloading',
+      }),
+  ],
+  [
+    'unsure',
+    (n) =>
+      i18nT('common.playlists.staysReasonUnsure', {
+        count: n,
+        formatted: n.toLocaleString(),
+        defaultValue: '{{formatted}} maybe not from this playlist',
+      }),
+  ],
 ];
-
-const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'song' : 'songs'}`;
 
 export function staysText(preview: FilesPreview): string {
   if (!preview.kept) return '';
   if (preview.reasons.likes_unknown)
-    return "Your media server couldn't say which songs people like, so the files stay.";
-  const why = STAYS.filter(([key]) => preview.reasons[key]).map(
-    ([key, text]) => `${preview.reasons[key].toLocaleString()} ${text}`,
+    return i18nT('common.playlists.staysLikesUnknown', {
+      defaultValue: "Your media server couldn't say which songs people like, so the files stay.",
+    });
+  const why = STAYS.filter(([key]) => preview.reasons[key]).map(([key, phrase]) =>
+    phrase(preview.reasons[key]),
   );
-  return `${songs(preview.kept)} ${preview.kept === 1 ? 'stays' : 'stay'}: ${why.join(', ')}.`;
+  return i18nT('common.playlists.staysSentence', {
+    count: preview.kept,
+    formatted: preview.kept.toLocaleString(),
+    why: why.join(', '),
+    defaultValue_one: '{{formatted}} song stays: {{why}}.',
+    defaultValue_other: '{{formatted}} songs stay: {{why}}.',
+  });
 }
 
 /** what the toast adds after the playlist's own words */
 export function filesText(files: FilesDeleted | undefined): string {
   if (!files) return '';
-  if (files.running) return "The files are still being deleted. You'll hear when that's done.";
-  const failed = files.failed ? ` ${songs(files.failed)} couldn't be deleted.` : '';
-  if (!files.deleted) return failed.trim() || 'The files stayed: something else wants them now.';
-  return `${songs(files.deleted)} deleted too, ${formatBytes(files.bytes)}.${failed}`;
+  if (files.running)
+    return i18nT('common.playlists.filesStillDeleting', {
+      defaultValue: "The files are still being deleted. You'll hear when that's done.",
+    });
+  const failed = files.failed
+    ? i18nT('common.playlists.filesCouldNotDelete', {
+        count: files.failed,
+        formatted: files.failed.toLocaleString(),
+        defaultValue_one: "{{formatted}} song couldn't be deleted.",
+        defaultValue_other: "{{formatted}} songs couldn't be deleted.",
+      })
+    : '';
+  if (!files.deleted)
+    return (
+      failed ||
+      i18nT('common.playlists.filesStayed', {
+        defaultValue: 'The files stayed: something else wants them now.',
+      })
+    );
+  return failed
+    ? i18nT('common.playlists.filesDeletedWithFailed', {
+        count: files.deleted,
+        formatted: files.deleted.toLocaleString(),
+        bytes: formatBytes(files.bytes),
+        failed,
+        defaultValue_one: '{{formatted}} song deleted too, {{bytes}}. {{failed}}',
+        defaultValue_other: '{{formatted}} songs deleted too, {{bytes}}. {{failed}}',
+      })
+    : i18nT('common.playlists.filesDeleted', {
+        count: files.deleted,
+        formatted: files.deleted.toLocaleString(),
+        bytes: formatBytes(files.bytes),
+        defaultValue_one: '{{formatted}} song deleted too, {{bytes}}.',
+        defaultValue_other: '{{formatted}} songs deleted too, {{bytes}}.',
+      });
 }
 
 /** what could go with these playlists; null while asking, and when it can't
@@ -110,15 +188,38 @@ export function FilesToo({
   /** several playlists are going */
   many?: boolean;
 }) {
+  const { t } = useTranslation();
   if (!preview) return null;
   if (preview.checking)
     return (
       <p className={styles.note} role="status">
-        Looking for files nothing else needs…
+        {t('common.playlists.lookingForFiles', {
+          defaultValue: 'Looking for files nothing else needs…',
+        })}
       </p>
     );
   const stays = staysText(preview);
   if (!preview.songs) return stays ? <p className={styles.note}>{stays}</p> : null;
+  const label =
+    preview.songs === 1
+      ? many
+        ? t('common.playlists.deleteSongThey', {
+            defaultValue: 'Also delete the song they downloaded',
+          })
+        : t('common.playlists.deleteSongIt', {
+            defaultValue: 'Also delete the song it downloaded',
+          })
+      : many
+        ? t('common.playlists.deleteSongsThey', {
+            count: preview.songs,
+            formatted: preview.songs.toLocaleString(),
+            defaultValue: 'Also delete the {{formatted}} songs they downloaded',
+          })
+        : t('common.playlists.deleteSongsIt', {
+            count: preview.songs,
+            formatted: preview.songs.toLocaleString(),
+            defaultValue: 'Also delete the {{formatted}} songs it downloaded',
+          });
   return (
     <div className={styles.files}>
       <label className={styles.choice}>
@@ -130,14 +231,13 @@ export function FilesToo({
           data-nav
         />
         <span className={styles.words}>
-          <span className={styles.what}>
-            {preview.songs === 1
-              ? `Also delete the song ${many ? 'they' : 'it'} downloaded`
-              : `Also delete the ${songs(preview.songs)} ${many ? 'they' : 'it'} downloaded`}
-          </span>
+          <span className={styles.what}>{label}</span>
           <span className={styles.detail}>
-            {formatBytes(preview.bytes)}. They go to the library&apos;s recycle bin first, where
-            they can be put back.
+            {t('common.playlists.deleteDetail', {
+              defaultValue:
+                "{{bytes}}. They go to the library's recycle bin first, where they can be put back.",
+              bytes: formatBytes(preview.bytes),
+            })}
           </span>
         </span>
       </label>

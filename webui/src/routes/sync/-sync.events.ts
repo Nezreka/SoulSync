@@ -10,6 +10,8 @@
 
 import { useEffect } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 export const SYNC_LOGS_EVENT = 'ss:sync-logs';
 
 /** Told when mirrored playlists are deleted, so every source tab's "In
@@ -69,5 +71,18 @@ export function deezerProgressLabel(
   // both passes count ALBUMS, and there are two of them, so the counter runs
   // to the album total twice. said plainly or a 1582-track playlist reads as
   // "only counting up to 1291 tracks" and "goes up, then down again"
-  return `${frame.phase} ${frame.done}/${frame.total} albums (${pct}%), pass ${frame.phase === 'track numbers' ? 2 : 1} of 2`;
+  const phase =
+    frame.phase === 'track numbers'
+      ? i18nT('sync.events.phaseTrackNumbers', { defaultValue: 'track numbers' })
+      : frame.phase === 'release dates'
+        ? i18nT('sync.events.phaseReleaseDates', { defaultValue: 'release dates' })
+        : frame.phase;
+  return i18nT('sync.events.deezerProgress', {
+    defaultValue: '{{phase}} {{done}}/{{total}} albums ({{percent}}%), pass {{pass}} of 2',
+    phase,
+    done: frame.done,
+    total: frame.total,
+    percent: pct,
+    pass: frame.phase === 'track numbers' ? 2 : 1,
+  });
 }

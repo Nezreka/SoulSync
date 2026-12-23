@@ -8,6 +8,8 @@
  * track on it will call addToUserPlaylist, not just the playlists page.
  */
 
+import { getLanguage, t as i18nT } from '@/i18n';
+
 export const USER_PLAYLIST_SOURCE = 'soulsync';
 
 /** what a page hands over. artist + title is the whole contract; album and
@@ -127,7 +129,13 @@ export async function send<T>(url: string, init?: RequestInit): Promise<T> {
     data = null;
   }
   if (!response.ok || !data || data.error) {
-    throw new Error(data?.error || `Request failed (${response.status})`);
+    throw new Error(
+      data?.error ||
+        i18nT('common.playlists.requestFailed', {
+          defaultValue: 'Request failed ({{status}})',
+          status: response.status,
+        }),
+    );
   }
   return data;
 }
@@ -140,8 +148,10 @@ export function json(method: string, body: unknown): RequestInit {
   };
 }
 
-// made once: a new one for each of a few thousand rows is most of drawing them
+// made once per language: a new one for each of a few thousand rows is most of
+// drawing them. the app language picks the month names; English stays US style
 let dayFormat: Intl.DateTimeFormat | null = null;
+let dayLocale = '';
 
 /** the day a song joined its playlist ("Dec 12, 2026"), stored in utc. nothing
  *  for one from before SoulSync kept it. */
@@ -150,12 +160,28 @@ export function addedLabel(addedAt: string | null | undefined): string {
   const iso = addedAt.trim().replace(' ', 'T');
   const day = new Date(/(?:Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : `${iso}Z`);
   if (Number.isNaN(day.getTime())) return '';
-  dayFormat ??= new Intl.DateTimeFormat(undefined, {
+  return dayFormatter().format(day);
+}
+
+function dayFormatter(): Intl.DateTimeFormat {
+  const language = getLanguage();
+  if (dayFormat && dayLocale === language) return dayFormat;
+  const tag = language === 'en' ? 'en-US' : language;
+  const options: Intl.DateTimeFormatOptions = {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
-  });
-  return dayFormat.format(day);
+  };
+  let format = new Intl.DateTimeFormat('en-US', options);
+  try {
+    // an unknown language tag throws and keeps the US English fallback
+    format = new Intl.DateTimeFormat(tag, options);
+  } catch {
+    // keep the fallback
+  }
+  dayFormat = format;
+  dayLocale = language;
+  return format;
 }
 
 /** the fixed source id of a profile's Liked Songs (core/playlists/user_playlists). */

@@ -21,6 +21,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { AutoSyncHistoryEntry, MirroredRow } from './-sync.autosync';
 
 import {
@@ -70,8 +72,18 @@ export type CardScheduleMap = Readonly<Record<string, CardSchedule>>;
 
 /** The options a card's dropdown offers, plus its "off" entry. */
 export const CARD_SCHEDULE_OPTIONS: readonly { value: string; label: string }[] = [
-  { value: '', label: 'Not scheduled' },
-  ...AUTO_SYNC_BUCKETS.map((h) => ({ value: String(h), label: autoSyncIntervalLabel(h) })),
+  {
+    value: '',
+    get label() {
+      return i18nT('sync.autosync.notScheduled', { defaultValue: 'Not scheduled' });
+    },
+  },
+  ...AUTO_SYNC_BUCKETS.map((h) => ({
+    value: String(h),
+    get label() {
+      return autoSyncIntervalLabel(h);
+    },
+  })),
 ];
 
 /**
@@ -201,15 +213,27 @@ export function cardScheduleLabel(
 ): string {
   // #1289: a playlist covered by an "all mirrored playlists" pipeline is
   // scheduled even without its own automation row.
-  if (!schedule) return coveredByAllPipeline ? 'All-playlists pipeline' : 'Not scheduled';
+  const notScheduled = () => i18nT('sync.autosync.notScheduled', { defaultValue: 'Not scheduled' });
+  if (!schedule) {
+    return coveredByAllPipeline
+      ? i18nT('sync.autosync.allPlaylistsPipeline', { defaultValue: 'All-playlists pipeline' })
+      : notScheduled();
+  }
+  const hasBase = schedule.weekly || !!schedule.hours;
   const base = schedule.weekly
-    ? 'Weekly'
+    ? i18nT('sync.autosync.weekly', { defaultValue: 'Weekly' })
     : schedule.hours
       ? autoSyncIntervalLabel(schedule.hours)
-      : 'Not scheduled';
-  if (now === undefined || base === 'Not scheduled') return base;
+      : notScheduled();
+  if (now === undefined || !hasBase) return base;
   const next = autoSyncNextRunLabel(schedule.nextRun, now);
-  return next ? `${base} · ${next}` : base;
+  return next
+    ? i18nT('sync.autosync.scheduleWithNextRun', {
+        defaultValue: '{{base}} · {{next}}',
+        base,
+        next,
+      })
+    : base;
 }
 
 export interface CardScheduleController {
@@ -296,7 +320,12 @@ export function useCardSchedules(options: UseCardSchedulesOptions = {}): CardSch
       const toast = options.toast ?? ((m: string, k: string) => window.showToast?.(m, k));
 
       if (hours !== null && !autoSyncCanSchedulePlaylist(row)) {
-        toast('That playlist source cannot be refreshed by Auto-Sync.', 'info');
+        toast(
+          i18nT('sync.autosync.sourceCannotRefresh', {
+            defaultValue: 'That playlist source cannot be refreshed by Auto-Sync.',
+          }),
+          'info',
+        );
         return;
       }
 
@@ -306,8 +335,19 @@ export function useCardSchedules(options: UseCardSchedulesOptions = {}): CardSch
         if (hours === null) {
           if (!existing) return;
           const res = await deleteAutomation(existing.automationId);
-          if (!res.ok) throw new Error('Failed to unschedule');
-          toast(`${row.name || 'Playlist'} is no longer scheduled`, 'success');
+          if (!res.ok) {
+            throw new Error(
+              i18nT('sync.autosync.failedToUnschedule', { defaultValue: 'Failed to unschedule' }),
+            );
+          }
+          toast(
+            i18nT('sync.autosync.noLongerScheduledToast', {
+              defaultValue: '{{name}} is no longer scheduled',
+              name:
+                row.name || i18nT('sync.autosync.playlistFallback', { defaultValue: 'Playlist' }),
+            }),
+            'success',
+          );
         } else {
           const payload = autoSyncSchedulePayload(
             row,
@@ -326,13 +366,34 @@ export function useCardSchedules(options: UseCardSchedulesOptions = {}): CardSch
               ? await updateAutomation(existing.automationId, payload)
               : await createAutomation(payload);
           const data = (await res.json()) as { error?: string };
-          if (!res.ok || data.error) throw new Error(data.error || 'Failed to save schedule');
+          if (!res.ok || data.error) {
+            throw new Error(
+              data.error ||
+                i18nT('sync.autosync.failedToSaveSchedule', {
+                  defaultValue: 'Failed to save schedule',
+                }),
+            );
+          }
           if (existing?.weekly) await deleteAutomation(existing.automationId);
-          toast(`${row.name || 'Playlist'} syncs ${autoSyncIntervalLabel(hours)}`, 'success');
+          toast(
+            i18nT('sync.autosync.syncsIntervalToast', {
+              defaultValue: '{{name}} syncs {{interval}}',
+              name:
+                row.name || i18nT('sync.autosync.playlistFallback', { defaultValue: 'Playlist' }),
+              interval: autoSyncIntervalLabel(hours),
+            }),
+            'success',
+          );
         }
         await load();
       } catch (err) {
-        toast(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        toast(
+          i18nT('sync.autosync.errorToast', {
+            defaultValue: 'Error: {{message}}',
+            message: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
       } finally {
         setBusy((prev) => {
           const next = new Set(prev);
@@ -351,14 +412,24 @@ export function useCardSchedules(options: UseCardSchedulesOptions = {}): CardSch
       const toast = options.toast ?? ((m: string, k: string) => window.showToast?.(m, k));
 
       if (!autoSyncCanSchedulePlaylist(row)) {
-        toast('That playlist source cannot be refreshed by Auto-Sync.', 'info');
+        toast(
+          i18nT('sync.autosync.sourceCannotRefresh', {
+            defaultValue: 'That playlist source cannot be refreshed by Auto-Sync.',
+          }),
+          'info',
+        );
         return;
       }
       const config = autoSyncWeeklyTrigger(weekly);
       // Refused here as well as in the editor, because a preset reaches this
       // without passing through the editor at all.
       if (!config.days.length) {
-        toast('Pick at least one day for the weekly schedule.', 'error');
+        toast(
+          i18nT('sync.autosync.pickAtLeastOneDay', {
+            defaultValue: 'Pick at least one day for the weekly schedule.',
+          }),
+          'error',
+        );
         return;
       }
 
@@ -381,12 +452,32 @@ export function useCardSchedules(options: UseCardSchedulesOptions = {}): CardSch
           ? await updateAutomation(existing.automationId, payload)
           : await createAutomation(payload);
         const data = (await res.json()) as { error?: string };
-        if (!res.ok || data.error) throw new Error(data.error || 'Failed to save schedule');
+        if (!res.ok || data.error) {
+          throw new Error(
+            data.error ||
+              i18nT('sync.autosync.failedToSaveSchedule', {
+                defaultValue: 'Failed to save schedule',
+              }),
+          );
+        }
         if (existing && !existing.weekly) await deleteAutomation(existing.automationId);
-        toast(`${row.name || 'Playlist'} syncs ${autoSyncWeeklyLabel(config)}`, 'success');
+        toast(
+          i18nT('sync.autosync.syncsIntervalToast', {
+            defaultValue: '{{name}} syncs {{interval}}',
+            name: row.name || i18nT('sync.autosync.playlistFallback', { defaultValue: 'Playlist' }),
+            interval: autoSyncWeeklyLabel(config),
+          }),
+          'success',
+        );
         await load();
       } catch (err) {
-        toast(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        toast(
+          i18nT('sync.autosync.errorToast', {
+            defaultValue: 'Error: {{message}}',
+            message: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
       } finally {
         setBusy((prev) => {
           const next = new Set(prev);

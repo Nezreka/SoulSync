@@ -11,6 +11,8 @@
  * window-reachable function declarations), falling back to 'Spotify'.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { SyncSourceId } from './-sync.sources';
 import type { SourcePlaylistState } from './-sync.state';
 import type { RawDiscoveryResult } from './-sync.transform';
@@ -40,19 +42,45 @@ export function isLastfmRadioHash(fakeHash: string): boolean {
 
 /** Modal titles (9358-9368), keyed by source + the lastfm hash special. */
 export function modalTitle(source: SyncSourceId, fakeHash: string): string {
-  if (source === 'mirrored') return '🎵 Mirrored Playlist Identification';
-  if (isLastfmRadioHash(fakeHash)) return '📻 Last.fm Radio Identification';
+  if (source === 'mirrored')
+    return i18nT('sync.modalCore.titleMirrored', {
+      defaultValue: '🎵 Mirrored Playlist Identification',
+    });
+  if (isLastfmRadioHash(fakeHash))
+    return i18nT('sync.modalCore.titleLastfmRadio', {
+      defaultValue: '📻 Last.fm Radio Identification',
+    });
   const titles: Record<SyncSourceId, string> = {
-    spotify_public: '🎵 Spotify Playlist Identification',
-    itunes_link: '🎵 iTunes Link Identification',
-    deezer: '🎵 Deezer Playlist Identification',
-    tidal: '🎵 Tidal Playlist Identification',
-    qobuz: '🎵 Qobuz Playlist Identification',
-    beatport: '🎵 Beatport Chart Identification',
-    listenbrainz: '🎵 ListenBrainz Playlist Identification',
-    youtube: '🎵 YouTube Playlist Identification',
-    ytmusic: '🎵 YouTube Music Playlist Identification',
-    mirrored: '🎵 Mirrored Playlist Identification',
+    spotify_public: i18nT('sync.modalCore.titleSpotifyPublic', {
+      defaultValue: '🎵 Spotify Playlist Identification',
+    }),
+    itunes_link: i18nT('sync.modalCore.titleItunesLink', {
+      defaultValue: '🎵 iTunes Link Identification',
+    }),
+    deezer: i18nT('sync.modalCore.titleDeezer', {
+      defaultValue: '🎵 Deezer Playlist Identification',
+    }),
+    tidal: i18nT('sync.modalCore.titleTidal', {
+      defaultValue: '🎵 Tidal Playlist Identification',
+    }),
+    qobuz: i18nT('sync.modalCore.titleQobuz', {
+      defaultValue: '🎵 Qobuz Playlist Identification',
+    }),
+    beatport: i18nT('sync.modalCore.titleBeatport', {
+      defaultValue: '🎵 Beatport Chart Identification',
+    }),
+    listenbrainz: i18nT('sync.modalCore.titleListenbrainz', {
+      defaultValue: '🎵 ListenBrainz Playlist Identification',
+    }),
+    youtube: i18nT('sync.modalCore.titleYoutube', {
+      defaultValue: '🎵 YouTube Playlist Identification',
+    }),
+    ytmusic: i18nT('sync.modalCore.titleYtmusic', {
+      defaultValue: '🎵 YouTube Music Playlist Identification',
+    }),
+    mirrored: i18nT('sync.modalCore.titleMirrored', {
+      defaultValue: '🎵 Mirrored Playlist Identification',
+    }),
   };
   return titles[source];
 }
@@ -69,7 +97,7 @@ export function modalSourceLabel(
   if (source === 'mirrored') {
     return mirroredSource
       ? mirroredSource.charAt(0).toUpperCase() + mirroredSource.slice(1)
-      : 'Source';
+      : i18nT('sync.modalCore.sourceFallback', { defaultValue: 'Source' });
   }
   if (isLastfmRadioHash(fakeHash)) return 'Last.fm';
   const labels: Record<SyncSourceId, string> = {
@@ -79,18 +107,20 @@ export function modalSourceLabel(
     tidal: 'Tidal',
     qobuz: 'Qobuz',
     beatport: 'Beatport',
-    listenbrainz: 'LB',
-    youtube: 'YT',
-    ytmusic: 'YT Music',
-    mirrored: 'Source',
+    listenbrainz: i18nT('sync.modalCore.sourceLb', { defaultValue: 'LB' }),
+    youtube: i18nT('sync.modalCore.sourceYt', { defaultValue: 'YT' }),
+    ytmusic: i18nT('sync.modalCore.sourceYtMusic', { defaultValue: 'YT Music' }),
+    mirrored: i18nT('sync.modalCore.sourceFallback', { defaultValue: 'Source' }),
   };
   return labels[source];
 }
 
 /** The description's source word (getModalDescription 9931 — 'mirrored' is lowercase). */
 export function descriptionSourceWord(source: SyncSourceId, fakeHash: string): string {
-  if (source === 'mirrored') return 'mirrored';
-  if (isLastfmRadioHash(fakeHash)) return 'Last.fm Radio';
+  if (source === 'mirrored')
+    return i18nT('sync.modalCore.wordMirrored', { defaultValue: 'mirrored' });
+  if (isLastfmRadioHash(fakeHash))
+    return i18nT('sync.modalCore.wordLastfmRadio', { defaultValue: 'Last.fm Radio' });
   const words: Record<SyncSourceId, string> = {
     spotify_public: 'Spotify',
     itunes_link: 'iTunes',
@@ -101,7 +131,7 @@ export function descriptionSourceWord(source: SyncSourceId, fakeHash: string): s
     listenbrainz: 'ListenBrainz',
     youtube: 'YouTube',
     ytmusic: 'YouTube Music',
-    mirrored: 'mirrored',
+    mirrored: i18nT('sync.modalCore.wordMirrored', { defaultValue: 'mirrored' }),
   };
   return words[source];
 }
@@ -110,13 +140,23 @@ export function descriptionSourceWord(source: SyncSourceId, fakeHash: string): s
 export function modalDescription(phase: string, sourceWord: string, metadataLabel: string): string {
   switch (phase) {
     case 'fresh':
-      return `Ready to identify ${sourceWord} tracks with clean ${metadataLabel} metadata...`;
+      return i18nT('sync.modalCore.descriptionFresh', {
+        defaultValue: 'Ready to identify {{source}} tracks with clean {{metadata}} metadata...',
+        source: sourceWord,
+        metadata: metadataLabel,
+      });
     case 'discovered':
     case 'downloading':
     case 'download_complete':
-      return 'Identification complete! View the results below.';
+      return i18nT('sync.modalCore.descriptionComplete', {
+        defaultValue: 'Identification complete! View the results below.',
+      });
     default:
-      return `Identifying clean ${metadataLabel} metadata for ${sourceWord} tracks...`;
+      return i18nT('sync.modalCore.descriptionIdentifying', {
+        defaultValue: 'Identifying clean {{metadata}} metadata for {{source}} tracks...',
+        metadata: metadataLabel,
+        source: sourceWord,
+      });
   }
 }
 
@@ -124,19 +164,30 @@ export function modalDescription(phase: string, sourceWord: string, metadataLabe
 export function initialProgressText(phase: string): string {
   switch (phase) {
     case 'fresh':
-      return 'Click Start Identifying to begin...';
+      return i18nT('sync.modalCore.initialFresh', {
+        defaultValue: 'Click Start Identifying to begin...',
+      });
     case 'discovered':
     case 'downloading':
     case 'download_complete':
-      return 'Identification complete!';
+      return i18nT('sync.modalCore.initialComplete', {
+        defaultValue: 'Identification complete!',
+      });
     default:
-      return 'Starting identification...';
+      return i18nT('sync.modalCore.initialStarting', {
+        defaultValue: 'Starting identification...',
+      });
   }
 }
 
 /** The live progress line — "M / T tracks matched (P%)" (updateYouTubeDiscoveryModal 10127). */
 export function progressLineText(matches: number, total: number, percent: number): string {
-  return `${matches} / ${total} tracks matched (${percent}%)`;
+  return i18nT('sync.modalCore.progressLine', {
+    defaultValue: '{{matches}} / {{total}} tracks matched ({{percent}}%)',
+    matches,
+    total,
+    percent,
+  });
 }
 
 /**
@@ -152,10 +203,24 @@ export function skippedNoteText(
   const parts: string[] = [];
   if (unavailable > 0) {
     parts.push(
-      `${unavailable} ${unavailable === 1 ? 'track' : 'tracks'} couldn't be loaded from ${sourceLabel} (removed or not available in your region)`,
+      i18nT('sync.modalCore.skippedUnavailable', {
+        count: unavailable,
+        defaultValue_one:
+          "{{count}} track couldn't be loaded from {{source}} (removed or not available in your region)",
+        defaultValue_other:
+          "{{count}} tracks couldn't be loaded from {{source}} (removed or not available in your region)",
+        source: sourceLabel,
+      }),
     );
   }
-  if (videos > 0) parts.push(`${videos} ${videos === 1 ? 'video' : 'videos'} skipped`);
+  if (videos > 0)
+    parts.push(
+      i18nT('sync.modalCore.skippedVideos', {
+        count: videos,
+        defaultValue_one: '{{count}} video skipped',
+        defaultValue_other: '{{count}} videos skipped',
+      }),
+    );
   return parts.length ? parts.join(' · ') : null;
 }
 
@@ -245,8 +310,12 @@ export function buildDownloadTracks(results: RawDiscoveryResult[]): unknown[] {
             };
       const resTrack: Record<string, unknown> = {
         id: (result as { spotify_id?: string }).spotify_id || 'unknown',
-        name: result.spotify_track || 'Unknown Track',
-        artists: result.spotify_artist ? [result.spotify_artist] : ['Unknown Artist'],
+        name:
+          result.spotify_track ||
+          i18nT('sync.modalCore.unknownTrack', { defaultValue: 'Unknown Track' }),
+        artists: result.spotify_artist
+          ? [result.spotify_artist]
+          : [i18nT('sync.modalCore.unknownArtist', { defaultValue: 'Unknown Artist' })],
         album: albumObject,
         duration_ms: (result as { duration_ms?: number }).duration_ms ?? 0,
       };
@@ -272,5 +341,7 @@ export function discoveryStatusLabel(row: { status: string; status_class?: strin
     row.status === '✅ Found' ||
     row.status === 'Found' ||
     row.status === 'found';
-  return found ? '✅ Identified' : row.status;
+  return found
+    ? i18nT('sync.modalCore.statusIdentified', { defaultValue: '✅ Identified' })
+    : row.status;
 }

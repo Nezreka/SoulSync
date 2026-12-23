@@ -19,6 +19,7 @@ import {
   setPlaylistCoverUrl,
   type UserPlaylistTrack,
 } from '@/features/playlists/user-playlists';
+import { t as i18nT } from '@/i18n';
 
 import type { SourceSkipped } from './-sync.state';
 
@@ -80,10 +81,21 @@ export interface ImportSpec {
 export async function importPlaylist(spec: ImportSpec): Promise<number> {
   if (spec.save) return spec.save();
   if (!spec.loadTracks || !spec.toMirrorTracks) {
-    throw new Error(`Couldn't import ${spec.name}`);
+    throw new Error(
+      i18nT('sync.importer.couldntImport', {
+        defaultValue: "Couldn't import {{name}}",
+        name: spec.name,
+      }),
+    );
   }
   const { tracks, sourceSkipped } = await spec.loadTracks();
-  if (!tracks.length) throw new Error(`${spec.name} has no tracks to import`);
+  if (!tracks.length)
+    throw new Error(
+      i18nT('sync.importer.noTracksToImport', {
+        defaultValue: '{{name}} has no tracks to import',
+        name: spec.name,
+      }),
+    );
   const res = await postMirrorPlaylist(
     buildMirrorPayload(
       spec.source,
@@ -99,7 +111,13 @@ export async function importPlaylist(spec: ImportSpec): Promise<number> {
     ),
   );
   if (!res.success || typeof res.playlist_id !== 'number') {
-    throw new Error(res.error || `Couldn't import ${spec.name}`);
+    throw new Error(
+      res.error ||
+        i18nT('sync.importer.couldntImport', {
+          defaultValue: "Couldn't import {{name}}",
+          name: spec.name,
+        }),
+    );
   }
   return res.playlist_id;
 }
@@ -122,7 +140,12 @@ export function canCopyAsMine(spec: ImportSpec): boolean {
  */
 export async function copyPlaylistAsMine(spec: ImportSpec): Promise<number> {
   if (!canCopyAsMine(spec) || !spec.loadTracks || !spec.toMirrorTracks) {
-    throw new Error(`${spec.name} can only be imported, not copied`);
+    throw new Error(
+      i18nT('sync.importer.cannotCopy', {
+        defaultValue: '{{name}} can only be imported, not copied',
+        name: spec.name,
+      }),
+    );
   }
   const { tracks } = await spec.loadTracks();
   return keepAsMine(
@@ -151,7 +174,13 @@ export async function keepAsMine(payload: MirrorPayload): Promise<number> {
       ...(id ? { source: payload.source, source_id: id } : {}),
     });
   }
-  if (!songs.length) throw new Error(`${payload.name} has no tracks to copy`);
+  if (!songs.length)
+    throw new Error(
+      i18nT('sync.importer.noTracksToCopy', {
+        defaultValue: '{{name}} has no tracks to copy',
+        name: payload.name,
+      }),
+    );
   const created = await createUserPlaylist(payload.name, songs);
   if (payload.image_url) {
     // the source's cover comes along when it can; a copy without one still works

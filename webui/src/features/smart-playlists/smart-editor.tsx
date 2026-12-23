@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
 import { playPlaylist } from '@/features/playlists/play-playlist';
+import { useTranslation } from '@/i18n';
 
 import { findArtists, findSongs, useSettled } from './finding';
 import s from './smart-editor.module.css';
@@ -34,6 +35,7 @@ import {
   type SmartOptions,
   type SmartRule,
   type SmartSpec,
+  smartUnitLabel,
   splitDays,
   STARTERS,
   suggestedName,
@@ -86,6 +88,7 @@ function ValueBox({
   options: SmartOptions;
   onChange: (value: RuleValue) => void;
 }) {
+  const { t } = useTranslation();
   const { value, op } = rule;
   const list = Array.isArray(value) ? value : [];
   const choices = useMemo<Choice[] | undefined>(() => {
@@ -112,12 +115,15 @@ function ValueBox({
     return (
       <select
         className={s.select}
-        aria-label={`${field.label}: yes or no`}
+        aria-label={t('sync.smart.flagAria', {
+          field: field.label,
+          defaultValue: '{{field}}: yes or no',
+        })}
         value={value ? 'yes' : 'no'}
         onChange={(e) => onChange(e.target.value === 'yes')}
       >
-        <option value="yes">yes</option>
-        <option value="no">no</option>
+        <option value="yes">{t('sync.smart.yes', { defaultValue: 'yes' })}</option>
+        <option value="no">{t('sync.smart.no', { defaultValue: 'no' })}</option>
       </select>
     );
   if (op === 'after' || op === 'before')
@@ -125,7 +131,11 @@ function ValueBox({
       <input
         type="date"
         className={s.date}
-        aria-label={`${field.label} ${op}`}
+        aria-label={t('sync.smart.dateAria', {
+          field: field.label,
+          op: opLabel(field, op),
+          defaultValue: '{{field}} {{op}}',
+        })}
         value={typeof value === 'string' ? value : ''}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -135,7 +145,11 @@ function ValueBox({
     const step = field.id === 'rating' ? 0.5 : field.id === 'length' ? undefined : 1;
     const box = (at: number) => (
       <NumberBox
-        label={`${field.label} ${at ? 'to' : 'from'}`}
+        label={
+          at
+            ? t('sync.smart.rangeTo', { field: field.label, defaultValue: '{{field}} to' })
+            : t('sync.smart.rangeFrom', { field: field.label, defaultValue: '{{field}} from' })
+        }
         step={step}
         wide={field.id === 'year'}
         value={list[at] ?? ''}
@@ -147,7 +161,7 @@ function ValueBox({
         {op === 'between' ? (
           <>
             {box(0)}
-            <span className={s.quiet}>and</span>
+            <span className={s.quiet}>{t('sync.smart.and', { defaultValue: 'and' })}</span>
             {box(1)}
           </>
         ) : (
@@ -159,9 +173,13 @@ function ValueBox({
             onChange={onChange}
           />
         )}
-        {field.unit ? <span className={s.quiet}>{field.unit}</span> : null}
+        {field.unit ? <span className={s.quiet}>{smartUnitLabel(field.unit)}</span> : null}
         {field.id === 'year' && op === 'between' && options.decades?.length ? (
-          <div className={s.decades} role="group" aria-label="Decades">
+          <div
+            className={s.decades}
+            role="group"
+            aria-label={t('sync.smart.decades', { defaultValue: 'Decades' })}
+          >
             {options.decades
               .filter((d) => d.year >= 1920)
               .map((d) => (
@@ -169,10 +187,26 @@ function ValueBox({
                   key={d.year}
                   type="button"
                   aria-pressed={list[0] === d.year && list[1] === d.year + 9}
-                  title={d.songs === undefined ? undefined : `${counted(d.songs)} songs`}
+                  title={
+                    d.songs === undefined
+                      ? undefined
+                      : t('sync.smart.decadeSongs', {
+                          count: d.songs,
+                          formatted: counted(d.songs),
+                          defaultValue: '{{formatted}} songs',
+                        })
+                  }
                   onClick={() => onChange([d.year, d.year + 9])}
                 >
-                  {d.year < 2000 ? `${d.year % 100}s` : `${d.year}s`}
+                  {d.year < 2000
+                    ? t('sync.smart.decadeShort', {
+                        decade: d.year % 100,
+                        defaultValue: '{{decade}}s',
+                      })
+                    : t('sync.smart.decadeLong', {
+                        year: d.year,
+                        defaultValue: '{{year}}s',
+                      })}
                 </button>
               ))}
           </div>
@@ -184,7 +218,10 @@ function ValueBox({
     (v) =>
       choices?.find((c) => String(c.value).toLowerCase() === String(v).toLowerCase()) ?? {
         value: v as string | number,
-        label: field.kind === 'playlist' ? 'A playlist that is gone' : String(v),
+        label:
+          field.kind === 'playlist'
+            ? t('sync.smart.playlistGone', { defaultValue: 'A playlist that is gone' })
+            : String(v),
       },
   );
   return (
@@ -192,14 +229,14 @@ function ValueBox({
       label={field.label}
       placeholder={
         field.kind === 'genre'
-          ? 'Rock, metal, jazz…'
+          ? t('sync.smart.phGenres', { defaultValue: 'Rock, metal, jazz…' })
           : field.kind === 'names'
-            ? 'Type an artist'
+            ? t('sync.smart.phArtist', { defaultValue: 'Type an artist' })
             : field.kind === 'playlist'
-              ? 'Pick playlists'
+              ? t('sync.smart.phPlaylists', { defaultValue: 'Pick playlists' })
               : field.kind === 'text'
-                ? 'Type a word, then enter'
-                : 'Pick one or more'
+                ? t('sync.smart.phWord', { defaultValue: 'Type a word, then enter' })
+                : t('sync.smart.phPickOne', { defaultValue: 'Pick one or more' })
       }
       picked={picked}
       choices={choices}
@@ -211,20 +248,29 @@ function ValueBox({
 }
 
 function Days({ value, onChange }: { value: RuleValue; onChange: (v: RuleValue) => void }) {
+  const { t } = useTranslation();
   const days = typeof value === 'number' ? value : 0;
   const [unit, setUnit] = useState<DayUnit>(() => splitDays(days || 30).unit);
   const count = days ? Math.round((days / DAY_UNITS[unit]) * 10) / 10 : '';
+  const unitLabels: Record<DayUnit, string> = {
+    days: t('sync.smart.unitDays', { defaultValue: 'days' }),
+    weeks: t('sync.smart.unitWeeks', { defaultValue: 'weeks' }),
+    months: t('sync.smart.unitMonths', { defaultValue: 'months' }),
+    years: t('sync.smart.unitYears', { defaultValue: 'years' }),
+  };
   return (
     <>
       <NumberBox
-        label="How many"
+        label={t('sync.smart.howMany', { defaultValue: 'How many' })}
         step={1}
         value={count}
         onChange={(n) => onChange(n === '' ? '' : Math.max(1, Math.round(n * DAY_UNITS[unit])))}
       />
       <select
         className={s.select}
-        aria-label="Days, weeks, months or years"
+        aria-label={t('sync.smart.dayUnitsAria', {
+          defaultValue: 'Days, weeks, months or years',
+        })}
         value={unit}
         onChange={(e) => {
           const next = e.target.value as DayUnit;
@@ -234,7 +280,7 @@ function Days({ value, onChange }: { value: RuleValue; onChange: (v: RuleValue) 
       >
         {(Object.keys(DAY_UNITS) as DayUnit[]).map((u) => (
           <option key={u} value={u}>
-            {u}
+            {unitLabels[u]}
           </option>
         ))}
       </select>
@@ -253,13 +299,14 @@ function RuleRow({
   onChange: (rule: SmartRule) => void;
   onRemove: () => void;
 }) {
+  const { t } = useTranslation();
   const field = options.fields.find((f) => f.id === rule.field);
   if (!field) return null;
   return (
     <div className={s.rule}>
       <select
         className={s.select}
-        aria-label="What to ask about"
+        aria-label={t('sync.smart.whatToAsk', { defaultValue: 'What to ask about' })}
         value={rule.field}
         onChange={(e) => {
           const next = options.fields.find((f) => f.id === e.target.value);
@@ -275,7 +322,10 @@ function RuleRow({
       {field.ops.length > 1 ? (
         <select
           className={s.select}
-          aria-label={`How to ask about ${field.label}`}
+          aria-label={t('sync.smart.howToAsk', {
+            field: field.label,
+            defaultValue: 'How to ask about {{field}}',
+          })}
           value={rule.op}
           onChange={(e) => onChange(changeOp(rule, e.target.value))}
         >
@@ -297,7 +347,10 @@ function RuleRow({
       <button
         type="button"
         className={s.drop}
-        aria-label={`Remove the ${field.label} rule`}
+        aria-label={t('sync.smart.removeRule', {
+          field: field.label,
+          defaultValue: 'Remove the {{field}} rule',
+        })}
         onClick={onRemove}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -317,17 +370,18 @@ function MatchPick({
   onChange: (m: 'all' | 'any') => void;
   lead: string;
 }) {
+  const { t } = useTranslation();
   return (
     <p className={s.match}>
       {lead}{' '}
       <select
         className={s.select}
-        aria-label="All of the rules, or any"
+        aria-label={t('sync.smart.matchAria', { defaultValue: 'All of the rules, or any' })}
         value={match}
         onChange={(e) => onChange(e.target.value === 'any' ? 'any' : 'all')}
       >
-        <option value="all">all of these</option>
-        <option value="any">any of these</option>
+        <option value="all">{t('sync.smart.matchAll', { defaultValue: 'all of these' })}</option>
+        <option value="any">{t('sync.smart.matchAny', { defaultValue: 'any of these' })}</option>
       </select>
     </p>
   );
@@ -345,6 +399,7 @@ function Rules({
   onChange: (rules: (SmartRule | SmartGroup)[]) => void;
   inside?: boolean;
 }) {
+  const { t } = useTranslation();
   const put = (i: number, r: SmartRule | SmartGroup) =>
     onChange(rules.map((x, n) => (n === i ? r : x)));
   const drop = (i: number) => onChange(rules.filter((_x, n) => n !== i));
@@ -363,14 +418,14 @@ function Rules({
           <div key={i} className={s.group}>
             <div className={s.groupHead}>
               <MatchPick
-                lead="Fits"
+                lead={t('sync.smart.leadFits', { defaultValue: 'Fits' })}
                 match={r.match}
                 onChange={(match) => put(i, { ...r, match })}
               />
               <button
                 type="button"
                 className={s.drop}
-                aria-label="Remove this group"
+                aria-label={t('sync.smart.removeGroup', { defaultValue: 'Remove this group' })}
                 onClick={() => drop(i)}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -402,18 +457,22 @@ function Rules({
           className={s.add}
           onClick={() => onChange([...rules, freshRule(next())])}
         >
-          <span aria-hidden="true">+</span> Add a rule
+          <span aria-hidden="true">+</span>{' '}
+          {t('sync.smart.addRule', { defaultValue: 'Add a rule' })}
         </button>
         {inside ? null : (
           <button
             type="button"
             className={s.add}
-            title="Rules that belong together, like rock or metal"
+            title={t('sync.smart.groupHint', {
+              defaultValue: 'Rules that belong together, like rock or metal',
+            })}
             onClick={() =>
               onChange([...rules, { match: 'any', rules: [freshRule(next()), freshRule(next())] }])
             }
           >
-            <span aria-hidden="true">+</span> Add a group
+            <span aria-hidden="true">+</span>{' '}
+            {t('sync.smart.addGroup', { defaultValue: 'Add a group' })}
           </button>
         )}
       </div>
@@ -422,6 +481,7 @@ function Rules({
 }
 
 function Preview({ spec, name }: { spec: SmartSpec; name: string }) {
+  const { t } = useTranslation();
   const asked = useMemo(() => JSON.stringify(askable(spec)), [spec]);
   const settled = useSettled(asked, PREVIEW_AFTER_MS);
   const empty = useMemo(() => isEmptySpec(JSON.parse(settled) as SmartSpec), [settled]);
@@ -437,8 +497,12 @@ function Preview({ spec, name }: { spec: SmartSpec; name: string }) {
   if (empty)
     return (
       <div className={s.nothing}>
-        <strong>Your songs show up here</strong>
-        <span>Add a rule, or start from one of the ideas.</span>
+        <strong>{t('sync.smart.emptyTitle', { defaultValue: 'Your songs show up here' })}</strong>
+        <span>
+          {t('sync.smart.emptyHint', {
+            defaultValue: 'Add a rule, or start from one of the ideas.',
+          })}
+        </span>
       </div>
     );
   if (error)
@@ -447,13 +511,27 @@ function Preview({ spec, name }: { spec: SmartSpec; name: string }) {
         <strong>{error.message}</strong>
       </div>
     );
-  if (!data) return <div className={s.nothing}>Looking…</div>;
+  if (!data)
+    return <div className={s.nothing}>{t('sync.smart.looking', { defaultValue: 'Looking…' })}</div>;
   if (data.waiting !== undefined)
     return (
       <div className={s.nothing}>
-        <strong>Reading your library for the first time</strong>
-        <progress max={1} value={data.waiting} aria-label="How far it is" />
-        <span>This happens once. You can save now, and it fills itself when it&apos;s done.</span>
+        <strong>
+          {t('sync.smart.readingFirst', {
+            defaultValue: 'Reading your library for the first time',
+          })}
+        </strong>
+        <progress
+          max={1}
+          value={data.waiting}
+          aria-label={t('sync.smart.progressAria', { defaultValue: 'How far it is' })}
+        />
+        <span>
+          {t('sync.smart.readingFirstHint', {
+            defaultValue:
+              "This happens once. You can save now, and it fills itself when it's done.",
+          })}
+        </span>
       </div>
     );
   const kept = Math.min(spec.limit, data.total ?? spec.limit);
@@ -463,14 +541,24 @@ function Preview({ spec, name }: { spec: SmartSpec; name: string }) {
         <div>
           <strong>
             {data.total === null
-              ? `${data.tracks.length ? 'Plenty of songs' : 'No songs'} fit`
-              : `${data.total.toLocaleString()} ${data.total === 1 ? 'song fits' : 'songs fit'}`}
+              ? data.tracks.length
+                ? t('sync.smart.plentyFit', { defaultValue: 'Plenty of songs fit' })
+                : t('sync.smart.noSongsFit', { defaultValue: 'No songs fit' })
+              : t('sync.smart.songsFit', {
+                  count: data.total,
+                  formatted: data.total.toLocaleString(),
+                  defaultValue_one: '{{formatted}} song fits',
+                  defaultValue_other: '{{formatted}} songs fit',
+                })}
           </strong>
           <span>
             {data.total === null || !data.total
               ? ''
               : data.total > spec.limit
-                ? `up to ${kept.toLocaleString()} go in`
+                ? t('sync.smart.upToGoIn', {
+                    formatted: kept.toLocaleString(),
+                    defaultValue: 'up to {{formatted}} go in',
+                  })
                 : howLong(data.total_ms)}
           </span>
         </div>
@@ -480,35 +568,44 @@ function Preview({ spec, name }: { spec: SmartSpec; name: string }) {
           disabled={!data.tracks.length || isPlaceholderData}
           onClick={() =>
             void playPlaylist(
-              data.tracks.map((t) => ({ ...t, library_track_id: t.lib2_track_id })),
-              name || 'the preview',
+              data.tracks.map((track) => ({
+                ...track,
+                library_track_id: track.lib2_track_id,
+              })),
+              name || t('sync.smart.previewFallback', { defaultValue: 'the preview' }),
             )
           }
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M8 5.5v13l11-6.5z" />
           </svg>
-          Play these
+          {t('sync.smart.playThese', { defaultValue: 'Play these' })}
         </button>
       </div>
       {data.tracks.length ? (
         <SongRows
           old={isPlaceholderData}
-          songs={data.tracks.map((t) => ({
-            key: t.lib2_track_id,
-            title: t.track_name,
-            line: `${t.artist_name}${t.album_name ? ` · ${t.album_name}` : ''}`,
-            image: t.image_url,
+          songs={data.tracks.map((track) => ({
+            key: track.lib2_track_id,
+            title: track.track_name,
+            line: `${track.artist_name}${track.album_name ? ` · ${track.album_name}` : ''}`,
+            image: track.image_url,
           }))}
         />
       ) : (
         <div className={s.nothing}>
-          <strong>Nothing fits yet</strong>
-          <span>Loosen a rule, or save it: songs come in as soon as one does.</span>
+          <strong>{t('sync.smart.nothingFits', { defaultValue: 'Nothing fits yet' })}</strong>
+          <span>
+            {t('sync.smart.nothingFitsHint', {
+              defaultValue: 'Loosen a rule, or save it: songs come in as soon as one does.',
+            })}
+          </span>
         </div>
       )}
       {data.tracks.length >= 60 && kept > 60 ? (
-        <p className={s.quiet}>The first 60 are shown.</p>
+        <p className={s.quiet}>
+          {t('sync.smart.firstShown', { defaultValue: 'The first 60 are shown.' })}
+        </p>
       ) : null}
     </>
   );
@@ -522,6 +619,7 @@ export interface SmartEditorProps {
 }
 
 export function SmartEditor({ editing, onClose, onSaved }: SmartEditorProps) {
+  const { t } = useTranslation();
   const options = useQuery({
     queryKey: ['smart-options'],
     queryFn: fetchSmartOptions,
@@ -541,7 +639,11 @@ export function SmartEditor({ editing, onClose, onSaved }: SmartEditorProps) {
     <DialogFrame
       open
       onOpenChange={(open) => !open && onClose()}
-      aria-label={editing === undefined ? 'New smart playlist' : 'Change a smart playlist'}
+      aria-label={
+        editing === undefined
+          ? t('sync.smart.dialogNew', { defaultValue: 'New smart playlist' })
+          : t('sync.smart.dialogEdit', { defaultValue: 'Change a smart playlist' })
+      }
       id="mix-editor"
       viewportClassName={s.back}
       className={s.dialog}
@@ -550,7 +652,11 @@ export function SmartEditor({ editing, onClose, onSaved }: SmartEditorProps) {
         <Form options={options.data} saved={saved.data} onClose={onClose} onSaved={onSaved} />
       ) : (
         <div className={s.nothing} role={failed ? 'alert' : undefined}>
-          {failed ? <strong>{failed.message}</strong> : 'Opening…'}
+          {failed ? (
+            <strong>{failed.message}</strong>
+          ) : (
+            t('sync.smart.opening', { defaultValue: 'Opening…' })
+          )}
         </div>
       )}
     </DialogFrame>
@@ -568,6 +674,7 @@ function Form({
   onClose: () => void;
   onSaved: SmartEditorProps['onSaved'];
 }) {
+  const { t } = useTranslation();
   const [name, setName] = useState(saved?.name ?? '');
   const [spec, setSpec] = useState<SmartSpec>(() =>
     // only the songs it can show: one that left the library shouldn't stay in unseen
@@ -602,12 +709,25 @@ function Form({
       void queryClient.invalidateQueries({ queryKey: ['smart-playlist', answer.playlist_id] });
       onSaved(
         answer.waiting === undefined
-          ? `${called}: ${answer.count.toLocaleString()} ${answer.count === 1 ? 'song' : 'songs'}`
-          : `${called} fills itself when your library has been read`,
+          ? t('sync.smart.savedToast', {
+              count: answer.count,
+              formatted: answer.count.toLocaleString(),
+              name: called,
+              defaultValue_one: '{{name}}: {{formatted}} song',
+              defaultValue_other: '{{name}}: {{formatted}} songs',
+            })
+          : t('sync.smart.savedWaiting', {
+              name: called,
+              defaultValue: '{{name}} fills itself when your library has been read',
+            }),
         answer.playlist_id,
       );
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : "That didn't work. Try again");
+      setProblem(
+        e instanceof Error
+          ? e.message
+          : t('sync.smart.tryAgainError', { defaultValue: "That didn't work. Try again" }),
+      );
     } finally {
       setBusy(false);
     }
@@ -648,13 +768,21 @@ function Form({
       <header className={s.head}>
         <input
           className={s.name}
-          aria-label="Name"
+          aria-label={t('sync.smart.nameAria', { defaultValue: 'Name' })}
           maxLength={200}
-          placeholder={suggested || 'Name your smart playlist'}
+          placeholder={
+            suggested ||
+            t('sync.smart.namePlaceholder', { defaultValue: 'Name your smart playlist' })
+          }
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        <button type="button" className={s.close} aria-label="Close" onClick={onClose}>
+        <button
+          type="button"
+          className={s.close}
+          aria-label={t('sync.smart.close', { defaultValue: 'Close' })}
+          onClick={onClose}
+        >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M6 6l12 12M18 6L6 18" />
           </svg>
@@ -663,7 +791,11 @@ function Form({
       <div className={s.sides}>
         <div className={s.left}>
           {saved ? null : (
-            <div className={s.starters} role="group" aria-label="Start from an idea">
+            <div
+              className={s.starters}
+              role="group"
+              aria-label={t('sync.smart.startersAria', { defaultValue: 'Start from an idea' })}
+            >
               {STARTERS.map((st) => (
                 <button
                   key={st.name}
@@ -682,7 +814,7 @@ function Form({
           )}
           <section>
             <MatchPick
-              lead="Songs that fit"
+              lead={t('sync.smart.leadSongsFit', { defaultValue: 'Songs that fit' })}
               match={spec.match}
               onChange={(match) => set({ match })}
             />
@@ -693,16 +825,24 @@ function Form({
             options.with_bpm < options.songs * 0.9 &&
             JSON.stringify(spec.rules).match(/"field":"(bpm|key)"/) ? (
               <p className={s.quiet}>
-                SoulSync has listened to {options.with_bpm.toLocaleString()} of your{' '}
-                {options.songs.toLocaleString()} songs so far. The rest join in as it gets to them.
+                {t('sync.smart.bpmProgress', {
+                  heard: options.with_bpm.toLocaleString(),
+                  total: options.songs.toLocaleString(),
+                  defaultValue:
+                    'SoulSync has listened to {{heard}} of your {{total}} songs so far. The rest join in as it gets to them.',
+                })}
               </p>
             ) : null}
           </section>
           <section>
-            <h3>Sounds like</h3>
+            <h3>{t('sync.smart.soundsLikeHeading', { defaultValue: 'Sounds like' })}</h3>
             <TokenPicker
-              label="Songs it should sound like"
-              placeholder="Pick up to five songs (optional)"
+              label={t('sync.smart.soundsLikeLabel', {
+                defaultValue: 'Songs it should sound like',
+              })}
+              placeholder={t('sync.smart.soundsLikePlaceholder', {
+                defaultValue: 'Pick up to five songs (optional)',
+              })}
               max={options.limits.seeds}
               picked={seeds}
               search={findSongs}
@@ -713,9 +853,20 @@ function Form({
             />
           </section>
           <section className={s.shape}>
-            {small('limit', 'Songs', [25, 50, 100, 200, 500, options.limits.songs])}
+            {small('limit', t('sync.smart.limitLabel', { defaultValue: 'Songs' }), [
+              25,
+              50,
+              100,
+              200,
+              500,
+              options.limits.songs,
+            ])}
             <label className={s.pick}>
-              <span>{seeds.length ? 'Order' : 'Picked by'}</span>
+              <span>
+                {seeds.length
+                  ? t('sync.smart.order', { defaultValue: 'Order' })
+                  : t('sync.smart.pickedBy', { defaultValue: 'Picked by' })}
+              </span>
               <select
                 className={s.select}
                 value={spec.sort}
@@ -723,7 +874,9 @@ function Form({
                 onChange={(e) => set({ sort: e.target.value, reverse: false })}
               >
                 {seeds.length ? (
-                  <option value={spec.sort}>Closest first</option>
+                  <option value={spec.sort}>
+                    {t('sync.smart.closestFirst', { defaultValue: 'Closest first' })}
+                  </option>
                 ) : (
                   options.sorts.map((o) => (
                     <option key={o.id} value={o.id}>
@@ -733,11 +886,21 @@ function Form({
                 )}
               </select>
             </label>
-            {small('per_artist', 'Per artist', [null, 1, 2, 3, 5, 10], 'No limit')}
-            {small('per_album', 'Per album', [null, 1, 2, 3, 5], 'No limit')}
+            {small(
+              'per_artist',
+              t('sync.smart.perArtist', { defaultValue: 'Per artist' }),
+              [null, 1, 2, 3, 5, 10],
+              t('sync.smart.noLimit', { defaultValue: 'No limit' }),
+            )}
+            {small(
+              'per_album',
+              t('sync.smart.perAlbum', { defaultValue: 'Per album' }),
+              [null, 1, 2, 3, 5],
+              t('sync.smart.noLimit', { defaultValue: 'No limit' }),
+            )}
             {seeds.length ? null : spec.sort === 'random' ? (
               <button type="button" className={s.add} onClick={() => set({ seed: newSeed() })}>
-                Shuffle again
+                {t('sync.smart.shuffleAgain', { defaultValue: 'Shuffle again' })}
               </button>
             ) : (
               <button
@@ -746,7 +909,9 @@ function Form({
                 aria-pressed={spec.reverse}
                 onClick={() => set({ reverse: !spec.reverse })}
               >
-                {spec.reverse ? 'Turned around' : 'Turn around'}
+                {spec.reverse
+                  ? t('sync.smart.turnedAround', { defaultValue: 'Turned around' })
+                  : t('sync.smart.turnAround', { defaultValue: 'Turn around' })}
               </button>
             )}
           </section>
@@ -757,15 +922,26 @@ function Form({
               onChange={(e) => set({ flow: e.target.checked })}
             />
             <span>
-              <b>Put them in an order that flows</b>
-              <i>By sound, key and tempo, once they&apos;re picked</i>
+              <b>
+                {t('sync.smart.flowTitle', { defaultValue: 'Put them in an order that flows' })}
+              </b>
+              <i>
+                {t('sync.smart.flowHint', {
+                  defaultValue: "By sound, key and tempo, once they're picked",
+                })}
+              </i>
             </span>
           </label>
           <label className={s.toggle}>
             <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />
             <span>
-              <b>Keep it up to date</b>
-              <i>Songs that stop fitting leave, new ones come in. Off, it stays as it is</i>
+              <b>{t('sync.smart.liveTitle', { defaultValue: 'Keep it up to date' })}</b>
+              <i>
+                {t('sync.smart.liveHint', {
+                  defaultValue:
+                    'Songs that stop fitting leave, new ones come in. Off, it stays as it is',
+                })}
+              </i>
             </span>
           </label>
         </div>
@@ -778,10 +954,14 @@ function Form({
           {problem}
         </span>
         <button type="button" className={s.cancel} onClick={onClose}>
-          Cancel
+          {t('sync.smart.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button type="submit" className={s.save} disabled={busy || isEmptySpec(asking)}>
-          {busy ? 'Saving…' : saved ? 'Save' : 'Make it'}
+          {busy
+            ? t('sync.smart.saving', { defaultValue: 'Saving…' })
+            : saved
+              ? t('sync.smart.save', { defaultValue: 'Save' })
+              : t('sync.smart.makeIt', { defaultValue: 'Make it' })}
         </button>
       </footer>
     </form>

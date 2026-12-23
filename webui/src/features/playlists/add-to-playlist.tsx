@@ -13,6 +13,7 @@ import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { thumb } from '@/platform/artwork-thumb';
 import { usePopoverDismiss } from '@/routes/sync/-ui/use-popover-dismiss';
 import { usePopoverPosition } from '@/routes/sync/-ui/use-popover-position';
@@ -81,12 +82,12 @@ export function cleanTracks(
 ): UserPlaylistTrack[] {
   const list = Array.isArray(tracks) ? tracks : tracks ? [tracks] : [];
   return list
-    .map((t) => ({
-      ...t,
-      track_name: String(t?.track_name ?? '').trim(),
-      artist_name: String(t?.artist_name ?? '').trim(),
+    .map((track) => ({
+      ...track,
+      track_name: String(track?.track_name ?? '').trim(),
+      artist_name: String(track?.artist_name ?? '').trim(),
     }))
-    .filter((t) => t.track_name && t.artist_name);
+    .filter((track) => track.track_name && track.artist_name);
 }
 
 export function openAddToPlaylist(
@@ -96,7 +97,12 @@ export function openAddToPlaylist(
 ): void {
   const clean = cleanTracks(tracks);
   if (clean.length === 0) {
-    window.showToast?.("Can't add this one, it has no artist or title", 'error');
+    window.showToast?.(
+      i18nT('common.playlists.noArtistOrTitle', {
+        defaultValue: "Can't add this one, it has no artist or title",
+      }),
+      'error',
+    );
     return;
   }
   // the same button again closes it, like every other popover here. Copy to
@@ -179,17 +185,23 @@ export function AddToPlaylistButton({
   style?: CSSProperties;
   size?: number;
 }) {
+  const { t } = useTranslation();
   const clean = cleanTracks(track);
   if (clean.length === 0) return null;
   const label =
-    clean.length === 1 ? `Add ${clean[0].track_name} to a playlist` : 'Add to a playlist';
+    clean.length === 1
+      ? t('common.playlists.addTrackToPlaylist', {
+          defaultValue: 'Add {{track}} to a playlist',
+          track: clean[0].track_name,
+        })
+      : t('common.playlists.addToAPlaylist', { defaultValue: 'Add to a playlist' });
   return (
     <button
       type="button"
       className={className ?? styles.button}
       style={style}
       aria-label={label}
-      title="Add to playlist"
+      title={t('common.playlists.addToPlaylist', { defaultValue: 'Add to playlist' })}
       onClick={(event) => {
         // rows open things on click; this is its own action
         event.stopPropagation();
@@ -206,7 +218,13 @@ export function AddToPlaylistButton({
 /* ── the picker ─────────────────────────────────────────────────────────── */
 
 function describe(tracks: UserPlaylistTrack[]): string {
-  return tracks.length === 1 ? `"${tracks[0].track_name}"` : `${tracks.length} songs`;
+  return tracks.length === 1
+    ? `"${tracks[0].track_name}"`
+    : i18nT('common.playlists.trackCount', {
+        count: tracks.length,
+        defaultValue_one: '{{count}} song',
+        defaultValue_other: '{{count}} songs',
+      });
 }
 
 /** the duplicate prompt. names the copy that's there when it's spelled
@@ -216,13 +234,26 @@ export function duplicateMessage(
   playlistName: string,
 ): string {
   if (dupes.length > 1)
-    return `${dupes.length} of these songs look like they're already in ${playlistName}.`;
+    return i18nT('common.playlists.dupesMany', {
+      defaultValue: "{{count}} of these songs look like they're already in {{name}}.",
+      count: dupes.length,
+      name: playlistName,
+    });
   const [d] = dupes;
   const there = d.existing_track_name ?? d.track_name;
   if (there.trim().toLowerCase() === d.track_name.trim().toLowerCase()) {
-    return `"${d.track_name}" is already in ${playlistName}.`;
+    return i18nT('common.playlists.dupeExists', {
+      defaultValue: '"{{track}}" is already in {{name}}.',
+      track: d.track_name,
+      name: playlistName,
+    });
   }
-  return `"${d.track_name}" looks like "${there}", which is already in ${playlistName}.`;
+  return i18nT('common.playlists.dupeSimilar', {
+    defaultValue: '"{{track}}" looks like "{{there}}", which is already in {{name}}.',
+    track: d.track_name,
+    there,
+    name: playlistName,
+  });
 }
 
 /** add, ask about duplicates, say what happened. exported for the tests. */
@@ -234,14 +265,19 @@ export async function addAndReport(
   const dupes = result.duplicates ?? [];
   if (dupes.length > 0) {
     const again = await window.showConfirmDialog?.({
-      title: 'Already added',
+      title: i18nT('common.playlists.alreadyAdded', { defaultValue: 'Already added' }),
       message: duplicateMessage(dupes, playlist.name),
-      confirmText: 'Add anyway',
-      cancelText: result.added > 0 ? 'Skip' : "Don't add",
+      confirmText: i18nT('common.playlists.addAnyway', { defaultValue: 'Add anyway' }),
+      cancelText:
+        result.added > 0
+          ? i18nT('common.playlists.skip', { defaultValue: 'Skip' })
+          : i18nT('common.playlists.dontAdd', { defaultValue: "Don't add" }),
     });
     if (again) {
       const back = new Set(dupes.map((d) => `${d.artist_name}\u0000${d.track_name}`));
-      const retry = tracks.filter((t) => back.has(`${t.artist_name}\u0000${t.track_name}`));
+      const retry = tracks.filter((track) =>
+        back.has(`${track.artist_name}\u0000${track.track_name}`),
+      );
       const forced = await addToUserPlaylist(playlist.id, retry, true);
       result.added += forced.added;
     }
@@ -249,8 +285,16 @@ export async function addAndReport(
   if (result.added > 0) {
     window.showToast?.(
       tracks.length === 1
-        ? `Added to ${playlist.name}`
-        : `Added ${result.added} song${result.added === 1 ? '' : 's'} to ${playlist.name}`,
+        ? i18nT('common.playlists.addedTo', {
+            defaultValue: 'Added to {{name}}',
+            name: playlist.name,
+          })
+        : i18nT('common.playlists.addedCount', {
+            count: result.added,
+            name: playlist.name,
+            defaultValue_one: 'Added {{count}} song to {{name}}',
+            defaultValue_other: 'Added {{count}} songs to {{name}}',
+          }),
       'success',
     );
   }
@@ -338,22 +382,32 @@ function CheckIcon() {
 
 /** the header's art: the song's own cover when the page sent one. */
 function subjectArt(tracks: UserPlaylistTrack[]): string {
-  const art = tracks.find((t) => t.image_url)?.image_url;
+  const art = tracks.find((track) => track.image_url)?.image_url;
   return art ? thumb(art, 'card') : '';
 }
 
 /** what the header calls the songs: the title and artist, or "5 songs". */
 export function subjectLines(tracks: UserPlaylistTrack[]): { title: string; by: string } {
   if (tracks.length === 1) return { title: tracks[0].track_name, by: tracks[0].artist_name };
-  const artists = new Set(tracks.map((t) => t.artist_name));
-  const albums = new Set(tracks.map((t) => t.album_name || ''));
+  const artists = new Set(tracks.map((track) => track.artist_name));
+  const albums = new Set(tracks.map((track) => track.album_name || ''));
   const by =
     albums.size === 1 && tracks[0].album_name
       ? `${tracks[0].album_name} · ${[...artists][0]}`
       : artists.size === 1
         ? [...artists][0]
-        : `${artists.size} artists`;
-  return { title: `${tracks.length} songs`, by };
+        : i18nT('common.playlists.artistsCount', {
+            count: artists.size,
+            defaultValue: '{{count}} artists',
+          });
+  return {
+    title: i18nT('common.playlists.trackCount', {
+      count: tracks.length,
+      defaultValue_one: '{{count}} song',
+      defaultValue_other: '{{count}} songs',
+    }),
+    by,
+  };
 }
 
 /** the row's right side: a tick when it already has all of them, a count
@@ -369,6 +423,7 @@ export function memberState(
 
 function Picker({ request }: { request: Request }) {
   const { send } = request;
+  const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const pos = usePopoverPosition({ top: request.top, left: request.left }, ref);
   const [playlists, setPlaylists] = useState<UserPlaylistSummary[] | null>(null);
@@ -419,10 +474,15 @@ function Picker({ request }: { request: Request }) {
       try {
         await addAndReport(playlist, request.tracks);
       } catch (err) {
-        window.showToast?.(err instanceof Error ? err.message : 'Failed to add', 'error');
+        window.showToast?.(
+          err instanceof Error
+            ? err.message
+            : t('common.playlists.addFailed', { defaultValue: 'Failed to add' }),
+          'error',
+        );
       }
     },
-    [request.tracks, send],
+    [request.tracks, send, t],
   );
 
   // a ticked playlist already has every one of them, so a click takes them out
@@ -432,12 +492,23 @@ function Picker({ request }: { request: Request }) {
       closeAddToPlaylist();
       try {
         await removeSongsFromUserPlaylist(playlist.id, request.tracks);
-        window.showToast?.(`Removed from ${playlist.name}`, 'success');
+        window.showToast?.(
+          t('common.playlists.removedFrom', {
+            defaultValue: 'Removed from {{name}}',
+            name: playlist.name,
+          }),
+          'success',
+        );
       } catch (err) {
-        window.showToast?.(err instanceof Error ? err.message : 'Failed to remove', 'error');
+        window.showToast?.(
+          err instanceof Error
+            ? err.message
+            : t('common.playlists.removeFailed', { defaultValue: 'Failed to remove' }),
+          'error',
+        );
       }
     },
-    [request.tracks],
+    [request.tracks, t],
   );
 
   const create = useCallback(async () => {
@@ -453,12 +524,24 @@ function Picker({ request }: { request: Request }) {
       }
       await createUserPlaylist(name, request.tracks);
       closeAddToPlaylist();
-      window.showToast?.(`Made ${name} with ${describe(request.tracks)} in it`, 'success');
+      window.showToast?.(
+        t('common.playlists.madeWith', {
+          defaultValue: 'Made {{name}} with {{what}} in it',
+          name,
+          what: describe(request.tracks),
+        }),
+        'success',
+      );
     } catch (err) {
       setSaving(false);
-      window.showToast?.(err instanceof Error ? err.message : 'Failed to make playlist', 'error');
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : t('common.playlists.makeFailed', { defaultValue: 'Failed to make playlist' }),
+        'error',
+      );
     }
-  }, [newName, request.tracks, send]);
+  }, [newName, request.tracks, send, t]);
 
   const likedRow = (playlists ?? []).find((p) => p.liked);
   const liked = likedRow ? memberState(likedRow.id, membership) === 'all' : false;
@@ -469,15 +552,21 @@ function Picker({ request }: { request: Request }) {
     try {
       if (liked) {
         await unlikeSongs(request.tracks);
-        window.showToast?.('Removed from Liked Songs', 'success');
+        window.showToast?.(
+          t('common.playlists.removedFromLiked', { defaultValue: 'Removed from Liked Songs' }),
+          'success',
+        );
       } else {
         const result = await likeSongs(request.tracks);
-        window.showToast?.('Added to Liked Songs', 'success');
+        window.showToast?.(
+          t('common.playlists.addedToLiked', { defaultValue: 'Added to Liked Songs' }),
+          'success',
+        );
         if (!likedRow) {
           setPlaylists((list) => [
             {
               id: result.id,
-              name: 'Liked Songs',
+              name: t('common.playlists.likedSongs', { defaultValue: 'Liked Songs' }),
               track_count: result.track_count,
               liked: true,
             },
@@ -488,13 +577,17 @@ function Picker({ request }: { request: Request }) {
       setMembership(await fetchMembership(request.tracks));
     } catch (err) {
       window.showToast?.(
-        err instanceof Error ? err.message : 'Could not update Liked Songs',
+        err instanceof Error
+          ? err.message
+          : t('common.playlists.likedUpdateFailed', {
+              defaultValue: 'Could not update Liked Songs',
+            }),
         'error',
       );
     } finally {
       setLiking(false);
     }
-  }, [liked, likedRow, request.tracks]);
+  }, [liked, likedRow, request.tracks, t]);
 
   // Liked Songs is the heart up top, not a row, unless songs are being sent
   const own = (playlists ?? []).filter((p) => (send ? p.id !== send.not : !p.liked));
@@ -502,6 +595,14 @@ function Picker({ request }: { request: Request }) {
   const shown = own.filter((p) => !needle || p.name.toLowerCase().includes(needle));
   const art = subjectArt(request.tracks);
   const subject = subjectLines(request.tracks);
+  const verbLabel = send
+    ? send.verb === 'Copy'
+      ? t('common.playlists.verbCopy', { defaultValue: 'Copy' })
+      : t('common.playlists.verbMove', { defaultValue: 'Move' })
+    : '';
+  const likeLabel = liked
+    ? t('common.playlists.removeFromLiked', { defaultValue: 'Remove from Liked Songs' })
+    : t('common.playlists.addToLiked', { defaultValue: 'Add to Liked Songs' });
 
   return (
     <div
@@ -509,7 +610,14 @@ function Picker({ request }: { request: Request }) {
       className={styles.picker}
       style={{ top: `${pos.top}px`, left: `${pos.left}px`, width: `${PICKER_WIDTH}px` }}
       role="dialog"
-      aria-label={send ? `${send.verb} to playlist` : 'Add to playlist'}
+      aria-label={
+        send
+          ? t('common.playlists.sendToPlaylist', {
+              defaultValue: '{{verb}} to playlist',
+              verb: verbLabel,
+            })
+          : t('common.playlists.addToPlaylist', { defaultValue: 'Add to playlist' })
+      }
       tabIndex={-1}
       data-popover-layer=""
     >
@@ -528,7 +636,11 @@ function Picker({ request }: { request: Request }) {
           </span>
         )}
         <span className={styles.headText}>
-          <span className={styles.eyebrow}>{send ? `${send.verb} to` : 'Add to playlist'}</span>
+          <span className={styles.eyebrow}>
+            {send
+              ? t('common.playlists.sendTo', { defaultValue: '{{verb}} to', verb: verbLabel })
+              : t('common.playlists.addToPlaylist', { defaultValue: 'Add to playlist' })}
+          </span>
           <span className={styles.subject}>{subject.title}</span>
           <span className={styles.by}>{subject.by}</span>
         </span>
@@ -537,8 +649,8 @@ function Picker({ request }: { request: Request }) {
           hidden={Boolean(send)}
           className={`${styles.heart}${liked ? ` ${styles.hearted}` : ''}`}
           aria-pressed={liked}
-          aria-label={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
-          title={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+          aria-label={likeLabel}
+          title={likeLabel}
           disabled={liking || membership === null}
           onClick={() => void toggleLike()}
         >
@@ -551,8 +663,8 @@ function Picker({ request }: { request: Request }) {
           <input
             className={styles.searchInput}
             type="search"
-            placeholder="Find a playlist"
-            aria-label="Find a playlist"
+            placeholder={t('common.playlists.findPlaylist', { defaultValue: 'Find a playlist' })}
+            aria-label={t('common.playlists.findPlaylist', { defaultValue: 'Find a playlist' })}
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -570,9 +682,15 @@ function Picker({ request }: { request: Request }) {
             <PlusIcon />
           </span>
           <span className={styles.rowText}>
-            <span className={styles.name}>New playlist</span>
+            <span className={styles.name}>
+              {t('common.playlists.newPlaylist', { defaultValue: 'New playlist' })}
+            </span>
             <span className={styles.count}>
-              start one with {request.tracks.length === 1 ? 'this song' : 'these songs'}
+              {request.tracks.length === 1
+                ? t('common.playlists.startWithSong', { defaultValue: 'start one with this song' })
+                : t('common.playlists.startWithSongs', {
+                    defaultValue: 'start one with these songs',
+                  })}
             </span>
           </span>
         </button>
@@ -588,26 +706,45 @@ function Picker({ request }: { request: Request }) {
             className={styles.createInput}
             autoFocus
             maxLength={200}
-            placeholder="Name your playlist"
-            aria-label="New playlist name"
+            placeholder={t('common.playlists.nameYourPlaylist', {
+              defaultValue: 'Name your playlist',
+            })}
+            aria-label={t('common.playlists.newPlaylistName', {
+              defaultValue: 'New playlist name',
+            })}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
           />
           <button type="submit" className={styles.createBtn} disabled={saving || !newName.trim()}>
-            Create
+            {t('common.playlists.create', { defaultValue: 'Create' })}
           </button>
         </form>
       )}
-      {own.length > 0 && <div className={styles.section}>Your playlists</div>}
+      {own.length > 0 && (
+        <div className={styles.section}>
+          {t('common.playlists.yourPlaylists', { defaultValue: 'Your playlists' })}
+        </div>
+      )}
       <div className={styles.list}>
         {error ? (
           <div className={styles.note}>{error}</div>
         ) : playlists === null ? (
-          <div className={styles.note}>Loading your playlists…</div>
+          <div className={styles.note}>
+            {t('common.playlists.loadingPlaylists', { defaultValue: 'Loading your playlists…' })}
+          </div>
         ) : own.length === 0 ? (
-          <div className={styles.note}>No playlists yet. Make one above.</div>
+          <div className={styles.note}>
+            {t('common.playlists.noPlaylistsYet', {
+              defaultValue: 'No playlists yet. Make one above.',
+            })}
+          </div>
         ) : shown.length === 0 ? (
-          <div className={styles.note}>No playlist matches “{query.trim()}”.</div>
+          <div className={styles.note}>
+            {t('common.playlists.noPlaylistMatch', {
+              defaultValue: 'No playlist matches “{{query}}”.',
+              query: query.trim(),
+            })}
+          </div>
         ) : (
           shown.map((p) => {
             // a playlist that has them all can still be picked to send to
@@ -619,7 +756,14 @@ function Picker({ request }: { request: Request }) {
                 type="button"
                 className={`${styles.row}${state === 'all' ? ` ${styles.rowIn}` : ''}`}
                 disabled={saving}
-                title={state === 'all' ? `Already in ${p.name}. Click to take it out` : undefined}
+                title={
+                  state === 'all'
+                    ? t('common.playlists.alreadyInClickOut', {
+                        defaultValue: 'Already in {{name}}. Click to take it out',
+                        name: p.name,
+                      })
+                    : undefined
+                }
                 onClick={() => void (state === 'all' ? untick(p) : pick(p))}
               >
                 <PlaylistCover playlist={p} />
@@ -627,19 +771,37 @@ function Picker({ request }: { request: Request }) {
                   <span className={styles.name}>{p.name}</span>
                   <span className={styles.count}>
                     {state === 'some'
-                      ? `${have} of ${membership?.total} already in`
-                      : `${p.track_count} song${p.track_count === 1 ? '' : 's'}${
-                          p.shared && p.owner_name ? ` · ${p.owner_name}’s` : ''
-                        }`}
+                      ? t('common.playlists.someOfTotal', {
+                          defaultValue: '{{have}} of {{total}} already in',
+                          have,
+                          total: membership?.total,
+                        })
+                      : p.shared && p.owner_name
+                        ? t('common.playlists.trackCountShared', {
+                            count: p.track_count,
+                            owner: p.owner_name,
+                            defaultValue_one: '{{count}} song · {{owner}}’s',
+                            defaultValue_other: '{{count}} songs · {{owner}}’s',
+                          })
+                        : t('common.playlists.trackCount', {
+                            count: p.track_count,
+                            defaultValue_one: '{{count}} song',
+                            defaultValue_other: '{{count}} songs',
+                          })}
                   </span>
                 </span>
                 {state === 'all' ? (
-                  <span className={styles.tick} aria-label="Already in this playlist">
+                  <span
+                    className={styles.tick}
+                    aria-label={t('common.playlists.alreadyInThisPlaylist', {
+                      defaultValue: 'Already in this playlist',
+                    })}
+                  >
                     <CheckIcon />
                   </span>
                 ) : (
                   <span className={styles.go} aria-hidden="true">
-                    {send?.verb ?? 'Add'}
+                    {send ? verbLabel : t('common.playlists.add', { defaultValue: 'Add' })}
                   </span>
                 )}
               </button>

@@ -4,6 +4,8 @@
  * back as a preview; nothing changes on the playlist until applyCoverArt.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface CoverArtVibe {
   name: string;
   genres: string[];
@@ -40,7 +42,11 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(url, init);
   } catch {
-    throw new CoverArtError("Couldn't reach SoulSync. Try again.");
+    throw new CoverArtError(
+      i18nT('common.playlists.coverArtUnreachable', {
+        defaultValue: "Couldn't reach SoulSync. Try again.",
+      }),
+    );
   }
   let data: (T & { error?: string; retry_after?: number }) | null = null;
   try {
@@ -50,7 +56,14 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok || !data || data.error) {
     const wait = typeof data?.retry_after === 'number' ? data.retry_after : null;
-    throw new CoverArtError(data?.error || `Request failed (${response.status})`, wait);
+    throw new CoverArtError(
+      data?.error ||
+        i18nT('common.playlists.requestFailed', {
+          defaultValue: 'Request failed ({{status}})',
+          status: response.status,
+        }),
+      wait,
+    );
   }
   return data;
 }

@@ -19,6 +19,8 @@
  * checkable form of that list.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /* ── Shapes ───────────────────────────────────────────────────────────────── */
 
 export interface BeatportEnvelope {
@@ -174,7 +176,13 @@ export async function fetchBeatportGenres(
 ): Promise<{ genres?: BeatportGenre[] }> {
   const response = await fetch('/api/beatport/genres', signal ? { signal } : undefined);
   if (!response.ok) {
-    throw new Error(`API returned ${response.status}: ${response.statusText}`);
+    throw new Error(
+      i18nT('sync.beatport.apiReturnedStatus', {
+        defaultValue: 'API returned {{status}}: {{statusText}}',
+        status: response.status,
+        statusText: response.statusText,
+      }),
+    );
   }
   return (await response.json()) as { genres?: BeatportGenre[] };
 }
@@ -211,7 +219,13 @@ export async function fetchBeatportGenreHero(
     signal ? { signal } : undefined,
   );
   if (!response.ok) {
-    throw new Error(`API returned ${response.status}: ${response.statusText}`);
+    throw new Error(
+      i18nT('sync.beatport.apiReturnedStatus', {
+        defaultValue: 'API returned {{status}}: {{statusText}}',
+        status: response.status,
+        statusText: response.statusText,
+      }),
+    );
   }
   return (await response.json()) as BeatportEnvelope & {
     releases?: BeatportRelease[];

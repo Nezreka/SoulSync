@@ -104,24 +104,24 @@ def resting(state: Optional[Dict[str, Any]], now: Optional[float] = None) -> boo
 
 def words(kind: str, source: Any) -> Dict[str, str]:
     """{'text', 'detail'}: the line on the card, and what goes with it"""
-    name = NAMES.get(str(source or ''), 'its service')
-    again = 'Your songs stay. SoulSync looks for it again now and then.'
+    from core.i18n import tr
+
+    name = NAMES.get(str(source or '')) or tr('common.sourceProblem.itsService')
+    again = tr('common.sourceProblem.againDetail')
     if kind == GONE:
-        return {'text': f'Deleted on {name}', 'detail': again}
+        return {'text': tr('common.sourceProblem.deleted', name=name), 'detail': again}
     if kind == PRIVATE:
-        return {'text': f'Private on {name} now',
-                'detail': 'Make it public there to keep it up to date. Your songs stay.'}
+        return {'text': tr('common.sourceProblem.private', name=name),
+                'detail': tr('common.sourceProblem.privateDetail')}
     if kind == HIDDEN:
-        return {'text': f'Deleted or private on {name}', 'detail': again}
+        return {'text': tr('common.sourceProblem.deletedOrPrivate', name=name), 'detail': again}
     if kind == REFUSED:
-        return {'text': f"{name} won't share its songs",
-                'detail': f'{name} only hands over playlists you own or help edit. Add it again by its link, '
-                          'or copy it into one of your own there. Your songs stay.'}
+        return {'text': tr('common.sourceProblem.refused', name=name),
+                'detail': tr('common.sourceProblem.refusedDetail', name=name)}
+    signed_out = tr('common.sourceProblem.signedOutDetail')
     if source == 'ytmusic':
-        return {'text': 'Add your YouTube cookies again',
-                'detail': "It can't be refreshed until then. Your songs stay."}
-    return {'text': f'Sign in to {name} again',
-            'detail': "It can't be refreshed until then. Your songs stay."}
+        return {'text': tr('common.sourceProblem.cookiesAgain'), 'detail': signed_out}
+    return {'text': tr('common.sourceProblem.signInAgain', name=name), 'detail': signed_out}
 
 
 def _iso(at: Any) -> Optional[str]:

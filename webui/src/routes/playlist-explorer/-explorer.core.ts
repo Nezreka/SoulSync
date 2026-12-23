@@ -9,6 +9,8 @@
  * Line references are to the pre-port `webui/static/pages-extra.js`.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type {
   ExplorerAlbum,
   ExplorerArtist,
@@ -19,25 +21,26 @@ import type {
 // ── Picker cards ──────────────────────────────────────────────────────────
 
 /** _explorerLoadPlaylists (:74) — the tab labels; anything unlisted is Title-cased. */
-const SOURCE_NAMES: Record<string, string> = {
-  spotify: 'Spotify',
-  tidal: 'Tidal',
-  deezer: 'Deezer',
-  youtube: 'YouTube',
-  beatport: 'Beatport',
-  file: 'File',
-  other: 'Other',
+const SOURCE_NAMES: Record<string, () => string> = {
+  spotify: () => 'Spotify',
+  tidal: () => 'Tidal',
+  deezer: () => 'Deezer',
+  youtube: () => 'YouTube',
+  beatport: () => 'Beatport',
+  file: () => i18nT('sync.explorer.sourceFile', { defaultValue: 'File' }),
+  other: () => i18nT('sync.explorer.sourceOther', { defaultValue: 'Other' }),
   // the tabs showed raw ids like Spotify_public and Soulsync_discovery (#1909)
-  spotify_public: 'Spotify Link',
-  itunes_link: 'iTunes Link',
-  listenbrainz: 'ListenBrainz',
-  lastfm: 'Last.fm',
-  qobuz: 'Qobuz',
-  metasync: 'MetaSync',
-  soulsync: 'SoulSync',
-  soulsync_discovery: 'SoulSync Discovery',
-  soulsync_smart: 'Smart playlists',
-  soulsync_mix: 'Your mixes',
+  spotify_public: () => i18nT('sync.explorer.sourceSpotifyLink', { defaultValue: 'Spotify Link' }),
+  itunes_link: () => i18nT('sync.explorer.sourceItunesLink', { defaultValue: 'iTunes Link' }),
+  listenbrainz: () => 'ListenBrainz',
+  lastfm: () => 'Last.fm',
+  qobuz: () => 'Qobuz',
+  metasync: () => 'MetaSync',
+  soulsync: () => 'SoulSync',
+  soulsync_discovery: () => 'SoulSync Discovery',
+  soulsync_smart: () =>
+    i18nT('sync.explorer.sourceSmartPlaylists', { defaultValue: 'Smart playlists' }),
+  soulsync_mix: () => i18nT('sync.explorer.sourceYourMixes', { defaultValue: 'Your mixes' }),
 };
 
 export function explorerSourceKey(playlist: MirroredPlaylist): string {
@@ -45,7 +48,7 @@ export function explorerSourceKey(playlist: MirroredPlaylist): string {
 }
 
 export function explorerSourceLabel(source: string): string {
-  if (SOURCE_NAMES[source]) return SOURCE_NAMES[source];
+  if (SOURCE_NAMES[source]) return SOURCE_NAMES[source]();
   return source
     .split('_')
     .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : w))
@@ -136,36 +139,77 @@ export function explorerCardView(playlist: MirroredPlaylist): ExplorerCardView {
 
   let badge: ExplorerBadge | null = null;
   if (inLibrary > 0 && inLibrary >= total * 0.8) {
-    badge = { kind: 'downloaded', title: 'Most tracks in library', text: '✓' };
+    badge = {
+      kind: 'downloaded',
+      title: i18nT('sync.explorer.badgeMostInLibrary', { defaultValue: 'Most tracks in library' }),
+      text: '✓',
+    };
   } else if (wasExplored) {
-    badge = { kind: 'explored', title: 'Already explored', text: '✓' };
+    badge = {
+      kind: 'explored',
+      title: i18nT('sync.explorer.badgeAlreadyExplored', { defaultValue: 'Already explored' }),
+      text: '✓',
+    };
   } else if (wishlisted > 0) {
-    badge = { kind: 'wishlisted', title: 'Tracks wishlisted', text: '♥' };
+    badge = {
+      kind: 'wishlisted',
+      title: i18nT('sync.explorer.badgeTracksWishlisted', { defaultValue: 'Tracks wishlisted' }),
+      text: '♥',
+    };
   } else if (isFullyDiscovered) {
-    badge = { kind: 'ready', title: 'Ready to explore', text: '★' };
+    badge = {
+      kind: 'ready',
+      title: i18nT('sync.explorer.badgeReadyToExplore', { defaultValue: 'Ready to explore' }),
+      text: '★',
+    };
   } else if (!isReady) {
-    badge = { kind: 'needs-discovery', title: `Needs discovery (${pct}%)`, text: `${pct}%` };
+    badge = {
+      kind: 'needs-discovery',
+      title: i18nT('sync.explorer.badgeNeedsDiscovery', {
+        defaultValue: 'Needs discovery ({{pct}}%)',
+        pct,
+      }),
+      text: `${pct}%`,
+    };
   }
 
   let metaText: string;
   let metaClass: ExplorerCardView['metaClass'];
   if (isFullyDiscovered) {
-    metaText = 'Fully discovered';
+    metaText = i18nT('sync.explorer.fullyDiscovered', { defaultValue: 'Fully discovered' });
     metaClass = 'explorer-picker-discovered';
   } else if (isReady) {
-    metaText = `${pct}% discovered`;
+    metaText = i18nT('sync.explorer.pctDiscovered', {
+      defaultValue: '{{pct}}% discovered',
+      pct,
+    });
     metaClass = null;
   } else {
-    metaText = `${pct}% discovered`;
+    metaText = i18nT('sync.explorer.pctDiscovered', {
+      defaultValue: '{{pct}}% discovered',
+      pct,
+    });
     metaClass = 'explorer-picker-not-ready';
   }
 
   const statusParts: { className: string; text: string }[] = [];
   if (inLibrary > 0) {
-    statusParts.push({ className: 'explorer-picker-in-library', text: `${inLibrary} in library` });
+    statusParts.push({
+      className: 'explorer-picker-in-library',
+      text: i18nT('sync.explorer.inLibraryCount', {
+        defaultValue: '{{count}} in library',
+        count: inLibrary,
+      }),
+    });
   }
   if (wishlisted > 0) {
-    statusParts.push({ className: 'explorer-picker-wishlisted', text: `${wishlisted} wishlisted` });
+    statusParts.push({
+      className: 'explorer-picker-wishlisted',
+      text: i18nT('sync.explorer.wishlistedCount', {
+        defaultValue: '{{count}} wishlisted',
+        count: wishlisted,
+      }),
+    });
   }
 
   return {
@@ -251,9 +295,11 @@ export function isRealAlbumId(id: string): boolean {
 
 /** explorerToggleArtist (:475), explorerAddToWishlist (:667) — the type pill. */
 export function explorerAlbumTypeLabel(albumType: string | null | undefined): string {
-  if (albumType === 'single') return 'Single';
-  if (albumType === 'ep') return 'EP';
-  return 'Album';
+  if (albumType === 'single') {
+    return i18nT('sync.explorer.albumTypeSingle', { defaultValue: 'Single' });
+  }
+  if (albumType === 'ep') return i18nT('sync.explorer.albumTypeEp', { defaultValue: 'EP' });
+  return i18nT('sync.explorer.albumTypeAlbum', { defaultValue: 'Album' });
 }
 
 /** _formatDuration (:542) — blank rather than "0:00" when the API omits the duration. */
@@ -276,14 +322,25 @@ export function explorerBuildProgress(
   totalArtists: number,
 ): { pct: number; text: string } {
   const pct = totalArtists > 0 ? Math.round((artistCount / totalArtists) * 100) : 0;
-  return { pct, text: `Discovering artists... ${artistCount} of ${totalArtists}` };
+  return {
+    pct,
+    text: i18nT('sync.explorer.discoveringArtists', {
+      defaultValue: 'Discovering artists... {{count}} of {{total}}',
+      count: artistCount,
+      total: totalArtists,
+    }),
+  };
 }
 
 // ── Selection ─────────────────────────────────────────────────────────────
 
 /** _explorerUpdateCount (:621) — "0 albums selected". */
 export function explorerSelectionLabel(count: number): string {
-  return `${count} album${count !== 1 ? 's' : ''} selected`;
+  return i18nT('sync.explorer.selectionLabel', {
+    count,
+    defaultValue_one: '{{count}} album selected',
+    defaultValue_other: '{{count}} albums selected',
+  });
 }
 
 /**

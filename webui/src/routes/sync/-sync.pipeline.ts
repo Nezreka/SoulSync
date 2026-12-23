@@ -15,6 +15,8 @@
  * even the phase alone (2445-2449).
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** The pipeline_state the run/status endpoints return. */
 export interface MirroredPipelineState {
   status?: string;
@@ -29,7 +31,9 @@ export interface MirroredPipelineState {
 export const PIPELINE_STARTING_STATE: MirroredPipelineState = {
   status: 'running',
   progress: 0,
-  phase: 'Starting pipeline...',
+  get phase() {
+    return i18nT('sync.pipeline.starting', { defaultValue: 'Starting pipeline...' });
+  },
 };
 
 /** The status poll's cadence (2524). */
@@ -111,14 +115,28 @@ export function pipelineTickOutcome(
   if (state.status === 'finished') {
     return {
       terminal: true,
-      toast: { message: `Auto-Sync complete for ${name}`, type: 'success' },
+      toast: {
+        message: i18nT('sync.pipeline.complete', {
+          defaultValue: 'Auto-Sync complete for {{name}}',
+          name,
+        }),
+        type: 'success',
+      },
       reload: true,
     };
   }
   if (state.status === 'error' || state.status === 'skipped') {
     return {
       terminal: true,
-      toast: { message: state.error || `Pipeline stopped for ${name}`, type: 'error' },
+      toast: {
+        message:
+          state.error ||
+          i18nT('sync.pipeline.stopped', {
+            defaultValue: 'Pipeline stopped for {{name}}',
+            name,
+          }),
+        type: 'error',
+      },
       reload: true,
     };
   }
@@ -130,12 +148,18 @@ export function pipelineTickOutcome(
 
 /** The toast a thrown status tick raises, then the poller stops (2521-2523). */
 export function pipelineStatusErrorToast(message: string): string {
-  return `Pipeline status error: ${message}`;
+  return i18nT('sync.pipeline.statusError', {
+    defaultValue: 'Pipeline status error: {{message}}',
+    message,
+  });
 }
 
 /** The toast a successful start raises (2477). */
 export function pipelineStartedToast(name: string): string {
-  return `Auto-Sync started for ${name}`;
+  return i18nT('sync.pipeline.started', {
+    defaultValue: 'Auto-Sync started for {{name}}',
+    name,
+  });
 }
 
 /* ── Response parsing (parseMirroredPipelineResponse, 2358-2375) ──────────── */
@@ -169,7 +193,12 @@ export function pipelineResponseError(
     try {
       data = JSON.parse(text) as { error?: string };
     } catch {
-      return status === 404 ? PIPELINE_ROUTES_MISSING : fallback;
+      return status === 404
+        ? i18nT('sync.pipeline.routesMissing', {
+            defaultValue:
+              'Auto-Sync endpoint not found. Restart the SoulSync server so the new backend routes load.',
+          })
+        : fallback;
     }
   }
   if (!ok || data.error) return data.error || fallback;
@@ -185,13 +214,17 @@ export function pipelineResponseError(
  */
 export function sourceRefLabel(source: string | null | undefined): string {
   return source === 'spotify_public' || source === 'youtube'
-    ? 'original playlist URL'
-    : 'original playlist ID or URL';
+    ? i18nT('sync.pipeline.sourceRefUrlLabel', { defaultValue: 'original playlist URL' })
+    : i18nT('sync.pipeline.sourceRefIdLabel', { defaultValue: 'original playlist ID or URL' });
 }
 
 /** The prompt's question (2414). */
 export function sourceRefPrompt(source: string | null | undefined, name: string): string {
-  return `Update ${sourceRefLabel(source)} for "${name}"`;
+  return i18nT('sync.pipeline.sourceRefPrompt', {
+    defaultValue: 'Update {{label}} for "{{name}}"',
+    label: sourceRefLabel(source),
+    name,
+  });
 }
 
 /** Submitting an empty value is rejected client-side (2418). */
@@ -199,6 +232,22 @@ export const SOURCE_REF_REQUIRED = 'Source link or ID is required';
 
 export const SOURCE_REF_FAILED = 'Failed to update source reference';
 
+/** The two source-reference messages as the reader's language. */
+export function sourceRefRequiredText(): string {
+  return i18nT('sync.pipeline.sourceRefRequired', {
+    defaultValue: 'Source link or ID is required',
+  });
+}
+
+export function sourceRefFailedText(): string {
+  return i18nT('sync.pipeline.sourceRefFailed', {
+    defaultValue: 'Failed to update source reference',
+  });
+}
+
 export function sourceRefUpdatedToast(name: string): string {
-  return `Updated source for ${name}`;
+  return i18nT('sync.pipeline.sourceRefUpdatedToast', {
+    defaultValue: 'Updated source for {{name}}',
+    name,
+  });
 }

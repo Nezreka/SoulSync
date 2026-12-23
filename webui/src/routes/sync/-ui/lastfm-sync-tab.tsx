@@ -9,33 +9,49 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { fetchLastfmRadios, unwrapJspfPlaylist } from '../-sync.lb-tabs';
 import { LbImportList } from './lb-sync-tab';
 
 export function LastfmSyncTab() {
+  const { t } = useTranslation();
   const [playlists, setPlaylists] = useState<unknown[] | null>(null);
-  const [placeholder, setPlaceholder] = useState('🔄 Loading Last.fm Radio playlists...');
+  const [placeholder, setPlaceholder] = useState<
+    | { kind: 'loading' }
+    | { kind: 'serverError'; error: string }
+    | { kind: 'error'; message: string }
+  >({ kind: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
-    setPlaceholder('🔄 Loading Last.fm Radio playlists...');
+    setPlaceholder({ kind: 'loading' });
     setPlaylists(null);
     setRefreshing(true);
     try {
       const { playlists: radios, error } = await fetchLastfmRadios();
       if (error) {
-        setPlaceholder(`❌ ${error}`);
+        setPlaceholder({ kind: 'serverError', error });
         return;
       }
       setPlaylists(radios);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'unknown error';
-      setPlaceholder(`❌ Error loading Last.fm radios: ${message}`);
-      window.showToast?.(`Error loading Last.fm radios: ${message}`, 'error');
+      const message =
+        err instanceof Error
+          ? err.message
+          : t('sync.tabs.unknownError', { defaultValue: 'unknown error' });
+      setPlaceholder({ kind: 'error', message });
+      window.showToast?.(
+        t('sync.tabs.errorLoadingLastfm', {
+          defaultValue: 'Error loading Last.fm radios: {{message}}',
+          message,
+        }),
+        'error',
+      );
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -44,15 +60,29 @@ export function LastfmSyncTab() {
   const cards = (playlists ?? []).map((entry) =>
     unwrapJspfPlaylist(
       entry,
-      { title: 'Last.fm Radio', creator: 'Last.fm' },
+      {
+        title: t('sync.tabs.lastfmRadioFallback', { defaultValue: 'Last.fm Radio' }),
+        creator: 'Last.fm',
+      },
       { nameFallback: false },
     ),
   );
+  const placeholderText =
+    placeholder.kind === 'loading'
+      ? t('sync.tabs.loadingLastfm', { defaultValue: '🔄 Loading Last.fm Radio playlists...' })
+      : placeholder.kind === 'serverError'
+        ? t('sync.tabs.errorWithIcon', { defaultValue: '❌ {{error}}', error: placeholder.error })
+        : t('sync.tabs.errorLoadingLastfmPlaceholder', {
+            defaultValue: '❌ Error loading Last.fm radios: {{message}}',
+            message: placeholder.message,
+          });
 
   return (
     <div>
       <div className="playlist-header">
-        <h3>Your Last.fm Radio Playlists</h3>
+        <h3>
+          {t('sync.tabs.yourLastfmPlaylists', { defaultValue: 'Your Last.fm Radio Playlists' })}
+        </h3>
         <button
           type="button"
           className="refresh-button lastfm"
@@ -60,15 +90,20 @@ export function LastfmSyncTab() {
           disabled={refreshing}
           onClick={() => void load()}
         >
-          {refreshing ? '🔄 Loading...' : '🔄 Refresh'}
+          {refreshing
+            ? t('sync.tabs.loading', { defaultValue: '🔄 Loading...' })
+            : t('sync.tabs.refresh', { defaultValue: '🔄 Refresh' })}
         </button>
       </div>
       <div className="playlist-scroll-container">
         {playlists === null || cards.length === 0 ? (
           <div className="playlist-placeholder">
             {playlists === null
-              ? placeholder
-              : 'No Last.fm Radio playlists yet. Generate one from the Discover page by picking a seed track.'}
+              ? placeholderText
+              : t('sync.tabs.noLastfmRadios', {
+                  defaultValue:
+                    'No Last.fm Radio playlists yet. Generate one from the Discover page by picking a seed track.',
+                })}
           </div>
         ) : (
           <LbImportList cards={cards} glyph="📻" idPrefix="lastfm-sync-card" />
