@@ -266,7 +266,12 @@ describe('everything in one file', () => {
     serve(state);
     const page = render(<WholeBackup shown />);
     expect(await screen.findByText('backup 12 files · now 3')).toBeInTheDocument();
-    expect(screen.getByText(/They go in \/data\/games_saves/)).toBeInTheDocument();
+    // "they" are the saves: right under them, not under the pictures
+    const note = screen.getByText(/They go in \/data\/games_saves/);
+    const after = (el: HTMLElement) =>
+      note.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(after(screen.getByText('In-game saves'))).toBeFalsy();
+    expect(after(screen.getByText('Profile pictures'))).toBeTruthy();
     expect(screen.queryByText(/The ones on this server stay/)).toBeNull();
     page.unmount();
 

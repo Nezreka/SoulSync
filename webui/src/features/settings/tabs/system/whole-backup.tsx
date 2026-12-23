@@ -536,6 +536,15 @@ export function WholeBackup({ shown }: { shown: boolean }) {
   );
 }
 
+function FilesRow({ files: { label, incoming, current } }: { files: BundleFiles }) {
+  return (
+    <Row
+      label={label}
+      help={`backup ${incoming} file${incoming === 1 ? '' : 's'} · now ${current}`}
+    />
+  );
+}
+
 function PlanView({
   job,
   busy,
@@ -560,17 +569,14 @@ function PlanView({
       {plan.databases.map((d) => (
         <Row key={d.name} label={d.label} help={dbLine(d)} />
       ))}
-      {[...(plan.saves ? [plan.saves] : []), ...plan.artwork].map((a) => (
-        <Row
-          key={a.name}
-          label={a.label}
-          help={`backup ${a.incoming} file${a.incoming === 1 ? '' : 's'} · now ${a.current}`}
-        />
-      ))}
+      {plan.saves ? <FilesRow files={plan.saves} /> : null}
       {plan.saves?.note ? <Note>{plan.saves.note}</Note> : null}
       {!plan.saves && plan.databases.some((d) => d.name === 'games') && plan.kind === 'bundle' ? (
         <Note info>The backup has no in-game saves. The ones on this server stay as they are.</Note>
       ) : null}
+      {plan.artwork.map((a) => (
+        <FilesRow key={a.name} files={a} />
+      ))}
       {plan.key ? (
         plan.key.warn ? (
           <Note>{plan.key.message}</Note>
