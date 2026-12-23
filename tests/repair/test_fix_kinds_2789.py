@@ -221,6 +221,22 @@ def test_a_photo_found_by_name_only_waits_for_someone_to_look_2888():
     assert len(w._pending_fixable_ids(safe_only=False)) == 2
 
 
+def test_a_split_whose_artist_is_a_guess_waits_for_someone_to_look():
+    """most of the files, or Various Artists for three names: the whole album
+    is filed by it. one the provider names, and a tag that differs from the
+    library, go along. an older finding never said which it was"""
+    w = _worker(_Config())
+    for entity, details in (('lib2:1', '{"folder_split": true, "guessed_owner": true}'),
+                            ('lib2:2', '{"folder_split": true, "guessed_owner": false}'),
+                            ('lib2:3', '{"folder_split": true}'), ('lib2:4', '{}')):
+        w.db._conn.execute(
+            "INSERT INTO repair_findings (job_id, finding_type, entity_id, details_json)"
+            " VALUES ('album_tag_consistency', 'album_tag_inconsistency', ?, ?)", (entity, details))
+    assert [w.db._conn.execute("SELECT entity_id FROM repair_findings WHERE id=?", (i,)).fetchone()[0]
+            for i in w._pending_fixable_ids(safe_only=True)] == ['lib2:2', 'lib2:4']
+    assert len(w._pending_fixable_ids(safe_only=False)) == 4
+
+
 def test_a_switched_on_download_joins_and_a_switched_off_tag_type_leaves():
     w = _worker(_Config({AUTO_FIX_CONFIG_KEY: {'quality_below_cutoff': True,
                                                'missing_lyrics': False,

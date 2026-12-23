@@ -163,6 +163,25 @@ wrong, kept "Various Artists" in the file, and the tag check reported
 artist page, the folder planner, the stats). Now the catalogue is put right
 once and every reader, Re-tag included, agrees with it.
 
+The same circle existed once more. Album Tag Consistency found the files of
+one release under several album artists and wrote its guess ("Various
+Artists") into the files; the library still said the performer, so Re-tag
+wrote the performer back and the finding returned. The rule now: **whose
+release it is gets answered in the library, by the release's own provider or a
+person, and the files only ever follow.** The import asks the same kernel
+before it makes an album row (`release_credit.album_of_release`), so a song
+from a soundtrack no longer opens a second album under its singer.
+
+| Who | Part |
+|---|---|
+| Import, wishlist add | one row per provider release, whoever leads the song |
+| Release repair | puts existing rows right: the provider's word, then the files' |
+| Album Tag Consistency | reports files that disagree; its guess is a suggestion for a person |
+| Duplicate Detector | joins rows its provider lists as the same recordings |
+| Re-tag | writes the album artist a source vouches for over anything, else keeps a real name (#800); with "fill missing" the difference is a finding |
+| Reorganize | moves the files to where the library files the release |
+| Use File Tags | the other direction, with Re-tag's own idea of a difference |
+
 ## 🔒 The lock: one gate for every automated change
 
 A lock (#2046, the lock on an album or artist page) is "I reviewed this,
@@ -240,7 +259,7 @@ Their file writes pass Gate 2 like every other.
 | Album Release Year | asked MusicBrainz about every album on every run, wrote ORIGINALDATE / DATE with its own codec, set the album's year, renamed the album folder itself | the original release date is a catalogue fact (`original_release_date`, new, album and song #2053) the fetchers store (`original_dates`, asked once and kept; `mb_reconcile` when it matches the group). The job asks the fetcher for albums missing it and reports the files behind; Re-tag writes ORIGINALDATE / ORIGINALYEAR. It sets no year and moves no folder | 🟣 this PR |
 | MBID Mismatch | read every file's ids, asked MusicBrainz about every embedded id on every run, stripped / rewrote tags with its own codec | checks the library's recording id once (`mb_recordings`, stored); a wrong id is cleared in the library, Re-tag takes it out of the files (`write_approved(clear=...)`); an album's files with another release id get the library's | 🟣 this PR |
 | Album Tag Consistency (one album) | opened every file, took the majority as the truth and wrote it with its own codec | reads the stored snapshots; the library is the reference (`stored_differences`), applying hands those tags to Re-tag | 🟣 this PR |
-| Album Tag Consistency (a release split over several albums, #2072) | writes the majority's album tags into all their files so a media server shows one album; the library keeps several | unchanged: Re-tag has nothing to write while the library holds several albums. Settling which release they are in the library is its own change | 🚧 to do |
+| Album Tag Consistency (a release split over several albums, #2072) | writes the majority's album tags into all their files so a media server shows one album; the library keeps several | split over several artists: filed under the release's artist in the library, the files follow through Re-tag. Several albums of one artist: unchanged | 🔷 / 🚧 to do |
 | Loudness worker, ReplayGain Filler (#2408) | the worker wrote the ReplayGain it measured with its own call, past album locks (#2046); the Filler's fix wrote into any file its finding named, a hand-tagged one too, outside the file lock Reorganize's mover holds (a bulk run already left locked albums alone) | both measure and keep (`store_measurement`); Re-tag writes it (`write_through_retag`; the Filler's approved finding with `write_approved(['replaygain'])`, over the file's own), under its file lock, album locks and the hand-tagged guards | 🟣 this PR |
 | Compilation Origins | asked MusicBrainz about every compilation every run; wrote the original album into the song's tags with its own call, then the library followed the file | the answer is a stored provider snapshot; the library moves first (Use File Tags' move, handed the reviewed values: the original album under the same artist), then Re-tag writes album, date, numbers and release id, Reorganize files it | 🟣 this PR |
 
@@ -405,8 +424,9 @@ What changes for users, job by job:
   release id, not the majority's (an album the library has no MusicBrainz
   release for is left alone).
 - **Album Tag Consistency** writes the library's album, album artist and
-  release id into one album's files, not the majority's. Its split findings
-  (#2072, one release held as several albums) work as before.
+  release id into one album's files, not the majority's. A release split over
+  several artists is filed under its own artist in the library; only the
+  split over several albums of one artist (#2072) works as before.
 
 - **Compilation Origins** (#2077) moves the songs in the library first, onto
   their original albums under the same artist (it only handles an artist's
@@ -416,7 +436,7 @@ What changes for users, job by job:
 
 Left, files: Album Tag Consistency's split findings (#2072) still write the
 majority's album tags into the files of a release the library holds as
-several albums, so a media server shows one album. Re-tag cannot do that
+several albums of one artist, so a media server shows one album. Re-tag cannot do that
 while the library says several albums; the change is to settle which
 release they are in the library (merging is not it: the two Major Lazer
 "Extended" albums on the dev data are two editions with different

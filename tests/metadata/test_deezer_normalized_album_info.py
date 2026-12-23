@@ -12,6 +12,8 @@ That corrupted dict flows into ``download_discography``
 (``result['album']['album_type']``), the enriched album download, and the
 album import matcher.
 """
+import pytest
+
 from core.metadata.album_tracks import _build_album_info
 from core.metadata.types import Album
 
@@ -89,3 +91,36 @@ def test_deezer_converter_normalized_shape_direct():
     album = Album.from_deezer_dict(_normalized_deezer_ep())
     assert album.album_type == 'ep'
     assert album.total_tracks == 6
+
+
+def _client_answer(source, *, genres=()):
+    """a compilation as the client hands it over: the normalized shape"""
+    return {'id': '60467892', 'name': 'Night Drive (Original Soundtrack)', 'album_type': 'album',
+            'total_tracks': 18, 'release_date': '2018-04-06', 'genres': list(genres),
+            'artists': [{'name': 'The Composer', 'id': '77'}], '_source': source}
+
+
+@pytest.mark.parametrize("genres", [(), ("Rap",)])
+@pytest.mark.parametrize("source", ["deezer", "itunes", "qobuz", "spotify"])
+def test_the_sources_own_artist_and_title_beat_what_the_caller_assumed(source, genres):
+    """a soundtrack opened from a performer's page was filed as the
+    performer's: the converters read the raw keys, found no artist in the
+    normalized answer and took the caller's. it depended on whether the album
+    has genres (with them the converter raised and the old path was right)"""
+    info = _build_album_info(_client_answer(source, genres=genres), '60467892',
+                             album_name='Night Drive', artist_name='Guest Singer', source=source)
+    assert [a['name'] for a in info['artists']] == ['The Composer']
+    assert info['artist_name'] == 'The Composer'
+    assert str(info['artist_id']) == '77'
+    assert info['name'] == 'Night Drive (Original Soundtrack)'
+
+
+def test_a_release_the_caller_has_no_name_for_is_not_called_by_its_id():
+    assert _build_album_info(_client_answer('deezer'), '60467892', source='deezer')['name'] \
+        == 'Night Drive (Original Soundtrack)'
+
+
+def test_the_callers_artist_still_fills_an_answer_that_names_none():
+    answer = {**_client_answer('deezer'), 'artists': [{'name': 'Unknown Artist', 'id': ''}]}
+    info = _build_album_info(answer, '60467892', artist_name='The Composer', source='deezer')
+    assert info['artist_name'] == 'The Composer'
