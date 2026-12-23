@@ -1105,6 +1105,9 @@ class RepairWorker:
         # queued by an automation timer, not by a person: a long pass kept
         # waiting goes before these (_overdue_pass_first)
         self._scheduled_runs: set = set()
+        # the last turn went to a long pass while runs were waiting: the next
+        # one is theirs (_overdue_pass_first)
+        self._pass_went_first = False
 
         # Automation-engine emit hook (set by web_server to engine.emit).
         # Fire-and-forget: repair events power the 'Maintenance Finding
@@ -1797,6 +1800,7 @@ class RepairWorker:
                 self._force_run_queue.remove(job_id)
                 self._background_runs.discard(job_id)
                 getattr(self, '_scheduled_runs', set()).discard(job_id)
+                self._pass_went_first = False
                 return job_id, background, self._force_run_scopes.pop(job_id, None)
         return None
 
@@ -2366,7 +2370,10 @@ class RepairWorker:
 
     def _overdue_pass_first(self) -> bool:
         """give an overdue pass its turn ahead of the queued scheduled runs.
-        A Run Now someone asked for still goes first. Never raises."""
+        A Run Now someone asked for still goes first, and the runs get every
+        second turn: a pass works 45 minutes, so with three of them one had
+        always waited its hour again and no scheduled run ever started.
+        Never raises."""
         try:
             if not self.enabled or self._held or self.db is None:
                 return False
@@ -2378,13 +2385,14 @@ class RepairWorker:
             if self._overdue_pass() is None:
                 return False
             with self._force_run_lock:
-                asked = [j for j in self._force_run_queue
+                waiting = [j for j in self._force_run_queue if self._mine(j)]
+                asked = [j for j in waiting
                          if j not in self._background_runs
-                         and j not in getattr(self, '_scheduled_runs', ())
-                         and self._mine(j)]
-            if asked:
+                         and j not in getattr(self, '_scheduled_runs', ())]
+            if asked or (waiting and getattr(self, '_pass_went_first', False)):
                 return False
             job_id = self._overdue_pass()
+            self._pass_went_first = bool(waiting)
             logger.info("Long pass %s waited over %d min: its turn before the "
                         "scheduled runs", job_id, self.OVERDUE_PASS_SECONDS // 60)
             return self._maybe_continue_pass(only=job_id)
@@ -2576,6 +2584,8 @@ class RepairWorker:
 
         with self._force_run_lock:
             queued = job_id in self._force_run_queue
+            asked_for = queued and job_id not in self._background_runs \
+                and job_id not in getattr(self, '_scheduled_runs', ())
             merged = _merge_scope(self._force_run_scopes.get(job_id), scope, queued)
             if merged:
                 self._force_run_scopes[job_id] = merged
@@ -2585,10 +2595,12 @@ class RepairWorker:
                 self._background_runs.discard(job_id)
             elif not queued:
                 self._background_runs.add(job_id)
-            marked = self.__dict__.setdefault('_scheduled_runs', set())
-            if scheduled and not queued:
+            marked = getattr(self, '_scheduled_runs', None)
+            if marked is None:
+                marked = self._scheduled_runs = set()
+            if scheduled and not asked_for:
                 marked.add(job_id)
-            elif not scheduled:
+            elif not scheduled and not background:
                 marked.discard(job_id)
             if then_fix_safe:
                 self._fix_safe_after.add(job_id)

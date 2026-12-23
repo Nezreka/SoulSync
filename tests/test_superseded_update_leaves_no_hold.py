@@ -95,3 +95,23 @@ def test_the_post_scan_work_keeps_the_heartbeat_going(monkeypatch):
 
     _worker([], during_analyze=slow_analyze)._emit_finished(1, 2, 3, 4, 5)
     assert beats, "no heartbeat while the ANALYZE ran"
+
+
+def test_a_step_that_hangs_is_still_noticed(monkeypatch):
+    """the beat after a scan ends after a while: a step that hangs for good
+    would otherwise keep the update "running", and every later one refused"""
+    beats = []
+    monkeypatch.setattr(dbw, "heartbeat_sink", lambda: beats.append(1))
+    monkeypatch.setattr(DatabaseUpdateWorker, "FINISH_BEAT_SECONDS", -1)
+    real_wait = threading.Event.wait
+    waits = []
+
+    def fast_wait(self, timeout=None):
+        if timeout == 30:
+            waits.append(1)
+            return real_wait(self, 0.01)
+        return real_wait(self, timeout)
+
+    monkeypatch.setattr(threading.Event, "wait", fast_wait)
+    _worker([], during_analyze=lambda: real_wait(threading.Event(), 0.2))._emit_finished(1, 2, 3, 4, 5)
+    assert waits and not beats

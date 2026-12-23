@@ -95,3 +95,47 @@ def test_with_duplicates_off_the_add_decides_as_before(db, monkeypatch):
                         else default)
     db.add_to_wishlist(_track('t1', 'a1'), source_type='playlist')
     assert db.queued_wishlist_twin(_track('t2', 'a2'), 1) is None
+
+
+def test_a_batch_reads_the_wishlist_once(db, monkeypatch):
+    """each scheduled add read every queued song: a quarter second a song at
+    13,600 rows, with a click on the wishlist waiting on the same queue"""
+    from database import music_database as mdb
+    for i in range(120):
+        db.add_to_wishlist(_track(f'q{i}', f'qa{i}', name=f'Song {i}', album=f'Album {i}'), source_type='playlist')
+    read = []
+    real = mdb._wishlist_duplicate_key
+    monkeypatch.setattr(mdb, '_wishlist_duplicate_key', lambda data, allow: read.append(1) or real(data, allow))
+    for i in range(60):
+        assert db.queued_wishlist_twin(_track(f'x{i}', f'xa{i}', name=f'Song {i}', album=f'Album {i}'), 1) is not None
+        assert db.queued_wishlist_twin(_track(f'y{i}', f'ya{i}', name=f'Other {i}'), 1) is None
+    # 120 rows once, then the asked song and its one candidate
+    assert len(read) <= 120 + 60 * 3, len(read)
+
+
+def test_what_changed_since_the_wishlist_was_read_counts(db):
+    db.add_to_wishlist(_track('t1', 'a1'), source_type='playlist')
+    ask = _track('t2', 'a2')
+    assert db.queued_wishlist_twin(ask, 1) is not None
+    # gone from the wishlist (downloaded, or taken off it)
+    with db._get_connection() as conn:
+        conn.execute("DELETE FROM wishlist_tracks")
+        conn.commit()
+    assert db.queued_wishlist_twin(ask, 1) is None
+    # queued again since, and then refreshed under another name
+    db.add_to_wishlist(_track('t3', 'a3'), source_type='playlist')
+    assert db.queued_wishlist_twin(ask, 1) is not None
+    with db._get_connection() as conn:
+        conn.execute("UPDATE wishlist_tracks SET spotify_data = json_set(spotify_data, '$.name', 'Paper Boats')")
+        conn.commit()
+    assert db.queued_wishlist_twin(ask, 1) is None
+
+
+def test_the_oldest_of_two_twins_and_only_ones_own_wishlist(db):
+    db.add_to_wishlist(_track('t1', 'a1'), source_type='playlist')
+    db.add_to_wishlist(_track('t2', 'a2'), source_type='playlist')
+    with db._get_connection() as conn:
+        conn.execute("UPDATE wishlist_tracks SET date_added = '2020-01-01' WHERE spotify_track_id LIKE 't2%'")
+        conn.commit()
+    assert db.queued_wishlist_twin(_track('t9', 'a9'), 1)['spotify_track_id'].startswith('t2')
+    assert db.queued_wishlist_twin(_track('t9', 'a9'), 2) is None

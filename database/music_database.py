@@ -337,40 +337,6 @@ def _wishlist_duplicate_key(spotify_data, allow_duplicates: bool):
         return None
 
 
-def _fold_name(value):
-    return value.lower() if isinstance(value, str) else ''
-
-
-def _wishlist_twin(cursor, track_data, profile_id: int):
-    """the queued row remove_wishlist_duplicates would keep in place of this
-    track (same name, first artist and album name) under another row key:
-    the same song queued from another source, or the same track queued on
-    another album of the same name (a compilation's volumes, an edition).
-    The row this payload would refresh in place is no twin. None when there
-    is none"""
-    key = _wishlist_duplicate_key(json.dumps(track_data), True)
-    if key is None:
-        return None
-    # python's lower, as the sweep's: sqlite's only folds ascii letters
-    cursor.connection.create_function('wl_fold', 1, _fold_name, deterministic=True)
-    rows = cursor.execute(
-        "SELECT id, spotify_track_id, spotify_data FROM wishlist_tracks "
-        "WHERE profile_id = ? AND wl_fold(json_extract(spotify_data, '$.name')) = ? "
-        "ORDER BY date_added ASC",
-        (profile_id, key[0])).fetchall()
-    from core.wishlist.soundcloud_exact import is_exact_id
-    from core.wishlist.identity import wishlist_key_from_payload
-    own = wishlist_key_from_payload(track_data, allow_duplicates=True) \
-        or str((track_data or {}).get('id') or '')
-    for row in rows:
-        stored = str(row['spotify_track_id'] or '')
-        if is_exact_id(stored) or stored == own:
-            continue
-        if _wishlist_duplicate_key(row['spotify_data'], True) == key:
-            return row
-    return None
-
-
 def _row_value(row, column: str, default=None):
     """Read a column off a sqlite3.Row that may not have it.
 
@@ -19938,17 +19904,61 @@ class MusicDatabase:
         again by the next run, every hour."""
         try:
             from core.settings import config_manager
+            from core.wishlist.identity import wishlist_key_from_payload
             from core.wishlist.soundcloud_exact import is_exact_id
             if not config_manager.get('wishlist.allow_duplicate_tracks', True):
                 return None
             if not isinstance(track_data, dict) or is_exact_id(str(track_data.get('id') or '')):
                 return None
+            key = _wishlist_duplicate_key(json.dumps(track_data), True)
+            if key is None:
+                return None
+            # the row this payload would refresh in place is no twin
+            own = wishlist_key_from_payload(track_data, allow_duplicates=True) \
+                or str(track_data.get('id') or '')
             with self._get_connection() as conn:
-                twin = _wishlist_twin(conn.cursor(), track_data, profile_id)
-                return dict(twin) if twin is not None else None
+                ids = self._queued_names(conn, profile_id).get(hash(key), ())
+                rows = [conn.execute("SELECT id, spotify_track_id, spotify_data, date_added "
+                                     "FROM wishlist_tracks WHERE id = ?", (row_id,)).fetchone()
+                        for row_id in tuple(ids)]
+            twins = [row for row in rows if row is not None
+                     and str(row['spotify_track_id'] or '') != own
+                     and _wishlist_duplicate_key(row['spotify_data'], True) == key]
+            # the sweep keeps the oldest
+            return dict(min(twins, key=lambda row: (str(row['date_added'] or ''), row['id']))) if twins else None
         except Exception as e:  # noqa: BLE001 - unknown: the add goes ahead as before
             logger.debug("Wishlist twin check skipped: %s", e)
             return None
+
+    # one read of the queued songs' names serves the twin check this long
+    _QUEUED_NAMES_SECONDS = 600
+    _queued_names_lock = threading.Lock()
+
+    def _queued_names(self, conn, profile_id: int) -> Dict[int, List[int]]:
+        """{hash of (song, first artist, album): [row ids]} of a profile's
+        wishlist, the names folded the way the sweep folds them.
+
+        A scheduled run asks about hundreds of songs in a row. Reading the
+        whole wishlist for each took a quarter second a song at 13,600 rows,
+        and a click on the wishlist waits on the same queue. So it is read
+        once, and after that only the rows added since. A row that went or
+        changed meanwhile stays in here: a hit is checked against its row."""
+        from core.wishlist.soundcloud_exact import is_exact_id
+        with self._queued_names_lock:
+            books = self.__dict__.setdefault('_queued_names_kept', {})
+            now = time.monotonic()
+            book = books.get(profile_id)
+            if book is None or now - book['since'] > self._QUEUED_NAMES_SECONDS:
+                book = books[profile_id] = {'since': now, 'last_id': 0, 'ids': {}}
+            for row_id, track_id, data in conn.execute(
+                    "SELECT id, spotify_track_id, spotify_data FROM wishlist_tracks "
+                    "WHERE profile_id = ? AND id > ? ORDER BY id", (profile_id, book['last_id'])):
+                book['last_id'] = row_id
+                # an exact soundcloud upload is only a duplicate of itself
+                key = None if is_exact_id(track_id) else _wishlist_duplicate_key(data, True)
+                if key is not None:
+                    book['ids'].setdefault(hash(key), []).append(row_id)
+            return book['ids']
 
     def remove_wishlist_duplicates(self, profile_id: int = 1) -> int:
         """Remove duplicate tracks from wishlist.

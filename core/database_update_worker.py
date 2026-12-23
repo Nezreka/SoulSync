@@ -300,6 +300,10 @@ class DatabaseUpdateWorker:
                 logger.debug("scan heartbeat sink failed: %s", e)
         self._emit_signal('heartbeat')
 
+    # the work after a scan beats for the watchdog this long at most: a step
+    # that really hangs must still be noticed (#859)
+    FINISH_BEAT_SECONDS = 2 * 3600
+
     def _owns_scan_hold(self) -> bool:
         """whether this run still owns the update's hold on the background
         workers. a run the stall watchdog gave up on does not: the watchdog
@@ -367,7 +371,8 @@ class DatabaseUpdateWorker:
         ticking = threading.Event()
 
         def _tick():
-            while not ticking.wait(30):
+            ends = time.monotonic() + self.FINISH_BEAT_SECONDS
+            while not ticking.wait(30) and time.monotonic() < ends:
                 self._beat()
 
         ticker = threading.Thread(target=_tick, name="DBUpdateFinishBeat", daemon=True)
