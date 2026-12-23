@@ -24,6 +24,20 @@ declare global {
       host: HTMLElement,
       toast: (text: string, bad?: boolean) => void,
     ) => Promise<() => void>;
+    mountCollectionsGallery?: (
+      host: HTMLElement,
+      studio: {
+        edit: (id: number) => void;
+        create: () => void;
+        presets: () => void;
+        toast: (text: string, bad?: boolean) => void;
+      },
+    ) => Promise<{
+      refresh: () => void;
+      selected: () => number[];
+      leave: () => boolean;
+      unmount: () => void;
+    }>;
     /** static/downloads.js. opts.history false shows the toast but keeps it
      *  out of the notification panel and its journal: a refusal or a
      *  progress line isn't something to come back to (#2191) */

@@ -20,18 +20,9 @@
     var fieldCache = {};          // media_type -> {fields, suggestions}
     var presetCache = {};         // media_type -> packs[]
     var ed = null;                // editor state
-    var PER_PAGE = 25;            // gallery paginates client-side (a big library shouldn't dump 200 cards at once)
-    var gal = { tab: 'all', q: '', collections: null, page: 1,
-                sort: _pref('vce:sort', 'smart'), density: _pref('vce:density', 'cozy'),
-                selecting: false, selected: {} };
+    var gallery = null;           // the mounted Collections page (features/collections-gallery)
+    var picked = [];              // what was ticked there when it was left
     var view = 'gallery';         // gallery | presets | picker | editor | server
-
-    function _pref(key, fallback) {
-        try { return localStorage.getItem(key) || fallback; } catch (e) { return fallback; }
-    }
-    function _setPref(key, val) {
-        try { localStorage.setItem(key, val); } catch (e) { /* private mode */ }
-    }
 
     // ── tiny helpers ─────────────────────────────────────────────────────────
     function esc(s) {
@@ -131,12 +122,11 @@
     }
     function close() {
         if (!overlay) return;
-        if (serverUnmount) { serverUnmount(); serverUnmount = null; }
+        unmountPage();
         overlay.classList.remove('vce-overlay--on');
         document.body.classList.remove('vdh-locked');
         setTimeout(function () { if (overlay) overlay.innerHTML = ''; }, 240);
         ed = null;
-        gal.collections = null;
         view = 'gallery';
     }
 
@@ -165,8 +155,13 @@
     }
 
     var serverUnmount = null;     // takes the React list down before the page under it goes
-    function shell(navKey) {
+    function unmountPage() {
         if (serverUnmount) { serverUnmount(); serverUnmount = null; }
+        if (gallery) { gallery.unmount(); gallery = null; }
+    }
+    function shell(navKey) {
+        if (gallery) picked = gallery.selected();
+        unmountPage();
         overlay.innerHTML = '';
         var bar = h('div', 'vce-topbar',
             '<div class="vce-brand"><div class="vce-brand-mark">' + I.brand + '</div>' +
@@ -252,328 +247,25 @@
     }
 
     // ── gallery ──────────────────────────────────────────────────────────────
+    // The page itself is React (webui/src/features/collections-gallery).
     function showGallery() {
         view = 'gallery';
         var page = shell('gallery');
+        picked = [];
+        page.classList.add('vce-page--wide');
         page.innerHTML = '<div class="vce-loading">Loading…</div>';
-        api('', {}).then(function (d) {
-            gal.collections = (d && d.collections) || [];
-            if (view === 'gallery') renderGallery(page);
-        });
-    }
-
-    function renderGallery(page) {
-        var cols = gal.collections || [];
-        page.innerHTML = '';
-
-        if (!cols.length) {
-            var hero = h('div', 'vce-hero',
-                '<div class="vce-hero-fan" aria-hidden="true"><i></i><i></i><i></i></div>' +
-                '<h2>Group your library into collections</h2>' +
-                '<p>Build Plex/Jellyfin collections from smart rules or franchises — and start in one click ' +
-                'with presets expanded from what you actually own. Franchise collections can even wishlist ' +
-                'the entries you\'re missing.</p>');
-            var cta = h('button', 'vce-btn vce-btn--primary', I.spark + 'Browse presets');
-            cta.type = 'button';
-            cta.addEventListener('click', function () { showPresets(); });
-            var alt = h('button', 'vce-btn', I.plus + 'Start from scratch');
-            alt.type = 'button';
-            alt.addEventListener('click', function () { newCollection(); });
-            hero.appendChild(cta);
-            hero.appendChild(alt);
-            page.appendChild(hero);
-            return;
-        }
-
-        // stats
-        var synced = cols.filter(function (c) { return c.synced_at; });
-        var items = synced.reduce(function (n, c) { return n + (c.member_count || 0); }, 0);
-        var last = synced.map(function (c) { return c.synced_at; }).sort().pop();
-        page.appendChild(h('div', 'vce-stats',
-            '<div class="vce-stat"><span class="vce-stat-n">' + cols.length + '</span><span class="vce-stat-l">Collections</span></div>' +
-            '<div class="vce-stat"><span class="vce-stat-n">' + synced.length + '</span><span class="vce-stat-l">Synced</span></div>' +
-            '<div class="vce-stat"><span class="vce-stat-n">' + items + '</span><span class="vce-stat-l">Items grouped</span></div>' +
-            '<div class="vce-stat"><span class="vce-stat-n">' + esc(relTime(last) || '—') + '</span><span class="vce-stat-l">Last sync</span></div>'));
-
-        // filters: tabs (with counts) · search · sort · density
-        var counts = { all: cols.length, movie: 0, show: 0 };
-        cols.forEach(function (c) { counts[(c.media_type || 'movie')]++; });
-        var filters = h('div', 'vce-filters');
-        var tabs = h('div', 'vce-tabs');
-        [['all', 'All'], ['movie', 'Movies'], ['show', 'Shows']].forEach(function (t) {
-            var b = h('button', 'vce-tab' + (gal.tab === t[0] ? ' vce-tab--on' : ''),
-                esc(t[1]) + '<span class="vce-tab-n">' + counts[t[0]] + '</span>');
-            b.type = 'button';
-            b.addEventListener('click', function () { gal.tab = t[0]; gal.page = 1; renderGallery(page); });
-            tabs.appendChild(b);
-        });
-        filters.appendChild(tabs);
-        var search = h('div', 'vce-search', I.search);
-        var si = h('input', 'vce-input');
-        si.placeholder = 'Search collections…';
-        si.value = gal.q;
-        si.addEventListener('input', function () {
-            gal.q = si.value;
-            gal.page = 1;
-            paintCards(grid);
-        });
-        search.appendChild(si);
-        filters.appendChild(search);
-        var sortSel = h('select', 'vce-input vce-sort',
-            [['smart', 'Pinned & wishlists first'], ['name', 'Name A → Z'],
-             ['synced', 'Recently synced'], ['items', 'Most items']].map(function (o) {
-                return '<option value="' + o[0] + '"' + (o[0] === gal.sort ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
-            }).join(''));
-        sortSel.setAttribute('aria-label', 'Sort collections');
-        sortSel.addEventListener('change', function () {
-            gal.sort = sortSel.value;
-            _setPref('vce:sort', gal.sort);
-            gal.page = 1;
-            paintCards(grid);
-        });
-        filters.appendChild(sortSel);
-        var density = h('button', 'vce-density' + (gal.density === 'compact' ? ' vce-density--on' : ''), I.brand);
-        density.type = 'button';
-        density.title = 'Toggle compact grid';
-        density.setAttribute('aria-label', 'Toggle compact grid');
-        density.addEventListener('click', function () {
-            gal.density = gal.density === 'compact' ? 'cozy' : 'compact';
-            _setPref('vce:density', gal.density);
-            density.classList.toggle('vce-density--on', gal.density === 'compact');
-            grid.classList.toggle('vce-gallery--compact', gal.density === 'compact');
-        });
-        filters.appendChild(density);
-        var selBtn = h('button', 'vce-btn vce-btn--ghost', gal.selecting ? 'Done' : 'Select');
-        selBtn.type = 'button';
-        selBtn.addEventListener('click', function () {
-            gal.selecting = !gal.selecting;
-            gal.selected = {};
-            renderGallery(page);
-        });
-        filters.appendChild(selBtn);
-        page.appendChild(filters);
-
-        var grid = h('div', 'vce-gallery' + (gal.density === 'compact' ? ' vce-gallery--compact' : '') +
-                          (gal.selecting ? ' vce-gallery--selecting' : ''));
-        page.appendChild(grid);
-        paintCards(grid);
-        if (gal.selecting) page.appendChild(buildSelectFoot(page, grid));
-        if (gal.q && !gal.selecting) { si.focus(); si.setSelectionRange(si.value.length, si.value.length); }
-    }
-
-    // Bulk-select footer: count · Select all / None · Delete selected.
-    function buildSelectFoot(page, grid) {
-        var foot = h('div', 'vce-picker-foot');
-        var sum = h('span', 'vce-selsum', '');
-        foot.appendChild(sum);
-        [['All', function (c) { return true; }], ['None', function () { return false; }]]
-            .forEach(function (q) {
-                var b = h('button', 'vce-link', esc(q[0]));
-                b.type = 'button';
-                b.addEventListener('click', function () {
-                    gal.selected = {};
-                    visibleCols().forEach(function (c) { if (q[1](c)) gal.selected[c.id] = true; });
-                    paintCards(grid);
-                    paintSelectFoot(foot, grid);
-                });
-                foot.appendChild(b);
-            });
-        foot.appendChild(h('div', 'vce-foot-spacer'));
-        var del = h('button', 'vce-btn vce-btn--danger', I.trash + 'Delete selected');
-        del.type = 'button';
-        del.addEventListener('click', function () {
-            var ids = Object.keys(gal.selected);
-            if (!ids.length) return;
-            ask({ title: 'Delete ' + ids.length + ' collection' + (ids.length === 1 ? '' : 's') + '?',
-                  message: 'Removes the SoulSync definitions. Collections already on your server are left ' +
-                           'in place — remove those from the On server view if you want them gone there too.',
-                  confirmText: 'Delete', cancelText: 'Cancel', destructive: true }).then(function (ok) {
-                if (!ok) return;
-                del.disabled = true;
-                del.textContent = 'Deleting…';
-                // Sequential deletes — the endpoint is per-id and fast.
-                var chain = Promise.resolve();
-                ids.forEach(function (id) {
-                    chain = chain.then(function () { return api('/' + id, { method: 'DELETE' }); });
-                });
-                chain.then(function () {
-                    toast('Deleted ' + ids.length + ' collection' + (ids.length === 1 ? '' : 's'));
-                    gal.selecting = false;
-                    gal.selected = {};
-                    showGallery();
-                }).catch(function () {
-                    toast('Some deletes failed', true);
-                    showGallery();
-                });
-            });
-        });
-        foot.appendChild(del);
-        paintSelectFoot(foot, grid);
-        return foot;
-    }
-
-    function paintSelectFoot(foot, grid) {
-        var n = Object.keys(gal.selected).length;
-        var sum = foot.querySelector('.vce-selsum');
-        if (sum) sum.textContent = n ? (n + ' selected') : 'Select collections to act on';
-        var del = foot.querySelector('.vce-btn--danger');
-        if (del) del.disabled = !n;
-    }
-
-    function visibleCols() {
-        var q = (gal.q || '').trim().toLowerCase();
-        return (gal.collections || []).filter(function (c) {
-            if (gal.tab !== 'all' && (c.media_type || 'movie') !== gal.tab) return false;
-            if (q && (c.name || '').toLowerCase().indexOf(q) < 0) return false;
-            return true;
-        });
-    }
-
-    // Sort for the gallery. 'smart' = pinned first, then wishlist-feeding, then
-    // the API's recently-edited order (JS sort is stable, so ties keep recency).
-    function sortCols(list) {
-        var arr = list.slice();
-        if (gal.sort === 'name') {
-            arr.sort(function (a, b) { return (a.name || '').localeCompare(b.name || ''); });
-        } else if (gal.sort === 'synced') {
-            arr.sort(function (a, b) { return (b.synced_at || '').localeCompare(a.synced_at || ''); });
-        } else if (gal.sort === 'items') {
-            arr.sort(function (a, b) { return (b.member_count || 0) - (a.member_count || 0); });
-        } else {
-            arr.sort(function (a, b) {
-                var wa = (a.pinned ? 2 : 0) + (a.wishlist_missing ? 1 : 0);
-                var wb = (b.pinned ? 2 : 0) + (b.wishlist_missing ? 1 : 0);
-                return wb - wa;
-            });
-        }
-        return arr;
-    }
-
-    function paintCards(grid) {
-        var all = sortCols(visibleCols());
-        var pages = Math.max(1, Math.ceil(all.length / PER_PAGE));
-        if (gal.page > pages) gal.page = pages;
-        if (gal.page < 1) gal.page = 1;
-        var cols = all.slice((gal.page - 1) * PER_PAGE, gal.page * PER_PAGE);
-        grid.innerHTML = '';
-
-        // The "New collection" card leads the FIRST page only (so it isn't re-shown every page).
-        if (!gal.selecting && gal.page === 1) {
-            var add = h('button', 'vce-card vce-card--new', I.plus + '<span>New collection</span>');
-            add.type = 'button';
-            add.addEventListener('click', function () { newCollection(); });
-            grid.appendChild(add);
-        }
-
-        cols.forEach(function (c) { grid.appendChild(card(c)); });
-        renderPager(grid, all.length, pages);
-    }
-
-    // Client-side pager under the grid — a big library shouldn't render every card at once.
-    // Prev/Next re-slice + repaint instantly; hidden when everything fits one page.
-    function renderPager(grid, total, pages) {
-        var host = grid.parentNode; if (!host) return;
-        var pager = host.querySelector('.vce-pager');
-        if (pages <= 1) { if (pager) pager.parentNode.removeChild(pager); return; }
-        if (!pager) { pager = h('div', 'vce-pager'); host.insertBefore(pager, grid.nextSibling); }
-        var start = (gal.page - 1) * PER_PAGE + 1, end = Math.min(total, gal.page * PER_PAGE);
-        pager.innerHTML = '';
-        function nav(label, delta, disabled) {
-            var b = h('button', 'vce-btn vce-btn--ghost', label);
-            b.type = 'button';
-            b.disabled = disabled;
-            b.addEventListener('click', function () {
-                gal.page += delta; paintCards(grid);
-                try { grid.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { /* ignore */ }
-            });
-            return b;
-        }
-        pager.appendChild(nav('← Prev', -1, gal.page <= 1));
-        pager.appendChild(h('span', 'vce-pager-info', start + '–' + end + ' of ' + total));
-        pager.appendChild(nav('Next →', 1, gal.page >= pages));
-    }
-
-    function card(c) {
-        var el = h('div', 'vce-card');
-        var mono = esc((c.name || '?').slice(0, 2));
-        // the art source decides what shows (#2792): an adopted collection's own
-        // server poster, SoulSync's collage, or a hand-set url
-        var art = c.display_poster !== undefined ? c.display_poster : c.poster_url;
-        var thumbStyle = art ? ' style="background-image:url(\'' + esc(art) + '\')"' : '';
-        var count = (c.member_count == null) ? null : (c.member_count + ' item' + (c.member_count === 1 ? '' : 's'));
-        var syncLine = c.synced_at
-            ? '<span class="vce-dot vce-dot--ok"></span>Synced ' + esc(relTime(c.synced_at) || '')
-            : '<span class="vce-dot"></span>Never synced';
-        if (!c.enabled) syncLine = '<span class="vce-dot vce-dot--warn"></span>Paused';
-        // Poster-forward: the art is a zoomable layer under a scrim; name/meta/state
-        // sit ON the art like a shelf label, and actions slide up over them on hover.
-        if (gal.selecting && gal.selected[c.id]) el.classList.add('vce-card--picked');
-        el.innerHTML =
-            '<div class="vce-card-thumb">' +
-                '<div class="vce-card-art"' + thumbStyle + '></div>' +
-                (art ? '' : '<div class="vce-card-mono">' + mono + '</div>') +
-                '<div class="vce-card-scrim"></div>' +
-                (gal.selecting ? '<span class="vce-card-pick">' + I.check + '</span>' : '') +
-                '<div class="vce-card-badges">' +
-                    '<span class="vce-chip">' + (c.kind === 'list' ? 'List' : 'Smart') + '</span>' +
-                    (c.pinned ? '<span class="vce-chip">Pinned</span>' : '') +
-                    (c.home ? '<span class="vce-chip">On home</span>' : '') +
-                    (c.guide ? '<span class="vce-chip">Channel</span>' : '') +
-                    (c.wishlist_missing ? '<span class="vce-chip vce-chip--warn">' + (c.media_type === 'show' ? 'Watchlists' : 'Wishlists') + '</span>' : '') +
-                    (c.in_season === true ? '<span class="vce-chip vce-chip--ok">In season</span>' : '') +
-                    (c.in_season === false ? '<span class="vce-chip vce-chip--warn">Off season</span>' : '') +
-                '</div>' +
-                '<button type="button" class="vce-toggle' + (c.enabled ? ' vce-toggle--on' : '') + '" data-act="toggle" ' +
-                    'title="' + (c.enabled ? 'In daily sync — click to pause' : 'Paused — click to include in daily sync') + '"></button>' +
-                '<div class="vce-card-body">' +
-                    '<div class="vce-card-name">' + esc(c.name) + '</div>' +
-                    '<div class="vce-card-meta">' + mediaWord(c.media_type, true) + (count ? ' · ' + esc(count) : '') +
-                        '<span class="vce-card-sync">' + syncLine + '</span></div>' +
-                '</div>' +
-                '<div class="vce-card-acts">' +
-                    '<button type="button" class="vce-mini" data-act="edit">' + I.edit + 'Edit</button>' +
-                    '<button type="button" class="vce-mini" data-act="sync">' + I.sync + 'Sync</button>' +
-                    '<button type="button" class="vce-mini vce-mini--danger" data-act="del" aria-label="Delete">' + I.trash + '</button>' +
-                '</div>' +
-            '</div>';
-        el.addEventListener('click', function () {
-            if (gal.selecting) {
-                if (gal.selected[c.id]) delete gal.selected[c.id]; else gal.selected[c.id] = true;
-                el.classList.toggle('vce-card--picked', !!gal.selected[c.id]);
-                var foot = overlay.querySelector('.vce-page > .vce-picker-foot');
-                if (foot) paintSelectFoot(foot, el.parentNode);
-                return;
-            }
-            loadEditor(c.id);
-        });
-        el.querySelector('[data-act="edit"]').addEventListener('click', function (e) {
-            e.stopPropagation(); loadEditor(c.id);
-        });
-        el.querySelector('[data-act="sync"]').addEventListener('click', function (e) {
-            e.stopPropagation(); syncOne(c.id, e.currentTarget, function () { refreshGallery(); });
-        });
-        el.querySelector('[data-act="del"]').addEventListener('click', function (e) {
-            e.stopPropagation(); delCollection(c.id, c.name);
-        });
-        el.querySelector('[data-act="toggle"]').addEventListener('click', function (e) {
-            e.stopPropagation();
-            var to = !c.enabled;
-            api('/' + c.id, { method: 'PUT', body: JSON.stringify({ enabled: to }) }).then(function (d) {
-                if (d && d.ok !== false) { c.enabled = to; refreshGallery(); }
-                else toast((d && d.error) || 'Update failed', true);
-            });
-        });
-        return el;
+        var mount = window.mountCollectionsGallery;
+        var none = function () { page.innerHTML = '<div class="vce-loading">Could not open this page. Reload and try again.</div>'; };
+        if (!mount) { none(); return; }
+        mount(page, { edit: loadEditor, create: function () { newCollection(); },
+                      presets: function () { showPresets(); }, toast: toast }).then(function (g) {
+            if (page.isConnected) gallery = g;
+            else g.unmount();                  // left while it was loading
+        }).catch(none);
     }
 
     function refreshGallery() {
-        if (view !== 'gallery') return;
-        api('', {}).then(function (d) {
-            if (view !== 'gallery') return;
-            gal.collections = (d && d.collections) || [];
-            var page = overlay.querySelector('.vce-page');
-            if (page) renderGallery(page);
-        });
+        if (view === 'gallery' && gallery) gallery.refresh();
     }
 
     // Re-render every generated poster with the current art pipeline (real
@@ -648,7 +340,6 @@
     function showServerArt(opts) {
         view = 'serverart';
         var page = shell('gallery');
-        var picked = Object.keys(gal.selected || {}).map(Number);
         var st = Object.assign({ scope: picked.length ? 'selected' : 'all', ids: picked,
                                  filter: 'all', media_type: '', include_custom: false }, opts || {});
         page.appendChild(backChip('Collections', function () { showGallery(); }));
@@ -2255,7 +1946,7 @@
         if (view === 'editor') leaveEditor();
         else if (view === 'picker') showPresets();
         else if (view === 'presets' || view === 'server' || view === 'serverart') showGallery();
-        else if (gal.selecting) { gal.selecting = false; gal.selected = {}; showGallery(); }
+        else if (gallery && gallery.leave()) { /* a selection was dropped */ }
         else close();
     });
 

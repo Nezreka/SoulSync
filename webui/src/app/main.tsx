@@ -116,6 +116,12 @@ window.SoulSyncLevelling = { dbToLinear, inAlbumContext, levelPrefsFrom, songLev
 // milkdrop, for the dock player's visuals
 window.SoulSyncMilkdrop = milkdrop;
 window.npv2SyncMilkdrop?.();
+// Collection Studio's Collections page (#2942), inside the vanilla studio too
+window.mountCollectionsGallery = async (host, studio) => {
+  const { mount } = await import('@/features/collections-gallery/collections-gallery');
+  host.replaceChildren();
+  return mount(host, studio);
+};
 // the people & permissions sheet (#2166): window.openPersonEditor
 mountPersonEditorHost();
 // the Settings tabs ported to React (SETTINGS_PORT.md): window.SoulSyncSettings
