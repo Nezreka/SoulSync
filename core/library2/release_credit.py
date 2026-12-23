@@ -342,5 +342,4 @@ def ensure(database: Any, album_ids: Iterable[int], *, limit: int = MAX_LOOKUPS,
 
 __all__ = ["HeldRelease", "MAX_LOOKUPS", "PERSON", "album_of_release", "album_with_song", "ask_again_at",
            "credited_artists", "credited_to", "ensure", "held_release", "leads_every_track", "owner_named",
-           "record", "refuses",
-           "said_by_a_person", "stored_credit", "vouched"]
+           "record", "refuses", "said_by_a_person", "stored_credit", "vouched"]

@@ -129,7 +129,9 @@ Scoped operations already available:
   few fields of many files without opening them
 - `release_credit.ensure(db, album_ids, limit=...)`: ask the provider whose
   release each album is (its own title and credited artists, by release id)
-  and store the answer, "it names nobody" included; the readers are below
+  and store the answer, "it names nobody" included (asked once more after
+  three days); the readers are below. A provider that is down or paused gave
+  no answer: nothing is stored, the release waits and the others are asked
 - `mb_recordings.recording_answer(conn, track_id, mbid, client)`: what
   MusicBrainz says a recording id is, stored and reused
 - `original_dates.ensure_original_dates(conn, album, tracks, client, per_track=...)`:
