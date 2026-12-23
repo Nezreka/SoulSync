@@ -309,7 +309,9 @@ def refuse_fresh_db(kind: str, path) -> None:
 # ── moving ──────────────────────────────────────────────────────────────────
 
 def _fsync(path: str) -> None:
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    # windows only flushes a file that was opened for writing, and linux only
+    # opens a folder (_fsync_dir) for reading
+    fd = os.open(path, os.O_RDWR | os.O_BINARY if os.name == "nt" else os.O_RDONLY)
     try:
         os.fsync(fd)
     finally:
