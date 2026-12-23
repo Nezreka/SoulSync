@@ -108,6 +108,14 @@ function renderArtist(entry: string) {
   };
 }
 
+/** a button by what it is called, without getByRole's walk over the page */
+const buttonNamed = (name: string) =>
+  [...document.querySelectorAll('button')].find((button) => {
+    const said = button.cloneNode(true) as HTMLElement;
+    said.querySelectorAll('[aria-hidden="true"]').forEach((el) => el.remove());
+    return (button.getAttribute('aria-label') ?? said.textContent?.trim()) === name;
+  });
+
 /** ldp-03/ldp-04/ldp-05 on an artist that IS in the catalogue. */
 // each test renders the whole app router; on a loaded runner 15s cut them off mid-render
 describe('Library V2 artist detail — All Releases views', { timeout: 30_000 }, () => {
@@ -140,8 +148,9 @@ describe('Library V2 artist detail — All Releases views', { timeout: 30_000 },
     },
   );
 
-  // the whole artist page and the whole View Settings: about 30s on a dev
-  // machine before the v2 review too, so a 30s limit failed on its own
+  // the whole artist page and the whole View Settings. getByRole works out the
+  // styles of every element on both, again after each change, and that alone
+  // took this past 60s on a slow runner: buttons are looked up by their name
   it('hides the toolbar buttons this profile switched off and opens View Settings from Tools', async () => {
     const saved: unknown[] = [];
     server.use(
@@ -160,15 +169,25 @@ describe('Library V2 artist detail — All Releases views', { timeout: 30_000 },
       }),
     );
     renderArtist('/library?artist=1');
-    expect(await screen.findByRole('button', { name: 'Artist Settings' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'History' })).toBeNull());
+    await waitFor(() => expect(buttonNamed('Artist Settings')).toBeDefined());
+    await waitFor(() => expect(buttonNamed('History')).toBeUndefined());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
-    fireEvent.click(screen.getByRole('button', { name: 'View Settings…' }));
+    fireEvent.click(buttonNamed('Tools')!);
+    fireEvent.click(buttonNamed('View Settings…')!);
     // the dialog is the whole View Settings: give it time under a loaded run.
     // the artist page's part is behind its pill
-    fireEvent.click(await screen.findByRole('tab', { name: /Artist page/ }, { timeout: 5000 }));
-    const history = await screen.findByRole('checkbox', { name: 'History' }, { timeout: 5000 });
+    fireEvent.click(
+      await screen.findByText(
+        'Artist page',
+        { selector: '[role="tab"], [role="tab"] *' },
+        { timeout: 5000 },
+      ),
+    );
+    const history = await screen.findByLabelText(
+      'History',
+      { selector: '[role="checkbox"], input' },
+      { timeout: 5000 },
+    );
     expect(history).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Refresh & Scan' })).toBeChecked();
     // the padlock and the rename count are buttons like the others
@@ -198,10 +217,8 @@ describe('Library V2 artist detail — All Releases views', { timeout: 30_000 },
         ]),
       { timeout: 5000 },
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(
-      await screen.findByRole('button', { name: 'History' }, { timeout: 5000 }),
-    ).toBeInTheDocument();
+    fireEvent.click(buttonNamed('Close')!);
+    await waitFor(() => expect(buttonNamed('History')).toBeDefined(), { timeout: 5000 });
   }, 60_000);
 
   it.each(['cards', 'table'])(
