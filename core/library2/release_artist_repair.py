@@ -55,9 +55,10 @@ MAX_FILE_READS = 5000
 LOCK_SCOPE = "match"
 
 #: a change to what the repair decides: the start runs one full pass per
-#: version, and after it only the albums whose files changed (v4: a credit
-#: line nobody proves a list gets no artist of its own, #2372's review)
-PASS_VERSION = 4
+#: version, and after it only the albums whose files changed (v5: unread
+#: files of split titles and compilations are checked even when their folder
+#: was also named after the track's lead, and stale re-tag findings retire)
+PASS_VERSION = 5
 
 
 def _locked(conn: Any, album_id: int) -> bool:
@@ -66,12 +67,29 @@ def _locked(conn: Any, album_id: int) -> bool:
     from core.library2 import locks
     return bool(locks.scopes_for("album", album_id, conn=conn))
 
-def _leads_a_track(conn: Any, album_id: int, group: List[int]) -> bool:
+def _leads_a_track(conn: Any, album_id: int, group: List[int],
+                   artist_name: str = "") -> bool:
     marks = ",".join("?" for _ in group)
-    return conn.execute(
+    if conn.execute(
         f"SELECT 1 FROM lib2_tracks t JOIN lib2_track_artists ta ON ta.track_id=t.id"
         f" WHERE t.album_id=? AND ta.artist_id IN ({marks}) AND ta.role='primary' LIMIT 1",
-        (album_id, *group)).fetchone() is not None
+        (album_id, *group)).fetchone() is not None:
+        return True
+    if not artist_name:
+        return False
+    # Before Split Artists runs, a multi-artist track's primary credit row or
+    # track_artist text can still hold the whole credit ("Lartiste, Naza").
+    from core.matching.artist_credit import leads_with
+    for row in conn.execute(
+        "SELECT t.track_artist, ar.name"
+        "  FROM lib2_tracks t"
+        "  LEFT JOIN lib2_track_artists ta ON ta.track_id=t.id AND ta.role='primary'"
+        "  LEFT JOIN lib2_artists ar ON ar.id=ta.artist_id"
+        " WHERE t.album_id=?", (album_id,)):
+        for credit in (row[0], row[1]):
+            if credit and leads_with(str(credit), artist_name):
+                return True
+    return False
 
 
 def _same_named_release(conn: Any, album: Any, group: List[int]) -> Optional[int]:
@@ -108,6 +126,10 @@ def _rehome(conn: Any, album: Any, old_group: List[int], target_id: int,
     from core.library2.release_kind import settle_shape_kind
     keep = _same_named_release(conn, album, target_group)
     if keep is not None and keep != album_id:
+        # Keep the former lead credited as featured on the surviving release:
+        # merge_album_into copies non-primary credits across and drops primary.
+        conn.execute(f"UPDATE lib2_album_artists SET role='featured' WHERE album_id=?"
+                     f" AND artist_id IN ({marks})", (album_id, *old_group))
         from core.library2.album_versions import merge_album_into
         merge_album_into(conn, keep, album_id)
         settle_shape_kind(conn, keep)
@@ -154,6 +176,51 @@ def _scope_sql(album_ids: Optional[Iterable[int]]) -> tuple:
     return f" AND al.id IN ({','.join('?' for _ in ids)})", tuple(ids)
 
 
+def _shared_release_titles(conn: Any) -> set:
+    """Release-title keys filed under more than one canonical artist.
+
+    A compilation, soundtrack, or duo release split across its performers leaves
+    the same title on several artists even when the files were also foldered
+    under each performer. Cheap catalogue-only scan (no disk I/O).
+    """
+    from core.library2.importer import release_title_key
+    owners: Dict[str, set] = defaultdict(set)
+    for row in conn.execute(
+            "SELECT al.title, COALESCE(ar.canonical_artist_id, ar.id)"
+            " FROM lib2_albums al JOIN lib2_artists ar ON ar.id = al.primary_artist_id"
+            " WHERE al.title IS NOT NULL AND TRIM(al.title) <> ''"):
+        key = release_title_key(row[0])
+        if key:
+            owners[key].add(int(row[1]))
+    return {key for key, artists in owners.items() if len(artists) > 1}
+
+
+def _retire_stale_retag_findings(conn: Any, track_ids: Iterable[int]) -> int:
+    """Close pending Library Re-tag findings for tracks whose release just
+    moved to its real album artist. The follow-up Re-tag pass re-evaluates
+    those files against the corrected catalogue."""
+    ids = sorted({int(t) for t in track_ids})
+    if not ids:
+        return 0
+    if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_findings'"
+    ).fetchone():
+        return 0
+    retired = 0
+    for start in range(0, len(ids), 400):
+        batch = [f"lib2:{t}" for t in ids[start:start + 400]]
+        marks = ",".join("?" for _ in batch)
+        cur = conn.execute(
+            "UPDATE repair_findings"
+            "   SET status='resolved', user_action='obsolete',"
+            "       resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP"
+            " WHERE status='pending' AND finding_type='library_retag'"
+            f"  AND entity_type='track' AND entity_id IN ({marks})",
+            batch)
+        retired += max(int(cur.rowcount or 0), 0)
+    return retired
+
+
 def plan_rehomes(
     conn: Any, *, album_ids: Optional[Iterable[int]] = None,
     fetch_snapshot: Optional[Callable[[Any, int, str], Any]] = None,
@@ -164,24 +231,29 @@ def plan_rehomes(
     the album, its credits and its files' stored tag snapshots. a file with no
     snapshot yet is read once through ``fetch_snapshot`` (the tag-snapshot
     fetcher, stored for every later reader) when its folder names someone
-    else; without one it waits for its snapshot. writes nothing else.
+    else, its release title is shared across multiple artists, or the album is
+    a compilation under a single artist; without one it waits for its
+    snapshot. writes nothing else.
 
     each proposal: album (the row), album_id, title, artist_id, artist_name,
     target (the name its files give), reason ('track_lead' or
     'whole_credit') and locked (the user locked whose album it is: never
     moved by the repair)."""
+    from core.imports.compilation import is_various_artists_name
     from core.library2.artist_aliases import resolve_alias_group
     from core.library2.artist_merges import _alias_names, _artist_folder, _name_key, _same_name
     from core.library2.autolink import _find_or_create_artist
+    from core.library2.importer import release_title_key
 
     stats = stats if stats is not None else {}
     stats.setdefault("file_reads", 0)
     scope, params = _scope_sql(album_ids)
     said: Dict[int, set] = defaultdict(set)
     unread: Dict[int, tuple] = {}
+    folder_matched_unread: Dict[int, tuple] = {}
     albums: Dict[int, Any] = {}
     for row in conn.execute(
-            f"""SELECT al.id, al.title, al.spotify_id, al.primary_artist_id,
+            f"""SELECT al.id, al.title, al.album_type, al.spotify_id, al.primary_artist_id,
                        ar.name AS artist_name, ar.aliases, f.id AS file_id, f.path,
                        TRIM(COALESCE(f.tags_json, '')) IN ('', '{{}}') AS blank,
                        f.missing_tags_json,
@@ -198,11 +270,27 @@ def plan_rehomes(
         tagged = album_artist_value(row["tagged"])
         if tagged:
             said[album_id].add(tagged)
-        elif (never_read(row["path"], row["blank"], row["missing_tags_json"])
-              and _name_key(_artist_folder(row["path"])) not in (
-                "", _name_key(row["artist_name"]))):
-            # never read, and the folder names someone else: the file may say
-            unread.setdefault(album_id, (int(row["file_id"]), row["path"]))
+        elif never_read(row["path"], row["blank"], row["missing_tags_json"]):
+            if _name_key(_artist_folder(row["path"])) not in ("", _name_key(row["artist_name"])):
+                # never read, and the folder names someone else: the file may say
+                unread.setdefault(album_id, (int(row["file_id"]), row["path"]))
+            else:
+                folder_matched_unread.setdefault(album_id, (int(row["file_id"]), row["path"]))
+
+    if fetch_snapshot is not None and folder_matched_unread:
+        # Even when a split release's folder also carries the track artist's
+        # name (e.g. /Transfer/Lartiste/Taxi 5/... or /Transfer/Oli/Karma/...),
+        # a title shared across multiple artists or a compilation filed under a
+        # non-VA artist still warrants reading its embedded albumartist tag.
+        shared_titles = _shared_release_titles(conn)
+        for album_id, entry in folder_matched_unread.items():
+            if said.get(album_id) or album_id in unread:
+                continue
+            album = albums[album_id]
+            is_comp = (str(album["album_type"] or "").strip().lower() == "compilation"
+                       and not is_various_artists_name(album["artist_name"]))
+            if is_comp or release_title_key(album["title"]) in shared_titles:
+                unread[album_id] = entry
 
     if fetch_snapshot is not None:
         for album_id, (file_id, path) in unread.items():
@@ -286,7 +374,7 @@ def _track_lead_proposal(conn, album, names, aliases, resolve_alias_group, find_
     if same_act(artist_name, target, aliases):
         return None  # the filed artist leads the credit
     old_group = _old_group(conn, album, resolve_alias_group)
-    if not _leads_a_track(conn, int(album["id"]), old_group):
+    if not _leads_a_track(conn, int(album["id"]), old_group, artist_name):
         return None
     if not _not_already_theirs(conn, target, old_group, find_artist):
         return None
@@ -425,6 +513,10 @@ def rehome_track_lead_releases(
     stats["albums_held"] = len(held)
     stats["track_ids"] = sorted(set(moved))
     stats["held"] = held
+    if stats["track_ids"]:
+        retired = _retire_stale_retag_findings(conn, stats["track_ids"])
+        if retired:
+            stats["retag_findings_retired"] = retired
     return stats
 
 
