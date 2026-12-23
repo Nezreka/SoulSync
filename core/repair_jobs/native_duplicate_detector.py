@@ -6,7 +6,9 @@ from core.library2.catalogue_duplicates import auto_merge_proven, find_catalogue
 from core.library2.duplicate_review import (
     DEFAULT_SETTINGS, find_album_duplicates, find_duplicate_candidates,
 )
-from core.library2.maintenance_subjects import active_file_subjects, count_active_files
+from core.library2.maintenance_subjects import (
+    active_file_subject_chunks, active_file_subjects, count_active_files,
+)
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
     JobContext, JobResult, RepairJob, artist_scoped_subjects, get_scope_file_paths,
@@ -20,9 +22,10 @@ logger = get_logger("repair_jobs.native_duplicate_detector")
 _NOT_REVIEW_SETTINGS = frozenset({
     "auto_merge_catalogue", "playlists_that_never_protect", "move_playlist_entries"})
 
-# A whole-library review holds every file's full record twice and compares
-# every two files of an artist: on 1.2M files about 6 GB of text alone and
-# over 500M pairs, so the process ran out of memory long before a finding.
+# A whole-library review holds what it compares of every file and compares
+# every two files of an artist: on 1.2M files over 500M pairs. When it still
+# held each file's full record, twice, that was about 6 GB of text alone, so
+# the process ran out of memory long before a finding.
 # Above this many files a run of the whole library looks for the copies inside
 # each album, which is what nobody wants twice; a song's single, album and
 # compilation copies are only compared in a run for one artist or selection.
@@ -95,8 +98,12 @@ class NativeDuplicateDetectorJob(RepairJob):
     def estimate_scope(self, context: JobContext) -> int:
         if files := self._too_many_files(context):
             return files
-        return (len(artist_scoped_subjects(context, active_file_subjects(context.db, context.config_manager)))
-                + len(find_catalogue_duplicates(context.db, scope=context.scope, check_stop=context.check_stop)))
+        # a count, never a read: which files are an artist's takes one, so a
+        # name alone is unknown
+        paths = get_scope_file_paths(context)
+        if paths is not None:
+            return len(paths)
+        return 0 if context.scope_artist_name() else count_active_files(context.db, context.config_manager)
 
     def _retire_unproduced(self, context: JobContext, produced: dict) -> int:
         """close the pending reviews a whole-library pass didn't file again
@@ -142,18 +149,38 @@ class NativeDuplicateDetectorJob(RepairJob):
         large = bool(self._too_many_files(context))
         settings = {**self.default_settings, **(context.config_manager.get(
             f"repair.jobs.{self.job_id}.settings", {}) or {})} if context.config_manager else self.default_settings.copy()
-        scope = context.scope
-        try:
-            subjects = [] if large else artist_scoped_subjects(
-                context, active_file_subjects(context.db, context.config_manager))
-            if context.scope_artist_name():
-                scope = {**(scope or {}), "file_paths": [s["path"] for s in subjects]}
-            total = len(subjects)
+        # the run's own copy: an artist's run puts the files it covers in it
+        scope = None if context.scope is None else dict(context.scope)
+        artist = context.scope_artist_name()
+        name_only = bool(artist) and get_scope_file_paths(context) is None
+        total = 0
+
+        def begin(files: int):
+            nonlocal total
+            total = files
             if context.report_progress:
                 context.report_progress(phase="Looking for copies inside each album..." if large else
                                         f"Reviewing {total} native files for duplicates...", total=total)
             if context.update_progress and not large:
                 context.update_progress(0, total)
+
+        def on_files(files: list):
+            # the review's own read is the only one: nothing here may keep it
+            if artist:
+                scope["file_paths"] = [f["path"] for f in files]
+            begin(len(files))
+
+        try:
+            if large:
+                begin(0)
+            elif name_only:
+                paths = []
+                for chunk in active_file_subject_chunks(context.db, context.config_manager,
+                                                        read=active_file_subjects):
+                    paths.extend([s["path"] for s in artist_scoped_subjects(context, chunk)])
+                    del chunk  # before the next one is read, not after
+                scope["file_paths"] = paths
+                begin(len(paths))
             membership = context.playlist_membership() if context.playlist_membership else None
             # A context map is server-ID keyed. The active server identifies
             # its namespace; native track/file IDs are never lookup keys.
@@ -169,6 +196,7 @@ class NativeDuplicateDetectorJob(RepairJob):
             candidates = [] if large else find_duplicate_candidates(
                 context.db, context.config_manager, settings=file_settings, scope=scope,
                 playlist_membership=membership, server_source=server, check_stop=context.check_stop,
+                on_files=None if name_only else on_files,
             )
             if context.check_stop():
                 return result
