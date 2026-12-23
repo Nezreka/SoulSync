@@ -52,6 +52,17 @@ def test_date_to_write_applies_a_genuine_correction_within_the_same_year():
     assert _date_to_write('2023-01-01 00:00:00', '2023-09-05') == '2023-09-05'
 
 
+@pytest.mark.parametrize("existing,catalogue,written", [
+    ('2013-03-15', '2013-01-01', '2013-03-15'),   # the first of January is a year somebody padded
+    ('2013-03', '2013-01-01', '2013-03'),
+    ('2013-01-01', '2013-03-15', '2013-03-15'),
+    ('2012-03-15', '2013-01-01', '2013-01-01'),
+    ('', '2013-01-01', '2013-01-01'),
+])
+def test_a_padded_year_corrects_no_day(existing, catalogue, written):
+    assert _date_to_write(existing, catalogue) == written
+
+
 def test_date_to_write_applies_a_genuine_correction_across_years():
     assert _date_to_write('2019-12-31T23:00:00+00:00', '2020-01-01') == '2020-01-01'
 

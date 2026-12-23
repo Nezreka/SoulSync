@@ -127,6 +127,11 @@ Scoped operations already available:
 - `retag.stored_differences(conn, track_id, snapshot, fields)`: Re-tag's own
   comparison of a stored snapshot with the catalogue, for a job that checks a
   few fields of many files without opening them
+- `release_credit.ensure(db, album_ids, limit=...)`: ask the provider whose
+  release each album is (its own title and credited artists, by release id)
+  and store the answer, "it names nobody" included (asked once more after
+  three days); the readers are below. A provider that is down or paused gave
+  no answer: nothing is stored, the release waits and the others are asked
 - `mb_recordings.recording_answer(conn, track_id, mbid, client)`: what
   MusicBrainz says a recording id is, stored and reused
 - `original_dates.ensure_original_dates(conn, album, tracks, client, per_track=...)`:
@@ -204,6 +209,11 @@ search for the kernel. The ones that exist:
 |---|---|
 | is this artist string one act or several? | `core/matching/artist_credit.decide_credit` |
 | who leads a release credited to this string (its folder, its album artist tag, whose album it is)? | `core/matching/artist_credit.release_lead` (the import calls it `collab_artist.collab_primary`) |
+| whose release is this album? | `core/library2/release_credit` (`credited_to`, `owner_named`; Re-tag: `vouched`). A person's word, then the provider of the release id the row carries, then the files' tags. A file's album artist never outvotes the first two |
+| which row is a provider's release already filed under, whoever leads the song at hand? | `core/library2/release_credit.album_of_release` |
+| is this song already in the library, asked for from another of its artists? | `core/library2/release_credit.album_with_song`: the provider's release id and track id both agree; no name or title is asked, the row with the file wins |
+| two songs of one title on a release, or one song twice? | `core/library2/guest_versions.two_songs` (`entry_of`: which tracklist entry a row is). The release's own tracklist says; a title it has once is never two |
+| are these two releases one? | `core/library2/catalogue_duplicates._candidate`: two trusted release ids agree and none conflicts, or one provider lists the same recordings in the same order (`_same_listing`). Titles and lengths are no proof |
 | what does the library know about a name: an act, an artist, any row? | `core/library2/artist_lookup.credit_knowledge` |
 | did a provider identify this artist row? (SQL) | `core/library2/artist_lookup.identified_sql` |
 | every name a credit could hold (for comparing) | `core/matching/artist_credit.split_names` |
@@ -295,11 +305,12 @@ Stone song).
 This document defines the required architecture, not a claim that all older
 jobs already comply. These still write tags on their own:
 
-- Album Tag Consistency's split findings (#2072): one release the library
-  holds as several albums gets the same album tags in all its files (the
-  majority's), so a media server shows one album, while the library keeps
-  several. Re-tag has nothing to write there; settling which release they
-  are in the library is its own change
+- Album Tag Consistency's split findings (#2072) for several albums of ONE
+  artist: their files get the same album tags (the majority's), so a media
+  server shows one album, while the library keeps several (two editions are
+  not one release). A release split over several ARTISTS is no longer written
+  this way: it is filed under its artist in the library first
+  (`release_artist_repair.file_under`) and Re-tag writes the files
 - Untagged Downloads: right for files outside the library (staging); a
   library file belongs to Re-tag
 - the edition switch (`core/library2/edition_retag.py`, 3.7.2): reads the

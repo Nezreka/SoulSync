@@ -39,6 +39,8 @@ function countedWords(reason: string, n: number): string {
     case 'acoustid_pick':
       // #2609: a fingerprint also matches samples, so wrong-song findings never fix on their own
       return `${n} wrong song${one ? '' : 's'} where you pick Retag, Re-download or Delete`;
+    case 'unproven_release':
+      return `${n} not proven to be one release`;
     default:
       return `${n} for another reason`;
   }

@@ -78,16 +78,16 @@ def _year(value: Any) -> Optional[int]:
 
 
 def _release_date(value: Any) -> Optional[str]:
-    """A full date when the tag carries one ("2005-04-12"), else None."""
+    """A full date when the tag carries one ("2005-04-12"), else None. The
+    first of January is what a bare year is padded to: it says no day."""
     match = re.match(r"\s*(\d{4}-\d{2}-\d{2})", str(value if value is not None else ""))
-    return match.group(1) if match else None
+    return match.group(1) if match and not match.group(1).endswith("-01-01") else None
 
 
 def _genres(value: Any) -> List[str]:
-    if isinstance(value, (list, tuple)):
-        parts = [_text(v) for v in value]
-    else:
-        parts = [_text(v) for v in re.split(r"[;/\x00]|,\s", str(value or ""))]
+    """Re-tag's reading: "Rap/Hip Hop" is one genre, as the Library stores it."""
+    from core.tag_writer import _genre_tokens
+    parts = [_text(v) for v in (value if isinstance(value, (list, tuple)) else _genre_tokens(value))]
     seen, out = set(), []
     for part in parts:
         if part and part.casefold() not in seen:
@@ -202,7 +202,8 @@ def release(database, track_ids: Optional[Iterable[int]] = None, *, profile_id: 
     return {"released": int(done or 0)}
 
 
-def plan(database, track_ids: List[int], *, read_tags=None, allow_rename: bool = True) -> Dict[str, Any]:
+def plan(database, track_ids: List[int], *, read_tags=None, allow_rename: bool = True,
+         like_retag: bool = False) -> Dict[str, Any]:
     """What using the file tags would change, without changing anything.
 
     Returns ``{"tracks": [...], "albums": [...], "counts": {...}}``. A track
@@ -214,6 +215,9 @@ def plan(database, track_ids: List[int], *, read_tags=None, allow_rename: bool =
     ``allow_rename=False`` is for a caller that knows the tracks are leaving
     (a compilation's songs going to their original albums): every file of the
     album naming one other title is then a move of each, never a rename.
+
+    ``like_retag`` is for a job nobody pointed at this album: extra genres in
+    a file are then no difference, as Re-tag leaves them where they are.
     """
     from core.library2 import retag
     from core.library2.importer import release_title_key
@@ -226,6 +230,9 @@ def plan(database, track_ids: List[int], *, read_tags=None, allow_rename: bool =
         with_files = _files_per_album(conn, [c.get("album_id") for c in contexts])
         siblings = _sibling_titles(conn, [c.get("album_id") for c in contexts])
         held = held_values(conn, ids)
+        first_out = {int(r[0]): _text(r[1]) for r in conn.execute(
+            "SELECT id, original_release_date FROM lib2_albums WHERE id IN (SELECT value FROM json_each(?))",
+            (_ids_json(c["album_id"] for c in contexts),))}
 
     by_album: Dict[int, List[Dict[str, Any]]] = {}
     tracks: List[Dict[str, Any]] = []
@@ -239,6 +246,7 @@ def plan(database, track_ids: List[int], *, read_tags=None, allow_rename: bool =
             "file_path": context.get("file_path"),
             "changes": [], "move": None, "notes": [],
             "_album_now": {key: data.get(key) for key in ("year", "release_date", "genres")},
+            "_first_out": (first_out.get(int(context["album_id"])) or "", _text(data.get("original_date"))),
             "_album_artist_id": context.get("album_artist_id"),
         }
         tags = _read(context, read_tags)
@@ -287,7 +295,7 @@ def plan(database, track_ids: List[int], *, read_tags=None, allow_rename: bool =
                 if moves:
                     entry["move"] = {"album_title": title}
         staying = [e for e in entries if not e["move"]]
-        album["changes"] = _album_changes(staying, entries[0])
+        album["changes"] = _album_changes(staying, entries[0], like_retag=like_retag)
         if album["rename"] or album["changes"]:
             albums.append(album)
 
@@ -300,7 +308,7 @@ def plan(database, track_ids: List[int], *, read_tags=None, allow_rename: bool =
         logger.debug("tags_to_library: %d track(s) to %r", len(movers), title_key)
 
     for entry in tracks:
-        for private in ("_tags", "_album_now", "_album_artist_id"):
+        for private in ("_tags", "_album_now", "_first_out", "_album_artist_id"):
             entry.pop(private, None)
     return {
         "tracks": tracks,
@@ -327,26 +335,35 @@ def _group_moves(tracks: List[Dict[str, Any]]) -> Dict[tuple, List[Dict[str, Any
     return groups
 
 
-def _album_changes(entries: List[Dict[str, Any]], sample: Dict[str, Any],
-                   *, into_other_album: bool = False) -> List[Dict[str, Any]]:
+def _said_date(entry: Dict[str, Any], current: Dict[str, Any]) -> Any:
+    """The date a file gives the release. The day (or year) the Library knows
+    as the FIRST release says nothing against this release's own date."""
+    said = _text(entry["_tags"].get("year") or entry["_tags"].get("date"))
+    now = _text(current.get("release_date") or current.get("year"))
+    first = said[:10].removesuffix("-01-01")
+    return now if now and first and any(d.startswith(first) for d in entry["_first_out"]) else said
+
+
+def _album_changes(entries: List[Dict[str, Any]], sample: Dict[str, Any], *,
+                   into_other_album: bool = False, like_retag: bool = False) -> List[Dict[str, Any]]:
     """The album-wide values most of these files agree on, where they differ
     from the Library's. For tracks moving to another album there is no current
     value to compare with: the tags' values are simply what that album gets."""
     if not entries:
         return []
-    tags = [e["_tags"] for e in entries]
-    year = _most_common(_year(t.get("year")) for t in tags)
-    date = _most_common(_release_date(t.get("year") or t.get("date")) for t in tags)
-    genres = _most_common(tuple(_genres(t.get("genre"))) for t in tags)
     current = {} if into_other_album else (sample.get("_album_now") or {})
+    dates = [_said_date(e, current) for e in entries]
+    year = _most_common(_year(d) for d in dates)
+    date = _most_common(_release_date(d) for d in dates)
+    genres = _most_common(tuple(_genres(e["_tags"].get("genre"))) for e in entries)
     out = []
     if year is not None and year != _year(current.get("year")):
         out.append({"field": "year", "label": "Year", "library": _year(current.get("year")), "file": year})
     if date and date != _text(current.get("release_date"))[:10]:
         out.append({"field": "release_date", "label": "Release date",
                     "library": _text(current.get("release_date"))[:10] or None, "file": date})
-    if genres and [g.casefold() for g in genres] != [
-            g.casefold() for g in _genres(current.get("genres"))]:
+    said, held = ({g.casefold() for g in _genres(v)} for v in (genres, current.get("genres")))
+    if said and said != held and not (like_retag and held and held <= said):
         out.append({"field": "genres", "label": "Genre",
                     "library": _genres(current.get("genres")), "file": list(genres)})
     return out
@@ -360,7 +377,7 @@ def _set(conn, entity_type: str, entity_id: int, change: Dict[str, Any], profile
 
 
 def apply(database, track_ids: List[int], *, profile_id: int = 1, read_tags=None,
-          allow_rename: bool = True) -> Dict[str, Any]:
+          allow_rename: bool = True, like_retag: bool = False) -> Dict[str, Any]:
     """Do what ``plan`` says for these tracks. Returns what was done.
 
     The plan is worked out again here rather than taken from the caller: a
@@ -370,7 +387,7 @@ def apply(database, track_ids: List[int], *, profile_id: int = 1, read_tags=None
     from core.library2.autolink import _find_or_create_album, _find_or_create_track
     from core.library2.track_file_move import MoveError, move_track_file
 
-    the_plan = plan(database, track_ids, read_tags=read_tags, allow_rename=allow_rename)
+    the_plan = plan(database, track_ids, read_tags=read_tags, allow_rename=allow_rename, like_retag=like_retag)
     done = {"tracks_changed": 0, "albums_changed": 0, "albums_renamed": 0,
             "moved": 0, "albums_created": 0, "failed": []}
 

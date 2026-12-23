@@ -13,7 +13,8 @@ The number a row should have here is this release's (the tracklist heal in
 the list doesn't carry, the number its own file says. This module does the
 second: when two rows share a position and their titles name different songs,
 a row whose file tag (or filename) puts it somewhere else moves there, if that
-position is free and the tracklist doesn't hold another song at it. A hand-set
+position is free and the tracklist doesn't hold another song at it. Two songs
+that share a title go where the release's tracklist has each. A hand-set
 number (an override) is never touched, nothing moves on a guess, nothing on
 disk changes.
 """
@@ -87,6 +88,37 @@ def _overridden(conn: Any, track_ids: List[int]) -> set:
         f" AND field_name='track_number' AND entity_id IN ({marks})", track_ids)}
 
 
+def _part_two_songs_of_one_title(conn: Any, album_id: int, held: Dict[Tuple[int, int], List[Dict[str, Any]]],
+                                 tracklist: Optional[List[Dict[str, Any]]]) -> int:
+    """two songs that share a title share no position: each goes to the one
+    the release's tracklist gives it, when that is free"""
+    from core.library2.guest_versions import album_songs, entry_of
+    from core.library2.title_heals import _tracklists
+    shared = [slot for slot, group in held.items() if len(group) > 1]
+    lists = ([tracklist] if tracklist else _tracklists(conn, album_id)) if shared else []
+    if not lists:
+        return 0
+    songs, entries, moved = album_songs(conn, album_id), lists[0], 0
+    for here in shared:
+        said = {int(row["id"]): entry_of(songs[int(row["id"])], entries) for row in held[here]}
+        if len({idx for idx in said.values() if idx is not None}) < 2:
+            continue
+        locked = _overridden(conn, list(said))
+        for row in list(held[here]):
+            idx = said[int(row["id"])]
+            if idx is None or int(row["id"]) in locked:
+                continue
+            slot = (_int(entries[idx].get("disc_number")) or 1, _int(entries[idx].get("track_number")) or idx + 1)
+            if slot == here or held.get(slot):
+                continue
+            conn.execute("UPDATE lib2_tracks SET track_number=?, disc_number=?,"
+                         " updated_at=CURRENT_TIMESTAMP WHERE id=?", (slot[1], slot[0], int(row["id"])))
+            held[here].remove(row)
+            held[slot] = [row]
+            moved += 1
+    return moved
+
+
 def heal_colliding_numbers(conn: Any, album_ids: Iterable[int], *,
                            tracklist: Optional[List[Dict[str, Any]]] = None) -> int:
     """Renumber rows that sit on another song's position, per the rule in the
@@ -114,6 +146,7 @@ def heal_colliding_numbers(conn: Any, album_ids: Iterable[int], *,
         held: Dict[Tuple[int, int], List[Dict[str, Any]]] = {}
         for row in rows:
             held.setdefault((int(row["disc"]), int(row["track_number"])), []).append(row)
+        moved += _part_two_songs_of_one_title(conn, album_id, held, tracklist)
         clashing = [row for group in held.values() if len(group) > 1 for row in group
                     if row["path"] and any(titles_conflict(row["title"], other["title"])
                                            for other in group if other is not row)]

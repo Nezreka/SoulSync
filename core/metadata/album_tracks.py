@@ -298,10 +298,20 @@ def _build_album_info_typed(album_data: Dict[str, Any], album_id: str,
     # / `artist_name` as last-resort defaults.
     if not album.id:
         album = replace(album, id=album_id)
+    # the deezer, itunes and qobuz clients answer already normalized ('name',
+    # 'artists'), and the converters read only the raw keys. what the source
+    # says in that shape comes before what the caller assumed: a soundtrack
+    # opened from a performer's page was the performer's
     if not album.name:
-        album = replace(album, name=album_name or album_id)
-    if (not album.artists or album.artists == ['Unknown Artist']) and artist_name:
-        album = replace(album, artists=[artist_name])
+        album = replace(album, name=str(album_data.get('name') or '') or album_name or album_id)
+    if not album.artists or album.artists == ['Unknown Artist']:
+        said = [a for a in _normalize_context_artists(album_data.get('artists'))
+                if a.get('name') not in (None, '', 'Unknown Artist')]
+        if said:
+            album = replace(album, artists=[a['name'] for a in said],
+                            artist_id=said[0].get('id') or album.artist_id)
+        elif artist_name:
+            album = replace(album, artists=[artist_name])
 
     ctx = album.to_context_dict()
 

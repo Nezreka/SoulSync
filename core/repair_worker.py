@@ -127,11 +127,16 @@ def _retag_difference_flags(settings) -> tuple:
 # a tag-scan finding a bulk run has something to do with: at least one tag
 # blank in the file. (a re-tag job's own finding carries a reviewed diff or
 # its options and is not judged here.) see RepairWorker._fix_library_retag
-# a photo found by name alone can be a namesake's: never applied by a run
-# nobody looks at (#2888)
-_NOT_A_NAME_ONLY_PHOTO = (
+# a guess is never applied by a run nobody looks at: a photo found by name
+# alone can be a namesake's (#2888), and a split release whose artist only the
+# files' majority names is filed under them as a whole (#2072; a finding from
+# before that was marked counts as one)
+_NOT_A_GUESS = (
     "NOT (finding_type = 'missing_artist_art'"
-    " AND COALESCE(json_extract(details_json, '$.by_name_only'), 0) = 1)")
+    " AND COALESCE(json_extract(details_json, '$.by_name_only'), 0) = 1)"
+    " AND NOT (finding_type = 'album_tag_inconsistency'"
+    " AND COALESCE(json_extract(details_json, '$.guessed_owner'),"
+    " json_extract(details_json, '$.folder_split'), 0) = 1)")
 
 _RETAG_HAS_A_BLANK = (
     "NOT (finding_type = 'library_retag' AND json_valid(COALESCE(details_json, '')) "
@@ -181,7 +186,8 @@ FINDING_TYPE_META = {
     'native_duplicate_tracks':  {'label': 'Duplicate Tracks', 'verb': 'Keep Best',
                                 'confirm': 'Redundant files move to recoverable quarantine; protected copies stay. Weak matches need individual recording confirmation.'},
     'native_duplicate_releases': {'label': 'Duplicate Releases', 'verb': 'Review Merge',
-                                  'confirm': 'Select the release group to keep; provider editions and physical files are preserved.'},
+                                  'confirm': 'Merges every pair proven to be one release into the recommended entry. '
+                                             'Provider editions and all files stay. The rest stays open for you.'},
     'single_album_redundant':   {'label': 'Redundant Singles', 'verb': 'Remove Single'},
     'mbid_mismatch':            {'label': 'MBID Mismatch', 'verb': 'Apply Tags'},
     'album_mbid_mismatch':      {'label': 'Album MBID Mismatch', 'verb': 'Apply Tags'},
@@ -1043,6 +1049,9 @@ class RepairWorker:
     Rotates through enabled repair jobs using staleness-priority scheduling.
     Deactivated by default — user must enable via the management modal.
     """
+
+    #: a job's end waits for the release repair: an idle pass at it gives way
+    _rehome_wanted = False
 
     def __init__(self, database, transfer_folder: str = None):
         self.db = database
@@ -2305,8 +2314,7 @@ class RepairWorker:
             # Re-tag discovering albumartist = Various Artists or a duo name
             # on a track-lead split album), heal the catalogue before finish
             # notifications or _apply_safe_after_scan see stale findings.
-            rehomed = self._maybe_rehome_releases(force=True)
-            if rehomed and (rehomed.get('albums_moved') or rehomed.get('albums_merged')):
+            if (self._maybe_rehome_releases(force=True) or {}).get('files_followed_up'):
                 self._maybe_queue_findings_followups()
 
         duration = time.time() - start_time
@@ -2466,18 +2474,15 @@ class RepairWorker:
             return None
 
     def _maybe_rehome_releases(self, *, force: bool = False) -> Optional[dict]:
-        """Run the incremental track-lead release healer when file tag
-        snapshots have changed since the last pass.
+        """The release healer at runtime: tag snapshots and tracklists keep
+        arriving while the app runs, and a release filed under the wrong
+        artist waited for a restart while Re-tag filed findings about it. Two
+        index reads when nothing changed.
 
-        The startup pass only runs at boot, so newly arrived tag snapshots
-        (from Library Re-tag, tag precache, scans, or downloads) otherwise
-        waited until a restart while Re-tag filed findings to overwrite the
-        real album artist. Skips with a single read when ``lib2_track_files``
-        has not advanced.
-
-        On its own (once a minute) it runs only while the worker is on and
-        gives way the moment a job is queued, like ``_maybe_fill_tags``. With
-        ``force``, right after a job, it runs to its end: that job's safe
+        On its own (once a minute) it runs only while the worker is on, asks
+        the providers of albums still waiting for one, and gives way the
+        moment a job is queued, like ``_maybe_fill_tags``. With ``force``,
+        right after a job, it asks nobody and runs to its end: that job's safe
         fixes are applied next and must not see the findings it settles. It
         never runs beside the start's own passes. Never raises."""
         now = time.monotonic()
@@ -2497,47 +2502,30 @@ class RepairWorker:
             if force:
                 return False
             with self._force_run_lock:
-                return bool(self._force_run_queue) or not self.enabled
+                return bool(self._force_run_queue) or not self.enabled or self._rehome_wanted
 
+        if force:
+            self._rehome_wanted = True   # the idle pass may be asking a slow provider
         if not _REHOME_TURN.acquire(blocking=force):
             return None
+        self._rehome_wanted = False
         try:
-            from core.library2.bootstrap import (
-                _REHOME_SEEN, _rehome_track_lead_releases, get_state,
-            )
-            from core.library2.release_artist_repair import PASS_VERSION
-            from core.library2.schema import _done_once
-            if local_migration_active() or get_state(self.db).get('status') != 'done':
+            from core.library2.bootstrap import _rehome_track_lead_releases
+            from core.library2.release_credit import MAX_LOOKUPS
+            if local_migration_active():
                 return None
             conn = self.db._get_connection()
             try:
-                if not conn.execute(
-                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_track_files'"
-                ).fetchone():
-                    return None
-                mark = conn.execute("SELECT MAX(updated_at) FROM lib2_track_files").fetchone()[0]
-                if mark is None:
-                    return {}  # no files yet
-                if _done_once(conn.cursor(), f"track_lead_releases_rehomed_v{PASS_VERSION}"):
-                    # the mark every pass leaves behind, the start's too: the
-                    # newest change when it began, so one that landed while it
-                    # ran is read by the next
-                    seen = conn.execute(
-                        "SELECT applied_at FROM lib2_upgrade_repairs WHERE name=?",
-                        (_REHOME_SEEN,)).fetchone()
-                    if seen is not None and seen[0] == mark:
-                        return {}
-                stats = _rehome_track_lead_releases(self.db, conn, should_stop=stop)
-                if stats.get('albums_moved') or stats.get('albums_merged'):
-                    # Drain the queued Re-tag / Reorganize follow-ups on this
-                    # tick rather than waiting a full minute.
-                    self._followups_next = 0.0
-                    _findings_put_back()
-                return stats
+                stats = _rehome_track_lead_releases(
+                    self.db, conn, changed_only=True, lookups=0 if force else MAX_LOOKUPS, should_stop=stop)
             finally:
                 conn.close()
+            if stats.get('files_followed_up'):
+                self._followups_next = 0.0   # hand the files on now, not in a minute
+                _findings_put_back()
+            return stats
         except Exception as exc:  # noqa: BLE001 - the next tick tries again
-            logger.warning("Incremental release artist repair failed: %s", exc)
+            logger.warning("Release artist repair failed: %s", exc)
             return None
         finally:
             _REHOME_TURN.release()
@@ -4849,6 +4837,15 @@ class RepairWorker:
             if native_id not in {int(a['album_id']) for a in details['albums']}:
                 raise ValueError('Finding subject is outside this review')
             action = str(details.get('_fix_action') or '')
+            if action == 'merge-proven':
+                # many at once: nobody looked at this pair, so only one the
+                # catalogue proves today, whatever the finding was filed with
+                from core.library2.catalogue_duplicates import find_catalogue_duplicates
+                now = find_catalogue_duplicates(self.db, album_ids=sorted(int(a['album_id']) for a in details['albums']))
+                if not now or not now[0]['auto_merge_eligible']:
+                    return {'success': False, 'skipped_by_design': True, 'needs_you': 'unproven_release',
+                            'error': 'Not proven to be one release. Review it on its own.'}
+                return merge_catalogue_duplicate(self.db, now[0], now[0]['recommended_album_id'], automatic=True)
             if not action.startswith('merge-'):
                 raise ValueError('Select the release group to keep in the individual review')
             keeper = int(action.removeprefix('merge-'))
@@ -8018,8 +8015,12 @@ class RepairWorker:
 
     def _fix_album_tag_inconsistency(self, entity_type, entity_id, file_path, details):
         """Files of an album that differ from the library: Re-tag's writer
-        puts the library's album tags into them. A release the library holds
-        as several albums keeps #2072's fix (``_fix_server_split_tags``)."""
+        puts the library's album tags into them. A release filed once per
+        performer is filed as one first (``_fix_folder_split``); one the
+        library holds as several albums of an artist keeps #2072's fix
+        (``_fix_server_split_tags``)."""
+        if details.get('folder_split'):
+            return self._fix_folder_split(details)
         if details.get('server_split'):
             return self._fix_server_split_tags(entity_type, entity_id, file_path, details)
         if details.get('sibling_fill'):
@@ -8048,6 +8049,53 @@ class RepairWorker:
         return {'success': True, 'action': 'normalized_tags',
                 'message': f"Wrote the library's {', '.join(fields)} into {stats['written']} file(s)"
                            + follow_note(followed)}
+
+    def _fix_folder_split(self, details):
+        """A release filed once per performer (#2072): filed under its one
+        artist in the library, then Re-tag's writer puts what the library says
+        into the files, so no later run writes the performers back. The
+        folders are Reorganize's own finding: this run moves no file."""
+        from core.library2.autolink import _adopt_release_mbid
+        from core.library2.release_artist_repair import file_under
+        from core.library2.various_artists_guard import queue_findings_followup
+        from core.repair_jobs.album_tag_consistency import RETAG_FIELDS, split_catalogue_state
+        from core.repair_jobs.follow import follow_approved, follow_note
+        values = {i.get('field'): i.get('canonical') for i in details.get('inconsistencies') or []}
+        owner = details.get('owner') or {'name': values.get('albumartist')}
+        album_ids = details.get('album_ids') or []
+        if not owner.get('name') or not album_ids:
+            return {'success': False, 'error': 'No inconsistency data in finding'}
+        conn = self.db._get_connection()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                state = split_catalogue_state(conn, album_ids)
+            except ValueError as exc:
+                # an album of the split is gone: nothing left to repair (#2624)
+                return {'success': False, 'stale': True, 'error': str(exc)}
+            if state != details.get('split_catalogue_state'):
+                return {'success': False, 'retryable': True,
+                        'error': 'Reviewed releases changed; rerun Album Tag Consistency'}
+            track_ids = file_under(conn, album_ids, owner)
+            if values.get('musicbrainz_albumid'):
+                # the release id the finding showed, where the library has none
+                for album_id in {r[0] for r in conn.execute(
+                        'SELECT DISTINCT album_id FROM lib2_tracks WHERE id IN (SELECT value FROM json_each(?))',
+                        (json.dumps(track_ids),))}:
+                    _adopt_release_mbid(conn, album_id, values['musicbrainz_albumid'])
+            queue_findings_followup(conn, track_ids, reason='release_back_under_album_artist')
+            conn.commit()
+        except ValueError as exc:
+            return {'success': False, 'retryable': True, 'error': str(exc)}
+        finally:
+            conn.rollback()
+            conn.close()
+        followed = follow_approved(self, track_ids, sorted(RETAG_FIELDS[f] for f in values if f in RETAG_FIELDS),
+                                   reorganize=False, config_manager=self._config_manager)
+        return {'success': True, 'action': 'normalized_tags',
+                'message': f"Filed under {owner['name']}, {(followed.get('tags') or {}).get('written', 0)} "
+                           f"file(s) written{follow_note(followed)}",
+                'library_v2_recompute_wanted': True}
 
     def _fix_release_id_gap(self, details):
         """An album whose tracks agree on a MusicBrainz release id that some of
@@ -8103,9 +8151,9 @@ class RepairWorker:
                            f"{(outcome.get('release_mbids') or [''])[0]}"}
 
     def _fix_server_split_tags(self, entity_type, entity_id, file_path, details):
-        """A release the library holds as several albums (#2072): the files of
-        all of them get the same album tags (the majority's), so a media
-        server shows one album. Unchanged from #2072 and the one tag write
+        """A release the library holds as several albums of one artist (#2072):
+        the files of all of them get the same album tags (the majority's), so
+        a media server shows one album. Unchanged from #2072 and the one tag write
         left outside Re-tag: the library still holds several albums, so
         Re-tag has nothing to write here. Settling it in the library (which
         release they are) is its own change."""
@@ -8628,7 +8676,7 @@ class RepairWorker:
             return {'success': True, 'action': 'nothing_to_change',
                     'message': 'The album has no files left to read'}
         done = tags_to_library.apply(
-            self.db, track_ids, profile_id=int((details or {}).get('library_owner_id') or 1))
+            self.db, track_ids, profile_id=int((details or {}).get('library_owner_id') or 1), like_retag=True)
         failed = done.get('failed') or []
         parts = []
         if done.get('albums_renamed'):
@@ -9374,7 +9422,7 @@ class RepairWorker:
             if not replace_tags:
                 where_parts.append(_RETAG_HAS_A_BLANK)
             if safe_only:
-                where_parts.append(_NOT_A_NAME_ONLY_PHOTO)
+                where_parts.append(_NOT_A_GUESS)
 
             where = f"WHERE {' AND '.join(where_parts)}"
             cursor.execute(f"SELECT id FROM repair_findings {where}", params)
@@ -9588,7 +9636,7 @@ class RepairWorker:
                 auto = sorted(self.auto_fix_types())
                 where.append(f"finding_type IN ({','.join('?' for _ in auto) or 'NULL'})")
                 params.extend(auto)
-                where.append(_NOT_A_NAME_ONLY_PHOTO)
+                where.append(_NOT_A_GUESS)
             library = _findings_library_clause()
             if library:
                 where.append(library)
