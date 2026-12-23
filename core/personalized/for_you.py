@@ -342,11 +342,15 @@ def blend(conn, owner_a: int, owner_b: int, *, now: Optional[datetime] = None,
 
 # ── the payload ─────────────────────────────────────────────────────────────
 
-def _card(key: str, name: str, subtitle: str, rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _card(key: str, name: str, subtitle: str, rows: List[Dict[str, Any]], *,
+          i18n: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     if len(rows) < MIN_TRACKS:
         return None
-    return {'key': key, 'name': name, 'subtitle': subtitle,
+    card = {'key': key, 'name': name, 'subtitle': subtitle,
             'tracks': [mix_track(r) for r in rows]}
+    if i18n:
+        card['i18n'] = i18n
+    return card
 
 
 def _profile_names(conn) -> Dict[int, str]:
@@ -409,16 +413,17 @@ def build_for_you(database, profile_id: int, *, now: Optional[datetime] = None,
     try:
         mixes = [
             _card('on_repeat', 'On Repeat', "What you can't stop playing right now",
-                  on_repeat(conn, owner, now)),
+                  on_repeat(conn, owner, now), i18n={"kind": "onRepeat"}),
             _card('repeat_rewind', 'Repeat Rewind', 'Your old favourites, gone quiet lately',
-                  repeat_rewind(conn, owner, now)),
+                  repeat_rewind(conn, owner, now), i18n={"kind": "repeatRewind"}),
         ]
         names = _profile_names(conn)
         me = names.get(int(profile_id or 1), 'You')
         for other in rank_partners(conn, owner, partners, now=now)[:3]:
             them = names.get(other, 'Someone')
             mixes.append(_card(f'blend_{other}', f'{me} + {them}',
-                               f'A blend of what you and {them} play', blend(conn, owner, other, now=now)))
+                               f'A blend of what you and {them} play', blend(conn, owner, other, now=now),
+                               i18n={"kind": "blend", "me": me, "them": them}))
         mixes.append(holiday_card(database, conn, now))
     finally:
         conn.close()
@@ -443,7 +448,112 @@ def holiday_card(database, conn, now: Optional[datetime] = None) -> Optional[Dic
         logger.debug("holiday mix failed: %s", e)
         return None
     return _card('holiday', 'Holiday', 'The holiday music in your library',
-                 [owned[i] for i in ids if i in owned])
+                 [owned[i] for i in ids if i in owned], i18n={"kind": "holiday"})
+
+
+_DAY_KEYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def spec_of(key: str) -> Optional[Dict[str, Any]]:
+    """the words a fixed for-you card is made of (for the shelf in core.player)"""
+    if key == "on_repeat":
+        return {"kind": "onRepeat"}
+    if key == "repeat_rewind":
+        return {"kind": "repeatRewind"}
+    if key == "holiday":
+        return {"kind": "holiday"}
+    return None
+
+
+def _say(tr: Any, key: str, **params: Any) -> Optional[str]:
+    said = tr(key, **params)
+    return None if said == key else said
+
+
+def _localized_card(spec: Dict[str, Any], tr: Any) -> tuple:
+    kind = spec.get("kind")
+    if kind == "onRepeat":
+        return _say(tr, "discover.forYou.onRepeatName"), _say(tr, "discover.forYou.onRepeatSubtitle")
+    if kind == "repeatRewind":
+        return _say(tr, "discover.forYou.repeatRewindName"), _say(tr, "discover.forYou.repeatRewindSubtitle")
+    if kind == "holiday":
+        return _say(tr, "discover.forYou.holidayName"), _say(tr, "discover.forYou.holidaySubtitle")
+    if kind == "blend":
+        me, them = spec.get("me"), spec.get("them")
+        if me == "You":
+            me = _say(tr, "discover.forYou.you") or me
+        if them == "Someone":
+            them = _say(tr, "discover.forYou.someone") or them
+        return (_say(tr, "discover.forYou.blendName", me=me or "", them=them or ""),
+                _say(tr, "discover.forYou.blendSubtitle", them=them or ""))
+    if kind == "moment":
+        when_day = _DAY_KEYS[int(spec.get("day") or 0) % 7]
+        day = _say(tr, "discover.forYou.day." + when_day)
+        period = _say(tr, "discover.forYou.period." + str(spec.get("period") or "morning"))
+        if not day or not period:
+            return None, None
+        if spec.get("specific"):
+            name = _say(tr, "discover.forYou.momentDay", day=day, period=period)
+            when = name
+        else:
+            kind_word = _say(tr, "discover.forYou.weekend" if spec.get("weekend")
+                             else "discover.forYou.weekday") or ""
+            name = _say(tr, "discover.forYou.momentKind", kind=kind_word, period=period)
+            when = name.lower() if name else None
+        subtitle = _say(tr, "discover.forYou.momentSubtitle", when=when or "",
+                        names=", ".join(str(n) for n in (spec.get("names") or [])))
+        return name, subtitle
+    if kind == "era":
+        decade = int(spec.get("decade") or 0)
+        short = f"{decade % 100:02d}" if 0 < decade < 2000 else str(decade)
+        years = _say(tr, "discover.forYou.eraYears", short=short) or ""
+        name = _say(tr, "discover.forYou.eraName", years=years, genre=str(spec.get("genre") or ""))
+        names = [str(n) for n in (spec.get("names") or [])]
+        if names:
+            and_word = _say(tr, "discover.forYou.conjunction") or "and"
+            subtitle = _say(tr, "discover.forYou.eraSubtitle", names=f" {and_word} ".join(names))
+        else:
+            subtitle = _say(tr, "discover.forYou.eraSubtitleEmpty")
+        return name, subtitle
+    if kind == "rediscover":
+        return _say(tr, "discover.forYou.rediscoverName"), _say(tr, "discover.forYou.rediscoverSubtitle")
+    if kind == "bestOf":
+        return (_say(tr, "discover.forYou.bestOfName", artist=str(spec.get("artist") or "")),
+                _say(tr, "discover.forYou.bestOfSubtitle"))
+    if kind == "neverPlayed":
+        return (_say(tr, "discover.forYou.neverPlayedName"),
+                _say(tr, "discover.forYou.neverPlayedSubtitle"))
+    return None, None
+
+
+
+def localized(mixes: Sequence[Dict[str, Any]], lang: Optional[str] = None) -> List[Dict[str, Any]]:
+    """the for-you shelf in the request's language, on the way out.
+
+    the cards carry the words they were made of (``i18n``), so their names and
+    blurbs are rebuilt for the reader instead of translating stored English.
+    ``lang`` names it for a caller without a request (the player's warmer)."""
+    if lang:
+        from core.i18n import translate
+
+        def tr(key: str, **params: Any) -> str:
+            return translate(lang, key, **params)
+    else:
+        from core.i18n import tr
+    out: List[Dict[str, Any]] = []
+    for mix in mixes or []:
+        if not isinstance(mix, dict):
+            continue
+        item = dict(mix)
+        spec = item.pop("i18n", None)  # the recipe stays out of the payload
+        if isinstance(spec, dict):
+            name, subtitle = _localized_card(spec, tr)
+            if name:
+                item["name"] = name
+            if subtitle:
+                item["subtitle"] = subtitle
+        out.append(item)
+    return out
 
 
 def build_flow(database, profile_id: int) -> Dict[str, Any]:

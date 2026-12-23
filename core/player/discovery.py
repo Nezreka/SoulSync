@@ -324,8 +324,8 @@ def _daily(db: Any, pid: int) -> List[Dict[str, Any]]:
 
 
 def _moods(db: Any, pid: int) -> List[Dict[str, Any]]:
-    from core.discovery.moods import CURATED_KEY
-    payload = _stored_payload(db, pid, CURATED_KEY) or {}
+    from core.discovery.moods import CURATED_KEY, localized
+    payload = localized(_stored_payload(db, pid, CURATED_KEY) or {})
     out = []
     for mix in payload.get("mixes") or []:
         m = re.match(r"^mood_([a-z0-9_]+)$", str(mix.get("key") or ""))
@@ -339,10 +339,10 @@ def _moods(db: Any, pid: int) -> List[Dict[str, Any]]:
 
 def _sounds(db: Any, pid: int) -> List[Dict[str, Any]]:
     """the sound mixes, as the discover side last drew them"""
-    from core.personalized.sound_mixes import CURATED_KEY
+    from core.personalized.sound_mixes import CURATED_KEY, localized
     payload = _stored_payload(db, pid, CURATED_KEY) or {}
     out = []
-    for mix in payload.get("mixes") or []:
+    for mix in localized(payload.get("mixes") or []):
         m = re.match(r"^sound_([a-z0-9]+)$", str(mix.get("key") or ""))
         tracks = [t for t in mix.get("tracks") or [] if isinstance(t, dict)]
         if m and tracks:
@@ -466,126 +466,75 @@ _FOR_YOU = {
 # the for-you mixes as they were last opened here, so the shelf can show them
 _FOR_YOU_TTL = 1800.0
 _for_you_seen: Dict[Any, Tuple[float, Dict[str, Any]]] = {}
-# and the whole shelf of them, per profile. discover's own copy runs out after
-# half an hour and its warmer can be late: the shelf went from 22 mixes to 14
-# until somebody opened discover. shown until there's a newer one
-_for_you_shelves: Dict[Any, Tuple[float, Dict[str, Dict[str, Any]]]] = {}
-# "tuesday evening" is for the hour it was made in
-_MOMENT_TTL = 3600.0
-
-
-_for_you_said = [0]     # goes up when they're forgotten
 
 
 def _forget_for_you() -> None:
-    _for_you_said[0] += 1
     _for_you_seen.clear()
-    _for_you_shelves.clear()
-
-
-#: somebody stopped sharing their listening: no blend with them stays on a shelf
-forget_for_you = _forget_for_you
 
 
 def _for_you_card(key: str, name: str, blurb: str, tracks: List[Dict[str, Any]], when: Any = None):
     return _card(key, name, blurb, "made", tracks, owned=True, updated_at=when)
 
 
-_FOR_YOU_WARMING: set[tuple[str, int]] = set()
+_FOR_YOU_WARMING: set[tuple[str, int, str]] = set()
 
 
-def _warm_for_you_bg(db: Any, pid: int) -> None:
-    """make the for-you mixes in a background thread so list_for stays instant"""
+def _warm_for_you_bg(db: Any, pid: int, lang: str = "en") -> None:
+    """Build On Repeat / Repeat Rewind in a background thread so list_for stays instant.
+
+    the reader's language rides along: a thread has no request of its own, and
+    the cards it keeps are keyed by language like any other."""
     import threading
-    key = (_db_key(db), int(pid))
+    key = (_db_key(db), int(pid), lang)
     if key in _FOR_YOU_WARMING:
         return
     _FOR_YOU_WARMING.add(key)
 
     def _run() -> None:
         try:
-            from core.personalized.for_you import build_for_you
-            said = _for_you_said[0]
-            cards = _mix_cards(build_for_you(db, pid))
-            # somebody stopped sharing while these were made: a blend with
-            # them would be back on the shelf
-            if said == _for_you_said[0]:
-                _keep_shelf(db, pid, cards)
-        except Exception:  # noqa: BLE001 - optional mixes
-            logger.debug("for-you bg warm failed", exc_info=True)
+            for k in ("on-repeat", "repeat-rewind"):
+                try:
+                    _for_you_open(db, pid, k, lang=lang)
+                except Exception:  # noqa: BLE001 - optional mix
+                    logger.debug("for-you bg warm %s failed", k, exc_info=True)
         finally:
             _FOR_YOU_WARMING.discard(key)
 
     threading.Thread(target=_run, daemon=True, name=f"for-you-warm-{pid}").start()
 
 
-def _mix_cards(body: Any) -> Dict[str, Dict[str, Any]]:
-    """discover's for-you answer as cards, by key"""
-    cards = {}
-    for mix in (body or {}).get("mixes") or []:
-        key = str(mix.get("key") or "").replace("_", "-")
-        tracks = [t for t in mix.get("tracks") or [] if isinstance(t, dict)]
-        if key and tracks:
-            cards[key] = _for_you_card(key, mix.get("name") or key, mix.get("subtitle") or "", tracks)
-    return cards
-
-
-def _keep_shelf(db: Any, pid: int, cards: Dict[str, Dict[str, Any]]) -> None:
-    if len(_for_you_shelves) >= 64:
-        _for_you_shelves.pop(next(iter(_for_you_shelves)), None)
-    _for_you_shelves[(_db_key(db), int(pid))] = (time.monotonic(), cards)
-
-
-def _on_discover(pid: int) -> Dict[str, Dict[str, Any]]:
-    """the mixes the discover page serves this profile right now, or the ones
-    its warmer kept on disk from before a restart. {} when it has none"""
+def _for_you_shelf(db: Any, pid: int) -> List[Dict[str, Any]]:
+    """on repeat, repeat rewind and blends, as the discover page last served
+    them (its warmer keeps that answer per profile) or as last opened here.
+    never blocks the shelf: warms in the background if cold."""
     import sys
+    from core.i18n import request_language
+    lang = request_language()
+    cards: Dict[str, Dict[str, Any]] = {}
     dr = sys.modules.get("api.discover_routes")
     cache = getattr(dr, "_DISCOVER_SHELF_CACHE", None) if dr else None
-    if not isinstance(cache, dict):
-        return {}
-
-    def served() -> Dict[str, Dict[str, Any]]:
+    if isinstance(cache, dict):
         now = time.time()
         for k, v in list(cache.items()):
             try:
-                if k[0] == "get_for_you_mixes" and k[2] == pid and v[0] > now and v[1][1] == 200:
-                    return _mix_cards(json.loads(v[1][0]))
+                if (k[0] != "get_for_you_mixes" or k[2] != pid or v[0] <= now or v[1][1] != 200
+                        or (len(k) > 4 and k[4] != lang)):
+                    continue
+                body = json.loads(v[1][0])
             except Exception:  # noqa: BLE001 - not a shape we know
                 continue
-        return {}
-
-    cards = served()
-    if not cards:
-        try:
-            taste = dr._discover_taste_key()
-            for language in dict.fromkeys((dr._request_language(), "en")):
-                if dr._kept_shelf(("get_for_you_mixes", "/api/discover/for-you?", pid, taste, language)):
-                    return served()
-        except Exception:  # noqa: BLE001 - outside a request, or nothing kept
-            logger.debug("no kept for-you mixes", exc_info=True)
-    return cards
-
-
-def _for_you_shelf(db: Any, pid: int) -> List[Dict[str, Any]]:
-    """on repeat, repeat rewind, blends and the rest, as the discover page last
-    served them (its warmer keeps that answer per profile) or as last made or
-    opened here. never blocks the shelf: older ones are made again in the
-    background and shown until then."""
+            for mix in body.get("mixes") or []:
+                key = str(mix.get("key") or "").replace("_", "-")
+                tracks = [t for t in mix.get("tracks") or [] if isinstance(t, dict)]
+                if key and tracks:
+                    cards[key] = _for_you_card(key, mix.get("name") or key, mix.get("subtitle") or "", tracks)
+            break
     dbk = _db_key(db)
-    cards = _on_discover(pid)
-    if cards:
-        _keep_shelf(db, pid, cards)
-    else:
-        at, kept = _for_you_shelves.get((dbk, int(pid)), (None, {}))
-        age = time.monotonic() - at if at is not None else None
-        cards = {k: c for k, c in kept.items() if k != "moment" or age < _MOMENT_TTL}
-        if age is None or age >= _FOR_YOU_TTL:
-            _warm_for_you_bg(db, pid)
-    cards = dict(cards)
-    for (d, p, key), (at, card) in list(_for_you_seen.items()):
-        if d == dbk and p == pid and time.monotonic() - at < _FOR_YOU_TTL:
+    for (d, p, key, card_lang), (at, card) in list(_for_you_seen.items()):
+        if d == dbk and p == pid and card_lang == lang and time.monotonic() - at < _FOR_YOU_TTL:
             cards.setdefault(key, card)
+    if "on-repeat" not in cards or "repeat-rewind" not in cards:
+        _warm_for_you_bg(db, pid, lang)
     order = {"moment": 0, "on-repeat": 1, "repeat-rewind": 2, "rediscover": 3}
     return sorted(cards.values(), key=lambda c: (order.get(c["key"], 4), c["key"]))
 
@@ -598,10 +547,12 @@ def _moment_key(key: str) -> Optional[str]:
     return own if is_key(own) else None
 
 
-def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
+def _for_you_open(db: Any, pid: int, key: str, *, lang: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """one for-you mix, made now off listening history"""
+    from core.i18n import request_language
     from core.listening_scope import listening_owner
     from core.personalized import for_you as F
+    lang = lang or request_language()
     owner = listening_owner(db, pid)
     m = re.match(r"^blend-(\d+)$", key)
     if _moment_key(key):
@@ -609,8 +560,9 @@ def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         made = one(db, pid, _moment_key(key))
         if not made:
             return None
-        card = _for_you_card(key, made["name"], made["subtitle"], made["tracks"])
-        return _keep_for_you(db, pid, key, card)
+        word = F.localized([made], lang=lang)[0]
+        card = _for_you_card(key, word["name"], word["subtitle"], word["tracks"])
+        return _keep_for_you(db, pid, key, card, lang)
     if key not in _FOR_YOU and not m:
         return None
     if m:
@@ -635,16 +587,22 @@ def _for_you_open(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         return None
     if m:
         them = names.get(other, "Someone")
-        name, blurb = f"{names.get(int(pid), 'You')} + {them}", f"A blend of what you and {them} play"
+        me = names.get(int(pid), "You")
+        name, blurb = f"{me} + {them}", f"A blend of what you and {them} play"
+        spec = {"kind": "blend", "me": me, "them": them}
     else:
         name, blurb = _FOR_YOU[key]
-    return _keep_for_you(db, pid, key, _for_you_card(key, name, blurb, [_owned_row(r) for r in rows]))
+        spec = F.spec_of(key.replace("-", "_"))
+    word = F.localized([{"name": name, "subtitle": blurb, "i18n": spec}], lang=lang)[0]
+    return _keep_for_you(db, pid, key,
+                         _for_you_card(key, word["name"], word["subtitle"], [_owned_row(r) for r in rows]),
+                         lang)
 
 
-def _keep_for_you(db: Any, pid: int, key: str, card: Dict[str, Any]) -> Dict[str, Any]:
+def _keep_for_you(db: Any, pid: int, key: str, card: Dict[str, Any], lang: str) -> Dict[str, Any]:
     if len(_for_you_seen) >= 64:
         _for_you_seen.pop(next(iter(_for_you_seen)))
-    _for_you_seen[(_db_key(db), int(pid), key)] = (time.monotonic(), card)
+    _for_you_seen[(_db_key(db), int(pid), key, lang)] = (time.monotonic(), card)
     return card
 
 

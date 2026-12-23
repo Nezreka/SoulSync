@@ -35,6 +35,11 @@
     var MUSIC_SUBTITLE = 'Music Sync & Manager';
     var VIDEO_SUBTITLE = 'Movies, TV & YouTube';
     var GAMES_SUBTITLE = 'Retro Games & Emulation';
+    function sideSubtitle(side) {
+        if (side === 'video') return __t('nav.side.taglineVideo', VIDEO_SUBTITLE);
+        if (side === 'games') return __t('nav.side.taglineGames', GAMES_SUBTITLE);
+        return __t('common.app.tagline', MUSIC_SUBTITLE);
+    }
     var DEFAULT_VIDEO_PAGE = 'video-dashboard';
 
     // ── URL routing — REAL links, mirroring music's /artist-detail/<source>/<id>.
@@ -818,7 +823,7 @@
     function applySide(side) {
         document.body.setAttribute('data-side', side);
         var subtitle = document.querySelector('.sidebar-header .app-subtitle');
-        if (subtitle) subtitle.textContent = side === 'video' ? VIDEO_SUBTITLE : side === 'games' ? GAMES_SUBTITLE : MUSIC_SUBTITLE;
+        if (subtitle) subtitle.textContent = sideSubtitle(side);
         var toggleButtons = document.querySelectorAll('.side-toggle-btn');
         for (var i = 0; i < toggleButtons.length; i++) {
             toggleButtons[i].classList.toggle(
@@ -876,7 +881,7 @@
         }
         if (side === 'video') {
             // Land on the last-active video page and give it a real URL.
-            var active = document.querySelector('.video-nav .nav-button[data-video-page].active');
+            var active = document.querySelector('.video-nav .nav-button.active');
             navigate(active ? active.getAttribute('data-video-page') : DEFAULT_VIDEO_PAGE);
         } else if (onSharedVideoUrl()) {
             // a React page on its video view stays mounted when the side flips,
@@ -1071,7 +1076,7 @@
         // genuine page deep link re-asserts its URL against music's boot clobber;
         // the plain last-side-was-video case leaves the URL untouched (as before).
         if (bootSide === 'video' && !bootDetail && !onPlayerPath(BOOT_PATH)) {
-            var activeBtn = document.querySelector('.video-nav .nav-button[data-video-page].active');
+            var activeBtn = document.querySelector('.video-nav .nav-button.active');
             var initialPage = bootPage || bootShared || (activeBtn && activeBtn.getAttribute('data-video-page')) || DEFAULT_VIDEO_PAGE;
             setActiveNav(initialPage);
             var pagePath = buildPagePath(initialPage);

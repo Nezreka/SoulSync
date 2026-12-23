@@ -49,7 +49,7 @@ import {
   useAudiobookFolderConfigured,
   useSetAudiobookRoute,
 } from '@/features/audiobook-routes/audiobook-routes.queries';
-import { KEEP_OUT, useLeftOut } from '@/features/left-out/left-out';
+import { useLeftOut } from '@/features/left-out/left-out';
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
 import { thumb } from '@/platform/artwork-thumb';
 import { getShellBridge } from '@/platform/shell/bridge';
@@ -187,7 +187,6 @@ import {
   type LibraryV2AlbumListItem,
   type LibraryV2AlbumSort,
   type LibraryV2AlbumSummary,
-  type LibraryV2ArtistAliasMember,
   type LibraryV2ArtistDetail,
   type LibraryV2ArtistSettings,
   type LibraryV2ArtistSummary,
@@ -1625,21 +1624,6 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
       </span>
     );
   }
-  // approved by its id while AcoustID had no entry for it (#2963, opt-in): not
-  // "Verified", nothing listened to it, and nothing to review either
-  if (file.verification_status === 'id_matched') {
-    return (
-      <span
-        className={`${styles.verificationBadge} ${styles.verificationHuman}`}
-        title={
-          detail ||
-          'AcoustID has no entry for this song. Its MusicBrainz recording and length match'
-        }
-      >
-        Matched by ID
-      </span>
-    );
-  }
   if (file.acoustid_status === 'skip') {
     return (
       <span
@@ -2109,20 +2093,10 @@ function ArtistMatchChips({
  *  alias id's detail response to its canonical — see docs §24.4), so the
  *  rendered chips are exactly its linked aliases. Deliberately minimal (no
  *  suggestion/recovery UX) — that is §41's separate, larger scope. */
-export function ArtistAliases({
-  artistId,
-  artistName,
-  onPreviewRetag,
-  onPreviewRename,
-}: {
-  artistId: number;
-  artistName: string;
-  onPreviewRetag?: () => void;
-  onPreviewRename?: () => void;
-}) {
+export function ArtistAliases({ artistId, artistName }: { artistId: number; artistName: string }) {
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
-  const [linking, setLinking] = useState<LibraryV2ArtistAliasMember | boolean>(false);
+  const [linking, setLinking] = useState(false);
   const query = useQuery(libraryV2ArtistAliasesQueryOptions(artistId));
   const unlink = useMutation({
     mutationFn: (aliasId: number) => {
@@ -2137,31 +2111,13 @@ export function ArtistAliases({
   return (
     <div className={styles.aliasChips}>
       {aliases.map((m) => (
-        <span
-          key={m.id}
-          className={styles.aliasChip}
-          title={m.music_moved ? `Music under ${m.name} is filed as ${artistName}` : undefined}
-        >
+        <span key={m.id} className={styles.aliasChip}>
           {m.name}
-          {canWrite && !m.music_moved ? (
-            <button
-              type="button"
-              className={styles.aliasChipRemove}
-              title={`Move the music of ${m.name} to ${artistName}`}
-              onClick={() => setLinking(m)}
-            >
-              Move music
-            </button>
-          ) : null}
           {canWrite ? (
             <button
               type="button"
               className={styles.aliasChipRemove}
-              title={
-                m.music_moved
-                  ? `Unlink ${m.name} (it becomes a standalone artist again, with its albums)`
-                  : `Unlink ${m.name} (it becomes a standalone artist again)`
-              }
+              title={`Unlink ${m.name} (it becomes a standalone artist again)`}
               disabled={unlink.isPending}
               onClick={() => unlink.mutate(m.id)}
             >
@@ -2201,9 +2157,6 @@ export function ArtistAliases({
         <LinkArtistAliasModal
           artistId={artistId}
           artistName={artistName}
-          linked={typeof linking === 'object' ? linking : undefined}
-          onPreviewRetag={onPreviewRetag}
-          onPreviewRename={onPreviewRename}
           onClose={() => setLinking(false)}
         />
       ) : null}
@@ -2212,30 +2165,19 @@ export function ArtistAliases({
 }
 
 /** Search the local library for the OTHER artist row to link as an alias —
- *  reuses the existing artist search endpoint (no new search infra).
- *  #2948: the alias keeps its own albums, or its music moves here; what moved
- *  still says the old name in its files, so the window goes on to the Retag
- *  and Organize previews. ``linked``: an alias already there, only to move. */
+ *  reuses the existing artist search endpoint (no new search infra). */
 function LinkArtistAliasModal({
   artistId,
   artistName,
-  linked,
-  onPreviewRetag,
-  onPreviewRename,
   onClose,
 }: {
   artistId: number;
   artistName: string;
-  linked?: LibraryV2ArtistAliasMember;
-  onPreviewRetag?: () => void;
-  onPreviewRename?: () => void;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const [query, setQuery] = useState('');
-  const [moveMusic, setMoveMusic] = useState(Boolean(linked));
-  const [moved, setMoved] = useState<{ name: string; albums: number } | null>(null);
   const search = useMutation({
     mutationFn: (q: string) =>
       fetchLibraryV2Artists({ q, sort: 'name', page: 1, monitored: 'all' }),
@@ -2244,120 +2186,18 @@ function LinkArtistAliasModal({
   // reverse made this artist the alias, so a second link failed with "already
   // has aliases of its own".
   const link = useMutation({
-    mutationFn: (alias: { id: number; name: string }) => {
+    mutationFn: (aliasId: number) => {
       if (!canWrite) throw new Error('Library changes require the admin profile');
-      return linkLibraryV2ArtistAlias(alias.id, artistId, moveMusic);
+      return linkLibraryV2ArtistAlias(aliasId, artistId);
     },
-    onSuccess: async (albums, alias) => {
-      if (moveMusic) setMoved({ name: alias.name, albums });
+    onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
-      if (!moveMusic) onClose();
+      onClose();
     },
   });
   const results = (search.data?.artists ?? []).filter((a) => a.id !== artistId);
-  if (moved) {
-    const next = (open?: () => void) => () => {
-      onClose();
-      open?.();
-    };
-    return (
-      <ModalShell title={`${moved.name} is now ${artistName}`} onClose={onClose}>
-        <p>
-          {moved.albums > 0
-            ? `${moved.albums} ${moved.albums === 1 ? 'album' : 'albums'} moved here. `
-            : 'There were no albums to move. '}
-          New downloads and imports under {moved.name} are filed as {artistName} from now on.
-        </p>
-        {moved.albums > 0 ? (
-          <p className={styles.aliasNextStep}>
-            The files still say {moved.name} in their tags and folders. Preview what would change
-            before anything is written.
-          </p>
-        ) : null}
-        <div className={styles.modalActions}>
-          {moved.albums > 0 && onPreviewRename ? (
-            <button type="button" className={styles.btnGhost} onClick={next(onPreviewRename)}>
-              Preview folders
-            </button>
-          ) : null}
-          {moved.albums > 0 && onPreviewRetag ? (
-            <button type="button" className={styles.btnGhost} onClick={next(onPreviewRetag)}>
-              Preview tags
-            </button>
-          ) : null}
-          <button type="button" className={styles.btnPrimary} onClick={onClose}>
-            Done
-          </button>
-        </div>
-      </ModalShell>
-    );
-  }
-  if (linked) {
-    return (
-      <ModalShell title={`Move the music of ${linked.name}?`} onClose={onClose}>
-        <p>
-          Its albums become {artistName}’s, and so does everything that comes in under {linked.name}{' '}
-          from now on. No file is changed yet, and unlinking brings the albums back.
-        </p>
-        {link.isError ? (
-          <div className={styles.searchError}>
-            {mutationErrorMessage(link.error, 'Move failed')}
-          </div>
-        ) : null}
-        <div className={styles.modalActions}>
-          <button type="button" className={styles.btnGhost} onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className={styles.btnPrimary}
-            data-requires-write=""
-            disabled={link.isPending || !canWrite}
-            onClick={() => link.mutate(linked)}
-          >
-            {link.isPending ? 'Moving…' : 'Move music'}
-          </button>
-        </div>
-      </ModalShell>
-    );
-  }
   return (
     <ModalShell title={`Link an alias of ${artistName}`} onClose={onClose}>
-      <div className={styles.aliasModes} role="radiogroup" aria-label="What happens to its music">
-        <label
-          className={`${styles.fileRemovalChoice} ${moveMusic ? '' : styles.fileRemovalChoiceActive}`}
-        >
-          <input
-            type="radio"
-            name="alias-music"
-            checked={!moveMusic}
-            disabled={link.isPending}
-            onChange={() => setMoveMusic(false)}
-          />
-          <span>
-            <strong>Only show them together</strong>
-            <small>Both names keep their own albums, folders and tags.</small>
-          </span>
-        </label>
-        <label
-          className={`${styles.fileRemovalChoice} ${moveMusic ? styles.fileRemovalChoiceActive : ''}`}
-        >
-          <input
-            type="radio"
-            name="alias-music"
-            checked={moveMusic}
-            disabled={link.isPending}
-            onChange={() => setMoveMusic(true)}
-          />
-          <span>
-            <strong>Move the music here</strong>
-            <small>
-              Its albums become {artistName}’s, and new music under that name is filed here too.
-              Unlinking brings the albums back.
-            </small>
-          </span>
-        </label>
-      </div>
       <div className={styles.matchSearchRow}>
         <input
           className={styles.searchInput}
@@ -2402,10 +2242,10 @@ function LinkArtistAliasModal({
               data-requires-write=""
               disabled={link.isPending || !canWrite}
               onClick={() => {
-                if (canWrite) link.mutate(a);
+                if (canWrite) link.mutate(a.id);
               }}
             >
-              {link.isPending ? 'Linking…' : moveMusic ? 'Link and move' : 'Link'}
+              {link.isPending ? 'Linking…' : 'Link'}
             </button>
           </div>
         ))}
@@ -6664,14 +6504,17 @@ function LibrarySectionTabs() {
       >
         Songs
       </button>
-      {/* what's missing is worked through on the Wishlist, so it isn't a fourth
-          way to browse here. the list still opens from a missing count (an
-          artist's, or the one on top), and shows its tab while you're on it. */}
-      {search.section === 'wanted' ? (
-        <button type="button" className={styles.viewActive} aria-current="page">
-          Missing tracks
-        </button>
-      ) : null}
+      <button
+        type="button"
+        className={search.section === 'wanted' ? styles.viewActive : ''}
+        onClick={() =>
+          void navigate({
+            search: (previous) => librarySectionSearch(previous, 'wanted'),
+          })
+        }
+      >
+        Wanted
+      </button>
     </div>
   );
 }
@@ -6747,7 +6590,7 @@ function WantedIndexView() {
           <p className={styles.subtitle}>
             {pagination
               ? `${pagination.total_count} ${WANTED_KIND_LABELS[search.wantedKind].toLowerCase()} track${pagination.total_count === 1 ? '' : 's'}`
-              : 'Missing tracks across the whole library'}
+              : 'Wanted tracks across the whole library'}
           </p>
         </div>
       </header>
@@ -9126,10 +8969,8 @@ function CatalogueArtistHero({
   headerToggle,
   facts,
   otherSourceCounts,
-  filePreviews,
 }: {
   artist: LibraryV2ArtistDetail;
-  filePreviews: { onPreviewRetag: () => void; onPreviewRename: () => void };
   onPickImage: () => void;
   headerToggle: ReactNode;
   facts?: ReactNode;
@@ -9219,7 +9060,7 @@ function CatalogueArtistHero({
             imageUrl={artist.image_url ?? ''}
             providerIds={artist.provider_ids}
           />
-          <ArtistAliases artistId={artist.id} artistName={artist.name} {...filePreviews} />
+          <ArtistAliases artistId={artist.id} artistName={artist.name} />
           <OwnedArtistHeroExtras
             artistId={artist.id}
             artistName={artist.name}
@@ -9313,7 +9154,7 @@ function TasteSetting({ name }: { name: string }) {
     <SettingsGroup title="Recommendations">
       <div className={ls.rows}>
         <SwitchRow
-          label={KEEP_OUT}
+          label={taste.label}
           sub="What you play by them still counts in your history, stats and scrobbles. It doesn't shape your mixes, radio or recommendations."
           checked={taste.out}
           disabled={taste.busy}
@@ -10020,12 +9861,6 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
   const [showMaintenance, setShowMaintenance] = useState(false);
   const [showManageTracks, setShowManageTracks] = useState(false);
   const [showReorganizeAll, setShowReorganizeAll] = useState(false);
-  // what the alias window goes on to once it moved an artist's music (#2948)
-  const filePreviews = {
-    onPreviewRename: () => setShowReorganizeAll(true),
-    onPreviewRetag: () =>
-      setRetagTarget({ entity: 'artists', id: artistId, title: artist?.name ?? '' }),
-  };
   // after the page is up: it plans every album, so it never races the page itself
   const renameCheck = useRenameCheck(
     artistQuery.data && artistQuery.data.in_library !== false ? artistId : 0,
@@ -10481,7 +10316,6 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
               onPickImage={() => setShowArtPicker(true)}
               headerToggle={headerToggle}
               facts={libraryFacts}
-              filePreviews={filePreviews}
               otherSourceCounts={{
                 album: otherSources.byBucket('album').length,
                 ep: otherSources.byBucket('ep').length,
@@ -10531,7 +10365,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                 ) : null}
                 <div className={styles.artistLinkedMetadata}>
                   <ArtistMatchChips artist={artist} />
-                  <ArtistAliases artistId={artist.id} artistName={artist.name} {...filePreviews} />
+                  <ArtistAliases artistId={artist.id} artistName={artist.name} />
                 </div>
               </div>
             </header>

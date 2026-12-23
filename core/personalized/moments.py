@@ -205,10 +205,14 @@ def _some(songs: Iterable[Tuple[int, int]], each: int, rng: random.Random) -> Li
     return [t for ts in by.values() for t in (ts if len(ts) <= each else rng.sample(ts, each))]
 
 
-def _card(key: str, name: str, subtitle: str, rows: Sequence[Song]) -> Optional[Dict[str, Any]]:
+def _card(key: str, name: str, subtitle: str, rows: Sequence[Song],
+          *, i18n: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     if len(rows) < MIN_TRACKS:
         return None
-    return {"key": key, "name": name, "subtitle": subtitle, "tracks": [mix_track(r) for r in rows]}
+    card = {"key": key, "name": name, "subtitle": subtitle, "tracks": [mix_track(r) for r in rows]}
+    if i18n:
+        card["i18n"] = i18n
+    return card
 
 
 def _artist_plays(shelf: Shelf) -> Counter:
@@ -261,9 +265,11 @@ def moment(shelf: Shelf, conn: Any) -> Optional[Dict[str, Any]]:
     if _habit([(t, at) for t, at, s in then if s == slot], rows):
         name = slot.text
         said = f"What you play on {slot.text}s"
+        specific = True
     elif _habit([(t, at) for t, at, s in then if s.period == slot.period and s.weekend == slot.weekend], rows):
         name = f"{'Weekend' if slot.weekend else 'Weekday'} {slot.period}"
         said = f"What you play on {name.lower()}s"
+        specific = False
     else:
         return None
     weight = slot_weights(plays, rows, slot)
@@ -281,7 +287,9 @@ def moment(shelf: Shelf, conn: Any) -> Optional[Dict[str, Any]]:
                allow=shelf.drawer.allow, rng=rng, now=shelf.now)
     new = sorted(new, key=_second)[:room]        # the song itself before a live take of it
     names = list(dict.fromkeys(rows[t]["artist"] for t in lead))[:3]
-    return _card("moment", name, f"{said}: {', '.join(names)} and more", shelf.in_order(known + new))
+    return _card("moment", name, f"{said}: {', '.join(names)} and more", shelf.in_order(known + new),
+                 i18n={"kind": "moment", "day": slot.day, "period": slot.period, "weekend": slot.weekend,
+                       "specific": specific, "names": names})
 
 
 # ── a style and a decade ────────────────────────────────────────────────────
@@ -388,7 +396,8 @@ def era(shelf: Shelf, conn: Any, decade: int, genre: str, genres: Dict[int, List
                                     if rows[t]["artist_id"] in here).most_common(2)]
     return _card(_era_key(decade, genre), _era_name(decade, genre),
                  f"More of where {' and '.join(names)} came from" if names else "What you have of it",
-                 shelf.in_order(picked))
+                 shelf.in_order(picked),
+                 i18n={"kind": "era", "decade": decade, "genre": _styled(genre), "names": names})
 
 
 def eras(shelf: Shelf, conn: Any) -> List[Dict[str, Any]]:
@@ -445,7 +454,8 @@ def rediscover(shelf: Shelf, conn: Any) -> Optional[Dict[str, Any]]:
     weight = {t: math.log1p(shelf.plays(t)) * shelf.drawer.taste.artist_factor(rows[t]["artist"]) for t in old
               if song_key(rows[t]["artist"], rows[t]["title"]) not in since}
     return _card("rediscover", "Rediscover", "Old favourites you haven't played in over a year",
-                 shelf.in_order(shelf.draw(weight, shelf.rng("rediscover", shelf.week))))
+                 shelf.in_order(shelf.draw(weight, shelf.rng("rediscover", shelf.week))),
+                 i18n={"kind": "rediscover"})
 
 
 def best_of(shelf: Shelf, conn: Any, artist_id: int) -> Optional[Dict[str, Any]]:
@@ -469,7 +479,8 @@ def best_of(shelf: Shelf, conn: Any, artist_id: int) -> Optional[Dict[str, Any]]
     if not picked:
         return None
     name = Counter(r["artist"] for r in picked).most_common(1)[0][0]
-    return _card(f"best_{artist_id}", f"Best of {name}", "Their biggest songs, and the ones you play most", picked)
+    return _card(f"best_{artist_id}", f"Best of {name}", "Their biggest songs, and the ones you play most",
+                 picked, i18n={"kind": "bestOf", "artist": name})
 
 
 def best_ofs(shelf: Shelf, conn: Any) -> List[Dict[str, Any]]:
@@ -507,7 +518,7 @@ def never_played(shelf: Shelf, conn: Any) -> Optional[Dict[str, Any]]:
     weight = {t: math.log1p(loved[a]) * (0.2 + known[t]) * shelf.drawer.taste.artist_factor(rows[t]["artist"])
               / math.sqrt(each[a]) for t in pool if (a := rows[t]["artist_id"]) in loved}
     return _card("unplayed", "Never Played", "Songs you own by artists you love, and haven't heard once",
-                 shelf.in_order(shelf.draw(weight, rng)))
+                 shelf.in_order(shelf.draw(weight, rng)), i18n={"kind": "neverPlayed"})
 
 
 # ── the shelf ───────────────────────────────────────────────────────────────

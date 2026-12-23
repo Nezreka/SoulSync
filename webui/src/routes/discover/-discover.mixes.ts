@@ -461,7 +461,16 @@ export function mixMetaLine(rows: CompactRow[]): string {
   if (total <= 0) return count;
   const hours = Math.floor(total / 60);
   const mins = total % 60;
-  const length = hours > 0 ? (mins > 0 ? `${hours} hr ${mins} min` : `${hours} hr`) : `${mins} min`;
+  const length =
+    hours > 0
+      ? mins > 0
+        ? i18nT('discover.mixes.metaHoursMinutes', {
+            defaultValue: '{{hours}} hr {{minutes}} min',
+            hours,
+            minutes: mins,
+          })
+        : i18nT('discover.mixes.metaHoursOnly', { defaultValue: '{{hours}} hr', hours })
+      : i18nT('discover.mixes.metaMinutesOnly', { defaultValue: '{{minutes}} min', minutes: mins });
   return `${count} · ${length}`;
 }
 
