@@ -4,8 +4,11 @@ soulsync didn't make stay, and that it refuses while the side is on."""
 
 from __future__ import annotations
 
+import os
+import shutil
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -404,6 +407,126 @@ def test_audiobooks_restore_reaches_a_thread_that_had_the_old_file_open(tmp_path
             current.close_all()
 
 
+@pytest.mark.parametrize("asks_for", ["the shared handle", "one it kept"])
+@pytest.mark.parametrize("moment", ["the old one is out", "the new one lands", "Free up space deletes it"])
+def test_a_thread_that_opens_it_in_the_middle_waits(tmp_path, monkeypatch, moment, asks_for):
+    """Dec 23, on ci: a worker asked for the audiobook database while a restore
+    had it set aside. that made an empty one there. its -wal lay beside the
+    restored file next, which then read as the empty one, or went along with the
+    file set aside, which did"""
+    import threading
+
+    from core import audiobook_database
+    path = tmp_path / "audiobooks.db"
+    monkeypatch.setenv("AUDIOBOOK_DATABASE_PATH", str(path))
+    monkeypatch.setattr(audiobook_database, "_default_db", None)
+
+    def tables(file=path):
+        with closing(sqlite3.connect(str(file))) as conn:
+            return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+    audiobook_database.get_audiobook_db()._connect().execute("CREATE TABLE marks (x TEXT)")
+    if moment != "Free up space deletes it":
+        sides_space.free_up("audiobooks", ["database"], side_is_off=lambda s: True)
+        # there is a new one since, with something of its own
+        audiobook_database.get_audiobook_db()._connect().execute("CREATE TABLE later (x TEXT)")
+    kept = audiobook_database.get_audiobook_db()
+    whole = tables() - {"marks", "later"}
+    assert whole
+
+    def ask():
+        db = kept if asks_for == "one it kept" else audiobook_database.get_audiobook_db()
+        db._connect().execute("SELECT 1 FROM sqlite_master").fetchall()
+
+    asking = threading.Thread(target=ask, daemon=True)
+    replace, unlink = os.replace, Path.unlink
+
+    def now(when, file):
+        if when == moment and str(file) == str(path):
+            asking.start()
+            asking.join(0.5)
+
+    def replacing(src, dst):
+        now("the new one lands", dst)
+        replace(src, dst)
+        now("the old one is out", src)
+
+    def unlinking(file, **kwargs):
+        unlink(file, **kwargs)
+        now("Free up space deletes it", file)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", replacing)
+        m.setattr(Path, "unlink", unlinking)
+        if moment == "Free up space deletes it":
+            assert sides_space.free_up("audiobooks", ["database"], side_is_off=lambda s: True)["errors"] == []
+        else:
+            name = sides_space.kept_backups("audiobooks")[0]["name"]
+            done = sides_space.restore("audiobooks", name, side_is_off=lambda s: True)
+    asking.join(10)
+    assert asking.ident and not asking.is_alive()
+    if moment != "Free up space deletes it":
+        assert "marks" in tables() and "later" in tables(tmp_path / done["set_aside"])
+    elif asks_for == "the shared handle":
+        assert tables() == whole   # asked for again, so it's there again, complete
+    audiobook_database.get_audiobook_db().close_all()
+    kept.close_all()
+
+
+def test_a_restore_that_cant_finish_puts_the_old_one_back(tmp_path, monkeypatch):
+    path = tmp_path / "audiobooks.db"
+    monkeypatch.setenv("AUDIOBOOK_DATABASE_PATH", str(path))
+    from core import audiobook_database
+    monkeypatch.setattr(audiobook_database, "_default_db", None)
+    audiobook_database.get_audiobook_db()
+    sides_space.free_up("audiobooks", ["database"], side_is_off=lambda s: True)
+    audiobook_database.get_audiobook_db()._connect().execute("CREATE TABLE later (x TEXT)")
+    replace = os.replace
+
+    def refused(src, dst):
+        if str(src).endswith(".restoring"):
+            raise PermissionError("in use")
+        replace(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", refused)
+        with pytest.raises(RuntimeError, match="as it was"):
+            sides_space.restore("audiobooks", sides_space.kept_backups("audiobooks")[0]["name"],
+                                side_is_off=lambda s: True)
+    with closing(sqlite3.connect(str(path))) as conn:
+        assert conn.execute("SELECT 1 FROM sqlite_master WHERE name='later'").fetchone()
+    assert not list(tmp_path.glob("*.pre-restore_*")) and not list(tmp_path.glob("*.restoring"))
+    audiobook_database.get_audiobook_db().close_all()
+
+
+def test_a_restore_copies_before_it_moves_anything(games_side, monkeypatch):
+    """a library's backup takes seconds to copy. nothing was in its place then"""
+    sides_space.free_up("games", ["database"], side_is_off=lambda s: True)
+    name = sides_space.kept_backups("games")[0]["name"]
+    db_path = Path(sides_space._games_db_path())
+    assert db_path.exists()
+    copy = shutil.copy2
+
+    def slow_copy(src, dst):
+        assert db_path.exists() and not list(db_path.parent.glob("*.pre-restore_*"))
+        copy(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(shutil, "copy2", slow_copy)
+        sides_space.restore("games", name, side_is_off=lambda s: True)
+
+    def full(src, dst):
+        Path(dst).write_bytes(b"half")
+        raise OSError("no space left")
+
+    before = db_path.read_bytes()
+    with monkeypatch.context() as m:
+        m.setattr(shutil, "copy2", full)
+        with pytest.raises(RuntimeError, match="as it was"):
+            sides_space.restore("games", name, side_is_off=lambda s: True)
+    assert db_path.read_bytes() == before and not Path(f"{db_path}.restoring").exists()
+
+
 def test_a_restore_turned_on_mid_check_changes_nothing(games_side):
     """review M1: the side is asked again right before the swap; turned back
     on by then, the database it has stays"""
@@ -418,5 +541,6 @@ def test_a_restore_turned_on_mid_check_changes_nothing(games_side):
     with pytest.raises(PermissionError):
         sides_space.restore("games", name, side_is_off=off_then_on)
     assert len(asked) == 2
+    assert not Path(f"{sides_space._games_db_path()}.restoring").exists()
     with closing(sqlite3.connect(str(games_side))) as conn, conn:
         assert conn.execute("SELECT COUNT(*) FROM game_settings WHERE key='saves_folder'").fetchone()[0] == 0
