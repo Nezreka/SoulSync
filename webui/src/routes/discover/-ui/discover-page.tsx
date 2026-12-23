@@ -1274,8 +1274,11 @@ export function DiscoverPage() {
         return (
           <MixShelf
             id={id}
-            title="Sounds of your library"
-            subtitle="Songs that belong together, picked by how they sound. A new set every week."
+            title={t('discover.page.soundsTitle', { defaultValue: 'Sounds of your library' })}
+            subtitle={t('discover.page.soundsSubtitle', {
+              defaultValue:
+                'Songs that belong together, picked by how they sound. A new set every week.',
+            })}
             mixes={mixes.soundMixes}
             loaded={true}
             gridId="sound-mixes-grid"

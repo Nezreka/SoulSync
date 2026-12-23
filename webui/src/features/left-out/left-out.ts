@@ -7,6 +7,7 @@ import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query
 import { useContext, useState } from 'react';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 export type LeftOutKind = 'artist' | 'track' | 'playlist' | 'mix';
 
@@ -59,8 +60,20 @@ export function findLeftOut(
 }
 
 export function leftOutToast(what: LeftOutThing, plays: number): string {
-  if (!plays) return `${what.name} won't shape your recommendations`;
-  return `${what.name} won't shape your recommendations. ${plays === 1 ? 'Its 1 play stays' : `Its ${plays} plays stay`} in your history`;
+  if (!plays) {
+    return i18nT('discover.leftOut.toastNoPlays', {
+      defaultValue: "{{name}} won't shape your recommendations",
+      name: what.name,
+    });
+  }
+  return i18nT('discover.leftOut.toastPlays', {
+    defaultValue_one:
+      "{{name}} won't shape your recommendations. Its {{count}} play stays in your history",
+    defaultValue_other:
+      "{{name}} won't shape your recommendations. Its {{count}} plays stay in your history",
+    count: plays,
+    name: what.name,
+  });
 }
 
 async function change(
@@ -76,7 +89,12 @@ async function change(
     void client?.invalidateQueries({ queryKey: ['discover'] });
     return true;
   } catch {
-    window.showToast?.("Couldn't save that. Try again in a moment.", 'error');
+    window.showToast?.(
+      i18nT('discover.leftOut.saveFailed', {
+        defaultValue: "Couldn't save that. Try again in a moment.",
+      }),
+      'error',
+    );
     return false;
   }
 }
@@ -93,7 +111,11 @@ export function letIn(client: QueryClient | undefined, item: Pick<LeftOutItem, '
   return change(
     client,
     () => readJson(apiClient.delete(`discover/left-out/${item.id}`)),
-    () => `${item.name} shapes your recommendations again`,
+    () =>
+      i18nT('discover.leftOut.backToast', {
+        defaultValue: '{{name}} shapes your recommendations again',
+        name: item.name,
+      }),
   );
 }
 
@@ -102,6 +124,7 @@ const nobody = new QueryClient();
 
 /** the menu item for one thing: what it says now, and what choosing it does */
 export function useLeftOut(what: LeftOutThing | null) {
+  const { t } = useTranslation();
   const client = useContext(QueryClientContext);
   const [busy, setBusy] = useState(false);
   const list = useQuery(
@@ -119,7 +142,9 @@ export function useLeftOut(what: LeftOutThing | null) {
     offered: !!what && !!client && !list.isError,
     out: !!item,
     busy: busy || (!!what && list.isPending),
-    label: item ? LET_IN : KEEP_OUT,
+    label: item
+      ? t('discover.leftOut.letInLabel', { defaultValue: LET_IN })
+      : t('discover.leftOut.keepOutLabel', { defaultValue: KEEP_OUT }),
     toggle: async () => {
       if (!what || busy) return false;
       setBusy(true);

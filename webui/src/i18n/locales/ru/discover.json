@@ -325,6 +325,7 @@
     },
     "blockedGenres": {
       "block": "Блокировать",
+      "blockGenre": "Заблокировать {{genre}}",
       "blockedGenres": "Заблокированные жанры",
       "blockedToast": "{{genre}} больше не будет рекомендоваться",
       "changeFailed": "Не удалось изменить. Попробуйте ещё раз чуть позже.",
@@ -526,6 +527,49 @@
       "subtitle": "Ваша музыка и то, куда она ведёт",
       "tileName": "Поток"
     },
+    "forYou": {
+      "bestOfName": "Лучшее: {{artist}}",
+      "bestOfSubtitle": "Их главные песни и то, что вы слушаете чаще всего",
+      "blendName": "{{me}} + {{them}}",
+      "blendSubtitle": "Смесь того, что слушаете вы и {{them}}",
+      "conjunction": "и",
+      "day": {
+        "friday": "Пятница",
+        "monday": "Понедельник",
+        "saturday": "Суббота",
+        "sunday": "Воскресенье",
+        "thursday": "Четверг",
+        "tuesday": "Вторник",
+        "wednesday": "Среда"
+      },
+      "eraName": "{{years}} · {{genre}}",
+      "eraSubtitle": "Ещё больше в духе {{names}}",
+      "eraSubtitleEmpty": "То, что у вас есть из этого",
+      "eraYears": "{{short}}-е",
+      "holidayName": "Праздничное",
+      "holidaySubtitle": "Праздничная музыка из вашей библиотеки",
+      "momentDay": "{{day}}: {{period}}",
+      "momentKind": "{{kind}}: {{period}}",
+      "momentSubtitle": "Что вы слушаете в это время: {{names}} и другие",
+      "neverPlayedName": "Ни разу не слушали",
+      "neverPlayedSubtitle": "Песни ваших любимых артистов, которые вы ещё ни разу не слушали",
+      "onRepeatName": "На повторе",
+      "onRepeatSubtitle": "То, что вы сейчас слушаете без остановки",
+      "period": {
+        "afternoon": "день",
+        "evening": "вечер",
+        "morning": "утро",
+        "night": "ночь"
+      },
+      "rediscoverName": "Открыть заново",
+      "rediscoverSubtitle": "Старые любимые песни, которые вы не слушали больше года",
+      "repeatRewindName": "Повтор перемотки",
+      "repeatRewindSubtitle": "Старые любимые песни, которые давно не звучали",
+      "someone": "Кто-то",
+      "weekday": "Будни",
+      "weekend": "Выходные",
+      "you": "Вы"
+    },
     "genreDive": {
       "albums": "Альбомы",
       "artistsIn": "Артисты в жанре {{genre}}",
@@ -707,6 +751,28 @@
       "zoneNewMissing": "Новое и отсутствующее",
       "zoneTools": "Обзор и сборка"
     },
+    "leftOut": {
+      "backToast": "Рекомендации снова учитывают {{name}}",
+      "empty": "Учитывается всё, что вы слушаете",
+      "hint": "Прослушивания остаются в вашей истории, статистике и скробблах, но не влияют на миксы, радио и рекомендации. Добавить можно из меню песни, артиста, плейлиста или микса.",
+      "keepOutLabel": "Не учитывать это в рекомендациях",
+      "kindArtist": "Артист",
+      "kindMix": "Микс",
+      "kindPlaylist": "Плейлист",
+      "kindSong": "Песня",
+      "letInLabel": "Снова учитывать это в рекомендациях",
+      "loadFailed": "Не удалось загрузить список",
+      "loading": "Загрузка...",
+      "putBack": "Снова учитывать {{name}} в рекомендациях",
+      "saveFailed": "Не удалось сохранить. Попробуйте ещё раз чуть позже.",
+      "title": "Что не влияет на рекомендации",
+      "toastNoPlays": "Рекомендации больше не учитывают {{name}}",
+      "toastPlays_few": "Рекомендации больше не учитывают {{name}}. {{count}} прослушивания остаются в истории",
+      "toastPlays_many": "Рекомендации больше не учитывают {{name}}. {{count}} прослушиваний остаётся в истории",
+      "toastPlays_one": "Рекомендации больше не учитывают {{name}}. {{count}} прослушивание остаётся в истории",
+      "toastPlays_other": "Рекомендации больше не учитывают {{name}}. {{count}} прослушивания остаются в истории",
+      "trackBy": "{{name}} — {{artist}}"
+    },
     "listenbrainz": {
       "byCreator": "от {{creator}}",
       "groupDailyJams": "Джемы дня",
@@ -743,8 +809,11 @@
       "colTime": "Время",
       "colTitle": "Название",
       "eyebrow": "Микс",
+      "leftOutHint": "То, что вы из него слушаете, по-прежнему остаётся в истории, статистике и скробблах",
       "loadFailed": "Не удалось загрузить треки",
       "loadingTracks": "Загрузка треков…",
+      "more": "Ещё",
+      "moreFor": "Ещё для «{{title}}»",
       "playTrack": "Воспроизвести {{name}}",
       "selectAll": "Выбрать все",
       "selectTrack": "Выбрать {{name}}",
@@ -771,6 +840,9 @@
       "fromArtistsMatched": "От артистов, подобранных под ваше прослушивание",
       "hiddenGems": "Скрытые жемчужины",
       "loadingReleaseRadar": "Загрузка Release Radar...",
+      "metaHoursMinutes": "{{hours}} ч {{minutes}} мин",
+      "metaHoursOnly": "{{hours}} ч",
+      "metaMinutesOnly": "{{minutes}} мин",
       "metaTrackCount": "{{count}} трека",
       "metaTrackCount_few": "{{count}} трека",
       "metaTrackCount_many": "{{count}} треков",
@@ -790,6 +862,28 @@
       "theArchives": "Архивы",
       "weeklyDig": "Еженедельный обзор артистов из вашей библиотеки",
       "yourListeningMix": "Ваш микс прослушивания"
+    },
+    "moods": {
+      "chill": {
+        "name": "Спокойное",
+        "subtitle": "Даунтемпо, lo-fi и чиллаут"
+      },
+      "energy": {
+        "name": "Энергия",
+        "subtitle": "Быстрый темп, громко и бодро"
+      },
+      "feel_good": {
+        "name": "Хорошее настроение",
+        "subtitle": "Фанк, диско и позитив"
+      },
+      "focus": {
+        "name": "Для работы",
+        "subtitle": "Инструментал, эмбиент и фортепиано"
+      },
+      "late_night": {
+        "name": "Поздний вечер",
+        "subtitle": "Тёмное, задумчивое и для ночи"
+      }
     },
     "nav": {
       "customize": "Настроить",
@@ -845,6 +939,8 @@
       "repeatRewind": "Повтор перемотки",
       "runDownloadFirst": "Сначала запустите загрузку — синхронизации нужны результаты её поиска",
       "selectTrackFirst": "Сначала выберите хотя бы один трек",
+      "soundsSubtitle": "Песни, которые подходят друг другу по звучанию. Новый набор каждую неделю.",
+      "soundsTitle": "Звучание вашей библиотеки",
       "spotlightLabel": "В центре внимания",
       "stationFallback": "Станция",
       "stationSyncComplete": "{{name}}: синхронизация завершена!",
@@ -1000,6 +1096,7 @@
       "broadenedYears": "годы",
       "buildIt": "Собрать",
       "buildTitle": "Собрать микс",
+      "buildingThisMix": "Микс ещё собирается",
       "built": "Микс «{{name}}» собран",
       "cancel": "Отмена",
       "close": "Закрыть",
@@ -1184,6 +1281,50 @@
     "sinCharts": {
       "subtitle": "Что сеть SoulSync собирает на этой неделе. Откройте любое, чтобы синхронизировать или скачать, — ничего не скачивается, пока вы этого не сделаете.",
       "title": "Чарты SoulSync"
+    },
+    "sounds": {
+      "aboutBpm": "{{bpm}} уд/мин",
+      "aboutDecade": "в основном {{decade}}-е",
+      "conjunction": "и",
+      "cue": {
+        "airy": "Воздушное",
+        "bass_heavy": "Басовое",
+        "big": "Крупное",
+        "bouncy": "Прыгучее",
+        "bright": "Яркое",
+        "deep": "Глубокое",
+        "dramatic": "Драматичное",
+        "dreamy": "Мечтательное",
+        "drifting": "Плавное",
+        "driving": "Драйвовое",
+        "fast": "Быстрое",
+        "gentle": "Нежное",
+        "gritty": "Грязное",
+        "hard_hitting": "Мощное",
+        "heavy": "Тяжёлое",
+        "hushed": "Приглушённое",
+        "laid_back": "Расслабленное",
+        "late_night": "Ночное",
+        "light": "Лёгкое",
+        "loud": "Громкое",
+        "mellow": "Мягкое",
+        "moody": "Мрачное",
+        "punchy": "Ударное",
+        "quiet": "Тихое",
+        "raw": "Сырое",
+        "slow": "Медленное",
+        "slow_burning": "Долгое",
+        "smooth": "Гладкое",
+        "steady": "Ровное",
+        "stripped_back": "Простое",
+        "sunny": "Солнечное",
+        "upbeat": "Бодрое",
+        "warm": "Тёплое"
+      },
+      "mixedStyles": "Разное",
+      "namesAndMore": "{{names}} и другие",
+      "reasonPlayed": "Потому что вы слушаете {{names}}",
+      "title": "{{cue}} · {{style}}"
     },
     "sourcesModals": {
       "albumsDescription": "Выберите, какие подключённые сервисы добавляют альбомы в этот раздел.",

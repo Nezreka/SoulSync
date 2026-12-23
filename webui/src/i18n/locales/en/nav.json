@@ -113,6 +113,11 @@
     },
     "side": {
       "audio": "Audio",
+      "collapse": "Collapse sidebar",
+      "games": "Games",
+      "switch": "Switch between Audio, Video and Games",
+      "taglineGames": "Retro Games & Emulation",
+      "taglineVideo": "Movies, TV & YouTube",
       "video": "Video"
     },
     "stats": {
