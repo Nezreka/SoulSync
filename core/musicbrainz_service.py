@@ -383,17 +383,20 @@ class MusicBrainzService:
             if conn:
                 conn.close()
     
-    def _cross_script_catalogue_match(self, artist_name, scored, owned_titles):
-        """A match for an artist whose MusicBrainz name is in another script.
+    def _match_by_owned_album(self, artist_name, scored, owned_titles):
+        """A match for an artist whose MusicBrainz name is in another script, or
+        a near miss of ours: the names can't tell, an owned album can.
 
-        Returns the same dict shape as :meth:`match_artist`, or None when no
-        candidate clears the evidence bar and the normal name-based path should
-        continue.
+        Returns ``(match, settled)``: the same dict shape as
+        :meth:`match_artist`, or None when no candidate clears the evidence bar;
+        ``settled`` is False when a catalogue could not be read, so nobody was
+        turned down yet.
         """
+        from core.library2 import musicbrainz_identity as identity
         from core.matching.script_compat import is_cross_script_mismatch
 
-        if not owned_titles:
-            return None
+        titles = identity.proving_titles(owned_titles)
+        settled = True
         # Every candidate is scored before any is chosen. Taking the first one
         # that clears the bar would be taking MusicBrainz's result ORDER as the
         # tie-break — and that order is decided by name relevance, which is the
@@ -404,12 +407,16 @@ class MusicBrainzService:
         contested = False
         for _confidence, result in scored:
             mb_name = result.get('name', '') or ''
-            if not is_cross_script_mismatch(artist_name, mb_name):
-                continue
             if (result.get('score') or 0) < 90:
                 continue
-            overlap = catalog_overlap_score(
-                owned_titles, self._candidate_release_titles(result.get('id')))
+            if not (is_cross_script_mismatch(artist_name, mb_name)
+                    or identity.record_answers(artist_name, result) == identity.CLOSE):
+                continue
+            if not titles:
+                break
+            theirs = self._candidate_release_titles(result.get('id'))
+            settled = settled and bool(theirs)
+            overlap = catalog_overlap_score(titles, theirs)
             if overlap < 1:
                 continue
             if best is None or overlap > best[0]:
@@ -417,28 +424,63 @@ class MusicBrainzService:
             elif overlap == best[0]:
                 contested = True
         if best is None:
-            return None
+            return None, settled
         if contested:
             # Two entities the library owns records by, and no readable name to
             # separate them. The id would be written onto the artist row and
             # feed the alias bridge from there, so a coin flip here is a wrong
             # identity that outlives this call.
             logger.info(
-                "Cross-script match for %r refused: candidates tie on owned-album "
-                "overlap (%d), and their names cannot be compared",
+                "Match by owned albums for %r refused: candidates tie on the "
+                "overlap (%d), and their names cannot tell",
                 artist_name, best[0],
             )
-            return None
+            return None, settled
         overlap, result, mb_name = best
         mbid = result.get('id')
         confidence = min(100, 60 + overlap * 20)
-        self._save_to_cache('artist', artist_name, None, mbid, result, confidence)
+        self._save_to_cache('artist', artist_name, None, mbid,
+                            {**result, identity.BY_ALBUM: True}, confidence)
         logger.info(
-            "Matched artist %r → %r across scripts on %d shared album(s) "
+            "Matched artist %r → %r on %d shared album(s) "
             "(MBID: %s)", artist_name, mb_name, overlap, mbid,
         )
         return {'mbid': mbid, 'name': mb_name,
-                'confidence': confidence, 'cached': False}
+                'confidence': confidence, 'cached': False}, settled
+
+    def _pick_named_artist(self, answers, owned_titles):
+        """The candidate that carries the name: as its own, or as another name
+        of its. Several, and the owned albums say which; with no album in
+        common an own name goes first, and of the others only a clear leader
+        counts."""
+        from core.library2 import musicbrainz_identity as identity
+
+        named = answers[identity.NAME]
+        listed = sorted(answers[identity.LISTED], key=lambda r: -(r.get('score') or 0))
+        chosen, overlap = pick_artist_by_catalog(
+            named + listed, owned_titles or [],
+            lambda r: self._candidate_release_titles(r.get('id')),
+        )
+        if overlap or named or len(listed) < 2:
+            return chosen
+        lead = (listed[0].get('score') or 0) - (listed[1].get('score') or 0)
+        return listed[0] if lead >= 5 else None
+
+    @staticmethod
+    def _cached_match_stands(artist_name, cached, owned_titles) -> bool:
+        """Is a cached answer still one? A record that doesn't answer to the
+        name was stored before the names were held to it (#2974), and a
+        refusal for want of an album is asked again once there is one."""
+        from core.library2 import musicbrainz_identity as identity
+
+        record = cached.get('metadata')
+        record = record if isinstance(record, dict) else {}
+        if not cached.get('musicbrainz_id'):
+            return not (record.get(identity.ASK_WITH_ALBUMS)
+                        and identity.proving_titles(owned_titles))
+        return (not record.get('name') or bool(record.get(identity.BY_ALBUM))
+                or identity.may_be(artist_name, record['name'], identity.other_names(record),
+                                   identity.performing_names(record)))
 
     def _candidate_release_titles(self, mbid: str) -> list:
         """Release-group titles for a candidate MBID — the catalog side of
@@ -456,17 +498,23 @@ class MusicBrainzService:
         """
         Match an artist by name to MusicBrainz.
 
+        Only a record that answers to the name counts (``musicbrainz_identity``):
+        the closest thing MusicBrainz has is somebody else as often as not.
+
         ``owned_titles`` — the library artist's owned album titles. When given and
-        more than one strong same-name candidate exists, the one whose release
-        groups overlap those owned titles is chosen (disambiguates the ~5 "Rone"s);
-        omitted → falls back to the highest-confidence candidate as before.
+        more than one same-name candidate exists, the one whose release groups
+        overlap those owned titles is chosen (disambiguates the ~5 "Rone"s);
+        omitted → the highest-confidence candidate. A near miss of the name and
+        a name in another script count only with an owned album to prove them.
 
         Returns:
             Dict with 'mbid', 'name', 'confidence' or None if no good match
         """
+        from core.library2 import musicbrainz_identity as identity
+
         # Check cache first
         cached = self._check_cache('artist', artist_name)
-        if cached:
+        if cached and self._cached_match_stands(artist_name, cached, owned_titles):
             cached_mbid = cached.get('musicbrainz_id')
             # Don't trust a cached mbid whose catalog has ZERO overlap with the
             # albums this library owns — that's the wrong same-name artist (and a
@@ -498,10 +546,16 @@ class MusicBrainzService:
             # a strict query hits the `artist` field alone and skips the alias
             # and sortname indexes — which is exactly where the romanised
             # spelling of a natively-scripted artist lives. Ask the fuzzy index
-            # too when strict comes back empty.
-            if not results:
-                results = self.mb_client.search_artist(
-                    artist_name, limit=5, strict=False, raise_on_error=True)
+            # too when strict comes back empty, or with nobody of that name:
+            # "Booker T. & the M.G.'s" brings a singer they once backed, the
+            # band itself is spelled "MG's" there.
+            if not any(identity.record_answers(artist_name, r) in (identity.NAME, identity.LISTED)
+                       for r in results or []):
+                known = {r.get('id') for r in results or []}
+                results = list(results or []) + [
+                    r for r in self.mb_client.search_artist(
+                        artist_name, limit=5, strict=False, raise_on_error=True) or []
+                    if r.get('id') not in known]
 
             if not results:
                 logger.info(f"No MusicBrainz results for artist '{artist_name}'")
@@ -519,18 +573,20 @@ class MusicBrainzService:
                 scored.append((confidence, result))
             scored.sort(key=lambda s: s[0], reverse=True)
 
-            # Among the strong (>=70) candidates, disambiguate same-name artists by
+            # Whose record each one is. The score above orders them and says
+            # nothing about that: MusicBrainz calls its best hit 100, so any
+            # half alike name cleared the gate ("Lucky White", Barry White).
+            answers = {identity.NAME: [], identity.LISTED: [], identity.CLOSE: []}
+            for _confidence, result in scored:
+                answers.setdefault(
+                    identity.record_answers(artist_name, result), []).append(result)
+
+            # Among the ones carrying the name, disambiguate same-name artists by
             # which one's release groups overlap the albums this library owns.
-            gated = [r for conf, r in scored if conf >= 70]
-            best_match = None
             best_confidence = scored[0][0] if scored else 0
-            if gated:
-                chosen, _overlap = pick_artist_by_catalog(
-                    gated, owned_titles or [],
-                    lambda r: self._candidate_release_titles(r.get('id')),
-                )
-                best_match = chosen
-                best_confidence = next(conf for conf, r in scored if r is chosen)
+            best_match = self._pick_named_artist(answers, owned_titles)
+            if best_match:
+                best_confidence = min(100, int(60 + (best_match.get('score') or 0) * 0.4))
 
             # Only return matches with confidence >= 70%
             if best_match and best_confidence >= 70:
@@ -561,19 +617,26 @@ class MusicBrainzService:
             # albums to check against there is no evidence, and it stays
             # unmatched rather than guessing.
             #
+            # The same holds for a near miss of the name ("Infraction Music" and
+            # Infraction are one, "Brenda Mayer" and Brendan Mayer are two).
+            #
             # Runs LAST on purpose. Ahead of the gate it beat a same-script
             # candidate scoring 95 with one scoring 80, on nothing more than a
             # shared album title as common as "Home" — and the id it picked was
             # then written onto the artist row and fed the alias bridge from
             # there on. A fallback cannot do that: it only ever speaks where the
             # name path found nobody.
-            cross = self._cross_script_catalogue_match(
+            proven, settled = self._match_by_owned_album(
                 artist_name, scored, owned_titles)
-            if cross is not None:
-                return cross
+            if proven is not None:
+                return proven
 
             logger.info(f"Low confidence match for artist '{artist_name}' (best: {best_confidence})")
-            self._save_to_cache('artist', artist_name, None, None, None, best_confidence)
+            if settled:
+                self._save_to_cache(
+                    'artist', artist_name, None, None,
+                    None if identity.proving_titles(owned_titles)
+                    else {identity.ASK_WITH_ALBUMS: True}, best_confidence)
             return None
 
         except Exception as e:
@@ -1656,6 +1719,7 @@ class MusicBrainzService:
         """
         if not artist_name:
             return []
+        from core.library2 import musicbrainz_identity as identity
 
         # Tier 1: library DB
         library = self.get_artist_aliases(artist_name)
@@ -1697,8 +1761,13 @@ class MusicBrainzService:
             # The fetch did not come back. That settles nothing, so carry on
             # rather than reporting "no aliases" off the back of it.
 
-        # Tier 2: cached live lookup (re-uses musicbrainz_cache table)
+        # Tier 2: cached live lookup (re-uses musicbrainz_cache table). A list
+        # stored before its record had to answer to the name may be a
+        # stranger's (#2974), and it says so itself.
         answered = self._cached_aliases(cached)
+        if answered and not (cached.get('metadata') or {}).get(identity.CHECKED) \
+                and not identity.may_be(artist_name, answered[0], answered[1:]):
+            answered = None
         if answered is not None:
             return answered
 
@@ -1717,7 +1786,7 @@ class MusicBrainzService:
         strict_hits = self._search_and_score_artists(artist_name, strict=True)
         lookup_failed = strict_hits is None
         scored = strict_hits or []
-        if not scored or self._best_score(scored) < 0.85:
+        if self._best_score(scored)[0] < 0.85:
             non_strict = self._search_and_score_artists(artist_name, strict=False)
             if non_strict is None:
                 lookup_failed = True
@@ -1750,7 +1819,7 @@ class MusicBrainzService:
             return []
 
         scored.sort(key=lambda x: -x[0])
-        best_score, best_mbid, best_mb_score = scored[0]
+        best_score, best_mbid, best_mb_score, best_answer = scored[0]
 
         # The genuine cross-script match (romaji↔kanji, latin↔cyrillic)
         # has near-zero LOCAL similarity, so its COMBINED score sinks
@@ -1760,7 +1829,7 @@ class MusicBrainzService:
         # while the real artist '澤野弘之' had mb_score 100 but combined
         # 0.30, sorted last. So evaluate the MB-SCORE leader independently
         # of the combined ranking for the mb-only escape, not scored[0].
-        mb_leader = max(scored, key=lambda x: x[2])  # (combined, mbid, raw_mb)
+        mb_leader = max(scored, key=lambda x: x[2])  # (combined, mbid, raw_mb, answer)
         mb_scores_desc = sorted((x[2] for x in scored), reverse=True)
         mb_unambiguous = len(mb_scores_desc) < 2 or (mb_scores_desc[0] - mb_scores_desc[1]) >= 5
 
@@ -1771,8 +1840,13 @@ class MusicBrainzService:
         #      is unambiguous → trust IT. Bridges the cross-script case
         #      where local similarity is near zero ("Dmitry Yablonsky" vs
         #      "Дмитрий Яблонский" sim ~0) but MB's index is confident.
-        passes_combined = best_score >= 0.85
-        passes_mb_only = mb_leader[2] >= 95 and mb_unambiguous
+        # Either way the record has to answer to the name (#2974), or have
+        # nothing in our script to answer with: MB is just as certain that
+        # "Lucky White" is Barry White, and his names were then stored on them.
+        own = (identity.NAME, identity.LISTED)
+        passes_combined = best_score >= 0.85 and best_answer in own
+        passes_mb_only = (mb_leader[2] >= 95 and mb_unambiguous
+                          and mb_leader[3] in (*own, None))
         if not (passes_combined or passes_mb_only):
             logger.debug(
                 "lookup_artist_aliases: best match for %r below trust "
@@ -1818,7 +1892,7 @@ class MusicBrainzService:
             return []
         self._save_to_cache(
             'artist_aliases', artist_name, None, chosen_mbid,
-            {'aliases': aliases, 'resolved': True}, int(chosen_conf * 100),
+            {'aliases': aliases, 'resolved': True, identity.CHECKED: True}, int(chosen_conf * 100),
         )
         # Keep what we just learned on the ARTIST, not only in a cache keyed by
         # the spelling this caller happened to pass. Without this the knowledge
@@ -1951,11 +2025,12 @@ class MusicBrainzService:
     def _search_and_score_artists(self, artist_name: str, strict: bool):
         """Search MB for an artist and score each result.
 
-        Returns a list of (combined_score, mbid, raw_mb_score) tuples.
+        Returns a list of (combined_score, mbid, raw_mb_score, answer) tuples.
         Combined score: 70% local similarity + 30% MB's own relevance
         score (0..1). raw_mb_score preserved separately so the trust
         gate can prefer high-MB-score results in cross-script cases
-        where local similarity is near zero.
+        where local similarity is near zero. ``answer`` is what the record's
+        names say (``musicbrainz_identity``), None when they say nothing.
 
         Returns ``None`` when the search itself did not complete (timeout,
         rate limit, transport error) and a list otherwise — including the
@@ -1977,6 +2052,7 @@ class MusicBrainzService:
                 artist_name, strict, e,
             )
             return None
+        from core.library2 import musicbrainz_identity as identity
         scored = []
         for result in results or []:
             mb_name = result.get('name', '')
@@ -1985,12 +2061,19 @@ class MusicBrainzService:
             combined = (sim * 0.7) + (mb_score / 100 * 0.3)
             mbid = result.get('id')
             if mbid:
-                scored.append((combined, mbid, mb_score))
+                answer = identity.record_answers(artist_name, result)
+                if not answer and identity.nothing_to_read(
+                        artist_name, mb_name, identity.other_names(result)):
+                    answer = None
+                scored.append((combined, mbid, mb_score, answer))
         return scored
 
     @staticmethod
-    def _best_score(scored):
-        return max((s[0] for s in scored), default=0.0) if scored else 0.0
+    def _best_score(scored) -> tuple:
+        """the best of those that carry the name, then the best of any"""
+        from core.library2 import musicbrainz_identity as identity
+        own = [s[0] for s in scored if s[3] in (identity.NAME, identity.LISTED)]
+        return max(own, default=0.0), max((s[0] for s in scored), default=0.0)
 
     def fetch_artist_aliases(self, mbid: str) -> list:
         """Alias list for an artist, with a failed fetch reported as empty.

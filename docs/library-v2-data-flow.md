@@ -217,6 +217,7 @@ search for the kernel. The ones that exist:
 | are these two releases one? | `core/library2/catalogue_duplicates._candidate`: two trusted release ids agree and none conflicts, or one provider lists the same recordings in the same order (`_same_listing`). Titles and lengths are no proof |
 | what does the library know about a name: an act, an artist, any row? | `core/library2/artist_lookup.credit_knowledge` |
 | did a provider identify this artist row? (SQL) | `core/library2/artist_lookup.identified_sql` |
+| is this MusicBrainz artist the library's artist? | `core/library2/musicbrainz_identity.how_it_answers`: the name of the record, or one it lists. A near miss ("Lucky White", Barry White) only when an album in the library is in that artist's catalogue. Matches made before that rule are checked once at a start (`core/library2/artist_identity_repair`), which also puts an act an old split cut back together. An id taken off stays off, whatever the files still say (`identity_history.was_taken_off`), and so does a link a person removed (`artist_merges.kept_apart`) |
 | every name a credit could hold (for comparing) | `core/matching/artist_credit.split_names` |
 | what credits does the library hold for a track? | `core/matching/artist_credit.stored_track_credits` |
 | are these the same artist name? | `core/text/normalize.artist_name_key` (the stored `lib2_artists.name_key`) |

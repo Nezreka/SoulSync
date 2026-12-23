@@ -326,9 +326,23 @@ def list_external_id_history(
     return events
 
 
+def was_taken_off(conn: Any, entity_type: str, entity_id: int, namespace: str, value: Any) -> bool:
+    """did this row hold the id before, and lose it: to the user, to a repair,
+    or to a better one. False when nobody kept a history"""
+    try:
+        return conn.execute(
+            """SELECT 1 FROM lib2_external_id_history
+                WHERE entity_type=? AND entity_id=? AND namespace=?
+                  AND event_type IN ('removed', 'replaced') AND old_value=? COLLATE NOCASE""",
+            (entity_type, int(entity_id), namespace, str(value))).fetchone() is not None
+    except Exception:  # noqa: BLE001 - a database without the table
+        return False
+
+
 __all__ = [
     "ExternalIdHistoryEvent",
     "LIB2_EXTERNAL_ID_HISTORY_DDL",
     "ensure_external_id_history_schema",
     "list_external_id_history",
+    "was_taken_off",
 ]

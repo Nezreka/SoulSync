@@ -1958,6 +1958,28 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
             logger.error("Artist id name check failed (will retry next start): %s", e)
 
     if not _stopped():
+        # #2974: the MusicBrainz search gave artists the id of somebody else
+        # ("Lucky White" the one of Barry White), and an old split made two
+        # artists of "Tyler, The Creator". once, from what is stored, no
+        # network. both can move an album to another artist: the release
+        # repair looks at those again
+        from core.library2 import artist_identity_repair as identity_repair
+        for name, repair in (("musicbrainz_strangers_v1", identity_repair.take_strangers_off),
+                             ("cut_acts_together_v1", identity_repair.put_acts_together)):
+            try:
+                if _stopped() or _done_once(cursor, name):
+                    continue
+                from core.library2.bootstrap import read_releases_again
+                healed = repair(connection, should_stop=_stopped, commit=_commit)
+                read_releases_again(connection, healed.pop("albums"))
+                stats[name.rsplit("_", 1)[0]] = healed
+                if not healed["stopped"]:
+                    _mark_done(cursor, name)
+                _commit()
+            except Exception as e:  # noqa: BLE001
+                logger.error("Artist identity repair %s failed (will retry next start): %s", name, e)
+
+    if not _stopped():
         # A provider's 0 ("no BPM", "no length") was stored as a value: the
         # retag wrote BPM 0 into files, and a length of 0 switched off the
         # import's duration check while COALESCE kept it over real lengths.

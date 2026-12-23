@@ -1026,6 +1026,16 @@ _REHOME_HELD = "lib2_release_rehome_held"
 _REHOME_TO_ASK = "lib2_release_rehome_to_ask"
 
 
+def read_releases_again(conn: Any, album_ids: Iterable[int]) -> None:
+    """whose albums these are is asked once more, though neither their files
+    nor their provider's answer changed: who the artists are did (#2974)"""
+    albums = [(int(album),) for album in album_ids]
+    if not albums:
+        return
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {_REHOME_HELD} (album_id INTEGER PRIMARY KEY)")
+    conn.executemany(f"INSERT OR IGNORE INTO {_REHOME_HELD}(album_id) VALUES(?)", albums)
+
+
 def _remember_rehome_again(conn: Any, scope: Any, held: Iterable[int], to_ask: Dict[int, tuple]) -> None:
     """what this pass's scope (None: all) left open, in place of what was
     remembered of the albums it read"""
