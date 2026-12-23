@@ -99,6 +99,32 @@ def test_a_restore_can_be_undone_and_brings_the_clock(two_games):  # noqa: F811
     assert saves.read_sram(1, alpha) == b"new save" and clock.read_bytes() == b"now"
 
 
+def test_a_restored_save_is_the_one_the_next_start_plays(two_games):  # noqa: F811
+    library, alpha, _ = two_games
+    saves = library.saves
+    _host_writes(saves, alpha, b"old save", age=600)
+    backup = saves.backup_save(1, alpha)
+    # played on, and left: Instant Resume has the newer battery in it
+    sid = library.sessions.start_session(alpha)["session"]["id"]
+    _host_writes(saves, alpha, b"new save")
+    library.sessions.end_session(sid)
+    again = library.sessions.start_session(alpha)
+    assert again["resumed_from"] == "instant_resume"
+    library.sessions.end_session(again["session"]["id"])
+
+    saves.restore_backup(backup["id"])
+    after = library.sessions.start_session(alpha)
+    assert after["resumed_from"] == "sram" and saves.read_sram(1, alpha) == b"old save"
+    # where the player was is still there to load
+    kept = [s for s in saves.list_states(1, alpha) if s["label"] == "Before the restore"]
+    assert [s["kind"] for s in kept] == ["manual"] and kept[0]["slot"] >= saves_mod.FIRST_KEPT_SLOT
+    # a second restore keeps both
+    library.sessions.end_session(after["session"]["id"])
+    saves.restore_backup(backup["id"])
+    kept = [s["slot"] for s in saves.list_states(1, alpha) if s["label"] == "Before the restore"]
+    assert len(set(kept)) == 2
+
+
 def test_a_running_game_keeps_its_save(two_games):  # noqa: F811
     library, alpha, _ = two_games
     _host_writes(library.saves, alpha, b"backup")

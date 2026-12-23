@@ -192,10 +192,11 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     onToggleKeyboard: () => setPcKeyboardOn((prev) => !prev),
   });
   latencyFlashRef.current = triggerLatencyFlash;
-  const { fullscreen, toggleFullscreen, controlsShown } = useStageScreen({
+  const { fullscreen, toggleFullscreen, controlsShown, pointerShown } = useStageScreen({
     stageRef,
     playing: streamState === 'live',
     lockKeys: isPcRemote && pcKeyboardOn,
+    mouseIsTheGames: isPcRemote,
   });
 
   const saveControlsMut = useMutation({
@@ -373,14 +374,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
               title="Delay, frames and connection (F9)"
               onClick={() => setHudOpen((v) => !v)}
             >
-              Stats
-            </button>
-            <button
-              className={styles.buttonPlain}
-              type="button"
-              onClick={() => setHudOpen((prev) => !prev)}
-            >
-              {hudOpen ? 'Hide HUD (F9)' : 'Telemetry HUD (F9)'}
+              {hudOpen ? 'Hide stats' : 'Stats'}
             </button>
             <button
               className={styles.buttonPlain}
@@ -508,7 +502,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             className={styles.viewportWrap}
             ref={stageRef}
             data-games-player-viewport
-            data-controls-hidden={controlsShown ? undefined : 'true'}
+            data-pointer-hidden={pointerShown ? undefined : 'true'}
           >
             <video
               ref={videoRef}
@@ -575,6 +569,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
               title={sess.game_name}
               fullscreen={fullscreen}
               shown={controlsShown}
+              atTop={isPcRemote}
               reconnecting={streamState === 'reconnecting'}
               linkQuality={streamState === 'live' ? linkQuality : 'good'}
               paused={paused && picture}

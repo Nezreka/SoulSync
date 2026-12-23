@@ -23,7 +23,7 @@ import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
 import { copyText } from '@/platform/copy-text';
-import { useMyPermissions } from '@/platform/shell/my-permissions';
+import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import type {
@@ -438,7 +438,10 @@ export function GamesSearchPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [mode, setMode] = useState<SearchMode>('catalog');
+  const [picked, setMode] = useState<SearchMode>('catalog');
+  // who has to ask for a game doesn't pick its release: the server says no
+  const picksReleases = usePermMode('games') === 'download';
+  const mode = picksReleases ? picked : 'catalog';
   const [input, setInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [system, setSystem] = useState('');
@@ -849,26 +852,28 @@ export function GamesSearchPage() {
             </p>
           </div>
 
-          <div className={styles.modes} role="tablist" aria-label="What to search">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'catalog'}
-              onClick={() => setMode('catalog')}
-            >
-              <GridIcon />
-              Catalog
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'files'}
-              onClick={() => setMode('files')}
-            >
-              <FileIcon />
-              Files
-            </button>
-          </div>
+          {picksReleases ? (
+            <div className={styles.modes} role="tablist" aria-label="What to search">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'catalog'}
+                onClick={() => setMode('catalog')}
+              >
+                <GridIcon />
+                Catalog
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'files'}
+                onClick={() => setMode('files')}
+              >
+                <FileIcon />
+                Files
+              </button>
+            </div>
+          ) : null}
         </header>
 
         <form className={styles.searchBox} onSubmit={runSearch} role="search">

@@ -23,7 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DialogFrame } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { Badge } from '@/components/primitives';
-import { useMyPermissions } from '@/platform/shell/my-permissions';
+import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import type { GamesFileSearchCandidate } from '../-games.types';
@@ -124,7 +124,10 @@ export function GameGetModal({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [downloadMode, setDownloadMode] = useState(false);
+  const [picking, setDownloadMode] = useState(false);
+  // who has to ask for a game doesn't pick its release: the server says no
+  const picksReleases = usePermMode('games') === 'download';
+  const downloadMode = picking && picksReleases;
   const [regionPref, setRegionPref] = useState('');
   const [upgradePolicy, setUpgradePolicy] = useState('verified_and_chd');
   const [sourceStates, setSourceStates] = useState<Record<string, SourceSearchState>>({});
@@ -908,9 +911,11 @@ export function GameGetModal({
               <Button variant="ghost">Details →</Button>
             </Link>
           ) : null}
-          <Button variant="secondary" onClick={() => setDownloadMode(true)}>
-            ⤓ Choose release
-          </Button>
+          {picksReleases ? (
+            <Button variant="secondary" onClick={() => setDownloadMode(true)}>
+              ⤓ Choose release
+            </Button>
+          ) : null}
           <Button
             variant="primary"
             disabled={wishlistMut.isPending}

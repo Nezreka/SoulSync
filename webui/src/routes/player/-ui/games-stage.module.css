@@ -97,11 +97,11 @@
   max-height: none;
 }
 
-.viewportFrame[data-controls-hidden] {
+.viewportFrame[data-pointer-hidden] {
   cursor: none;
 }
 
-.viewportFrame[data-controls-hidden] video {
+.viewportFrame[data-pointer-hidden] video {
   cursor: none;
 }
 

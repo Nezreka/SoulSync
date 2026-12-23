@@ -612,11 +612,16 @@ class GamesSessionManager:
             running = self._live_session_for(int(game_id), int(host_profile_id))
             if running is not None:
                 host = self.get_host(running)
-                logger.info("game %s already running for profile %s: joining session %s",
-                            game_id, host_profile_id, running[:8])
-                if host is not None and host.paused:
-                    self.resume_session(running)
-                return self._start_answer(running, host, resumed_from="running", toast=None)
+                try:
+                    if host is not None and host.paused:
+                        self.resume_session(running)
+                    logger.info("game %s already running for profile %s: joining session %s",
+                                game_id, host_profile_id, running[:8])
+                    return self._start_answer(running, host, resumed_from="running", toast=None)
+                except SessionNotRunningError as exc:
+                    # its host is stuck: it goes, and the game starts from its last save
+                    logger.warning("game session %s couldn't go on (%s): starting the game again", running[:8], exc)
+                    self.end_session(running)
             return self._start_new_session(
                 game_id,
                 host_profile_id=host_profile_id,

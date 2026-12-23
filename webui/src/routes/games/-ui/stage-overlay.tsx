@@ -31,6 +31,7 @@ export function StageOverlay({
   title,
   fullscreen,
   shown,
+  atTop,
   reconnecting,
   linkQuality,
   paused,
@@ -42,6 +43,8 @@ export function StageOverlay({
   title: string;
   fullscreen: boolean;
   shown: boolean;
+  /** the controls sit at the top: at the bottom is the PC's own taskbar */
+  atTop?: boolean;
   reconnecting: boolean;
   linkQuality: LinkQuality;
   paused: boolean;
@@ -57,7 +60,11 @@ export function StageOverlay({
   }, [paused]);
   return (
     <>
-      <div className={styles.signs} aria-live="polite">
+      <div
+        className={styles.signs}
+        data-below={fullscreen && shown && atTop ? 'true' : undefined}
+        aria-live="polite"
+      >
         {reconnecting ? (
           <span className={styles.sign} data-tone="warn" data-stage-sign="reconnecting">
             <span className={styles.spin} aria-hidden="true" />
@@ -108,6 +115,7 @@ export function StageOverlay({
         <div
           className={styles.bar}
           data-shown={shown ? 'true' : undefined}
+          data-top={atTop ? 'true' : undefined}
           data-stage-bar
           role="toolbar"
           aria-label="Game controls"

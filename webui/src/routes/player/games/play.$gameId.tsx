@@ -263,10 +263,11 @@ function PlayerGamePlayPage() {
     onToggleKeyboard: () => setPcKeyboardOn((prev) => !prev),
   });
   latencyFlashRef.current = triggerLatencyFlash;
-  const { fullscreen, toggleFullscreen, controlsShown } = useStageScreen({
+  const { fullscreen, toggleFullscreen, controlsShown, pointerShown } = useStageScreen({
     stageRef,
     playing: streamState === 'live',
     lockKeys: isPcRemote && pcKeyboardOn,
+    mouseIsTheGames: isPcRemote,
   });
 
   // Spawn floating emoji bursts whenever a new reaction arrives in chat
@@ -678,8 +679,15 @@ function PlayerGamePlayPage() {
               {`Disc ${sess.active_disc_index + 1} of ${sess.disc_count} · Next disc`}
             </button>
           ) : null}
-          <button type="button" className={k.btn} onClick={() => setHudOpen((v) => !v)} data-nav>
-            {hudOpen ? 'Hide HUD' : 'HUD (F9)'}
+          <button
+            type="button"
+            className={k.btn}
+            aria-pressed={hudOpen}
+            title="Delay, frames and connection (F9)"
+            onClick={() => setHudOpen((v) => !v)}
+            data-nav
+          >
+            {hudOpen ? 'Hide stats' : 'Stats'}
           </button>
           <button type="button" className={k.btn} onClick={toggleFullscreen} data-nav>
             Fullscreen
@@ -747,7 +755,7 @@ function PlayerGamePlayPage() {
           className={st.viewportFrame}
           ref={stageRef}
           data-games-player-viewport
-          data-controls-hidden={controlsShown ? undefined : 'true'}
+          data-pointer-hidden={pointerShown ? undefined : 'true'}
         >
           <video
             ref={videoRef}
@@ -819,6 +827,7 @@ function PlayerGamePlayPage() {
             title={sess?.game_name ?? ''}
             fullscreen={fullscreen}
             shown={controlsShown}
+            atTop={isPcRemote}
             reconnecting={streamState === 'reconnecting'}
             linkQuality={streamState === 'live' ? linkQuality : 'good'}
             paused={paused && picture}

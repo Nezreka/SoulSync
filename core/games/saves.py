@@ -42,6 +42,9 @@ CORE_MISMATCH_TOAST = "Core updated — resumed from last in-game save"
 #: scheduled backups kept per game and profile, the newest first (one made by
 #: hand, or before a restore, is never taken away)
 SCHEDULED_BACKUPS_KEPT = 30
+
+#: where a state the player didn't put anywhere goes, past the quick-save slots
+FIRST_KEPT_SLOT = 100
 #: a cartridge's clock, in a file beside its battery save (services/emu_host)
 CLOCK_SUFFIX = ".rtc"
 _SRAM_NAME_RE = re.compile(r"^game_(\d+)\.srm$")
@@ -635,7 +638,26 @@ class GamesSaveManager:
             target = _clock_of(self.sram_file(pid, gid))
             target.parent.mkdir(parents=True, exist_ok=True)
             write_whole(target, clock.read_bytes())
-        return self.write_sram(pid, gid, data)
+        restored = self.write_sram(pid, gid, data)
+        self._set_resume_aside(pid, gid)
+        return restored
+
+    def _set_resume_aside(self, profile_id: int, game_id: int) -> None:
+        """Instant Resume brings the battery it was made with: the next start
+        would load it, and the save just restored was overwritten a moment
+        later. it's kept as a save state of its own, and the game starts from
+        the restored save"""
+        with self.db.connect() as conn:
+            free = conn.execute(
+                "SELECT MAX(slot) + 1 FROM game_save_states WHERE profile_id = ? AND game_id = ? AND kind = 'manual'",
+                (profile_id, game_id),
+            ).fetchone()[0]
+            conn.execute(
+                "UPDATE game_save_states SET kind = 'manual', slot = ?, label = 'Before the restore' "
+                "WHERE profile_id = ? AND game_id = ? AND kind = 'instant_resume'",
+                (max(int(free or 0), FIRST_KEPT_SLOT), profile_id, game_id),
+            )
+            conn.commit()
 
     def last_played_at(self, profile_id: int) -> str | None:
         """the newest save or save state of this profile (the player home

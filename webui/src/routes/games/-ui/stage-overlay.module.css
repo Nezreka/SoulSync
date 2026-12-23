@@ -15,6 +15,10 @@
   transform: translateX(-50%);
 }
 
+.signs[data-below] {
+  top: 78px;
+}
+
 .sign {
   display: inline-flex;
   align-items: center;
@@ -145,6 +149,12 @@
     opacity 0.18s ease,
     transform 0.18s ease;
   transform: translate(-50%, 14px);
+}
+
+.bar[data-top] {
+  top: 14px;
+  bottom: auto;
+  transform: translate(-50%, -14px);
 }
 
 .bar[data-shown] {

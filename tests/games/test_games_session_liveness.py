@@ -132,6 +132,18 @@ def test_a_connected_stream_keeps_a_quiet_session_alive(two_games, monkeypatch):
     assert fresh == 1
 
 
+def test_a_paused_game_whose_host_is_stuck_starts_again(two_games, monkeypatch):
+    # it answered 500 until the liveness pass got round to it
+    library, alpha, _ = two_games
+    sid = library.sessions.start_session(alpha)["session"]["id"]
+    library.sessions.pause_or_park(sid)
+    monkeypatch.setattr(library.sessions._hosts[sid], "resume", lambda: False)
+    got = library.sessions.start_session(alpha)
+    assert got["session"]["id"] != sid and got["session"]["state"] == "playing"
+    assert got["resumed_from"] == "instant_resume"  # what it still had is kept
+    assert _state(library, sid) == "ended"
+
+
 def test_a_host_that_died_is_cleaned_up(two_games):
     library, alpha, beta = two_games
     sid = library.sessions.start_session(alpha)["session"]["id"]

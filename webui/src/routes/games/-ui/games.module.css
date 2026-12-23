@@ -507,11 +507,11 @@
   border-radius: 0;
 }
 
-.viewportWrap[data-controls-hidden] {
+.viewportWrap[data-pointer-hidden] {
   cursor: none;
 }
 
-.viewportWrap[data-controls-hidden] video {
+.viewportWrap[data-pointer-hidden] video {
   cursor: none;
 }
 

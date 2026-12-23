@@ -2,12 +2,16 @@
  * The game's screen: fullscreen, the display kept awake while a game is on it,
  * the keys a PC game wants (Esc, Alt+Tab, the Windows key), and whether the
  * controls over the picture show (they go after a few still seconds, and the
- * pointer with them).
+ * pointer with them). a PC's mouse moves all the time, so there they wait at
+ * the top edge, and never come up under a click that was the PC's.
  */
 
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 
 const SHOWN_FOR_MS = 2600;
+/** how near the top of the screen asks for the controls, and how far down keeps them */
+const EDGE_PX = 6;
+const BAR_PX = 110;
 
 interface WakeLockLike {
   release: () => Promise<void>;
@@ -21,16 +25,24 @@ export function useStageScreen({
   stageRef,
   playing,
   lockKeys = false,
+  mouseIsTheGames = false,
 }: {
   stageRef: RefObject<HTMLElement | null>;
   /** a picture is on screen: the display stays awake */
   playing: boolean;
   /** in fullscreen, every key goes to the game (hold Esc to get out) */
   lockKeys?: boolean;
+  /** the mouse plays (a PC): the controls come at the top edge only */
+  mouseIsTheGames?: boolean;
 }) {
   const [fullscreen, setFullscreen] = useState(false);
   const [controlsShown, setControlsShown] = useState(true);
+  const [pointerShown, setPointerShown] = useState(true);
+  const shownRef = useRef(true);
+  shownRef.current = controlsShown;
   const hideTimer = useRef<number | undefined>(undefined);
+  /** just went fullscreen: the controls say where they are, wherever the mouse is */
+  const introUntil = useRef(0);
 
   useEffect(() => {
     const onChange = () => {
@@ -79,19 +91,30 @@ export function useStageScreen({
     };
   }, [playing]);
 
-  const showControls = useCallback(() => {
-    // a locked mouse is the game's: moving it isn't asking for the controls
-    if (document.pointerLockElement) return;
-    setControlsShown(true);
-    window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => setControlsShown(false), SHOWN_FOR_MS);
-  }, []);
+  const showControls = useCallback(
+    (e?: Event) => {
+      // a locked mouse is the game's: moving it isn't asking for the controls
+      if (document.pointerLockElement) return;
+      setPointerShown(true);
+      const edgeOnly = mouseIsTheGames && Date.now() > introUntil.current;
+      const y = edgeOnly && e instanceof MouseEvent ? e.clientY : 0;
+      setControlsShown(y <= (shownRef.current ? BAR_PX : EDGE_PX));
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = window.setTimeout(() => {
+        setControlsShown(false);
+        setPointerShown(false);
+      }, SHOWN_FOR_MS);
+    },
+    [mouseIsTheGames],
+  );
   useEffect(() => {
     const el = stageRef.current;
     if (!fullscreen || !el) {
       setControlsShown(true);
+      setPointerShown(true);
       return;
     }
+    introUntil.current = Date.now() + SHOWN_FOR_MS;
     showControls();
     el.addEventListener('pointermove', showControls);
     el.addEventListener('pointerdown', showControls);
@@ -104,5 +127,10 @@ export function useStageScreen({
     };
   }, [fullscreen, showControls, stageRef]);
 
-  return { fullscreen, toggleFullscreen, controlsShown: !fullscreen || controlsShown };
+  return {
+    fullscreen,
+    toggleFullscreen,
+    controlsShown: !fullscreen || controlsShown,
+    pointerShown: !fullscreen || pointerShown,
+  };
 }

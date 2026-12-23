@@ -479,6 +479,7 @@ class GamesAcquisition:
         self._give_up_times: list[float] = []   # when the last give-ups happened
         self._shared_ref_fn = shared_ref_fn
         self._swept_interrupted_jobs = False
+        self._asked_again: dict[int, str] = {}   # held downloads you had checked again, and what held them
         self._verify_apart = False
         self._path_resolver = path_resolver or default_path_resolver
         self._slskd_download_dir = Path(slskd_download_dir) if slskd_download_dir else None
@@ -1904,17 +1905,26 @@ class GamesAcquisition:
         """"Try another release now": an active download is stopped and its
         release blocklisted, then the next one is grabbed (no attempt cap: you
         asked). its data is kept unless you chose to delete it. a failed one
-        is retried from the next source as before"""
+        is retried from the next source as before; one that only couldn't be
+        filed is checked again first, and left for the next release when the
+        same thing is still in its way"""
         dl = self.db.get_download(download_id)
         if dl is None:
             raise ValueError(f"download {download_id} not found")
         if dl.get("status") in ("queued", "downloading"):
             return self._give_up_stalled(dl, "Skipped: you chose to try another release",
                                          keep_files=not delete_files, by_user=True)
-        again = self._check_again(dl)
-        if again is not None:
-            return {"outcome": "checking_again", "download": again}
-        return self.retry_from_next_source(download_id)
+        why = str(dl.get("verification_detail") or "")
+        if self._asked_again.get(int(download_id)) != why:
+            again = self._check_again(dl)
+            if again is not None:
+                self._asked_again[int(download_id)] = why
+                return {"outcome": "checking_again", "download": again}
+        retry = self.retry_from_next_source(download_id)
+        if retry.get("outcome") == "grabbed" and self._asked_again.pop(int(download_id), None) is not None:
+            # it isn't waiting to be filed any more: the wish's next search leaves it be
+            self.db.update_download(download_id, {"verification_status": "failed"})
+        return retry
 
     def keep_waiting(self, download_id: int, hours: float = stall.DEFAULT_SNOOZE_HOURS) -> dict | None:
         """"Keep waiting": this download isn't given up on as stalled for the

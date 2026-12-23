@@ -32,7 +32,7 @@ import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
 import { copyText } from '@/platform/copy-text';
-import { useMyPermissions } from '@/platform/shell/my-permissions';
+import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import type { GamesFileSearchCandidate } from '../-games.types';
@@ -217,6 +217,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
   });
 
   const { isAdmin } = useMyPermissions();
+  const picksReleases = usePermMode('games') === 'download';
   // an owned game: delete it (files and all) or get a fresh copy. saves stay
   const manageMut = useMutation({
     mutationFn: ({ action, gameId }: { action: 'delete' | 'redownload'; gameId: number }) =>
@@ -856,34 +857,36 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   </Button>
                 ) : null}
 
-                <Button
-                  variant="ghost"
-                  onClick={() =>
-                    setGetModalTarget({
-                      title: data.name,
-                      system: data.system,
-                      systemLabel: data.system_label,
-                      titleId,
-                      catalogGameId: catalogId,
-                      igdbId: data.igdb_id ?? null,
-                      coverUrl,
-                      summary: data.summary,
-                      releaseYear: year,
-                      developer: data.developer,
-                      genres: data.genres,
-                      rating: overallScore,
-                      owned: data.owned,
-                      romsOwned: data.roms_owned,
-                      romsTotal: data.roms_total,
-                      wishlisted: data.wishlisted,
-                      wishlistId: data.wishlist_id,
-                      startDownload: true,
-                      hideDetailsLink: true,
-                    })
-                  }
-                >
-                  Choose release
-                </Button>
+                {picksReleases ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() =>
+                      setGetModalTarget({
+                        title: data.name,
+                        system: data.system,
+                        systemLabel: data.system_label,
+                        titleId,
+                        catalogGameId: catalogId,
+                        igdbId: data.igdb_id ?? null,
+                        coverUrl,
+                        summary: data.summary,
+                        releaseYear: year,
+                        developer: data.developer,
+                        genres: data.genres,
+                        rating: overallScore,
+                        owned: data.owned,
+                        romsOwned: data.roms_owned,
+                        romsTotal: data.roms_total,
+                        wishlisted: data.wishlisted,
+                        wishlistId: data.wishlist_id,
+                        startDownload: true,
+                        hideDetailsLink: true,
+                      })
+                    }
+                  >
+                    Choose release
+                  </Button>
+                ) : null}
 
                 {primaryFranchise ? (
                   <Button

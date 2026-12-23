@@ -66,7 +66,12 @@ const shown: Array<(now: number, meta: object) => void> = [];
 
 function Page({ id = 'one' }: { id?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const s = useGamesWebRtc({ sessionId: id, handoffEpoch: 1, videoRef });
+  const s = useGamesWebRtc({
+    sessionId: id,
+    handoffEpoch: 1,
+    videoRef,
+    takeSeat: async () => 2,
+  });
   return (
     <>
       <video ref={videoRef} />
@@ -225,6 +230,31 @@ it.each([
   await pass(100);
   const packet = last().channel.sent.at(-1)!;
   expect([new Uint8Array(packet)[1], packet.byteLength]).toEqual([kind, size]);
+});
+
+it.each([
+  ['a bridge that knows players', 2, [1, 2]],
+  ['one from before', undefined, [1]], // it took them all for the first, and they fought
+])('two controllers on a PC stream, %s', async (_name, version, slots) => {
+  api.offer.mockResolvedValue({ ok: true, sdp: 'v=0', type: 'answer', input_version: version });
+  const pad = (index: number) => ({
+    index,
+    id: `pad ${index}`,
+    connected: true,
+    mapping: 'standard',
+    axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+  });
+  const pads = [pad(0), pad(1)];
+  vi.stubGlobal('navigator', { ...navigator, userAgent: '', getGamepads: () => pads });
+  await playing('remote-1');
+  for (const p of pads) {
+    p.buttons[0] = { pressed: true, value: 1 };
+    await pass(100);
+  }
+  await pass(200);
+  const sent = last().channel.sent as ArrayBuffer[];
+  expect([...new Set(sent.map((b) => new Uint8Array(b)[2]))].sort()).toEqual(slots);
 });
 
 it("gives the game its keys, and leaves the browser's alone", async () => {

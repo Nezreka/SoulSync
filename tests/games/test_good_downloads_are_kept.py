@@ -80,6 +80,25 @@ def test_a_good_copy_that_cannot_be_filed_is_kept(w: World, tmp_path: Path, monk
     assert w.db.game_is_owned(w.game)
 
 
+def test_a_check_that_keeps_failing_the_same_way_lets_you_move_on(w: World, tmp_path: Path, monkeypatch) -> None:
+    rom = tmp_path / f"{ALPHA}.sfc"
+    rom.write_bytes(rom_bytes_for(ALPHA))
+    wish = w.db.add_wishlist_item(w.game)["id"]
+    n = w.download(wishlist_id=wish)
+    fails = {"with": "odd header"}
+    monkeypatch.setattr(A, "hash_download_candidate", lambda *a: (_ for _ in ()).throw(ValueError(fails["with"])))
+    w.acq.verify_and_file_download(n, rom)
+    assert w.acq.try_another_release(n)["outcome"] == "checking_again"
+    # something else in the way now: that's looked at again too
+    fails["with"] = "odder header"
+    w.acq.verify_and_file_download(n, rom)
+    assert w.acq.try_another_release(n)["outcome"] == "checking_again" and not w.grabbed
+    w.acq.verify_and_file_download(n, rom)
+    assert w.acq.try_another_release(n)["outcome"] == "grabbed"
+    assert len(w.grabbed) == 1 and rom.is_file()
+    assert not w.db.held_downloads_for_wish(wish)
+
+
 def test_the_wishs_next_search_files_it_instead_of_getting_it_again(w: World, tmp_path: Path, monkeypatch) -> None:
     rom = tmp_path / f"{ALPHA}.sfc"
     rom.write_bytes(rom_bytes_for(ALPHA))

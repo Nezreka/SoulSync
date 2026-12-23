@@ -332,11 +332,12 @@ export function useGamesWebRtc({
     const said = new Map<number, { mask: number; key: string; at: number; again: boolean }>();
     const isRemote = isRemoteGameSession(sessionId);
     let triggersPull = isRemote; // the host reads how far, not just whether
+    let manyPlayers = true;
     const latency = new InputLatencyMeter();
     const frameDisplay = new FrameDisplayLatencyMeter();
 
     const others = new ExtraPads(
-      async (taken) => (await seatsRef.current.takeSeat?.(taken)) ?? null,
+      async (taken) => (manyPlayers ? ((await seatsRef.current.takeSeat?.(taken)) ?? null) : null),
       (slot) => seatsRef.current.freeSeat?.(slot),
     );
     othersRef.current = others;
@@ -801,6 +802,9 @@ export function useGamesWebRtc({
         }
         // a host from before it could read a trigger's pull drops the packet that has it
         triggersPull = isRemote || (answer.input_version ?? 1) >= 2;
+        // and a bridge from before says every controller is the first: two of
+        // them fought over it. there they play as one, as they did
+        manyPlayers = !isRemote || (answer.input_version ?? 1) >= 2;
         networkHint = answer.network_hint ?? null;
         picture.wait();
         await link.setRemoteDescription({ type: answer.type ?? 'answer', sdp: answer.sdp });

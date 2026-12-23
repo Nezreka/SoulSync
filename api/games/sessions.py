@@ -7,7 +7,12 @@ from flask import Response, jsonify, request, send_file
 from core.games.bios import BiosNotReadyError
 from core.games.clients import ClientCapabilityError
 from core.games.cores import CoreNotInstalledError
-from core.games.sessions import QUICK_ACTIONS, ConcurrencyLimitError, SessionPermissionError
+from core.games.sessions import (
+    QUICK_ACTIONS,
+    ConcurrencyLimitError,
+    SessionNotRunningError,
+    SessionPermissionError,
+)
 from core.permissions import signed_in
 from core.connect.device_access import device_playback
 from core.profile_context import get_current_profile_id
@@ -225,6 +230,8 @@ def register_routes(bp):
                 for s in lib.sessions.list_sessions(active_only=True)
             ]
             return jsonify({"error": str(exc), "code": "concurrency_limit", "sessions": running}), 429
+        except SessionNotRunningError as exc:
+            return jsonify({"error": str(exc), "code": "not_running"}), 409
         except CoreNotInstalledError as exc:
             return jsonify({
                 "error": str(exc),
@@ -299,8 +306,6 @@ def register_routes(bp):
     @signed_in
     def games_session_resume(session_id: str):
         """a paused game goes on where it stopped"""
-        from core.games.sessions import SessionNotRunningError
-
         from . import get_games_library, setup_gate
 
         lib = get_games_library()

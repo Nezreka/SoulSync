@@ -95,3 +95,20 @@ describe('a release search belongs to the game it was asked for', () => {
     expect(screen.queryByText('Alpha (USA)')).toBeNull();
   });
 });
+
+it('whoever has to ask for a game is not offered its releases', () => {
+  vi.spyOn(gamesApi, 'fetchGamesSetup').mockResolvedValue({} as never);
+  const search = vi.spyOn(gamesApi, 'searchGamesFiles');
+  search.mockClear();
+  const perms = { isAdmin: false, effective: { 'games.access': true, 'games.get': 'ask' } };
+  vi.stubGlobal('SoulSyncPerms', { get: () => perms });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <GameGetModal target={game('Alpha Quest')} onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('button', { name: '+ Add to Wishlist' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Choose release/ })).toBeNull();
+  expect(search).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
+});

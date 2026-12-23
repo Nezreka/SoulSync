@@ -21,6 +21,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
+import { usePermMode } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
 
@@ -207,7 +208,8 @@ function WishlistInspectorSheet({
   onClose: () => void;
   onSearchOne: (item: GamesWishlistItem) => void;
   searching: boolean;
-  onPickRelease: (item: GamesWishlistItem) => void;
+  /** absent for someone who has to ask for games: the server picks theirs */
+  onPickRelease?: (item: GamesWishlistItem) => void;
   onToggleMonitored: (item: GamesWishlistItem) => void;
   onUpdatePlan: (
     item: GamesWishlistItem,
@@ -300,9 +302,11 @@ function WishlistInspectorSheet({
           >
             {searching ? 'Searching…' : item.active_download ? 'Downloading' : 'Search now'}
           </Button>
-          <Button variant="secondary" onClick={() => onPickRelease(item)}>
-            Choose release
-          </Button>
+          {onPickRelease ? (
+            <Button variant="secondary" onClick={() => onPickRelease(item)}>
+              Choose release
+            </Button>
+          ) : null}
           <Link
             to="/games/$system/$titleId"
             params={{ system: item.system, titleId: titleRouteId(item) }}
@@ -381,6 +385,7 @@ function WishlistInspectorSheet({
 }
 
 export function GamesWishlistPage() {
+  const picksReleases = usePermMode('games') === 'download';
   const queryClient = useQueryClient();
   const [system, setSystem] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -987,14 +992,16 @@ export function GamesWishlistPage() {
                                     ? 'Downloading'
                                     : 'Search now'}
                               </button>
-                              <button
-                                type="button"
-                                className={styles.posterQuickBtn}
-                                title="Pick a release across Prowlarr and Soulseek"
-                                onClick={() => setGetTarget(toGetTarget(item, true))}
-                              >
-                                Release
-                              </button>
+                              {picksReleases ? (
+                                <button
+                                  type="button"
+                                  className={styles.posterQuickBtn}
+                                  title="Pick a release across Prowlarr and Soulseek"
+                                  onClick={() => setGetTarget(toGetTarget(item, true))}
+                                >
+                                  Release
+                                </button>
+                              ) : null}
                             </div>
                           </article>
                         );
@@ -1068,13 +1075,15 @@ export function GamesWishlistPage() {
                                     ? 'Downloading'
                                     : 'Search now'}
                               </Button>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => setGetTarget(toGetTarget(item, true))}
-                              >
-                                Choose release
-                              </Button>
+                              {picksReleases ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => setGetTarget(toGetTarget(item, true))}
+                                >
+                                  Choose release
+                                </Button>
+                              ) : null}
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -1110,7 +1119,9 @@ export function GamesWishlistPage() {
                 onClose={() => setSelectedId(null)}
                 onSearchOne={(it) => searchOne.mutate(it)}
                 searching={searchOne.isPending && searchingId === selectedItem.id}
-                onPickRelease={(it) => setGetTarget(toGetTarget(it, true))}
+                onPickRelease={
+                  picksReleases ? (it) => setGetTarget(toGetTarget(it, true)) : undefined
+                }
                 onToggleMonitored={(it) =>
                   updateItem.mutate({ id: it.id, patch: { monitored: !it.monitored } })
                 }
