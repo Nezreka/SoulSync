@@ -8,6 +8,7 @@ import { useRoutedArtists } from '@/features/audiobook-routes/audiobook-routes.q
 import { useFeatureOn } from '@/platform/features';
 import { useHasAccess } from '@/platform/shell/my-permissions';
 import { useProfile, useReactPageShell } from '@/platform/shell/route-controllers';
+import { removeWithUndo, useRemoved } from '@/platform/undo';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
 
 import {
@@ -18,6 +19,7 @@ import {
   similarArtistsStatusQueryOptions,
   startSimilarArtistsUpdate,
   startWatchlistScan,
+  WATCHED_ARTISTS,
   WATCHLIST_QUERY_KEY,
   watchlistArtistsQueryOptions,
   watchlistCountQueryOptions,
@@ -47,6 +49,7 @@ import {
 import { useCountdown, useLiveWatchlistScan } from '../-watchlist.scan';
 import {
   WATCHLIST_SORT_VALUES,
+  WATCHLIST_SOURCE_KEYS,
   type WatchlistArtist,
   type WatchlistFoundRelease,
   type WatchlistRecentReleaseRow,
@@ -125,10 +128,21 @@ export function WatchlistPage() {
   const lastRunQuery = useQuery(watchlistLastRunQueryOptions(profileId));
   const [pickMode, setPickMode] = useState(false);
 
-  const artists = useMemo(() => artistsQuery.data ?? [], [artistsQuery.data]);
+  const removedArtists = useRemoved(WATCHED_ARTISTS);
+  const artists = useMemo(
+    () =>
+      (artistsQuery.data ?? []).filter(
+        (artist) =>
+          !WATCHLIST_SOURCE_KEYS.some((key) => removedArtists.has(String(artist[key] ?? ''))),
+      ),
+    [artistsQuery.data, removedArtists],
+  );
   // One lookup for the whole page; the cards only read the result.
   const audiobookArtists = useRoutedArtists(artists.map((artist) => artist.artist_name));
-  const count = countQuery.data?.count ?? artists.length;
+  // the server still counts one whose Undo stands
+  const count = countQuery.data
+    ? countQuery.data.count - ((artistsQuery.data?.length ?? 0) - artists.length)
+    : artists.length;
   const recentReleases = recentReleasesQuery.data ?? [];
 
   // The socket is the primary source of scan frames, exactly as in the vanilla
@@ -354,7 +368,9 @@ export function WatchlistPage() {
         /* non-fatal */
       }
     },
-    onError: (error: Error) => {
+    onError: (error: Error, artistIds) => {
+      // one artist left through the undo toast, which says so itself
+      if (artistIds.length === 1) return;
       // The vanilla path used a raw alert() here; the app's toast is the
       // house style and matches every other error in this page.
       window.showToast?.(`Error removing artists: ${error.message}`, 'error');
@@ -389,16 +405,13 @@ export function WatchlistPage() {
     batchRemove.mutate(ids);
   };
 
-  const onRemoveOne = async (artistId: string, artistName: string) => {
-    const confirmed = await window.showConfirmDialog?.({
-      title: 'Remove Artist',
-      message: `Remove ${artistName} from your watchlist?`,
-      confirmText: 'Remove',
-      destructive: true,
+  const onRemoveOne = (artistId: string, artistName: string) =>
+    removeWithUndo({
+      scope: WATCHED_ARTISTS,
+      ids: [artistId],
+      message: `Removed ${artistName} from your watchlist`,
+      commit: () => batchRemove.mutateAsync([artistId]),
     });
-    if (confirmed === false) return;
-    batchRemove.mutate([artistId]);
-  };
 
   const foundReleases = foundQuery.data ?? [];
   // the newest find per artist; the list is newest first
@@ -876,7 +889,7 @@ export function WatchlistPage() {
                           })
                         }
                         onRemove={() => {
-                          if (artistId) void onRemoveOne(artistId, artist.artist_name);
+                          if (artistId) onRemoveOne(artistId, artist.artist_name);
                         }}
                       />
                     );

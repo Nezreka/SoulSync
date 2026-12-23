@@ -1638,7 +1638,7 @@ Each collection hands a title to the wishlist **once**. Remove it from the wishl
 
 ![Video Library Maintenance: run a check and work through the findings buckets](vtool-repair.jpg)
 
-The video **Tools** page is the same page as music's: **Findings**, **Jobs** and **History** for library maintenance (admins only), and **Tools** (Library Scan, Server Scan, the Overlay and Collection Studios, Backups and Mass Rename). Findings work the same way on both sides, see [Repair & Maintenance](#dash-repair).
+The video **Tools** page is the same page as music's: **Findings**, **Jobs** and **History** for library maintenance (admins only), and **Tools** (Library Scan, Server Scan, the Overlay and Collection Studios and Mass Rename). Findings work the same way on both sides, see [Repair & Maintenance](#dash-repair).
 
 On the video side, **Fix all safe** only runs fixes that change SoulSync's own data. Anything that renames or recycles a file (Naming, Watched Cleanup) or starts a download (Missing Episodes, Collections, Quality Upgrades, Broken Files, Missing Subtitles), and Wrong Matches (which title a file is, your call), is left for you to fix by type, and a file-changing fix asks before it runs. Duplicate Copies stays review-only.
 
@@ -1742,9 +1742,7 @@ The **activity button** at the bottom right opens Server Activity from any page.
             title: 'Backups',
             lede: 'On-demand or scheduled backups of the video database — restore or download when needed.',
             body: `
-Take **on-demand or scheduled backups** of the video database, then restore or download them when needed.
-
-![The Backups card in video Tools, with an existing snapshot and restore](vtool-backups.jpg)
+Backups of the video database are in **Settings > System > Backups**, with every other database's. Take one there, download one, or restore one; the nightly automation keeps a rolling set.
 
 > [!DANGER]
 > A restore **replaces the entire database** — and it's **staged, not instant**: the swap happens on the next restart, with the current database set aside (kept, not deleted). Backup endpoints are admin-only, and you should verify a backup's integrity before restoring over a live system.

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AudiobookFollowedAuthor } from '@/routes/audiobooks/-audiobooks.types';
 
 import { usePermMode } from '@/platform/shell/my-permissions';
+import { removeWithUndo, useRemoved } from '@/platform/undo';
 import {
   fetchFollowedAuthors,
   followRole,
@@ -52,6 +53,11 @@ function relativeTime(seconds: number): string {
   return `${Math.round(hours / 24)}d ago`;
 }
 
+const WATCHED_AUTHORS = 'watchlist-authors';
+
+/** one name can be followed as an author, a narrator and a series */
+const authorKey = (author: AudiobookFollowedAuthor) => `${followRole(author)}:${author.name}`;
+
 interface WatchlistAudiobooksTabProps {
   searchFilter?: string;
 }
@@ -65,7 +71,9 @@ interface WatchlistAudiobooksTabProps {
  * broken scan rather than an author who has not published since Tuesday.
  */
 export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobooksTabProps) {
-  const [authors, setAuthors] = useState<AudiobookFollowedAuthor[]>([]);
+  const [allAuthors, setAuthors] = useState<AudiobookFollowedAuthor[]>([]);
+  const removed = useRemoved(WATCHED_AUTHORS);
+  const authors = allAuthors.filter((a) => !removed.has(authorKey(a)));
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   // checking now wishlists what it finds for every follower, which the pass
@@ -98,11 +106,19 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [openMenu]);
 
-  const remove = async (author: AudiobookFollowedAuthor) => {
+  const remove = (author: AudiobookFollowedAuthor) => {
     setOpenMenu(null);
-    const role = followRole(author);
-    await unfollowAuthor(author.name, role);
-    setAuthors((prev) => prev.filter((a) => !(a.name === author.name && followRole(a) === role)));
+    setSettingsFor(null);
+    removeWithUndo({
+      scope: WATCHED_AUTHORS,
+      ids: [authorKey(author)],
+      message: `Stopped watching ${author.name}`,
+      commit: async () => {
+        const gone = await unfollowAuthor(author.name, followRole(author));
+        if (!gone) throw new Error(`${author.name} is still on your watchlist`);
+        await load();
+      },
+    });
   };
 
   const scanNow = async () => {
@@ -249,7 +265,7 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
                         <button
                           type="button"
                           className={`${styles.podcastDropdownItem} ${styles.podcastDropdownItemDanger}`}
-                          onClick={() => void remove(author)}
+                          onClick={() => remove(author)}
                         >
                           <span>🗑️</span>
                           <span>Remove from Watchlist</span>
@@ -320,6 +336,7 @@ export function WatchlistAudiobooksTab({ searchFilter = '' }: WatchlistAudiobook
           isOpen={Boolean(settingsFor)}
           onClose={() => setSettingsFor(null)}
           onSaved={() => void load()}
+          onRemove={() => remove(settingsFor)}
         />
       )}
     </div>

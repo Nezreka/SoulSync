@@ -166,10 +166,9 @@ def test_endpoints_and_ui_are_wired():
     html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8", errors="replace")
     assert "openConfigExportModal" in js
     # The modal itself is still the vanilla IIFE (it covers BOTH sides), but the
-    # button that opens it moved to the React Tools page when #tools-page was
-    # deleted — so the caller lives there now, not in index.html.
+    # button that opens it is in React: with the backups, in Settings > System.
     launcher = (
-        _ROOT / "webui" / "src" / "routes" / "tools" / "-ui" / "launcher-cards.tsx"
+        _ROOT / "webui" / "src" / "features" / "settings" / "tabs" / "system" / "backups-view.tsx"
     ).read_text(encoding="utf-8", errors="replace")
     assert "openConfigExportModal" in launcher, (
         "nothing opens the config export modal any more"

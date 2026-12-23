@@ -117,7 +117,7 @@ export function WishlistArtistSheet({
               type="button"
               className="wlp-btn wlp-sheet-ghost"
               disabled={actionBusy}
-              title="Clear the retry backoff so the next pass tries these again"
+              title="Search for the failing ones again now"
               onClick={() => onRetry(stuck.map((track) => track.id))}
             >
               Retry now

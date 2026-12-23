@@ -36,6 +36,10 @@ declare global {
         journal?: boolean;
         /** a button on the toast (and on its line in the notification panel) */
         action?: { label: string; run?: () => void; page?: string };
+        /** how long it stands, ms, instead of its type's own time */
+        duration?: number;
+        /** once, when it leaves the screen, whatever took it off */
+        onClose?: () => void;
       },
     ) => void;
     /** index.html: the signed-in profile the server rendered in, null when it knows none (#2156) */

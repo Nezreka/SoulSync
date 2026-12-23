@@ -62,7 +62,7 @@ import {
   AdlUnverifiedRow,
 } from './adl-review';
 import { useReportActive } from './dl-header';
-import { useOpenRecycleBin } from './use-open-recycle-bin';
+import { useOpenFromAddress } from './use-open-from-address';
 
 const toast = (message: string, type: string) => window.showToast?.(message, type);
 
@@ -109,10 +109,16 @@ export function ActiveDownloadsPage() {
     };
   }, []);
   const reviewing = state.filter === 'unverified';
-  // #2128: the Library's recycle bin button: Review, then Deleted
-  useOpenRecycleBin(() => {
+  // #2128: the Library's recycle bin button: Review, then Deleted. the
+  // dashboard's row opens Review on the list that has something in it
+  const openReview = (view: 'unverified' | 'quarantine' | 'deleted') => {
     downloads.setFilter('unverified');
-    verification.setSubView('deleted');
+    verification.setSubView(view);
+  };
+  useOpenFromAddress({
+    recycle: () => openReview('deleted'),
+    review: () => openReview('unverified'),
+    quarantine: () => openReview('quarantine'),
   });
 
   const refresh = useCallback(() => void downloads.refresh(), [downloads]);

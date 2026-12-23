@@ -150,23 +150,36 @@ SoulSync uses a **sidebar navigation** layout. The left sidebar holds links to e
 
 ![App layout with the sidebar navigation, media player, and main content area](gs-interface.jpg)
 
+Pages that belong together share one sidebar entry, on every side of the app, with tabs at the top of the page to move between them:
+
+- **Wanted**: Wishlist, Watchlist and Requests
+- **Downloads**: Downloads and Import
+- **Maintenance**: Tools, Automations and Issues
+
+The entry's count is the one that needs you most; each tab has its own. If your profile can only open one of an entry's pages, the sidebar shows that page by its own name.
+
 ## Music side pages
 
 - **Dashboard** — system overview, library stats, worker orbs
 - **Sync** — import and manage playlists from Spotify, YouTube, Tidal, Deezer, Beatport, ListenBrainz
 - **Search** — find and download music via enhanced or basic search
 - **Discover** — new artists, curated playlists, genre browsers, time machine, artist map
-- **Watchlist / Wishlist** — followed artists and new-release scanning; tracks queued for download
-- **Automations** — scheduled tasks and event-driven workflows
-- **Active Downloads** — live download queue with progress, candidates, and retries
+- **Wanted**
+  - **Wishlist** — the songs SoulSync is still looking for, and retries until it has them
+  - **Watchlist** — the artists, labels and shows you follow; their new releases go on the Wishlist
+  - **Requests** — what other profiles asked for, waiting for a yes
+- **Downloads**
+  - **Downloads** — live download queue with progress, candidates, and retries
+  - **Import** — import existing files with album/track matching
 - **Library** — browse and manage your collection, standard or enhanced views
 - **Playlist Explorer** — build and explore playlists from your library (opens from the Playlists page)
 - **Stats** — listening stats and history
-- **Import** — import existing files with album/track matching
 - **Podcasts / Audiobooks** — spoken-word libraries
-- **Tools** — maintenance operations, repair jobs, backups, scanning
-- **Issues / Requests** — library problems to fix; track requests from other profiles
-- **Settings** — services, download preferences, quality profiles, and more
+- **Maintenance**
+  - **Tools** — what the repair jobs found, the jobs themselves, and scans you start by hand
+  - **Automations** — scheduled tasks and event-driven workflows
+  - **Issues** — problems people reported by hand
+- **Settings** — services, download preferences, quality profiles, backups, and more
 
 ## Show only what you use
 

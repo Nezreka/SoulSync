@@ -76,9 +76,10 @@ describe('libraryCardView — the five states', () => {
     const view = libraryCardView(stats, { active_media_server: 'none' }, false, NOW);
     expect(view.cardClass).toBe('library-status-card needs-setup');
     expect(view.title).toBe('No Media Server');
-    expect(view.subtitle).toBe('Connect a server to get started');
+    expect(view.subtitle).toBe('Connect Plex, Jellyfin or Navidrome');
     expect(view.scanVisible).toBe(false);
-    expect(view.message).toEqual({ kind: 'no-server', serverName: '' });
+    // the alerts band has that row; the hero doesn't say it twice
+    expect(view.message).toBeNull();
   });
 
   it('server configured but disconnected', () => {

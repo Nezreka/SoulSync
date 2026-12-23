@@ -582,6 +582,17 @@
                             </svg></span>
                         <span class="nav-text">{{ t('nav.library.title') }}</span>
                     </a>
+                    <!-- hubs: pages that belong together share one sidebar entry and a row
+                         of tabs on the page. the pages keep their own buttons below (the
+                         permissions, counts and links all live on them); nav-hubs.js
+                         folds them in when a profile has two or more of a hub. -->
+                    <a class="nav-button nav-hub" data-nav-hub="wanted" data-hub-pages="wishlist watchlist requests" href="/wishlist" style="display: none;">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.hub.wanted') }}</span>
+                    </a>
                     <a class="nav-button" data-page="watchlist" href="/watchlist">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -608,6 +619,15 @@
                             </svg></span>
                         <span class="nav-text">{{ t('nav.requests.title') }}</span>
                         <span class="dl-nav-badge hidden" id="requests-nav-badge">0</span>
+                    </a>
+                    <a class="nav-button nav-hub" data-nav-hub="downloads" data-hub-pages="active-downloads import" href="/active-downloads" style="display: none;">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                <polyline points="7 10 12 15 17 10" />
+                                <line x1="12" y1="15" x2="12" y2="3" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.hub.downloads') }}</span>
                     </a>
                     <a class="nav-button" data-page="active-downloads" href="/active-downloads">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -656,6 +676,14 @@
                             <polyline points="6 9 12 15 18 9" />
                         </svg>
                     </button>
+                    <a class="nav-button nav-hub" data-nav-hub="maintenance" data-hub-pages="tools automations issues" href="/tools" style="display: none;">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path
+                                    d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.hub.maintenance') }}</span>
+                    </a>
                     <a class="nav-button" data-page="automations" href="/automations">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -698,7 +726,7 @@
                         <span class="nav-text">{{ t('nav.issues.title') }}</span>
                         <span class="issues-nav-badge hidden" id="issues-nav-badge">0</span>
                     </a>
-                    <a class="nav-button" data-page="help" href="/help">
+                    <a class="nav-button nav-idle" data-page="help" href="/help">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <circle cx="12" cy="12" r="10" />
@@ -814,6 +842,13 @@
                             </svg></span>
                         <span class="nav-text">{{ t('nav.video.library.title') }}</span>
                     </a>
+                    <a class="nav-button nav-hub" data-nav-hub="wanted" data-hub-pages="video-wishlist video-watchlist video-requests" href="/video-wishlist" style="display: none;">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.hub.wanted') }}</span>
+                    </a>
                     <a class="nav-button" data-video-page="video-watchlist" href="/video-watchlist">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -840,6 +875,15 @@
                             </svg></span>
                         <span class="nav-text">{{ t('nav.video.requests.title') }}</span>
                         <span class="dl-nav-badge hidden" data-video-requests-badge>0</span>
+                    </a>
+                    <a class="nav-button nav-hub" data-nav-hub="downloads" data-hub-pages="video-downloads video-import" href="/video-downloads" style="display: none;">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                <polyline points="7 10 12 15 17 10" />
+                                <line x1="12" y1="15" x2="12" y2="3" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.hub.downloads') }}</span>
                     </a>
                     <a class="nav-button" data-video-page="video-downloads" href="/video-downloads">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -870,6 +914,14 @@
                             <polyline points="6 9 12 15 18 9" />
                         </svg>
                     </button>
+                    <a class="nav-button nav-hub" data-nav-hub="maintenance" data-hub-pages="video-tools video-automations video-issues" href="/video-tools" style="display: none;">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path
+                                    d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.hub.maintenance') }}</span>
+                    </a>
                     <a class="nav-button" data-video-page="video-automations" href="/video-automations">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -912,7 +964,7 @@
                         <span class="nav-text">{{ t('nav.video.issues.title') }}</span>
                         <span class="issues-nav-badge hidden" id="video-issues-nav-badge">0</span>
                     </a>
-                    <a class="nav-button" data-video-page="video-help" href="/video-help">
+                    <a class="nav-button nav-idle" data-video-page="video-help" href="/video-help">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <circle cx="12" cy="12" r="10" />
@@ -977,6 +1029,13 @@
                             </svg></span>
                         <span class="nav-text">{{ t('nav.games.library.title') }}</span>
                     </a>
+                    <a class="nav-button nav-hub" data-nav-hub="wanted" data-hub-pages="games-wishlist games-watchlist games-requests" href="/games/wishlist" style="display: none;">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.hub.wanted') }}</span>
+                    </a>
                     <a class="nav-button" data-games-page="games-wishlist" data-games-path="/games/wishlist" href="/games/wishlist">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -993,6 +1052,15 @@
                             </svg></span>
                         <span class="nav-text">{{ t('nav.games.watchlist.title') }}</span>
                         <span class="dl-nav-badge hidden" data-games-badge="watchlist">0</span>
+                    </a>
+                    <a class="nav-button nav-hub" data-nav-hub="downloads" data-hub-pages="games-downloads games-import" href="/active-downloads?media=games" style="display: none;">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                <polyline points="7 10 12 15 17 10" />
+                                <line x1="12" y1="15" x2="12" y2="3" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.hub.downloads') }}</span>
                     </a>
                     <a class="nav-button" data-games-page="games-downloads" data-games-path="/active-downloads?media=games" href="/active-downloads?media=games">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -1013,16 +1081,6 @@
                         <span class="nav-text">{{ t('nav.games.requests.title') }}</span>
                         <span class="dl-nav-badge hidden" data-games-badge="requests">0</span>
                     </a>
-                    <a class="nav-button" data-games-page="games-issues" data-games-path="/games/issues" href="/games/issues">
-                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
-                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="12" cy="12" r="10" />
-                                <line x1="12" y1="8" x2="12" y2="12" />
-                                <line x1="12" y1="16" x2="12.01" y2="16" />
-                            </svg></span>
-                        <span class="nav-text">{{ t('nav.games.issues.title') }}</span>
-                        <span class="dl-nav-badge hidden" data-games-badge="issues">0</span>
-                    </a>
                     <a class="nav-button" data-games-page="games-import" data-games-path="/games/import" href="/games/import">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -1040,6 +1098,14 @@
                             <polyline points="6 9 12 15 18 9" />
                         </svg>
                     </button>
+                    <a class="nav-button nav-hub" data-nav-hub="maintenance" data-hub-pages="games-tools games-automations games-issues" href="/games/tools" style="display: none;">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path
+                                    d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.hub.maintenance') }}</span>
+                    </a>
                     <a class="nav-button" data-games-page="games-automations" data-games-path="/automations?media=games" href="/automations?media=games">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -1053,6 +1119,16 @@
                                 <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
                             </svg></span>
                         <span class="nav-text">{{ t('nav.games.tools.title') }}</span>
+                    </a>
+                    <a class="nav-button" data-games-page="games-issues" data-games-path="/games/issues" href="/games/issues">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="10" />
+                                <line x1="12" y1="8" x2="12" y2="12" />
+                                <line x1="12" y1="16" x2="12.01" y2="16" />
+                            </svg></span>
+                        <span class="nav-text">{{ t('nav.games.issues.title') }}</span>
+                        <span class="dl-nav-badge hidden" data-games-badge="issues">0</span>
                     </a>
                     <a class="nav-button" data-games-page="games-settings" data-games-path="/settings?media=games" href="/settings?media=games">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -1090,7 +1166,8 @@
                         document.querySelectorAll('.sidebar-nav .nav-section-label').forEach(function (label) {
                             var el = label.nextElementSibling, any = false;
                             while (el && !el.classList.contains('nav-section-label')) {
-                                if (el.classList.contains('nav-button') && !el.classList.contains('nav-feature-hidden')
+                                if (el.classList.contains('nav-button') && !el.classList.contains('nav-hub')
+                                    && !el.classList.contains('nav-feature-hidden')
                                     && el.style.display !== 'none') { any = true; break; }
                                 el = el.nextElementSibling;
                             }
@@ -1119,6 +1196,10 @@
                         }
                     })();
                 </script>
+
+                <!-- fold Wanted, Downloads and Maintenance into one entry each. last, so it
+                     counts what the permissions and the features above left showing -->
+                <script src="{{ url_for('static', filename='nav-hubs.js', v=static_v) }}"></script>
 
                 <!-- one place to choose what shows, for every profile (#1909) -->
                 <div class="sidebar-customize">
