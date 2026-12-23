@@ -20,6 +20,7 @@ import { DialogFrame } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
+import { parseUtc } from '@/lib/server-time';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
 
 import type { GamesCompanySearchHit, GamesWatchItem } from '../-games.types';
@@ -73,9 +74,9 @@ function kindMeta(kind: string): { label: string; singular: string; icon: string
 
 function formatScanTime(iso: string | null | undefined): string {
   if (!iso) return 'Never scanned';
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return 'Scanned';
-  const diffMin = Math.floor((Date.now() - ts) / 60_000);
+  const at = parseUtc(iso);
+  if (!at) return 'Scanned';
+  const diffMin = Math.floor((Date.now() - at.getTime()) / 60_000);
   if (diffMin < 1) return 'Scanned just now';
   if (diffMin < 60) return `Scanned ${diffMin}m ago`;
   const diffHr = Math.floor(diffMin / 60);

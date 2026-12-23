@@ -53,9 +53,29 @@ CLOCK_SUFFIX = ".rtc"
 _SRAM_NAME_RE = re.compile(r"^game_(\d+)\.srm$")
 #: the cores that write a game's save themselves instead of handing it to the
 #: game host, in a file named after the game's own: that file's ending
-OWN_SAVE_ENDINGS = {"bsnes": ".srm", "lrps2": ".ps2"}
+OWN_SAVE_ENDINGS = {"bsnes": ".srm", "lrps2": ".ps2", "melonds": ".sav"}
 #: a save this large is zipped in its backups: a PS2 card is 8 MB, most of it empty
 ZIP_BACKUPS_FROM = 1024 * 1024
+
+_SAVES_NOTE = "In-game saves work on every version of the emulator, save states only on the one that made them."
+#: the consoles that keep all their games' saves in one place, as the real ones
+#: do: there's no file of one game to show or to back up by itself
+_CONSOLE_SAVES_NOTE = {
+    **dict.fromkeys(("gc", "dc"), "Kept on the console's memory card, with its other games'. The app's backup has it."),
+    "psp": "Kept on the console's memory stick, with its other games'. The app's backup has it.",
+    "segacd": "Kept in the console's own memory, with its other games'. The app's backup has it.",
+    **dict.fromkeys(("ps3", "xbox360"), "Kept on the console's own disk, with its other games'. The app's backup has them."),
+    "xbox": "Kept on the console's own disk, with its other games'. The app's backup doesn't have that disk.",
+}
+
+
+def save_kind(system: str) -> tuple[str, str]:
+    """what a game's own save is on this console, and a word about it: a
+    "battery" save, a memory "card" of the game's own, or kept by the "console"
+    with all its games' ones"""
+    if system in _CONSOLE_SAVES_NOTE:
+        return "console", _CONSOLE_SAVES_NOTE[system]
+    return "card" if system in ("psx", "ps2") else "battery", _SAVES_NOTE
 
 
 @dataclass

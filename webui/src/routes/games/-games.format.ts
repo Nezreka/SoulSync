@@ -4,7 +4,14 @@
  * React and fetching so it unit-tests directly.
  */
 
-import type { GamesLibraryItem, GamesMetadata, GamesSaveStateRecord } from './-games.types';
+import { stampText } from '@/lib/server-time';
+
+import type {
+  GamesLibraryItem,
+  GamesMetadata,
+  GamesSavesResponse,
+  GamesSaveStateRecord,
+} from './-games.types';
 
 export type OwnedState = 'owned' | 'partial' | 'missing';
 
@@ -86,6 +93,20 @@ export function stateName(st: Pick<GamesSaveStateRecord, 'kind' | 'slot' | 'labe
   // a slot is saved under its number from 0 ("Slot 0")
   if (!st.label || /^Slot \d+$/.test(st.label)) return `Slot ${st.slot + 1}`;
   return st.label;
+}
+
+/** what a game's own save is called on its console */
+export function saveName(saves: Pick<GamesSavesResponse, 'kind'>): string {
+  if (saves.kind === 'console') return 'In-game saves';
+  return saves.kind === 'card' ? 'Memory card' : 'Battery save';
+}
+
+/** the line under it: when it was last written, or why there's nothing to show */
+export function saveText(saves: Pick<GamesSavesResponse, 'kind' | 'note' | 'sram'>): string {
+  if (saves.sram)
+    return `Last saved ${stampText(saves.sram.updated_at)} · ${formatBytes(saves.sram.size)}`;
+  if (saves.kind === 'console') return saves.note;
+  return 'Nothing yet. Save inside the game and it shows up here.';
 }
 
 /** Bytes as the rom list shows them: exact under a KB, else one decimal. */

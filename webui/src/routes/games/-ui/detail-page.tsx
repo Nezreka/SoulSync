@@ -10,6 +10,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Skeleton } from '@/components/primitives';
+import { stampText } from '@/lib/server-time';
 import { useMyPermissions } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
@@ -33,6 +34,8 @@ import {
   ownedState,
   parseGenres,
   playersLabel,
+  saveName,
+  saveText,
 } from '../-games.format';
 import { GameAddons } from './addons';
 import { CoverImg } from './cover-img';
@@ -79,7 +82,7 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
     mutationFn: () => backupGameSave(gameId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', gameId] });
-      window.showToast?.('SRAM save backed up.', 'success');
+      window.showToast?.('Save backed up.', 'success');
     },
     onError: (err) =>
       window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
@@ -89,7 +92,7 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
     mutationFn: (backupId: number) => restoreGameBackup(backupId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', gameId] });
-      window.showToast?.('SRAM backup restored.', 'success');
+      window.showToast?.('Backup restored.', 'success');
     },
     onError: (err) =>
       window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
@@ -376,13 +379,12 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
           <>
             <h2 className={styles.sectionTitle}>Saves &amp; states</h2>
             <section className={styles.fieldGroup}>
-              <p className={styles.fieldGroupSub}>{savesQuery.data.note}</p>
+              {savesQuery.data.kind !== 'console' ? (
+                <p className={styles.fieldGroupSub}>{savesQuery.data.note}</p>
+              ) : null}
               <div className={styles.actionRow}>
                 <span className={styles.recentMeta}>
-                  Battery save (SRAM):{' '}
-                  {savesQuery.data.sram
-                    ? `${formatBytes(savesQuery.data.sram.size)} · updated ${savesQuery.data.sram.updated_at}`
-                    : 'None yet'}
+                  {saveName(savesQuery.data)}: {saveText(savesQuery.data)}
                 </span>
                 {savesQuery.data.sram ? (
                   <button
@@ -390,7 +392,7 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
                     type="button"
                     onClick={() => backupMut.mutate()}
                   >
-                    Back up SRAM
+                    Back up save
                   </button>
                 ) : null}
               </div>
@@ -402,7 +404,7 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
                         {st.label || `${st.kind} slot ${st.slot}`} · {st.core_id}
                       </span>
                       <Badge tone={st.compatible ? 'success' : 'warning'}>
-                        {st.compatible ? 'Compatible' : 'Core updated (SRAM fallback)'}
+                        {st.compatible ? 'Compatible' : 'Older core version'}
                       </Badge>
                     </li>
                   ))}
@@ -413,7 +415,7 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
                   {savesQuery.data.backups.map((b) => (
                     <li key={b.id} className={styles.recentRow}>
                       <span className={styles.recentMeta}>
-                        Backup ({b.reason}) · {formatBytes(b.size)} · {b.created_at}
+                        Backup ({b.reason}) · {formatBytes(b.size)} · {stampText(b.created_at)}
                       </span>
                       <button
                         className={styles.buttonPlain}

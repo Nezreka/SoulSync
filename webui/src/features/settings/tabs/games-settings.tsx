@@ -1419,7 +1419,7 @@ export function GamesLibraryFolders({
           wide
           label="Saves & states folder"
           htmlFor="games-saves-folder"
-          help="Optional — SoulSync stores per-profile SRAM and save states in config/games_saves automatically unless you override it here."
+          help="Optional. In-game saves and save states go into games_saves in the data folder, unless you pick another one here."
         >
           <GamesPathField
             id="games-saves-folder"
@@ -1428,7 +1428,7 @@ export function GamesLibraryFolders({
             savedValue={(play?.saves_folder ?? '').trim()}
             onChange={setSavesDir}
             onCommit={(val) => commitField('saves_folder', val)}
-            placeholder="Automatic (config/games_saves)"
+            placeholder="Automatic (games_saves in the data folder)"
           />
         </Row>
         <Row

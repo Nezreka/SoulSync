@@ -917,7 +917,7 @@ export function GamesDashboardPage() {
               <div className="dash-rail-titleblock">
                 <h2 className="dash-rail-title">Continue playing</h2>
                 <span className="dash-rail-subtitle">
-                  Pick up right where you left off with Instant Resume or battery saves.
+                  Pick up right where you left off, or from your save in the game.
                 </span>
               </div>
             </div>
@@ -939,7 +939,7 @@ export function GamesDashboardPage() {
                     </Link>
                     <span className="vcw-sub">
                       {entry.system.toUpperCase()} ·{' '}
-                      {entry.has_instant_resume ? 'Instant Resume ready' : 'Battery save'}
+                      {entry.has_instant_resume ? 'Instant Resume ready' : 'In-game save'}
                     </span>
                     <button
                       type="button"

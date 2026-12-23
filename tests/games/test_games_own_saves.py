@@ -20,8 +20,10 @@ import pytest
 
 from core.games import saves as saves_mod
 from core.games.core_options import overrides_for
+from core.games.cores import CORE_CATALOG
 from core.games.ps2_card import MAGIC, blank_card, has_saves
 from core.games.sessions import ConcurrencyLimitError
+from tests.games.test_games_session_control import _app
 from tests.games.test_games_session_liveness import two_games  # noqa: F401
 
 RAW_PAGE = 528
@@ -276,3 +278,42 @@ def test_a_save_that_cant_be_made_ready_says_why_and_holds_no_slot(ps2_core, mon
             ps2_core.library.sessions.start_session(ps2_core.game)
     assert not isinstance(why.value, ConcurrencyLimitError) and ps2_core.seen == []
     assert ps2_core.library.sessions.start_session(ps2_core.game)["session"]["state"] == "playing"
+
+
+# ── the cores that name their save after the game ─────────────────────────
+
+def test_a_ds_save_is_found_after_a_rename_and_backed_up(two_games):  # noqa: F811
+    """melonDS writes <the game's name>.sav by itself, like bsnes does"""
+    library, alpha, _ = two_games
+    saves = library.saves
+    ready = lambda rom: saves.ready_save(1, alpha, system="nds", core_id="melonds", launch_path=rom)  # noqa: E731
+    first = ready("alpha.nds")
+    assert first.name == "alpha.sav" and not first.exists()  # the core makes it
+    _put(first, b"party of six")
+    assert saves.note_sram(1, alpha, first)["size"] == 12
+    assert saves.backup_save(1, alpha)["size"] == 12
+    assert ready("Alpha Quest (USA).nds").read_bytes() == b"party of six"
+
+
+# ── what the pages say about a save ───────────────────────────────────────
+
+def test_every_console_says_where_its_saves_are():
+    """the page said "no battery save yet" on a GameCube, whatever was saved"""
+    from core.backup_companions import _SAVE_PLACES
+    from core.games.saves import save_kind
+
+    systems = {code for spec in CORE_CATALOG for code in spec.system_codes}
+    kinds = {code: save_kind(code)[0] for code in systems}
+    assert {c for c, k in kinds.items() if k == "card"} == {"psx", "ps2"}
+    shared = {c for c, k in kinds.items() if k == "console"}
+    assert shared == {"gc", "dc", "psp", "segacd", "ps3", "xbox", "xbox360"}
+    # what it says about the backup is so: these keep theirs outside sram/
+    for code in shared & {"dc", "ps3", "xbox360", "xbox"}:
+        backed_up = any(f"/{code}/" in place for place in _SAVE_PLACES)
+        assert backed_up is ("doesn't have" not in save_kind(code)[1]), code
+
+
+def test_the_saves_page_gets_the_word_for_it(tmp_path, monkeypatch):
+    client, _, games, _ = _app(tmp_path, monkeypatch)
+    got = client.get(f"/api/games/saves/{next(iter(games.values()))}").get_json()
+    assert got["kind"] == "battery" and got["sram"] is None and "SRAM" not in got["note"]
