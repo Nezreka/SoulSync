@@ -3,6 +3,7 @@ says, every game a rating cap allows, and a renamed game still yours."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -147,5 +148,10 @@ def test_a_database_can_be_removed_with_its_connections_kept(tmp_path: Path) -> 
     for _ in range(3):
         db.list_systems()
     sides_space._let_go(str(path))
-    path.unlink()  # windows refuses this while one of ours is open
+    for _ in range(25):  # windows refuses this while one of ours is open, and for a virus scanner's quick look
+        try:
+            path.unlink()
+            break
+        except PermissionError:
+            time.sleep(0.2)
     assert not path.exists()
