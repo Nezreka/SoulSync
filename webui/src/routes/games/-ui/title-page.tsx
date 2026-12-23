@@ -60,6 +60,7 @@ import { formatBytes, initialsFor, ownedLabel, ownedState } from '../-games.form
 import { GameAddons } from './addons';
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
 import { GameEmulator } from './core-manager';
+import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './game-title.module.css';
 import { MetadataFieldsPanel } from './metadata-fields-panel';
@@ -633,13 +634,15 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
           <div className={styles.heroInner}>
             <div className={styles.coverWrap}>
               <div className={styles.cover}>
-                {coverUrl ? (
-                  <img src={coverUrl} alt={data.name} />
-                ) : (
-                  <div className={styles.coverPh} aria-hidden="true">
-                    <span>{initialsFor(data.name)}</span>
-                  </div>
-                )}
+                <CoverImg
+                  src={coverUrl}
+                  alt={data.name}
+                  fallback={
+                    <div className={styles.coverPh} aria-hidden="true">
+                      <span>{initialsFor(data.name)}</span>
+                    </div>
+                  }
+                />
                 <Link
                   to="/games/$system"
                   params={{ system: data.system }}
@@ -1342,13 +1345,16 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                         className={`${styles.simCard} ${isCurrent ? styles.simCardCurrent : ''}`}
                       >
                         <div className={styles.simPoster}>
-                          {entry.cover_url ? (
-                            <img src={entry.cover_url} alt="" loading="lazy" />
-                          ) : (
-                            <span className={styles.coverPh} style={{ fontSize: 20 }}>
-                              {initialsFor(entry.name)}
-                            </span>
-                          )}
+                          <CoverImg
+                            src={entry.cover_url}
+                            alt=""
+                            loading="lazy"
+                            fallback={
+                              <span className={styles.coverPh} style={{ fontSize: 20 }}>
+                                {initialsFor(entry.name)}
+                              </span>
+                            }
+                          />
                           {isCurrent ? <span className={styles.simChipLeft}>Viewing</span> : null}
                           {entry.rating != null ? (
                             <span className={styles.simChip}>★ {Math.round(entry.rating)}</span>
@@ -1545,13 +1551,16 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                       className={styles.simCard}
                     >
                       <div className={styles.simPoster}>
-                        {sim.cover_url ? (
-                          <img src={sim.cover_url} alt="" loading="lazy" />
-                        ) : (
-                          <span className={styles.coverPh} style={{ fontSize: 20 }}>
-                            {initialsFor(sim.name)}
-                          </span>
-                        )}
+                        <CoverImg
+                          src={sim.cover_url}
+                          alt=""
+                          loading="lazy"
+                          fallback={
+                            <span className={styles.coverPh} style={{ fontSize: 20 }}>
+                              {initialsFor(sim.name)}
+                            </span>
+                          }
+                        />
                         {sim.rating != null ? (
                           <span className={styles.simChip}>★ {Math.round(sim.rating)}</span>
                         ) : null}

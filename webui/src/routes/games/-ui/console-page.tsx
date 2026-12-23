@@ -38,9 +38,10 @@ import {
   startGameSession,
   wishlistGameTitle,
 } from '../-games.api';
-import { ownedLabel } from '../-games.format';
+import { ownedLabel, initialsFor } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleWordmark } from './console-logos';
 import styles from './console-page.module.css';
+import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 
 type SortKey = 'rating' | 'newest' | 'oldest' | 'title';
@@ -90,20 +91,6 @@ function yearOf(dateStr: string | null | undefined): string | null {
   if (!dateStr) return null;
   const match = /^(\d{4})/.exec(dateStr);
   return match ? match[1] : null;
-}
-
-function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  return (
-    words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? '?').slice(0, 2)
-  ).toUpperCase();
-}
-
-/** a cover, or the name's letters: a picture that won't load isn't a broken one on the page */
-function Cover({ url, name }: { url: string | null | undefined; name: string }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  if (!url || failed === url) return <span>{initials(name)}</span>;
-  return <img src={url} alt="" loading="lazy" onError={() => setFailed(url)} />;
 }
 
 function fromIgdbHit(hit: GamesIgdbSearchHit): ConsoleGameCard {
@@ -271,7 +258,7 @@ function ConsolePosterCard({
           />
         ) : (
           <div className={styles.posterPh} aria-hidden="true">
-            {initials(card.name)}
+            {initialsFor(card.name)}
           </div>
         )}
 
@@ -756,9 +743,11 @@ export function GameConsolePage({ system }: { system: string }) {
                         params={{ system: canonicalCode, titleId: String(item.id) }}
                         className={styles.ownedThumb}
                       >
-                        <Cover
-                          url={item.boxart_url ? appURL(item.boxart_url) : null}
-                          name={item.name}
+                        <CoverImg
+                          src={item.boxart_url ? appURL(item.boxart_url) : null}
+                          alt=""
+                          loading="lazy"
+                          fallback={<span>{initialsFor(item.name)}</span>}
                         />
                       </Link>
                       <div className={styles.ownedBody}>
@@ -819,7 +808,12 @@ export function GameConsolePage({ system }: { system: string }) {
                         />
                       ) : null}
                       <div className={styles.spotCover}>
-                        <Cover url={card.coverUrl} name={card.name} />
+                        <CoverImg
+                          src={card.coverUrl}
+                          alt=""
+                          loading="lazy"
+                          fallback={<span>{initialsFor(card.name)}</span>}
+                        />
                         <span className={styles.spotRank}>#{idx + 1}</span>
                       </div>
                       <div className={styles.spotBody}>

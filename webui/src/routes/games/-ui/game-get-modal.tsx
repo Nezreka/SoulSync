@@ -40,6 +40,7 @@ import {
 } from '../-games.api';
 import { formatBytes, initialsFor, ownedLabel } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
+import { CoverImg } from './cover-img';
 import styles from './game-get-modal.module.css';
 
 export interface GameGetTarget {
@@ -413,11 +414,12 @@ export function GameGetModal({
         </Dialog.Close>
 
         <div className={styles.posterWrap}>
-          {coverUrl ? (
-            <img src={coverUrl} alt="" className={styles.posterImg} />
-          ) : (
-            <span className={styles.posterFallback}>{initialsFor(target.title)}</span>
-          )}
+          <CoverImg
+            src={coverUrl}
+            alt=""
+            className={styles.posterImg}
+            fallback={<span className={styles.posterFallback}>{initialsFor(target.title)}</span>}
+          />
         </div>
 
         <div className={styles.heroContent}>

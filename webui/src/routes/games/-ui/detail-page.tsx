@@ -35,6 +35,7 @@ import {
   playersLabel,
 } from '../-games.format';
 import { GameAddons } from './addons';
+import { CoverImg } from './cover-img';
 import styles from './games.module.css';
 
 export function GameDetailPage({ gameId }: { gameId: number }) {
@@ -209,11 +210,11 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
       <div className={styles.page}>
         <div className={styles.detailHead}>
           <div className={styles.detailArt}>
-            {data.boxart_url ? (
-              <img src={appURL(data.boxart_url)} alt="" />
-            ) : (
-              <div className={styles.cardPlaceholder}>{initialsFor(data.name)}</div>
-            )}
+            <CoverImg
+              src={data.boxart_url ? appURL(data.boxart_url) : null}
+              alt=""
+              fallback={<div className={styles.cardPlaceholder}>{initialsFor(data.name)}</div>}
+            />
           </div>
           <div className={styles.detailMain}>
             <PageHeader

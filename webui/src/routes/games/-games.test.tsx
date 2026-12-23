@@ -915,7 +915,7 @@ describe('games routes', () => {
       can_request_control: true,
       can_join_coop: true,
     });
-    vi.spyOn(gamesApi, 'fetchGameSession').mockResolvedValue({
+    vi.spyOn(gamesApi, 'fetchWatchedSession').mockResolvedValue({
       session: watchSession,
       quick_actions: [{ id: 'ask_help', label: 'Ask for help' }],
     });

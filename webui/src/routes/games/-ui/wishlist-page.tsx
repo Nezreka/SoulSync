@@ -39,6 +39,7 @@ import {
 import { initialsFor, ownedLabel, ownedState } from '../-games.format';
 import { askFirst } from './ask-first';
 import { ConsoleLogo } from './console-logos';
+import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './games-lists.module.css';
 
@@ -248,7 +249,7 @@ function WishlistInspectorSheet({
 
         <div className={styles.sheetHead}>
           <div className={styles.sheetCover}>
-            {art ? <img src={art} alt="" /> : <ConsoleLogo code={item.system} size={34} />}
+            <CoverImg src={art} alt="" fallback={<ConsoleLogo code={item.system} size={34} />} />
           </div>
           <div className={styles.sheetHeadText}>
             <h2 className={styles.sheetTitle}>
@@ -928,22 +929,27 @@ export function GamesWishlistPage() {
                               onClick={() => setSelectedId(isSelected ? null : item.id)}
                             >
                               <div className={styles.posterArt}>
-                                {art ? (
-                                  <img src={art} alt="" loading="lazy" />
-                                ) : (
-                                  <div className={styles.posterPh}>
-                                    <ConsoleLogo code={item.system} size={40} />
-                                    <span>{initialsFor(item.game_name)}</span>
-                                  </div>
-                                )}
+                                <CoverImg
+                                  src={art}
+                                  alt=""
+                                  loading="lazy"
+                                  fallback={
+                                    <div className={styles.posterPh}>
+                                      <ConsoleLogo code={item.system} size={40} />
+                                      <span>{initialsFor(item.game_name)}</span>
+                                    </div>
+                                  }
+                                />
                                 <div className={styles.posterTop}>
                                   <span className={styles.posterConsolePill}>
                                     <ConsoleLogo code={item.system} size={14} />
                                     {item.system.toUpperCase()}
                                   </span>
-                                  <Badge tone={statusTone(item.status)}>
-                                    {statusLabel(item.status)}
-                                  </Badge>
+                                  <span className={styles.posterStatus}>
+                                    <Badge tone={statusTone(item.status)}>
+                                      {statusLabel(item.status)}
+                                    </Badge>
+                                  </span>
                                 </div>
                               </div>
 
@@ -1008,11 +1014,12 @@ export function GamesWishlistPage() {
                             onClick={() => setSelectedId(isSelected ? null : item.id)}
                           >
                             <div className={styles.thumb}>
-                              {art ? (
-                                <img src={art} alt="" loading="lazy" />
-                              ) : (
-                                <ConsoleLogo code={item.system} size={26} />
-                              )}
+                              <CoverImg
+                                src={art}
+                                alt=""
+                                loading="lazy"
+                                fallback={<ConsoleLogo code={item.system} size={26} />}
+                              />
                             </div>
                             <div className={styles.rowMain}>
                               <div className={styles.rowTitleLine}>

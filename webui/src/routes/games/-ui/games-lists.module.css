@@ -456,9 +456,9 @@
 }
 
 .zoneSub {
+  min-width: 0;
   font-size: 12.5px;
   color: var(--text-3);
-  white-space: nowrap;
 }
 
 .zoneRule {
@@ -555,6 +555,7 @@
   left: 7px;
   right: 7px;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
@@ -573,6 +574,13 @@
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.03em;
+}
+
+/* a tone is a tint: on a cover it needs something dark under it */
+.posterStatus {
+  display: inline-flex;
+  border-radius: var(--radius-pill);
+  background: var(--black-a75);
 }
 
 .posterTitle {
@@ -1435,6 +1443,26 @@
   .posterGrid {
     grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
     gap: 12px;
+  }
+
+  /* the title and its button on one line, what it means under them */
+  .zoneHead {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .zoneSub {
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .cmdGrow {
+    display: none;
+  }
+
+  .searchWrap {
+    flex-basis: 100%;
+    max-width: none;
   }
 
   .watchGrid {

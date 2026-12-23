@@ -657,7 +657,8 @@ export async function scanSingleGamesWatch(watchId: number): Promise<{
   matches_found: number;
   wishlisted_new: number;
 }> {
-  return readJson(apiClient.post(`games/watchlist/${watchId}/scan`, { json: {} }));
+  // it asks IGDB, page after page for a big studio
+  return readJson(apiClient.post(`games/watchlist/${watchId}/scan`, { json: {}, timeout: 60_000 }));
 }
 
 export function fetchGamesWatchlistConfig(): Promise<GamesWatchGlobalConfig> {
@@ -959,48 +960,67 @@ export function isRemoteGameSession(sessionId: string): boolean {
   return sessionId.startsWith('remote-');
 }
 
-export function fetchGameSession(sessionId: string): Promise<{
+type GameSessionAnswer = {
   current_profile_id?: number;
   session: GamesSession;
   quick_actions: Array<{ id: string; label: string }>;
-}> {
-  if (isRemoteGameSession(sessionId)) {
-    return readJson<{ session: RemotePlaySession }>(
-      apiClient.get(`games/remote/sessions/${encodeURIComponent(sessionId)}`),
-    ).then(({ session: r }) => ({
-      session: {
-        id: r.session_id,
-        game_id: 0,
-        game_name: r.app_title || r.host_name,
-        system_code: r.kind === 'chiaki' ? 'ps5' : 'pc',
-        core_id: r.kind,
-        state: 'playing',
-        handoff_state: 'host_driving',
-        handoff_epoch: 1,
-        host_profile_id: r.host_profile_id,
-        driver_profile_id: r.host_profile_id,
-        active_disc_index: 0,
-        disc_count: 1,
-        run_ahead_active: 0,
-        slots: {},
-        viewers: [],
-        viewer_count: 0,
-        max_players: 1,
-        coop_available: false,
-        telemetry: {},
-        hls_url: '',
-        insurance_checkpoints: [],
-        // the console's own reason the stream ended (a PS5 asking for its
-        // passcode, remote play in use), shown instead of "no video"
-        remote_quit_reason: r.upstream_connected
-          ? null
-          : (r.quit_reason ?? r.unavailable_reason ?? null),
-        remote_stream: r.stream ?? null,
-      } as unknown as GamesSession,
-      quick_actions: [],
-    }));
-  }
-  return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}`));
+};
+
+/** a PC's or a PlayStation's stream, as the play and watch pages know a game */
+function remoteAsGame(r: RemotePlaySession): GameSessionAnswer {
+  return {
+    session: {
+      id: r.session_id,
+      game_id: 0,
+      game_name: r.app_title || r.host_name,
+      system_code: r.kind === 'chiaki' ? 'ps5' : 'pc',
+      core_id: r.kind,
+      state: 'playing',
+      handoff_state: 'host_driving',
+      handoff_epoch: 1,
+      host_profile_id: r.host_profile_id,
+      driver_profile_id: r.host_profile_id,
+      active_disc_index: 0,
+      disc_count: 1,
+      run_ahead_active: 0,
+      slots: {},
+      viewers: [],
+      viewer_count: 0,
+      max_players: 1,
+      coop_available: false,
+      telemetry: {},
+      hls_url: '',
+      insurance_checkpoints: [],
+      // the console's own reason the stream ended (a PS5 asking for its
+      // passcode, remote play in use), shown instead of "no video"
+      remote_quit_reason: r.upstream_connected
+        ? null
+        : (r.quit_reason ?? r.unavailable_reason ?? null),
+      remote_stream: r.stream ?? null,
+    } as unknown as GamesSession,
+    quick_actions: [],
+  };
+}
+
+export async function fetchGameSession(sessionId: string): Promise<GameSessionAnswer> {
+  if (!isRemoteGameSession(sessionId))
+    return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}`));
+  const { session } = await readJson<{ session: RemotePlaySession }>(
+    apiClient.get(`games/remote/sessions/${encodeURIComponent(sessionId)}`),
+  );
+  return remoteAsGame(session);
+}
+
+/** the session somebody watches. a PC's or a PlayStation's own page is for
+ *  whoever plays it: a watcher asks the list, where what they may watch is */
+export async function fetchWatchedSession(sessionId: string): Promise<GameSessionAnswer> {
+  if (!isRemoteGameSession(sessionId)) return fetchGameSession(sessionId);
+  const { sessions } = await readJson<{ sessions: RemotePlaySession[] }>(
+    apiClient.get('games/remote/sessions'),
+  );
+  const session = sessions.find((s) => s.session_id === sessionId);
+  if (!session) throw new Error('This stream has ended.');
+  return remoteAsGame(session);
 }
 
 export async function pauseGameSession(sessionId: string): Promise<{ session: GamesSession }> {

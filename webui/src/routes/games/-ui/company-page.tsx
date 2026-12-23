@@ -35,6 +35,7 @@ import {
 import { initialsFor, ownedLabel } from '../-games.format';
 import styles from './company-page.module.css';
 import { ConsoleLogo } from './console-logos';
+import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 
 type RoleFilter = 'all' | 'developer' | 'publisher';
@@ -599,7 +600,12 @@ export function GameCompanyPage({ name }: { name: string }) {
                           }}
                           className={styles.ownedThumb}
                         >
-                          {cover ? <img src={cover} alt="" loading="lazy" /> : initialsFor(g.name)}
+                          <CoverImg
+                            src={cover}
+                            alt=""
+                            loading="lazy"
+                            fallback={initialsFor(g.name)}
+                          />
                         </Link>
                         <div className={styles.ownedBody}>
                           <Link
@@ -666,7 +672,12 @@ export function GameCompanyPage({ name }: { name: string }) {
                           />
                         ) : null}
                         <div className={styles.spotCover}>
-                          {cover ? <img src={cover} alt="" loading="lazy" /> : initialsFor(g.name)}
+                          <CoverImg
+                            src={cover}
+                            alt=""
+                            loading="lazy"
+                            fallback={initialsFor(g.name)}
+                          />
                           <span className={styles.spotRank}>#{idx + 1}</span>
                         </div>
                         <div className={styles.spotBody}>
@@ -922,13 +933,16 @@ export function GameCompanyPage({ name }: { name: string }) {
                         }}
                       >
                         <div className={styles.poster}>
-                          {cover ? (
-                            <img src={cover} alt="" loading="lazy" />
-                          ) : (
-                            <div className={styles.posterPh}>
-                              <span>{initialsFor(g.name)}</span>
-                            </div>
-                          )}
+                          <CoverImg
+                            src={cover}
+                            alt=""
+                            loading="lazy"
+                            fallback={
+                              <div className={styles.posterPh}>
+                                <span>{initialsFor(g.name)}</span>
+                              </div>
+                            }
+                          />
                           <div className={styles.posterTop}>
                             <span
                               className={`${styles.chipDark} ${

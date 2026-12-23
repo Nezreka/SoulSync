@@ -41,8 +41,9 @@ import {
   searchGamesFiles,
   wishlistGameTitle,
 } from '../-games.api';
-import { formatBytes, ownedLabel } from '../-games.format';
+import { formatBytes, ownedLabel, initialsFor } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleWordmark } from './console-logos';
+import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './games-search.module.css';
 
@@ -166,13 +167,6 @@ function hydrateCatalogCard(hit: GamesLibraryItem): UnifiedCardItem {
     catalogGameId: hit.id,
     catalogHit: hit,
   };
-}
-
-function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  return (
-    words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? '?').slice(0, 2)
-  ).toUpperCase();
 }
 
 function yearOf(dateStr: string | null | undefined): string | null {
@@ -362,7 +356,7 @@ function PosterCard({
           />
         ) : (
           <div className={styles.posterPh} aria-hidden="true">
-            <span>{initials(item.name)}</span>
+            <span>{initialsFor(item.name)}</span>
             <span className={styles.posterPhSys}>{item.systemLabel}</span>
           </div>
         )}
@@ -1162,11 +1156,12 @@ export function GamesSearchPage() {
                       <span
                         className={`${styles.companyLogo} ${!comp.logo_url ? styles.companyLogoFallback : ''}`}
                       >
-                        {comp.logo_url ? (
-                          <img src={comp.logo_url} alt="" loading="lazy" />
-                        ) : (
-                          initials(comp.name)
-                        )}
+                        <CoverImg
+                          src={comp.logo_url}
+                          alt=""
+                          loading="lazy"
+                          fallback={initialsFor(comp.name)}
+                        />
                       </span>
                       <span className={styles.companyInfo}>
                         <span className={styles.companyName}>{comp.name}</span>
@@ -1260,11 +1255,13 @@ export function GamesSearchPage() {
                       />
                     ) : null}
                     <div className={styles.spotlightCover}>
-                      {spotlightItem.coverUrl ? (
-                        <img src={spotlightItem.coverUrl} alt="" />
-                      ) : (
-                        <div className={styles.posterPh}>{initials(spotlightItem.name)}</div>
-                      )}
+                      <CoverImg
+                        src={spotlightItem.coverUrl}
+                        alt=""
+                        fallback={
+                          <div className={styles.posterPh}>{initialsFor(spotlightItem.name)}</div>
+                        }
+                      />
                     </div>
                     <div className={styles.spotlightBody}>
                       <div className={styles.spotlightEyebrow}>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 
 import { appURL } from '@/platform/url-base';
 
@@ -17,16 +17,20 @@ export function catchUpGameStream(video: HTMLVideoElement) {
   }
 }
 
+const MAX_TRIES = 3;
+
 export function GameStream({
   sessionId,
   videoRef,
   videoClass,
   placeholderClass,
+  buttonClass,
 }: {
   sessionId: string;
   videoRef: RefObject<HTMLVideoElement | null>;
   videoClass: string;
   placeholderClass: string;
+  buttonClass: string;
 }) {
   const [error, setError] = useState('');
   const [blocked, setBlocked] = useState(false);
@@ -34,6 +38,7 @@ export function GameStream({
   const [joinAttempt, retryJoin] = useState(0);
   const [url, setUrl] = useState('');
   const [live, setLive] = useState(false);
+  const tries = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -159,6 +164,7 @@ export function GameStream({
     if (!url || !video) return;
     let active = true;
     let player: import('hls.js').default | undefined;
+    let again: number | undefined;
     const start = async () => {
       const Hls = await import('hls.js').then((m) => m.default).catch(() => null);
       if (!active) return;
@@ -174,12 +180,14 @@ export function GameStream({
         });
         player.on(Hls.Events.ERROR, (_, data) => {
           if (!active || !data.fatal) return;
-          const code = data.response?.code;
-          setError(
-            code === 403
-              ? 'Access to this stream was denied.'
-              : 'Stream failed (' + data.details + (code ? ', HTTP ' + code : '') + ').',
-          );
+          if (data.response?.code === 403) {
+            setError('Access to this stream was denied.');
+          } else if (tries.current < MAX_TRIES) {
+            // a hiccup: it comes back by itself, a few times
+            again = window.setTimeout(() => retry((n) => n + 1), 1000 * 2 ** tries.current++);
+          } else {
+            setError('The stream was lost. The game may have ended.');
+          }
         });
         player.attachMedia(video);
         player.loadSource(src);
@@ -204,6 +212,7 @@ export function GameStream({
     });
     return () => {
       active = false;
+      clearTimeout(again);
       player?.destroy();
       video.removeAttribute('src');
     };
@@ -219,6 +228,7 @@ export function GameStream({
         style={(!live && !url) || error || blocked ? { display: 'none' } : undefined}
         onPlaying={(event) => {
           setBlocked(false);
+          tries.current = 0;
           catchUpGameStream(event.currentTarget);
         }}
         onTimeUpdate={(event) => catchUpGameStream(event.currentTarget)}
@@ -231,7 +241,9 @@ export function GameStream({
               <span>{error}</span>
               <button
                 type="button"
+                className={buttonClass}
                 onClick={() => {
+                  tries.current = 0;
                   if (!url) retryJoin((n) => n + 1);
                   setError('');
                   setBlocked(false);
@@ -244,6 +256,7 @@ export function GameStream({
           ) : blocked ? (
             <button
               type="button"
+              className={buttonClass}
               onClick={() => {
                 setBlocked(false);
                 void videoRef.current?.play().catch(() => setError('Could not start playback.'));

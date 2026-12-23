@@ -74,12 +74,10 @@ export function playersLabel(metadata: GamesMetadata | null): string | null {
 
 /** The art placeholder's mark: the title's initials, never the full name twice. */
 export function initialsFor(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word.charAt(0).toUpperCase())
-    .join('');
+  // a dat name's (USA) or [b] isn't a word of the title
+  const title = name.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
+  const words = title.match(/[\p{L}\p{N}][^\s]*/gu) ?? name.match(/\S+/g) ?? ['?'];
+  return (words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase();
 }
 
 /** Bytes as the rom list shows them: exact under a KB, else one decimal. */

@@ -1261,8 +1261,13 @@
 
   .listRow {
     grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
     gap: 8px;
     padding: 12px 14px;
+  }
+
+  .listRow .rowMain {
+    justify-self: stretch;
   }
 
   .rowTitle {
