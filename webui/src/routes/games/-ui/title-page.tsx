@@ -31,6 +31,7 @@ import { DialogFrame, DialogHeader } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
+import { stampText } from '@/lib/server-time';
 import { copyText } from '@/platform/copy-text';
 import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
@@ -56,7 +57,15 @@ import {
   startGameSession,
   wishlistGameTitle,
 } from '../-games.api';
-import { formatBytes, initialsFor, ownedLabel, ownedState, stateName } from '../-games.format';
+import {
+  formatBytes,
+  initialsFor,
+  ownedLabel,
+  ownedState,
+  saveName,
+  saveText,
+  stateName,
+} from '../-games.format';
 import { GameAddons } from './addons';
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
 import { GameEmulator } from './core-manager';
@@ -346,7 +355,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
     mutationFn: () => backupGameSave(catalogId as number),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', catalogId] });
-      window.showToast?.('SRAM save backed up.', 'success');
+      window.showToast?.('Save backed up.', 'success');
     },
     onError: (err) =>
       window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
@@ -356,7 +365,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
     mutationFn: (backupId: number) => restoreGameBackup(backupId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', catalogId] });
-      window.showToast?.('SRAM backup restored.', 'success');
+      window.showToast?.('Backup restored.', 'success');
     },
     onError: (err) =>
       window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
@@ -1470,18 +1479,32 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
               </section>
             ) : null}
 
-            {/* SRAM Saves, Save States & Backups */}
+            {/* the game's own save, save states & backups */}
             {catalogId != null && savesQuery.data ? (
               <section className={styles.section}>
                 <div className={styles.sectionHead}>
                   <h2 className={styles.sectionTitle}>Saves &amp; Checkpoints</h2>
-                  <Button
-                    variant="secondary"
-                    disabled={backupMut.isPending}
-                    onClick={() => backupMut.mutate()}
-                  >
-                    {backupMut.isPending ? 'Backing up…' : 'Back up save now'}
-                  </Button>
+                  {savesQuery.data.sram ? (
+                    <Button
+                      variant="secondary"
+                      disabled={backupMut.isPending}
+                      onClick={() => backupMut.mutate()}
+                    >
+                      {backupMut.isPending ? 'Backing up…' : 'Back up save now'}
+                    </Button>
+                  ) : null}
+                </div>
+
+                <div className={styles.listCard}>
+                  <div className={styles.listRow}>
+                    <Badge tone={savesQuery.data.sram ? 'success' : 'neutral'}>In the game</Badge>
+                    <div className={styles.rowMain}>
+                      <div className={styles.rowTitle}>{saveName(savesQuery.data)}</div>
+                      <div className={styles.rowSub}>
+                        <span>{saveText(savesQuery.data)}</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {savesQuery.data.states.length > 0 ? (
@@ -1500,7 +1523,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                           <div className={styles.rowSub}>
                             <span>Core: {st.core_id}</span>
                             <span>{formatBytes(st.size)}</span>
-                            <span>{st.created_at}</span>
+                            <span>{stampText(st.created_at)}</span>
                           </div>
                         </div>
                         <Badge tone={st.compatible ? 'success' : 'danger'}>
@@ -1512,14 +1535,16 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                 ) : null}
 
                 {savesQuery.data.backups.length === 0 ? (
-                  <Notice tone="info">No SRAM backups recorded for this game yet.</Notice>
+                  savesQuery.data.sram ? (
+                    <Notice tone="info">No backups of this game&apos;s save yet.</Notice>
+                  ) : null
                 ) : (
                   <div className={styles.listCard}>
                     {savesQuery.data.backups.map((b) => (
                       <div key={b.id} className={styles.listRow}>
                         <Badge tone="neutral">{b.reason}</Badge>
                         <div className={styles.rowMain}>
-                          <div className={styles.rowTitle}>{b.created_at}</div>
+                          <div className={styles.rowTitle}>{stampText(b.created_at)}</div>
                           <div className={styles.rowSub}>
                             <span>{formatBytes(b.size)}</span>
                             {b.sha256 ? (

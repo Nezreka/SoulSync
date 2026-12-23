@@ -351,17 +351,30 @@ def _finalize_while_holding_the_lock(proxy_holder):
     return done.wait(5)
 
 
+def _back_in_the_pool(db, raw):
+    """the next checkout puts back what a finalizer queued. it isn't always
+    the one that gets it: a thread of another test can come first"""
+    for _ in range(100):
+        db._get_connection().close()
+        if any(slot.raw is raw for bucket in list(cp._idle.values()) for slot in list(bucket)):
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def test_a_connection_finalized_inside_the_pool_lock_does_not_deadlock(db):
+    # what earlier tests left as garbage goes back now, not while this one's
+    # connection waits: enough of it pushes that one out of the pool
+    gc.collect()
+    cp._drain_deferred()
     proxy = db._get_connection()
     raw = proxy._slot.raw
     holder = [proxy]
     del proxy
 
     assert _finalize_while_holding_the_lock(holder), "the finalizer deadlocked on the pool lock"
-    # and the connection still goes back to the pool: the next checkout drains it
-    again = db._get_connection()
-    assert again._slot.raw is raw
-    again.close()
+    # and the connection still goes back to the pool
+    assert _back_in_the_pool(db, raw)
 
 
 def test_an_abandoned_write_transaction_is_rolled_back_at_once(db):

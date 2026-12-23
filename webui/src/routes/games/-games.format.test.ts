@@ -10,6 +10,8 @@ import {
   ownedState,
   parseGenres,
   playersLabel,
+  saveName,
+  saveText,
 } from './-games.format';
 
 describe('ownedState / ownedLabel', () => {
@@ -97,6 +99,33 @@ describe('playersLabel', () => {
     expect(playersLabel(meta({ max_players_offline: 2, coop: 1, splitscreen: 1 }))).toBe(
       'Up to 2 players · Co-op · Splitscreen',
     );
+  });
+});
+
+describe("a game's own save", () => {
+  const sram = {
+    id: 1,
+    profile_id: 1,
+    game_id: 7,
+    size: 8192,
+    sha256: null,
+    updated_at: '2026-12-23 19:44:01',
+  };
+
+  it('is called what the console calls it', () => {
+    expect(saveName({ kind: 'battery' })).toBe('Battery save');
+    expect(saveName({ kind: 'card' })).toBe('Memory card');
+    expect(saveName({ kind: 'console' })).toBe('In-game saves');
+  });
+
+  it('says when it was written, or how to get one', () => {
+    expect(saveText({ kind: 'card', note: '', sram })).toMatch(/^Last saved .+ · 8(\.0)? KB$/);
+    expect(saveText({ kind: 'battery', note: '', sram: null })).toMatch(/Save inside the game/);
+  });
+
+  it("never says there's nothing on a console that keeps them itself", () => {
+    const note = "Kept on the console's memory card, with its other games'.";
+    expect(saveText({ kind: 'console', note, sram: null })).toBe(note);
   });
 });
 

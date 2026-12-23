@@ -110,23 +110,55 @@ export function FeaturePicker() {
     save({ off: next }, next);
   };
 
-  const pauseBackground = async (feature: string, paused: boolean) => {
+  /** the server's switches: one side, or all of them but music (#2973) */
+  const setServer = async (
+    what: { feature: string; paused: boolean } | { music_only: boolean },
+  ): Promise<void> => {
     setError('');
+    setBusy(true);
     try {
       const res = await fetch('/api/profiles/me/features/background', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ feature, paused }),
+        body: JSON.stringify(what),
       });
       const body = (await res.json().catch(() => null)) as {
         success?: boolean;
+        error?: string;
         background?: FeaturesPayload['background'];
+        music_only?: FeaturesPayload['music_only'];
       } | null;
-      if (!res.ok || !body?.success) throw new Error('save');
-      setData((prev) => (prev ? { ...prev, background: body.background } : prev));
+      if (!res.ok || !body?.success) {
+        setError(
+          (res.status === 409 && body?.error) ||
+            "That didn't save. Check your connection and try again.",
+        );
+        return;
+      }
+      setData((prev) =>
+        prev ? { ...prev, background: body.background, music_only: body.music_only } : prev,
+      );
+      // the menu and the open page follow at once
+      void window.SoulSyncFeatures?.load();
     } catch {
       setError("That didn't save. Check your connection and try again.");
+    } finally {
+      setBusy(false);
     }
+  };
+
+  const setMusicOnly = async (on: boolean) => {
+    const others = data?.music_only?.others ?? 0;
+    if (on && others > 0 && window.showConfirmDialog) {
+      const ok = await window.showConfirmDialog({
+        title: 'Music only for everyone?',
+        message: `${others} other ${others === 1 ? 'profile still uses' : 'profiles still use'} movies & TV, audiobooks, podcasts or games. They won't see them any more. Nothing is deleted, and turning this off brings everything back.`,
+        confirmText: 'Music only',
+        cancelText: 'Cancel',
+      });
+      if (!ok) return;
+    }
+    await setServer({ music_only: on });
   };
 
   const pickPreset = (id: string) => {
@@ -153,6 +185,7 @@ export function FeaturePicker() {
       ?.id ?? 'custom';
   const shown = features.filter((f) => !off.includes(f.id)).length;
   const name = (window as ShellGlobals)._currentProfileName;
+  const musicOnly = data?.music_only;
 
   return (
     <DialogFrame
@@ -202,6 +235,35 @@ export function FeaturePicker() {
             </button>
           ))}
         </div>
+
+        {musicOnly ? (
+          <section className={styles.group} aria-label="For the whole server">
+            <h3 className={styles.groupLabel}>For the whole server</h3>
+            <div className={styles.rows}>
+              <label className={styles.row} data-on={musicOnly.on || undefined}>
+                <span className={styles.icon} aria-hidden="true">
+                  <FeatureIcon id="music_only" />
+                </span>
+                <span className={styles.text}>
+                  <span className={styles.rowTitle} id="fp-music-only">
+                    Music only
+                  </span>
+                  <span className={styles.rowDesc}>
+                    {musicOnly.fixed
+                      ? 'Set by SOULSYNC_MUSIC_ONLY on the server. Take it out and restart to change it here.'
+                      : 'Turn movies & TV, audiobooks, podcasts and games off for everyone. Nothing of them runs, and nothing is deleted.'}
+                  </span>
+                </span>
+                <Switch
+                  aria-labelledby="fp-music-only"
+                  checked={musicOnly.on}
+                  disabled={musicOnly.fixed || busy}
+                  onCheckedChange={(next) => void setMusicOnly(next)}
+                />
+              </label>
+            </div>
+          </section>
+        ) : null}
 
         <div className={styles.always}>
           <span className={styles.groupLabel}>Always here</span>
@@ -262,8 +324,11 @@ export function FeaturePicker() {
                               </span>
                               <Switch
                                 aria-labelledby={`${labelId}-bg`}
-                                checked={bg.paused}
-                                onCheckedChange={(next) => void pauseBackground(f.id, next)}
+                                checked={bg.paused || !!bg.off}
+                                disabled={musicOnly?.fixed}
+                                onCheckedChange={(next) =>
+                                  void setServer({ feature: f.id, paused: next })
+                                }
                               />
                             </label>
                             {bg.off ? <FreeUpSpace side={f.id} label={f.label} /> : null}

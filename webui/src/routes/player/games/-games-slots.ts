@@ -1,3 +1,5 @@
+import { stampText } from '@/lib/server-time';
+
 import type { GamesSaveStateRecord } from '../../games/-games.types';
 
 /** the quick-save slots the player has buttons for */
@@ -23,5 +25,5 @@ export function slotLoadReason(state: GamesSaveStateRecord | undefined): string 
   if (!state) return 'Nothing saved in this slot yet';
   if (!state.compatible)
     return 'Saved with another version of the emulator: it would not load cleanly';
-  return `Saved ${new Date(state.created_at).toLocaleString()}`;
+  return `Saved ${stampText(state.created_at)}`;
 }

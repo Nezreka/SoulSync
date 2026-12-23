@@ -51,6 +51,9 @@ export interface FeaturesPayload {
   background?: Record<string, { paused: boolean; everyone_hid: boolean; off?: boolean }>;
   /** the sides off for the whole server, for everyone (#2783) */
   sides_off?: string[];
+  /** admins only: every side but music off with one switch (#2973). `fixed` is
+   *  SOULSYNC_MUSIC_ONLY on the server, `others` the people who'd lose a side */
+  music_only?: { on: boolean; fixed: boolean; others: number };
   features: FeatureDef[];
   groups: { id: string; label: string }[];
   presets: { id: string; label: string; desc: string; off: string[] }[];
@@ -203,7 +206,8 @@ export function renderCustomizeLock(locked: boolean, root: Document = document):
 function publish(payload: FeaturesPayload): void {
   state.loaded = true;
   state.payload = payload;
-  state.off = payload.off.slice();
+  // a side that's off for the server is off here too, whatever they picked
+  state.off = [...new Set([...payload.off, ...(payload.sides_off ?? [])])];
   state.hiddenPages = payload.hidden_pages.slice();
   writeCache(state.off, state.hiddenPages, !!payload.locked);
   applyFeatures(state.off, state.hiddenPages);
@@ -299,7 +303,9 @@ declare global {
 
 /** turn one feature back on, from the hidden-page note */
 export function showFeature(id: string): Promise<FeaturesPayload> {
-  return saveFeatures({ off: state.off.filter((x) => x !== id) });
+  // their own pick: state.off has the server's sides in it too
+  const own = state.payload?.off ?? state.off;
+  return saveFeatures({ off: own.filter((x) => x !== id) });
 }
 
 /** back to what an admin set for new profiles (everything, if nothing) */

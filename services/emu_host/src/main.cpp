@@ -3149,7 +3149,8 @@ public:
 
     int effective_run_ahead(int requested_frames) const {
         // a 3D core's state save reads the GPU: run-ahead would do it every frame
-        if (!serialization_ok_ || requested_frames <= 0 || hw_active_ || keyboard_.used()) return 0;
+        if (requested_frames <= 0 || hw_active_ || keyboard_.used()) return 0;
+        if (!serialization_ok_ && !own_run_ahead_) return 0;
         std::lock_guard<std::mutex> lk(input_mu_);
         int bound_slots = 0;
         for (const auto &st : slots_) {
@@ -3580,6 +3581,10 @@ private:
         // Load existing SRAM if present.
         load_sram_now();
 
+        // nothing asked for: what the core's own setting says
+        own_run_ahead_ = options_.runs_ahead_itself();
+        if (own_run_ahead_ && requested_run_ahead_.load() <= 0) set_requested_run_ahead(options_.own_run_ahead());
+
         // Verify clean core serialization once so Run-Ahead gating is truthful (§6).
         // not for a 3D core: its state save reads the GPU, and run-ahead is off for it
         if (!hw_active_ && serialize_size_fn_ && serialize_fn_ && unserialize_fn_) {
@@ -3748,7 +3753,9 @@ private:
                                          std::chrono::duration<double>(t0.time_since_epoch()).count());
         }
         run_ahead_now_.store(ra);
-        if (ra > 0 && serialize_size_fn_ && serialize_fn_ && unserialize_fn_) {
+        if (own_run_ahead_) {
+            options_.set_own_run_ahead(ra);
+        } else if (ra > 0 && serialize_size_fn_ && serialize_fn_ && unserialize_fn_) {
             fast_states_ = true;  // these states never leave this process
             size_t sz = serialize_size_fn_();
             if (sz > 0) {
@@ -4036,7 +4043,7 @@ private:
                 }
                 return false;
             case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
-                if (data) *reinterpret_cast<bool *>(data) = false;
+                if (data) *reinterpret_cast<bool *>(data) = self->options_.take_changed();
                 return true;
             case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
             case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK:
@@ -4446,6 +4453,7 @@ private:
     GamePeers webrtc_;
     MediaPipeline media_;
     bool serialization_ok_ = false;
+    bool own_run_ahead_ = false;  // bsnes: core_options.hpp
     std::atomic<int> requested_run_ahead_{0};
     std::atomic<int> watcher_count_{0};
     std::atomic<uint64_t> handoff_epoch_{1};
@@ -4538,7 +4546,9 @@ int main(int raw_argc, char **raw_argv) {
         else if (arg == "--save-dir") save_dir = next_val();
         else if (arg == "--sram-path") sram_path = next_val();
         else if (arg == "--hls-dir") hls_dir = next_val();
-        else if (arg == "--run-ahead") run_ahead = std::stoi(next_val());
+        // --own-run-ahead: for a core that runs ahead by itself. a host from
+        // before that ignores it, and leaves such a core alone
+        else if (arg == "--run-ahead" || arg == "--own-run-ahead") run_ahead = std::stoi(next_val());
         else if (arg == "--stream-fps") stream_fps = std::stoi(next_val());
         else if (arg == "--scale-height") scale_height = std::stoi(next_val());
         else if (arg == "--high-quality") high_quality = true;

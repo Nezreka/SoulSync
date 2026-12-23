@@ -137,6 +137,8 @@ class EmuHostHandle:
     # ("" when it is): no host on this server, no core file, or the host's
     # own start error
     unavailable_reason: str = ""
+    # the file the game's own save is in while it runs (saves.ready_save)
+    save_file: Path | None = None
     _rpc_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _stderr_tail: deque = field(default_factory=lambda: deque(maxlen=40), repr=False)
     # the host's answers, read by one thread so a request can stop waiting
@@ -762,6 +764,7 @@ def spawn_emu_host(
     high_quality: bool = False,
     core_options: dict[str, str] | None = None,
     roster: Roster | None = None,
+    runs_ahead_itself: bool = False,
 ) -> EmuHostHandle:
     """Spawn a per-session native emu-host binary when available, else control simulator."""
     proc: subprocess.Popen | None = None
@@ -794,7 +797,11 @@ def spawn_emu_host(
                 "--core", _whole(core_path),
                 "--rom", _whole(rom_launch_path),
                 "--hls-dir", str(hls_dir),
-                "--run-ahead", str(max(0, int(requested_run_ahead))),
+                # a core that runs ahead by itself is never saved and loaded
+                # around its frames: that leaves the game black. a host too old
+                # to know the word skips it, and the game runs without
+                "--own-run-ahead" if runs_ahead_itself else "--run-ahead",
+                str(max(0, int(requested_run_ahead))),
             ]
             if system_dir:
                 cmd.extend(["--system-dir", _whole(system_dir)])

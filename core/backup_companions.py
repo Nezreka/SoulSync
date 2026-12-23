@@ -109,36 +109,83 @@ def _game_saves_folder(games_db: str) -> str:
     return games_saves_dir()
 
 
+# where the consoles keep what a player saved, under the games saves folder.
+# only sram/ used to be backed up: a PS2's card, a PS3's and an Xbox 360's
+# saves were outside it
+_SAVE_PLACES = (
+    "sram/**/*",
+    # the cards all games and profiles shared; a game brings its copy along
+    # when it's next played (core/games/saves.py ready_save)
+    "bios_staging/ps2/pcsx2/memcards/*.ps2",
+    "bios_staging/dc/**/vmu_save_*.bin",
+    "systems/*/ps3/rpcs3/dev_hdd0/home/*/savedata/**/*",
+    "systems/*/ps3/rpcs3/dev_hdd0/home/*/trophy/**/*",
+    "systems/*/xbox360/Xenia-Edge/content/*/*/00000001/**/*",
+    # the player a 360 save belongs to: without it no game takes the save
+    "systems/*/xbox360/Xenia-Edge/content/*/*/00010000/**/*",
+    "systems/*/xbox360/Xenia-Edge/content/*/*/Headers/**/*",
+)
+# the GameCube core's own, beside its saves in sram/profile_<n>/User
+_MADE_AGAIN = {"Cache", "Logs", "Dump"}
+
+
+def _save_files(root: str) -> List[Tuple[str, str]]:
+    """(file, its name in the zip) of every in-game save under the folder"""
+    from pathlib import Path
+    out: Dict[str, str] = {}
+    for place in _SAVE_PLACES:
+        for file in Path(root).glob(place):
+            name = file.relative_to(root)
+            if name.parts[0] == "sram" and name.parts[2:3] == ("User",) and set(name.parts[3:4]) & _MADE_AGAIN:
+                continue
+            if file.is_file():
+                out[str(file)] = name.as_posix()
+    return sorted(out.items(), key=lambda pair: pair[1])
+
+
 def backup_game_saves(stamp: str, max_keep: int) -> Dict[str, Any] | None:
-    """the in-game saves (SRAM: a cartridge's battery save, a memory card)
-    zipped as ``games_saves.zip.backup_<stamp>`` in the backup folder, the
-    newest ``max_keep`` kept. the scheduled Backup Game Saves copies them
-    inside the saves folder, so a lost drive took both. save states are
-    left out: they're large, and a game's own save is what people lose.
-    None when the games side has no saves; never raises."""
+    """the in-game saves (a cartridge's battery save, a memory card, a
+    console's own disk) zipped as ``games_saves.zip.backup_<stamp>`` in the
+    backup folder, the newest ``max_keep`` kept. the scheduled Backup Game
+    Saves copies them inside the saves folder, so a lost drive took both.
+    save states are left out: they're large, and a game's own save is what
+    people lose. so is an Xbox: its saves are inside a whole hard disk.
+    a file a running game holds is left out and said (``skipped``), the rest
+    is backed up. None when the games side has no saves; never raises."""
     import re
     import zipfile
     from core.db_integrity import new_backup_path, room_for
     games = dict(companion_databases()).get("games")
     if not games:
         return None
-    sram = os.path.join(_game_saves_folder(games), "sram")
-    files = [os.path.join(root, n) for root, _dirs, names in os.walk(sram) for n in names]
-    if not files:
-        return None
     base = "games_saves.zip"
     part = None
+    skipped: List[str] = []
     try:
+        files = _save_files(_game_saves_folder(games))
+        if not files:
+            return None
         # the picked backup folder (a gone one is said), else beside the games db
         dest = new_backup_path(os.path.join(os.path.dirname(games), base), stamp)
         folder = os.path.dirname(dest) or "."
-        short = room_for(dest, sum(os.path.getsize(f) for f in files))
+        short = room_for(dest, sum(os.path.getsize(f) for f, _ in files))
         if short:
             raise OSError(short)
         part = dest + ".part"
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
-            for f in files:
-                z.write(f, os.path.relpath(f, os.path.dirname(sram)))
+            for f, name in files:
+                try:
+                    with open(f, "rb") as save:
+                        data = save.read()
+                    entry = zipfile.ZipInfo.from_file(f, name, strict_timestamps=False)
+                except OSError as e:
+                    logger.warning("game save %s isn't in this backup: %s", name, e)
+                    skipped.append(name)
+                    continue
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                z.writestr(entry, data)
+        if len(skipped) == len(files):
+            raise OSError("none of the saves could be read")
         with zipfile.ZipFile(part) as z:
             bad = z.testzip()
         if bad:
@@ -148,7 +195,7 @@ def backup_game_saves(stamp: str, max_keep: int) -> Dict[str, Any] | None:
         for old in copies[:-max(1, max_keep)]:
             os.remove(os.path.join(folder, old))
         return {"name": "game_saves", "ok": True, "file": os.path.basename(dest),
-                "size_bytes": os.path.getsize(dest)}
+                "size_bytes": os.path.getsize(dest), **({"skipped": skipped} if skipped else {})}
     except (OSError, zipfile.BadZipFile) as e:
         logger.error("game saves backup failed: %s", e)
         if part and os.path.exists(part):

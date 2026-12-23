@@ -432,7 +432,7 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
           />
           <FolderField
             label="Saves &amp; states folder (optional)"
-            help="Server-side SRAM, version-tagged save states, and backups."
+            help="In-game saves, save states and their backups, for every profile."
             value={savesFolder}
             onChange={setSavesFolder}
           />

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from flask import jsonify
 
+from core.games.saves import save_kind
 from core.permissions import signed_in
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
@@ -94,11 +95,13 @@ def register_routes(bp):
             pid, game_id, current_core_id=cur_core_id, current_core_version_hash=cur_core_hash
         )
         backups = lib.saves.list_backups(pid, game_id)
+        kind, note = save_kind(str(game["system"]))
         return jsonify({
+            "kind": kind,
             "sram": _public_sram(sram),
             "states": [_public_state(s) for s in states],
             "backups": [_public_backup(b) for b in backups],
-            "note": "Battery saves (SRAM) are durable across core updates; save states are core-version-specific.",
+            "note": note,
         })
 
     @bp.route("/saves/<int:game_id>/backup", methods=["POST"])

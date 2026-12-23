@@ -12,7 +12,8 @@ a side is OFF for the server when every profile has it hidden AND an admin
 paused its background jobs (Settings > Appearance > Customize SoulSync, the
 same card). that's ``ui_features.side_off``; web_server hands it in with
 ``set_check`` (this module can't read the profiles). music is always on, and
-music videos are part of music.
+music videos are part of music. "Music only" turns all of them off at once
+(#2973), and so does SOULSYNC_MUSIC_ONLY=1 for whoever runs the server.
 
 every worker of a side registers here with a start and a stop. at boot a
 side that's off starts nothing; ``apply`` (after a switch flips, and on a slow
@@ -27,6 +28,7 @@ might use it."""
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -43,9 +45,17 @@ LABELS = {"video": "Movies & TV", "audiobooks": "Audiobooks", "podcasts": "Podca
 CACHE_S = 15.0
 RECONCILE_S = 60.0
 
+MUSIC_ONLY_ENV = "SOULSYNC_MUSIC_ONLY"
+
 _check: Optional[Callable[[str], bool]] = None
 _lock = threading.RLock()
 _cache: Dict[str, tuple] = {}
+
+
+def music_only_env() -> bool:
+    """SOULSYNC_MUSIC_ONLY=1: every side but music is off, and no switch in
+    the app changes that."""
+    return os.environ.get(MUSIC_ONLY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def set_check(fn: Optional[Callable[[str], bool]]) -> None:
@@ -322,11 +332,13 @@ def refuse(method: str, path: str) -> Optional[Dict[str, Any]]:
     side = side_for_path(path)
     if side is None or not is_off(side):
         return None
+    how = (f"{MUSIC_ONLY_ENV} is set, so it runs music only."
+           if music_only_env() else
+           "An admin can turn it back on in Settings > Appearance > Customize SoulSync.")
     return {
         "success": False,
         "side_off": side,
-        "error": f"{LABELS[side]} is off on this server. An admin can turn it back on in "
-                 "Settings > Appearance > Customize SoulSync.",
+        "error": f"{LABELS[side]} is off on this server. {how}",
     }
 
 
@@ -375,6 +387,6 @@ def _reset_for_tests() -> None:
     _reconciler = None
 
 
-__all__ = ["SIDES", "LABELS", "set_check", "forget", "is_off", "is_on", "off_sides", "register",
+__all__ = ["SIDES", "LABELS", "MUSIC_ONLY_ENV", "music_only_env", "set_check", "forget", "is_off", "is_on", "off_sides", "register",
            "workers", "apply", "changed", "start_reconciler", "stop_reconciler", "stop_all", "state",
            "side_for_path", "refuse", "closed", "lazy_module"]

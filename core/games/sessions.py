@@ -445,7 +445,9 @@ class GamesSessionManager:
                     "SELECT host_profile_id, game_id FROM game_sessions WHERE id = ?", (session_id,)
                 ).fetchone()
             if row is not None:
-                self.saves.note_sram(int(row["host_profile_id"]), int(row["game_id"]))
+                host = self.get_host(session_id)
+                self.saves.note_sram(
+                    int(row["host_profile_id"]), int(row["game_id"]), host.save_file if host else None)
         except Exception:  # noqa: BLE001 - the save itself is on disk either way
             logger.warning("game session %s: its battery save wasn't recorded", session_id[:8], exc_info=True)
 
@@ -772,6 +774,25 @@ class GamesSessionManager:
                 options.update(still_offered(declared, core_info.get("settings") or {}))
             except Exception as exc:  # noqa: BLE001 - a game still starts on the core's own defaults
                 logger.warning("game settings for %s not built: %s", core_id, exc)
+        # the admin's number in the core's own setting is the one asked for
+        if spec.own_run_ahead in options:
+            chosen = options[spec.own_run_ahead]
+            req_ra = int(chosen) if chosen.isdigit() else 0
+
+        # a PS2 game has its own memory card, unless the admin set the core to
+        # one card for every game: that one is in its system folder
+        save_file = None
+        if core_id != "lrps2" or options.get("pcsx2_shared_memory_cards") == "disabled":
+            try:
+                save_file = self.saves.ready_save(
+                    host_profile_id, game_id, system=system_code, core_id=core_id, launch_path=launch_path,
+                    shared_card=Path(staging_dir) / "pcsx2" / "memcards" / "Mcd001.ps2",
+                )
+            except OSError as exc:
+                raise ValueError(
+                    f"This game's save couldn't be made ready ({exc.strerror or exc}). "
+                    "Check that the games saves folder can be written to and has room."
+                ) from exc
 
         roster = None
         if core_id == "xenia_edge" and self._allow_native_host:
@@ -801,7 +822,9 @@ class GamesSessionManager:
             high_quality=self.settings.high_quality_stream,
             core_options=options,
             roster=roster,
+            runs_ahead_itself=bool(spec.own_run_ahead),
         )
+        host.save_file = save_file
 
         # Instant Resume (§6 + §7): check core version tag before loading state!
         resume_toast: str | None = None
@@ -826,8 +849,10 @@ class GamesSessionManager:
             elif res.get("skipped_version_mismatch"):
                 resume_toast = res.get("toast")
                 resumed_from = "sram_after_core_update"
-            elif self.saves.read_sram(host_profile_id, game_id) is not None:
-                resumed_from = "sram"
+            else:
+                resume_toast = res.get("toast")  # its file is gone
+                if self.saves.read_sram(host_profile_id, game_id) is not None:
+                    resumed_from = "sram"
 
         slots = {
             "1": {

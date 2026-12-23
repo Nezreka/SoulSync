@@ -15,18 +15,21 @@ Settled invariants (docs/design-games.md §7 + §8):
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import os
 import re
 import sqlite3
 import threading
 import time
+import zlib
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from core.games.ps2_card import blank_card, has_saves
 from core.games.settings import GamesSettings
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
@@ -39,6 +42,7 @@ DEFAULT_SAVES_DIR = "config/games_saves"
 
 INSURANCE_RING_SIZE = 3
 CORE_MISMATCH_TOAST = "Core updated — resumed from last in-game save"
+GONE_TOAST = "The file with where you left off is gone, so the game started from its own save."
 #: scheduled backups kept per game and profile, the newest first (one made by
 #: hand, or before a restore, is never taken away)
 SCHEDULED_BACKUPS_KEPT = 30
@@ -48,6 +52,31 @@ FIRST_KEPT_SLOT = 100
 #: a cartridge's clock, in a file beside its battery save (services/emu_host)
 CLOCK_SUFFIX = ".rtc"
 _SRAM_NAME_RE = re.compile(r"^game_(\d+)\.srm$")
+#: the cores that write a game's save themselves instead of handing it to the
+#: game host, in a file named after the game's own: that file's ending
+OWN_SAVE_ENDINGS = {"bsnes": ".srm", "lrps2": ".ps2", "melonds": ".sav"}
+#: a save this large is zipped in its backups: a PS2 card is 8 MB, most of it empty
+ZIP_BACKUPS_FROM = 1024 * 1024
+
+_SAVES_NOTE = "In-game saves work on every version of the emulator, save states only on the one that made them."
+#: the consoles that keep all their games' saves in one place, as the real ones
+#: do: there's no file of one game to show or to back up by itself
+_CONSOLE_SAVES_NOTE = {
+    **dict.fromkeys(("gc", "dc"), "Kept on the console's memory card, with its other games'. The app's backup has it."),
+    "psp": "Kept on the console's memory stick, with its other games'. The app's backup has it.",
+    "segacd": "Kept in the console's own memory, with its other games'. The app's backup has it.",
+    **dict.fromkeys(("ps3", "xbox360"), "Kept on the console's own disk, with its other games'. The app's backup has them."),
+    "xbox": "Kept on the console's own disk, with its other games'. The app's backup doesn't have that disk.",
+}
+
+
+def save_kind(system: str) -> tuple[str, str]:
+    """what a game's own save is on this console, and a word about it: a
+    "battery" save, a memory "card" of the game's own, or kept by the "console"
+    with all its games' ones"""
+    if system in _CONSOLE_SAVES_NOTE:
+        return "console", _CONSOLE_SAVES_NOTE[system]
+    return "card" if system in ("psx", "ps2") else "battery", _SAVES_NOTE
 
 
 @dataclass
@@ -135,32 +164,110 @@ class GamesSaveManager:
         this file itself"""
         return (self.saves_dir / "sram" / f"profile_{int(profile_id)}" / f"game_{int(game_id)}.srm").resolve()
 
-    def write_sram(self, profile_id: int, game_id: int, data: bytes) -> dict[str, Any]:
-        path = self.sram_file(profile_id, game_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_whole(path, data)
-        return self._record_sram(profile_id, game_id, path, data)
+    def _recorded_file(self, rec: dict[str, Any] | sqlite3.Row | None) -> Path | None:
+        """the file a game's save was last seen in, when it's still there"""
+        path = self._on_disk(rec["sram_path"]) if rec is not None and rec["sram_path"] else None
+        return path if path is not None and path.is_file() else None
 
-    def note_sram(self, profile_id: int, game_id: int) -> dict[str, Any] | None:
-        """the record of a game's battery save, brought up to date with the
-        file the game host wrote. nothing told the database about that file:
-        backups found no saves, and the save manager said there were none"""
-        path = self.sram_file(profile_id, game_id)
+    def _save_row(self, profile_id: int, game_id: int) -> dict[str, Any] | None:
         with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM game_saves WHERE profile_id = ? AND game_id = ?",
                 (int(profile_id), int(game_id)),
             ).fetchone()
-        known = dict(row) if row else None
+        return dict(row) if row else None
+
+    def ready_save(
+        self,
+        profile_id: int,
+        game_id: int,
+        *,
+        system: str,
+        core_id: str,
+        launch_path: str | Path,
+        shared_card: Path | None = None,
+    ) -> Path:
+        """the file this core keeps the game's save in, with its newest save in it.
+
+        most cores hand their save to the game host, which keeps game_<id>.srm.
+        bsnes and the PS2 core write a file of their own, named after the
+        game's: a game renamed since, or last played on the other Super
+        Nintendo core, started without its save. an older save that's in the
+        way is kept as a backup first.
+
+        a PS2 game gets a memory card of its own, made here. one played while
+        all games and profiles shared a single card (``shared_card``) starts
+        with a copy of that, so nobody's save is missing"""
+        ours = self.sram_file(profile_id, game_id)
+        ours.parent.mkdir(parents=True, exist_ok=True)
+        named = ours.with_name(Path(launch_path).stem + OWN_SAVE_ENDINGS.get(core_id, ".srm"))
+        target = named if core_id in OWN_SAVE_ENDINGS else ours
+        places = [target]
+        if system == "snes":
+            places += [ours, named]
+        last = self._recorded_file(self._save_row(profile_id, game_id))
+        if last is not None and last.suffix == target.suffix:
+            places.append(last)
+        written = {p: p.stat() for p in dict.fromkeys(places) if p.is_file()}
+        newest = max((p for p, st in written.items() if st.st_size), key=lambda p: written[p].st_mtime, default=None)
+        if newest is not None and newest != target:
+            data = newest.read_bytes()
+            if target in written and target.read_bytes() != data:
+                self._copy_to_backups(profile_id, game_id, target, reason="older save")
+            write_whole(target, data)
+            logger.info("game %s: its save was in %s, now also in %s", game_id, newest.name, target.name)
+        elif newest is None and target.suffix == ".ps2":
+            write_whole(target, self._first_card(profile_id, game_id, shared_card))
+        return target
+
+    def _first_card(self, profile_id: int, game_id: int, shared_card: Path | None) -> bytes:
+        if shared_card is not None and shared_card.is_file() and self._played_before(profile_id, game_id):
+            card = shared_card.read_bytes()
+            if has_saves(card):
+                logger.info("game %s: its memory card starts as a copy of the shared one", game_id)
+                return card
+        return blank_card()
+
+    def _played_before(self, profile_id: int, game_id: int) -> bool:
+        discs = [d["id"] for d in self.db.disc_set_games(int(game_id))] or [int(game_id)]
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM game_sessions WHERE host_profile_id = ? "
+                f"AND game_id IN ({','.join('?' * len(discs))}) LIMIT 1",
+                (int(profile_id), *discs),
+            ).fetchone()
+        return row is not None
+
+    def write_sram(
+        self, profile_id: int, game_id: int, data: bytes, path: Path | None = None
+    ) -> dict[str, Any]:
+        path = path or self.sram_file(profile_id, game_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_whole(path, data)
+        return self._record_sram(profile_id, game_id, path, data)
+
+    def note_sram(self, profile_id: int, game_id: int, path: Path | None = None) -> dict[str, Any] | None:
+        """the record of a game's save, brought up to date with the file it's
+        in: ``path`` (what the running core writes, from ready_save), else the
+        one it was last seen in. nothing told the database about that file:
+        backups found no saves, and the save manager said there were none"""
+        known = self._save_row(profile_id, game_id)
+        last = self._recorded_file(known)
+        path = path or last or self.sram_file(profile_id, game_id)
         try:
             st = path.stat()
         except OSError:
             return known
         written = datetime.fromtimestamp(st.st_mtime, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        if not st.st_size or (known and known["size"] == st.st_size and str(known["updated_at"]) >= written):
+        if not st.st_size:
+            return known
+        if known and str(known["updated_at"]) >= written and (known["size"] == st.st_size or path != last):
             return known
         try:
-            return self._record_sram(profile_id, game_id, path, path.read_bytes(), updated_at=written)
+            data = path.read_bytes()
+            if path.suffix == ".ps2" and not has_saves(data):
+                return known  # a card nothing was saved on
+            return self._record_sram(profile_id, game_id, path, data, updated_at=written)
         except (OSError, sqlite3.IntegrityError) as exc:  # unreadable now, or of a game since removed
             logger.debug("battery save %s not recorded: %s", path, exc)
             return known
@@ -176,7 +283,7 @@ class GamesSaveManager:
                 m = _SRAM_NAME_RE.match(file.name)
                 if m:
                     found += 1
-                    self.note_sram(int(pid), int(m.group(1)))
+                    self.note_sram(int(pid), int(m.group(1)), file)
         self._noted_all = True
         return found
 
@@ -339,7 +446,8 @@ class GamesSaveManager:
             return {
                 "loaded": False,
                 "fallback": "sram",
-                "error": "state file missing on disk",
+                "error": "This save state's file is gone.",
+                "toast": GONE_TOAST,
                 "payload": None,
             }
         return {
@@ -551,10 +659,12 @@ class GamesSaveManager:
 
     # ── Scheduled Save Backups & Save Manager ───────────────────────────
     def backup_save(self, profile_id: int, game_id: int, *, reason: str = "manual") -> dict[str, Any] | None:
-        rec = self.get_sram_record(profile_id, game_id)
-        source = self._on_disk(rec["sram_path"]) if rec and rec["sram_path"] else None
-        if source is None or not source.is_file():
-            return None
+        source = self._recorded_file(self.get_sram_record(profile_id, game_id))
+        return self._copy_to_backups(profile_id, game_id, source, reason=reason) if source else None
+
+    def _copy_to_backups(
+        self, profile_id: int, game_id: int, source: Path, *, reason: str
+    ) -> dict[str, Any] | None:
         data = source.read_bytes()
         digest = _sha256_bytes(data)
         if reason == "scheduled" and (last := self.list_backups(profile_id, game_id)):
@@ -564,8 +674,9 @@ class GamesSaveManager:
         bdir = self.saves_dir / "backups" / f"profile_{int(profile_id)}" / f"game_{int(game_id)}"
         bdir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-        dest = (bdir / f"sram_{stamp}.srm").resolve()
-        write_whole(dest, data)
+        zipped = len(data) >= ZIP_BACKUPS_FROM
+        dest = (bdir / f"sram_{stamp}{source.suffix}{'.gz' if zipped else ''}").resolve()
+        write_whole(dest, gzip.compress(data, 6) if zipped else data)
         clock = _clock_of(source)
         if clock.is_file():
             write_whole(_clock_of(dest), clock.read_bytes())
@@ -638,17 +749,23 @@ class GamesSaveManager:
             ).fetchone()
         if playing:
             raise SaveInUseError("This game is running. End it first, then restore the backup.")
-        data = path.read_bytes()
+        try:
+            data = gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()
+        except (OSError, EOFError, zlib.error) as exc:
+            raise ValueError("That backup can't be read any more. Nothing was changed.") from exc
+        ending = Path(path.name.removesuffix(".gz")).suffix
+        target = self._recorded_file(self._save_row(pid, gid))
+        if target is None or target.suffix != ending:
+            target = self.sram_file(pid, gid).with_suffix(ending)
         now = self.read_sram(pid, gid)
         if now is not None and now != data:
             # the save being replaced is kept too: a restore can be undone
             self.backup_save(pid, gid, reason="before restore")
         clock = _clock_of(path)
         if clock.is_file():
-            target = _clock_of(self.sram_file(pid, gid))
             target.parent.mkdir(parents=True, exist_ok=True)
-            write_whole(target, clock.read_bytes())
-        restored = self.write_sram(pid, gid, data)
+            write_whole(_clock_of(target), clock.read_bytes())
+        restored = self.write_sram(pid, gid, data, target)
         self._set_resume_aside(pid, gid)
         return restored
 

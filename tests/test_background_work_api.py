@@ -71,6 +71,35 @@ def test_live_returns_three_lanes_and_the_machine(client, monkeypatch):
     assert "foreground_cpu" in body["pressure"]
 
 
+def test_no_video_lane_while_that_side_is_off(client, monkeypatch):
+    """#2973: "the status menu always has a video monitoring process idle". the
+    strip said "intros and credits, the server is busy" on a server that runs
+    music only, and its jobs were loaded for the asking"""
+    from core import sides
+
+    def never(*_a, **_k):
+        raise AssertionError("an off side was asked")
+
+    monkeypatch.setattr(sides, "_check", lambda side: side == "video")
+    sides.forget()
+    monkeypatch.setattr(bw, "music_lane", lambda: bw._lane("music", "Music", []))
+    monkeypatch.setattr(bw, "enrichment_lane", lambda: bw._lane("enrichment", "Enrichment", []))
+    monkeypatch.setattr(bw, "video_lane", never)
+    monkeypatch.setattr(bw, "_library_estimates", never)
+    monkeypatch.setitem(bw._LANE_JOBS, "video", ("core.no_such_module:never",))
+    try:
+        body = client.get("/api/background-work/live").get_json()
+        assert [lane["key"] for lane in body["lanes"]] == ["music", "enrichment"]
+        res = client.post("/api/background-work/video/pause")
+        assert res.status_code == 409 and res.get_json()["side_off"] == "video"
+        # the settings beside it answer without opening the video database
+        body = client.get("/api/background-work/settings").get_json()
+        assert body["success"] and body["libraries"] == []
+    finally:
+        monkeypatch.undo()
+        sides.forget()
+
+
 def test_pause_and_resume_reach_every_job_in_the_lane(client, monkeypatch):
     import core.analysis.worker as aw
     import core.library2.loudness_worker as lw
