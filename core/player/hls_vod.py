@@ -5,6 +5,7 @@ mid-stream quality switching, and HDR -> SDR tone-mapping
 
 from __future__ import annotations
 
+import atexit
 import os
 import shutil
 import subprocess
@@ -21,7 +22,13 @@ from utils.logging_config import get_logger
 logger = get_logger("player.hls_vod")
 
 HLS_SEGMENT_SECONDS = 4
+# nobody asked for this long: ffmpeg is paused and goes on when they do. someone
+# who paused keeps the session; someone who pressed Home on a tv never says so,
+# and the rest of the movie was converted to disk at full speed for nobody
 IDLE_EXPIRE_SECONDS = 120.0
+# and after this long it's over: ffmpeg ended, its folder gone
+GONE_SECONDS = 3600.0
+REAP_EVERY_SEC = 30.0
 
 QUALITY_LADDER: Dict[str, Dict[str, Any]] = {
     "original": {"max_height": None, "video_kbps": None, "label": "Original"},
@@ -162,6 +169,11 @@ class HlsVodSession:
     process: Optional[Any] = None
     created_at: float = field(default_factory=time.time)
     last_touch: float = field(default_factory=time.time)
+    paused: bool = False
+
+    def converting(self) -> bool:
+        poll = getattr(self.process, "poll", None)
+        return not self.paused and poll is not None and poll() is None
 
 
 class HlsVodManager:
@@ -172,6 +184,7 @@ class HlsVodManager:
         *,
         cache_root: Optional[str] = None,
         idle_seconds: float = IDLE_EXPIRE_SECONDS,
+        gone_seconds: float = GONE_SECONDS,
         max_sessions: int = 4,
         spawner: Optional[Callable[[List[str], str], Any]] = None,
     ):
@@ -179,8 +192,10 @@ class HlsVodManager:
         self._sessions: Dict[str, HlsVodSession] = {}
         self._cache_root = cache_root or os.path.join(tempfile.gettempdir(), "soulsync_hls_vod")
         self._idle_seconds = float(idle_seconds)
+        self._gone_seconds = float(gone_seconds)
         self._max_sessions = max(1, int(max_sessions))
         self._spawner = spawner
+        self._reaper: Optional[threading.Thread] = None
 
     def start(
         self,
@@ -195,7 +210,11 @@ class HlsVodManager:
             if replace_session_id:
                 self._stop_locked(replace_session_id)
             if len(self._sessions) >= self._max_sessions:
-                raise RuntimeError(f"All {self._max_sessions} HLS transcode slots are busy.")
+                # the one nobody asked for the longest gives its slot up
+                idlest = min(self._sessions.values(), key=lambda s: s.last_touch)
+                if time.time() - idlest.last_touch < self._idle_seconds:
+                    raise RuntimeError(f"All {self._max_sessions} HLS transcode slots are busy.")
+                self._stop_locked(idlest.session_id)
 
             sid = f"hls_{uuid.uuid4().hex[:12]}"
             work_dir = os.path.join(self._cache_root, sid)
@@ -216,6 +235,9 @@ class HlsVodManager:
                 process=proc,
             )
             self._sessions[sid] = sess
+            if self._reaper is None or not self._reaper.is_alive():
+                self._reaper = threading.Thread(target=self._reap_loop, name="hls-vod-reaper", daemon=True)
+                self._reaper.start()
             return self._public(sess)
 
     def touch(self, session_id: str) -> Optional[str]:
@@ -224,6 +246,7 @@ class HlsVodManager:
             if not sess:
                 return None
             sess.last_touch = time.time()
+            self._resume_locked(sess)
             return sess.work_dir
 
     def stop(self, session_id: str) -> bool:
@@ -231,18 +254,67 @@ class HlsVodManager:
             return self._stop_locked(session_id)
 
     def reap_idle(self, *, now: Optional[float] = None) -> int:
+        """pause the ones nobody is asking for, end the ones nobody came back
+        to; returns how many ended"""
         ts = now if now is not None else time.time()
         reaped = 0
         with self._lock:
-            stale = [sid for sid, s in self._sessions.items() if (ts - s.last_touch) >= self._idle_seconds]
-            for sid in stale:
-                if self._stop_locked(sid):
-                    reaped += 1
+            for sess in list(self._sessions.values()):
+                idle = ts - sess.last_touch
+                if idle >= self._gone_seconds:
+                    reaped += self._stop_locked(sess.session_id)
+                elif idle >= self._idle_seconds:
+                    self._pause_locked(sess)
         return reaped
+
+    def _reap_loop(self) -> None:
+        while True:
+            time.sleep(REAP_EVERY_SEC)
+            try:
+                self.reap_idle()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("hls vod reaper: %s", exc)
+            with self._lock:
+                if not self._sessions:
+                    self._reaper = None
+                    return
 
     def active_count(self) -> int:
         with self._lock:
             return len(self._sessions)
+
+    def converting_count(self) -> int:
+        """those with an ffmpeg at work now. a finished or paused one costs
+        nothing, and background work doesn't wait for it"""
+        with self._lock:
+            return sum(1 for s in self._sessions.values() if s.converting())
+
+    def close_all(self) -> None:
+        with self._lock:
+            for sid in list(self._sessions):
+                self._stop_locked(sid)
+
+    @staticmethod
+    def _pause_locked(sess: HlsVodSession) -> None:
+        if not sess.converting():
+            return
+        try:
+            import psutil
+            psutil.Process(sess.process.pid).suspend()
+            sess.paused = True
+        except Exception as exc:  # noqa: BLE001 - it runs on, as before
+            logger.debug("hls vod %s couldn't be paused: %s", sess.session_id, exc)
+
+    @staticmethod
+    def _resume_locked(sess: HlsVodSession) -> None:
+        if not sess.paused:
+            return
+        try:
+            import psutil
+            psutil.Process(sess.process.pid).resume()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("hls vod %s couldn't go on: %s", sess.session_id, exc)
+        sess.paused = False
 
     def _stop_locked(self, session_id: str) -> bool:
         sess = self._sessions.pop(session_id, None)
@@ -251,9 +323,14 @@ class HlsVodManager:
         proc = sess.process
         if proc is not None and hasattr(proc, "terminate"):
             try:
+                self._resume_locked(sess)       # a paused one wouldn't hear it
                 proc.terminate()
                 if hasattr(proc, "wait"):
-                    proc.wait(timeout=3)
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=2)
             except Exception as exc:  # noqa: BLE001
                 logger.debug("hls vod stop failed for %s: %s", session_id, exc)
         shutil.rmtree(sess.work_dir, ignore_errors=True)
@@ -282,4 +359,6 @@ def get_hls_manager() -> HlsVodManager:
     with _MANAGER_LOCK:
         if _MANAGER is None:
             _MANAGER = HlsVodManager()
+            # the server stopping: no ffmpeg left converting for nobody
+            atexit.register(_MANAGER.close_all)
         return _MANAGER

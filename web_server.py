@@ -28865,6 +28865,10 @@ def start_runtime_services():
         except Exception as e:  # noqa: BLE001
             logger.warning("discord status not started: %s", e)
 
+        # folders a killed server left in the temp folder
+        from core import temp_leftovers
+        temp_leftovers.start()
+
         # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)
         try:
             from core import mp4_guard

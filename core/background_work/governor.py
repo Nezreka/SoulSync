@@ -140,7 +140,7 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
         pass
     try:
         from core.player import hls_vod
-        n = hls_vod.get_hls_manager().active_count()
+        n = hls_vod.get_hls_manager().converting_count()
         p.transcodes += n
         p.cpu_transcodes += n  # hls_vod is libx264 CPU
     except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
