@@ -186,7 +186,8 @@ FINDING_TYPE_META = {
     'native_duplicate_tracks':  {'label': 'Duplicate Tracks', 'verb': 'Keep Best',
                                 'confirm': 'Redundant files move to recoverable quarantine; protected copies stay. Weak matches need individual recording confirmation.'},
     'native_duplicate_releases': {'label': 'Duplicate Releases', 'verb': 'Review Merge',
-                                  'confirm': 'Select the release group to keep; provider editions and physical files are preserved.'},
+                                  'confirm': 'Merges every pair proven to be one release into the recommended entry. '
+                                             'Provider editions and all files stay. The rest stays open for you.'},
     'single_album_redundant':   {'label': 'Redundant Singles', 'verb': 'Remove Single'},
     'mbid_mismatch':            {'label': 'MBID Mismatch', 'verb': 'Apply Tags'},
     'album_mbid_mismatch':      {'label': 'Album MBID Mismatch', 'verb': 'Apply Tags'},
@@ -4801,6 +4802,15 @@ class RepairWorker:
             if native_id not in {int(a['album_id']) for a in details['albums']}:
                 raise ValueError('Finding subject is outside this review')
             action = str(details.get('_fix_action') or '')
+            if action == 'merge-proven':
+                # many at once: nobody looked at this pair, so only one the
+                # catalogue proves today, whatever the finding was filed with
+                from core.library2.catalogue_duplicates import find_catalogue_duplicates
+                now = find_catalogue_duplicates(self.db, album_ids=sorted(int(a['album_id']) for a in details['albums']))
+                if not now or not now[0]['auto_merge_eligible']:
+                    return {'success': False, 'skipped_by_design': True, 'needs_you': 'unproven_release',
+                            'error': 'Not proven to be one release. Review it on its own.'}
+                return merge_catalogue_duplicate(self.db, now[0], now[0]['recommended_album_id'], automatic=True)
             if not action.startswith('merge-'):
                 raise ValueError('Select the release group to keep in the individual review')
             keeper = int(action.removeprefix('merge-'))
