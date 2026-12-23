@@ -568,13 +568,21 @@ With **Let them change it** on, they can change what shows in **Customize**, and
 
 A profile that can only use the video side can't hide it, since it would have nothing left.
 
+## Music only
+
+Only here for the music? An admin finds **Music only** at the top of the same window. One switch turns Movies & TV, Audiobooks, Podcasts and Games off for the whole server: they leave everyone's menu, and none of their workers or automations run. Their settings, automations and background tasks leave those lists too. It asks first when someone else still uses one of them. Nothing is deleted, and switching it back puts everything as it was, no restart.
+
+Whoever runs the server can set it from outside too: \`SOULSYNC_MUSIC_ONLY=1\` in the environment (Docker compose has a line for it) keeps it on. The switch then only shows that, and setup doesn't ask what you'll use SoulSync for.
+
+Want music and podcasts? Turn **Music only** on, then podcasts back on under its own switch.
+
 ## Turning a side off for the whole server
 
 SoulSync stays one app, and a side you don't use doesn't load at all. Once **every** profile has Movies & TV, Audiobooks, Podcasts or Games hidden, an admin sees **Turn it off for the whole server** under it. On, that side is off: none of its workers start, not at boot and not later. For Movies & TV that is the video download monitor, the import folder and folder watch, library repair, skip markers, preview thumbnails and chapter pictures, subtitles, video enrichment, the seerr request loop and every video automation, and no scans of a Plex or Jellyfin you connected for music. For Games it is the games download monitor and the games automations; for Audiobooks the audiobook download monitor and the ReadMeABook poller. Their code isn't even loaded: the side's pages and api answer from a small stand-in until it's turned on, and turning it on loads it right then.
 
 Nothing breaks: a link or bookmark into it (\`/video-library\`, \`/games\`, a player page) opens a short page that says it's turned off, with a **Turn it back on** button for admins, and counts on the dashboard and the apps' shelves just come back empty. Its rows leave everyone's home in the web player, the apps and Roku, its tools leave the MCP list, and player setup skips its steps. Anything that would start work on it (a scan, a grab, a setting saved) answers that the side is off. Health says so once instead of checking its folders. Turn it back on and its home rows come back where each person had them, on or off as they were, even if they rearranged home in between.
 
-Switch **Turn it off for the whole server** back off and it starts within seconds, no restart. That switch is the only way back: someone showing it again in their own picker only changes what they see, and its pages tell them it's turned off. Setup turns off what you didn't pick it for: answer music only and the video side stays still. Apps can ask which sides run at \`GET /api/sides\`.
+Switch **Turn it off for the whole server** back off and it starts within seconds, no restart. That switch is the only way back: while the side is off it's gone from everyone's menu, whatever they picked for themselves, and a saved link into it says it's turned off. Setup turns off what you didn't pick it for: answer music only and the video side stays still. Apps can ask which sides run at \`GET /api/sides\`.
 
 ## Free up space
 

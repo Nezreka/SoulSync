@@ -142,9 +142,16 @@ export function forgetSavedDraft() {
   }
 }
 
+/** the steps of this setup. a server set to music only isn't asked what it's
+ *  for (#2973) */
+export function stepsOf(draft: Draft): StepId[] {
+  const steps = visibleSteps(draft.purposes);
+  return window.SOULSYNC_MUSIC_ONLY ? steps.filter((id) => id !== 'purpose') : steps;
+}
+
 /** the steps around this one, skipping those the purposes rule out */
 export function neighbours(step: StepId, draft: Draft): { prev?: StepId; next?: StepId } {
-  const steps: StepId[] = ['welcome', ...visibleSteps(draft.purposes)];
+  const steps: StepId[] = ['welcome', ...stepsOf(draft)];
   const i = steps.indexOf(step);
   return { prev: i > 0 ? steps[i - 1] : undefined, next: i >= 0 ? steps[i + 1] : undefined };
 }
@@ -173,11 +180,17 @@ export const useOnboarding = create<OnboardingState>((set, get) => ({
     // the preview can start on movies and tv, which only shows when it's picked
     if (options.startAt === 'video' && !draft.purposes.includes('video'))
       draft.purposes.push('video');
+    let step = options.startAt ?? saved?.step ?? 'welcome';
+    if (window.SOULSYNC_MUSIC_ONLY) {
+      // a copy from before it was set may be about more, or stand on a step that's gone
+      draft.purposes = ['music'];
+      if (!stepsOf(draft).includes(step)) step = 'welcome';
+    }
     set({
       open: true,
       preview,
       pretend: options.pretend ?? 'real',
-      step: options.startAt ?? saved?.step ?? 'welcome',
+      step,
       draft,
       env: null,
       found: {},

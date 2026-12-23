@@ -891,7 +891,7 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
   - Add person, invites, Plex imports and Plex / OIDC sign-ups start from a template. Every route on the server checks the same rules, and so do automations, scans, Seerr apps and other background adds.
 - **Per-profile everything**: watchlists, wishlists, playlists, queues, listening history, the player's rows, sidebar and notifications, and which libraries each profile sees. A shared device switches profiles behind the profile's PIN.
 - **My Account** for non-admins: their own Spotify, Tidal, ListenBrainz and Last.fm, and their own media-server identity (Plex Home user, Jellyfin / Navidrome login).
-- **Make SoulSync yours**: every profile picks what shows up, from **Customize** at the bottom of the sidebar (or Settings → Appearance). Start from **Simple** or **Everything**, then switch single parts on or off. Each template has its own Sidebar & look, and admins can set it for one person and lock it. A side nobody uses (Movies & TV, Audiobooks, Podcasts, Games) can be turned off for the whole server: nothing of it runs or loads, and **Free up space** removes what it built (after a backup), never your media.
+- **Make SoulSync yours**: every profile picks what shows up, from **Customize** at the bottom of the sidebar (or Settings → Appearance). Start from **Simple** or **Everything**, then switch single parts on or off. Each template has its own Sidebar & look, and admins can set it for one person and lock it. A side nobody uses (Movies & TV, Audiobooks, Podcasts, Games) can be turned off for the whole server, or all four at once with **Music only**: nothing of it runs or loads, and **Free up space** removes what it built (after a backup), never your media.
 - **A personal library on the shared pool**: a profile set to personal sees only its own music (what it asked for, liked, keeps in playlists or played lately) in the player, music apps and mixes, while the files stay one pool on disk.
 - **Own library per profile** (Plex / Jellyfin / Navidrome 0.58+): a profile can have its own folder and server library. On Navidrome the profile picks its library under its own Navidrome login; its scans read only that library and its playlists are written as that user.
 - **Content caps**: G / PG / PG-13 / R per profile for movies, with TV following it or set on its own, and hide explicit music.
@@ -1274,6 +1274,7 @@ If your media server keeps music on more drives than SoulSync's library folder, 
 | `SOULSYNC_CONFIG_PATH` | Where `config.json` lives |
 | `SOULSYNC_AVATAR_DIR`, `SOULSYNC_PLAYLIST_COVER_DIR`, `GAMES_ART_CACHE_DIR` | Move profile pictures, playlist covers or game covers out of the data folder |
 | `SOULSYNC_CONNECT_PUBLISHED_PORT` | The host port you published 8443 on, when it isn't 8443. See [Remote streaming](#remote-streaming). |
+| `SOULSYNC_MUSIC_ONLY` | `1` runs music and nothing else: Movies & TV, Audiobooks, Podcasts and Games are off for everyone and none of their workers or automations start. The same switch is in **Customize** at the bottom of the sidebar. |
 | `SOULSYNC_COMPRESSION` | `0` turns off SoulSync's own brotli/gzip compression of pages, JSON and web UI files (on by default). |
 
 ### 5. Sign in with OIDC (optional)

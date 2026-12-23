@@ -28,9 +28,10 @@ from __future__ import annotations
 
 import os
 import shutil
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, ContextManager, Dict, List, Optional
 
 from utils.logging_config import get_logger
 
@@ -203,7 +204,7 @@ def _let_go(db_path: str) -> None:
     connection_pool.discard(db_path)
 
 
-def _remove_db(db_path: str, *, before: Optional[Callable[[], None]] = None,
+def _remove_db(db_path: str, *, away: Callable[[], ContextManager[None]] = nullcontext,
                after: Optional[Callable[[], None]] = None,
                still_off: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
     files = _db_files(db_path)
@@ -216,28 +217,25 @@ def _remove_db(db_path: str, *, before: Optional[Callable[[], None]] = None,
     if still_off is not None and not still_off():
         raise RuntimeError("It was turned back on, so the database stays (the backup was "
                            f"made: {os.path.basename(backup)}).")
-    if before is not None:
-        before()
     # a connection nobody uses any more can still be waiting for the cycle
     # collector, and on windows an open handle refuses the delete: collect
     # first, and give a virus scanner's quick look a moment
     import time
-    _let_go(db_path)
-    removed = 0
     try:
-        for p in files:
-            for attempt in range(5):
-                try:
-                    p.unlink()
-                    break
-                except FileNotFoundError:
-                    break
-                except PermissionError:
-                    if attempt == 4:
-                        raise
-                    _let_go(db_path)
-                    time.sleep(0.2)
-            removed += 1
+        with away():
+            _let_go(db_path)
+            for p in _db_files(db_path):
+                for attempt in range(5):
+                    try:
+                        p.unlink()
+                        break
+                    except FileNotFoundError:
+                        break
+                    except PermissionError:
+                        if attempt == 4:
+                            raise
+                        _let_go(db_path)
+                        time.sleep(0.2)
     except OSError as e:
         raise RuntimeError(
             "Something still has the database open, so it stays (the backup was made: "
@@ -268,19 +266,11 @@ def _games_db_reset() -> None:
     games_database.GamesDatabase(path)
 
 
-def _audiobook_db_close() -> None:
-    """its connections are per thread: close every thread's (review L2), not
-    only this one's, and drop the shared handle. the file isn't made again:
-    no file is how the audiobook side knows it was never used, so its monitor
-    stays asleep."""
-    from core import audiobook_database
-    with audiobook_database._db_lock:
-        db = audiobook_database._default_db
-        if db is not None:
-            try:
-                db.close_all()
-            finally:
-                audiobook_database._default_db = None
+def _audiobook_db_away() -> ContextManager[None]:
+    """its connections are per thread: every thread's is closed (review L2),
+    not only this one's, and none is opened until the file is dealt with"""
+    from core.audiobook_database import file_away
+    return file_away()
 
 
 _BUSY = "Free up space or a restore is already running. Try again when it finishes."
@@ -363,7 +353,7 @@ def _free_up(side: str, items: List[str], *, side_is_off: Callable[[str], bool])
                     freed += _remove_tree(art)
                 done(item_id, freed, r["backup"])
             elif side == "audiobooks" and item_id == "database":
-                r = _remove_db(_audiobook_db_path(), before=_audiobook_db_close, still_off=still_off)
+                r = _remove_db(_audiobook_db_path(), away=_audiobook_db_away, still_off=still_off)
                 done(item_id, r["bytes"], r["backup"])
         except Exception as e:  # noqa: BLE001 - said in the result, the rest still runs
             logger.error("free up space: %s %s failed: %s", side, item_id, e)
@@ -415,6 +405,26 @@ def restore(side: str, name: str, *, side_is_off: Callable[[str], bool]) -> Dict
         lock.release()
 
 
+def _exchange(new: str, db_path: str, aside: str) -> bool:
+    """``new`` becomes the database. what is there goes to ``aside`` with its
+    journal, and comes back if that fails. answers whether there was one"""
+    moved: List[str] = []
+    try:
+        for suffix in ("", "-wal", "-shm"):
+            if os.path.exists(db_path + suffix):
+                os.replace(db_path + suffix, aside + suffix)
+                moved.append(suffix)
+        os.replace(new, db_path)
+    except Exception as e:
+        for suffix in moved:
+            try:
+                os.replace(aside + suffix, db_path + suffix)
+            except OSError:
+                logger.error("restore: couldn't put %s%s back from %s", db_path, suffix, aside)
+        raise RuntimeError(f"The restore didn't finish, the database is as it was. ({e})") from e
+    return bool(moved)
+
+
 def _restore(side: str, name: str, *, side_is_off: Callable[[str], bool]) -> Dict[str, Any]:
     if not _fresh(side_is_off, side):
         raise PermissionError("Turn the side off first, then restore, then turn it back on.")
@@ -426,31 +436,23 @@ def _restore(side: str, name: str, *, side_is_off: Callable[[str], bool]) -> Dic
     src = find_backup(db_path, wanted)
     if not src or not backup_is_healthy(src):
         raise RuntimeError("That backup failed its integrity check, so nothing was changed.")
-    if not _fresh(side_is_off, side):
-        raise PermissionError("It was turned back on, so nothing was changed.")
-    if side == "audiobooks":
-        _audiobook_db_close()
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     aside = f"{db_path}.pre-restore_{stamp}"
-    moved: List[str] = []
     tmp = db_path + ".restoring"
     try:
-        _let_go(db_path)
-        for suffix in ("", "-wal", "-shm"):
-            if os.path.exists(db_path + suffix):
-                os.replace(db_path + suffix, aside + suffix)
-                moved.append(suffix)
-        shutil.copy2(src, tmp)
-        os.replace(tmp, db_path)
-    except Exception as e:
-        for suffix in moved:
-            try:
-                os.replace(aside + suffix, db_path + suffix)
-            except OSError:
-                logger.error("restore: couldn't put %s%s back from %s", db_path, suffix, aside)
+        try:
+            # it takes a while: before the exchange, not in the middle of it
+            shutil.copy2(src, tmp)
+        except Exception as e:
+            raise RuntimeError(f"The restore didn't finish, the database is as it was. ({e})") from e
+        if not _fresh(side_is_off, side):
+            raise PermissionError("It was turned back on, so nothing was changed.")
+        with _audiobook_db_away() if side == "audiobooks" else nullcontext():
+            _let_go(db_path)
+            moved = _exchange(tmp, db_path, aside)
+    finally:
         if os.path.exists(tmp):
             os.remove(tmp)
-        raise RuntimeError(f"The restore didn't finish, the database is as it was. ({e})") from e
     if side == "games":
         _games_db_reset()   # opens it and runs any newer schema steps
     try:

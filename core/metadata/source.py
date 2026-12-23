@@ -3224,7 +3224,11 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
             # (wire 3 fired: quarantine below overrides raw_album_artist)
         else:
             raw_album_artist = explicit_name
-            album_artists_for_collab = (
+            # the release's own list when it starts with this artist: a page
+            # and a wish hand over one name, and a retry that dropped the
+            # second album artist from the tags split the album in a media
+            # server that groups by them (#2974)
+            album_artists_for_collab = own_album_artists or (
                 [explicit_artist] if isinstance(explicit_artist, dict)
                 else [{"name": explicit_artist}]
             )

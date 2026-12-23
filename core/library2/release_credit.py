@@ -255,6 +255,34 @@ def album_of_release(conn: Any, provider: Optional[str], release_id: Any, title:
     return None
 
 
+def known_release(conn: Any, provider: Optional[str], release_id: Any, title: Any) -> Optional[Dict[str, Any]]:
+    """what the library knows of a release it holds, in a download's words:
+    ``artists`` (a person's word, else the provider's stored one, else whose
+    the album is filed as), ``release_date``, ``total_tracks`` and
+    ``album_type``. for the times the provider doesn't answer. None when the
+    release isn't here"""
+    album_id = album_of_release(conn, provider, release_id, title)
+    if album_id is None:
+        return None
+    album = conn.execute(
+        "SELECT al.title, al.release_date, al.year, al.expected_track_count, al.album_type, al.album_type_known,"
+        " ar.name AS artist_name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+        " WHERE al.id=?", (album_id,)).fetchone()
+    said = _stored(conn, album_id, PERSON, PERSON)
+    if said is None:
+        said = _stored(conn, album_id, str(provider), str(release_id))
+        if said and not _same_title(said.get("title"), album["title"]):
+            said = None
+    artists = [{"name": a["name"], **({"id": a["id"]} if a.get("id") else {})}
+               for a in (said or {}).get("artists") or ()]
+    return {
+        "artists": artists or [{"name": album["artist_name"]}],
+        "release_date": str(album["release_date"] or album["year"] or ""),
+        "total_tracks": int(album["expected_track_count"] or 0),
+        "album_type": album["album_type"] if album["album_type_known"] else None,
+    }
+
+
 def album_with_song(conn: Any, provider: Optional[str], release_id: Any, track_id: Any,
                     artist_id: Any = None) -> Optional[int]:
     """the library's album that holds this very song: it carries the provider's

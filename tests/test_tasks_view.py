@@ -270,6 +270,60 @@ def test_a_broken_source_leaves_the_rest(getters, monkeypatch):
     assert {s['service'] for s in payload['services']} >= {'musicbrainz', 'deezer'}
 
 
+# ── a side that's off for the whole server (#2973) ──
+
+@pytest.fixture
+def video_rows(getters, monkeypatch):
+    """the movies & tv rows alone, one idle and one at work"""
+    from core import sides
+    saved = sides._check
+    rows = {'idle': tasks._row(id='video-scan', label='Video library scan', side='video',
+                               group='Library', state='idle'),
+            'running': tasks._row(id='video-repair', label='Video maintenance', side='video',
+                                  group='Maintenance', state='running')}
+    asked = []
+
+    def scan(now):
+        asked.append('scan')
+        return [rows['idle'], rows['running']]
+
+    monkeypatch.setattr(tasks, '_SOURCES', (scan,))
+    monkeypatch.setattr(tasks, '_VIDEO_MODULES', {scan: 'core.sides'})
+    yield {'asked': asked, 'scan': scan}
+    sides.set_check(saved)
+
+
+def _ids():
+    return [r['id'] for r in tasks.collect()['tasks']]
+
+
+def test_a_side_thats_off_has_no_idle_rows(video_rows):
+    from core import sides
+    assert _ids() == ['video-scan', 'video-repair']
+    sides.set_check(lambda side: side == 'video')
+    # what is still finishing its last run is told, nothing else
+    assert _ids() == ['video-repair']
+    sides.set_check(lambda side: side == 'games')
+    assert _ids() == ['video-scan', 'video-repair']
+
+
+def test_looking_at_the_tasks_never_loads_an_off_side(video_rows, monkeypatch):
+    from core import sides
+    sides.set_check(lambda side: True)
+    monkeypatch.setattr(tasks, '_VIDEO_MODULES', {video_rows['scan']: 'core.video.never_loaded'})
+    assert _ids() == [] and video_rows['asked'] == []
+
+
+def test_every_video_source_names_the_module_it_reads():
+    for source in tasks._SOURCES:
+        body = inspect.getsource(source)
+        module = tasks._VIDEO_MODULES.get(source)
+        assert (module is not None) == ("side='video'" in body), source.__name__
+        if module:
+            package, name = module.rsplit('.', 1)
+            assert f'from {package} import {name}' in body or f'from {module} import' in body, module
+
+
 def test_analysis_child_status(monkeypatch):
     from core.sample import isolated
 

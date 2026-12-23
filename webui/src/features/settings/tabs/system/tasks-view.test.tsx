@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
@@ -114,6 +114,19 @@ describe('the Tasks pill', () => {
     expect(screen.getByText(/every outside service answering/)).toBeInTheDocument();
     fireEvent.click(within(row).getByRole('button', { name: 'Pause' }));
     await waitFor(() => expect(posts).toEqual(['/api/enrichment/deezer/pause']));
+  });
+
+  it('music and video are told apart only while both run (#2973)', async () => {
+    serve({ tasks: [task({})], services: [] });
+    render(<TasksView shown />);
+    await screen.findByText('Deezer');
+    expect(screen.getByRole('radiogroup', { name: 'Show' })).toBeInTheDocument();
+    cleanup();
+    window.SOULSYNC_SIDES_OFF = ['video'];
+    render(<TasksView shown />);
+    await screen.findByText('Deezer');
+    expect(screen.queryByRole('radiogroup', { name: 'Show' })).toBeNull();
+    delete window.SOULSYNC_SIDES_OFF;
   });
 
   it('a paused service says until when and resumes', async () => {

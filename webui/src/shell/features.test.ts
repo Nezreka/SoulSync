@@ -23,6 +23,7 @@ import {
   loadFeatures,
   resetSideMemory,
   saveFeatures,
+  showFeature,
 } from './features';
 import { NOTE_ID } from './hidden-page-note';
 
@@ -117,6 +118,48 @@ describe('the sidebar filter', () => {
     expect(calls).toEqual([['music', { force: true }]]);
     delete (window as { _switchAppSide?: unknown })._switchAppSide;
     document.body.removeAttribute('data-side');
+  });
+});
+
+describe('a side off for the whole server (#2973)', () => {
+  const answer = (off: string[], sidesOff: string[], pages: string[]) =>
+    server.use(
+      http.get('*/api/profiles/me/features', () =>
+        HttpResponse.json({ ...payload(off, pages), sides_off: sidesOff }),
+      ),
+    );
+
+  it('leaves the menu of someone who never hid it, from the first frame on', async () => {
+    answer([], ['video', 'podcasts'], ['podcasts', 'video-dashboard', 'video-chat']);
+    await loadFeatures();
+    expect(hidden('[data-page="podcasts"]')).toBe(true);
+    expect(hidden('.side-toggle')).toBe(true);
+    expect(isFeatureOn('podcasts')).toBe(false);
+    expect(isFeatureOn('discover')).toBe(true);
+    // the next page load starts with it gone
+    expect(JSON.parse(localStorage.getItem(FEATURES_CACHE_KEY)!).off).toEqual([
+      'video',
+      'podcasts',
+    ]);
+    // and it's back once the server's switch is
+    answer([], [], []);
+    await loadFeatures();
+    expect(hidden('[data-page="podcasts"]')).toBe(false);
+    expect(hidden('.side-toggle')).toBe(false);
+  });
+
+  it('never becomes their own pick when they show something else again', async () => {
+    const saved: unknown[] = [];
+    answer(['chat', 'tools'], ['video'], ['chat', 'tools', 'video-dashboard', 'video-chat']);
+    server.use(
+      http.post('*/api/profiles/me/features', async ({ request }) => {
+        saved.push(await request.json());
+        return HttpResponse.json({ ...payload(['tools'], ['tools']), sides_off: ['video'] });
+      }),
+    );
+    await loadFeatures();
+    await showFeature('chat');
+    expect(saved).toEqual([{ off: ['tools'] }]);
   });
 });
 
