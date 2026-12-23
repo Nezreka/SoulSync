@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import { usePromoVideo } from '../-discover.use-promo';
 import { PromoBanner } from './promo-banner';
 import { useReveal } from './pulse-banners';
@@ -25,17 +27,18 @@ export interface VideoRailProps {
 }
 
 function RailCard({ artist, videosOn }: { artist: RailArtist; videosOn: boolean }) {
+  const { t } = useTranslation();
   const promo = usePromoVideo(`rail-${artist.key}`, artist.name, null, artist.image, videosOn);
   return (
     <PromoBanner
       kind="rail"
       size="portrait"
-      eyebrow={artist.reason || 'For you'}
+      eyebrow={artist.reason || t('discover.videoRail.forYou', { defaultValue: 'For you' })}
       title={artist.name}
       art={artist.image}
       actions={
         <a className="dsc-pulse-btn" href={artist.href}>
-          View artist
+          {t('discover.videoRail.viewArtist', { defaultValue: 'View artist' })}
         </a>
       }
       glowRgb={promo.glowRgb}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import type { RecommendedArtist } from '../-discover.recommended';
@@ -11,12 +12,7 @@ import {
   recModalSource,
   recommendedMatches,
   recWatchlistClickable,
-  REC_MODAL_ADD_ALL,
-  REC_MODAL_SEARCH_PLACEHOLDER,
-  REC_MODAL_TITLE,
-  REC_WATCH_ADD_LABEL,
   recommendedIds,
-  REC_WATCH_ON_LABEL,
 } from '../-discover.recommended';
 import { FeedbackMenu } from './feedback-menu';
 
@@ -50,7 +46,7 @@ export interface RecommendedModalProps {
 
 export function RecommendedModal({
   artists,
-  title = REC_MODAL_TITLE,
+  title = i18nT('discover.recommendedModal.title', { defaultValue: 'Recommended Artists' }),
   source,
   cachedSource,
   watchingIds,
@@ -62,6 +58,7 @@ export function RecommendedModal({
   onAddAll,
 }: RecommendedModalProps) {
   const [query, setQuery] = useState('');
+  const { t } = useTranslation();
   // add all writes the watchlist too (#2209)
   const mayWatchAll = usePermNotOff('music.watchlist');
 
@@ -82,7 +79,7 @@ export function RecommendedModal({
           <button
             type="button"
             className="playlist-modal-close"
-            aria-label="Close"
+            aria-label={t('discover.recommendedModal.close', { defaultValue: 'Close' })}
             onClick={onClose}
           >
             ×
@@ -95,7 +92,9 @@ export function RecommendedModal({
                 type="text"
                 className="recommended-search-input"
                 id="recommended-search-input"
-                placeholder={REC_MODAL_SEARCH_PLACEHOLDER}
+                placeholder={t('discover.recommendedModal.searchPlaceholder', {
+                  defaultValue: 'Search recommended artists...',
+                })}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -108,7 +107,7 @@ export function RecommendedModal({
                 disabled={addingAll}
                 onClick={onAddAll}
               >
-                {REC_MODAL_ADD_ALL}
+                {t('discover.recommendedModal.addAll', { defaultValue: 'Add All to Watchlist' })}
               </button>
             ) : null}
           </div>
@@ -153,6 +152,7 @@ function ModalCard({
   onClose,
   onAddToWatchlist,
 }: ModalCardProps) {
+  const { t } = useTranslation();
   const [broken, setBroken] = useState(false);
   const [hidden, setHidden] = useState(false);
   const id = artist.artist_id ?? '';
@@ -181,8 +181,20 @@ function ModalCard({
           }
           data-artist-id={id}
           data-artist-name={name}
-          title={watching ? 'On watchlist' : 'Add to watchlist'}
-          aria-label={watching ? 'On watchlist' : 'Add to watchlist'}
+          title={
+            watching
+              ? t('discover.recommendedModal.onWatchlist', { defaultValue: 'On watchlist' })
+              : t('discover.recommendedModal.addToWatchlist', {
+                  defaultValue: 'Add to watchlist',
+                })
+          }
+          aria-label={
+            watching
+              ? t('discover.recommendedModal.onWatchlist', { defaultValue: 'On watchlist' })
+              : t('discover.recommendedModal.addToWatchlist', {
+                  defaultValue: 'Add to watchlist',
+                })
+          }
           disabled={!clickable || watching}
           onClick={(e) => {
             e.stopPropagation();
@@ -200,7 +212,13 @@ function ModalCard({
             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
             <circle cx="12" cy="12" r="3" />
           </svg>
-          <span className="sr-only">{watching ? REC_WATCH_ON_LABEL : REC_WATCH_ADD_LABEL}</span>
+          <span className="sr-only">
+            {watching
+              ? t('discover.recommendedModal.watchingSr', { defaultValue: 'Watching' })
+              : t('discover.recommendedModal.addWatchlistSr', {
+                  defaultValue: 'Add to Watchlist',
+                })}
+          </span>
         </button>
       ) : null}
       {name ? (

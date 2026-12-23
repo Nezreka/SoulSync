@@ -30,6 +30,8 @@
  *      renders an empty grid. Your Albums' search does reset (1342).
  */
 
+import { t as i18nT } from '@/i18n';
+
 // ── The artist info modal (5356) ────────────────────────────────────────────
 
 /** `setTimeout(() => controller.abort(), 8000)` (5413). */
@@ -90,15 +92,20 @@ export interface MatchBadge {
  * "we hold an id", in the modal it means "we resolved this artist there".
  */
 export function infoMatchBadges(pool: ArtistPool): MatchBadge[] {
+  const matchedOn = (source: string) =>
+    i18nT('discover.yourArtists.matchedOn', {
+      defaultValue: 'Matched on {{source}}',
+      source,
+    });
   const badges: MatchBadge[] = [];
   if (pool.spotify_artist_id)
-    badges.push({ key: 'spotify', fallback: 'SP', title: 'Matched on Spotify' });
+    badges.push({ key: 'spotify', fallback: 'SP', title: matchedOn('Spotify') });
   if (pool.itunes_artist_id)
-    badges.push({ key: 'itunes', fallback: 'IT', title: 'Matched on Apple Music' });
+    badges.push({ key: 'itunes', fallback: 'IT', title: matchedOn('Apple Music') });
   if (pool.deezer_artist_id)
-    badges.push({ key: 'deezer', fallback: 'Dz', title: 'Matched on Deezer' });
+    badges.push({ key: 'deezer', fallback: 'Dz', title: matchedOn('Deezer') });
   if (pool.discogs_artist_id)
-    badges.push({ key: 'discogs', fallback: 'DC', title: 'Matched on Discogs' });
+    badges.push({ key: 'discogs', fallback: 'DC', title: matchedOn('Discogs') });
   return badges;
 }
 
@@ -193,7 +200,9 @@ export const RELATED_MAX = 12;
  * showing map adjacency, which is a weaker claim and gets a weaker label.
  */
 export function relatedLabel(onWatchlist: boolean | number | undefined): string {
-  return onWatchlist ? 'Similar Artists' : 'Connected To';
+  return onWatchlist
+    ? i18nT('discover.yourArtists.similarArtists', { defaultValue: 'Similar Artists' })
+    : i18nT('discover.yourArtists.connectedTo', { defaultValue: 'Connected To' });
 }
 
 export function relatedVisible(related: RelatedArtist[]): RelatedArtist[] {
@@ -211,12 +220,18 @@ export function relatedIsWatchlist(r: RelatedArtist): boolean {
 
 /** Footer button label (5491-5493). */
 export function infoWatchButtonLabel(onWatchlist: boolean | number | undefined): string {
-  return onWatchlist ? 'Remove from Watchlist' : 'Add to Watchlist';
+  return onWatchlist
+    ? i18nT('discover.yourArtists.removeFromWatchlistButton', {
+        defaultValue: 'Remove from Watchlist',
+      })
+    : i18nT('discover.yourArtists.addToWatchlistButton', { defaultValue: 'Add to Watchlist' });
 }
 
 /** What the button says AFTER it is clicked, before it disables (5492-5493). */
 export function infoWatchButtonDone(onWatchlist: boolean | number | undefined): string {
-  return onWatchlist ? 'Done' : 'Added!';
+  return onWatchlist
+    ? i18nT('discover.yourArtists.watchButtonDone', { defaultValue: 'Done' })
+    : i18nT('discover.yourArtists.watchButtonAdded', { defaultValue: 'Added!' });
 }
 
 // ── The watchlist toggle (5513) ─────────────────────────────────────────────
@@ -262,8 +277,20 @@ export function watchlistToast(
   artistName: string,
 ): { message: string; level: 'info' | 'success' } {
   return isWatched
-    ? { message: `Removed ${artistName} from watchlist`, level: 'info' }
-    : { message: `Added ${artistName} to watchlist`, level: 'success' };
+    ? {
+        message: i18nT('discover.yourArtists.removedFromWatchlistToast', {
+          defaultValue: 'Removed {{artist}} from watchlist',
+          artist: artistName,
+        }),
+        level: 'info',
+      }
+    : {
+        message: i18nT('discover.yourArtists.addedToWatchlistToast', {
+          defaultValue: 'Added {{artist}} to watchlist',
+          artist: artistName,
+        }),
+        level: 'success',
+      };
 }
 
 /** The eye icon's fill follows the state (5526, 5542). */
@@ -305,7 +332,10 @@ export function artistsRefreshSettled(
 }
 
 export function artistsRefreshToast(total: number): string {
-  return `Found ${total} artists from your services`;
+  return i18nT('discover.yourArtists.refreshToast', {
+    count: total,
+    defaultValue: 'Found {{count}} artists from your services',
+  });
 }
 
 // ── The sources modal (5608) ────────────────────────────────────────────────
@@ -350,8 +380,13 @@ export function artistSourcesSavePayload(enabled: string[]): {
 
 /** `Artists you follow on ${names}` (5708) — ' and ', matching the subtitle. */
 export function savedArtistSourcesSubtitle(enabled: string[]): string {
-  const names = enabled.map((s) => ORIGIN_NAMES[s] || s).join(' and ');
-  return `Artists you follow on ${names}`;
+  const names = enabled
+    .map((s) => ORIGIN_NAMES[s] || s)
+    .join(i18nT('discover.yourArtists.listAnd', { defaultValue: ' and ' }));
+  return i18nT('discover.yourArtists.subtitle', {
+    defaultValue: 'Artists you follow on {{sources}}',
+    sources: names,
+  });
 }
 
 // ── The all-artists modal (5718) ────────────────────────────────────────────
@@ -367,14 +402,34 @@ export type ArtistsModalSort = 'name' | 'recent' | 'source';
 
 /** The sort options in their rendered order (5746-5748). */
 export const ARTISTS_MODAL_SORTS: { value: ArtistsModalSort; label: string }[] = [
-  { value: 'name', label: 'A-Z' },
-  { value: 'recent', label: 'Recently Added' },
-  { value: 'source', label: 'By Source' },
+  {
+    value: 'name',
+    get label() {
+      return i18nT('discover.yourArtists.sortAZ', { defaultValue: 'A-Z' });
+    },
+  },
+  {
+    value: 'recent',
+    get label() {
+      return i18nT('discover.yourArtists.sortRecentlyAdded', { defaultValue: 'Recently Added' });
+    },
+  },
+  {
+    value: 'source',
+    get label() {
+      return i18nT('discover.yourArtists.sortBySource', { defaultValue: 'By Source' });
+    },
+  },
 ];
 
 /** The filter pills (5739-5743). The empty id is "All". */
 export const ARTISTS_MODAL_FILTERS: { source: string; label: string }[] = [
-  { source: '', label: 'All' },
+  {
+    source: '',
+    get label() {
+      return i18nT('discover.yourArtists.filterAll', { defaultValue: 'All' });
+    },
+  },
   { source: 'spotify', label: 'Spotify' },
   { source: 'tidal', label: 'Tidal' },
   { source: 'lastfm', label: 'Last.fm' },
@@ -434,7 +489,10 @@ export function artistsModalQuery(state: ArtistsModalState): Record<string, stri
 }
 
 export function artistsModalSubtitle(total: number): string {
-  return `${total} artists matched`;
+  return i18nT('discover.yourArtists.modalSubtitle', {
+    count: total,
+    defaultValue: '{{count}} artists matched',
+  });
 }
 
 export interface ArtistsModalPager {
@@ -453,6 +511,10 @@ export function artistsModalPager(total: number, page: number): ArtistsModalPage
     totalPages,
     prevDisabled: page <= 1,
     nextDisabled: page >= totalPages,
-    label: `Page ${page} of ${totalPages}`,
+    label: i18nT('discover.yourArtists.modalPaginationLabel', {
+      defaultValue: 'Page {{page}} of {{totalPages}}',
+      page,
+      totalPages,
+    }),
   };
 }

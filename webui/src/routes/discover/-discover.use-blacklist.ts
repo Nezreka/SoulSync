@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { BlacklistEntry, BlacklistSearchArtist } from './-discover.blacklist';
 
 import {
-  BLACKLIST_BLOCK_ERROR,
   BLACKLIST_SEARCH_DEBOUNCE_MS,
   BLACKLIST_SEARCH_URL,
   BLACKLIST_URL,
@@ -135,7 +136,12 @@ export function useBlacklist(onToast: (toast: BlacklistToast) => void): Blacklis
         setResults(null);
         void loadList();
       } catch {
-        toastRef.current({ message: BLACKLIST_BLOCK_ERROR, level: 'error' });
+        toastRef.current({
+          message: i18nT('discover.blacklist.blockError', {
+            defaultValue: 'Error blocking artist',
+          }),
+          level: 'error',
+        });
       }
     },
     [loadList],
@@ -153,7 +159,12 @@ export function useBlacklist(onToast: (toast: BlacklistToast) => void): Blacklis
         });
         void loadList();
       } catch {
-        toastRef.current({ message: 'Error unblocking artist', level: 'error' });
+        toastRef.current({
+          message: i18nT('discover.blacklist.unblockError', {
+            defaultValue: 'Error unblocking artist',
+          }),
+          level: 'error',
+        });
       }
     },
     [loadList],

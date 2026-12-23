@@ -35,6 +35,8 @@ SOURCE_LANGUAGE = "en"
 
 # web_server installs its own resolver (profile language, then the cookie)
 _REQUEST_RESOLVER: Optional[Callable[[], str]] = None
+# and where this request's instance packs live — its config dir
+_REQUEST_CONFIG_RESOLVER: Optional[Callable[[], Optional[Path]]] = None
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 BUILTIN_ROOT = _REPO_ROOT / "webui" / "src" / "i18n" / "locales"
@@ -452,6 +454,19 @@ def translate(lang: str, key: str, profile_id: Optional[int] = None,
     return _fill(value, params)
 
 
+def tr(key: str, **params: Any) -> str:
+    """`translate` in the language of the current request.
+
+    For server-side text that never passes through the React catalogs: mix
+    names, recommendation reasons, feed group labels. Outside a request (a
+    worker, a script) it resolves English, the source language. The config dir
+    the web server uses backs the lookup, so an instance pack is honoured. A
+    *personal* pack (per profile) is not: the request resolver carries only the
+    language, exactly like the page bundle.
+    """
+    return translate(request_language(), key, config_dir=request_config_dir(), **params)
+
+
 def set_request_language_resolver(resolver: Callable[[], str]) -> None:
     """Hand the app's own "which language is this request" to the catalog layer.
 
@@ -460,6 +475,23 @@ def set_request_language_resolver(resolver: Callable[[], str]) -> None:
     """
     global _REQUEST_RESOLVER
     _REQUEST_RESOLVER = resolver
+
+
+def set_request_config_resolver(resolver: Callable[[], Optional[Path]]) -> None:
+    """Hand the app's config dir to the catalog layer (`tr()` looks packs up there)."""
+    global _REQUEST_CONFIG_RESOLVER
+    _REQUEST_CONFIG_RESOLVER = resolver
+
+
+def request_config_dir() -> Optional[Path]:
+    """The config dir behind the current request, None when the app never set one."""
+    if _REQUEST_CONFIG_RESOLVER is None:
+        return None
+    try:
+        return _REQUEST_CONFIG_RESOLVER()
+    except Exception as exc:            # a lookup never breaks a request
+        logger.debug("i18n: request config dir lookup failed: %s", exc)
+        return None
 
 
 def request_language(default: str = SOURCE_LANGUAGE) -> str:

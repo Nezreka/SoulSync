@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import type { ArtMapNode } from '../-discover.artist-map';
@@ -145,6 +146,7 @@ export function ArtMapContextMenuView({
   onClose,
   buildDetailPath,
 }: ArtMapContextMenuViewProps) {
+  const { t } = useTranslation();
   // no watchlist part, no watch item in the menu (#2209)
   const mayWatch = usePermNotOff('music.watchlist');
   // Closes on the NEXT click anywhere, once. The vanilla delays binding by a
@@ -185,7 +187,7 @@ export function ArtMapContextMenuView({
           if (menu.hasId) onArtistInfo(node);
         }}
       >
-        <span>ⓘ</span> Artist Info
+        <span>ⓘ</span> {t('discover.artistMap.contextArtistInfo', { defaultValue: 'Artist Info' })}
       </button>
 
       <a
@@ -199,7 +201,8 @@ export function ArtMapContextMenuView({
         }
         onClick={onClose}
       >
-        <span>💿</span> View Discography
+        <span>💿</span>{' '}
+        {t('discover.artistMap.contextViewDiscography', { defaultValue: 'View Discography' })}
       </a>
 
       {mayWatch ? (
@@ -221,6 +224,7 @@ export function ArtMapContextMenuView({
 // ── The shortcuts sheet ──────────────────────────────────────────────────────
 
 export function ArtMapShortcutsModal({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   return (
     <div
       id="artmap-shortcuts-overlay"
@@ -232,8 +236,13 @@ export function ArtMapShortcutsModal({ onClose }: { onClose: () => void }) {
     >
       <div className="artmap-shortcuts-modal">
         <div className="artmap-shortcuts-header">
-          <h3>Keyboard Shortcuts</h3>
-          <button type="button" className="watch-all-close" aria-label="Close" onClick={onClose}>
+          <h3>{t('discover.artistMap.shortcutsTitle', { defaultValue: 'Keyboard Shortcuts' })}</h3>
+          <button
+            type="button"
+            className="watch-all-close"
+            aria-label={t('discover.artistMap.close', { defaultValue: 'Close' })}
+            onClick={onClose}
+          >
             ×
           </button>
         </div>
@@ -274,15 +283,16 @@ export function ArtMapSearchResults({
   state: ArtMapSearchState;
   onExplore: (name: string) => void;
 }) {
+  const { t } = useTranslation();
   if (state.kind === 'hidden') return null;
 
   const message =
     state.kind === 'searching'
-      ? 'Searching…'
+      ? t('discover.artistMap.searchSearching', { defaultValue: 'Searching…' })
       : state.kind === 'empty'
-        ? 'No artists found'
+        ? t('discover.artistMap.searchEmpty', { defaultValue: 'No artists found' })
         : state.kind === 'failed'
-          ? 'Search failed — try again'
+          ? t('discover.artistMap.searchFailed', { defaultValue: 'Search failed — try again' })
           : null;
 
   return (
@@ -304,7 +314,9 @@ export function ArtMapSearchResults({
           >
             <span className="artist-map-search-type similar">○</span>
             {a.name}
-            <span className="artist-map-search-go">Explore →</span>
+            <span className="artist-map-search-go">
+              {t('discover.artistMap.searchExploreGo', { defaultValue: 'Explore →' })}
+            </span>
           </button>
         ))
       )}

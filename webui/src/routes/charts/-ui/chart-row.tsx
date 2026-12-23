@@ -4,6 +4,7 @@
 import { useState } from 'react';
 
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useMusicGet } from '@/platform/shell/download-rights';
 
 import { type ChartRow, moveLabel, moveTone } from '../-charts.api';
@@ -13,9 +14,18 @@ import s from './charts.module.css';
 
 export function moveTitle(row: ChartRow): string {
   const tone = moveTone(row.move);
-  if (tone === 'new') return row.move === 'back' ? 'Back on the chart' : 'New on the chart';
-  if (tone === 'same') return row.move === 0 ? 'No change since yesterday' : 'First day we have';
-  return `${tone === 'up' ? 'Up' : 'Down'} ${Math.abs(Number(row.move))} since yesterday`;
+  if (tone === 'new')
+    return row.move === 'back'
+      ? i18nT('charts.row.titleBack', { defaultValue: 'Back on the chart' })
+      : i18nT('charts.row.titleNew', { defaultValue: 'New on the chart' });
+  if (tone === 'same')
+    return row.move === 0
+      ? i18nT('charts.row.titleSame', { defaultValue: 'No change since yesterday' })
+      : i18nT('charts.row.titleFirst', { defaultValue: 'First day we have' });
+  const count = Math.abs(Number(row.move));
+  return tone === 'up'
+    ? i18nT('charts.row.titleUp', { count, defaultValue: 'Up {{count}} since yesterday' })
+    : i18nT('charts.row.titleDown', { count, defaultValue: 'Down {{count}} since yesterday' });
 }
 
 export function Move({ row }: { row: ChartRow }) {
@@ -29,13 +39,19 @@ export function Move({ row }: { row: ChartRow }) {
 
 /** a quiet check for owned, nothing for missing (the header counts those) */
 export function Owned({ row }: { row: ChartRow }) {
+  const { t } = useTranslation();
   if (row.owned !== true) return null;
   return (
-    <span className={s.owned} title="In your library">
+    <span
+      className={s.owned}
+      title={t('charts.row.inLibrary', { defaultValue: 'In your library' })}
+    >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M3.5 8.5l3 3 6-7" />
       </svg>
-      <span className={s.srOnly}>In your library</span>
+      <span className={s.srOnly}>
+        {t('charts.row.inLibrary', { defaultValue: 'In your library' })}
+      </span>
     </span>
   );
 }
@@ -51,6 +67,7 @@ export function Art({
   onPlay?: () => void;
   lazy?: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <span className={`${s.art} ${className}`}>
       {row.image ? (
@@ -62,7 +79,10 @@ export function Art({
         <button
           type="button"
           className={s.play}
-          aria-label={`Play ${row.title}`}
+          aria-label={t('charts.row.playItem', {
+            title: row.title,
+            defaultValue: 'Play {{title}}',
+          })}
           onClick={(e) => {
             e.stopPropagation();
             onPlay();
@@ -86,6 +106,7 @@ export function Art({
  * goes through the modal, which matches it first.
  */
 export function ChartSongActions({ row, className }: { row: ChartRow; className?: string }) {
+  const { t } = useTranslation();
   const { verb, asksFirst, cantRequest } = useMusicGet();
   // per row: one post at a time, and a song already added says so
   const [wish, setWish] = useState<'idle' | 'pending' | 'done'>('idle');
@@ -95,11 +116,15 @@ export function ChartSongActions({ row, className }: { row: ChartRow; className?
   const wishVerb =
     wish === 'done'
       ? asksFirst
-        ? 'Requested'
-        : 'In wishlist'
+        ? t('charts.row.wishRequested', { defaultValue: 'Requested' })
+        : t('charts.row.wishInWishlist', { defaultValue: 'In wishlist' })
       : asksFirst
-        ? 'Request'
-        : 'Add to wishlist';
+        ? t('charts.row.wishRequest', { defaultValue: 'Request' })
+        : t('charts.row.wishAdd', { defaultValue: 'Add to wishlist' });
+  const verbLabel =
+    verb === 'Request'
+      ? t('charts.row.verbRequest', { defaultValue: 'Request' })
+      : t('charts.row.verbDownload', { defaultValue: 'Download' });
   return (
     <span className={className ? `${s.rowActions} ${className}` : s.rowActions}>
       <AddToPlaylistButton
@@ -118,7 +143,11 @@ export function ChartSongActions({ row, className }: { row: ChartRow; className?
           type="button"
           className={s.action}
           title={wishVerb}
-          aria-label={`${wishVerb} ${row.title}`}
+          aria-label={t('charts.row.actionOnTrack', {
+            action: wishVerb,
+            title: row.title,
+            defaultValue: '{{action}} {{title}}',
+          })}
           aria-busy={wish === 'pending' || undefined}
           disabled={wish !== 'idle'}
           data-done={wish === 'done' ? '' : undefined}
@@ -138,8 +167,12 @@ export function ChartSongActions({ row, className }: { row: ChartRow; className?
         <button
           type="button"
           className={s.action}
-          title={verb}
-          aria-label={`${verb} ${row.title}`}
+          title={verbLabel}
+          aria-label={t('charts.row.actionOnTrack', {
+            action: verbLabel,
+            title: row.title,
+            defaultValue: '{{action}} {{title}}',
+          })}
           onClick={(e) => {
             e.stopPropagation();
             // the modal reopens a running download of this song, never a second
@@ -164,6 +197,7 @@ export function ChartRowView({
   kind: 'songs' | 'albums';
   onPlay?: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <li className={s.row} data-chart-row={row.rank} data-owned={row.owned ? '' : undefined}>
       <span className={s.rankCol}>
@@ -180,12 +214,25 @@ export function ChartRowView({
       </span>
       <span className={s.badges}>
         {row.days_at_1 > 1 ? (
-          <span className={s.chip} title="Days at #1 in the last two weeks">
-            #1 for {row.days_at_1} days
+          <span
+            className={s.chip}
+            title={t('charts.row.daysAtOneTitle', {
+              defaultValue: 'Days at #1 in the last two weeks',
+            })}
+          >
+            {t('charts.row.daysAtOne', {
+              count: row.days_at_1,
+              defaultValue: '#1 for {{count}} days',
+            })}
           </span>
         ) : row.peak < row.rank ? (
-          <span className={s.chip} title="Its best place in the last 30 days">
-            Peak {row.peak}
+          <span
+            className={s.chip}
+            title={t('charts.row.peakTitle', {
+              defaultValue: 'Its best place in the last 30 days',
+            })}
+          >
+            {t('charts.row.peak', { peak: row.peak, defaultValue: 'Peak {{peak}}' })}
           </span>
         ) : null}
         <Owned row={row} />

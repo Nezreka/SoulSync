@@ -14,7 +14,9 @@
  * the deletion of the tab path around them.
  */
 
-import { MIX_ACTION_DOWNLOAD, MIX_ACTION_SYNC, type DiscoverMix } from './-discover.mixes';
+import { t as i18nT } from '@/i18n';
+
+import type { DiscoverMix } from './-discover.mixes';
 
 export const DECADES_AVAILABLE_URL = '/api/discover/decades/available';
 
@@ -26,11 +28,17 @@ export const DECADE_NO_TRACKS = 'No tracks available for this decade';
 
 /** `${year}s Classics` — the playlist name AND the mix subtitle (2667, 2758). */
 export function decadeClassicsName(year: number | string): string {
-  return `${year}s Classics`;
+  return i18nT('discover.decadeShelf.classicsName', {
+    defaultValue: '{{year}}s Classics',
+    year,
+  });
 }
 
 export function decadeSyncCompleteToast(year: number | string): string {
-  return `${decadeClassicsName(year)} sync complete!`;
+  return i18nT('discover.decadeShelf.syncCompleteToast', {
+    defaultValue: '{{name}} sync complete!',
+    name: decadeClassicsName(year),
+  });
 }
 
 /**
@@ -109,11 +117,16 @@ export function decadeMix(d: AvailableDecade): DiscoverMix {
     statusBase: decadeStatusBase(year),
     actions: [
       {
-        label: MIX_ACTION_DOWNLOAD,
+        label: i18nT('discover.mixes.actionDownload', { defaultValue: 'Download' }),
         closeFirst: true,
         onclick: `openDownloadModalForDecade(${year})`,
       },
-      { label: MIX_ACTION_SYNC, primary: true, isSync: true, onclick: `startDecadeSync(${year})` },
+      {
+        label: i18nT('discover.mixes.actionSync', { defaultValue: 'Sync' }),
+        primary: true,
+        isSync: true,
+        onclick: `startDecadeSync(${year})`,
+      },
     ],
   };
 }

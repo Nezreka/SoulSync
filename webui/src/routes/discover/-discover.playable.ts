@@ -9,6 +9,8 @@
  * page's structural edge over every discovery tool that only downloads.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { normalizeTrack } from './-discover.helpers';
 
 export interface PlayableResolution {
@@ -19,6 +21,14 @@ export interface PlayableResolution {
 }
 
 export function toPlayablePairs(tracks: unknown[]): { artist: string; title: string }[] {
+  // The fallbacks are translated, so compare against the translated sentinel —
+  // and against the English one too: a payload may carry that literal itself.
+  const unknownArtist = i18nT('discover.helpers.unknownArtist', {
+    defaultValue: 'Unknown Artist',
+  });
+  const unknownTrack = i18nT('discover.helpers.unknownTrack', { defaultValue: 'Unknown Track' });
+  const isUnknownArtist = (value: string) => value === unknownArtist || value === 'Unknown Artist';
+  const isUnknownTrack = (value: string) => value === unknownTrack || value === 'Unknown Track';
   return (tracks || []).map((t) => {
     const n = normalizeTrack(t as never);
     // normalizeTrack speaks the pool/spotify shapes (name/artists/track_name);
@@ -26,8 +36,8 @@ export function toPlayablePairs(tracks: unknown[]): { artist: string; title: str
     // fall back to those before settling for Unknown
     const raw = (t ?? {}) as { title?: string; artist?: string };
     return {
-      artist: n.artist !== 'Unknown Artist' ? n.artist : raw.artist || n.artist,
-      title: n.name !== 'Unknown Track' ? n.name : raw.title || n.name,
+      artist: isUnknownArtist(n.artist) ? raw.artist || n.artist : n.artist,
+      title: isUnknownTrack(n.name) ? raw.title || n.name : n.name,
     };
   });
 }
@@ -101,17 +111,32 @@ async function resolveAndPlay(
 ): Promise<PlayOutcome> {
   if (!intent.isCurrent()) return 'superseded';
   if (!playerBridgeAvailable()) {
-    window.showToast?.('The player is not available on this page', 'error');
+    window.showToast?.(
+      i18nT('discover.playable.playerUnavailable', {
+        defaultValue: 'The player is not available on this page',
+      }),
+      'error',
+    );
     return 'unsupported';
   }
   const res = await resolveMixPlayable(tracks);
   if (!intent.isCurrent()) return 'superseded';
   if (res === null) {
-    window.showToast?.('Could not check your library right now', 'error');
+    window.showToast?.(
+      i18nT('discover.playable.libraryCheckFailed', {
+        defaultValue: 'Could not check your library right now',
+      }),
+      'error',
+    );
     return 'failed';
   }
   if (res.queueRows.length === 0) {
-    window.showToast?.('This mix has no playable track metadata', 'info');
+    window.showToast?.(
+      i18nT('discover.playable.noMetadata', {
+        defaultValue: 'This mix has no playable track metadata',
+      }),
+      'info',
+    );
     return 'empty';
   }
   try {
@@ -120,16 +145,29 @@ async function resolveAndPlay(
     if (result?.status === 'skipped') {
       // The first track could not play and the queue moved on. That is not a
       // failure, and the player has already said which track it skipped.
-      window.showToast?.('Skipped a track that would not play. Playing the next one.', 'info');
+      window.showToast?.(
+        i18nT('discover.playable.skippedTrack', {
+          defaultValue: 'Skipped a track that would not play. Playing the next one.',
+        }),
+        'info',
+      );
       return 'played';
     }
     if (result?.status !== 'played') {
-      window.showToast?.('Playback could not start. Try again.', 'error');
+      window.showToast?.(
+        i18nT('discover.playable.playbackFailedRetry', {
+          defaultValue: 'Playback could not start. Try again.',
+        }),
+        'error',
+      );
       return 'failed';
     }
   } catch {
     if (!intent.isCurrent()) return 'superseded';
-    window.showToast?.('Playback could not start', 'error');
+    window.showToast?.(
+      i18nT('discover.playable.playbackFailed', { defaultValue: 'Playback could not start' }),
+      'error',
+    );
     return 'failed';
   }
   const [message, level] = say(res);
@@ -152,8 +190,22 @@ export async function playMixNow(
     (res) => {
       const missing = Math.max(0, res.total - res.matched);
       return res.matched === res.total
-        ? [`Playing all ${res.matched} tracks`, 'success']
-        : [`Queued ${res.total} tracks, ${missing} will download first`, 'success'];
+        ? [
+            i18nT('discover.playable.playingAll', {
+              count: res.matched,
+              defaultValue: 'Playing all {{count}} tracks',
+            }),
+            'success',
+          ]
+        : [
+            i18nT('discover.playable.queuedMissing', {
+              count: res.total,
+              total: res.total,
+              missing,
+              defaultValue: 'Queued {{total}} tracks, {{missing}} will download first',
+            }),
+            'success',
+          ];
     },
     intent,
   );
@@ -171,5 +223,13 @@ export async function playTrackNow(
   label: string,
   intent = beginPlayIntent(),
 ): Promise<PlayOutcome> {
-  return resolveAndPlay([track], label, () => [`Playing ${label}`, 'success'], intent);
+  return resolveAndPlay(
+    [track],
+    label,
+    () => [
+      i18nT('discover.playable.playingTrack', { defaultValue: 'Playing {{label}}', label }),
+      'success',
+    ],
+    intent,
+  );
 }

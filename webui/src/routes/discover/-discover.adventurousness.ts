@@ -10,6 +10,8 @@
  * global default from the Settings slider (`discover.adventurousness`).
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** `{ value: 0.3, ... }` (30) — the dial starts at Balanced, not at 0. */
 export const ADV_DEFAULT_VALUE = 0.3;
 
@@ -36,10 +38,18 @@ export const ADV_ENDPOINT = '/api/discover/adventurousness';
  * "Adventurous" and not "Balanced".
  */
 export function advState(v: number): string {
-  if (v < 0.12) return 'Playing it safe';
-  if (v < 0.4) return 'Balanced';
-  if (v < 0.7) return 'Adventurous';
-  return 'Deep cuts only';
+  if (v < 0.12) {
+    return i18nT('discover.adventurousnessData.playingItSafe', {
+      defaultValue: 'Playing it safe',
+    });
+  }
+  if (v < 0.4) {
+    return i18nT('discover.adventurousnessData.balanced', { defaultValue: 'Balanced' });
+  }
+  if (v < 0.7) {
+    return i18nT('discover.adventurousnessData.adventurous', { defaultValue: 'Adventurous' });
+  }
+  return i18nT('discover.adventurousnessData.deepCutsOnly', { defaultValue: 'Deep cuts only' });
 }
 
 /**

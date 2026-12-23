@@ -9,6 +9,8 @@
  * are reached through a host, the same shape the map's interaction layer uses.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import {
   type ArtistWebState,
   type WebGraph,
@@ -327,7 +329,9 @@ export function webDiscoveryIsEmpty(lens: WebLens, order: number): boolean {
 
 /** The sidebar's heading follows the lens (6860). */
 export function webSidebarHeading(lens: WebLens): string {
-  return lens === 'community' ? 'Communities' : 'Genres';
+  return lens === 'community'
+    ? i18nT('discover.artistWeb.sidebarCommunities', { defaultValue: 'Communities' })
+    : i18nT('discover.artistWeb.sidebarGenres', { defaultValue: 'Genres' });
 }
 
 // ── Search ───────────────────────────────────────────────────────────────────
@@ -460,14 +464,33 @@ export function webTooltip(
       if (attr.kind === 'similarity') conn++;
     });
   }
-  const noun = kind === 'genre' ? 'artist' : 'connection';
   const cached = a.artistId != null ? thumbCache[a.artistId as string] : undefined;
   const imgSrc = kind === 'discovery' ? ((a.image_url as string) ?? null) : cached || null;
+  let connectionText = '';
+  if (conn) {
+    connectionText =
+      kind === 'genre'
+        ? i18nT('discover.artistWeb.tooltipGenreConnections', {
+            count: conn,
+            defaultValue: '{{count}} artists',
+            defaultValue_one: '{{count}} artist',
+          })
+        : i18nT('discover.artistWeb.tooltipConnections', {
+            count: conn,
+            defaultValue: '{{count}} connections',
+            defaultValue_one: '{{count}} connection',
+          });
+  }
   return {
     label: (a.label as string) || '',
-    badge: kind === 'discovery' ? 'To discover' : kind === 'genre' ? 'Genre' : '',
+    badge:
+      kind === 'discovery'
+        ? i18nT('discover.artistWeb.tooltipBadgeDiscovery', { defaultValue: 'To discover' })
+        : kind === 'genre'
+          ? i18nT('discover.artistWeb.tooltipBadgeGenre', { defaultValue: 'Genre' })
+          : '',
     connections: conn,
-    connectionText: conn ? `${conn} ${noun}${conn === 1 ? '' : 's'}` : '',
+    connectionText,
     genre: (a.primaryGenre as string) || '',
     imageUrl: imgSrc,
     needsThumb:
@@ -548,12 +571,19 @@ export function webClearPath(): void {
 
 /** `Start: <b>Aphex Twin</b> — now click a second artist.` (7726). */
 export function webPathStartHint(label: string): string {
-  return `Start: <b>${label}</b> — now click a second artist.`;
+  return i18nT('discover.artistWeb.pathStartHint', {
+    defaultValue: 'Start: <b>{{label}}</b> — now click a second artist.',
+    label,
+  });
 }
 
 /** `No similarity path between <b>A</b> and <b>B</b>.` (7732). */
 export function webPathNoneHint(from: string, to: string): string {
-  return `No similarity path between <b>${from}</b> and <b>${to}</b>.`;
+  return i18nT('discover.artistWeb.pathNoneHint', {
+    defaultValue: 'No similarity path between <b>{{from}}</b> and <b>{{to}}</b>.',
+    from,
+    to,
+  });
 }
 
 // ── Preview + watchlist + expand ─────────────────────────────────────────────
@@ -614,7 +644,11 @@ export function webCountKinds(graph: WebGraph): { owned: number; discovery: numb
 
 /** `12 of your artists · 340 to discover` (8191). */
 export function webDiscoveryStats(owned: number, discovery: number): string {
-  return `${owned} of your artists · ${discovery} to discover`;
+  return i18nT('discover.artistWeb.discoveryStats', {
+    defaultValue: '{{owned}} of your artists · {{discovery}} to discover',
+    owned,
+    discovery,
+  });
 }
 
 // ── The genre filter ─────────────────────────────────────────────────────────
@@ -652,7 +686,9 @@ export function webGenreRows(
 
 /** The edge button's label follows the declutter state (8270). */
 export function webEdgeButtonLabel(declutter: boolean): string {
-  return declutter ? 'Strong' : 'Edges';
+  return declutter
+    ? i18nT('discover.artistWeb.edgeButtonStrong', { defaultValue: 'Strong' })
+    : i18nT('discover.artistWeb.edgeButtonEdges', { defaultValue: 'Edges' });
 }
 
 // ── The host ─────────────────────────────────────────────────────────────────

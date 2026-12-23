@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import type { HeroWatchlistButton, WatchAllPhase } from '../-discover.hero';
@@ -13,13 +14,7 @@ import {
   heroPopularityWords,
   heroShowsPopularity,
   heroWatchlistLabel,
-  HERO_EMPTY_SUBTITLE,
-  HERO_WATCHLIST_SUBTITLE,
-  HERO_EMPTY_TITLE,
-  HERO_LOADING_SUBTITLE,
-  HERO_LOADING_TITLE,
   watchAllState,
-  WATCH_ALL_IDLE,
   heroIds,
 } from '../-discover.hero';
 import { BackdropVideo } from './backdrop-video';
@@ -99,12 +94,15 @@ export interface DiscoverHeroProps {
 
 /** the reason line, with the artists it names set apart from the words around them. */
 function HeroReason({ artist }: { artist: DiscoverHeroArtist }) {
+  const { t } = useTranslation();
   const parts = explanationParts(artist.explanation);
   if (!parts) {
     return (
       <>
         {explanationLine(artist.explanation) ||
-          (artist.is_watchlist ? HERO_WATCHLIST_SUBTITLE : '')}
+          (artist.is_watchlist
+            ? t('discover.hero.watchlistSubtitle', { defaultValue: 'On your watchlist' })
+            : '')}
       </>
     );
   }
@@ -117,7 +115,9 @@ function HeroReason({ artist }: { artist: DiscoverHeroArtist }) {
           <strong className="discover-hero-seed">{name}</strong>
         </span>
       ))}
-      {parts.more > 0 ? ` +${parts.more} more` : ''}
+      {parts.more > 0
+        ? t('discover.hero.moreCount', { defaultValue: ' +{{count}} more', count: parts.more })
+        : ''}
     </>
   );
 }
@@ -189,6 +189,7 @@ export function DiscoverHero({
   onUnplayable,
   onLiveChange,
 }: DiscoverHeroProps) {
+  const { t } = useTranslation();
   const empty = !artist;
   // a member without the watchlist part gets no watch buttons (#2209)
   const mayWatch = usePermNotOff('music.watchlist');
@@ -208,6 +209,9 @@ export function DiscoverHero({
   // the switch already reads as the offer again — unlit and unpressed —
   // instead of a lit "close" that would do the opposite of its label.
   const activelyPreviewing = preview && !closing;
+  const previewLabel = activelyPreviewing
+    ? t('discover.hero.closePreview', { defaultValue: 'Close preview' })
+    : t('discover.hero.previewVideo', { defaultValue: 'Preview music video' });
 
   return (
     <div
@@ -250,7 +254,7 @@ export function DiscoverHero({
           <button
             type="button"
             className="discover-hero-nav discover-hero-nav-prev"
-            aria-label="Previous artist"
+            aria-label={t('discover.hero.prevArtist', { defaultValue: 'Previous artist' })}
             onClick={() => onNavigate(-1)}
           >
             <span>‹</span>
@@ -258,7 +262,7 @@ export function DiscoverHero({
           <button
             type="button"
             className="discover-hero-nav discover-hero-nav-next"
-            aria-label="Next artist"
+            aria-label={t('discover.hero.nextArtist', { defaultValue: 'Next artist' })}
             onClick={() => onNavigate(1)}
           >
             <span>›</span>
@@ -270,16 +274,16 @@ export function DiscoverHero({
         type="button"
         className="tool-help-button discover-page-help-button"
         data-tool="discover-page"
-        title="Learn about the Discover page"
-        aria-label="Learn about the Discover page"
+        title={t('discover.hero.learnPage', { defaultValue: 'Learn about the Discover page' })}
+        aria-label={t('discover.hero.learnPage', { defaultValue: 'Learn about the Discover page' })}
       >
         ?
       </button>
       <button
         type="button"
         className="discover-blacklist-btn"
-        title="Blocked artists"
-        aria-label="Blocked artists"
+        title={t('discover.hero.blockedArtists', { defaultValue: 'Blocked artists' })}
+        aria-label={t('discover.hero.blockedArtists', { defaultValue: 'Blocked artists' })}
         onClick={onOpenBlacklist}
       >
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -295,8 +299,8 @@ export function DiscoverHero({
         <button
           type="button"
           className={`discover-hero-preview-btn${activelyPreviewing ? ' on' : ''}`}
-          title={activelyPreviewing ? 'Close preview' : 'Preview music video'}
-          aria-label={activelyPreviewing ? 'Close preview' : 'Preview music video'}
+          title={previewLabel}
+          aria-label={previewLabel}
           aria-pressed={activelyPreviewing}
           onClick={onTogglePreview}
         >
@@ -321,10 +325,18 @@ export function DiscoverHero({
         <div className="discover-hero-info">
           <div className="discover-hero-label">
             <span className="discover-hero-label-dot" aria-hidden="true" />
-            {artist ? 'Picked for you' : loading ? 'Finding picks' : 'Getting started'}
+            {artist
+              ? t('discover.hero.picksTitle', { defaultValue: 'Picked for you' })
+              : loading
+                ? t('discover.hero.findingPicks', { defaultValue: 'Finding picks' })
+                : t('discover.hero.gettingStarted', { defaultValue: 'Getting started' })}
             {artist && rotates ? (
               <span className="discover-hero-count">
-                {index + 1} of {count}
+                {t('discover.hero.slideOf', {
+                  defaultValue: '{{current}} of {{total}}',
+                  current: index + 1,
+                  total: count,
+                })}
               </span>
             ) : null}
           </div>
@@ -334,7 +346,13 @@ export function DiscoverHero({
                 it after that) the copy says LOADING. The old two-state render
                 told a 23-second lie: 'run a watchlist scan' while the scan's
                 own data was busy arriving. */}
-            {artist ? artist.artist_name : loading ? HERO_LOADING_TITLE : HERO_EMPTY_TITLE}
+            {artist
+              ? artist.artist_name
+              : loading
+                ? t('discover.hero.loadingTitle', {
+                    defaultValue: 'Finding your next favorite artist…',
+                  })
+                : t('discover.hero.emptyTitle', { defaultValue: 'No Recommendations Yet' })}
           </h1>
           <p
             className="discover-hero-subtitle"
@@ -349,9 +367,14 @@ export function DiscoverHero({
             {artist ? (
               <HeroReason artist={artist} />
             ) : loading ? (
-              HERO_LOADING_SUBTITLE
+              t('discover.hero.loadingSubtitle', {
+                defaultValue:
+                  'Warming up your recommendations — the first visit after a restart takes a few seconds.',
+              })
             ) : (
-              HERO_EMPTY_SUBTITLE
+              t('discover.hero.emptySubtitle', {
+                defaultValue: 'Run a watchlist scan to generate personalized recommendations',
+              })
             )}
           </p>
           {/* The vanilla's meta markup verbatim (474-499): a content wrapper,
@@ -373,7 +396,10 @@ export function DiscoverHero({
               {artist && heroShowsPopularity(artist) && (
                 <div
                   className={`hero-meta-item hero-popularity ${heroPopularityClass(artist.popularity ?? 0)}`}
-                  title={`Popularity ${artist.popularity}/100`}
+                  title={t('discover.hero.popularityTitle', {
+                    defaultValue: 'Popularity {{value}}/100',
+                    value: artist.popularity,
+                  })}
                 >
                   <PopularityMeter value={artist.popularity ?? 0} />
                   <span className="meta-value">{artist.popularity}/100</span>
@@ -384,11 +410,17 @@ export function DiscoverHero({
                 <div className="hero-meta-item">
                   <span
                     className={`hero-owned${artist.owned_album_count > 0 ? '' : ' hero-owned--none'}`}
-                    title="Albums by this artist in your library"
+                    title={t('discover.hero.albumsInLibraryTitle', {
+                      defaultValue: 'Albums by this artist in your library',
+                    })}
                   >
                     {artist.owned_album_count > 0
-                      ? `${artist.owned_album_count} album${artist.owned_album_count === 1 ? '' : 's'} in your library`
-                      : 'New to your library'}
+                      ? t('discover.hero.albumsInLibrary', {
+                          count: artist.owned_album_count,
+                          defaultValue: '{{count}} albums in your library',
+                          defaultValue_one: '{{count}} album in your library',
+                        })
+                      : t('discover.hero.newToLibrary', { defaultValue: 'New to your library' })}
                   </span>
                 </div>
               )}
@@ -438,7 +470,9 @@ export function DiscoverHero({
                 href={discographyHref}
                 style={{ textDecoration: 'none', color: 'inherit' }}
               >
-                <span className="button-text">View discography</span>
+                <span className="button-text">
+                  {t('discover.hero.viewDiscography', { defaultValue: 'View discography' })}
+                </span>
               </a>
               {artist?.artist_name ? (
                 <FeedbackMenu
@@ -475,7 +509,10 @@ export function DiscoverHero({
                 className={`hero-indicator${ind.active ? ' active' : ''}${artists?.[ind.index] ? ' hero-indicator--face' : ''}`}
                 aria-label={
                   artists?.[ind.index]?.artist_name
-                    ? `Show ${artists[ind.index].artist_name}`
+                    ? t('discover.hero.showArtist', {
+                        defaultValue: 'Show {{name}}',
+                        name: artists[ind.index].artist_name,
+                      })
                     : ind.ariaLabel
                 }
                 title={artists?.[ind.index]?.artist_name}
@@ -506,8 +543,11 @@ export function DiscoverHero({
               onClick={onWatchAll}
             >
               <span className="watch-all-text">
-                {watchAll.label === WATCH_ALL_IDLE && count > 1
-                  ? `Watch all ${count}`
+                {watchAllPhase === 'idle' && count > 1
+                  ? t('discover.hero.watchAllCount', {
+                      defaultValue: 'Watch all {{count}}',
+                      count,
+                    })
                   : watchAll.label}
               </span>
             </button>
@@ -518,7 +558,7 @@ export function DiscoverHero({
             id="discover-hero-view-all"
             onClick={onViewRecommended}
           >
-            See all picks
+            {t('discover.hero.seeAllPicks', { defaultValue: 'See all picks' })}
           </button>
         </div>
       </div>

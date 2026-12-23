@@ -1,5 +1,7 @@
 import { useCallback } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { CacheItem, CacheSectionKey } from './-discover.cache-sections';
 import type { RecentAlbum } from './-discover.recent-releases';
 import type { SeasonalAlbum } from './-discover.seasonal';
@@ -7,10 +9,6 @@ import type { AlbumDetail, YourAlbum } from './-discover.your-albums-actions';
 
 import { resolveCacheAlbum } from './-discover.api';
 import {
-  ALBUM_UNAVAILABLE,
-  NO_ALBUM_ID,
-  NO_ARTIST_DATA,
-  NO_TRACKS_FOUND,
   albumFetchUrl,
   cacheVirtualAlbumId,
   isTrackSection,
@@ -28,14 +26,11 @@ import {
   recentVirtualAlbumId,
 } from './-discover.recent-releases';
 import {
-  SEASONAL_NO_ALBUM_ID,
   buildDiscoverArtistContext,
   seasonalAlbumSource,
   seasonalVirtualAlbumId,
 } from './-discover.seasonal';
 import {
-  ALBUM_NOT_FOUND,
-  ALBUM_NO_TRACKS,
   albumDownloadSources,
   albumVirtualId,
   mapAlbumObject,
@@ -92,10 +87,20 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
   const openYourAlbum = useCallback(
     async (album: YourAlbum | undefined, index: number) => {
       if (!album) {
-        onToast({ message: ALBUM_NOT_FOUND, level: 'error' });
+        onToast({
+          message: i18nT('discover.yourAlbums.albumNotFound', {
+            defaultValue: 'Album data not found',
+          }),
+          level: 'error',
+        });
         return;
       }
-      overlay(`Loading tracks for ${album.album_name}...`);
+      overlay(
+        i18nT('discover.yourAlbums.loadingTracks', {
+          defaultValue: 'Loading tracks for {{album}}...',
+          album: album.album_name,
+        }),
+      );
       try {
         let albumData: AlbumDetail | null = null;
         for (const { source, id } of albumDownloadSources(album)) {
@@ -117,7 +122,13 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
           const r = await fetchAlbumDetail(`/api/discover/album/spotify/search?${params}`);
           if (r.ok) albumData = (await r.json()) as AlbumDetail;
         }
-        if (!albumData?.tracks?.length) throw new Error(ALBUM_NO_TRACKS);
+        if (!albumData?.tracks?.length) {
+          throw new Error(
+            i18nT('discover.yourAlbums.noTracksForAlbum', {
+              defaultValue: 'No tracks found for this album',
+            }),
+          );
+        }
         await window.openDownloadMissingModalForArtistAlbum?.(
           albumVirtualId(album, index),
           albumData.name ?? '',
@@ -128,7 +139,12 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
         );
         overlayDone();
       } catch (error) {
-        fail('Failed to load album: ', error);
+        fail(
+          i18nT('discover.yourAlbums.failedLoadAlbum', {
+            defaultValue: 'Failed to load album: ',
+          }),
+          error,
+        );
       }
     },
     [onToast, fail],
@@ -138,18 +154,40 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
   const openRecentAlbum = useCallback(
     async (album: RecentAlbum | undefined) => {
       if (!album) {
-        onToast({ message: ALBUM_NOT_FOUND, level: 'error' });
+        onToast({
+          message: i18nT('discover.yourAlbums.albumNotFound', {
+            defaultValue: 'Album data not found',
+          }),
+          level: 'error',
+        });
         return;
       }
-      overlay(`Loading tracks for ${album.album_name}...`);
+      overlay(
+        i18nT('discover.yourAlbums.loadingTracks', {
+          defaultValue: 'Loading tracks for {{album}}...',
+          album: album.album_name,
+        }),
+      );
       try {
         const source = recentAlbumSource(album);
         const albumId = recentAlbumId(album, source);
         if (!albumId) throw new Error(recentNoIdMessage(source));
         const response = await fetchAlbumDetail(recentAlbumFetchUrl(source, albumId, album));
-        if (!response.ok) throw new Error('Failed to fetch album tracks');
+        if (!response.ok) {
+          throw new Error(
+            i18nT('discover.yourAlbums.failedFetchTracks', {
+              defaultValue: 'Failed to fetch album tracks',
+            }),
+          );
+        }
         const albumData = (await response.json()) as AlbumDetail;
-        if (!albumData.tracks?.length) throw new Error('No tracks found in album');
+        if (!albumData.tracks?.length) {
+          throw new Error(
+            i18nT('discover.yourAlbums.noTracksInAlbum', {
+              defaultValue: 'No tracks found in album',
+            }),
+          );
+        }
         const spotifyTracks = albumData.tracks.map((track) => ({
           id: track.id,
           name: track.name,
@@ -172,7 +210,12 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
         );
         overlayDone();
       } catch (error) {
-        fail('Failed to load album: ', error);
+        fail(
+          i18nT('discover.yourAlbums.failedLoadAlbum', {
+            defaultValue: 'Failed to load album: ',
+          }),
+          error,
+        );
       }
     },
     [onToast, fail],
@@ -182,22 +225,50 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
   const openSeasonalAlbum = useCallback(
     async (album: SeasonalAlbum | undefined) => {
       if (!album) {
-        onToast({ message: ALBUM_NOT_FOUND, level: 'error' });
+        onToast({
+          message: i18nT('discover.yourAlbums.albumNotFound', {
+            defaultValue: 'Album data not found',
+          }),
+          level: 'error',
+        });
         return;
       }
-      overlay(`Loading tracks for ${album.album_name}...`);
+      overlay(
+        i18nT('discover.yourAlbums.loadingTracks', {
+          defaultValue: 'Loading tracks for {{album}}...',
+          album: album.album_name,
+        }),
+      );
       try {
         const source = seasonalAlbumSource(album);
         const albumId = album.spotify_album_id;
-        if (!albumId) throw new Error(SEASONAL_NO_ALBUM_ID);
+        if (!albumId) {
+          throw new Error(
+            i18nT('discover.yourAlbums.noAlbumId', {
+              defaultValue: 'No album ID available',
+            }),
+          );
+        }
         // Same source-agnostic endpoint as Recent Releases (4442) — the row
         // types differ but the name/artist params are built identically.
         const response = await fetchAlbumDetail(
           albumFetchUrl(source, albumId, album.album_name || '', album.artist_name || ''),
         );
-        if (!response.ok) throw new Error('Failed to fetch album tracks');
+        if (!response.ok) {
+          throw new Error(
+            i18nT('discover.yourAlbums.failedFetchTracks', {
+              defaultValue: 'Failed to fetch album tracks',
+            }),
+          );
+        }
         const albumData = (await response.json()) as AlbumDetail;
-        if (!albumData.tracks?.length) throw new Error('No tracks found in album');
+        if (!albumData.tracks?.length) {
+          throw new Error(
+            i18nT('discover.yourAlbums.noTracksInAlbum', {
+              defaultValue: 'No tracks found in album',
+            }),
+          );
+        }
         const spotifyTracks = albumData.tracks.map((track) => ({
           id: track.id,
           name: track.name,
@@ -222,7 +293,12 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
         );
         overlayDone();
       } catch (error) {
-        fail('Failed to load album tracks: ', error);
+        fail(
+          i18nT('discover.yourAlbums.failedLoadAlbumTracks', {
+            defaultValue: 'Failed to load album tracks: ',
+          }),
+          error,
+        );
       }
     },
     [onToast, fail],
@@ -240,10 +316,20 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
         const artistName = item.artist_name || '';
         const trackAlbumId = item.album_id || '';
         if (!artistName) {
-          onToast({ message: NO_ARTIST_DATA, level: 'error' });
+          onToast({
+            message: i18nT('discover.yourAlbums.noArtistData', {
+              defaultValue: 'No artist data available for this track',
+            }),
+            level: 'error',
+          });
           return;
         }
-        overlay(`Loading ${albumName}...`);
+        overlay(
+          i18nT('discover.yourAlbums.loadingAlbum', {
+            defaultValue: 'Loading {{album}}...',
+            album: albumName,
+          }),
+        );
         try {
           let resolvedId = trackAlbumId;
           let response: Response | undefined;
@@ -261,9 +347,19 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
               );
             }
           }
-          if (!response?.ok) throw new Error('Failed to fetch album tracks');
+          if (!response?.ok) {
+            throw new Error(
+              i18nT('discover.yourAlbums.failedFetchTracks', {
+                defaultValue: 'Failed to fetch album tracks',
+              }),
+            );
+          }
           const albumData = (await response.json()) as AlbumDetail;
-          if (!albumData.tracks?.length) throw new Error(NO_TRACKS_FOUND);
+          if (!albumData.tracks?.length) {
+            throw new Error(
+              i18nT('discover.yourAlbums.noTracksFound', { defaultValue: 'No tracks found' }),
+            );
+          }
           const spotifyTracks = albumData.tracks.map((track) => ({
             id: track.id,
             name: track.name,
@@ -288,17 +384,32 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
           );
           overlayDone();
         } catch (error) {
-          fail('Failed to load album: ', error);
+          fail(
+            i18nT('discover.yourAlbums.failedLoadAlbum', {
+              defaultValue: 'Failed to load album: ',
+            }),
+            error,
+          );
         }
         return;
       }
 
       const albumId = item.entity_id;
       if (!albumId) {
-        onToast({ message: NO_ALBUM_ID, level: 'error' });
+        onToast({
+          message: i18nT('discover.yourAlbums.noAlbumId', {
+            defaultValue: 'No album ID available',
+          }),
+          level: 'error',
+        });
         return;
       }
-      overlay(`Loading ${item.name || 'album'}...`);
+      overlay(
+        i18nT('discover.yourAlbums.loadingAlbum', {
+          defaultValue: 'Loading {{album}}...',
+          album: item.name || i18nT('discover.yourAlbums.albumFallback', { defaultValue: 'album' }),
+        }),
+      );
       try {
         let response = await fetchAlbumDetail(
           albumFetchUrl(source, albumId, item.name || '', item.artist_name || ''),
@@ -318,9 +429,19 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
             );
           }
         }
-        if (!response.ok) throw new Error(ALBUM_UNAVAILABLE);
+        if (!response.ok) {
+          throw new Error(
+            i18nT('discover.yourAlbums.albumUnavailable', {
+              defaultValue: 'Album not available — it may have been removed from the source',
+            }),
+          );
+        }
         const albumData = (await response.json()) as AlbumDetail;
-        if (!albumData.tracks?.length) throw new Error(NO_TRACKS_FOUND);
+        if (!albumData.tracks?.length) {
+          throw new Error(
+            i18nT('discover.yourAlbums.noTracksFound', { defaultValue: 'No tracks found' }),
+          );
+        }
         const spotifyTracks = albumData.tracks.map((track) => ({
           id: track.id,
           name: track.name,
@@ -345,7 +466,12 @@ export function useAlbumOpen(onToast: (toast: AlbumOpenToast) => void): AlbumOpe
         );
         overlayDone();
       } catch (error) {
-        fail('Failed to load album: ', error);
+        fail(
+          i18nT('discover.yourAlbums.failedLoadAlbum', {
+            defaultValue: 'Failed to load album: ',
+          }),
+          error,
+        );
       }
     },
     [onToast, fail],
