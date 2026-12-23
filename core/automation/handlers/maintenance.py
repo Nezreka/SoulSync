@@ -165,7 +165,9 @@ def auto_backup_database(config: Dict[str, Any], deps: AutomationDeps) -> Dict[s
         for also in backup_companions(stamp, backups_to_keep()):
             deps.update_progress(
                 config.get('_automation_id'),
-                log_line=(f"Also backed up the {also['name']} database ({also['file']})" if also['ok']
+                log_line=(f"Also backed up the {also['name']} database ({also['file']})"
+                          + (f", without {len(also['skipped'])} files that couldn't be read" if also.get('skipped') else "")
+                          if also['ok']
                           else f"The {also['name']} database was NOT backed up: {also['error']}"),
                 log_type='success' if also['ok'] else 'error',
             )

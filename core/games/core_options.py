@@ -7,6 +7,8 @@ writes per session. What goes in it:
   - the internal resolution, matched to the stream (Enhanced 3D graphics): a
     PS2 drawn at 2x for a 1080p stream, a PS1 at 3x
   - the console's start-up intro, on or off (Console start-up intro)
+  - a memory card per game (PS2), in the player's own saves: the core's one
+    shared card fills up, and everybody's saves are on it
   - fixes that only make a game look better (PS1 PGXP: no wobbling polygons)
 
 Keys and values are never guessed into the file: the host lists what a core
@@ -70,6 +72,7 @@ _ALWAYS = {
     },
     "lrps2": {
         "pcsx2_renderer": ["OpenGL"],
+        "pcsx2_shared_memory_cards": ["disabled"],
     },
     "mupen64plus_next": {
         "mupen64plus-rdp-plugin": ["gliden64"],
