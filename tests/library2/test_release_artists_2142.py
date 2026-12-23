@@ -1107,6 +1107,33 @@ def test_two_lanes_never_repair_at_the_same_time(idle_worker):
     assert not repair_worker._REHOME_TURN.locked()
 
 
+def test_an_idle_pass_at_a_slow_provider_gives_way_to_a_jobs_end(idle_worker, monkeypatch):
+    """the idle pass asks up to 40 providers. a job ending on the side lane
+    waited for the last of them"""
+    import threading
+    import time
+    from core.library2 import bootstrap
+    order, sides = [], []
+
+    def repair(_db, _conn, *, should_stop, lookups, **_kw):
+        if not lookups:
+            order.append("job's end")
+            return {}
+        sides.append(threading.Thread(target=idle_worker._maybe_rehome_releases, kwargs={"force": True}))
+        sides[0].start()
+        patience = time.monotonic() + 10
+        while not should_stop() and time.monotonic() < patience:
+            time.sleep(0.01)
+        order.append("idle gave way" if should_stop() else "idle finished")
+        return {"stopped": True}
+    monkeypatch.setattr(bootstrap, "_rehome_track_lead_releases", repair)
+
+    assert idle_worker._maybe_rehome_releases() == {"stopped": True}
+    sides[0].join(10)
+    assert order == ["idle gave way", "job's end"]
+    assert not idle_worker._rehome_wanted
+
+
 def test_a_change_that_lands_during_a_pass_is_read_by_the_next(idle_worker, imported_conn,
                                                               legacy_db, monkeypatch):
     from core.library2 import release_artist_repair as R

@@ -60,11 +60,9 @@ MAX_FILE_READS = 5000
 LOCK_SCOPE = "match"
 
 #: a change to what the repair decides: one full pass per version, and after
-#: it only the albums whose files or provider answers changed (v5: the
-#: provider's word on whose release it is; unread files of split titles and
-#: compilations are checked even when their folder was also named after the
-#: track's lead)
-PASS_VERSION = 5
+#: it only the albums whose files or provider answers changed (v6: the
+#: provider's word on whose release it is)
+PASS_VERSION = 6
 
 
 def _locked(conn: Any, album_id: int) -> bool:

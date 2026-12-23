@@ -50,7 +50,7 @@ import uuid
 import json
 from contextlib import closing
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from core.library2 import ADMIN_PROFILE_ID
 from core.library2.importer import ResumePoint

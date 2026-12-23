@@ -1050,6 +1050,9 @@ class RepairWorker:
     Deactivated by default — user must enable via the management modal.
     """
 
+    #: a job's end waits for the release repair: an idle pass at it gives way
+    _rehome_wanted = False
+
     def __init__(self, database, transfer_folder: str = None):
         self.db = database
         self.transfer_folder = transfer_folder or './Transfer'
@@ -2499,10 +2502,13 @@ class RepairWorker:
             if force:
                 return False
             with self._force_run_lock:
-                return bool(self._force_run_queue) or not self.enabled
+                return bool(self._force_run_queue) or not self.enabled or self._rehome_wanted
 
+        if force:
+            self._rehome_wanted = True   # the idle pass may be asking a slow provider
         if not _REHOME_TURN.acquire(blocking=force):
             return None
+        self._rehome_wanted = False
         try:
             from core.library2.bootstrap import _rehome_track_lead_releases
             from core.library2.release_credit import MAX_LOOKUPS
