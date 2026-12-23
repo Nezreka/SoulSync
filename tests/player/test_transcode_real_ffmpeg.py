@@ -237,9 +237,9 @@ def test_a_gpu_conversion_decodes_on_the_card_and_holds_the_ceiling(gpu, clips, 
 
 def test_a_decode_the_gpu_refuses_runs_again_on_the_cpu(gpu, clips, monkeypatch):
     """tell the planner the 10-bit h264 clip is 8 bit, so the GPU is asked
-    to decode it. NVDEC can't (checked on a GTX 1080): the stream comes
-    from the CPU instead, the viewer gets bytes, and that decode is
-    remembered. a GPU that can decode it just plays it."""
+    to decode it. NVDEC can't (checked on a GTX 1080): the CPU decodes
+    instead, the GPU still encodes, the viewer gets bytes, and that decode
+    is remembered. a GPU that can decode it just plays it."""
     monkeypatch.setattr(T, "_slots", T._Slots())
     p = T.plan("h264", "aac", quality="720p", height=1080, codec_facts={"codec": "h264", "bit_depth": 8})
     job = T.build(FFMPEG, clips["hi10p"], p, 0, gpu)
@@ -249,7 +249,7 @@ def test_a_decode_the_gpu_refuses_runs_again_on_the_cpu(gpu, clips, monkeypatch)
     data = b"".join(run)
     assert data[4:8] == b"ftyp" and len(data) > 10_000
     if run.used["fell_back"]:
-        assert run.used["encoder"] == "CPU"
+        assert (run.used["encoder"], run.used["hw_decode"]) == (gpu.label, False)
         assert not hwaccel.can_decode(gpu.key, "h264", 8)
         assert hwaccel.status(None)["last_fallback"]["backend"] == gpu.key
 
