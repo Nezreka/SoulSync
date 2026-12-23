@@ -1,0 +1,215 @@
+"""Whose release is it? The answer of the provider that lists it, stored.
+
+A release belongs to the artist its provider names for it. A track's lead says
+who sings the song and a file's album artist tag says what somebody once wrote
+there, SoulSync's own guesses included; neither is asked while the provider
+has an answer.
+
+The answer counts for an album row only when it is about that row's release:
+
+- the row carries the release's id, and its tracklist came from that id,
+- both titles name the same release (a search by title can put a stranger's
+  id on a row),
+- the release is one of the artist the row is filed under: the answer names
+  them, or the release's own tracklist credits a song the row holds to them
+  ("Memories" by a cover act proves nothing about Maroon 5's).
+
+Stored as the ``release_credit`` snapshot of the album next to its
+``tracklist`` one: the release's title and its credited artists, in order. An
+answer without artists is stored too. :func:`ensure` is the only function here
+that asks a provider; everything else reads.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from contextlib import closing
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional
+
+from utils.logging_config import get_logger
+
+logger = get_logger("library2.release_credit")
+
+SCOPE = "release_credit"
+PARSER_VERSION = "release_credit_v1"
+#: providers one pass may ask; the rest waits for the next one
+MAX_LOOKUPS = 40
+
+
+class HeldRelease(NamedTuple):
+    """the provider's release an album row holds"""
+    provider: str
+    release_id: str
+    tracks: List[Dict[str, Any]]
+
+
+def held_release(conn: Any, album_id: int) -> Optional[HeldRelease]:
+    """the release the album's tracklist came from, when the row still
+    carries its id. a list found by a name search is no release of the row's"""
+    from core.library2.completeness import _album_tracklist_context, _from_a_known_release_id
+    from core.library2.provider_snapshots import get_latest_provider_snapshot
+    snapshot = get_latest_provider_snapshot(
+        conn, entity_type="album", entity_id=int(album_id), scope="tracklist")
+    if snapshot is None or not isinstance(snapshot.payload, dict):
+        return None
+    tracks = [t for t in snapshot.payload.get("tracks") or [] if isinstance(t, dict)]
+    context = _album_tracklist_context(conn, int(album_id))
+    if not tracks or context is None or not _from_a_known_release_id(
+            context[2], snapshot.provider, snapshot.provider_entity_id):
+        return None
+    return HeldRelease(snapshot.provider, str(snapshot.provider_entity_id), tracks)
+
+
+def record(conn: Any, album_id: int, provider: str, release_id: Any, *, title: Any,
+           artists: Iterable[Any] = (), asked: bool = True) -> None:
+    """store what is known of the release: its title and credited artists
+    (``{"name", "id"}``). ``asked=False``: a payload named the release by id
+    without saying whose it is, so the provider still has to be asked. does
+    not commit"""
+    from core.library2.provider_snapshots import record_provider_snapshot
+    credited = []
+    for entry in artists or ():
+        name = str((entry.get("name") if isinstance(entry, dict) else entry) or "").strip()
+        if name and name.casefold() != "unknown artist":
+            credited.append({"name": name, "id": str(
+                (entry.get("id") if isinstance(entry, dict) else "") or "") or None})
+    record_provider_snapshot(
+        conn, provider=provider, entity_type="album", entity_id=int(album_id), scope=SCOPE,
+        provider_entity_id=str(release_id), parser_version=PARSER_VERSION,
+        payload={"title": str(title or ""), "artists": credited, "asked": bool(asked)},
+        is_complete=bool(credited))
+
+
+def _stored(conn: Any, album_id: int, provider: str, release_id: str) -> Optional[Dict[str, Any]]:
+    from core.library2.provider_snapshots import get_provider_snapshot
+    snapshot = get_provider_snapshot(
+        conn, provider=provider, entity_type="album", entity_id=int(album_id), scope=SCOPE)
+    if snapshot is None or str(snapshot.provider_entity_id) != str(release_id):
+        return None
+    return {**snapshot.payload, "fetched_at": snapshot.fetched_at}
+
+
+def stored_credit(conn: Any, album_id: int, release: HeldRelease) -> Optional[Dict[str, Any]]:
+    """the stored answer for the release the album holds, None when the
+    provider has to be asked (again: an empty answer may have been an outage)"""
+    from core.library2.provider_credits import EMPTY_RETRY_DAYS
+    answer = _stored(conn, album_id, release.provider, release.release_id)
+    if answer is None or not (answer.get("artists") or answer.get("asked")):
+        return None
+    if not answer["artists"]:
+        asked_at = datetime.fromisoformat(answer["fetched_at"])
+        if asked_at < datetime.now(timezone.utc) - timedelta(days=EMPTY_RETRY_DAYS):
+            return None
+    return answer
+
+
+def _same_title(a: Any, b: Any) -> bool:
+    from core.library2.importer import release_title_key
+    return bool(release_title_key(a)) and release_title_key(a) == release_title_key(b)
+
+
+def credited_to(name: str, aliases: Iterable[str], artists: Iterable[str]) -> bool:
+    """is ``name`` one of the credited ``artists``, a guest inside a credit
+    line included"""
+    from core.library2.artist_merges import _same_name
+    from core.matching.artist_credit import split_names
+    return any(_same_name(name, other, aliases)
+               for credit in artists for other in (credit, *split_names(credit)))
+
+
+def leads_every_track(release: HeldRelease, name: str, aliases: Iterable[str] = ()) -> bool:
+    """the release's own tracklist gives the artist every track: there is
+    nothing to ask the provider"""
+    from core.library2.artist_merges import _same_name
+    return all(_same_name(name, (t.get("artists") or [name])[0], aliases) for t in release.tracks)
+
+
+def _holds_their_song(conn: Any, album_id: int, release: HeldRelease, name: str,
+                      aliases: Iterable[str]) -> bool:
+    """the release credits a song the album holds (on disk, else at all) to
+    the artist it is filed under"""
+    from core.library2.importer import dedup_title_key
+    rows = conn.execute(
+        "SELECT t.title, EXISTS(SELECT 1 FROM lib2_track_files f WHERE f.track_id=t.id"
+        "  AND COALESCE(f.file_state,'active')='active') FROM lib2_tracks t WHERE t.album_id=?",
+        (int(album_id),)).fetchall()
+    held = {dedup_title_key(r[0]) for r in rows if r[1]} or {dedup_title_key(r[0]) for r in rows}
+    return any(dedup_title_key(t.get("title")) in held
+               and credited_to(name, aliases, t.get("artists") or ()) for t in release.tracks)
+
+
+def credited_artists(conn: Any, album: Any, release: HeldRelease, answer: Dict[str, Any],
+                     aliases: Iterable[str] = ()) -> List[Dict[str, Any]]:
+    """the artists the provider names for the album's release, in order, or
+    [] when it names none or the answer is about another release (see the
+    module docstring). ``album``: id, title and artist_name (whose it is filed
+    as now)"""
+    if not answer.get("artists") or not _same_title(album["title"], answer.get("title")):
+        return []
+    name = str(album["artist_name"] or "")
+    # named by the answer: a composer who sings none of the songs held
+    theirs = credited_to(name, aliases, [a["name"] for a in answer["artists"]]) \
+        or _holds_their_song(conn, album["id"], release, name, aliases)
+    return list(answer["artists"]) if theirs else []
+
+
+def album_of_release(conn: Any, provider: Optional[str], release_id: Any, title: Any) -> Optional[int]:
+    """the library's album for the provider's release, whoever it is filed
+    under: a release is one album however many artists sing on it. only a row
+    a payload named this release for, or whose tracklist came from it and
+    credits its artist: an id a search by title left on a row proves nothing"""
+    from core.library2.artist_merges import _alias_names
+    from core.library2.provider_ids import indexed_provider_id_sql
+    column = indexed_provider_id_sql(provider, alias="al") if provider and release_id else None
+    if not column:
+        return None
+    for row in conn.execute(
+            "SELECT al.id, al.title, ar.name AS artist_name, ar.aliases FROM lib2_albums al"
+            f" JOIN lib2_artists ar ON ar.id=al.primary_artist_id WHERE {column}=? ORDER BY al.id",
+            (str(release_id),)).fetchall():
+        if not _same_title(row["title"], title):
+            continue
+        named = _stored(conn, row["id"], provider, str(release_id))
+        if named and _same_title(named.get("title"), title):
+            return int(row["id"])
+        release = held_release(conn, row["id"])
+        if release and (release.provider, release.release_id) == (provider, str(release_id)) \
+                and _holds_their_song(conn, row["id"], release, row["artist_name"],
+                                      _alias_names(row["aliases"])):
+            return int(row["id"])
+    return None
+
+
+def ensure(database: Any, album_ids: Iterable[int], *, limit: int = MAX_LOOKUPS,
+           lookup: Optional[Callable[[str, str], Optional[Dict[str, Any]]]] = None,
+           should_stop: Optional[Callable[[], bool]] = None) -> int:
+    """ask each album's provider whose release it holds and store the answer,
+    at most ``limit`` of them. no transaction is open while a provider is
+    asked. answers how many were stored"""
+    from core.library2 import provider_credits
+    if lookup is None:
+        if not provider_credits.ONLINE_REFRESH:
+            return 0
+        from core.library2.album_versions import fetch_release_facts as lookup
+    stored = 0
+    for album_id in list(album_ids)[:limit]:
+        if should_stop is not None and should_stop():
+            break
+        try:
+            with closing(database._get_connection()) as conn:
+                release = held_release(conn, album_id)
+                if release is None or stored_credit(conn, album_id, release) is not None:
+                    continue
+            facts = lookup(release.provider, release.release_id) or {}
+            with closing(database._get_connection()) as conn:
+                record(conn, album_id, release.provider, release.release_id,
+                       title=facts.get("title"), artists=facts.get("artists") or ())
+                conn.commit()
+            stored += 1
+        except Exception as exc:  # noqa: BLE001 - one album's lookup never stops the rest
+            logger.debug("release credit of album %s not stored: %s", album_id, exc)
+    return stored
+
+
+__all__ = ["HeldRelease", "MAX_LOOKUPS", "album_of_release", "credited_artists", "credited_to",
+           "ensure", "held_release", "leads_every_track", "record", "stored_credit"]

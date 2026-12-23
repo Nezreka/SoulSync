@@ -456,6 +456,12 @@ def _find_or_create_album(conn, artist_id: int, title: str, *,
         for row in rows:
             if row["spotify_id"] == provider_id:
                 return row["id"]
+        # the release is in the library under another artist: a soundtrack's
+        # next song is sung by someone else, and made it a second album
+        from core.library2 import release_credit
+        known = release_credit.album_of_release(conn, namespace, provider_id, title)
+        if known is not None:
+            return known
     if release_mbid:
         for row in rows:
             if _row_release_mbid(row) == release_mbid:
@@ -474,6 +480,7 @@ def _find_or_create_album(conn, artist_id: int, title: str, *,
             if namespace is not None and namespace != "spotify" and provider_id:
                 _adopt_external_id(conn, "lib2_albums", row["id"], namespace,
                                    provider_id)
+                release_credit.record(conn, row["id"], namespace, provider_id, title=title, asked=False)
             return row["id"]
     # New albums inherit the artist's quality-profile assignment (cascade),
     # mirroring what the explicit assign endpoint does.
@@ -501,6 +508,10 @@ def _find_or_create_album(conn, artist_id: int, title: str, *,
         conn.execute("UPDATE lib2_albums SET album_type_known=0 WHERE id=?", (album_id,))
     if release_mbid:
         _adopt_release_mbid(conn, album_id, release_mbid)
+    if namespace and provider_id:
+        # the payload names this release, no search did: its next song is
+        # filed here whoever sings it
+        release_credit.record(conn, album_id, namespace, provider_id, title=title, asked=False)
     conn.execute(
         "INSERT OR IGNORE INTO lib2_album_artists(album_id, artist_id, role) "
         "VALUES(?,?, 'primary')", (album_id, artist_id))
@@ -1127,16 +1138,18 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
         with closing(db._get_connection()) as conn:
             track_id = album_id = None
             track_identity_source = "spotify" if embedded_spotify_id else identity_source
+            # a row merged into another since the grab: the file goes there
+            from core.library2.catalogue_identity import resolve_native_id
             if direct_track_id:
                 row = conn.execute(
                     "SELECT id, album_id FROM lib2_tracks WHERE id=?",
-                    (direct_track_id,)).fetchone()
+                    (resolve_native_id(conn, "track", direct_track_id),)).fetchone()
                 if row:
                     track_id, album_id = row["id"], row["album_id"]
             elif direct_album_id:
                 row = conn.execute(
                     "SELECT id, primary_artist_id FROM lib2_albums WHERE id=?",
-                    (direct_album_id,)).fetchone()
+                    (resolve_native_id(conn, "album", direct_album_id),)).fetchone()
                 if row and title:
                     album_id = row["id"]
                     track_id = _find_or_create_track(

@@ -139,16 +139,16 @@ def test_the_start_puts_a_split_library_back_together_every_time(
     after any earlier pass is put back, and its files wait in the follow-up
     queue for a findings-only Re-tag and Reorganize run"""
     from core.library2 import bootstrap
-    from core.library2.bootstrap import _rehome_track_lead_releases
+    from core.library2.bootstrap import rehome_releases
     from core.library2.various_artists_guard import take_findings_followups
     monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
     _split_library(imported_conn, per_performer=True)
-    stats = _rehome_track_lead_releases(legacy_db, imported_conn)
+    stats = rehome_releases(legacy_db, imported_conn)
     assert stats.get("albums_moved") == 1 and stats.get("albums_merged") == 19
     assert _albums(imported_conn) == [(TITLE, "Various Artists")]
     queued = take_findings_followups(imported_conn)
     assert len(queued["library_retag"]) == len(queued["library_reorganize"]) == 20
-    assert _rehome_track_lead_releases(legacy_db, imported_conn) == {}
+    assert rehome_releases(legacy_db, imported_conn) == {}
 
 
 def test_every_spelling_of_various_artists_is_one_album_artist(imported_conn):

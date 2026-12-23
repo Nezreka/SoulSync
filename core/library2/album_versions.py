@@ -667,14 +667,16 @@ def stamp_version(conn: Any, album_id: int, source: str, version: Dict[str, Any]
 
 
 def fetch_release_facts(source: str, release_id: str) -> Optional[Dict[str, Any]]:
-    """title, date, type and track count of one release, from its source."""
+    """title, date, type, track count and credited artists of one release,
+    from its source."""
     from core.metadata.album_tracks import _build_album_info, get_album_for_source
     raw = get_album_for_source(source, release_id)
     if not raw:
         return None
     info = _build_album_info(raw, release_id, source=source)
     return {"title": info.get("name"), "date": info.get("release_date"),
-            "album_type": info.get("album_type"), "track_count": info.get("total_tracks")}
+            "album_type": info.get("album_type"), "track_count": info.get("total_tracks"),
+            "artists": info.get("artists") or []}
 
 
 def apply_version(database: Any, album_id: int, source: str, release_id: str, *,

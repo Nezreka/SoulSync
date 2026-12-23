@@ -541,7 +541,7 @@ def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, import
     follow-up queue for a findings-only Re-tag and Reorganize run (the start
     runs before the repair worker)"""
     from core.library2 import bootstrap
-    from core.library2.bootstrap import _rehome_track_lead_releases
+    from core.library2.bootstrap import rehome_releases
     from core.library2.various_artists_guard import take_findings_followups
     host = _artist(imported_conn, "16BL")
     rampa = _artist(imported_conn, "Rampa")
@@ -551,10 +551,10 @@ def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, import
     imported_conn.commit()
     # not before the upgrade import is done
     monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "running"})
-    assert _rehome_track_lead_releases(legacy_db, imported_conn) == {}
+    assert rehome_releases(legacy_db, imported_conn) == {}
     monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
 
-    assert _rehome_track_lead_releases(legacy_db, imported_conn)["albums_moved"] == 1
+    assert rehome_releases(legacy_db, imported_conn)["albums_moved"] == 1
     assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
                                  (split,)).fetchone()[0] == host
     first_path = imported_conn.execute("SELECT path FROM lib2_track_files WHERE track_id=?",
@@ -562,13 +562,13 @@ def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, import
     assert take_findings_followups(imported_conn) == {
         "library_retag": [first_path], "library_reorganize": [first_path]}
     # a settled library: nothing moves, nothing is queued
-    assert _rehome_track_lead_releases(legacy_db, imported_conn) == {}
+    assert rehome_releases(legacy_db, imported_conn) == {}
     assert take_findings_followups(imported_conn) == {}
     # filed wrong after that pass: the next start finds it
     later = _album(imported_conn, rampa, "Another Mix")
     cut = _track(imported_conn, later, "Cut", [(rampa, "primary")], album_artist_tag="16BL")
     imported_conn.commit()
-    assert _rehome_track_lead_releases(legacy_db, imported_conn)["albums_moved"] == 1
+    assert rehome_releases(legacy_db, imported_conn)["albums_moved"] == 1
     cut_path = imported_conn.execute("SELECT path FROM lib2_track_files WHERE track_id=?",
                                      (cut,)).fetchone()[0]
     assert take_findings_followups(imported_conn)["library_retag"] == [cut_path]
@@ -602,17 +602,17 @@ def test_the_start_reads_only_the_albums_whose_files_changed(legacy_db, imported
     touch(one, "2030-01-01 00:00:00")
     touch(two, "2030-01-02 00:00:00")
 
-    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    bootstrap.rehome_releases(legacy_db, imported_conn)
     assert seen == [None]                     # the version's full pass
-    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    bootstrap.rehome_releases(legacy_db, imported_conn)
     assert seen[-1] == [second]               # the last pass's newest file only
     touch(one, "2030-02-01 00:00:00")         # a snapshot of album One arrived
-    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    bootstrap.rehome_releases(legacy_db, imported_conn)
     # album Two's file sits on the last mark's second, read again (>=)
     assert sorted(seen[-1]) == sorted([first, second])
     # a new version of the repair reads everything once more
     monkeypatch.setattr(R, "PASS_VERSION", R.PASS_VERSION + 1)
-    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    bootstrap.rehome_releases(legacy_db, imported_conn)
     assert seen[-1] is None
 
 
@@ -630,15 +630,15 @@ def test_an_album_unlocked_after_the_pass_moves_on_the_next_start(legacy_db, imp
     locks.set_lock(imported_conn, "album", split, ["match"])
     imported_conn.commit()
 
-    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
-    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    bootstrap.rehome_releases(legacy_db, imported_conn)
+    bootstrap.rehome_releases(legacy_db, imported_conn)
     assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
                                  (split,)).fetchone()[0] == rampa
     locks.clear_lock(imported_conn, "album", split)
     imported_conn.execute("UPDATE lib2_track_files SET updated_at='2000-01-01 00:00:00'")
     imported_conn.commit()
 
-    assert bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)["albums_moved"] == 1
+    assert bootstrap.rehome_releases(legacy_db, imported_conn)["albums_moved"] == 1
     assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
                                  (split,)).fetchone()[0] == host
 
@@ -823,78 +823,75 @@ def test_unsplit_multi_artist_lead_credit_still_rehomes_but_featured_only_does_n
     assert owners[feat_album] == "Lartiste"
 
 
-def test_repair_worker_rehomes_after_tag_snapshot_and_retires_stale_retag_findings(
-        legacy_db, imported_conn, monkeypatch):
-    """Runtime healing without a restart: once Library Re-tag (or any tag
-    reader) persists albumartist = Various Artists onto a misfiled track-lead
-    album, RepairWorker._maybe_rehome_releases heals the album, retires the
-    stale pending library_retag finding, queues follow-ups, and skips future
-    ticks until lib2_track_files changes again."""
+@pytest.mark.parametrize("state", ["done", "waiting_for_source"])
+def test_the_worker_heals_what_a_job_just_read_without_a_restart(legacy_db, imported_conn, monkeypatch,
+                                                                 state):
+    """a snapshot a job stored makes a filing provable: the release moves
+    right after that job, its files go to Re-tag and Reorganize (which close
+    their own stale findings), and the next tick has nothing to do. an install
+    that never had a legacy library stays ``waiting_for_source`` for good and
+    is healed like any other"""
     from core.library2 import bootstrap
     from core.library2 import release_artist_repair as R
     from core.library2.various_artists_guard import take_findings_followups
     from core.repair_worker import RepairWorker
 
-    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": state})
+    monkeypatch.setattr(R, "fetch_tag_snapshot", lambda *_a, **_k: None)
     worker = RepairWorker(legacy_db)
-
-    communards = _artist(imported_conn, "The Communards")
-    alb = _album(imported_conn, communards, "Best Of Compilation")
-    trk = _track(imported_conn, alb, "Never Can Say Goodbye", [(communards, "primary")],
-                 owned=False)
-    path = "/app/Transfer/The Communards/Best Of Compilation/02 - Never Can Say Goodbye.flac"
+    singer = _artist(imported_conn, "Track Lead")
+    album = _album(imported_conn, singer, "Best Of Compilation")
+    track = _track(imported_conn, album, "Song", [(singer, "primary")], owned=False)
+    path = "/app/Transfer/Track Lead/Best Of Compilation/02 - Song.flac"
     imported_conn.execute(
         "INSERT INTO lib2_track_files(track_id, path, is_primary, tags_json, updated_at)"
-        " VALUES(?,?,1,'{}','2030-01-01 00:00:00')", (trk, path))
+        " VALUES(?,?,1,'{}','2030-01-01 00:00:00')", (track, path))
     imported_conn.commit()
 
-    # Initial pass sees blank tags_json on a non-shared, non-compilation row:
-    # nothing moves yet, watermark settles at 2030-01-01.
-    monkeypatch.setattr(R, "fetch_tag_snapshot", lambda *_a, **_k: None)
-    worker._maybe_rehome_releases(force=True)
-    assert imported_conn.execute(
-        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
-        " WHERE al.id=?", (alb,)).fetchone()[0] == "The Communards"
+    def owner():
+        return imported_conn.execute(
+            "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+            " WHERE al.id=?", (album,)).fetchone()[0]
 
-    # Now Library Re-tag reads the file, stores albumartist=Various Artists,
-    # and files a bogus pending finding proposing Various Artists -> The Communards.
+    worker._maybe_rehome_releases(after_job=True)
+    assert owner() == "Track Lead"
     imported_conn.execute(
-        "UPDATE lib2_track_files SET tags_json=?, updated_at='2030-01-02 00:00:00'"
-        " WHERE track_id=?", (json.dumps({"albumartist": "Various Artists"}), trk))
-    imported_conn.execute("""
-        CREATE TABLE IF NOT EXISTS repair_findings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            job_id TEXT, finding_type TEXT, severity TEXT,
-            entity_type TEXT, entity_id TEXT, file_path TEXT,
-            title TEXT, description TEXT, details_json TEXT,
-            status TEXT DEFAULT 'pending', user_action TEXT,
-            resolved_at TIMESTAMP, updated_at TIMESTAMP
-        )
-    """)
-    finding_id = imported_conn.execute(
-        "INSERT INTO repair_findings(job_id, finding_type, severity, entity_type, entity_id,"
-        " file_path, title, description, status)"
-        " VALUES('library_retag','library_retag','info','track',?,?,'Tags out of date',"
-        " 'Album artist: Various Artists -> The Communards','pending')",
-        (f"lib2:{trk}", path)).lastrowid
+        "UPDATE lib2_track_files SET tags_json=?, updated_at='2030-01-02 00:00:00' WHERE track_id=?",
+        (json.dumps({"albumartist": "Various Artists"}), track))
     imported_conn.commit()
 
-    stats = worker._maybe_rehome_releases(force=True)
-    assert stats and stats["albums_moved"] == 1
-    assert stats["retag_findings_retired"] == 1
-    assert worker._followups_next == 0.0
-    assert imported_conn.execute(
-        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
-        " WHERE al.id=?", (alb,)).fetchone()[0] == "Various Artists"
-    finding = imported_conn.execute(
-        "SELECT status, user_action FROM repair_findings WHERE id=?", (finding_id,)).fetchone()
-    assert tuple(finding) == ("resolved", "obsolete")
+    assert worker._maybe_rehome_releases(after_job=True)["albums_moved"] == 1
+    assert owner() == "Various Artists" and worker._followups_next == 0.0
     assert take_findings_followups(imported_conn) == {
         "library_retag": [path], "library_reorganize": [path]}
+    monkeypatch.setattr(R, "rehome_track_lead_releases", lambda *a, **k: pytest.fail("nothing changed"))
+    assert worker._maybe_rehome_releases(after_job=True) == {}
 
-    # Subsequent tick with no new file updates short-circuits without invoking
-    # the healer again.
-    calls = []
-    monkeypatch.setattr(R, "rehome_track_lead_releases", lambda *a, **k: calls.append(1) or {})
-    assert worker._maybe_rehome_releases(force=True) == {}
-    assert calls == []
+
+def test_the_idle_worker_asks_the_provider_and_heals_in_one_go(legacy_db, imported_conn, monkeypatch):
+    """a tracklist that names other leads than the filed artist: the healer
+    asks for the release's artist through the fetcher, at most so many a
+    tick, and an album still unasked is read again though nothing changed"""
+    from core.library2 import album_versions, bootstrap, provider_credits, release_credit
+    from core.repair_worker import RepairWorker
+    from tests.library2.test_release_credit import SCORE, _owner, _soundtrack_per_singer
+
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "waiting_for_source"})
+    monkeypatch.setattr(provider_credits, "ONLINE_REFRESH", True)
+    monkeypatch.setattr(release_credit, "MAX_LOOKUPS", 2)
+    monkeypatch.setattr(album_versions, "fetch_release_facts", lambda provider, release_id: {
+        "title": SCORE, "artists": [{"name": "The Composer", "id": "77"}]})
+    rows = _soundtrack_per_singer(imported_conn)
+    imported_conn.commit()
+    worker = RepairWorker(legacy_db)
+
+    assert "albums_moved" not in worker._maybe_rehome_releases(after_job=True)   # a job's end asks no one
+    worker._rehome_next = 0.0
+    assert worker._maybe_rehome_releases() == {
+        "albums_checked": 2, "albums_moved": 1, "albums_merged": 1, "files_followed_up": 2}
+    worker._rehome_next = 0.0
+    assert worker._maybe_rehome_releases()["albums_merged"] == 1
+    left = {_owner(imported_conn, album) for album, _t in rows.values()} - {None}
+    assert left == {"The Composer"}
+    worker._rehome_next = 0.0
+    assert worker._maybe_rehome_releases() == {}
