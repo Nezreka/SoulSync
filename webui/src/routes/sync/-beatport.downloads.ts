@@ -13,6 +13,8 @@
  * album tags.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { BeatportListRequest } from './-beatport.lists';
 
 import { fetchBeatportReleaseMetadata } from './-beatport.api';
@@ -106,13 +108,28 @@ export async function openBeatportRelease(
 
   if (!release.url || release.url === '#') {
     modalOpening = false;
-    env.showToast('No release URL available', 'error');
+    env.showToast(
+      i18nT('sync.beatport.noReleaseUrl', { defaultValue: 'No release URL available' }),
+      'error',
+    );
     return;
   }
 
   try {
-    env.showToast(`Loading ${release.title}...`, 'info');
-    env.showLoadingOverlay(`Getting tracks from ${release.title}...`);
+    const releaseTitle = String(release.title);
+    env.showToast(
+      i18nT('sync.beatport.loadingReleaseToast', {
+        defaultValue: 'Loading {{title}}...',
+        title: releaseTitle,
+      }),
+      'info',
+    );
+    env.showLoadingOverlay(
+      i18nT('sync.beatport.gettingTracks', {
+        defaultValue: 'Getting tracks from {{title}}...',
+        title: releaseTitle,
+      }),
+    );
 
     const data = await fetchBeatportReleaseMetadata(release.url);
 
@@ -121,7 +138,12 @@ export async function openBeatportRelease(
     // land in the same catch and show a toast. Only the wording differs, and a
     // response with tracks but no album is malformed either way.
     if (!data.success || !data.tracks || data.tracks.length === 0 || !data.album) {
-      throw new Error(data.error || 'No tracks found in this release');
+      throw new Error(
+        data.error ||
+          i18nT('sync.beatport.noTracksInRelease', {
+            defaultValue: 'No tracks found in this release',
+          }),
+      );
     }
 
     const formattedTracks = normaliseReleaseTrackArtists(data.tracks);
@@ -152,7 +174,11 @@ export async function openBeatportRelease(
     env.hideLoadingOverlay();
     modalOpening = false;
     env.showToast(
-      `Error loading ${release.title}: ${error instanceof Error ? error.message : String(error)}`,
+      i18nT('sync.beatport.errorLoadingRelease', {
+        defaultValue: 'Error loading {{title}}: {{error}}',
+        title: String(release.title),
+        error: error instanceof Error ? error.message : String(error),
+      }),
       'error',
     );
   }

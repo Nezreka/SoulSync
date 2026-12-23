@@ -42,6 +42,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { MirroredPlaylistDetail } from '../-sync.api';
 import type { BulkMode } from '../-sync.bulk-run';
 import type { ExportMode } from '../-sync.export';
@@ -93,7 +95,7 @@ import {
   pipelinePhaseFor,
   timeAgo,
 } from '../-sync.mirrored';
-import { SOURCE_REF_FAILED, sourceRefUpdatedToast } from '../-sync.pipeline';
+import { sourceRefFailedText, sourceRefUpdatedToast } from '../-sync.pipeline';
 import { fetchRotationPreview, rotationConfirmMessage } from '../-sync.rotation';
 import { SYNC_SOURCES } from '../-sync.sources';
 import { asString } from '../-sync.url-tabs';
@@ -292,6 +294,7 @@ function MirroredCardMenu({
   onEarlier?: () => void;
   onLater?: () => void;
 }) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const pos = usePopoverPosition({ top, left }, ref);
 
@@ -314,9 +317,16 @@ function MirroredCardMenu({
   // your own list, whoever's playlist it is
   const place = (
     <>
-      {onPin && item(row.pinned ? 'Unpin' : 'Pin to the top', onPin)}
-      {onEarlier && item('Move earlier', onEarlier)}
-      {onLater && item('Move later', onLater)}
+      {onPin &&
+        item(
+          row.pinned
+            ? t('sync.mirrored.menuUnpin', { defaultValue: 'Unpin' })
+            : t('sync.mirrored.menuPin', { defaultValue: 'Pin to the top' }),
+          onPin,
+        )}
+      {onEarlier &&
+        item(t('sync.mirrored.menuMoveEarlier', { defaultValue: 'Move earlier' }), onEarlier)}
+      {onLater && item(t('sync.mirrored.menuMoveLater', { defaultValue: 'Move later' }), onLater)}
     </>
   );
 
@@ -329,12 +339,18 @@ function MirroredCardMenu({
         style={{ top: `${pos.top}px`, left: `${pos.left}px` }}
         role="menu"
       >
-        {item('Open', onOpen)}
-        {onRadio && item('Start radio', onRadio)}
-        {onCopyShared && item('Copy to My Playlists', onCopyShared)}
+        {item(t('sync.mirrored.menuOpen', { defaultValue: 'Open' }), onOpen)}
+        {onRadio &&
+          item(t('sync.mirrored.menuStartRadio', { defaultValue: 'Start radio' }), onRadio)}
+        {onCopyShared &&
+          item(
+            t('sync.mirrored.menuCopyToMine', { defaultValue: 'Copy to My Playlists' }),
+            onCopyShared,
+          )}
         {place}
         <div className="pl-menu-sep" />
-        {onLeave && item('Leave playlist', onLeave, true)}
+        {onLeave &&
+          item(t('sync.mirrored.menuLeave', { defaultValue: 'Leave playlist' }), onLeave, true)}
       </div>
     );
   }
@@ -346,35 +362,71 @@ function MirroredCardMenu({
       style={{ top: `${pos.top}px`, left: `${pos.left}px` }}
       role="menu"
     >
-      {item('Open', onOpen)}
-      {onRadio && item('Start radio', onRadio)}
+      {item(t('sync.mirrored.menuOpen', { defaultValue: 'Open' }), onOpen)}
+      {onRadio && item(t('sync.mirrored.menuStartRadio', { defaultValue: 'Start radio' }), onRadio)}
       {primary && item(primary.label, primary.onClick)}
-      {onSchedule && item('Schedule…', onSchedule)}
-      {onEditRules && item('Edit rules', onEditRules)}
+      {onSchedule &&
+        item(t('sync.mirrored.menuSchedule', { defaultValue: 'Schedule…' }), onSchedule)}
+      {onEditRules &&
+        item(t('sync.mirrored.menuEditRules', { defaultValue: 'Edit rules' }), onEditRules)}
       {place}
       <div className="pl-menu-sep" />
-      {!isUserPlaylist(row) && onCopyToMine && item('Copy to My Playlists', onCopyToMine)}
-      {!row.is_request_list && onCopyToRequests && item('Copy to Request Lists', onCopyToRequests)}
-      {item('Export', onExport)}
+      {!isUserPlaylist(row) &&
+        onCopyToMine &&
+        item(
+          t('sync.mirrored.menuCopyToMine', { defaultValue: 'Copy to My Playlists' }),
+          onCopyToMine,
+        )}
+      {!row.is_request_list &&
+        onCopyToRequests &&
+        item(
+          t('sync.mirrored.menuCopyToRequests', { defaultValue: 'Copy to Request Lists' }),
+          onCopyToRequests,
+        )}
+      {item(t('sync.mirrored.menuExport', { defaultValue: 'Export' }), onExport)}
       {/* Only offered when there IS a discovery to clear (575-582). */}
-      {(row.discovered_count || 0) > 0 && item('Clear & re-identify', onClear)}
+      {(row.discovered_count || 0) > 0 &&
+        item(t('sync.mirrored.menuClear', { defaultValue: 'Clear & re-identify' }), onClear)}
       <div className="pl-menu-sep" />
-      {item('Settings', onSettings)}
-      {item('Delete', onDelete, true)}
+      {item(t('sync.mirrored.menuSettings', { defaultValue: 'Settings' }), onSettings)}
+      {item(t('sync.mirrored.delete', { defaultValue: 'Delete' }), onDelete, true)}
     </div>
   );
 }
 
 /** the card's meta tail: when it changed, and who it's shared with or by */
 export function cardWhen(row: MirroredPlaylistRow, userScope: boolean, now = Date.now()): string {
-  const did = isMadeHere(row) ? 'Changed' : userScope ? 'Edited' : 'Mirrored';
-  const ago = `${did} ${timeAgo(row.updated_at || row.mirrored_at, now)}`;
+  const did = isMadeHere(row)
+    ? i18nT('sync.mirrored.whenChanged', { defaultValue: 'Changed' })
+    : userScope
+      ? i18nT('sync.mirrored.whenEdited', { defaultValue: 'Edited' })
+      : i18nT('sync.mirrored.whenMirrored', { defaultValue: 'Mirrored' });
+  const ago = i18nT('sync.mirrored.whenAgo', {
+    defaultValue: '{{did}} {{ago}}',
+    did,
+    ago: timeAgo(row.updated_at || row.mirrored_at, now),
+  });
   if (isSharedWithMe(row)) {
-    const by = row.owner_profile?.name ? `Shared by ${row.owner_profile.name}` : 'Shared with you';
-    return `${by} · ${playlistRole(row) === 'editor' ? 'you can edit' : 'you can play'}`;
+    const by = row.owner_profile?.name
+      ? i18nT('sync.mirrored.sharedBy', {
+          defaultValue: 'Shared by {{name}}',
+          name: row.owner_profile.name,
+        })
+      : i18nT('sync.mirrored.sharedWithYou', { defaultValue: 'Shared with you' });
+    const role =
+      playlistRole(row) === 'editor'
+        ? i18nT('sync.mirrored.canEdit', { defaultValue: 'you can edit' })
+        : i18nT('sync.mirrored.canPlay', { defaultValue: 'you can play' });
+    return i18nT('sync.mirrored.byRole', { defaultValue: '{{by}} · {{role}}', by, role });
   }
   const n = row.member_count ?? 0;
-  return n > 0 ? `Shared with ${n} · ${ago}` : ago;
+  return n > 0
+    ? i18nT('sync.mirrored.sharedWithAgo', {
+        count: n,
+        defaultValue: 'Shared with {{count}} · {{ago}}',
+        ago,
+      })
+    : ago;
 }
 
 /** a source id as people say it: spotify_public is "Spotify Link" */
@@ -399,14 +451,15 @@ export function MirroredTab({
   createSignal,
   smartSignal,
 }: MirroredTabProps) {
+  const { t } = useTranslation();
   const config = SYNC_SOURCES.mirrored;
   const userScope = scope === 'user';
   const requestsScope = scope === 'requests';
   const loadingText = requestsScope
-    ? 'Loading request lists...'
+    ? t('sync.mirrored.loadingRequests', { defaultValue: 'Loading request lists...' })
     : userScope
-      ? 'Loading your playlists...'
-      : 'Loading mirrored playlists...';
+      ? t('sync.mirrored.loadingUser', { defaultValue: 'Loading your playlists...' })
+      : t('sync.mirrored.loadingMirrored', { defaultValue: 'Loading mirrored playlists...' });
   const [rows, setRows] = useState<MirroredPlaylistRow[] | null>(null);
   const [placeholder, setPlaceholder] = useState(loadingText);
   /** The library view: filter by STATE, and optionally narrow by source. */
@@ -537,9 +590,26 @@ export function MirroredTab({
         (row) => asString(row.url_hash),
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'unknown error';
-      const scopeLabel = scope === 'requests' ? 'request' : scope === 'user' ? 'your' : 'mirrored';
-      setPlaceholder(`Error loading ${scopeLabel} playlists: ${message}`);
+      const message =
+        err instanceof Error
+          ? err.message
+          : i18nT('sync.mirrored.unknownError', { defaultValue: 'unknown error' });
+      setPlaceholder(
+        scope === 'requests'
+          ? i18nT('sync.mirrored.errorLoadingRequests', {
+              defaultValue: 'Error loading request playlists: {{error}}',
+              error: message,
+            })
+          : scope === 'user'
+            ? i18nT('sync.mirrored.errorLoadingUser', {
+                defaultValue: 'Error loading your playlists: {{error}}',
+                error: message,
+              })
+            : i18nT('sync.mirrored.errorLoadingMirrored', {
+                defaultValue: 'Error loading mirrored playlists: {{error}}',
+                error: message,
+              }),
+      );
     }
   }, []);
 
@@ -606,18 +676,30 @@ export function MirroredTab({
     async (row: MirroredPlaylistRow) => {
       const name = row.name ?? '';
       const ok = await window.showConfirmDialog?.({
-        title: 'Clear and re-identify',
-        message: `Clear the identification for "${name}" and start over? The identification window opens so you can run it again.`,
+        title: t('sync.mirrored.clearTitle', { defaultValue: 'Clear and re-identify' }),
+        message: t('sync.mirrored.clearMessage', {
+          defaultValue:
+            'Clear the identification for "{{name}}" and start over? The identification window opens so you can run it again.',
+          name,
+        }),
       });
       if (!ok) return;
       try {
         const data = await clearMirroredDiscovery(row.id);
         if (!data.success) {
-          window.showToast?.(data.error || 'Failed to clear identification', 'error');
+          window.showToast?.(
+            data.error ||
+              t('sync.mirrored.clearFailed', { defaultValue: 'Failed to clear identification' }),
+            'error',
+          );
           return;
         }
         window.showToast?.(
-          `Cleared identification for ${name} (${data.cleared ?? 0} tracks)`,
+          t('sync.mirrored.clearedToast', {
+            count: data.cleared ?? 0,
+            defaultValue: 'Cleared identification for {{name}} ({{count}} tracks)',
+            name,
+          }),
           'success',
         );
         // 1184-1187: the 'cancelled' write is the running worker's cancel
@@ -641,12 +723,18 @@ export function MirroredTab({
         window.setTimeout(() => void runDiscoveryRef.current?.(row.id), 0);
       } catch (err) {
         window.showToast?.(
-          `Error: ${err instanceof Error ? err.message : 'unknown error'}`,
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error:
+              err instanceof Error
+                ? err.message
+                : t('sync.mirrored.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }
     },
-    [vertical, load],
+    [vertical, load, t],
   );
 
   /** an admin's delete can take the downloaded files too, so it has its own
@@ -659,12 +747,12 @@ export function MirroredTab({
       const ok = await window.showConfirmDialog?.({
         title: question.title,
         message: question.message,
-        confirmText: 'Delete',
+        confirmText: t('sync.mirrored.delete', { defaultValue: 'Delete' }),
         destructive: true,
       });
       return ok ? { files: null } : null;
     },
-    [isAdmin],
+    [isAdmin, t],
   );
 
   /** deleteMirroredPlaylist (2023-2042). */
@@ -673,23 +761,37 @@ export function MirroredTab({
       const name = row.name ?? '';
       const answer = await askDelete({
         ids: [row.id],
-        title: 'Delete Playlist',
+        title: t('sync.mirrored.deletePlaylistTitle', { defaultValue: 'Delete Playlist' }),
         // a mirror can be mirrored again; a user playlist is gone for good
         message:
           isUserPlaylist(row) || isMadeHere(row)
-            ? `Delete "${name}"? This can't be undone.`
-            : `Delete mirrored playlist "${name}"?`,
+            ? t('sync.mirrored.deleteUserConfirm', {
+                defaultValue: 'Delete "{{name}}"? This can\'t be undone.',
+                name,
+              })
+            : t('sync.mirrored.deleteMirrorConfirm', {
+                defaultValue: 'Delete mirrored playlist "{{name}}"?',
+                name,
+              }),
       });
       if (!answer) return;
       try {
         const data = await deleteMirroredPlaylist(row.id, answer.files);
         if (!data.success) {
-          window.showToast?.(data.error || 'Failed to delete', 'error');
+          window.showToast?.(
+            data.error || t('sync.mirrored.deleteFailed', { defaultValue: 'Failed to delete' }),
+            'error',
+          );
           return;
         }
         window.showToast?.(
           [
-            isUserPlaylist(row) || isMadeHere(row) ? `Deleted ${name}` : `Deleted mirror: ${name}`,
+            isUserPlaylist(row) || isMadeHere(row)
+              ? t('sync.mirrored.deletedToast', { defaultValue: 'Deleted {{name}}', name })
+              : t('sync.mirrored.deletedMirrorToast', {
+                  defaultValue: 'Deleted mirror: {{name}}',
+                  name,
+                }),
             filesText(data.files),
           ]
             .filter(Boolean)
@@ -699,12 +801,18 @@ export function MirroredTab({
         await load();
       } catch (err) {
         window.showToast?.(
-          `Error: ${err instanceof Error ? err.message : 'unknown error'}`,
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error:
+              err instanceof Error
+                ? err.message
+                : t('sync.mirrored.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }
     },
-    [askDelete, load],
+    [askDelete, load, t],
   );
 
   /** delete every selected mirror in one call, after one confirm. */
@@ -714,11 +822,24 @@ export function MirroredTab({
       const names = targets.map((r) => r.display_name || r.name || '');
       const shown = names.slice(0, 6);
       const rest = names.length - shown.length;
-      const list = shown.map((n) => `• ${n}`).join('\n') + (rest > 0 ? `\n…and ${rest} more` : '');
+      const list =
+        shown.map((n) => `• ${n}`).join('\n') +
+        (rest > 0
+          ? `\n${t('sync.mirrored.andMore', { count: rest, defaultValue: '…and {{count}} more' })}`
+          : '');
       const answer = await askDelete({
         ids: targets.map((r) => r.id),
-        title: `Delete ${targets.length} Playlist${targets.length === 1 ? '' : 's'}`,
-        message: `Delete ${targets.length} mirrored playlist${targets.length === 1 ? '' : 's'}?\n\n${list}`,
+        title: t('sync.mirrored.deleteCountTitle', {
+          count: targets.length,
+          defaultValue_one: 'Delete {{count}} Playlist',
+          defaultValue_other: 'Delete {{count}} Playlists',
+        }),
+        message: t('sync.mirrored.deleteCountMessage', {
+          count: targets.length,
+          defaultValue_one: 'Delete {{count}} mirrored playlist?\n\n{{list}}',
+          defaultValue_other: 'Delete {{count}} mirrored playlists?\n\n{{list}}',
+          list,
+        }),
       });
       if (!answer) return;
       try {
@@ -727,7 +848,10 @@ export function MirroredTab({
           answer.files,
         );
         if (!data.success) {
-          window.showToast?.(data.error || 'Failed to delete', 'error');
+          window.showToast?.(
+            data.error || t('sync.mirrored.deleteFailed', { defaultValue: 'Failed to delete' }),
+            'error',
+          );
           return;
         }
         const gone = data.deleted?.length ?? 0;
@@ -735,8 +859,17 @@ export function MirroredTab({
         window.showToast?.(
           [
             missed
-              ? `Deleted ${gone} mirror${gone === 1 ? '' : 's'}, ${missed} couldn’t be deleted`
-              : `Deleted ${gone} mirror${gone === 1 ? '' : 's'}`,
+              ? t('sync.mirrored.deletedPartialToast', {
+                  count: gone,
+                  missed,
+                  defaultValue_one: 'Deleted {{count}} mirror, {{missed}} couldn’t be deleted',
+                  defaultValue_other: 'Deleted {{count}} mirrors, {{missed}} couldn’t be deleted',
+                })
+              : t('sync.mirrored.deletedCountToast', {
+                  count: gone,
+                  defaultValue_one: 'Deleted {{count}} mirror',
+                  defaultValue_other: 'Deleted {{count}} mirrors',
+                }),
             filesText(data.files),
           ]
             .filter(Boolean)
@@ -748,12 +881,18 @@ export function MirroredTab({
         await load();
       } catch (err) {
         window.showToast?.(
-          `Error: ${err instanceof Error ? err.message : 'unknown error'}`,
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error:
+              err instanceof Error
+                ? err.message
+                : t('sync.mirrored.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }
     },
-    [askDelete, load, vertical, exitSelecting],
+    [askDelete, load, vertical, exitSelecting, t],
   );
 
   /** editMirroredCustomName (auto-sync.js 2377-2404), prompt → input row. */
@@ -764,34 +903,62 @@ export function MirroredTab({
       try {
         await patchMirroredCustomName(row.id, trimmed);
         window.showToast?.(
-          trimmed ? `Renamed to "${trimmed}"` : `Reverted to "${originalName}"`,
+          trimmed
+            ? t('sync.mirrored.renamedToast', {
+                defaultValue: 'Renamed to "{{name}}"',
+                name: trimmed,
+              })
+            : t('sync.mirrored.revertedToast', {
+                defaultValue: 'Reverted to "{{name}}"',
+                name: originalName,
+              }),
           'success',
         );
         await load();
       } catch (err) {
         window.showToast?.(
-          `Error: ${err instanceof Error ? err.message : 'Failed to update name'}`,
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error:
+              err instanceof Error
+                ? err.message
+                : t('sync.mirrored.updateNameFailed', { defaultValue: 'Failed to update name' }),
+          }),
           'error',
         );
       }
     },
-    [load],
+    [load, t],
   );
 
   /** editMirroredSourceRef's PATCH half (auto-sync.js 2422-2440). */
   /** openMirroredPlaylistModal's fetch half (1067-1073). */
-  const openDetail = useCallback(async (playlistId: number) => {
-    window.showLoadingOverlay?.('Loading mirrored playlist...');
-    try {
-      const data = await fetchMirroredPlaylist(playlistId);
-      if (data.error) throw new Error(data.error);
-      window.hideLoadingOverlay?.();
-      setDetail({ playlistId, data });
-    } catch (err) {
-      window.hideLoadingOverlay?.();
-      window.showToast?.(`Error: ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
-    }
-  }, []);
+  const openDetail = useCallback(
+    async (playlistId: number) => {
+      window.showLoadingOverlay?.(
+        t('sync.mirrored.loadingOverlay', { defaultValue: 'Loading mirrored playlist...' }),
+      );
+      try {
+        const data = await fetchMirroredPlaylist(playlistId);
+        if (data.error) throw new Error(data.error);
+        window.hideLoadingOverlay?.();
+        setDetail({ playlistId, data });
+      } catch (err) {
+        window.hideLoadingOverlay?.();
+        window.showToast?.(
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error:
+              err instanceof Error
+                ? err.message
+                : t('sync.mirrored.unknownError', { defaultValue: 'unknown error' }),
+          }),
+          'error',
+        );
+      }
+    },
+    [t],
+  );
 
   /** My Playlists / Request Lists' new-playlist row: null when closed, else the typed name. */
   const [newName, setNewName] = useState<string | null>(null);
@@ -805,15 +972,25 @@ export function MirroredTab({
       const { id } = await createUserPlaylist(name, [], requestsScope);
       setNewName(null);
       window.showToast?.(
-        requestsScope ? `Made request list "${name}"` : `Made "${name}"`,
+        requestsScope
+          ? t('sync.mirrored.madeRequestListToast', {
+              defaultValue: 'Made request list "{{name}}"',
+              name,
+            })
+          : t('sync.mirrored.madeToast', { defaultValue: 'Made "{{name}}"', name }),
         'success',
       );
       await load();
       await openDetail(id);
     } catch (err) {
-      window.showToast?.(err instanceof Error ? err.message : 'Failed to make playlist', 'error');
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : t('sync.mirrored.makePlaylistFailed', { defaultValue: 'Failed to make playlist' }),
+        'error',
+      );
     }
-  }, [newName, load, openDetail, requestsScope]);
+  }, [newName, load, openDetail, requestsScope, t]);
 
   /**
    * a user playlist's track edits. the detail is refetched quietly (no
@@ -829,7 +1006,11 @@ export function MirroredTab({
       } catch (err) {
         saved = false;
         window.showToast?.(
-          err instanceof Error ? err.message : 'Failed to update playlist',
+          err instanceof Error
+            ? err.message
+            : t('sync.mirrored.updatePlaylistFailed', {
+                defaultValue: 'Failed to update playlist',
+              }),
           'error',
         );
       }
@@ -844,7 +1025,7 @@ export function MirroredTab({
       void load();
       return saved;
     },
-    [load],
+    [load, t],
   );
 
   /**
@@ -855,57 +1036,104 @@ export function MirroredTab({
   /** "don't count plays from this playlist" (core/playback/record_play) */
   const setInSyncAll = useCallback(
     async (row: MirroredPlaylistRow, enabled: boolean) => {
-      const name = row.display_name || row.name || 'Playlist';
+      const name =
+        row.display_name ||
+        row.name ||
+        t('sync.mirrored.playlistFallback', { defaultValue: 'Playlist' });
       try {
         await setAutoSync(row.id, enabled);
         window.showToast?.(
           enabled
-            ? `"${name}" syncs with your other playlists`
-            : `"${name}" is left out of Sync all`,
+            ? t('sync.mirrored.inSyncAllOn', {
+                defaultValue: '"{{name}}" syncs with your other playlists',
+                name,
+              })
+            : t('sync.mirrored.inSyncAllOff', {
+                defaultValue: '"{{name}}" is left out of Sync all',
+                name,
+              }),
           'success',
         );
         await load();
       } catch (err) {
-        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        window.showToast?.(
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
       }
     },
-    [load],
+    [load, t],
   );
 
   const setPlaysPrivate = useCallback(
     async (row: MirroredPlaylistRow, enabled: boolean) => {
-      const name = row.display_name || row.name || 'Playlist';
+      const name =
+        row.display_name ||
+        row.name ||
+        t('sync.mirrored.playlistFallback', { defaultValue: 'Playlist' });
       try {
         await setPrivatePlays(row.id, enabled);
         window.showToast?.(
-          enabled ? `Plays from "${name}" won't count` : `Plays from "${name}" count again`,
+          enabled
+            ? t('sync.mirrored.playsPrivateOn', {
+                defaultValue: 'Plays from "{{name}}" won\'t count',
+                name,
+              })
+            : t('sync.mirrored.playsPrivateOff', {
+                defaultValue: 'Plays from "{{name}}" count again',
+                name,
+              }),
           'success',
         );
         await load();
       } catch (err) {
-        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        window.showToast?.(
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
       }
     },
-    [load],
+    [load, t],
   );
 
   const setServerEdits = useCallback(
     async (row: MirroredPlaylistRow, enabled: boolean) => {
-      const name = row.display_name || row.name || 'Playlist';
+      const name =
+        row.display_name ||
+        row.name ||
+        t('sync.mirrored.playlistFallback', { defaultValue: 'Playlist' });
       try {
         await setKeepServerEdits(row.id, enabled);
         window.showToast?.(
           enabled
-            ? `"${name}" keeps what your music apps change on the server`
-            : `"${name}" syncs one way again`,
+            ? t('sync.mirrored.serverEditsOn', {
+                defaultValue: '"{{name}}" keeps what your music apps change on the server',
+                name,
+              })
+            : t('sync.mirrored.serverEditsOff', {
+                defaultValue: '"{{name}}" syncs one way again',
+                name,
+              }),
           'success',
         );
         await load();
       } catch (err) {
-        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        window.showToast?.(
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
       }
     },
-    [load],
+    [load, t],
   );
 
   /** a copy of a playlist someone shared with you, yours to change */
@@ -913,127 +1141,235 @@ export function MirroredTab({
     async (row: MirroredPlaylistRow) => {
       try {
         const copy = await duplicateUserPlaylist(row.id);
-        window.showToast?.(`Copied as “${copy.name}”`, 'success');
+        window.showToast?.(
+          t('sync.mirrored.copiedAsToast', {
+            defaultValue: 'Copied as “{{name}}”',
+            name: copy.name,
+          }),
+          'success',
+        );
         await load();
       } catch (err) {
-        window.showToast?.(err instanceof Error ? err.message : 'Could not copy it', 'error');
+        window.showToast?.(
+          err instanceof Error
+            ? err.message
+            : t('sync.mirrored.copyFailed', { defaultValue: 'Could not copy it' }),
+          'error',
+        );
       }
     },
-    [load],
+    [load, t],
   );
 
   const leaveShared = useCallback(
     async (row: MirroredPlaylistRow) => {
-      const name = row.display_name || row.name || 'this playlist';
+      const name =
+        row.display_name ||
+        row.name ||
+        t('sync.mirrored.thisPlaylist', { defaultValue: 'this playlist' });
       if (!row.my_profile_id) return;
+      const leaveTitle = t('sync.mirrored.leaveTitle', { defaultValue: 'Leave {{name}}?', name });
       const ok = window.showConfirmDialog
         ? await window.showConfirmDialog({
-            title: `Leave ${name}?`,
-            message: `It goes from your playlists. ${row.owner_profile?.name ?? 'The owner'} can add you again.`,
-            confirmText: 'Leave',
+            title: leaveTitle,
+            message: t('sync.mirrored.leaveMessage', {
+              defaultValue: 'It goes from your playlists. {{owner}} can add you again.',
+              owner:
+                row.owner_profile?.name ??
+                t('sync.mirrored.theOwner', { defaultValue: 'The owner' }),
+            }),
+            confirmText: t('sync.mirrored.leaveConfirm', { defaultValue: 'Leave' }),
             destructive: true,
           })
-        : window.confirm(`Leave ${name}?`);
+        : window.confirm(leaveTitle);
       if (!ok) return;
       try {
         await removePlaylistMember(row.id, row.my_profile_id);
-        window.showToast?.(`You left ${name}`, 'success');
+        window.showToast?.(
+          t('sync.mirrored.leftToast', { defaultValue: 'You left {{name}}', name }),
+          'success',
+        );
         await load();
       } catch (err) {
-        window.showToast?.(err instanceof Error ? err.message : 'Could not leave', 'error');
+        window.showToast?.(
+          err instanceof Error
+            ? err.message
+            : t('sync.mirrored.leaveFailed', { defaultValue: 'Could not leave' }),
+          'error',
+        );
       }
     },
-    [load],
+    [load, t],
   );
 
   const setRotating = useCallback(
     async (row: MirroredPlaylistRow, enabled: boolean) => {
-      const name = row.display_name || row.name || 'Playlist';
+      const name =
+        row.display_name ||
+        row.name ||
+        t('sync.mirrored.playlistFallback', { defaultValue: 'Playlist' });
       try {
         if (enabled) {
           const preview = await fetchRotationPreview(row.id);
           const ok = await window.showConfirmDialog?.({
-            title: 'Make this a rotating playlist',
+            title: t('sync.mirrored.rotatingTitle', {
+              defaultValue: 'Make this a rotating playlist',
+            }),
             message: rotationConfirmMessage(name, preview),
-            confirmText: 'Make rotating',
+            confirmText: t('sync.mirrored.rotatingConfirm', { defaultValue: 'Make rotating' }),
             destructive: preview?.dry_run === false,
           });
           if (!ok) return;
         }
         const res = await patchMirroredPreferences(row.id, { rotating: enabled });
         const data = (await res.json()) as { error?: string; cleaner_turned_on?: boolean };
-        if (!res.ok || data.error) throw new Error(data.error || 'Failed to update preference');
+        if (!res.ok || data.error) {
+          throw new Error(
+            data.error ||
+              t('sync.mirrored.updatePreferenceFailed', {
+                defaultValue: 'Failed to update preference',
+              }),
+          );
+        }
         window.showToast?.(
           enabled
             ? data.cleaner_turned_on
-              ? `"${name}" is rotating. Expired Download Cleaner turned on`
-              : `"${name}" is rotating`
-            : `"${name}" keeps its downloads`,
+              ? t('sync.mirrored.rotatingOnCleaner', {
+                  defaultValue: '"{{name}}" is rotating. Expired Download Cleaner turned on',
+                  name,
+                })
+              : t('sync.mirrored.rotatingOn', { defaultValue: '"{{name}}" is rotating', name })
+            : t('sync.mirrored.rotatingOff', {
+                defaultValue: '"{{name}}" keeps its downloads',
+                name,
+              }),
           'success',
         );
         await load();
       } catch (err) {
-        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        window.showToast?.(
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
       }
     },
-    [load],
+    [load, t],
   );
 
   /** curated (#2506): the mirror becomes yours to arrange, or its source's again */
   const setCuration = useCallback(
     async (row: MirroredPlaylistRow, key: 'curated' | 'keep_removed', enabled: boolean) => {
-      const name = row.display_name || row.name || 'Playlist';
+      const name =
+        row.display_name ||
+        row.name ||
+        t('sync.mirrored.playlistFallback', { defaultValue: 'Playlist' });
       try {
         if (key === 'curated' && !enabled) {
           const ok = await window.showConfirmDialog?.({
-            title: 'Hand it back to its source?',
-            message: `The next refresh puts "${name}" back in its source's order, and the songs you added go.`,
-            confirmText: 'Hand it back',
+            title: t('sync.mirrored.handBackTitle', {
+              defaultValue: 'Hand it back to its source?',
+            }),
+            message: t('sync.mirrored.handBackMessage', {
+              defaultValue:
+                'The next refresh puts "{{name}}" back in its source\'s order, and the songs you added go.',
+              name,
+            }),
+            confirmText: t('sync.mirrored.handBackConfirm', { defaultValue: 'Hand it back' }),
             destructive: true,
           });
           if (!ok) return;
         }
         const res = await patchMirroredPreferences(row.id, { [key]: enabled });
         const data = (await res.json()) as { error?: string };
-        if (!res.ok || data.error) throw new Error(data.error || 'Failed to update preference');
+        if (!res.ok || data.error) {
+          throw new Error(
+            data.error ||
+              t('sync.mirrored.updatePreferenceFailed', {
+                defaultValue: 'Failed to update preference',
+              }),
+          );
+        }
         window.showToast?.(
           key === 'curated'
             ? enabled
-              ? `"${name}" is yours to arrange`
-              : `"${name}" follows its source again`
+              ? t('sync.mirrored.curatedOn', {
+                  defaultValue: '"{{name}}" is yours to arrange',
+                  name,
+                })
+              : t('sync.mirrored.curatedOff', {
+                  defaultValue: '"{{name}}" follows its source again',
+                  name,
+                })
             : enabled
-              ? `"${name}" keeps the songs its source drops`
-              : `"${name}" lets dropped songs go`,
+              ? t('sync.mirrored.keepRemovedOn', {
+                  defaultValue: '"{{name}}" keeps the songs its source drops',
+                  name,
+                })
+              : t('sync.mirrored.keepRemovedOff', {
+                  defaultValue: '"{{name}}" lets dropped songs go',
+                  name,
+                }),
           'success',
         );
         await load();
       } catch (err) {
-        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        window.showToast?.(
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
       }
     },
-    [load],
+    [load, t],
   );
 
   /** Find uncatalogued tracks (#2097): the next sync starts looking. */
   const setUncatalogued = useCallback(
     async (row: MirroredPlaylistRow, enabled: boolean) => {
-      const name = row.display_name || row.name || 'Playlist';
+      const name =
+        row.display_name ||
+        row.name ||
+        t('sync.mirrored.playlistFallback', { defaultValue: 'Playlist' });
       try {
         const res = await patchMirroredPreferences(row.id, { allow_uncatalogued: enabled });
         const data = (await res.json()) as { error?: string };
-        if (!res.ok || data.error) throw new Error(data.error || 'Failed to update preference');
+        if (!res.ok || data.error) {
+          throw new Error(
+            data.error ||
+              t('sync.mirrored.updatePreferenceFailed', {
+                defaultValue: 'Failed to update preference',
+              }),
+          );
+        }
         window.showToast?.(
           enabled
-            ? `"${name}" will search for its uncatalogued tracks on the next sync`
-            : `"${name}" leaves uncatalogued tracks in the Wing It pool`,
+            ? t('sync.mirrored.uncataloguedOn', {
+                defaultValue: '"{{name}}" will search for its uncatalogued tracks on the next sync',
+                name,
+              })
+            : t('sync.mirrored.uncataloguedOff', {
+                defaultValue: '"{{name}}" leaves uncatalogued tracks in the Wing It pool',
+                name,
+              }),
           'success',
         );
         await load();
       } catch (err) {
-        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        window.showToast?.(
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
       }
     },
-    [load],
+    [load, t],
   );
 
   /**
@@ -1047,38 +1383,82 @@ export function MirroredTab({
       try {
         const res = await patchMirroredPreferences(row.id, { organize_by_playlist: enabled });
         const data = (await res.json()) as { error?: string };
-        if (!res.ok || data.error) throw new Error(data.error || 'Failed to update preference');
+        if (!res.ok || data.error) {
+          throw new Error(
+            data.error ||
+              t('sync.mirrored.updatePreferenceFailed', {
+                defaultValue: 'Failed to update preference',
+              }),
+          );
+        }
+        const name = row.name || t('sync.mirrored.playlistFallback', { defaultValue: 'Playlist' });
         window.showToast?.(
           enabled
-            ? `"${row.name ?? 'Playlist'}" downloads into its own folder`
-            : `"${row.name ?? 'Playlist'}" downloads into the library root`,
+            ? t('sync.mirrored.organizeOn', {
+                defaultValue: '"{{name}}" downloads into its own folder',
+                name,
+              })
+            : t('sync.mirrored.organizeOff', {
+                defaultValue: '"{{name}}" downloads into the library root',
+                name,
+              }),
           'success',
         );
         await load();
       } catch (err) {
-        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        window.showToast?.(
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
       }
     },
-    [load],
+    [load, t],
   );
   const setSyncMode = useCallback(
     async (row: MirroredPlaylistRow, mode: string) => {
       try {
         const res = await patchMirroredPreferences(row.id, { sync_mode: mode || null });
         const data = (await res.json()) as { error?: string };
-        if (!res.ok || data.error) throw new Error(data.error || 'Failed to update preference');
+        if (!res.ok || data.error) {
+          throw new Error(
+            data.error ||
+              t('sync.mirrored.updatePreferenceFailed', {
+                defaultValue: 'Failed to update preference',
+              }),
+          );
+        }
+        const name =
+          row.display_name ||
+          row.name ||
+          t('sync.mirrored.playlistFallback', { defaultValue: 'Playlist' });
         window.showToast?.(
           mode
-            ? `"${row.display_name || row.name || 'Playlist'}" now syncs in ${mode} mode`
-            : `"${row.display_name || row.name || 'Playlist'}" follows the global sync mode`,
+            ? t('sync.mirrored.syncModeOn', {
+                defaultValue: '"{{name}}" now syncs in {{mode}} mode',
+                name,
+                mode,
+              })
+            : t('sync.mirrored.syncModeOff', {
+                defaultValue: '"{{name}}" follows the global sync mode',
+                name,
+              }),
           'success',
         );
         await load();
       } catch (err) {
-        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        window.showToast?.(
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          'error',
+        );
       }
     },
-    [load],
+    [load, t],
   );
   /** Same ref-not-dependency reasoning as registerReload above. */
   const registerOpenDetailRef = useRef(registerOpenDetail);
@@ -1104,12 +1484,15 @@ export function MirroredTab({
         if (fromDetail) await openDetail(row.id);
       } catch (err) {
         window.showToast?.(
-          `Error: ${err instanceof Error ? err.message : SOURCE_REF_FAILED}`,
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error: err instanceof Error ? err.message : sourceRefFailedText(),
+          }),
           'error',
         );
       }
     },
-    [load, openDetail],
+    [load, openDetail, t],
   );
 
   /**
@@ -1139,7 +1522,9 @@ export function MirroredTab({
         return;
       }
 
-      window.showLoadingOverlay?.('Preparing discovery...');
+      window.showLoadingOverlay?.(
+        t('sync.mirrored.preparingDiscovery', { defaultValue: 'Preparing discovery...' }),
+      );
       try {
         const prep = await prepareMirroredDiscovery(playlistId);
         if (prep.error) throw new Error(prep.error);
@@ -1167,7 +1552,14 @@ export function MirroredTab({
           });
           const cached = prep.cached_matches || 0;
           const total = prep.total_tracks || tracks.length;
-          window.showToast?.(`Loaded ${cached}/${total} cached discovery results`, 'success');
+          window.showToast?.(
+            t('sync.mirrored.loadedCached', {
+              defaultValue: 'Loaded {{cached}}/{{total}} cached discovery results',
+              cached,
+              total,
+            }),
+            'success',
+          );
         } else {
           vertical.hydrate(hash, {
             playlist,
@@ -1182,12 +1574,18 @@ export function MirroredTab({
       } catch (err) {
         window.hideLoadingOverlay?.();
         window.showToast?.(
-          `Error: ${err instanceof Error ? err.message : 'unknown error'}`,
+          t('sync.mirrored.errorPrefix', {
+            defaultValue: 'Error: {{error}}',
+            error:
+              err instanceof Error
+                ? err.message
+                : t('sync.mirrored.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }
     },
-    [config, vertical, onOpen],
+    [config, vertical, onOpen, t],
   );
   runDiscoveryRef.current = runDiscovery;
 
@@ -1200,19 +1598,32 @@ export function MirroredTab({
    */
   /** make a mirror yours, from its card menu or its detail: the copy opens,
    *  ready to edit, and the mirror keeps syncing from its source */
-  const copyToMine = useCallback(async (mirrorId: number) => {
-    try {
-      const copy = await copyMirrorToUserPlaylist(mirrorId);
-      const data = await fetchMirroredPlaylist(copy.id);
-      if (!data.error) setDetail({ playlistId: copy.id, data });
-      window.showToast?.(`“${copy.name}” is in My Playlists now`, 'success');
-    } catch (err) {
-      window.showToast?.(
-        err instanceof Error ? err.message : 'Could not copy the playlist',
-        'error',
-      );
-    }
-  }, []);
+  const copyToMine = useCallback(
+    async (mirrorId: number) => {
+      try {
+        const copy = await copyMirrorToUserPlaylist(mirrorId);
+        const data = await fetchMirroredPlaylist(copy.id);
+        if (!data.error) setDetail({ playlistId: copy.id, data });
+        window.showToast?.(
+          t('sync.mirrored.copiedToMineToast', {
+            defaultValue: '“{{name}}” is in My Playlists now',
+            name: copy.name,
+          }),
+          'success',
+        );
+      } catch (err) {
+        window.showToast?.(
+          err instanceof Error
+            ? err.message
+            : t('sync.mirrored.copyPlaylistFailed', {
+                defaultValue: 'Could not copy the playlist',
+              }),
+          'error',
+        );
+      }
+    },
+    [t],
+  );
 
   const copyToRequests = useCallback(
     async (mirrorId: number) => {
@@ -1223,15 +1634,22 @@ export function MirroredTab({
           if (!data.error) setDetail({ playlistId: res.new_playlist_id, data });
         }
         reload();
-        window.showToast?.('Copied to Request Lists', 'success');
+        window.showToast?.(
+          t('sync.mirrored.copiedToRequestsToast', { defaultValue: 'Copied to Request Lists' }),
+          'success',
+        );
       } catch (err) {
         window.showToast?.(
-          err instanceof Error ? err.message : 'Could not copy to Request Lists',
+          err instanceof Error
+            ? err.message
+            : t('sync.mirrored.copyToRequestsFailed', {
+                defaultValue: 'Could not copy to Request Lists',
+              }),
           'error',
         );
       }
     },
-    [reload],
+    [reload, t],
   );
 
   const toggleAutoRemove = useCallback(
@@ -1241,9 +1659,15 @@ export function MirroredTab({
         // turning it on deletes songs from the real spotify playlist, so ask first
         if (next) {
           const ok = await window.showConfirmDialog?.({
-            title: 'Remove fulfilled tracks from Spotify?',
-            message: `Once a track from "${row.name}" is in your library, SoulSync deletes it from the playlist on Spotify itself. A wrong match deletes the wrong song.`,
-            confirmText: 'Turn on',
+            title: t('sync.mirrored.autoRemoveTitle', {
+              defaultValue: 'Remove fulfilled tracks from Spotify?',
+            }),
+            message: t('sync.mirrored.autoRemoveMessage', {
+              defaultValue:
+                'Once a track from "{{name}}" is in your library, SoulSync deletes it from the playlist on Spotify itself. A wrong match deletes the wrong song.',
+              name: String(row.name ?? ''),
+            }),
+            confirmText: t('sync.mirrored.turnOn', { defaultValue: 'Turn on' }),
             destructive: true,
           });
           if (!ok) return;
@@ -1251,17 +1675,25 @@ export function MirroredTab({
         await patchRequestListSettings(row.id, next);
         reload();
         window.showToast?.(
-          next ? 'Auto-removal of fulfilled tracks enabled' : 'Auto-removal disabled',
+          next
+            ? t('sync.mirrored.autoRemoveEnabled', {
+                defaultValue: 'Auto-removal of fulfilled tracks enabled',
+              })
+            : t('sync.mirrored.autoRemoveDisabled', { defaultValue: 'Auto-removal disabled' }),
           'success',
         );
       } catch (err) {
         window.showToast?.(
-          err instanceof Error ? err.message : 'Could not update request list settings',
+          err instanceof Error
+            ? err.message
+            : t('sync.mirrored.requestListSettingsFailed', {
+                defaultValue: 'Could not update request list settings',
+              }),
           'error',
         );
       }
     },
-    [reload],
+    [reload, t],
   );
 
   const onCardClick = useCallback(
@@ -1333,7 +1765,12 @@ export function MirroredTab({
       await shelfOrder.save(ids);
     } catch {
       setRows(before);
-      window.showToast?.("Couldn't save that order. Try again.", 'error');
+      window.showToast?.(
+        t('sync.mirrored.saveOrderFailedToast', {
+          defaultValue: "Couldn't save that order. Try again.",
+        }),
+        'error',
+      );
     }
   };
   const dragOf = useShelfDrag(ordering ? shownRows : null, (ids) => void saveOrder(ids));
@@ -1347,7 +1784,13 @@ export function MirroredTab({
       setRows((prev) => prev && prev.map((r) => (r.id === row.id ? { ...r, ...now } : r)));
     } catch {
       window.showToast?.(
-        `Couldn't ${row.pinned ? 'unpin' : 'pin'} that playlist. Try again.`,
+        row.pinned
+          ? t('sync.mirrored.unpinFailedToast', {
+              defaultValue: "Couldn't unpin that playlist. Try again.",
+            })
+          : t('sync.mirrored.pinFailedToast', {
+              defaultValue: "Couldn't pin that playlist. Try again.",
+            }),
         'error',
       );
     }
@@ -1359,7 +1802,12 @@ export function MirroredTab({
       setSort(null);
       setRows((prev) => prev && withoutOrder(prev, ids));
     } catch {
-      window.showToast?.("Couldn't reset your order. Try again.", 'error');
+      window.showToast?.(
+        t('sync.mirrored.resetOrderFailedToast', {
+          defaultValue: "Couldn't reset your order. Try again.",
+        }),
+        'error',
+      );
     }
   };
   // the selection, as rows that still exist. a refetch can drop a card from
@@ -1373,7 +1821,13 @@ export function MirroredTab({
   const startBulk = (mode: BulkMode) => {
     startBulkRun(
       mode,
-      selectedRows.map((r) => ({ id: r.id, name: r.display_name || r.name || 'Playlist' })),
+      selectedRows.map((r) => ({
+        id: r.id,
+        name:
+          r.display_name ||
+          r.name ||
+          t('sync.mirrored.playlistFallback', { defaultValue: 'Playlist' }),
+      })),
     );
   };
   const allVisibleSelected = visibleRows.length > 0 && visibleRows.every((r) => selected.has(r.id));
@@ -1471,7 +1925,13 @@ export function MirroredTab({
         sourceLabel={isUserPlaylist(row) ? undefined : sourceFilterLabel(row.source ?? '')}
         syncsAs={row.sync_name && row.sync_name !== displayName ? row.sync_name : undefined}
         nameTitle={
-          row.custom_name ? `${displayName} — originally "${row.name ?? ''}"` : displayName
+          row.custom_name
+            ? t('sync.mirrored.originallyName', {
+                defaultValue: '{{name}} — originally "{{original}}"',
+                name: displayName,
+                original: row.name ?? '',
+              })
+            : displayName
         }
         // "Mirrored 30m ago", the vanilla's own wording — it names what the
         // timestamp actually is (the last mirror refresh).
@@ -1495,7 +1955,13 @@ export function MirroredTab({
             if (data.error) throw new Error(data.error);
             await playPlaylist(data.tracks ?? [], displayName);
           } catch {
-            window.showToast?.(`Could not load ${displayName}`, 'error');
+            window.showToast?.(
+              t('sync.mirrored.couldNotLoadPlaylist', {
+                defaultValue: 'Could not load {{name}}',
+                name: displayName,
+              }),
+              'error',
+            );
           }
         }}
         selecting={selecting}
@@ -1509,7 +1975,10 @@ export function MirroredTab({
           !autoSyncCanSchedulePlaylist(row) || isSharedWithMe(row)
             ? null
             : row.source_problem?.kind === 'signed_out' && !running
-              ? { label: 'Sign in', onClick: signInAgain }
+              ? {
+                  label: t('sync.mirrored.signIn', { defaultValue: 'Sign in' }),
+                  onClick: signInAgain,
+                }
               : {
                   label: playlistCardPrimaryLabel(row),
                   danger: state === 'error' && !row.source_problem,
@@ -1550,7 +2019,10 @@ export function MirroredTab({
 
   // four orders is nothing to choose between on a library of three
   const sortable = allRows.length > 3;
-  const sortLabel = sortable ? (LIBRARY_SORTS.find((s) => s.id === sort)?.label ?? 'Sort') : 'Show';
+  const sortLabel = sortable
+    ? (LIBRARY_SORTS.find((s) => s.id === sort)?.label ??
+      t('sync.mirrored.sortFallback', { defaultValue: 'Sort' }))
+    : t('sync.mirrored.show', { defaultValue: 'Show' });
   const filterLabel = visibleFilters.find((f) => f.id === filter)?.label ?? '';
   const sourceActive = sources.size === 1 ? [...sources][0] : '';
   const narrowed = filter !== 'all' || Boolean(sourceActive);
@@ -1579,10 +2051,10 @@ export function MirroredTab({
   const sectionTitle = narrowed
     ? chipLabel
     : requestsScope
-      ? 'Request Lists'
+      ? t('sync.mirrored.sectionRequests', { defaultValue: 'Request Lists' })
       : userScope
-        ? 'My Playlists'
-        : 'All mirrored';
+        ? t('sync.mirrored.sectionMine', { defaultValue: 'My Playlists' })
+        : t('sync.mirrored.sectionAll', { defaultValue: 'All mirrored' });
 
   return (
     <div>
@@ -1614,7 +2086,10 @@ export function MirroredTab({
           <button
             type="button"
             className={styles.chipClear}
-            aria-label={`Clear filter: ${chipLabel}`}
+            aria-label={t('sync.mirrored.clearFilterAria', {
+              defaultValue: 'Clear filter: {{chip}}',
+              chip: chipLabel,
+            })}
             onClick={() => {
               setFilter('all');
               clearSources();
@@ -1646,7 +2121,7 @@ export function MirroredTab({
             aria-pressed={false}
             onClick={() => setSelecting(true)}
           >
-            Select
+            {t('sync.mirrored.selectBtn', { defaultValue: 'Select' })}
           </button>
         )}
         {rows !== null && rows.length > 0 && (
@@ -1678,12 +2153,16 @@ export function MirroredTab({
                 <button
                   type="button"
                   className={styles.menuScrim}
-                  aria-label="Close menu"
+                  aria-label={t('sync.mirrored.closeMenu', { defaultValue: 'Close menu' })}
                   tabIndex={-1}
                   onClick={() => setViewOpen(false)}
                 />
                 <div className={`library-view-menu ${styles.menu}`} role="menu">
-                  {sortable && <div className={styles.menuHead}>Sort by</div>}
+                  {sortable && (
+                    <div className={styles.menuHead}>
+                      {t('sync.mirrored.sortBy', { defaultValue: 'Sort by' })}
+                    </div>
+                  )}
                   {(sortable ? LIBRARY_SORTS : []).map((s) => (
                     <button
                       key={s.id}
@@ -1709,11 +2188,15 @@ export function MirroredTab({
                         void clearOrder();
                       }}
                     >
-                      <span>Reset your order</span>
+                      <span>
+                        {t('sync.mirrored.resetOrder', { defaultValue: 'Reset your order' })}
+                      </span>
                     </button>
                   )}
                   {sortable && <div className={styles.menuSep} />}
-                  <div className={styles.menuHead}>Show</div>
+                  <div className={styles.menuHead}>
+                    {t('sync.mirrored.show', { defaultValue: 'Show' })}
+                  </div>
                   {/* State first: what a user came to find out is which
                       playlists still need something doing to them. */}
                   {visibleFilters.map((f) => (
@@ -1736,7 +2219,9 @@ export function MirroredTab({
                   {sourceList.length > 1 && (
                     <>
                       <div className={styles.menuSep} />
-                      <div className={styles.menuHead}>From</div>
+                      <div className={styles.menuHead}>
+                        {t('sync.mirrored.from', { defaultValue: 'From' })}
+                      </div>
                       {['', ...sourceList].map((source) => (
                         <button
                           key={source || 'all'}
@@ -1751,7 +2236,11 @@ export function MirroredTab({
                             setViewOpen(false);
                           }}
                         >
-                          <span>{source ? sourceFilterLabel(source) : 'All sources'}</span>
+                          <span>
+                            {source
+                              ? sourceFilterLabel(source)
+                              : t('sync.mirrored.allSources', { defaultValue: 'All sources' })}
+                          </span>
                           <span className={styles.menuCount}>
                             {source
                               ? allRows.filter((r) => r.source === source).length
@@ -1769,17 +2258,27 @@ export function MirroredTab({
       </div>
 
       {shelfRows.length > 0 && (
-        <section className={`library-shelf ${styles.sect}`} aria-label="Needs attention">
+        <section
+          className={`library-shelf ${styles.sect}`}
+          aria-label={t('sync.mirrored.needsAttention', { defaultValue: 'Needs attention' })}
+        >
           <div className={styles.sectHead}>
             <div className={styles.sectHeadText}>
-              <h3 className={styles.sectTitle}>Needs attention</h3>
+              <h3 className={styles.sectTitle}>
+                {t('sync.mirrored.needsAttention', { defaultValue: 'Needs attention' })}
+              </h3>
               <p className={styles.sectSub}>
-                {counts.attention} playlist{counts.attention === 1 ? '' : 's'} with tracks not
-                found, a failed run or a missing source
+                {t('sync.mirrored.attentionSummary', {
+                  count: counts.attention,
+                  defaultValue_one:
+                    '{{count}} playlist with tracks not found, a failed run or a missing source',
+                  defaultValue_other:
+                    '{{count}} playlists with tracks not found, a failed run or a missing source',
+                })}
               </p>
             </div>
             <button type="button" className={styles.txt} onClick={() => setFilter('attention')}>
-              Show all
+              {t('sync.mirrored.showAll', { defaultValue: 'Show all' })}
             </button>
           </div>
           <div className={styles.shelf}>{shelfRows.map((row) => renderCard(row, 'shelf-'))}</div>
@@ -1794,9 +2293,15 @@ export function MirroredTab({
                 While searching, the count describes what you are LOOKING at. */}
             <p className={`pl-summary ${styles.sectSub}`}>
               {query.trim() || narrowed
-                ? `${visibleRows.length} of ${allRows.length} playlists`
+                ? t('sync.mirrored.summaryCount', {
+                    defaultValue: '{{visible}} of {{total}} playlists',
+                    visible: visibleRows.length,
+                    total: allRows.length,
+                  })
                 : ordering && !arranged
-                  ? 'Drag playlists into the order you want, or move them from ⋯'
+                  ? t('sync.mirrored.dragHint', {
+                      defaultValue: 'Drag playlists into the order you want, or move them from ⋯',
+                    })
                   : librarySummary(rows ?? [])}
             </p>
           </div>
@@ -1806,7 +2311,9 @@ export function MirroredTab({
               className={`pl-new-btn ${styles.ghost}`}
               onClick={() => setNewName((prev) => (prev === null ? '' : null))}
             >
-              {requestsScope ? '+ New request list' : '+ New playlist'}
+              {requestsScope
+                ? t('sync.mirrored.newRequestListBtn', { defaultValue: '+ New request list' })
+                : t('sync.mirrored.newPlaylistBtn', { defaultValue: '+ New playlist' })}
             </button>
           )}
           {userScope && (
@@ -1815,7 +2322,7 @@ export function MirroredTab({
               className={`pl-new-btn ${styles.ghost}`}
               onClick={() => setSmartOpen({})}
             >
-              + New smart playlist
+              {t('sync.mirrored.newSmartPlaylistBtn', { defaultValue: '+ New smart playlist' })}
             </button>
           )}
         </div>
@@ -1827,15 +2334,28 @@ export function MirroredTab({
                 ? placeholder
                 : rows.length === 0
                   ? requestsScope
-                    ? 'Request Lists download tracks for your media server without creating a playlist on it. Start one with + New request list, or copy a playlist here from Mirrored or My Playlists.'
+                    ? t('sync.mirrored.emptyRequests', {
+                        defaultValue:
+                          'Request Lists download tracks for your media server without creating a playlist on it. Start one with + New request list, or copy a playlist here from Mirrored or My Playlists.',
+                      })
                     : userScope
-                      ? 'Playlists you make live here. Start one with + New playlist, then add songs with the + on any track.'
-                      : 'Playlists you add from any service will appear here.'
+                      ? t('sync.mirrored.emptyUser', {
+                          defaultValue:
+                            'Playlists you make live here. Start one with + New playlist, then add songs with the + on any track.',
+                        })
+                      : t('sync.mirrored.emptyMirror', {
+                          defaultValue: 'Playlists you add from any service will appear here.',
+                        })
                   : query.trim()
                     ? // Naming the query beats "Nothing in this filter", which
                       // leaves you wondering whether it was the search or the tab.
-                      `No playlist matches “${query.trim()}”.`
-                    : 'Nothing in this filter.'}
+                      t('sync.mirrored.noMatch', {
+                        defaultValue: 'No playlist matches “{{query}}”.',
+                        query: query.trim(),
+                      })
+                    : t('sync.mirrored.nothingInFilter', {
+                        defaultValue: 'Nothing in this filter.',
+                      })}
             </div>
           ) : (
             <div className={`library-grid ${styles.grid}`}>
@@ -1850,7 +2370,7 @@ export function MirroredTab({
           <button
             type="button"
             className={styles.scrim}
-            aria-label="Cancel"
+            aria-label={t('sync.mirrored.cancel', { defaultValue: 'Cancel' })}
             tabIndex={-1}
             onClick={() => setNewName(null)}
           />
@@ -1863,15 +2383,31 @@ export function MirroredTab({
           >
             <div className={styles.sheetHead}>
               <h2 className={styles.sheetTitle}>
-                {requestsScope ? 'New request list' : 'New playlist'}
+                {requestsScope
+                  ? t('sync.mirrored.newRequestListTitle', { defaultValue: 'New request list' })
+                  : t('sync.mirrored.newPlaylistTitle', { defaultValue: 'New playlist' })}
               </h2>
             </div>
             <input
               className={`pl-create-input ${styles.field} ${styles.fieldWide}`}
               autoFocus
               maxLength={200}
-              placeholder={requestsScope ? 'Name your request list' : 'Name your playlist'}
-              aria-label={requestsScope ? 'New request list name' : 'New playlist name'}
+              placeholder={
+                requestsScope
+                  ? t('sync.mirrored.nameRequestListPlaceholder', {
+                      defaultValue: 'Name your request list',
+                    })
+                  : t('sync.mirrored.namePlaylistPlaceholder', {
+                      defaultValue: 'Name your playlist',
+                    })
+              }
+              aria-label={
+                requestsScope
+                  ? t('sync.mirrored.nameRequestListAria', {
+                      defaultValue: 'New request list name',
+                    })
+                  : t('sync.mirrored.namePlaylistAria', { defaultValue: 'New playlist name' })
+              }
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => {
@@ -1880,8 +2416,13 @@ export function MirroredTab({
             />
             <p className={styles.hint}>
               {requestsScope
-                ? 'Downloads its tracks for your media server without creating a playlist on it.'
-                : 'Add songs with the + on any track.'}
+                ? t('sync.mirrored.hintRequestList', {
+                    defaultValue:
+                      'Downloads its tracks for your media server without creating a playlist on it.',
+                  })
+                : t('sync.mirrored.hintPlaylist', {
+                    defaultValue: 'Add songs with the + on any track.',
+                  })}
             </p>
             <div className={styles.foot}>
               <span />
@@ -1891,14 +2432,14 @@ export function MirroredTab({
                   className={`pl-sel-btn ${styles.txt}`}
                   onClick={() => setNewName(null)}
                 >
-                  Cancel
+                  {t('sync.mirrored.cancel', { defaultValue: 'Cancel' })}
                 </button>
                 <button
                   type="submit"
                   className={`pl-create-btn ${styles.go}`}
                   disabled={!newName.trim()}
                 >
-                  Create
+                  {t('sync.mirrored.create', { defaultValue: 'Create' })}
                 </button>
               </span>
             </div>
@@ -1913,9 +2454,14 @@ export function MirroredTab({
         <div
           className={`pl-selection ${styles.selbar}`}
           role="toolbar"
-          aria-label="Selected playlists"
+          aria-label={t('sync.mirrored.selectedPlaylists', { defaultValue: 'Selected playlists' })}
         >
-          <b className="pl-selection-count">{selectedRows.length} selected</b>
+          <b className="pl-selection-count">
+            {t('sync.mirrored.selectedCount', {
+              count: selectedRows.length,
+              defaultValue: '{{count}} selected',
+            })}
+          </b>
           <button
             type="button"
             className={`pl-sel-btn ${styles.sb}`}
@@ -1929,7 +2475,12 @@ export function MirroredTab({
               });
             }}
           >
-            {allVisibleSelected ? 'Clear visible' : `Select all visible (${visibleRows.length})`}
+            {allVisibleSelected
+              ? t('sync.mirrored.clearVisible', { defaultValue: 'Clear visible' })
+              : t('sync.mirrored.selectAllVisible', {
+                  count: visibleRows.length,
+                  defaultValue: 'Select all visible ({{count}})',
+                })}
           </button>
           {selectedRows.length > 0 && (
             <button
@@ -1937,26 +2488,32 @@ export function MirroredTab({
               className={`pl-sel-btn ${styles.sb}`}
               onClick={() => setSelected(new Set())}
             >
-              Clear
+              {t('sync.mirrored.clear', { defaultValue: 'Clear' })}
             </button>
           )}
           <button
             type="button"
             className={`${styles.sb}`}
             disabled={selectedRows.length === 0 || bulkRunning}
-            title="Put these playlists on your server with the songs you already have. Nothing is added to the wishlist or downloaded."
+            title={t('sync.mirrored.bulkSyncTitle', {
+              defaultValue:
+                'Put these playlists on your server with the songs you already have. Nothing is added to the wishlist or downloaded.',
+            })}
             onClick={() => startBulk('sync')}
           >
-            Sync
+            {t('sync.mirrored.syncBtn', { defaultValue: 'Sync' })}
           </button>
           <button
             type="button"
             className={`${styles.sb}`}
             disabled={selectedRows.length === 0 || bulkRunning}
-            title="Put these playlists on your server, and get the songs you don't have: they go on the wishlist and download under your usual rules."
+            title={t('sync.mirrored.bulkDownloadTitle', {
+              defaultValue:
+                "Put these playlists on your server, and get the songs you don't have: they go on the wishlist and download under your usual rules.",
+            })}
             onClick={() => startBulk('download')}
           >
-            Sync & download
+            {t('sync.mirrored.bulkDownloadBtn', { defaultValue: 'Sync & download' })}
           </button>
           <button
             type="button"
@@ -1964,7 +2521,12 @@ export function MirroredTab({
             disabled={selectedRows.length === 0}
             onClick={() => void onDeleteSelected(selectedRows)}
           >
-            {selectedRows.length > 0 ? `Delete ${selectedRows.length}` : 'Delete'}
+            {selectedRows.length > 0
+              ? t('sync.mirrored.deleteN', {
+                  count: selectedRows.length,
+                  defaultValue: 'Delete {{count}}',
+                })
+              : t('sync.mirrored.delete', { defaultValue: 'Delete' })}
           </button>
           <button
             type="button"
@@ -1972,7 +2534,7 @@ export function MirroredTab({
             aria-pressed
             onClick={exitSelecting}
           >
-            Done
+            {t('sync.mirrored.done', { defaultValue: 'Done' })}
           </button>
         </div>
       )}
@@ -2047,7 +2609,9 @@ export function MirroredTab({
                   void window.startSetRadio?.(
                     'playlist',
                     menu.row.id,
-                    menu.row.display_name || menu.row.name || 'this playlist',
+                    menu.row.display_name ||
+                      menu.row.name ||
+                      t('sync.mirrored.thisPlaylist', { defaultValue: 'this playlist' }),
                   )
           }
           primary={
@@ -2135,12 +2699,19 @@ export function MirroredTab({
           onUploadCover={(file) => {
             uploadPlaylistCover(settingsRow.id, file)
               .then(() => {
-                window.showToast?.('Cover updated', 'success');
+                window.showToast?.(
+                  t('sync.mirrored.coverUpdated', { defaultValue: 'Cover updated' }),
+                  'success',
+                );
                 reload();
               })
               .catch((err: unknown) =>
                 window.showToast?.(
-                  err instanceof Error ? err.message : 'Could not use that image',
+                  err instanceof Error
+                    ? err.message
+                    : t('sync.mirrored.coverImageFailed', {
+                        defaultValue: 'Could not use that image',
+                      }),
                   'error',
                 ),
               );
@@ -2148,12 +2719,19 @@ export function MirroredTab({
           onRestoreCover={() => {
             restoreOriginalCover(settingsRow.id)
               .then(() => {
-                window.showToast?.('Cover restored', 'success');
+                window.showToast?.(
+                  t('sync.mirrored.coverRestored', { defaultValue: 'Cover restored' }),
+                  'success',
+                );
                 reload();
               })
               .catch((err: unknown) =>
                 window.showToast?.(
-                  err instanceof Error ? err.message : 'Could not restore the cover',
+                  err instanceof Error
+                    ? err.message
+                    : t('sync.mirrored.coverRestoreFailed', {
+                        defaultValue: 'Could not restore the cover',
+                      }),
                   'error',
                 ),
               );
@@ -2186,7 +2764,11 @@ export function MirroredTab({
       {coverArtFor && (
         <CoverArtSheet
           playlistId={coverArtFor.id}
-          playlistName={coverArtFor.display_name || coverArtFor.name || 'this playlist'}
+          playlistName={
+            coverArtFor.display_name ||
+            coverArtFor.name ||
+            t('sync.mirrored.thisPlaylist', { defaultValue: 'this playlist' })
+          }
           onClose={() => setCoverArtFor(null)}
           // the card art is the cover, so the list refetches to show it
           onApplied={reload}
@@ -2275,8 +2857,8 @@ export function MirroredTab({
           onDiscover={() => void runDiscovery(detail.playlistId)}
           discoverLabel={
             mirroredDiscoveryReopenable(vertical.states[mirroredHash(detail.playlistId)])
-              ? 'View identification'
-              : 'Identify'
+              ? t('sync.mirrored.viewIdentification', { defaultValue: 'View identification' })
+              : t('sync.mirrored.identify', { defaultValue: 'Identify' })
           }
           onRemoveTrack={
             isUserPlaylist(detail.data) || detail.data.curated
@@ -2314,10 +2896,20 @@ export function MirroredTab({
                     if (!data.error) {
                       setDetail({ playlistId: copy.id, data });
                     }
-                    window.showToast?.(`Duplicated as “${copy.name}”`, 'success');
+                    window.showToast?.(
+                      t('sync.mirrored.duplicatedAsToast', {
+                        defaultValue: 'Duplicated as “{{name}}”',
+                        name: copy.name,
+                      }),
+                      'success',
+                    );
                   } catch (err) {
                     window.showToast?.(
-                      err instanceof Error ? err.message : 'Could not duplicate the playlist',
+                      err instanceof Error
+                        ? err.message
+                        : t('sync.mirrored.duplicateFailed', {
+                            defaultValue: 'Could not duplicate the playlist',
+                          }),
                       'error',
                     );
                   }

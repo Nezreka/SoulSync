@@ -17,6 +17,8 @@ import type { CSSProperties, ReactNode } from 'react';
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { BeatportGenre } from '../-beatport.api';
 
 import {
@@ -75,6 +77,7 @@ export function GenreBrowserModal({
   onSelectGenre,
   genreView,
 }: GenreBrowserModalProps) {
+  const { t } = useTranslation();
   const [genres, setGenres] = useState<BeatportGenre[] | null>(getCachedGenres);
   const [images, setImages] = useState<Map<string, string>>(getCachedGenreImages);
   const [status, setStatus] = useState<GridStatus>(() =>
@@ -130,14 +133,27 @@ export function GenreBrowserModal({
         setStatus('ready');
         // 2430. Fires with 0 when the filter removed everything, which is the
         // vanilla's other empty state and is NOT the retryable one.
-        window.showToast?.(`Loaded ${loaded.length} genres for browsing`, 'success');
+        window.showToast?.(
+          i18nT('sync.genre.loadedGenresToast', {
+            defaultValue: 'Loaded {{count}} genres for browsing',
+            count: loaded.length,
+            hasCount: true,
+          }),
+          'success',
+        );
         startImages(loaded);
       } catch (error) {
         if (cancelled) return;
         const message = error instanceof Error ? error.message : String(error);
         setStatus('failed');
         setErrorMessage(message);
-        window.showToast?.(`Error loading genres: ${message}`, 'error');
+        window.showToast?.(
+          i18nT('sync.genre.errorLoadingGenresToast', {
+            defaultValue: 'Error loading genres: {{error}}',
+            error: message,
+          }),
+          'error',
+        );
       }
     })();
 
@@ -191,7 +207,9 @@ export function GenreBrowserModal({
     >
       <div className="genre-browser-modal-container">
         <div className="genre-browser-modal-header">
-          <h2 className="genre-browser-modal-title">🎵 Browse by Genre</h2>
+          <h2 className="genre-browser-modal-title">
+            {t('sync.genre.browseByGenreTitle', { defaultValue: '🎵 Browse by Genre' })}
+          </h2>
           <button type="button" className="genre-browser-modal-close" onClick={onClose}>
             <span className="genre-browser-close-icon">×</span>
           </button>
@@ -210,7 +228,9 @@ export function GenreBrowserModal({
                   <input
                     type="text"
                     className="genre-browser-search-input"
-                    placeholder="Search genres..."
+                    placeholder={t('sync.genre.searchPlaceholder', {
+                      defaultValue: 'Search genres...',
+                    })}
                     id="genre-browser-search"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
@@ -225,21 +245,30 @@ export function GenreBrowserModal({
                     <div className="genre-browser-loading-container">
                       <div className="genre-browser-loading-spinner" />
                       <p className="genre-browser-loading-text">
-                        🔍 Discovering current Beatport genres...
+                        {t('sync.genre.discoveringGenres', {
+                          defaultValue: '🔍 Discovering current Beatport genres...',
+                        })}
                       </p>
                     </div>
                   ) : null}
 
                   {status === 'empty' ? (
                     <div className="genre-browser-loading-container">
-                      <p style={MESSAGE_STYLE}>⚠️ No genres available</p>
+                      <p style={MESSAGE_STYLE}>
+                        {t('sync.genre.noGenres', { defaultValue: '⚠️ No genres available' })}
+                      </p>
                       <RetryButton onClick={() => setReloadToken((token) => token + 1)} />
                     </div>
                   ) : null}
 
                   {status === 'failed' ? (
                     <div className="genre-browser-loading-container">
-                      <p style={MESSAGE_STYLE}>❌ Failed to load genres: {errorMessage}</p>
+                      <p style={MESSAGE_STYLE}>
+                        {t('sync.genre.failedToLoadGenres', {
+                          defaultValue: '❌ Failed to load genres: {{error}}',
+                          error: errorMessage,
+                        })}
+                      </p>
                       <RetryButton onClick={() => setReloadToken((token) => token + 1)} />
                     </div>
                   ) : null}
@@ -265,9 +294,10 @@ export function GenreBrowserModal({
 }
 
 function RetryButton({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation();
   return (
     <button type="button" style={RETRY_STYLE} onClick={onClick}>
-      🔄 Retry
+      {t('sync.genre.retry', { defaultValue: '🔄 Retry' })}
     </button>
   );
 }
@@ -286,6 +316,7 @@ function GenreCard({
   imageUrl: string | undefined;
   onClick: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       className={`genre-browser-card${imageUrl ? '' : ' genre-browser-card-fallback'}`}
@@ -304,7 +335,9 @@ function GenreCard({
       </div>
       <div className="genre-browser-card-content">
         <h3 className="genre-browser-card-title">{genre.name}</h3>
-        <p className="genre-browser-card-subtitle">Top 10 &amp; Top 100 Charts</p>
+        <p className="genre-browser-card-subtitle">
+          {t('sync.genre.cardSubtitle', { defaultValue: 'Top 10 & Top 100 Charts' })}
+        </p>
       </div>
     </div>
   );

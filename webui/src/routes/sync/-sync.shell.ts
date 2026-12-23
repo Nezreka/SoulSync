@@ -4,6 +4,8 @@
  * tab handler at sync-services.js 3694-3811.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export type SyncTabId =
   | 'server'
   | 'spotify'
@@ -49,14 +51,41 @@ export interface SyncTab {
  * server" from the sources.
  */
 export const SYNC_TABS: readonly SyncTab[] = [
-  { id: 'server', label: 'Server Playlists', icon: 'server-icon' },
+  {
+    id: 'server',
+    get label() {
+      return i18nT('sync.tabs.serverPlaylists', { defaultValue: 'Server Playlists' });
+    },
+    icon: 'server-icon',
+  },
   { id: 'spotify', label: 'Spotify', icon: 'spotify-icon' },
-  { id: 'spotify-public', label: 'Spotify Link', icon: 'spotify-icon', link: true },
-  { id: 'itunes-link', label: 'iTunes Link', icon: 'itunes-icon', link: true },
+  {
+    id: 'spotify-public',
+    get label() {
+      return i18nT('sync.tabs.spotifyLink', { defaultValue: 'Spotify Link' });
+    },
+    icon: 'spotify-icon',
+    link: true,
+  },
+  {
+    id: 'itunes-link',
+    get label() {
+      return i18nT('sync.tabs.itunesLink', { defaultValue: 'iTunes Link' });
+    },
+    icon: 'itunes-icon',
+    link: true,
+  },
   { id: 'tidal', label: 'Tidal', icon: 'tidal-icon' },
   { id: 'qobuz', label: 'Qobuz', icon: 'qobuz-icon' },
   { id: 'deezer', label: 'Deezer', icon: 'deezer-icon' },
-  { id: 'deezer-link', label: 'Deezer Link', icon: 'deezer-icon', link: true },
+  {
+    id: 'deezer-link',
+    get label() {
+      return i18nT('sync.tabs.deezerLink', { defaultValue: 'Deezer Link' });
+    },
+    icon: 'deezer-icon',
+    link: true,
+  },
   { id: 'youtube', label: 'YouTube', icon: 'youtube-icon' },
   { id: 'ytmusic', label: 'YouTube Music', icon: 'ytmusic-icon' },
   { id: 'beatport', label: 'Beatport', icon: 'beatport-icon' },
@@ -67,13 +96,43 @@ export const SYNC_TABS: readonly SyncTab[] = [
   // anyone reading both codebases, so it stays.
   { id: 'listenbrainz-sync', label: 'ListenBrainz', icon: 'listenbrainz-icon' },
   { id: 'lastfm-sync', label: 'Last.fm', icon: 'lastfm-icon' },
-  { id: 'soulsync-discovery-sync', label: 'SoulSync Discovery', icon: 'soulsync-discovery-icon' },
-  { id: 'import-file', label: 'Import', icon: 'import-file-icon' },
-  { id: 'mirrored', label: 'Mirrored', icon: 'mirrored-icon' },
+  {
+    id: 'soulsync-discovery-sync',
+    get label() {
+      return i18nT('sync.tabs.soulsyncDiscovery', { defaultValue: 'SoulSync Discovery' });
+    },
+    icon: 'soulsync-discovery-icon',
+  },
+  {
+    id: 'import-file',
+    get label() {
+      return i18nT('sync.tabs.import', { defaultValue: 'Import' });
+    },
+    icon: 'import-file-icon',
+  },
+  {
+    id: 'mirrored',
+    get label() {
+      return i18nT('sync.tabs.mirrored', { defaultValue: 'Mirrored' });
+    },
+    icon: 'mirrored-icon',
+  },
   // the playlists people make here. last in this table so the fifteen
   // source tabs keep their order; the strip order comes from the primary list.
-  { id: 'my-playlists', label: 'My Playlists', icon: 'my-playlists-icon' },
-  { id: 'request-lists', label: 'Request Lists', icon: 'requests-icon' },
+  {
+    id: 'my-playlists',
+    get label() {
+      return i18nT('sync.tabs.myPlaylists', { defaultValue: 'My Playlists' });
+    },
+    icon: 'my-playlists-icon',
+  },
+  {
+    id: 'request-lists',
+    get label() {
+      return i18nT('sync.tabs.requestLists', { defaultValue: 'Request Lists' });
+    },
+    icon: 'requests-icon',
+  },
 ];
 
 /**
@@ -165,41 +224,102 @@ export const SYNC_HEADER_ACTIONS: readonly SyncHeaderAction[] = [
   // people to a drag-and-drop board when a two-click menu was on the card.
   {
     key: 'auto-sync',
-    label: 'Bulk schedule',
-    title: 'Schedule many mirrored playlists at once, and review the pipeline',
-    desc: 'Set when lots of playlists sync, in one place.',
+    get label() {
+      return i18nT('sync.shell.bulkSchedule', { defaultValue: 'Bulk schedule' });
+    },
+    get title() {
+      return i18nT('sync.shell.bulkScheduleTitle', {
+        defaultValue: 'Schedule many mirrored playlists at once, and review the pipeline',
+      });
+    },
+    get desc() {
+      return i18nT('sync.shell.bulkScheduleDesc', {
+        defaultValue: 'Set when lots of playlists sync, in one place.',
+      });
+    },
   },
   {
     key: 'discovery-pool',
-    label: 'Match Review',
-    title: 'View matched and failed identification tracks',
-    desc: "Tracks that found a match, and the ones that didn't.",
+    get label() {
+      return i18nT('sync.shell.matchReview', { defaultValue: 'Match Review' });
+    },
+    get title() {
+      return i18nT('sync.shell.matchReviewTitle', {
+        defaultValue: 'View matched and failed identification tracks',
+      });
+    },
+    get desc() {
+      return i18nT('sync.shell.matchReviewDesc', {
+        defaultValue: "Tracks that found a match, and the ones that didn't.",
+      });
+    },
   },
   {
     key: 'wing-it-pool',
-    label: 'Wing It Pool',
-    title: 'Review tracks Wing It auto-matched on a best-effort guess — verify or re-match them',
-    desc: 'Tracks Wing It matched on a best guess. Confirm or fix them.',
+    get label() {
+      return i18nT('sync.shell.wingItPool', { defaultValue: 'Wing It Pool' });
+    },
+    get title() {
+      return i18nT('sync.shell.wingItPoolTitle', {
+        defaultValue:
+          'Review tracks Wing It auto-matched on a best-effort guess — verify or re-match them',
+      });
+    },
+    get desc() {
+      return i18nT('sync.shell.wingItPoolDesc', {
+        defaultValue: 'Tracks Wing It matched on a best guess. Confirm or fix them.',
+      });
+    },
   },
   {
     key: 'library-match',
-    label: 'Library Match',
-    title: 'Manually link source tracks to library tracks',
-    desc: 'Point a playlist track at the right song in your library.',
+    get label() {
+      return i18nT('sync.shell.libraryMatch', { defaultValue: 'Library Match' });
+    },
+    get title() {
+      return i18nT('sync.shell.libraryMatchTitle', {
+        defaultValue: 'Manually link source tracks to library tracks',
+      });
+    },
+    get desc() {
+      return i18nT('sync.shell.libraryMatchDesc', {
+        defaultValue: 'Point a playlist track at the right song in your library.',
+      });
+    },
   },
   // One "what happened" surface. Syncs you ran and runs the schedule ran were
   // two buttons answering the same question, and you had to know which had run
   // your playlist before you knew where to look.
   {
     key: 'activity',
-    label: 'Activity',
-    title: 'Syncs you ran and scheduled pipeline runs',
-    desc: 'Syncs you ran, and the ones the schedule ran.',
+    get label() {
+      return i18nT('sync.shell.activity', { defaultValue: 'Activity' });
+    },
+    get title() {
+      return i18nT('sync.shell.activityTitle', {
+        defaultValue: 'Syncs you ran and scheduled pipeline runs',
+      });
+    },
+    get desc() {
+      return i18nT('sync.shell.activityDesc', {
+        defaultValue: 'Syncs you ran, and the ones the schedule ran.',
+      });
+    },
   },
   {
     key: 'download-origins',
-    label: 'Download Origins',
-    title: 'See every track your playlist syncs downloaded',
-    desc: 'Every track your playlist syncs downloaded.',
+    get label() {
+      return i18nT('sync.shell.downloadOrigins', { defaultValue: 'Download Origins' });
+    },
+    get title() {
+      return i18nT('sync.shell.downloadOriginsTitle', {
+        defaultValue: 'See every track your playlist syncs downloaded',
+      });
+    },
+    get desc() {
+      return i18nT('sync.shell.downloadOriginsDesc', {
+        defaultValue: 'Every track your playlist syncs downloaded.',
+      });
+    },
   },
 ];

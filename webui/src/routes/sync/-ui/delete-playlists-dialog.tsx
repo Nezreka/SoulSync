@@ -9,6 +9,7 @@ import { useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
 import { FilesToo, useFilesPreview } from '@/features/playlists/files-too';
+import { useTranslation } from '@/i18n';
 
 import styles from './delete-playlists-dialog.module.css';
 
@@ -28,6 +29,7 @@ export function DeletePlaylistsDialog({
   question: DeleteQuestion;
   onAnswer: (answer: DeleteAnswer) => void;
 }) {
+  const { t } = useTranslation();
   const [files, setFiles] = useState(false);
   const preview = useFilesPreview(question.ids, true);
   return (
@@ -45,7 +47,7 @@ export function DeletePlaylistsDialog({
         <button
           type="button"
           className="confirm-modal-close"
-          aria-label="Close"
+          aria-label={t('sync.playlist.close', { defaultValue: 'Close' })}
           onClick={() => onAnswer(null)}
         >
           ✕
@@ -61,14 +63,16 @@ export function DeletePlaylistsDialog({
           className="modal-button modal-button--secondary"
           onClick={() => onAnswer(null)}
         >
-          Cancel
+          {t('sync.playlist.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           type="button"
           className="modal-button modal-button--cancel"
           onClick={() => onAnswer({ files: files ? (preview?.token ?? null) : null })}
         >
-          {files ? 'Delete with files' : 'Delete'}
+          {files
+            ? t('sync.playlist.deleteWithFiles', { defaultValue: 'Delete with files' })
+            : t('sync.playlist.delete', { defaultValue: 'Delete' })}
         </button>
       </div>
     </DialogFrame>

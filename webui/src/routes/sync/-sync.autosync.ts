@@ -9,6 +9,7 @@ import {
   humanizeType as autoSyncHumanizeType,
   parseServerTime as autoSyncParseUTC,
 } from '@/features/automations/format';
+import { dateLocale, t as i18nT } from '@/i18n';
 
 import { isLiveBeatportRef } from './-beatport.lists';
 
@@ -33,13 +34,27 @@ export const AUTO_SYNC_WEEKDAYS: readonly string[] = [
 ];
 
 export const AUTO_SYNC_WEEKDAY_LABELS: Readonly<Record<string, string>> = {
-  mon: 'Mon',
-  tue: 'Tue',
-  wed: 'Wed',
-  thu: 'Thu',
-  fri: 'Fri',
-  sat: 'Sat',
-  sun: 'Sun',
+  get mon() {
+    return i18nT('sync.autosync.weekdayMon', { defaultValue: 'Mon' });
+  },
+  get tue() {
+    return i18nT('sync.autosync.weekdayTue', { defaultValue: 'Tue' });
+  },
+  get wed() {
+    return i18nT('sync.autosync.weekdayWed', { defaultValue: 'Wed' });
+  },
+  get thu() {
+    return i18nT('sync.autosync.weekdayThu', { defaultValue: 'Thu' });
+  },
+  get fri() {
+    return i18nT('sync.autosync.weekdayFri', { defaultValue: 'Fri' });
+  },
+  get sat() {
+    return i18nT('sync.autosync.weekdaySat', { defaultValue: 'Sat' });
+  },
+  get sun() {
+    return i18nT('sync.autosync.weekdaySun', { defaultValue: 'Sun' });
+  },
 };
 
 /* ── Row shapes (loose on purpose — backend rows are duck-typed) ──────────── */
@@ -96,8 +111,15 @@ export function autoSyncVariantLabel(
 
 /** The count line: a never-built playlist isn't an empty one. */
 export function autoSyncTrackCountText(playlist: MirroredRow): string {
-  if (playlist._never_generated) return 'Not built yet';
-  return `${parseInt(String(playlist.track_count), 10) || 0} tracks`;
+  if (playlist._never_generated) {
+    return i18nT('sync.autosync.notBuiltYet', { defaultValue: 'Not built yet' });
+  }
+  const count = parseInt(String(playlist.track_count), 10) || 0;
+  return i18nT('sync.autosync.trackCount', {
+    count,
+    defaultValue_one: '{{count}} track',
+    defaultValue_other: '{{count}} tracks',
+  });
 }
 
 export interface AutomationRow {
@@ -165,28 +187,47 @@ export function autoSyncHoursFromTrigger(
 /* ── Cadence labels (auto-sync.js 62-86) ──────────────────────────────────── */
 
 export function autoSyncBucketLabel(hours: number): string {
-  if (hours === 168) return 'Weekly';
-  if (hours >= 24) return `${hours / 24}d`;
-  return `${hours}h`;
+  if (hours === 168) return i18nT('sync.autosync.weekly', { defaultValue: 'Weekly' });
+  if (hours >= 24) {
+    return i18nT('sync.autosync.bucketDays', {
+      defaultValue: '{{hours}}d',
+      hours: hours / 24,
+    });
+  }
+  return i18nT('sync.autosync.bucketHours', { defaultValue: '{{hours}}h', hours });
 }
 
 export function autoSyncIntervalLabel(hours: number): string {
-  if (hours === 168) return 'Every week';
+  if (hours === 168) return i18nT('sync.autosync.everyWeek', { defaultValue: 'Every week' });
   if (hours >= 24) {
     const days = hours / 24;
-    return `Every ${days} day${days === 1 ? '' : 's'}`;
+    return i18nT('sync.autosync.everyDays', {
+      count: days,
+      defaultValue_one: 'Every {{count}} day',
+      defaultValue_other: 'Every {{count}} days',
+    });
   }
-  return `Every ${hours} hour${hours === 1 ? '' : 's'}`;
+  return i18nT('sync.autosync.everyHours', {
+    count: hours,
+    defaultValue_one: 'Every {{count}} hour',
+    defaultValue_other: 'Every {{count}} hours',
+  });
 }
 
 export function autoSyncLaneCadence(hours: number): string {
-  if (hours === 1) return 'Hourly';
-  if (hours === 12) return 'Twice a day';
-  if (hours === 24) return 'Daily';
-  if (hours === 168) return 'Weekly';
-  if (hours < 24) return `Every ${hours}h`;
+  if (hours === 1) return i18nT('sync.autosync.hourly', { defaultValue: 'Hourly' });
+  if (hours === 12) return i18nT('sync.autosync.twiceADay', { defaultValue: 'Twice a day' });
+  if (hours === 24) return i18nT('sync.autosync.daily', { defaultValue: 'Daily' });
+  if (hours === 168) return i18nT('sync.autosync.weekly', { defaultValue: 'Weekly' });
+  if (hours < 24) {
+    return i18nT('sync.autosync.everyHoursShort', { defaultValue: 'Every {{hours}}h', hours });
+  }
   const days = hours / 24;
-  return `Every ${days} days`;
+  return i18nT('sync.autosync.everyDaysCount', {
+    defaultValue: 'Every {{count}} days',
+    count: days,
+    hasCount: true,
+  });
 }
 
 /* ── Weekly codecs (auto-sync.js 91-156) ──────────────────────────────────── */
@@ -263,13 +304,21 @@ export function autoSyncWeeklyFromTrigger(config: unknown): WeeklyTriggerConfig 
  * order regardless of toggle order; a full week collapses to "Daily @ T".
  */
 export function autoSyncWeeklyLabel(parsed: WeeklyTriggerConfig | null | undefined): string {
-  if (!parsed) return 'Unscheduled';
+  if (!parsed) return i18nT('sync.autosync.unscheduled', { defaultValue: 'Unscheduled' });
   const { time, days } = parsed;
-  if (!Array.isArray(days) || days.length === 0) return `Daily @ ${time}`;
-  if (days.length === 7) return `Daily @ ${time}`;
+  if (!Array.isArray(days) || days.length === 0) {
+    return i18nT('sync.autosync.dailyAt', { defaultValue: 'Daily @ {{time}}', time });
+  }
+  if (days.length === 7) {
+    return i18nT('sync.autosync.dailyAt', { defaultValue: 'Daily @ {{time}}', time });
+  }
   const ordered = AUTO_SYNC_WEEKDAYS.filter((d) => days.includes(d));
   const dayList = ordered.map((d) => AUTO_SYNC_WEEKDAY_LABELS[d]).join(', ');
-  return `${dayList} @ ${time}`;
+  return i18nT('sync.autosync.weeklyAt', {
+    defaultValue: '{{days}} @ {{time}}',
+    days: dayList,
+    time,
+  });
 }
 
 /* ── Source labels + scheduling eligibility (auto-sync.js 158-216) ────────── */
@@ -277,21 +326,27 @@ export function autoSyncWeeklyLabel(parsed: WeeklyTriggerConfig | null | undefin
 export function autoSyncSourceLabel(source: string | null | undefined): string {
   const labels: Record<string, string> = {
     spotify: 'Spotify',
-    spotify_public: 'Spotify Link',
+    spotify_public: i18nT('sync.autosync.sourceSpotifyLink', { defaultValue: 'Spotify Link' }),
     tidal: 'Tidal',
     youtube: 'YouTube',
     deezer: 'Deezer',
     qobuz: 'Qobuz',
     beatport: 'Beatport',
-    file: 'File Imports',
-    itunes_link: 'iTunes Link',
+    file: i18nT('sync.autosync.sourceFileImports', { defaultValue: 'File Imports' }),
+    itunes_link: i18nT('sync.autosync.sourceItunesLink', { defaultValue: 'iTunes Link' }),
     listenbrainz: 'ListenBrainz',
-    lastfm: 'Last.fm Radio',
-    soulsync_discovery: 'SoulSync Discovery',
-    soulsync_smart: 'Smart',
-    soulsync_mix: 'Mix',
+    lastfm: i18nT('sync.autosync.sourceLastfmRadio', { defaultValue: 'Last.fm Radio' }),
+    soulsync_discovery: i18nT('sync.autosync.sourceSoulsyncDiscovery', {
+      defaultValue: 'SoulSync Discovery',
+    }),
+    soulsync_smart: i18nT('sync.autosync.sourceSmart', { defaultValue: 'Smart' }),
+    soulsync_mix: i18nT('sync.autosync.sourceMix', { defaultValue: 'Mix' }),
   };
-  return labels[source as string] || source || 'Other';
+  return (
+    labels[source as string] ||
+    source ||
+    i18nT('sync.autosync.sourceOther', { defaultValue: 'Other' })
+  );
 }
 
 /**
@@ -609,16 +664,16 @@ export function autoSyncPersonalizedCadences(
     if (!autoSyncEnabledFlag(auto)) continue;
     const entry = autoSyncPersonalizedEntry(auto);
     if (!entry) continue;
-    let label = 'on a schedule';
+    let label = i18nT('sync.autosync.onASchedule', { defaultValue: 'on a schedule' });
     if (auto?.trigger_type === 'schedule') {
       const hours = autoSyncHoursFromTrigger(
         (auto.trigger_config || {}) as { interval?: number | string; unit?: string },
       );
       if (hours) label = autoSyncLaneCadence(hours).toLowerCase();
     } else if (auto?.trigger_type === 'weekly_time') {
-      label = 'weekly';
+      label = i18nT('sync.autosync.weeklyLower', { defaultValue: 'weekly' });
     } else if (auto?.trigger_type === 'daily_time') {
-      label = 'daily';
+      label = i18nT('sync.autosync.dailyLower', { defaultValue: 'daily' });
     }
     const id = autoSyncSsdId(entry);
     if (!cadences.has(id)) cadences.set(id, label);
@@ -952,12 +1007,25 @@ export function autoSyncNextRunLabel(nextRun: string | null | undefined, now: nu
   const ts = autoSyncParseUTC(nextRun);
   if (!Number.isFinite(ts)) return '';
   const diff = ts - now;
-  if (diff <= 0) return 'due now';
+  if (diff <= 0) return i18nT('sync.autosync.nextRunDue', { defaultValue: 'due now' });
   const mins = Math.ceil(diff / 60000);
-  if (mins < 60) return `next in ${mins}m`;
+  if (mins < 60) {
+    return i18nT('sync.autosync.nextRunMinutes', {
+      defaultValue: 'next in {{count}}m',
+      count: mins,
+    });
+  }
   const hours = Math.ceil(mins / 60);
-  if (hours < 24) return `next in ${hours}h`;
-  return `next in ${Math.ceil(hours / 24)}d`;
+  if (hours < 24) {
+    return i18nT('sync.autosync.nextRunHours', {
+      defaultValue: 'next in {{count}}h',
+      count: hours,
+    });
+  }
+  return i18nT('sync.autosync.nextRunDays', {
+    defaultValue: 'next in {{count}}d',
+    count: Math.ceil(hours / 24),
+  });
 }
 
 export interface AutoSyncHealth {
@@ -991,11 +1059,21 @@ export function autoSyncPlaylistHealth(
   if (errored.length >= 3) {
     return {
       level: 'failing',
-      tooltip: `Last ${recent.length} runs failed — check Run History tab`,
+      tooltip: i18nT('sync.autosync.healthAllFailed', {
+        defaultValue: 'Last {{count}} runs failed — check Run History tab',
+        count: recent.length,
+      }),
     };
   }
   if (errored.length) {
-    return { level: 'warning', tooltip: `${errored.length} of last ${recent.length} runs failed` };
+    return {
+      level: 'warning',
+      tooltip: i18nT('sync.autosync.healthSomeFailed', {
+        defaultValue: '{{failed}} of last {{total}} runs failed',
+        failed: errored.length,
+        total: recent.length,
+      }),
+    };
   }
   return { level: 'ok', tooltip: '' };
 }
@@ -1088,11 +1166,17 @@ export function autoSyncApplyAutomationProgress(
 
 /** 1116-1122. */
 export function autoSyncPipelineStatusLabel(status: string | undefined): string {
-  if (status === 'running') return 'Running';
-  if (status === 'finished') return 'Completed';
-  if (status === 'skipped') return 'Skipped';
-  if (status === 'error') return 'Needs attention';
-  return 'Idle';
+  if (status === 'running')
+    return i18nT('sync.autosync.statusRunning', { defaultValue: 'Running' });
+  if (status === 'finished') {
+    return i18nT('sync.autosync.statusCompleted', { defaultValue: 'Completed' });
+  }
+  if (status === 'skipped')
+    return i18nT('sync.autosync.statusSkipped', { defaultValue: 'Skipped' });
+  if (status === 'error') {
+    return i18nT('sync.autosync.statusNeedsAttention', { defaultValue: 'Needs attention' });
+  }
+  return i18nT('sync.autosync.statusIdle', { defaultValue: 'Idle' });
 }
 
 /** 1124-1129. Note that 'skipped' shares the error class but not the label. */
@@ -1124,11 +1208,20 @@ export function autoSyncMonitorSummary(playlists: MirroredRow[]): AutoSyncMonito
     visible: [...running, ...recent].slice(0, 4),
     runningCount: running.length,
     title: running.length
-      ? `${running.length} pipeline${running.length === 1 ? '' : 's'} running`
-      : 'No pipelines running',
+      ? i18nT('sync.autosync.pipelinesRunning', {
+          count: running.length,
+          defaultValue_one: '{{count}} pipeline running',
+          defaultValue_other: '{{count}} pipelines running',
+        })
+      : i18nT('sync.autosync.noPipelinesRunning', { defaultValue: 'No pipelines running' }),
     detail: running.length
-      ? 'Live status refreshes while this modal is open.'
-      : 'Use Run now on a scheduled playlist when you want the pipeline immediately.',
+      ? i18nT('sync.autosync.monitorLiveDetail', {
+          defaultValue: 'Live status refreshes while this modal is open.',
+        })
+      : i18nT('sync.autosync.monitorIdleDetail', {
+          defaultValue:
+            'Use Run now on a scheduled playlist when you want the pipeline immediately.',
+        }),
   };
 }
 
@@ -1146,42 +1239,142 @@ export function autoSyncPipelineLatestLog(state: PipelineState | null | undefine
 /* ── The read-only Automations panel (1185-1198, 1883-1918) ─────────────── */
 
 const TRIGGER_LABELS: Record<string, string> = {
-  app_started: 'App Started',
-  track_downloaded: 'Track Downloaded',
-  batch_complete: 'Batch Complete',
-  watchlist_new_release: 'New Release Found',
-  playlist_synced: 'Playlist Synced',
-  playlist_changed: 'Playlist Changed',
-  discovery_completed: 'Identification Complete',
-  wishlist_processing_completed: 'Wishlist Processed',
-  watchlist_scan_completed: 'Watchlist Scan Done',
-  database_update_completed: 'Database Updated',
-  download_failed: 'Download Failed',
-  download_quarantined: 'File Quarantined',
-  deezer_signin_failed: 'Deezer Sign-in Failed',
-  deezer_signin_restored: 'Deezer Sign-in Restored',
-  soulseek_logged_out: 'Soulseek Logged Out',
-  soulseek_logged_in: 'Soulseek Logged Back In',
-  wishlist_item_added: 'Wishlist Item Added',
-  watchlist_artist_added: 'Artist Watched',
-  watchlist_artist_removed: 'Artist Unwatched',
-  import_completed: 'Import Complete',
-  import_needs_attention: 'Import Needs Attention',
-  audiobook_grab_started: 'Audiobook Grabbed',
-  audiobook_download_failed: 'Audiobook Download Failed',
-  audiobook_import_needs_attention: 'Audiobook Import Held',
-  audiobook_wishlist_item_added: 'Audiobook Wishlist Item Added',
-  audiobook_wishlist_processing_completed: 'Audiobook Wishlist Processed',
-  audiobook_new_release: 'Audiobook New Release Found',
-  audiobook_watchlist_scan_completed: 'Audiobook Watchlist Scan Done',
-  audiobook_author_followed: 'Audiobook Author Followed',
-  audiobook_author_unfollowed: 'Audiobook Author Unfollowed',
-  audiobook_library_scan_completed: 'Audiobook Library Scan Done',
-  mirrored_playlist_created: 'Playlist Mirrored',
-  quality_scan_completed: 'Quality Scan Done',
-  duplicate_scan_completed: 'Duplicate Scan Done',
-  library_scan_completed: 'Library Scan Done',
-  signal_received: 'Signal Received',
+  get app_started() {
+    return i18nT('sync.autosync.triggerAppStarted', { defaultValue: 'App Started' });
+  },
+  get track_downloaded() {
+    return i18nT('sync.autosync.triggerTrackDownloaded', { defaultValue: 'Track Downloaded' });
+  },
+  get batch_complete() {
+    return i18nT('sync.autosync.triggerBatchComplete', { defaultValue: 'Batch Complete' });
+  },
+  get watchlist_new_release() {
+    return i18nT('sync.autosync.triggerNewReleaseFound', { defaultValue: 'New Release Found' });
+  },
+  get playlist_synced() {
+    return i18nT('sync.autosync.triggerPlaylistSynced', { defaultValue: 'Playlist Synced' });
+  },
+  get playlist_changed() {
+    return i18nT('sync.autosync.triggerPlaylistChanged', { defaultValue: 'Playlist Changed' });
+  },
+  get discovery_completed() {
+    return i18nT('sync.autosync.triggerIdentificationComplete', {
+      defaultValue: 'Identification Complete',
+    });
+  },
+  get wishlist_processing_completed() {
+    return i18nT('sync.autosync.triggerWishlistProcessed', { defaultValue: 'Wishlist Processed' });
+  },
+  get watchlist_scan_completed() {
+    return i18nT('sync.autosync.triggerWatchlistScanDone', { defaultValue: 'Watchlist Scan Done' });
+  },
+  get database_update_completed() {
+    return i18nT('sync.autosync.triggerDatabaseUpdated', { defaultValue: 'Database Updated' });
+  },
+  get download_failed() {
+    return i18nT('sync.autosync.triggerDownloadFailed', { defaultValue: 'Download Failed' });
+  },
+  get download_quarantined() {
+    return i18nT('sync.autosync.triggerFileQuarantined', { defaultValue: 'File Quarantined' });
+  },
+  get deezer_signin_failed() {
+    return i18nT('sync.autosync.triggerDeezerSigninFailed', {
+      defaultValue: 'Deezer Sign-in Failed',
+    });
+  },
+  get deezer_signin_restored() {
+    return i18nT('sync.autosync.triggerDeezerSigninRestored', {
+      defaultValue: 'Deezer Sign-in Restored',
+    });
+  },
+  get soulseek_logged_out() {
+    return i18nT('sync.autosync.triggerSoulseekLoggedOut', { defaultValue: 'Soulseek Logged Out' });
+  },
+  get soulseek_logged_in() {
+    return i18nT('sync.autosync.triggerSoulseekLoggedIn', {
+      defaultValue: 'Soulseek Logged Back In',
+    });
+  },
+  get wishlist_item_added() {
+    return i18nT('sync.autosync.triggerWishlistItemAdded', { defaultValue: 'Wishlist Item Added' });
+  },
+  get watchlist_artist_added() {
+    return i18nT('sync.autosync.triggerArtistWatched', { defaultValue: 'Artist Watched' });
+  },
+  get watchlist_artist_removed() {
+    return i18nT('sync.autosync.triggerArtistUnwatched', { defaultValue: 'Artist Unwatched' });
+  },
+  get import_completed() {
+    return i18nT('sync.autosync.triggerImportComplete', { defaultValue: 'Import Complete' });
+  },
+  get import_needs_attention() {
+    return i18nT('sync.autosync.triggerImportNeedsAttention', {
+      defaultValue: 'Import Needs Attention',
+    });
+  },
+  get audiobook_grab_started() {
+    return i18nT('sync.autosync.triggerAudiobookGrabbed', { defaultValue: 'Audiobook Grabbed' });
+  },
+  get audiobook_download_failed() {
+    return i18nT('sync.autosync.triggerAudiobookDownloadFailed', {
+      defaultValue: 'Audiobook Download Failed',
+    });
+  },
+  get audiobook_import_needs_attention() {
+    return i18nT('sync.autosync.triggerAudiobookImportHeld', {
+      defaultValue: 'Audiobook Import Held',
+    });
+  },
+  get audiobook_wishlist_item_added() {
+    return i18nT('sync.autosync.triggerAudiobookWishlistItemAdded', {
+      defaultValue: 'Audiobook Wishlist Item Added',
+    });
+  },
+  get audiobook_wishlist_processing_completed() {
+    return i18nT('sync.autosync.triggerAudiobookWishlistProcessed', {
+      defaultValue: 'Audiobook Wishlist Processed',
+    });
+  },
+  get audiobook_new_release() {
+    return i18nT('sync.autosync.triggerAudiobookNewReleaseFound', {
+      defaultValue: 'Audiobook New Release Found',
+    });
+  },
+  get audiobook_watchlist_scan_completed() {
+    return i18nT('sync.autosync.triggerAudiobookWatchlistScanDone', {
+      defaultValue: 'Audiobook Watchlist Scan Done',
+    });
+  },
+  get audiobook_author_followed() {
+    return i18nT('sync.autosync.triggerAudiobookAuthorFollowed', {
+      defaultValue: 'Audiobook Author Followed',
+    });
+  },
+  get audiobook_author_unfollowed() {
+    return i18nT('sync.autosync.triggerAudiobookAuthorUnfollowed', {
+      defaultValue: 'Audiobook Author Unfollowed',
+    });
+  },
+  get audiobook_library_scan_completed() {
+    return i18nT('sync.autosync.triggerAudiobookLibraryScanDone', {
+      defaultValue: 'Audiobook Library Scan Done',
+    });
+  },
+  get mirrored_playlist_created() {
+    return i18nT('sync.autosync.triggerPlaylistMirrored', { defaultValue: 'Playlist Mirrored' });
+  },
+  get quality_scan_completed() {
+    return i18nT('sync.autosync.triggerQualityScanDone', { defaultValue: 'Quality Scan Done' });
+  },
+  get duplicate_scan_completed() {
+    return i18nT('sync.autosync.triggerDuplicateScanDone', { defaultValue: 'Duplicate Scan Done' });
+  },
+  get library_scan_completed() {
+    return i18nT('sync.autosync.triggerLibraryScanDone', { defaultValue: 'Library Scan Done' });
+  },
+  get signal_received() {
+    return i18nT('sync.autosync.triggerSignalReceived', { defaultValue: 'Signal Received' });
+  },
 };
 
 /**
@@ -1206,17 +1399,33 @@ export function autoSyncFormatTrigger(
     : undefined,
 ): string {
   if (type === 'schedule' && config) {
-    return `Every ${config.interval || 1} ${config.unit || 'hours'}`;
+    return i18nT('sync.autosync.triggerEveryInterval', {
+      defaultValue: 'Every {{interval}} {{unit}}',
+      interval: config.interval || 1,
+      unit: config.unit || 'hours',
+    });
   }
-  if (type === 'daily_time' && config) return `Daily at ${config.time || '00:00'}`;
+  if (type === 'daily_time' && config) {
+    return i18nT('sync.autosync.triggerDailyAt', {
+      defaultValue: 'Daily at {{time}}',
+      time: config.time || '00:00',
+    });
+  }
   if (type === 'weekly_time' && config) {
     const days = ((config.days as string[]) || [])
       .map((d) => d.charAt(0).toUpperCase() + d.slice(1))
       .join(', ');
-    return `${days || 'Every day'} at ${config.time || '00:00'}`;
+    return i18nT('sync.autosync.triggerWeeklyAt', {
+      defaultValue: '{{days}} at {{time}}',
+      days: days || i18nT('sync.autosync.everyDay', { defaultValue: 'Every day' }),
+      time: config.time || '00:00',
+    });
   }
   if (type === 'signal_received' && config) {
-    return `Signal: ${config.signal_name || 'unknown'}`;
+    return i18nT('sync.autosync.triggerSignal', {
+      defaultValue: 'Signal: {{name}}',
+      name: config.signal_name || i18nT('sync.autosync.unknown', { defaultValue: 'unknown' }),
+    });
   }
 
   let label = TRIGGER_LABELS[type as string];
@@ -1231,9 +1440,19 @@ export function autoSyncFormatTrigger(
   const conditions = config?.conditions as { field?: string; operator?: string; value?: unknown }[];
   if (conditions?.length) {
     const first = conditions[0];
-    label += ` (${first.field} ${first.operator} "${String(first.value)}"${
-      conditions.length > 1 ? ` +${conditions.length - 1} more` : ''
-    })`;
+    label += i18nT('sync.autosync.triggerConditionSuffix', {
+      defaultValue: ' ({{field}} {{operator}} "{{value}}"{{more}})',
+      field: first.field,
+      operator: first.operator,
+      value: String(first.value),
+      more:
+        conditions.length > 1
+          ? i18nT('sync.autosync.triggerMoreConditions', {
+              defaultValue: ' +{{count}} more',
+              count: conditions.length - 1,
+            })
+          : '',
+    });
   }
   return label;
 }
@@ -1264,25 +1483,33 @@ export function autoSyncAutomationCardFields(
     : null;
   const isAll = cfg.all === true || cfg.all === 'true';
   return {
-    name: auto.name || 'Playlist Pipeline',
+    name:
+      auto.name || i18nT('sync.autosync.playlistPipeline', { defaultValue: 'Playlist Pipeline' }),
     trigger: autoSyncFormatTrigger(
       auto.trigger_type,
       (auto.trigger_config || {}) as Record<string, unknown>,
     ),
     target: isAll
-      ? 'All refreshable mirrored playlists'
+      ? i18nT('sync.autosync.allRefreshableMirrored', {
+          defaultValue: 'All refreshable mirrored playlists',
+        })
       : playlist
         ? playlist.name || ''
         : playlistId
-          ? `Playlist #${playlistId}`
-          : 'Custom pipeline target',
+          ? i18nT('sync.autosync.playlistNumber', {
+              defaultValue: 'Playlist #{{id}}',
+              id: playlistId,
+            })
+          : i18nT('sync.autosync.customPipelineTarget', { defaultValue: 'Custom pipeline target' }),
     sourceLabel: playlist
       ? autoSyncSourceLabel(playlist.source)
       : isAll
-        ? 'All sources'
-        : 'Pipeline',
+        ? i18nT('sync.autosync.allSources', { defaultValue: 'All sources' })
+        : i18nT('sync.autosync.pipeline', { defaultValue: 'Pipeline' }),
     // 1892: 'not scheduled', NOT the empty string the card helper returns.
-    next: auto.next_run ? autoSyncNextRunLabel(auto.next_run, now) : 'not scheduled',
+    next: auto.next_run
+      ? autoSyncNextRunLabel(auto.next_run, now)
+      : i18nT('sync.autosync.notScheduledLower', { defaultValue: 'not scheduled' }),
     enabled: auto.enabled !== false && auto.enabled !== 0,
   };
 }
@@ -1348,8 +1575,10 @@ export function autoSyncNormalizeHistoryEntry(
     return {
       id: `unknown-${index}`,
       status: 'completed',
-      playlist_name: 'Playlist pipeline run',
-      trigger_source: 'pipeline',
+      playlist_name: i18nT('sync.autosync.playlistPipelineRun', {
+        defaultValue: 'Playlist pipeline run',
+      }),
+      trigger_source: i18nT('sync.autosync.pipelineLower', { defaultValue: 'pipeline' }),
       // The vanilla also sets `summary` here, which nothing reads.
       before_json: {},
       after_json: {},
@@ -1367,10 +1596,13 @@ export function autoSyncNormalizeHistoryEntry(
 
 /** 1666-1671. 'finished' and 'completed' are the same thing to a reader. */
 export function autoSyncHistoryStatusLabel(status: string | undefined): string {
-  if (status === 'completed' || status === 'finished') return 'Completed';
-  if (status === 'error') return 'Error';
-  if (status === 'skipped') return 'Skipped';
-  return status || 'Run';
+  if (status === 'completed' || status === 'finished') {
+    return i18nT('sync.autosync.statusCompleted', { defaultValue: 'Completed' });
+  }
+  if (status === 'error') return i18nT('sync.autosync.statusError', { defaultValue: 'Error' });
+  if (status === 'skipped')
+    return i18nT('sync.autosync.statusSkipped', { defaultValue: 'Skipped' });
+  return status || i18nT('sync.autosync.historyStatusRun', { defaultValue: 'Run' });
 }
 
 /** 1673-1677. Only two dots exist, so an unknown status reads as fine. */
@@ -1382,8 +1614,17 @@ export function autoSyncHistoryStatusClass(status: string | undefined): string {
 /** 1679-1685. */
 export function autoSyncDurationLabel(seconds: number | string | undefined): string {
   const total = Math.max(0, Math.round(parseFloat(String(seconds)) || 0));
-  if (total < 60) return `${total}s`;
-  return `${Math.floor(total / 60)}m ${total % 60}s`;
+  if (total < 60) {
+    return i18nT('sync.autosync.durationSeconds', {
+      defaultValue: '{{seconds}}s',
+      seconds: total,
+    });
+  }
+  return i18nT('sync.autosync.durationMinutesSeconds', {
+    defaultValue: '{{minutes}}m {{seconds}}s',
+    minutes: Math.floor(total / 60),
+    seconds: total % 60,
+  });
 }
 
 /** 1687-1691. */
@@ -1394,8 +1635,19 @@ export function autoSyncDelta(after: unknown, before: unknown): number {
 /** 1574-1579. '42 tracks' or '42 tracks (+3)'. */
 export function autoSyncDeltaLabel(after: unknown, delta: number, unit: string): string {
   const a = parseInt(String(after), 10) || 0;
-  if (!delta) return `${a} ${unit}`;
-  return `${a} ${unit} (${delta > 0 ? '+' : ''}${delta})`;
+  if (!delta) {
+    return i18nT('sync.autosync.deltaLabel', {
+      defaultValue: '{{count}} {{unit}}',
+      count: a,
+      unit,
+    });
+  }
+  return i18nT('sync.autosync.deltaLabelWithChange', {
+    defaultValue: '{{count}} {{unit}} ({{delta}})',
+    count: a,
+    unit,
+    delta: `${delta > 0 ? '+' : ''}${delta}`,
+  });
 }
 
 /** 1668-1670 / 1770-1772. pos/neg/zero drives the colour. */
@@ -1405,12 +1657,25 @@ export function autoSyncDeltaClass(delta: number): string {
 
 /** stats-automations.js 4265-4270, reached as a cross-file global. */
 export function autoSyncTimeAgo(ts: string | undefined, now: number): string {
-  if (!ts) return 'Never';
+  if (!ts) return i18nT('sync.autosync.never', { defaultValue: 'Never' });
   const d = (now - autoSyncParseUTC(ts)) / 1000;
-  if (d < 60) return 'just now';
-  if (d < 3600) return `${Math.floor(d / 60)}m ago`;
-  if (d < 86400) return `${Math.floor(d / 3600)}h ago`;
-  return `${Math.floor(d / 86400)}d ago`;
+  if (d < 60) return i18nT('sync.autosync.justNow', { defaultValue: 'just now' });
+  if (d < 3600) {
+    return i18nT('sync.autosync.minutesAgo', {
+      defaultValue: '{{count}}m ago',
+      count: Math.floor(d / 60),
+    });
+  }
+  if (d < 86400) {
+    return i18nT('sync.autosync.hoursAgo', {
+      defaultValue: '{{count}}h ago',
+      count: Math.floor(d / 3600),
+    });
+  }
+  return i18nT('sync.autosync.daysAgo', {
+    defaultValue: '{{count}}d ago',
+    count: Math.floor(d / 86400),
+  });
 }
 
 /** 1861-1866. An unparseable value is shown RAW rather than swallowed. */
@@ -1418,15 +1683,23 @@ export function autoSyncFormatDateTime(value: string | undefined): string {
   if (!value) return '';
   const ts = autoSyncParseUTC(value);
   if (!Number.isFinite(ts)) return value;
-  return new Date(ts).toLocaleString();
+  return new Date(ts).toLocaleString(dateLocale());
 }
 
 /** 1876-1882. */
 export function autoSyncValueLabel(value: unknown): string {
-  if (value === undefined || value === null || value === '') return 'Not recorded';
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (value === undefined || value === null || value === '') {
+    return i18nT('sync.autosync.notRecorded', { defaultValue: 'Not recorded' });
+  }
+  if (typeof value === 'boolean') {
+    return value
+      ? i18nT('sync.autosync.yes', { defaultValue: 'Yes' })
+      : i18nT('sync.autosync.no', { defaultValue: 'No' });
+  }
   if (Array.isArray(value)) {
-    return value.length ? value.map(autoSyncValueLabel).join(', ') : 'None';
+    return value.length
+      ? value.map(autoSyncValueLabel).join(', ')
+      : i18nT('sync.autosync.none', { defaultValue: 'None' });
   }
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
@@ -1477,12 +1750,22 @@ export interface AutoSyncHistoryTab {
 export function autoSyncHistoryTabs(history: AutoSyncHistoryEntry[]): AutoSyncHistoryTab[] {
   const errors = history.filter((h) => autoSyncHistoryMatchesFilter(h, 'error')).length;
   return [
-    { key: 'all', label: 'All', count: history.length, hasErrors: false },
+    {
+      key: 'all',
+      label: i18nT('sync.autosync.tabAll', { defaultValue: 'All' }),
+      count: history.length,
+      hasErrors: false,
+    },
     // 1217: only the Errors tab gets the attention class, and only when > 0.
-    { key: 'error', label: 'Errors', count: errors, hasErrors: errors > 0 },
+    {
+      key: 'error',
+      label: i18nT('sync.autosync.tabErrors', { defaultValue: 'Errors' }),
+      count: errors,
+      hasErrors: errors > 0,
+    },
     {
       key: 'completed',
-      label: 'Completed',
+      label: i18nT('sync.autosync.tabCompleted', { defaultValue: 'Completed' }),
       count: history.filter((h) => autoSyncHistoryMatchesFilter(h, 'completed')).length,
       hasErrors: false,
     },
@@ -1532,10 +1815,10 @@ export function autoSyncHistoryStats(
     delta: autoSyncDelta(after[key], before[key]),
   });
   return [
-    stat('Tracks', 'track_count'),
-    stat('Discovered', 'discovered_count'),
-    stat('Wishlisted', 'wishlisted_count'),
-    stat('In library', 'in_library_count'),
+    stat(i18nT('sync.autosync.statTracks', { defaultValue: 'Tracks' }), 'track_count'),
+    stat(i18nT('sync.autosync.statDiscovered', { defaultValue: 'Discovered' }), 'discovered_count'),
+    stat(i18nT('sync.autosync.statWishlisted', { defaultValue: 'Wishlisted' }), 'wishlisted_count'),
+    stat(i18nT('sync.autosync.statInLibrary', { defaultValue: 'In library' }), 'in_library_count'),
   ];
 }
 
@@ -1549,12 +1832,21 @@ export function autoSyncHistoryResultPills(
 ): { label: string; value: string }[] {
   return (
     [
-      ['Refreshed', result.playlists_refreshed],
-      ['Synced', result.tracks_synced],
-      ['Skipped', result.sync_skipped],
-      ['Wishlisted', result.wishlist_queued],
+      [
+        i18nT('sync.autosync.resultRefreshed', { defaultValue: 'Refreshed' }),
+        result.playlists_refreshed,
+      ],
+      [i18nT('sync.autosync.resultSynced', { defaultValue: 'Synced' }), result.tracks_synced],
+      [i18nT('sync.autosync.resultSkipped', { defaultValue: 'Skipped' }), result.sync_skipped],
+      [
+        i18nT('sync.autosync.resultWishlisted', { defaultValue: 'Wishlisted' }),
+        result.wishlist_queued,
+      ],
       // only when something failed: "Sync errors 0" on every clean run is noise
-      ['Sync errors', Number(result.sync_errors) > 0 ? result.sync_errors : undefined],
+      [
+        i18nT('sync.autosync.resultSyncErrors', { defaultValue: 'Sync errors' }),
+        Number(result.sync_errors) > 0 ? result.sync_errors : undefined,
+      ],
     ] as [string, unknown][]
   )
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
@@ -1644,7 +1936,11 @@ export function autoSyncSummary(state: {
 export function autoSyncParseCustomInterval(raw: string): { hours: number } | { error: string } {
   const hours = parseInt(raw, 10);
   if (!Number.isFinite(hours) || hours < 1) {
-    return { error: 'Interval must be a whole number of hours, 1 or greater' };
+    return {
+      error: i18nT('sync.autosync.intervalError', {
+        defaultValue: 'Interval must be a whole number of hours, 1 or greater',
+      }),
+    };
   }
   return { hours };
 }
@@ -1686,6 +1982,14 @@ export function autoSyncSavedToast(
   detail: string,
 ): string {
   return kind === 'hourly'
-    ? `${playlistName} scheduled every ${detail}`
-    : `${playlistName} scheduled ${detail.toLowerCase()}`;
+    ? i18nT('sync.autosync.savedHourlyToast', {
+        defaultValue: '{{name}} scheduled every {{detail}}',
+        name: playlistName,
+        detail,
+      })
+    : i18nT('sync.autosync.savedWeeklyToast', {
+        defaultValue: '{{name}} scheduled {{detail}}',
+        name: playlistName,
+        detail: detail.toLowerCase(),
+      });
 }

@@ -19932,11 +19932,16 @@ def get_server_playlists():
         active_server = config_manager.get_active_media_server()
         logger.info(f"[ServerPlaylists] Active server: {active_server}")
         if not active_server:
-            return jsonify({"success": False, "error": "No media server configured"}), 400
+            from core.i18n import tr
+
+            return jsonify({"success": False, "error": tr("sync.server.noServerConfigured")}), 400
         base = media_server_engine.client(active_server)
         if not base or not base.is_connected():
             logger.warning(f"[ServerPlaylists] Server '{active_server}' not connected")
-            return jsonify({"success": False, "error": f"{active_server} not connected"}), 400
+            from core.i18n import tr
+
+            return jsonify({"success": False,
+                            "error": tr("sync.server.notConnected", server=active_server)}), 400
 
         from core.sync.server_playlist_access import admin_split, visible_playlists
         scope = _server_playlist_scope(active_server)

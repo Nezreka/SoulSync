@@ -7,6 +7,7 @@
  * module's reader rather than growing a second copy that can drift.
  */
 
+import { t as i18nT } from '@/i18n';
 import {
   streamDiscographyDownload,
   type DiscogAlbumUpdate,
@@ -65,7 +66,9 @@ export async function streamBuildTree(
     // where the vanilla's bare .json() threw a SyntaxError and the toast said
     // "Unexpected token <" instead of anything useful.
     const error = await response.json().catch(() => ({}));
-    throw new Error(error?.error || 'Failed to build tree');
+    throw new Error(
+      error?.error || i18nT('sync.explorer.buildFailed', { defaultValue: 'Failed to build tree' }),
+    );
   }
   if (!response.body) return;
 
@@ -146,7 +149,19 @@ export function buildExplorerWishlistPayload(
 export function explorerAlbumStatusText(update: DiscogAlbumUpdate): string {
   const added = update.tracks_added || 0;
   const skipped = (update.tracks_skipped as number) || 0;
-  return `Added ${added} track${added !== 1 ? 's' : ''}${skipped > 0 ? `, ${skipped} skipped` : ''}`;
+  if (skipped > 0) {
+    return i18nT('sync.explorer.albumStatusAddedSkipped', {
+      count: added,
+      skipped,
+      defaultValue_one: 'Added {{count}} track, {{skipped}} skipped',
+      defaultValue_other: 'Added {{count}} tracks, {{skipped}} skipped',
+    });
+  }
+  return i18nT('sync.explorer.albumStatusAdded', {
+    count: added,
+    defaultValue_one: 'Added {{count}} track',
+    defaultValue_other: 'Added {{count}} tracks',
+  });
 }
 
 export interface ExplorerWishlistArtist {

@@ -13,6 +13,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { CompareTrack, LibrarySearchTrack, ServerSearchMode } from '../-sync.server';
 
 import {
@@ -74,6 +76,7 @@ export function ServerSearchOverlay({
   title,
   note,
 }: ServerSearchOverlayProps) {
+  const { t } = useTranslation();
   const seed = searchSeed(track);
   const [query, setQuery] = useState(seed.query);
   // 826/832: the same branch the mount search takes one tick later.
@@ -191,7 +194,9 @@ export function ServerSearchOverlay({
                 named the track. */}
             {seed.contextName ? (
               <div className="server-search-context">
-                <span className="server-search-context-label">Source:</span>
+                <span className="server-search-context-label">
+                  {t('sync.server.contextSource', { defaultValue: 'Source:' })}
+                </span>
                 <span className="server-search-context-artist">{seed.contextArtist}</span>
                 <span className="server-search-context-sep">—</span>
                 <span className="server-search-context-name">{seed.contextName}</span>
@@ -201,10 +206,14 @@ export function ServerSearchOverlay({
               <div style={{ fontSize: 12, opacity: 0.7, marginTop: 4 }}>{note}</div>
             ) : mode === 'add' ? (
               <div style={{ fontSize: 12, opacity: 0.7, marginTop: 4 }}>
-                Adds the picked track to the server playlist — this edits the server, not just a
-                match.
+                {t('sync.server.addNotePrimary', {
+                  defaultValue:
+                    'Adds the picked track to the server playlist — this edits the server, not just a match.',
+                })}
                 <br />
-                Saved as: server playlist edit. Affects next sync: yes, directly.
+                {t('sync.server.addNoteSecondary', {
+                  defaultValue: 'Saved as: server playlist edit. Affects next sync: yes, directly.',
+                })}
               </div>
             ) : null}
           </div>
@@ -234,7 +243,9 @@ export function ServerSearchOverlay({
             id="server-search-input"
             ref={inputRef}
             value={query}
-            placeholder="Search by track name, artist, or album..."
+            placeholder={t('sync.server.searchPlaceholder', {
+              defaultValue: 'Search by track name, artist, or album...',
+            })}
             onChange={(event) => setQuery(event.target.value)}
             // 785: Enter searches. There is no debounce — typing alone never
             // fires a request.
@@ -251,12 +262,14 @@ export function ServerSearchOverlay({
 
         <div className="server-search-results" id="server-search-results">
           {phase.kind === 'empty-query' && (
-            <div className="server-search-hint">Type a search query</div>
+            <div className="server-search-hint">
+              {t('sync.server.typeQuery', { defaultValue: 'Type a search query' })}
+            </div>
           )}
           {phase.kind === 'searching' && (
             <div className="server-search-hint">
               <div className="server-search-spinner" />
-              Searching library...
+              {t('sync.server.searchingLibrary', { defaultValue: 'Searching library...' })}
             </div>
           )}
           {phase.kind === 'no-results' && (
@@ -274,15 +287,22 @@ export function ServerSearchOverlay({
                 <path d="M9.172 14.828a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
               <br />
-              No results found
+              {t('sync.server.noResults', { defaultValue: 'No results found' })}
               <br />
               <span style={{ fontSize: 10, opacity: 0.5 }}>
-                Try different keywords or a shorter query
+                {t('sync.server.noResultsHint', {
+                  defaultValue: 'Try different keywords or a shorter query',
+                })}
               </span>
             </div>
           )}
           {phase.kind === 'error' && (
-            <div className="server-search-hint">Error: {phase.message}</div>
+            <div className="server-search-hint">
+              {t('sync.server.errorLine', {
+                defaultValue: 'Error: {{message}}',
+                message: phase.message,
+              })}
+            </div>
           )}
           {phase.kind === 'results' &&
             phase.tracks.map((searchTrack, index) => {
@@ -308,7 +328,10 @@ export function ServerSearchOverlay({
                   aria-disabled={offServer || undefined}
                   title={
                     offServer
-                      ? 'In your library but not on your server yet. Scan the library on the server, then in SoulSync.'
+                      ? t('sync.server.offServerTitle', {
+                          defaultValue:
+                            'In your library but not on your server yet. Scan the library on the server, then in SoulSync.',
+                        })
                       : undefined
                   }
                   onClick={offServer ? undefined : () => void select(searchTrack)}
@@ -344,7 +367,11 @@ export function ServerSearchOverlay({
                     className="server-search-select-btn"
                     disabled={isPending || offServer}
                   >
-                    {offServer ? 'Not on server yet' : isPending ? '...' : 'Select'}
+                    {offServer
+                      ? t('sync.server.notOnServer', { defaultValue: 'Not on server yet' })
+                      : isPending
+                        ? '...'
+                        : t('sync.server.selectButton', { defaultValue: 'Select' })}
                   </button>
                 </div>
               );

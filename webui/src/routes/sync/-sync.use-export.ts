@@ -17,6 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * still polling, which is worse than the vanilla's accident.
  */
 
+import { t as i18nT } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import type { ExportMode, ExportStatusLine } from './-sync.export';
@@ -128,7 +129,12 @@ export function useExportJobs(): ExportController {
       } catch {
         // Connectivity trouble is distinct from an export failure.
         if (!alive.current || operations.current[playlistId] !== operation) return;
-        paint(playlistId, { text: 'Reconnecting to export status...', color: '#f59e0b' });
+        paint(playlistId, {
+          text: i18nT('sync.export.reconnecting', {
+            defaultValue: 'Reconnecting to export status...',
+          }),
+          color: '#f59e0b',
+        });
         later(() => void tick(jobId, playlistId, mode, operation), EXPORT_POLL_RETRY_MS);
       }
     },
@@ -150,7 +156,10 @@ export function useExportJobs(): ExportController {
             artist: track.artist_name || '',
             duration_ms: track.duration_ms || 0,
           }));
-          if (!tracks.length) throw new Error('No tracks available to export');
+          if (!tracks.length)
+            throw new Error(
+              i18nT('sync.export.noTracks', { defaultValue: 'No tracks available to export' }),
+            );
           const name = playlist.display_name || playlist.name || 'Playlist';
           const response = await generatePlaylistM3u({
             playlist_name: name,
@@ -160,12 +169,19 @@ export function useExportJobs(): ExportController {
           });
           const result = await response.json();
           if (!response.ok || !result.success || typeof result.m3u_content !== 'string') {
-            throw new Error(result.error || 'M3U export failed');
+            throw new Error(
+              result.error ||
+                i18nT('sync.export.m3uExportFailed', { defaultValue: 'M3U export failed' }),
+            );
           }
           if (!alive.current || operations.current[playlistId] !== operation) return;
           downloadM3u(result.m3u_content, m3uFileName(name));
           paint(playlistId, {
-            text: `Downloaded M3U (${result.stats?.found || 0}/${tracks.length} in library)`,
+            text: i18nT('sync.export.m3uDownloaded', {
+              defaultValue: 'Downloaded M3U ({{found}}/{{total}} in library)',
+              found: result.stats?.found || 0,
+              total: tracks.length,
+            }),
             color: '#22c55e',
             autoHideMs: 10000,
           });
@@ -184,7 +200,10 @@ export function useExportJobs(): ExportController {
           playlistId,
           mode === 'm3u'
             ? {
-                text: error instanceof Error ? error.message : 'M3U export failed',
+                text:
+                  error instanceof Error
+                    ? error.message
+                    : i18nT('sync.export.m3uExportFailed', { defaultValue: 'M3U export failed' }),
                 color: '#ef4444',
                 autoHideMs: 10000,
               }

@@ -17,6 +17,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { AutoSyncHistoryEntry, AutoSyncHistoryFilter } from '../-sync.autosync';
 import type { SyncHistoryPanelProps } from './sync-history-panel';
 
@@ -27,8 +29,12 @@ export type ActivityTab = 'syncs' | 'runs';
 
 /** "Last sync" and "Scheduled runs" say who ran it, which is the real split. */
 export const ACTIVITY_TAB_LABELS: Record<ActivityTab, string> = {
-  syncs: 'Syncs you ran',
-  runs: 'Scheduled runs',
+  get syncs() {
+    return i18nT('sync.history.tabSyncsYouRan', { defaultValue: 'Syncs you ran' });
+  },
+  get runs() {
+    return i18nT('sync.history.tabScheduledRuns', { defaultValue: 'Scheduled runs' });
+  },
 };
 
 export interface ActivityModalProps {
@@ -61,6 +67,7 @@ export function ActivityModal({
   failedRuns = 0,
   now,
 }: ActivityModalProps) {
+  const { t } = useTranslation();
   const [mounted, setMounted] = useState(open);
 
   useEffect(() => {
@@ -85,20 +92,29 @@ export function ActivityModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="sync-activity-modal" role="dialog" aria-modal="true" aria-label="Activity">
+      <div
+        className="sync-activity-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('sync.history.activity', { defaultValue: 'Activity' })}
+      >
         <div className="sync-activity-head">
-          <h3>Activity</h3>
+          <h3>{t('sync.history.activity', { defaultValue: 'Activity' })}</h3>
           <button
             type="button"
             className="sync-activity-close"
-            aria-label="Close"
+            aria-label={t('sync.history.close', { defaultValue: 'Close' })}
             onClick={onClose}
           >
             &times;
           </button>
         </div>
 
-        <div className="sync-activity-tabs" role="tablist" aria-label="Activity">
+        <div
+          className="sync-activity-tabs"
+          role="tablist"
+          aria-label={t('sync.history.activity', { defaultValue: 'Activity' })}
+        >
           {(Object.keys(ACTIVITY_TAB_LABELS) as ActivityTab[]).map((key) => (
             <button
               key={key}

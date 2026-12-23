@@ -10,6 +10,8 @@
  * not touched. Stop lets the one in progress finish and starts no more.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { MirroredPipelineState } from './-sync.pipeline';
 
 import { fetchMirroredPipelineStatus, runMirroredPipeline } from './-sync.api';
@@ -101,13 +103,20 @@ export async function runInTurn(
         state: end ?? 'failed',
         note:
           end === 'failed'
-            ? last?.error || 'It stopped with an error.'
+            ? last?.error ||
+              i18nT('sync.bulk.stoppedWithError', { defaultValue: 'It stopped with an error.' })
             : end
               ? undefined
-              : 'Took too long.',
+              : i18nT('sync.bulk.tookTooLong', { defaultValue: 'Took too long.' }),
       });
     } catch (err) {
-      set(i, { state: 'failed', note: err instanceof Error ? err.message : 'Could not start.' });
+      set(i, {
+        state: 'failed',
+        note:
+          err instanceof Error
+            ? err.message
+            : i18nT('sync.bulk.couldNotStart', { defaultValue: 'Could not start.' }),
+      });
     }
   }
   state = { ...state, running: false };
@@ -123,10 +132,31 @@ export function bulkSummary(state: BulkRunState): string {
   const stopped = count('stopped');
   if (state.running) {
     const at = state.items.findIndex((i) => i.state === 'running');
-    return `Syncing ${at + 1} of ${total}`;
+    return i18nT('sync.bulk.summarySyncing', {
+      defaultValue: 'Syncing {{at}} of {{total}}',
+      at: at + 1,
+      total,
+    });
   }
-  const bits = [`${done} of ${total} synced`];
-  if (failed) bits.push(`${failed} failed`);
-  if (stopped) bits.push(`${stopped} not started`);
+  const bits = [
+    i18nT('sync.bulk.summarySynced', {
+      defaultValue: '{{done}} of {{total}} synced',
+      done,
+      total,
+    }),
+  ];
+  if (failed) {
+    bits.push(
+      i18nT('sync.bulk.summaryFailed', { defaultValue: '{{count}} failed', count: failed }),
+    );
+  }
+  if (stopped) {
+    bits.push(
+      i18nT('sync.bulk.summaryNotStarted', {
+        defaultValue: '{{count}} not started',
+        count: stopped,
+      }),
+    );
+  }
   return bits.join(', ');
 }

@@ -9,6 +9,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { bulkSummary } from '../-sync.bulk-run';
 import {
   bulkPillLabel,
@@ -21,15 +23,26 @@ import {
 import styles from './playlists.module.css';
 import { usePopoverDismiss } from './use-popover-dismiss';
 
-const STATE_TEXT = {
-  waiting: 'Waiting',
-  running: 'Syncing…',
-  done: 'Done',
-  failed: 'Failed',
-  stopped: 'Not started',
-} as const;
+const STATE_TEXT: Record<string, string> = {
+  get waiting() {
+    return i18nT('sync.bulk.stateWaiting', { defaultValue: 'Waiting' });
+  },
+  get running() {
+    return i18nT('sync.bulk.stateSyncing', { defaultValue: 'Syncing…' });
+  },
+  get done() {
+    return i18nT('sync.bulk.stateDone', { defaultValue: 'Done' });
+  },
+  get failed() {
+    return i18nT('sync.bulk.stateFailed', { defaultValue: 'Failed' });
+  },
+  get stopped() {
+    return i18nT('sync.bulk.stateNotStarted', { defaultValue: 'Not started' });
+  },
+};
 
 export function BulkRunHost({ onFinished }: { onFinished?: () => void }) {
+  const { t } = useTranslation();
   const { run, open, justFinished, finishedCount } = useBulkRun();
   const [pill, setPill] = useState<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -56,7 +69,10 @@ export function BulkRunHost({ onFinished }: { onFinished?: () => void }) {
           className={`pl-bulk-pill ${styles.bulkPill}`}
           data-state={run.running ? 'running' : 'done'}
           aria-expanded={open}
-          aria-label={`${bulkPillLabel(run)}. Show progress`}
+          aria-label={t('sync.bulk.showProgressAria', {
+            defaultValue: '{{label}}. Show progress',
+            label: bulkPillLabel(run),
+          })}
           onClick={() => (open ? hideBulkPanel() : openBulkPanel())}
         >
           {run.running && <span className={styles.spin} aria-hidden="true" />}
@@ -75,6 +91,7 @@ function BulkPanel({
   panelRef: React.RefObject<HTMLElement | null>;
   anchor: HTMLElement | null;
 }) {
+  const { t } = useTranslation();
   const { run } = useBulkRun();
   usePopoverDismiss({ ref: panelRef, anchor, onClose: hideBulkPanel });
   if (!run) return null;
@@ -83,11 +100,16 @@ function BulkPanel({
       ref={panelRef}
       className={styles.bulkPanel}
       role="dialog"
-      aria-label="Syncing the selected playlists"
+      aria-label={t('sync.bulk.panelAria', {
+        defaultValue: 'Syncing the selected playlists',
+      })}
     >
       <header className={styles.bulkHead}>
         <b aria-live="polite">
-          {run.mode === 'sync' ? 'Sync' : 'Sync & download'} · {bulkSummary(run)}
+          {run.mode === 'sync'
+            ? t('sync.bulk.modeSync', { defaultValue: 'Sync' })
+            : t('sync.bulk.modeSyncDownload', { defaultValue: 'Sync & download' })}{' '}
+          · {bulkSummary(run)}
         </b>
         {run.running ? (
           <button
@@ -96,16 +118,24 @@ function BulkPanel({
             disabled={run.stopping}
             onClick={stopBulkRun}
           >
-            {run.stopping ? 'Stopping after this one…' : 'Stop after this one'}
+            {run.stopping
+              ? t('sync.bulk.stoppingAfterOne', { defaultValue: 'Stopping after this one…' })
+              : t('sync.bulk.stopAfterOne', { defaultValue: 'Stop after this one' })}
           </button>
         ) : null}
         <button
           type="button"
           className={styles.bulkBtn}
           onClick={dismissBulkRun}
-          title={run.running ? 'Hide this. The sync keeps going.' : undefined}
+          title={
+            run.running
+              ? t('sync.bulk.hideTitle', { defaultValue: 'Hide this. The sync keeps going.' })
+              : undefined
+          }
         >
-          {run.running ? 'Hide' : 'Close'}
+          {run.running
+            ? t('sync.bulk.hide', { defaultValue: 'Hide' })
+            : t('sync.bulk.close', { defaultValue: 'Close' })}
         </button>
       </header>
       <ol className={styles.bulkList}>
@@ -114,7 +144,10 @@ function BulkPanel({
             <span className={styles.bulkName}>{item.name}</span>
             <span className={styles.bulkState}>
               {item.state === 'failed' && item.note
-                ? `Failed: ${item.note}`
+                ? t('sync.bulk.failedNote', {
+                    defaultValue: 'Failed: {{note}}',
+                    note: item.note,
+                  })
                 : STATE_TEXT[item.state]}
             </span>
           </li>

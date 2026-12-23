@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type { Discography } from './-artist-detail.types';
 
 import { classifyReleaseContent } from './-artist-detail.filters';
@@ -207,21 +209,41 @@ export function discogFooter(
 } {
   const releases = selection.length;
   const tracks = selection.reduce((sum, s) => sum + (s.tracks || 0), 0);
+  const select = i18nT('sync.explorer.discogFooter.selectReleases', {
+    defaultValue: 'Select releases',
+  });
   const submitText =
     releases === 0
-      ? 'Select releases'
+      ? select
       : asksFirst
-        ? `Request ${releases}`
-        : `Add ${releases} to Wishlist`;
+        ? i18nT('sync.explorer.discogFooter.request', {
+            defaultValue: 'Request {{count}}',
+            count: releases,
+          })
+        : i18nT('sync.explorer.discogFooter.addToWishlist', {
+            defaultValue: 'Add {{count}} to Wishlist',
+            count: releases,
+          });
   return {
-    info: `${releases} release${releases !== 1 ? 's' : ''} · ${tracks} tracks`,
+    info: i18nT('sync.explorer.discogFooter.info', {
+      count: releases,
+      releases,
+      tracks,
+      defaultValue_one: '{{releases}} release · {{tracks}} tracks',
+      defaultValue_other: '{{releases}} releases · {{tracks}} tracks',
+    }),
     submitText,
     bothText:
       releases === 0
-        ? 'Select releases'
+        ? select
         : asksFirst
-          ? `Request ${releases} + Watch`
-          : `Wishlist + Watchlist`,
+          ? i18nT('sync.explorer.discogFooter.requestAndWatch', {
+              defaultValue: 'Request {{count}} + Watch',
+              count: releases,
+            })
+          : i18nT('sync.explorer.discogFooter.wishlistAndWatchlist', {
+              defaultValue: 'Wishlist + Watchlist',
+            }),
     disabled: releases === 0,
   };
 }

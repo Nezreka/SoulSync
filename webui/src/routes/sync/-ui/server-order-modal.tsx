@@ -13,6 +13,8 @@
 
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ServerOrderTrack } from '../-sync.server';
 
 import { canAlignServer, orderModalTitle } from '../-sync.server';
@@ -47,6 +49,7 @@ export interface ServerOrderModalProps {
 }
 
 export function ServerOrderModal({ order, serverType, onClose, onAlign }: ServerOrderModalProps) {
+  const { t } = useTranslation();
   return (
     // 444: the backdrop closes. 433: the dialog stops the click reaching it.
     <div id="server-order-modal" className="server-order-overlay" onClick={onClose}>
@@ -55,7 +58,10 @@ export function ServerOrderModal({ order, serverType, onClose, onAlign }: Server
           <div>
             <div className="server-order-h1">{orderModalTitle(serverType)}</div>
             <div className="server-order-sub">
-              the actual order on your server · source order stays the source of truth
+              {t('sync.server.orderSubtitle', {
+                defaultValue:
+                  'the actual order on your server · source order stays the source of truth',
+              })}
             </div>
           </div>
           <button type="button" className="server-order-close" onClick={onClose}>
@@ -72,36 +78,55 @@ export function ServerOrderModal({ order, serverType, onClose, onAlign }: Server
                 <span className="server-order-num">{index + 1}</span>
                 <OrderArt thumb={track.thumb} />
                 <div className="server-order-meta">
-                  <span className="server-order-title">{track.title || 'Unknown'}</span>
+                  <span className="server-order-title">
+                    {track.title || t('sync.server.unknownTitle', { defaultValue: 'Unknown' })}
+                  </span>
                   <span className="server-order-artist">{track.artist || ''}</span>
                 </div>
               </div>
             ))
           ) : (
-            <div className="server-order-empty">No server tracks.</div>
+            <div className="server-order-empty">
+              {t('sync.server.noServerTracks', { defaultValue: 'No server tracks.' })}
+            </div>
           )}
         </div>
 
         {/* 412-427: offered only where a reorder primitive exists. */}
         {canAlignServer(serverType) && (
           <div className="server-order-foot">
-            <div className="server-order-foot-label">Align this playlist to the source order</div>
+            <div className="server-order-foot-label">
+              {t('sync.server.alignLabel', {
+                defaultValue: 'Align this playlist to the source order',
+              })}
+            </div>
             <div className="server-order-actions">
               <button type="button" className="server-align-btn" onClick={() => onAlign(false)}>
-                <span className="server-align-btn-t">Mirror source</span>
+                <span className="server-align-btn-t">
+                  {t('sync.server.alignMirrorTitle', { defaultValue: 'Mirror source' })}
+                </span>
                 <span className="server-align-btn-d">
-                  reorder to match the source · remove server-only tracks
+                  {t('sync.server.alignMirrorDesc', {
+                    defaultValue: 'reorder to match the source · remove server-only tracks',
+                  })}
                 </span>
               </button>
               <button type="button" className="server-align-btn" onClick={() => onAlign(true)}>
-                <span className="server-align-btn-t">Keep extras</span>
+                <span className="server-align-btn-t">
+                  {t('sync.server.alignKeepTitle', { defaultValue: 'Keep extras' })}
+                </span>
                 <span className="server-align-btn-d">
-                  reorder to match the source · keep server-only tracks at the end
+                  {t('sync.server.alignKeepDesc', {
+                    defaultValue:
+                      'reorder to match the source · keep server-only tracks at the end',
+                  })}
                 </span>
               </button>
             </div>
             <div className="server-order-foot-note">
-              Missing tracks aren&apos;t added here — run a normal sync for those.
+              {t('sync.server.alignFootnote', {
+                defaultValue: "Missing tracks aren't added here — run a normal sync for those.",
+              })}
             </div>
           </div>
         )}

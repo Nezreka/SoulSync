@@ -17,6 +17,8 @@
  *   three different poll policies (recorded below as discoveryPollPolicy).
  */
 
+import { t as i18nT } from '@/i18n';
+
 export type SyncSourceId =
   | 'tidal'
   | 'qobuz'
@@ -302,7 +304,11 @@ export const SYNC_SOURCES: Record<SyncSourceId, SourceVerticalConfig> = {
       cardProgressFormat: 'slash-text',
       foundVariant: 'lenient',
       downloadEntry: 'youtube',
-      discoveryCompleteToast: 'Identification complete!',
+      get discoveryCompleteToast() {
+        return i18nT('sync.sources.discoveryComplete', {
+          defaultValue: 'Identification complete!',
+        });
+      },
       resetErrorNoun: 'playlist',
     },
   },
@@ -333,7 +339,11 @@ export const SYNC_SOURCES: Record<SyncSourceId, SourceVerticalConfig> = {
       foundVariant: 'lenient',
       // Shares youtube's download modal (M3U export + quality-profile chrome),
       downloadEntry: 'youtube',
-      discoveryCompleteToast: 'Identification complete!',
+      get discoveryCompleteToast() {
+        return i18nT('sync.sources.discoveryComplete', {
+          defaultValue: 'Identification complete!',
+        });
+      },
       resetErrorNoun: 'playlist',
     },
   },
@@ -484,7 +494,11 @@ export const SYNC_SOURCES: Record<SyncSourceId, SourceVerticalConfig> = {
       cardProgressFormat: 'slash-text',
       foundVariant: 'lenient',
       downloadEntry: 'youtube',
-      discoveryCompleteToast: 'ListenBrainz identification complete!',
+      get discoveryCompleteToast() {
+        return i18nT('sync.sources.listenbrainzDiscoveryComplete', {
+          defaultValue: 'ListenBrainz identification complete!',
+        });
+      },
       resetErrorNoun: 'playlist',
     },
   },
@@ -522,7 +536,11 @@ export const SYNC_SOURCES: Record<SyncSourceId, SourceVerticalConfig> = {
       cardProgressFormat: 'slash-text',
       foundVariant: 'lenient',
       downloadEntry: 'youtube',
-      discoveryCompleteToast: 'Identification complete!',
+      get discoveryCompleteToast() {
+        return i18nT('sync.sources.discoveryComplete', {
+          defaultValue: 'Identification complete!',
+        });
+      },
       resetErrorNoun: 'playlist',
     },
   },

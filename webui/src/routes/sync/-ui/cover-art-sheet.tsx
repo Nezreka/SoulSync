@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useAccessibleModal } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import {
   applyCoverArt,
@@ -31,7 +32,7 @@ export interface CoverArtSheetProps {
 
 /** the server's message without its own "try again in Ns", the button counts down instead. */
 export function withoutRetryHint(message: string): string {
-  return message.replace(/\s*Try again in \d+s\.?\s*$/i, '').trim();
+  return message.replace(/\s*(?:Try again in \d+s|Повторите через \d+ с)\.?\s*$/i, '').trim();
 }
 
 export function CoverArtSheet({
@@ -40,6 +41,7 @@ export function CoverArtSheet({
   onClose,
   onApplied,
 }: CoverArtSheetProps) {
+  const { t } = useTranslation();
   const [preview, setPreview] = useState<CoverArtPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
@@ -87,14 +89,20 @@ export function CoverArtSheet({
     } catch (err) {
       if (!alive.current) return;
       const wait = err instanceof CoverArtError ? err.retryAfter : null;
-      setError(withoutRetryHint(err instanceof Error ? err.message : "Couldn't make a cover"));
+      setError(
+        withoutRetryHint(
+          err instanceof Error
+            ? err.message
+            : t('sync.playlist.couldNotMakeCover', { defaultValue: "Couldn't make a cover" }),
+        ),
+      );
       const at = Date.now();
       setNow(at);
       setReadyAt(wait ? at + wait * 1000 : null);
     } finally {
       if (alive.current) setLoading(false);
     }
-  }, [playlistId]);
+  }, [playlistId, t]);
 
   // once per open. strict mode runs effects twice, and a second free call
   // inside 45s would just come back refused
@@ -134,7 +142,11 @@ export function CoverArtSheet({
       if (!alive.current) return;
       showNameRef.current = !next;
       setShowName(!next);
-      setError(err instanceof Error ? err.message : "Couldn't change the cover");
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('sync.playlist.couldNotChangeCover', { defaultValue: "Couldn't change the cover" }),
+      );
     } finally {
       if (alive.current) setRenaming(false);
     }
@@ -151,14 +163,20 @@ export function CoverArtSheet({
       onClose();
     } catch (err) {
       saving.current = false;
-      setError(err instanceof Error ? err.message : "Couldn't save the cover");
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('sync.playlist.couldNotSaveCover', { defaultValue: "Couldn't save the cover" }),
+      );
     } finally {
       if (alive.current) setApplying(false);
     }
   };
 
   const made =
-    preview?.style === 'local' ? "the playlist's own album art" : vibeLine(preview?.vibe);
+    preview?.style === 'local'
+      ? t('sync.playlist.coverOwnAlbumArt', { defaultValue: "the playlist's own album art" })
+      : vibeLine(preview?.vibe);
   const busy = loading || applying || renaming;
 
   return createPortal(
@@ -172,10 +190,17 @@ export function CoverArtSheet({
       >
         <div className="cover-art-head">
           <div>
-            <h3 id="cover-art-title">Cover art</h3>
+            <h3 id="cover-art-title">
+              {t('sync.playlist.coverArt', { defaultValue: 'Cover art' })}
+            </h3>
             <p className="cover-art-for">{playlistName}</p>
           </div>
-          <button type="button" className="cover-art-close" aria-label="Close" onClick={close}>
+          <button
+            type="button"
+            className="cover-art-close"
+            aria-label={t('sync.playlist.close', { defaultValue: 'Close' })}
+            onClick={close}
+          >
             &times;
           </button>
         </div>
@@ -185,13 +210,15 @@ export function CoverArtSheet({
             <img
               className={`cover-art-img${loading ? ' cover-art-img--dim' : ''}`}
               src={preview.preview_url}
-              alt="Generated cover preview"
+              alt={t('sync.playlist.generatedCoverPreview', {
+                defaultValue: 'Generated cover preview',
+              })}
             />
           ) : null}
           {loading ? (
             <div className="cover-art-status">
               <span className="cover-art-spin" aria-hidden="true" />
-              <span>Painting…</span>
+              <span>{t('sync.playlist.painting', { defaultValue: 'Painting…' })}</span>
             </div>
           ) : !preview && error ? (
             <div className="cover-art-status cover-art-status--error">{error}</div>
@@ -203,22 +230,33 @@ export function CoverArtSheet({
             <span className="cover-art-inline-error">{error}</span>
           ) : preview ? (
             made ? (
-              `Made from ${made}`
+              t('sync.playlist.madeFrom', { defaultValue: 'Made from {{made}}', made })
             ) : (
-              "Made from the playlist's name"
+              t('sync.playlist.madeFromName', {
+                defaultValue: "Made from the playlist's name",
+              })
             )
           ) : loading ? (
-            'Reading the playlist for genres, mood and era'
+            t('sync.playlist.readingPlaylist', {
+              defaultValue: 'Reading the playlist for genres, mood and era',
+            })
           ) : (
             ''
           )}
         </p>
 
-        <div className="cover-art-styles" role="group" aria-label="Cover style">
+        <div
+          className="cover-art-styles"
+          role="group"
+          aria-label={t('sync.playlist.coverStyle', { defaultValue: 'Cover style' })}
+        >
           {(
             [
-              ['local', 'From the album art'],
-              ['ai', 'AI image'],
+              [
+                'local',
+                t('sync.playlist.styleFromAlbumArt', { defaultValue: 'From the album art' }),
+              ],
+              ['ai', t('sync.playlist.styleAiImage', { defaultValue: 'AI image' })],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -241,7 +279,7 @@ export function CoverArtSheet({
         </div>
 
         <label className="cover-art-name">
-          <span>Show name on cover</span>
+          <span>{t('sync.playlist.showNameOnCover', { defaultValue: 'Show name on cover' })}</span>
           <input
             type="checkbox"
             role="switch"
@@ -258,7 +296,19 @@ export function CoverArtSheet({
             disabled={busy || waiting}
             onClick={() => void generate()}
           >
-            {`${preview ? 'Try another' : 'Try again'}${waiting ? ` in ${secondsLeft}s` : ''}`}
+            {waiting
+              ? preview
+                ? t('sync.playlist.tryAnotherIn', {
+                    defaultValue: 'Try another in {{seconds}}s',
+                    seconds: secondsLeft,
+                  })
+                : t('sync.playlist.tryAgainIn', {
+                    defaultValue: 'Try again in {{seconds}}s',
+                    seconds: secondsLeft,
+                  })
+              : preview
+                ? t('sync.playlist.tryAnother', { defaultValue: 'Try another' })
+                : t('sync.playlist.tryAgain', { defaultValue: 'Try again' })}
           </button>
           <button
             type="button"
@@ -266,14 +316,18 @@ export function CoverArtSheet({
             disabled={!preview || busy}
             onClick={() => void use()}
           >
-            {applying ? 'Saving…' : 'Use this cover'}
+            {applying
+              ? t('sync.playlist.saving', { defaultValue: 'Saving…' })
+              : t('sync.playlist.useThisCover', { defaultValue: 'Use this cover' })}
           </button>
         </div>
 
         {preview && !preview.keyed && preview.style === 'ai' ? (
           <p className="cover-art-note">
-            Free images carry a small Pollinations mark and come one every 45 seconds. A key in
-            Settings → Pollinations removes both.
+            {t('sync.playlist.freeImageNote', {
+              defaultValue:
+                'Free images carry a small Pollinations mark and come one every 45 seconds. A key in Settings → Pollinations removes both.',
+            })}
           </p>
         ) : null}
       </div>

@@ -6,6 +6,8 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import s from './smart-editor.module.css';
 
 export interface Choice {
@@ -44,6 +46,7 @@ export function TokenPicker({
   autoFocus,
 }: TokenPickerProps) {
   const id = useId();
+  const { t } = useTranslation();
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
   const [lit, setLit] = useState(0);
@@ -92,9 +95,16 @@ export function TokenPicker({
     }
     out = out.filter((c) => !has.has(String(c.value).toLowerCase()));
     if (freeText && term && !has.has(want) && !out.some((c) => c.label.toLowerCase() === want))
-      out = [...out.slice(0, SHOWN - 1), { value: term, label: term, note: 'as typed' }];
+      out = [
+        ...out.slice(0, SHOWN - 1),
+        {
+          value: term,
+          label: term,
+          note: t('sync.smart.asTyped', { defaultValue: 'as typed' }),
+        },
+      ];
     return out.slice(0, SHOWN);
-  }, [choices, found, freeText, picked, search, term]);
+  }, [choices, found, freeText, picked, search, t, term]);
 
   const full = picked.length >= max;
   const showing = open && !full && rows.length > 0;
@@ -133,7 +143,10 @@ export function TokenPicker({
           {p.label}
           <button
             type="button"
-            aria-label={`Remove ${p.label}`}
+            aria-label={t('sync.smart.removeToken', {
+              label: p.label,
+              defaultValue: 'Remove {{label}}',
+            })}
             onClick={(e) => {
               e.stopPropagation();
               onChange(picked.filter((x) => x.value !== p.value));

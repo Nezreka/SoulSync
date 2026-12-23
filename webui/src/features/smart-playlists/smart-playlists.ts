@@ -6,6 +6,8 @@
  * editor starts from, and saying them in words.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export const SMART_SOURCE = 'soulsync_smart';
 
 export type FieldKind =
@@ -123,7 +125,11 @@ async function send<T>(url: string, init?: RequestInit): Promise<T> {
   } catch {
     data = null;
   }
-  if (!response.ok || !data) throw new Error(data?.error || "That didn't work. Try again");
+  if (!response.ok || !data)
+    throw new Error(
+      data?.error ||
+        i18nT('sync.smart.tryAgainError', { defaultValue: "That didn't work. Try again" }),
+    );
   return data;
 }
 
@@ -244,30 +250,33 @@ export const isEmptySpec = (spec: SmartSpec) => !spec.rules.length && !spec.soun
 
 // ── in words ──
 
-const OP_WORDS: Record<string, string> = {
-  has: 'contains',
-  has_not: "doesn't contain",
-  is: 'is',
-  is_not: 'is not',
-  starts: 'starts with',
-  at_least: 'is at least',
-  at_most: 'is at most',
-  between: 'is between',
-  within: 'in the last',
-  not_within: 'not in the last',
-  never: 'never',
-  after: 'after',
-  before: 'before',
-  in: 'is in',
-  not_in: 'is not in',
+const OP_WORDS: Record<string, () => string> = {
+  has: () => i18nT('sync.smart.opContains', { defaultValue: 'contains' }),
+  has_not: () => i18nT('sync.smart.opDoesntContain', { defaultValue: "doesn't contain" }),
+  is: () => i18nT('sync.smart.opIs', { defaultValue: 'is' }),
+  is_not: () => i18nT('sync.smart.opIsNot', { defaultValue: 'is not' }),
+  starts: () => i18nT('sync.smart.opStartsWith', { defaultValue: 'starts with' }),
+  at_least: () => i18nT('sync.smart.opIsAtLeast', { defaultValue: 'is at least' }),
+  at_most: () => i18nT('sync.smart.opIsAtMost', { defaultValue: 'is at most' }),
+  between: () => i18nT('sync.smart.opIsBetween', { defaultValue: 'is between' }),
+  within: () => i18nT('sync.smart.opInTheLast', { defaultValue: 'in the last' }),
+  not_within: () => i18nT('sync.smart.opNotInTheLast', { defaultValue: 'not in the last' }),
+  never: () => i18nT('sync.smart.opNever', { defaultValue: 'never' }),
+  after: () => i18nT('sync.smart.opAfter', { defaultValue: 'after' }),
+  before: () => i18nT('sync.smart.opBefore', { defaultValue: 'before' }),
+  in: () => i18nT('sync.smart.opIsIn', { defaultValue: 'is in' }),
+  not_in: () => i18nT('sync.smart.opIsNotIn', { defaultValue: 'is not in' }),
 };
 
 /** how a choice reads in the menu next to its field */
 export function opLabel(field: Pick<SmartField, 'kind' | 'id'>, op: string): string {
-  if (field.kind === 'number' && op === 'is') return 'is exactly';
-  if (field.kind === 'names' && op === 'has') return 'name contains';
-  if (field.kind === 'names' && op === 'has_not') return "name doesn't contain";
-  return OP_WORDS[op] ?? op;
+  if (field.kind === 'number' && op === 'is')
+    return i18nT('sync.smart.opIsExactly', { defaultValue: 'is exactly' });
+  if (field.kind === 'names' && op === 'has')
+    return i18nT('sync.smart.opNameContains', { defaultValue: 'name contains' });
+  if (field.kind === 'names' && op === 'has_not')
+    return i18nT('sync.smart.opNameDoesntContain', { defaultValue: "name doesn't contain" });
+  return OP_WORDS[op]?.() ?? op;
 }
 
 const listed = (words: string[], join: string) =>
@@ -278,7 +287,29 @@ const listed = (words: string[], join: string) =>
 /** 180 -> "6 months", 45 -> "45 days" */
 export function daysInWords(days: number): string {
   const { count, unit } = splitDays(days);
-  return `${count} ${count === 1 ? unit.slice(0, -1) : unit}`;
+  if (unit === 'weeks')
+    return i18nT('sync.smart.weeksCount', {
+      count,
+      defaultValue_one: '{{count}} week',
+      defaultValue_other: '{{count}} weeks',
+    });
+  if (unit === 'months')
+    return i18nT('sync.smart.monthsCount', {
+      count,
+      defaultValue_one: '{{count}} month',
+      defaultValue_other: '{{count}} months',
+    });
+  if (unit === 'years')
+    return i18nT('sync.smart.yearsCount', {
+      count,
+      defaultValue_one: '{{count}} year',
+      defaultValue_other: '{{count}} years',
+    });
+  return i18nT('sync.smart.daysCount', {
+    count,
+    defaultValue_one: '{{count}} day',
+    defaultValue_other: '{{count}} days',
+  });
 }
 
 export const DAY_UNITS = { days: 1, weeks: 7, months: 30, years: 365 } as const;
@@ -297,55 +328,190 @@ function ruleInWords(rule: SmartRule, options: SmartOptions | undefined): string
   const label = field?.label ?? rule.field;
   const { op, value } = rule;
   if (field?.kind === 'flag') {
-    const words: Record<string, [string, string]> = {
-      liked: ['liked', 'not liked'],
-      lossless: ['lossless', 'not lossless'],
-      explicit: ['explicit', 'not explicit'],
+    const words: Record<string, [() => string, () => string]> = {
+      liked: [
+        () => i18nT('sync.smart.flagLiked', { defaultValue: 'liked' }),
+        () => i18nT('sync.smart.flagNotLiked', { defaultValue: 'not liked' }),
+      ],
+      lossless: [
+        () => i18nT('sync.smart.flagLossless', { defaultValue: 'lossless' }),
+        () => i18nT('sync.smart.flagNotLossless', { defaultValue: 'not lossless' }),
+      ],
+      explicit: [
+        () => i18nT('sync.smart.flagExplicit', { defaultValue: 'explicit' }),
+        () => i18nT('sync.smart.flagNotExplicit', { defaultValue: 'not explicit' }),
+      ],
     };
-    return (words[rule.field] ?? [label, `not ${label}`])[value ? 0 : 1];
+    const pair: [() => string, () => string] = words[rule.field] ?? [
+      () => label,
+      () => i18nT('sync.smart.notLabel', { defaultValue: 'not {{label}}', label }),
+    ];
+    return pair[value ? 0 : 1]();
   }
-  if (op === 'never') return 'never played';
-  if (rule.field === 'last_played' && typeof value === 'number')
-    return `${op === 'within' ? 'played' : 'not played'} in the last ${daysInWords(value)}`;
-  if (rule.field === 'added' && typeof value === 'number')
-    return `${op === 'within' ? 'added' : 'added longer ago than'} ${op === 'within' ? 'in the last ' : ''}${daysInWords(value)}`;
+  if (op === 'never') return i18nT('sync.smart.neverPlayed', { defaultValue: 'never played' });
+  if (rule.field === 'last_played' && typeof value === 'number') {
+    const when = daysInWords(value);
+    return op === 'within'
+      ? i18nT('sync.smart.playedInLast', {
+          when,
+          defaultValue: 'played in the last {{when}}',
+        })
+      : i18nT('sync.smart.notPlayedInLast', {
+          when,
+          defaultValue: 'not played in the last {{when}}',
+        });
+  }
+  if (rule.field === 'added' && typeof value === 'number') {
+    const when = daysInWords(value);
+    return op === 'within'
+      ? i18nT('sync.smart.addedInLast', {
+          when,
+          defaultValue: 'added in the last {{when}}',
+        })
+      : i18nT('sync.smart.addedLongerAgo', {
+          when,
+          defaultValue: 'added longer ago than {{when}}',
+        });
+  }
   const plain = Array.isArray(value) ? '' : String(value ?? '');
-  if (rule.field === 'last_played') return `last played ${op} ${plain}`;
-  if (rule.field === 'added') return `added ${op === 'before' ? 'before' : 'since'} ${plain}`;
+  if (rule.field === 'last_played')
+    return i18nT('sync.smart.lastPlayedOp', {
+      op: opLabel(field ?? { id: rule.field, kind: 'text' }, op),
+      value: plain,
+      defaultValue: 'last played {{op}} {{value}}',
+    });
+  if (rule.field === 'added')
+    return op === 'before'
+      ? i18nT('sync.smart.addedBefore', {
+          value: plain,
+          defaultValue: 'added before {{value}}',
+        })
+      : i18nT('sync.smart.addedSince', {
+          value: plain,
+          defaultValue: 'added since {{value}}',
+        });
   if (rule.field === 'year' && Array.isArray(value)) {
     const [from, to] = value as number[];
-    return from % 10 === 0 && to === from + 9 ? `from the ${from}s` : `from ${from} to ${to}`;
+    return from % 10 === 0 && to === from + 9
+      ? i18nT('sync.smart.fromDecade', {
+          year: from,
+          defaultValue: 'from the {{year}}s',
+        })
+      : i18nT('sync.smart.fromTo', {
+          from,
+          to,
+          defaultValue: 'from {{from}} to {{to}}',
+        });
   }
   if (rule.field === 'plays' && op === 'at_least')
-    return value === 1 ? 'played at least once' : `played ${plain} times or more`;
+    return value === 1
+      ? i18nT('sync.smart.playedOnce', { defaultValue: 'played at least once' })
+      : i18nT('sync.smart.playedTimesOrMore', {
+          count: Number(value),
+          defaultValue: 'played {{count}} times or more',
+        });
   if (rule.field === 'plays' && op === 'at_most')
-    return value === 0 ? 'never played' : `played ${plain} times or fewer`;
+    return value === 0
+      ? i18nT('sync.smart.neverPlayed', { defaultValue: 'never played' })
+      : i18nT('sync.smart.playedTimesOrFewer', {
+          count: Number(value),
+          defaultValue: 'played {{count}} times or fewer',
+        });
   if (rule.field === 'playlist') {
     const names = (Array.isArray(value) ? value : [value]).map(
-      (id) => options?.playlists.find((p) => p.id === Number(id))?.name ?? 'a playlist',
+      (id) =>
+        options?.playlists.find((p) => p.id === Number(id))?.name ??
+        i18nT('sync.smart.somePlaylist', { defaultValue: 'a playlist' }),
     );
-    return `${op === 'not_in' ? 'not in' : 'in'} ${listed(names, 'or')}`;
+    const said = listed(names, i18nT('sync.smart.or', { defaultValue: 'or' }));
+    return op === 'not_in'
+      ? i18nT('sync.smart.notInPlaylists', {
+          names: said,
+          defaultValue: 'not in {{names}}',
+        })
+      : i18nT('sync.smart.inPlaylists', {
+          names: said,
+          defaultValue: 'in {{names}}',
+        });
   }
-  const unit = field?.unit && !['plays', 'bpm'].includes(field.unit) ? ` ${field.unit}` : '';
-  if (Array.isArray(value) && op === 'between') return `${label} ${value[0]} to ${value[1]}${unit}`;
-  const said = Array.isArray(value) ? listed(value.map(String), 'or') : String(value);
+  const unit =
+    field?.unit && !['plays', 'bpm'].includes(field.unit) ? ` ${smartUnitLabel(field.unit)}` : '';
+  if (Array.isArray(value) && op === 'between')
+    return i18nT('sync.smart.betweenRange', {
+      label,
+      from: value[0],
+      to: value[1],
+      unit,
+      defaultValue: '{{label}} {{from}} to {{to}}{{unit}}',
+    });
+  const said = Array.isArray(value)
+    ? listed(value.map(String), i18nT('sync.smart.or', { defaultValue: 'or' }))
+    : String(value);
   if (op === 'is' && (rule.field === 'genre' || rule.field === 'artist')) return said;
-  if (op === 'is_not' && (rule.field === 'genre' || rule.field === 'artist')) return `not ${said}`;
-  if (op === 'at_least') return `${label} ${said}${unit} or more`;
-  if (op === 'at_most') return `${label} ${said}${unit} or less`;
-  return `${label} ${opLabel(field ?? { id: rule.field, kind: 'text' }, op)} ${said}${unit}`;
+  if (op === 'is_not' && (rule.field === 'genre' || rule.field === 'artist'))
+    return i18nT('sync.smart.notValue', { value: said, defaultValue: 'not {{value}}' });
+  if (op === 'at_least')
+    return i18nT('sync.smart.atLeastValue', {
+      label,
+      value: said,
+      unit,
+      defaultValue: '{{label}} {{value}}{{unit}} or more',
+    });
+  if (op === 'at_most')
+    return i18nT('sync.smart.atMostValue', {
+      label,
+      value: said,
+      unit,
+      defaultValue: '{{label}} {{value}}{{unit}} or less',
+    });
+  return i18nT('sync.smart.rulePhrase', {
+    label,
+    op: opLabel(field ?? { id: rule.field, kind: 'text' }, op),
+    value: said,
+    unit,
+    defaultValue: '{{label}} {{op}} {{value}}{{unit}}',
+  });
+}
+
+/** the suffix shown beside a numeric rule value, in the reader's language */
+export function smartUnitLabel(unit: string | undefined): string {
+  switch (unit) {
+    case 'plays':
+      return i18nT('sync.smart.unitPlays', { defaultValue: 'plays' });
+    case 'stars':
+      return i18nT('sync.smart.unitStars', { defaultValue: 'stars' });
+    case 'minutes':
+      return i18nT('sync.smart.unitMinutes', { defaultValue: 'minutes' });
+    case 'kbps':
+      return i18nT('sync.smart.unitKbps', { defaultValue: 'kbps' });
+    case 'bpm':
+      return i18nT('sync.smart.unitBpm', { defaultValue: 'bpm' });
+    default:
+      return unit || '';
+  }
 }
 
 /** "Rock or Metal, from the 1990s, not played in the last 6 months" */
 export function specInWords(spec: SmartSpec, options?: SmartOptions): string {
+  const or = i18nT('sync.smart.or', { defaultValue: 'or' });
+  const and = i18nT('sync.smart.and', { defaultValue: 'and' });
   const parts = spec.rules.map((r) =>
     isGroup(r)
-      ? r.rules.map((x) => ruleInWords(x, options)).join(r.match === 'any' ? ' or ' : ' and ')
+      ? r.rules.map((x) => ruleInWords(x, options)).join(r.match === 'any' ? ` ${or} ` : ` ${and} `)
       : ruleInWords(r, options),
   );
   const n = spec.sounds_like.length;
-  if (n) parts.push(`sounds like ${n === 1 ? 'a song' : `${n} songs`} you picked`);
-  const said = parts.join(spec.match === 'any' ? ', or ' : ', ');
+  if (n)
+    parts.push(
+      i18nT('sync.smart.soundsLikePicked', {
+        count: n,
+        defaultValue_one: 'sounds like a song you picked',
+        defaultValue_other: 'sounds like {{count}} songs you picked',
+      }),
+    );
+  const said = parts.join(
+    spec.match === 'any' ? i18nT('sync.smart.commaOr', { defaultValue: ', or ' }) : ', ',
+  );
   return said.charAt(0).toUpperCase() + said.slice(1);
 }
 
@@ -357,9 +523,15 @@ export function suggestedName(spec: SmartSpec, options?: SmartOptions): string {
 /** "27 hours", "48 min" */
 export function howLong(ms: number | null | undefined): string {
   const min = Math.round((ms ?? 0) / 60000);
-  if (min < 60) return `${min} min`;
+  if (min < 60)
+    return i18nT('sync.smart.minutesShort', { count: min, defaultValue: '{{count}} min' });
   const h = Math.round(min / 60);
-  return `${h.toLocaleString()} ${h === 1 ? 'hour' : 'hours'}`;
+  return i18nT('sync.smart.hoursLong', {
+    count: h,
+    formatted: h.toLocaleString(),
+    defaultValue_one: '{{formatted}} hour',
+    defaultValue_other: '{{formatted}} hours',
+  });
 }
 
 /** ones to start from. each is only rules, to change however you like */
@@ -373,36 +545,68 @@ const rule = (field: string, op: string, value: RuleValue): SmartRule => ({ fiel
 
 export const STARTERS: readonly SmartStarter[] = [
   {
-    name: 'Forgotten favourites',
-    line: 'Played a lot, not lately',
+    get name() {
+      return i18nT('sync.smart.starterForgotten', { defaultValue: 'Forgotten favourites' });
+    },
+    get line() {
+      return i18nT('sync.smart.starterForgottenLine', { defaultValue: 'Played a lot, not lately' });
+    },
     spec: {
       rules: [rule('plays', 'at_least', 5), rule('last_played', 'not_within', 180)],
       per_artist: 3,
     },
   },
   {
-    name: 'Never played',
-    line: 'In your library, never heard',
+    get name() {
+      return i18nT('sync.smart.starterNeverPlayed', { defaultValue: 'Never played' });
+    },
+    get line() {
+      return i18nT('sync.smart.starterNeverPlayedLine', {
+        defaultValue: 'In your library, never heard',
+      });
+    },
     spec: { rules: [rule('last_played', 'never', null)], per_artist: 2 },
   },
   {
-    name: 'On repeat',
-    line: 'Heard this month, most played first',
+    get name() {
+      return i18nT('sync.smart.starterOnRepeat', { defaultValue: 'On repeat' });
+    },
+    get line() {
+      return i18nT('sync.smart.starterOnRepeatLine', {
+        defaultValue: 'Heard this month, most played first',
+      });
+    },
     spec: { rules: [rule('last_played', 'within', 30)], sort: 'plays', limit: 50 },
   },
   {
-    name: 'Fresh in',
-    line: 'Added in the last month',
+    get name() {
+      return i18nT('sync.smart.starterFreshIn', { defaultValue: 'Fresh in' });
+    },
+    get line() {
+      return i18nT('sync.smart.starterFreshInLine', { defaultValue: 'Added in the last month' });
+    },
     spec: { rules: [rule('added', 'within', 30)], sort: 'added' },
   },
   {
-    name: 'Four stars and up',
-    line: 'The songs you rated highest',
+    get name() {
+      return i18nT('sync.smart.starterFourStars', { defaultValue: 'Four stars and up' });
+    },
+    get line() {
+      return i18nT('sync.smart.starterFourStarsLine', {
+        defaultValue: 'The songs you rated highest',
+      });
+    },
     spec: { rules: [rule('rating', 'at_least', 4)], sort: 'rating' },
   },
   {
-    name: 'Running pace',
-    line: '155 to 175 beats a minute',
+    get name() {
+      return i18nT('sync.smart.starterRunningPace', { defaultValue: 'Running pace' });
+    },
+    get line() {
+      return i18nT('sync.smart.starterRunningPaceLine', {
+        defaultValue: '155 to 175 beats a minute',
+      });
+    },
     spec: { rules: [rule('bpm', 'between', [155, 175])], per_artist: 2, flow: true },
   },
 ];

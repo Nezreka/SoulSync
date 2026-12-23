@@ -8,6 +8,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { BeatportSliderConfig } from './-beatport.core';
 
 /**
@@ -86,7 +88,11 @@ export function useBeatportOnce<T>(
         if (controller.signal.aborted) return;
         if (error instanceof Error && error.name === 'AbortError') return;
         setStatus('failed');
-        setErrorMessage(error instanceof Error ? error.message : 'Failed to load');
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : i18nT('sync.beatport.failedToLoad', { defaultValue: 'Failed to load' }),
+        );
       }
     })();
 
@@ -118,7 +124,7 @@ export function useBeatportSection<T>({
   sectionKey,
   config,
   load,
-  defaultErrorMessage = 'Failed to load',
+  defaultErrorMessage = i18nT('sync.beatport.failedToLoad', { defaultValue: 'Failed to load' }),
 }: UseBeatportSectionOptions<T>): BeatportSectionState<T> {
   // Hydrated from the cache on the FIRST render, not in an effect: a section
   // that was loaded earlier this session must come back with its ITEMS, not

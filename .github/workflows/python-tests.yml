@@ -1,0 +1,87 @@
+name: Python lint and tests
+
+# what "Compile the app and run tests" (branches) and "Dev Nightly Build" (dev)
+# both run before anything else
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: the commit to test, the one that started the run when empty
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
+
+      - name: Lint with ruff
+        run: python -m ruff check --output-format=github .
+
+      - name: Build app
+        run: python -m compileall -q api core database services scripts web_server.py wsgi.py beatport_unified_scraper.py
+
+  # the suite in parts, side by side: in one job it had grown to over two hours,
+  # and runs were cut off in their last minutes. scripts/run_tests_chunked.sh
+  # shares its chunks out, tests/test_ci_runs_every_test.py checks that every
+  # test file is in exactly one part
+  tests:
+    runs-on: ubuntu-latest
+    # about 40 minutes each. a wedged run must fail visibly, not sit on the
+    # runner for the 6h default
+    timeout-minutes: 80
+    strategy:
+      # one part's failure says nothing about the others
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
+
+      # the tagging tests build their audio files with ffmpeg; without it 895
+      # of them skipped quietly and ci passed on 47
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      # Chunked on purpose: one pytest process over the whole suite leaks
+      # background workers and a shared asyncio loop between files, and a single
+      # wedged file then takes the rest of the run with it. See the header of
+      # the script.
+      - name: Run tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          SHARD: ${{ matrix.part }}/4
+        run: ./scripts/run_tests_chunked.sh
