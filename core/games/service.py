@@ -293,7 +293,7 @@ class GamesLibrary:
         self, query: str, system: str | None = None, *, limit: int = 24
     ) -> dict:
         """Live IGDB catalog search cross-referenced against the local DAT catalog."""
-        from core.games.igdb import PLATFORM_IDS
+        from core.games.igdb import PLATFORM_IDS, plain_error
 
         igdb = self.enrichment.igdb_client
         if not igdb.enabled:
@@ -310,7 +310,7 @@ class GamesLibrary:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("IGDB live search failed for %r: %s", query, exc)
-            return {"results": [], "configured": True, "error": str(exc)}
+            return {"results": [], "configured": True, "error": plain_error(exc)}
 
         return {
             "results": self._hydrate_igdb_hits(raw_hits, preferred_system=system),
@@ -320,7 +320,7 @@ class GamesLibrary:
 
     def browse_console(self, system: str, *, limit: int = 24) -> dict:
         """Top-rated classic titles for one console via IGDB, merged with local DAT status."""
-        from core.games.igdb import PLATFORM_IDS, PLATFORM_LABELS
+        from core.games.igdb import PLATFORM_IDS, PLATFORM_LABELS, plain_error
 
         raw = (system or "").strip().lower()
         alias_to_igdb = {
@@ -342,7 +342,7 @@ class GamesLibrary:
                 "system_label": code.upper(),
                 "results": [],
                 "configured": self.enrichment.igdb_client.enabled,
-                "error": f"unsupported console: {code}",
+                "error": "IGDB doesn't list this console",
             }
         igdb = self.enrichment.igdb_client
         if not igdb.enabled:
@@ -362,7 +362,7 @@ class GamesLibrary:
                 "system_label": PLATFORM_LABELS.get(code, code.upper()),
                 "results": [],
                 "configured": True,
-                "error": str(exc),
+                "error": plain_error(exc),
             }
         return {
             "system": code,
@@ -1080,8 +1080,10 @@ class GamesLibrary:
                     clean_ref, limit=limit
                 )
             except Exception as exc:
+                from core.games.igdb import plain_error
+
                 logger.warning("IGDB company lookup failed for %r: %s", clean_ref, exc)
-                igdb_error = str(exc)
+                igdb_error = plain_error(exc)
 
         company_name = (igdb_data or {}).get("name") or clean_ref
         name_low = company_name.casefold()

@@ -3,6 +3,7 @@ import { useEffect, useState, type RefObject } from 'react';
 import { appURL } from '@/platform/url-base';
 
 import { joinGameWatch, leaveGameWatch, signalGameWatcher } from '../-games.api';
+import { setStereoOffer } from './stream-offer';
 
 // The muxer publishes complete two-second segments. Keep one segment of
 // runway for the next download, including on browsers using native HLS.
@@ -54,7 +55,7 @@ export function GameStream({
       video.srcObject = null;
       void signalGameWatcher(sessionId, token, 'close').catch(() => undefined);
     };
-    const useHls = async () => {
+    const useHls = async (why?: unknown) => {
       if (!active || fallback) return;
       fallback = true;
       close();
@@ -62,7 +63,11 @@ export function GameStream({
       setBlocked(false);
       try {
         const result = await joinGameWatch(sessionId, 'desktop');
-        if (active) setUrl(result.hls_url);
+        if (!active) return;
+        if (result.hls_url) setUrl(result.hls_url);
+        // a PC or PlayStation stream has no second way in: it said "Joining
+        // live game…" for good, whatever had gone wrong
+        else setError(typeof why === 'string' && why ? why : 'The live stream stopped.');
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : 'Could not join the stream.');
       }
@@ -76,7 +81,7 @@ export function GameStream({
         return;
       }
       const peer = (pc = new RTCPeerConnection({ iceServers: result.watch_ice }));
-      deadline = window.setTimeout(useHls, 10000);
+      deadline = window.setTimeout(() => void useHls(), 10000);
       const stream = new MediaStream();
       peer.onconnectionstatechange = () => {
         if (peer.connectionState === 'failed') void useHls();
@@ -112,7 +117,7 @@ export function GameStream({
         else pendingIce.push(entry);
       };
       for (const kind of ['video', 'audio']) peer.addTransceiver(kind, { direction: 'recvonly' });
-      await peer.setLocalDescription(await peer.createOffer());
+      await setStereoOffer(peer);
       if (peer.iceGatheringState !== 'complete') {
         await new Promise<void>((resolve) => {
           const timer = window.setTimeout(resolve, 1800);
@@ -128,7 +133,7 @@ export function GameStream({
       offerSnapshotted = true;
       const answer = await signalGameWatcher(sessionId, token, 'offer', peer.localDescription?.sdp);
       if (!active || fallback) return;
-      if (!answer.ok || !answer.sdp) return useHls();
+      if (!answer.ok || !answer.sdp) return useHls(answer.error);
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       if (!active || fallback) return;
       offerAccepted = true;

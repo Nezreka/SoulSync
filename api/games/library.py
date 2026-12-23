@@ -243,7 +243,9 @@ def register_routes(bp):
                 igdb_out = library.search_igdb(q, system)
             except Exception as exc:
                 logger.exception("games IGDB search failed for %r", q)
-                igdb_out = {"results": [], "configured": True, "error": str(exc)}
+                from core.games.igdb import plain_error
+
+                igdb_out = {"results": [], "configured": True, "error": plain_error(exc)}
             igdb_hits = igdb_out["results"]
             if cap is not None:
                 igdb_hits = [

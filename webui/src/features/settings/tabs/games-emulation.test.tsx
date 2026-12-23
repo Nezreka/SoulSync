@@ -162,6 +162,9 @@ describe('Emulation & BIOS for the PS3 and both Xboxes', () => {
     expect(optionLabels.some((l) => /1440p|2160p|4K/i.test(l))).toBe(false);
 
     fireEvent.change(select, { target: { value: 'high' } });
+    fireEvent.change(screen.getByLabelText('PC streaming frame rate'), {
+      target: { value: '120' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Save Games quality settings' }));
     await waitFor(() => {
       const postCall = fetchMock.mock.calls.find(([input, init]) => {
@@ -176,6 +179,7 @@ describe('Emulation & BIOS for the PS3 and both Xboxes', () => {
         unknown
       >;
       expect(body.remote_play_quality).toBe('high');
+      expect(body.remote_play_fps).toBe(120);
     });
   });
 });

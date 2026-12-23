@@ -7,7 +7,7 @@
  *   + hot-plug controller switcher & tester modal) with keyboard fallback.
  * - Full-screen cinema stage, F9 Telemetry HUD, Quick Save States (Slots 0-3),
  *   Park & Instant Resume, Multi-Disc swap, Controller Handoff + Insurance Restore,
- *   IGDB-gated Co-op slots, and collapsible Live Chat + Quick Chat + Emoji Reactions.
+ *   more players on this screen (P2-P4), and collapsible Live Chat + Quick Chat + Emoji Reactions.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,12 +23,12 @@ import {
   fetchGameSession,
   isRemoteGameSession,
   installGamesCore,
-  joinGameCoop,
   leaveGameCoop,
   returnGameControl,
   openGameHelp,
   parkGameSession,
   pauseGameSession,
+  resumeGameSession,
   postGameChat,
   restoreGameInsurance,
   saveGameSessionState,
@@ -41,10 +41,13 @@ import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 import { GameHudLines } from '@/routes/games/-ui/game-hud';
 import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
 import { LatencyTestMarker } from '@/routes/games/-ui/latency-test-marker';
+import { type StageAction, StageOverlay } from '@/routes/games/-ui/stage-overlay';
 import { useEndedElsewhere } from '@/routes/games/-ui/use-ended-elsewhere';
+import { useExtraPlayers } from '@/routes/games/-ui/use-extra-players';
 import { useGamesWebRtc } from '@/routes/games/-ui/use-games-webrtc';
 import { useStagePcTools } from '@/routes/games/-ui/use-stage-pc-tools';
 import { useStagePs5Tools } from '@/routes/games/-ui/use-stage-ps5-tools';
+import { useStageScreen } from '@/routes/games/-ui/use-stage-screen';
 
 import { profilesQuery } from '../-player.api';
 import { ControllerModal } from '../-ui/controller-modal';
@@ -194,11 +197,20 @@ function PlayerGamePlayPage() {
   const [typeInGame, setTypeInGame] = useState(false);
   const latencyFlashRef = useRef<() => void>(() => {});
 
+  const { takeSeat, freeSeat } = useExtraPlayers({
+    sessionId: sessionId ?? '',
+    session: sess,
+    guest: remote,
+    say: (message) => flash(message),
+  });
   const {
-    retryVideo,
+    retry,
+    dropSeat,
+    askSeats,
     streamState,
     statusMessage,
     liveTelemetry,
+    linkQuality,
     unavailable,
     sendTouchpad,
     sendTouchpadClick,
@@ -216,6 +228,8 @@ function PlayerGamePlayPage() {
     gamepadIndex: selectedIndex,
     disableRetroKeyboard: typeInGame || (isPcRemote && pcKeyboardOn),
     onInputPress: () => latencyFlashRef.current(),
+    takeSeat,
+    freeSeat,
     videoRef,
   });
 
@@ -249,6 +263,11 @@ function PlayerGamePlayPage() {
     onToggleKeyboard: () => setPcKeyboardOn((prev) => !prev),
   });
   latencyFlashRef.current = triggerLatencyFlash;
+  const { fullscreen, toggleFullscreen, controlsShown } = useStageScreen({
+    stageRef,
+    playing: streamState === 'live',
+    lockKeys: isPcRemote && pcKeyboardOn,
+  });
 
   // Spawn floating emoji bursts whenever a new reaction arrives in chat
   useEffect(() => {
@@ -283,12 +302,16 @@ function PlayerGamePlayPage() {
     window.setTimeout(() => setBannerMsg((cur) => (cur === msg ? null : cur)), 4500);
   };
 
+  // the answer is waited for, so the button never says the old thing
   const pauseMut = useMutation({
     mutationFn: () => pauseGameSession(sessionId!),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
-      flash('Session paused.');
-    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] }),
+    onError: (e) => flash(e instanceof Error ? e.message : "The game couldn't be paused."),
+  });
+  const resumeMut = useMutation({
+    mutationFn: () => resumeGameSession(sessionId!),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] }),
+    onError: (e) => flash(e instanceof Error ? e.message : "The game couldn't be resumed."),
   });
 
   const parkMut = useMutation({
@@ -297,6 +320,7 @@ function PlayerGamePlayPage() {
       void qc.invalidateQueries({ queryKey: ['player', 'games'] });
       void navigate({ to: '/player/games' });
     },
+    onError: (e) => flash(e instanceof Error ? e.message : "The game couldn't be parked."),
   });
 
   const endMut = useMutation({
@@ -365,18 +389,14 @@ function PlayerGamePlayPage() {
     },
   });
 
-  const coopJoinMut = useMutation({
-    mutationFn: () => joinGameCoop(sessionId!, undefined, true),
-    onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
-      flash(`Bound Co-op Slot P${res.slot}.`);
-    },
-    onError: (err) => flash(err instanceof Error ? err.message : 'Co-op unavailable.'),
-  });
-
   const coopLeaveMut = useMutation({
     mutationFn: (slot: number) => leaveGameCoop(sessionId!, slot),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] }),
+    onSuccess: (_res, slot) => {
+      dropSeat(slot);
+      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+    },
+    onError: (err) =>
+      flash(err instanceof Error ? err.message : "That player couldn't be removed."),
   });
   const release = useMutation({
     mutationFn: async () => {
@@ -410,16 +430,6 @@ function PlayerGamePlayPage() {
         .finally(() => setStarting(false));
     },
   });
-
-  const toggleFullscreen = () => {
-    const el = stageRef.current;
-    if (!el) return;
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {});
-    } else {
-      void el.requestFullscreen?.().catch(() => {});
-    }
-  };
 
   if (!sections.games) return <NotPartOfProfile what="Games" />;
 
@@ -516,7 +526,28 @@ function PlayerGamePlayPage() {
     );
   }
 
-  const recentToasts = !drawerOpen ? messages.slice(-3) : [];
+  const paused = sess?.state === 'paused';
+  const picture = streamState === 'live' || streamState === 'reconnecting';
+  const stageActions: StageAction[] = [
+    ...(remote || remotePlay
+      ? []
+      : [
+          paused
+            ? { id: 'resume', label: 'Resume', onPress: () => resumeMut.mutate() }
+            : { id: 'pause', label: 'Pause', onPress: () => pauseMut.mutate() },
+          { id: 'save', label: 'Save state', onPress: () => saveSlotMut.mutate(0) },
+        ]),
+    ...(isPcRemote
+      ? [{ id: 'mouse', label: 'Lock mouse', onPress: togglePcPointerLock, on: pcPointerLocked }]
+      : []),
+    { id: 'hud', label: 'Stats', onPress: () => setHudOpen((v) => !v), on: hudOpen },
+    { id: 'window', label: 'Exit fullscreen', onPress: toggleFullscreen },
+    ...(remote
+      ? []
+      : [{ id: 'end', label: 'End game', onPress: () => endMut.mutate(), danger: true }]),
+  ];
+  // in fullscreen the sidebar isn't on screen, open or not
+  const recentToasts = !drawerOpen || fullscreen ? messages.slice(-3) : [];
   const driverName = sess
     ? (profileNames.get(sess.driver_profile_id) ?? `Player ${sess.driver_profile_id}`)
     : 'Host';
@@ -677,11 +708,12 @@ function PlayerGamePlayPage() {
                 <>
                   <button
                     type="button"
-                    className={k.btn}
-                    onClick={() => pauseMut.mutate()}
+                    className={paused ? k.btnPrimary : k.btn}
+                    disabled={pauseMut.isPending || resumeMut.isPending}
+                    onClick={() => (paused ? resumeMut : pauseMut).mutate()}
                     data-nav
                   >
-                    Pause
+                    {paused ? 'Resume' : 'Pause'}
                   </button>
                   <button type="button" className={k.btn} onClick={() => parkMut.mutate()} data-nav>
                     Park &amp; Resume later
@@ -711,7 +743,12 @@ function PlayerGamePlayPage() {
       ) : null}
 
       <div className={st.stageGrid} data-drawer-closed={!drawerOpen ? 'true' : undefined}>
-        <div className={st.viewportFrame} ref={stageRef} data-games-player-viewport>
+        <div
+          className={st.viewportFrame}
+          ref={stageRef}
+          data-games-player-viewport
+          data-controls-hidden={controlsShown ? undefined : 'true'}
+        >
           <video
             ref={videoRef}
             className={st.viewportVideo}
@@ -720,7 +757,7 @@ function PlayerGamePlayPage() {
             muted={false}
             {...(isPcRemote ? pcVideoProps : videoPointerProps)}
             style={
-              streamState === 'live'
+              picture
                 ? isPlayStationRemote
                   ? { touchAction: 'none', cursor: 'pointer' }
                   : isPcRemote
@@ -730,11 +767,11 @@ function PlayerGamePlayPage() {
             }
           />
           <LatencyTestMarker active={latencyTestOn} flashing={flashing} flashCount={flashCount} />
-          {streamState !== 'live' ? (
+          {!picture ? (
             <div className={st.viewportPlaceholder}>
-              {retryVideo && (
-                <button type="button" onClick={retryVideo}>
-                  Play
+              {retry && (
+                <button type="button" className={k.btnPrimary} onClick={retry.run} data-nav>
+                  {retry.label}
                 </button>
               )}
               <GameStageMessage
@@ -754,9 +791,10 @@ function PlayerGamePlayPage() {
           <div className={st.overlayTopLeft}>
             {sess ? (
               <>
-                <span className={st.hudChip}>Driver: {driverName}</span>
-                {sess.handoff_state !== 'HOST_DRIVING' ? (
-                  <span className={st.hudChip}>{sess.handoff_state}</span>
+                {sess.driver_profile_id !== sess.host_profile_id ? (
+                  <span className={st.hudChip}>{driverName} has the controller</span>
+                ) : sess.handoff_state === 'HELP_OPEN' ? (
+                  <span className={st.hudChip}>Asking for help</span>
                 ) : null}
                 {sess.viewer_count > 0 ? (
                   <span className={st.hudChip}>● {sess.viewer_count} watching</span>
@@ -770,11 +808,29 @@ function PlayerGamePlayPage() {
               <GameHudLines
                 telemetry={liveTelemetry}
                 fallback={sess.telemetry}
+                remote={sess.remote_stream}
                 latencyTestOn={latencyTestOn}
                 onToggleLatencyTest={toggleLatencyTest}
               />
             </div>
           ) : null}
+
+          <StageOverlay
+            title={sess?.game_name ?? ''}
+            fullscreen={fullscreen}
+            shown={controlsShown}
+            reconnecting={streamState === 'reconnecting'}
+            linkQuality={streamState === 'live' ? linkQuality : 'good'}
+            paused={paused && picture}
+            onResume={remote ? undefined : () => resumeMut.mutate()}
+            resuming={resumeMut.isPending}
+            warning={
+              liveTelemetry?.host?.save_error
+                ? "The game's own save isn't reaching the server's disk"
+                : null
+            }
+            actions={stageActions}
+          />
 
           <div className={st.reactionLayer} aria-hidden="true">
             {reactions.map((r) => (
@@ -884,10 +940,12 @@ function PlayerGamePlayPage() {
                     <button
                       type="button"
                       className={k.btn}
-                      onClick={() => coopJoinMut.mutate()}
-                      disabled={coopJoinMut.isPending}
+                      onClick={() => {
+                        askSeats();
+                        flash('Press a button on the other controller.');
+                      }}
                     >
-                      Add Co-op Slot
+                      Add a player here
                     </button>
                   ) : null}
                 </div>

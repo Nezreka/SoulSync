@@ -292,3 +292,67 @@ export function pressSender(send: (msg: PcKeyPayload | PcMousePayload) => void) 
       }, wait);
   };
 }
+
+/**
+ * Mouse moves on their way out, at most one every few milliseconds. What a
+ * fast mouse says in between is added up (how far it went) or replaced (where
+ * it is), and the last of it always goes: a pointer that stopped inside the
+ * wait stopped short of where it was put.
+ */
+export class MouseMoves {
+  private readonly send: (msg: PcMousePayload) => void;
+  private readonly everyMs: number;
+  private dx = 0;
+  private dy = 0;
+  private pos: PcMousePayload | null = null;
+  private lastAt = -Infinity;
+  private timer: number | undefined;
+
+  constructor(send: (msg: PcMousePayload) => void, everyMs: number) {
+    this.send = send;
+    this.everyMs = everyMs;
+  }
+
+  by(dx: number, dy: number): void {
+    this.dx += dx;
+    this.dy += dy;
+    this.go();
+  }
+
+  to(pos: PcMousePayload): void {
+    this.pos = pos;
+    this.go();
+  }
+
+  /** everything so far, now (a press happens where the pointer is) */
+  flush(): void {
+    window.clearTimeout(this.timer);
+    this.timer = undefined;
+    // whole steps go, the part of one stays for the next
+    const [dx, dy] = [Math.trunc(this.dx), Math.trunc(this.dy)];
+    const pos = this.pos;
+    this.pos = null;
+    if (!pos && !dx && !dy) return;
+    this.lastAt = performance.now();
+    if (dx || dy) {
+      this.dx -= dx;
+      this.dy -= dy;
+      this.send({ type: 'mouse_move', dx, dy });
+    }
+    if (pos) this.send(pos);
+  }
+
+  stop(): void {
+    window.clearTimeout(this.timer);
+    this.timer = undefined;
+    this.dx = this.dy = 0;
+    this.pos = null;
+  }
+
+  private go(): void {
+    if (this.timer !== undefined) return;
+    const wait = this.lastAt + this.everyMs - performance.now();
+    if (wait <= 0) this.flush();
+    else this.timer = window.setTimeout(() => this.flush(), wait);
+  }
+}

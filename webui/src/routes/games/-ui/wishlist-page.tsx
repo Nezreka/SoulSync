@@ -20,7 +20,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
-import { Badge, Skeleton } from '@/components/primitives';
+import { Badge, Notice, Skeleton } from '@/components/primitives';
 import { appURL } from '@/platform/url-base';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
 
@@ -388,6 +388,7 @@ export function GamesWishlistPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [searchingId, setSearchingId] = useState<number | null>(null);
   const [getTarget, setGetTarget] = useState<GameGetTarget | null>(null);
+  const [sweeping, setSweeping] = useState(false);
 
   const dashboard = useQuery({ queryKey: ['games', 'dashboard'], queryFn: fetchGamesDashboard });
   const wishlist = useQuery({
@@ -397,6 +398,9 @@ export function GamesWishlistPage() {
         system: system || undefined,
         status: status === 'all' ? undefined : status,
       }),
+    // searches and downloads go on without this page: show how they end
+    refetchInterval: (query) =>
+      sweeping || query.state.data?.items.some((i) => i.active_download) ? 10_000 : 60_000,
   });
 
   const searchOne = useMutation({
@@ -423,14 +427,26 @@ export function GamesWishlistPage() {
 
   const searchAll = useMutation({
     mutationFn: () => searchAllGamesWishlist(system || undefined),
-    onSuccess: (summary) => {
+    onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
+      if (res.paused) {
+        window.showToast?.(res.paused, 'info');
+        return;
+      }
+      setSweeping(true);
+      window.setTimeout(() => setSweeping(false), 5 * 60_000);
       window.showToast?.(
-        `Searched ${summary.checked} wishlisted game(s): ${summary.grabbed} grabbed, ${summary.not_found} not found.`,
-        summary.grabbed > 0 ? 'success' : 'info',
+        res.busy
+          ? 'A search of your wishlist is already running.'
+          : 'Searching for every missing game. What it finds shows up here.',
+        'info',
       );
     },
-    onError: () => window.showToast?.('Wishlist search could not run.', 'error'),
+    onError: (err) =>
+      window.showToast?.(
+        err instanceof Error ? err.message : 'Wishlist search could not run.',
+        'error',
+      ),
   });
 
   const updateItem = useMutation({
@@ -826,6 +842,12 @@ export function GamesWishlistPage() {
 
         {wishlist.isPending ? (
           <Skeleton style={{ height: 220, borderRadius: 16 }} />
+        ) : wishlist.isError && !wishlist.data ? (
+          <Notice tone="danger">
+            {wishlist.error instanceof Error
+              ? wishlist.error.message
+              : 'The wishlist could not be read.'}
+          </Notice>
         ) : filteredItems.length === 0 ? (
           <div className={styles.empty}>
             <h2 className={styles.emptyTitle}>

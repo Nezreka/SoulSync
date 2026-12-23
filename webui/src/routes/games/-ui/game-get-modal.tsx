@@ -18,7 +18,7 @@ import type { CSSProperties } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
 import { Button } from '@/components/form/form';
@@ -155,6 +155,16 @@ export function GameGetModal({
     setAutoAllBusy(false);
   }, [target]);
 
+  // a search can take a minute. what it finds is for the game it was asked for:
+  // it showed up under the next one opened, and Auto downloaded after a close
+  const openFor = useRef<GameGetTarget | null>(null);
+  useEffect(() => {
+    openFor.current = target;
+    return () => {
+      openFor.current = null;
+    };
+  }, [target]);
+
   const setupQuery = useQuery({
     queryKey: ['games', 'setup'],
     queryFn: fetchGamesSetup,
@@ -271,7 +281,7 @@ export function GameGetModal({
           genres: target.genres ?? null,
         });
         if (res.outcome === 'grabbed') {
-          setGrabbedRefs((prev) => new Set(prev).add(cand.ref_key));
+          if (openFor.current === target) setGrabbedRefs((prev) => new Set(prev).add(cand.ref_key));
           invalidateGames();
           window.showToast?.(`Sent "${cand.release_title}" to Games Downloads`, 'success');
           return true;
@@ -282,7 +292,7 @@ export function GameGetModal({
         window.showToast?.(err instanceof Error ? err.message : 'Grab failed', 'error');
         return false;
       } finally {
-        setGrabbingRef(null);
+        if (openFor.current === target) setGrabbingRef(null);
       }
     },
     [invalidateGames, sysCode, target],
@@ -303,6 +313,7 @@ export function GameGetModal({
           sources: [source],
           game_id: target.catalogGameId ?? null,
         });
+        if (openFor.current !== target) return [];
         const list = res.candidates ?? [];
         const errs = res.errors ?? [];
         setSourceStates((prev) => ({
@@ -323,6 +334,7 @@ export function GameGetModal({
         }
         return list;
       } catch (err) {
+        if (openFor.current !== target) return [];
         const msg = err instanceof Error ? err.message : 'Search failed';
         setSourceStates((prev) => ({
           ...prev,
@@ -343,6 +355,7 @@ export function GameGetModal({
       // every accepted release by global server rank + Download Hierarchy priority,
       // highlight the winning card, and grab the single best release.
       const results = await Promise.all(orderedSources.map((src) => searchSource(src, false)));
+      if (openFor.current !== target) return;
       let winner: GamesFileSearchCandidate | null = null;
       let winnerRank = -Infinity;
       results.forEach((list, srcIdx) => {
@@ -368,7 +381,7 @@ export function GameGetModal({
       window.showToast?.(`Auto-picked best release: ${picked.release_title}`, 'info');
       await grabCandidate(picked);
     } finally {
-      setAutoAllBusy(false);
+      if (openFor.current === target) setAutoAllBusy(false);
     }
   }, [grabCandidate, orderedSources, searchSource, target]);
 

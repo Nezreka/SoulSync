@@ -10,6 +10,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Skeleton } from '@/components/primitives';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import {
@@ -18,10 +19,12 @@ import {
   enrichGame,
   fetchGameDetail,
   fetchGameSaves,
+  gameGetMessage,
   removeGamesWishlistItem,
   restoreGameBackup,
   searchGamesWishlistItem,
   startGameSession,
+  wishlistGameTitle,
 } from '../-games.api';
 import {
   formatBytes,
@@ -77,6 +80,8 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', gameId] });
       window.showToast?.('SRAM save backed up.', 'success');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const restoreMut = useMutation({
@@ -85,6 +90,8 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', gameId] });
       window.showToast?.('SRAM backup restored.', 'success');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const enrich = useMutation({
@@ -103,12 +110,30 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
     },
   });
 
+  const { isAdmin } = useMyPermissions();
   const addWish = useMutation({
-    mutationFn: (searchNow: boolean) =>
-      addGameToWishlist({ game_id: gameId, search_now: searchNow }),
+    // a member's goes by title: games.get decides (add, or a request)
+    mutationFn: async (searchNow: boolean) =>
+      isAdmin || !data
+        ? {
+            ...(await addGameToWishlist({ game_id: gameId, search_now: searchNow })),
+            byTitle: null,
+          }
+        : {
+            search: null,
+            byTitle: await wishlistGameTitle({
+              name: data.name,
+              system: data.system,
+              igdb_id: data.metadata?.igdb_id ?? null,
+              search_now: searchNow,
+            }),
+          },
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      if (res.search?.outcome === 'grabbed') {
+      if (res.byTitle) {
+        const msg = gameGetMessage(res.byTitle, data?.name ?? 'this game');
+        window.showToast?.(msg.text, msg.tone);
+      } else if (res.search?.outcome === 'grabbed') {
         window.showToast?.('Wishlisted and queued download.', 'success');
       } else if (res.search?.outcome === 'not_found') {
         window.showToast?.(res.search.reason || 'Wishlisted — not found yet.', 'info');
@@ -116,8 +141,11 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
         window.showToast?.('Added to games wishlist.', 'success');
       }
     },
-    onError: () => {
-      window.showToast?.('Could not add game to wishlist.', 'error');
+    onError: (err) => {
+      window.showToast?.(
+        err instanceof Error ? err.message : 'Could not add game to wishlist.',
+        'error',
+      );
     },
   });
 

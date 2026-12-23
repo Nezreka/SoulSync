@@ -13,8 +13,12 @@
  * - A once-a-second `{type: 'net', loss_pct, rtt_ms, recv_kbps}` report the
  *   host sets its bitrate by (recv_kbps: the video that got through, the
  *   link's real size when a queue builds)
- * - Rumble feedback routed to `gamepad.vibrationActuator.playEffect('dual-rumble')`
+ * - Rumble feedback routed to `gamepad.vibrationActuator.playEffect('dual-rumble')`,
+ *   each player's to their own controller
+ * - More controllers on this screen are more players (extra-pads.ts)
  * - 1 Hz `pc.getStats()` telemetry loop driving the F9 Telemetry HUD
+ * - A connection that drops is made again by itself, for a minute and a half,
+ *   with the last picture left on screen
  *
  * Degrades cleanly when `RTCPeerConnection` is unavailable (e.g. unit tests)
  * or when the server is running without the compiled native sidecar.
@@ -36,26 +40,26 @@ import {
   type DualSenseTriggerEffects,
   isWebHidSupported,
 } from './dualsense-webhid';
-import {
-  FrameDisplayLatencyMeter,
-  InputLatencyMeter,
-  intervalBufferMs,
-  intervalLossPct,
-} from './input-latency';
+import { ExtraPads, type PadState, readPad, together } from './extra-pads';
+import { FrameDisplayLatencyMeter, InputLatencyMeter } from './input-latency';
 import { bindKeyRelease } from './key-release';
 import { type PcKeyPayload, type PcMousePayload, pressSender } from './pc-mouse-keyboard';
 import { type TouchpadEventPayload, buildTouchpadClickMessage } from './ps5-touchpad';
-import { rightStick } from './right-stick';
-import { RumbleController, RumbleHold } from './rumble-controller';
+import { RumbleController, type RumbleGamepad, RumbleHold } from './rumble-controller';
+import { setStereoOffer } from './stream-offer';
+import { type LinkQuality, LinkQualityMeter, StreamStats } from './stream-stats';
 import { videoStart } from './video-start';
 
-export type WebRtcStreamState = 'connecting' | 'live' | 'simulator' | 'error';
+export type WebRtcStreamState = 'connecting' | 'live' | 'reconnecting' | 'simulator' | 'error';
 
 export interface LiveTelemetry {
   rttMs: number;
+  /** per frame, and the share of packets lost, both of the last second */
   decodeMs: number;
   jitterMs: number;
   packetLossPct: number;
+  /** the part of the last second's sound the browser had to make up */
+  audioConcealedPct?: number | null;
   bitrateKbps: number;
   /** frames the browser is getting a second, and how many it dropped or froze on */
   fps: number;
@@ -81,6 +85,14 @@ const GAMEPAD_POLL_MS = 4;
 // own after ~200-250 ms), for at most this long without a new event
 const RUMBLE_HOLD_REFRESH_MS = 150;
 const RUMBLE_HOLD_MAX_MS = 3000;
+// a lost connection: how long it may come back by itself, how long each new
+// one gets to show a picture, the waits between them, and when to stop
+const DISCONNECTED_FOR_MS = 2500;
+const RECONNECT_TRY_MS = 10_000;
+const RECONNECT_WAITS_MS = [0, 1000, 2000, 4000, 5000];
+const RECONNECT_FOR_MS = 90_000;
+// a stream the server closed: the page gets this long to hear the game ended
+const CLOSED_FOR_MS = 3500;
 
 /** Encode a compact 24-byte little-endian binary input packet matching
  *  services/emu_host/src/stream_control.hpp `parse_binary_input_packet`. */
@@ -212,12 +224,6 @@ interface DualRumbleActuator {
   ) => Promise<string>;
 }
 
-function quantizeAxis(v: number | undefined, deadzone = 0.08): number {
-  const clamped = Math.max(-1, Math.min(1, v ?? 0));
-  if (Math.abs(clamped) < deadzone) return 0; // deadzone
-  return Math.round(clamped * 32767);
-}
-
 /** the stream's network path never came up: the server's own fix when it has one */
 export const NETWORK_FAILED = (hint: string | null) =>
   hint ??
@@ -234,6 +240,8 @@ export function useGamesWebRtc({
   gamepadOverrides,
   disableRetroKeyboard = false,
   onInputPress,
+  takeSeat,
+  freeSeat,
   videoRef,
 }: {
   sessionId: string;
@@ -250,14 +258,21 @@ export function useGamesWebRtc({
   disableRetroKeyboard?: boolean;
   /** Fired synchronously on any button rising edge (used by 240 fps Latency Test flash marker). */
   onInputPress?: () => void;
+  /** Another controller here pressed something: its player slot, or null to share player 1's. */
+  takeSeat?: (taken: number[]) => Promise<number | null>;
+  /** The controller of that slot is gone. */
+  freeSeat?: (slot: number) => void;
   videoRef: RefObject<HTMLVideoElement | null>;
 }) {
-  const [retryVideo, setRetryVideo] = useState<(() => void) | undefined>();
+  // a press the player can make: start the picture a browser wouldn't play by
+  // itself, or connect again
+  const [retry, setRetry] = useState<{ label: string; run: () => void } | undefined>();
   const [streamState, setStreamState] = useState<WebRtcStreamState>('connecting');
   const [unavailable, setUnavailable] = useState<GameHostUnavailable | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [gamepadConnected, setGamepadConnected] = useState(false);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetry | null>(null);
+  const [linkQuality, setLinkQuality] = useState<LinkQuality>('good');
   const [dualSenseConnected, setDualSenseConnected] = useState(false);
   const [dualSenseName, setDualSenseName] = useState<string | null>(null);
   const dualSenseSupported = isWebHidSupported();
@@ -266,8 +281,13 @@ export function useGamesWebRtc({
   const dualSenseRef = useRef<DualSenseHidSession | null>(null);
   const onInputPressRef = useRef(onInputPress);
   onInputPressRef.current = onInputPress;
+  const seatsRef = useRef({ takeSeat, freeSeat });
+  seatsRef.current = { takeSeat, freeSeat };
+  const othersRef = useRef<ExtraPads | null>(null);
   const epochRef = useRef(handoffEpoch);
   epochRef.current = handoffEpoch;
+  const streamStateRef = useRef(streamState);
+  streamStateRef.current = streamState;
   const slotRef = useRef(slot);
   slotRef.current = slot;
   const padIndexRef = useRef(gamepadIndex);
@@ -308,29 +328,21 @@ export function useGamesWebRtc({
     let pollTimer: number | undefined;
     let statsTimer: number | undefined;
     let seq = 0;
-    let lastMask = -1;
-    let lastAxesKey = '';
-    let lastTriggersKey = '';
-    let lastSentAt = 0;
+    // what each player here last sent, and when
+    const said = new Map<number, { mask: number; key: string; at: number; again: boolean }>();
     const isRemote = isRemoteGameSession(sessionId);
-    let repeatChange = false;
-    let lastBytesReceived = 0;
-    let lastStatsTs = 0;
-    let prevVideoIn: Record<string, number> | null = null;
-    let prevAudioIn: Record<string, number> | null = null;
+    let triggersPull = isRemote; // the host reads how far, not just whether
     const latency = new InputLatencyMeter();
     const frameDisplay = new FrameDisplayLatencyMeter();
 
-    const resolveActiveGamepad = () => {
-      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
-      const preferred =
-        padIndexRef.current !== null && padIndexRef.current !== undefined
-          ? pads[padIndexRef.current]
-          : null;
-      return preferred && preferred.connected
-        ? preferred
-        : (Array.from(pads).find((p) => Boolean(p && p.connected)) ?? null);
-    };
+    const others = new ExtraPads(
+      async (taken) => (await seatsRef.current.takeSeat?.(taken)) ?? null,
+      (slot) => seatsRef.current.freeSeat?.(slot),
+    );
+    othersRef.current = others;
+    const allPads = () =>
+      typeof navigator.getGamepads === 'function' ? Array.from(navigator.getGamepads()) : [];
+    const resolveActiveGamepad = () => others.first(allPads(), padIndexRef.current);
 
     const rumble = new RumbleController({
       getGamepad: () =>
@@ -342,18 +354,47 @@ export function useGamesWebRtc({
     // eslint-disable-next-line prefer-const -- set once playRumble exists
     let rumbleHold: RumbleHold | null = null;
     const clearRumbleHold = () => rumbleHold?.clear();
+    // the other players' controllers here, each with its own
+    const otherRumble = new Map<number, { pad: RumbleController; hold: RumbleHold }>();
+    const rumbleOther = (slot: number, strong: number, weak: number) => {
+      let own = otherRumble.get(slot);
+      if (!own) {
+        const pad = new RumbleController({
+          getGamepad: () => (allPads()[others.padOf(slot) ?? -1] ?? null) as RumbleGamepad | null,
+          isEnabled: () => rumbleRef.current,
+        });
+        const hold = new RumbleHold(
+          (s, w) => pad.set(s, w),
+          () => pad.stop(),
+          RUMBLE_HOLD_REFRESH_MS,
+          RUMBLE_HOLD_MAX_MS,
+        );
+        own = { pad, hold };
+        otherRumble.set(slot, own);
+      }
+      own.hold.event(strong, weak);
+    };
+    const stopOtherRumble = () => {
+      for (const { pad, hold } of otherRumble.values()) {
+        hold.clear();
+        pad.stop();
+      }
+    };
     const stopAllRumble = () => {
       clearRumbleHold();
       rumble.stop();
+      stopOtherRumble();
       void dualSenseRef.current?.setRumble(0, 0);
     };
     const onBlurStopHid = () => {
       clearRumbleHold();
+      stopOtherRumble();
       void dualSenseRef.current?.setRumble(0, 0);
     };
     const onVisStopHid = () => {
       if (!document.hidden) return;
       clearRumbleHold();
+      stopOtherRumble();
       void dualSenseRef.current?.setRumble(0, 0);
     };
     window.addEventListener('blur', onBlurStopHid);
@@ -362,30 +403,22 @@ export function useGamesWebRtc({
     // the current input out on the data channel. a change gets a new seq (timed
     // press to screen) and goes again, same seq, on the next tick: one lost
     // datagram doesn't hold a press back until the heartbeat
-    const sendInput = (
-      mask: number,
-      axes: number[],
-      l2: number,
-      r2: number,
-      change: boolean,
-      again = false,
-    ) => {
+    const sendInput = (slot: number, input: PadState, change: boolean, again = false) => {
       if (!dc || dc.readyState !== 'open') return;
       if (!again) seq++;
-      const now = performance.now();
-      if (change) latency.noteSent(seq, now);
-      lastSentAt = now;
+      const { mask, axes, l2, r2 } = input;
+      if (change && slot === slotRef.current) latency.noteSent(seq, performance.now());
       try {
         dc.send(
-          isRemote
-            ? encodeBinaryInputPacketV2(slotRef.current, mask, axes, seq, epochRef.current, l2, r2)
-            : encodeBinaryInputPacket(slotRef.current, mask, axes, seq, epochRef.current),
+          triggersPull
+            ? encodeBinaryInputPacketV2(slot, mask, axes, seq, epochRef.current, l2, r2)
+            : encodeBinaryInputPacket(slot, mask, axes, seq, epochRef.current),
         );
       } catch {
         try {
           dc.send(
             JSON.stringify({
-              slot: slotRef.current,
+              slot,
               buttons_mask: mask,
               axes,
               l2,
@@ -399,36 +432,47 @@ export function useGamesWebRtc({
         }
       }
     };
-    // read everything now; out at once if it changed, else only on the heartbeat
-    const pushInput = () => {
-      const { mask, axes, l2, r2, pad } = sampleInput();
-      setGamepadConnected(pad);
-      const axesKey = axes.join(',');
-      const triggersKey = `${l2},${r2}`;
+    // one player's input: out at once if it changed, else only on the heartbeat
+    const say = (slot: number, input: PadState) => {
       const now = performance.now();
-      if (mask !== lastMask || axesKey !== lastAxesKey || triggersKey !== lastTriggersKey) {
-        const prevMask = lastMask < 0 ? 0 : lastMask;
-        if ((mask & ~prevMask) !== 0) {
-          onInputPressRef.current?.();
-        }
-        lastMask = mask;
-        lastAxesKey = axesKey;
-        lastTriggersKey = triggersKey;
-        sendInput(mask, axes, l2, r2, true);
-        repeatChange = true;
-      } else if (repeatChange) {
-        repeatChange = false;
-        sendInput(mask, axes, l2, r2, false, true);
-      } else if (now - lastSentAt >= HEARTBEAT_MS) {
-        sendInput(mask, axes, l2, r2, false);
+      const key = `${input.mask},${input.axes.join(',')},${input.l2},${input.r2}`;
+      const last = said.get(slot);
+      if (key !== last?.key) {
+        if (input.mask & ~(last?.mask ?? 0)) onInputPressRef.current?.();
+        said.set(slot, { mask: input.mask, key, at: now, again: true });
+        sendInput(slot, input, true);
+      } else if (last.again || now - last.at >= HEARTBEAT_MS) {
+        const again = last.again;
+        last.again = false;
+        last.at = now;
+        sendInput(slot, input, false, again);
       }
+    };
+    // read everything now
+    const pushInput = () => {
+      const pads = allPads();
+      const first = others.first(pads, padIndexRef.current);
+      setGamepadConnected(first !== null);
+      const read = (pad: Gamepad) => readPad(pad, padMapRef.current, deadzoneRef.current);
+      const { shared, players } = others.read(pads, first, read, performance.now());
+      let mine = heldKeys();
+      if (first) mine = together(mine, read(first));
+      if (shared) mine = together(mine, shared);
+      say(slotRef.current, mine);
+      for (const { slot: seat, state } of players) say(seat, state);
     };
 
     const pressedKeys = new Set<string>();
     const onKeyDown = (e: KeyboardEvent) => {
       if (disableRetroKeyboardRef.current) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.code in keyMapRef.current && !pressedKeys.has(e.code)) {
+      // the browser's own (Ctrl+W, Alt+Left) stay the browser's
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!(e.code in keyMapRef.current)) return;
+      // the game has it: the arrows scrolled the page, and Enter (Start)
+      // pressed whichever button was clicked last
+      if (streamStateRef.current === 'live') e.preventDefault();
+      if (!pressedKeys.has(e.code)) {
         pressedKeys.add(e.code);
         pushInput();
       }
@@ -445,13 +489,7 @@ export function useGamesWebRtc({
       pushInput();
     });
 
-    const sampleInput = (): {
-      mask: number;
-      axes: [number, number, number, number];
-      l2: number;
-      r2: number;
-      pad: boolean;
-    } => {
+    const heldKeys = (): PadState => {
       let mask = 0;
       if (disableRetroKeyboardRef.current) {
         pressedKeys.clear();
@@ -462,44 +500,12 @@ export function useGamesWebRtc({
           if (bit !== undefined) mask |= 1 << bit;
         }
       }
-      let axes: [number, number, number, number] = [0, 0, 0, 0];
-      let l2 = (mask & (1 << 12)) !== 0 ? 255 : 0;
-      let r2 = (mask & (1 << 13)) !== 0 ? 255 : 0;
-      let hasPad = false;
-      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
-      const preferred =
-        padIndexRef.current !== null && padIndexRef.current !== undefined
-          ? pads[padIndexRef.current]
-          : null;
-      const chosen =
-        preferred && preferred.connected
-          ? preferred
-          : (Array.from(pads).find((p) => Boolean(p && p.connected)) ?? null);
-      if (chosen) {
-        hasPad = true;
-        for (const [gpIdx, retroBit] of padMapRef.current) {
-          if (chosen.buttons[gpIdx]?.pressed) mask |= 1 << retroBit;
-        }
-        const rawL2 = chosen.buttons[6];
-        const rawR2 = chosen.buttons[7];
-        if (rawL2) {
-          const v = Number.isFinite(rawL2.value) ? Math.max(0, Math.min(1, rawL2.value)) : 0;
-          l2 = Math.max(l2, v > 0 ? Math.round(v * 255) : rawL2.pressed ? 255 : 0);
-        }
-        if (rawR2) {
-          const v = Number.isFinite(rawR2.value) ? Math.max(0, Math.min(1, rawR2.value)) : 0;
-          r2 = Math.max(r2, v > 0 ? Math.round(v * 255) : rawR2.pressed ? 255 : 0);
-        }
-        const dz = deadzoneRef.current;
-        const [rx, ry] = rightStick(chosen);
-        axes = [
-          quantizeAxis(chosen.axes[0], dz),
-          quantizeAxis(chosen.axes[1], dz),
-          quantizeAxis(rx, dz),
-          quantizeAxis(ry, dz),
-        ];
-      }
-      return { mask, axes, l2, r2, pad: hasPad };
+      return {
+        mask,
+        axes: [0, 0, 0, 0],
+        l2: (mask & (1 << 12)) !== 0 ? 255 : 0,
+        r2: (mask & (1 << 13)) !== 0 ? 255 : 0,
+      };
     };
 
     const playRumble = (strong: number, weak: number) => {
@@ -521,28 +527,100 @@ export function useGamesWebRtc({
     const triggerRumble = (strong: number, weak: number, source?: string) =>
       rumbleHold?.event(strong, weak, source);
 
+    // ── the connection: one at a time, and a lost one is made again ──
+    let turn = 0; // the connection that counts; what an older one still says doesn't
+    let everLive = false;
+    let tries = 0; // since the picture was last on screen
+    let lostAt = 0;
+    let linkTimer: number | undefined; // the next try, or this one's time running out
+    const quality = new LinkQualityMeter();
+
+    const dropLink = (keepPicture: boolean) => {
+      turn++;
+      window.clearTimeout(linkTimer);
+      window.clearInterval(pollTimer);
+      window.clearInterval(statsTimer);
+      if (retryAttach !== undefined) window.cancelAnimationFrame(retryAttach);
+      if (frameId !== undefined) watching?.cancelVideoFrameCallback?.(frameId);
+      watching = null;
+      startup?.dispose(keepPicture);
+      startup = undefined;
+      const [oldDc, oldPc] = [dc, pc];
+      dc = null;
+      pc = null;
+      if (dcRef.current === oldDc) dcRef.current = null;
+      try {
+        oldDc?.close();
+        oldPc?.close();
+      } catch {
+        // Ignore teardown errors.
+      }
+    };
+    const startOver = () => {
+      tries = 0;
+      lostAt = 0;
+      void connect();
+    };
+    const giveUp = (message: string) => {
+      stopAllRumble();
+      dropLink(true);
+      setStatusMessage(message);
+      setRetry({ label: 'Try again', run: startOver });
+      setStreamState('error');
+    };
+    // the network went away (a phone changing networks, wifi that dropped, a
+    // server that restarted): the game is still there, so try again by itself
+    const lost = () => {
+      stopAllRumble();
+      const now = performance.now();
+      if (!lostAt) lostAt = now;
+      if (now - lostAt > RECONNECT_FOR_MS) {
+        giveUp("The connection was lost and didn't come back.");
+        return;
+      }
+      dropLink(true);
+      setStreamState('reconnecting');
+      linkTimer = window.setTimeout(
+        () => void connect(),
+        RECONNECT_WAITS_MS[Math.min(tries, RECONNECT_WAITS_MS.length - 1)],
+      );
+      tries++;
+    };
+    // the network is back: now, not when the wait is over
+    const onOnline = () => {
+      if (lostAt && !pc) void connect();
+    };
+    window.addEventListener('online', onOnline);
+
     async function connect() {
-      setRetryVideo(undefined);
+      dropLink(true);
+      const mine = turn;
+      const stale = () => cancelled || mine !== turn;
+      const again = lostAt > 0;
+      setRetry(undefined);
       setUnavailable(null);
-      setStreamState('connecting');
       setStatusMessage(null);
+      setStreamState(again ? 'reconnecting' : 'connecting');
+      if (again) linkTimer = window.setTimeout(lost, RECONNECT_TRY_MS);
       try {
         const cfg = await fetchGameWebRtcConfig(sessionId);
-        if (cancelled) return;
+        if (stale()) return;
         if (!cfg.native_host) {
           // the server's own reason: a 3D system, a missing core, the host's
           // start error. never a guess that the host isn't installed
+          dropLink(false);
           setStreamState('simulator');
           setUnavailable(cfg.reason ?? 'no_host');
           setStatusMessage(cfg.unavailable_reason ?? null);
           return;
         }
 
-        pc = new RTCPeerConnection({ iceServers: cfg.ice_servers });
+        const link = new RTCPeerConnection({ iceServers: cfg.ice_servers });
+        pc = link;
 
         // Recv-only video + audio tracks pinned by server to H.264 + 10ms Opus
-        const vTrans = pc.addTransceiver('video', { direction: 'recvonly' });
-        const aTrans = pc.addTransceiver('audio', { direction: 'recvonly' });
+        const vTrans = link.addTransceiver('video', { direction: 'recvonly' });
+        const aTrans = link.addTransceiver('audio', { direction: 'recvonly' });
         lowLatency(vTrans.receiver as ChromiumReceiver);
         lowLatency(aTrans.receiver as ChromiumReceiver);
 
@@ -550,27 +628,47 @@ export function useGamesWebRtc({
         // the network never connected: say why (the server's hint, #2852) in place of a bare timeout
         let networkHint: string | null = null;
         const notConnected = () => {
-          const ice = pc?.iceConnectionState;
+          const ice = link.iceConnectionState;
           return ice === 'connected' || ice === 'completed' ? null : NETWORK_FAILED(networkHint);
         };
-        startup = videoStart(
+        const picture = videoStart(
           remoteStream,
-          (message, retry) => {
-            if (cancelled) return;
-            setRetryVideo(() => retry);
+          (message, play) => {
+            if (stale()) return;
+            if (!message) {
+              // on screen: whatever went wrong before is over
+              everLive = true;
+              tries = 0;
+              lostAt = 0;
+              window.clearTimeout(linkTimer);
+            }
+            if (play) setRetry({ label: 'Play', run: play });
+            else setRetry(message ? { label: 'Try again', run: startOver } : undefined);
             setStatusMessage(message);
             setStreamState(message ? 'error' : 'live');
           },
           notConnected,
         );
-        pc.addEventListener('iceconnectionstatechange', () => {
-          const st = pc?.iceConnectionState;
-          if (st === 'disconnected' || st === 'failed' || st === 'closed') {
+        startup = picture;
+        link.addEventListener('iceconnectionstatechange', () => {
+          if (stale()) return;
+          const st = link.iceConnectionState;
+          if (st === 'connected' || st === 'completed') {
+            // back by itself. a new connection's own time runs until its picture
+            if (!lostAt) window.clearTimeout(linkTimer);
+          } else if (st === 'disconnected') {
             stopAllRumble();
+            // it often comes back by itself in a second; past that, a new one
+            // is quicker than the browser giving up on this one (half a minute)
+            if (everLive && !lostAt) {
+              setLinkQuality('poor');
+              window.clearTimeout(linkTimer);
+              linkTimer = window.setTimeout(lost, DISCONNECTED_FOR_MS);
+            }
+          } else if (st === 'failed') {
+            if (everLive) lost();
+            else giveUp(NETWORK_FAILED(networkHint));
           }
-          if (cancelled || st !== 'failed') return;
-          setStatusMessage(NETWORK_FAILED(networkHint));
-          setStreamState('error');
         });
         // each shown frame's RTP timestamp and when it's on screen: the other
         // half of press to screen (Chromium, Safari; Firefox has no rtpTimestamp)
@@ -578,8 +676,8 @@ export function useGamesWebRtc({
           if (watching === video || typeof video.requestVideoFrameCallback !== 'function') return;
           watching = video;
           const onFrame: VideoFrameRequestCallback = (_now, meta) => {
-            if (cancelled || watching !== video) return;
-            startup?.presented();
+            if (stale() || watching !== video) return;
+            picture.presented();
             frameDisplay.noteFrame(meta.receiveTime, meta.expectedDisplayTime);
             if (meta.rtpTimestamp !== undefined) {
               latency.notePresented(meta.rtpTimestamp, meta.expectedDisplayTime);
@@ -588,25 +686,25 @@ export function useGamesWebRtc({
           };
           frameId = video.requestVideoFrameCallback(onFrame);
         };
-        pc.ontrack = (ev) => {
+        link.ontrack = (ev) => {
           lowLatency(ev.receiver as ChromiumReceiver);
           remoteStream.addTrack(ev.track);
-          if (ev.track.kind !== 'video' || cancelled) return;
+          if (ev.track.kind !== 'video' || stale()) return;
           const attach = () => {
-            if (cancelled) return;
+            if (stale()) return;
             const video = videoRef.current;
             if (!video) {
               retryAttach = window.requestAnimationFrame(attach);
               return;
             }
-            startup?.attach(video);
+            picture.attach(video);
             watchFrames(video);
           };
           attach();
         };
 
-        pc.onicecandidate = (ev) => {
-          if (ev.candidate?.candidate) {
+        link.onicecandidate = (ev) => {
+          if (ev.candidate?.candidate && !stale()) {
             void sendGameWebRtcIce(
               sessionId,
               ev.candidate.candidate,
@@ -616,16 +714,26 @@ export function useGamesWebRtc({
         };
 
         // Unreliable, unordered DataChannel for 120 Hz input + rumble (§6)
-        dc = pc.createDataChannel(cfg.webrtc.data_channel.label || 'input', {
+        const channel = link.createDataChannel(cfg.webrtc.data_channel.label || 'input', {
           ordered: false,
           maxRetransmits: 0,
         });
-        dcRef.current = dc;
-        dc.onclose = () => {
+        dc = channel;
+        dcRef.current = channel;
+        channel.onclose = () => {
+          if (stale()) return;
           stopAllRumble();
+          // closed by the server, not lost: the game was opened on another
+          // screen, or it ended (the page hears that by itself). taking it
+          // back unasked would have the two screens fight over it
+          window.clearTimeout(linkTimer);
+          linkTimer = window.setTimeout(
+            () => giveUp('This stream was closed. The game may be open on another screen.'),
+            CLOSED_FOR_MS,
+          );
         };
-        dc.onmessage = (ev) => {
-          if (typeof ev.data !== 'string') return;
+        channel.onmessage = (ev) => {
+          if (typeof ev.data !== 'string' || stale()) return;
           try {
             const parsed = JSON.parse(ev.data) as {
               type?: string;
@@ -645,6 +753,11 @@ export function useGamesWebRtc({
                 latency.noteAck(parsed.seq, parsed.rtp);
               }
             } else if (parsed.type === 'rumble') {
+              if (parsed.slot != null && parsed.slot !== slotRef.current) {
+                if (others.padOf(parsed.slot) !== null)
+                  rumbleOther(parsed.slot, parsed.strong ?? 0, parsed.weak ?? 0);
+                return;
+              }
               triggerRumble(
                 parsed.strong ?? 0,
                 parsed.weak ?? 0,
@@ -670,153 +783,105 @@ export function useGamesWebRtc({
           }
         };
 
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        if (cancelled || !offer.sdp) return;
+        const sdp = await setStereoOffer(link);
+        if (stale() || !sdp) return;
 
-        const answer = await sendGameWebRtcOffer(sessionId, offer.sdp, offer.type, true);
-        if (cancelled) return;
+        const answer = await sendGameWebRtcOffer(sessionId, sdp, 'offer', true);
+        if (stale()) return;
         if (!answer.ok || !answer.sdp) {
-          setStreamState(answer.simulated ? 'simulator' : 'error');
-          setUnavailable(answer.simulated ? (answer.reason ?? 'no_host') : null);
-          setStatusMessage(answer.error || 'Could not negotiate WebRTC stream.');
+          const message = answer.error || 'Could not negotiate WebRTC stream.';
+          if (again && !answer.simulated) return; // this try's time runs out, and the next goes
+          giveUp(message);
+          if (answer.simulated) {
+            setRetry(undefined);
+            setStreamState('simulator');
+            setUnavailable(answer.reason ?? 'no_host');
+          }
           return;
         }
-        if (cancelled) return;
+        // a host from before it could read a trigger's pull drops the packet that has it
+        triggersPull = isRemote || (answer.input_version ?? 1) >= 2;
         networkHint = answer.network_hint ?? null;
-        startup.wait();
-        await pc.setRemoteDescription({ type: answer.type ?? 'answer', sdp: answer.sdp });
+        picture.wait();
+        await link.setRemoteDescription({ type: answer.type ?? 'answer', sdp: answer.sdp });
 
-        if (cancelled) return;
+        if (stale()) return;
         // a gamepad has no change events: read it every 4 ms (the browser's
         // own poll rate), out at once when it changed; keys go from their events
         pollTimer = window.setInterval(pushInput, GAMEPAD_POLL_MS);
 
         // 1 Hz WebRTC getStats() loop for the F9 Telemetry HUD (§6)
+        const stats = new StreamStats();
         statsTimer = window.setInterval(() => {
-          if (!pc) return;
-          void pc.getStats().then((report) => {
-            if (cancelled) return;
-            let rttMs = 0;
-            let jitterMs = 0;
-            let lossPct = 0;
-            let decodeMs = 0;
-            let bitrateKbps = 0;
-            let fps = 0;
-            let framesDropped = 0;
-            let freezeCount = 0;
-            let intervalLoss = 0;
-            let audioBufferMs: number | null = null;
-            let videoBufferMs: number | null = null;
-
-            report.forEach((stat) => {
-              const s = stat as Record<string, unknown>;
-              if (s.type === 'candidate-pair' && s.state === 'succeeded') {
-                const rtt = Number(s.currentRoundTripTime ?? 0);
-                if (rtt > 0) rttMs = Math.round(rtt * 10000) / 10;
-              } else if (s.type === 'inbound-rtp' && s.kind === 'audio') {
-                const cur = s as Record<string, number>;
-                audioBufferMs = intervalBufferMs(prevAudioIn, cur);
-                prevAudioIn = cur;
-              } else if (s.type === 'inbound-rtp' && s.kind === 'video') {
-                const cur = s as Record<string, number>;
-                intervalLoss = intervalLossPct(prevVideoIn, cur);
-                videoBufferMs = intervalBufferMs(prevVideoIn, cur);
-                prevVideoIn = cur;
-                const j = Number(s.jitter ?? 0);
-                jitterMs = Math.round(j * 10000) / 10;
-                const lost = Number(s.packetsLost ?? 0);
-                const recv = Number(s.packetsReceived ?? 0);
-                if (lost + recv > 0) {
-                  lossPct = Math.round((lost / (lost + recv)) * 1000) / 10;
+          void link
+            .getStats()
+            .then((report) => {
+              if (stale()) return;
+              const { bytesReceived, framesDecoded, newFreezes, ...now } = stats.read(report);
+              picture.stats(bytesReceived, framesDecoded);
+              // the host sets its bitrate by these: loss this second, round trip, and jitter trend
+              if (channel.readyState === 'open') {
+                try {
+                  channel.send(
+                    JSON.stringify({
+                      type: 'net',
+                      loss_pct: now.packetLossPct,
+                      rtt_ms: now.rttMs,
+                      recv_kbps: now.bitrateKbps,
+                      jitter_ms: now.jitterMs,
+                    }),
+                  );
+                } catch {
+                  // the next second's report
                 }
-                fps = Math.round(Number(s.framesPerSecond ?? 0) * 10) / 10;
-                framesDropped = Number(s.framesDropped ?? 0);
-                freezeCount = Number(s.freezeCount ?? 0);
-                const totalDec = Number(s.totalDecodeTime ?? 0);
-                const framesDec = Number(s.framesDecoded ?? 0);
-                startup?.stats(Number(s.bytesReceived ?? 0), framesDec);
-                if (framesDec > 0) {
-                  decodeMs = Math.round((totalDec / framesDec) * 10000) / 10;
-                }
-                const bytes = Number(s.bytesReceived ?? 0);
-                const ts = Number(s.timestamp ?? 0);
-                if (lastStatsTs > 0 && ts > lastStatsTs) {
-                  bitrateKbps = Math.round(((bytes - lastBytesReceived) * 8) / (ts - lastStatsTs));
-                }
-                lastBytesReceived = bytes;
-                lastStatsTs = ts;
               }
-            });
-
-            // the host sets its bitrate by these: loss this second, round trip, and jitter trend
-            if (dc && dc.readyState === 'open') {
-              try {
-                dc.send(
-                  JSON.stringify({
-                    type: 'net',
-                    loss_pct: intervalLoss,
-                    rtt_ms: rttMs,
-                    recv_kbps: bitrateKbps,
-                    jitter_ms: jitterMs,
-                  }),
-                );
-              } catch {
-                // the next second's report
-              }
-            }
-            const inputLatencyMs = latency.percentile(0.5);
-            const inputLatencyP90Ms = latency.percentile(0.9);
-            const frameDisplayLatencyMs = frameDisplay.medianMs();
-            const browser = {
-              rttMs,
-              decodeMs,
-              jitterMs,
-              packetLossPct: lossPct,
-              bitrateKbps,
-              fps,
-              framesDropped,
-              freezeCount,
-              inputLatencyMs,
-              inputLatencyP90Ms,
-              frameDisplayLatencyMs,
-              audioBufferMs,
-              videoBufferMs,
-            };
-            setLiveTelemetry((prev) => ({ ...browser, host: prev?.host ?? null }));
-            // the answer carries the host's own numbers: both sides in the HUD
-            void postGameTelemetry(sessionId, {
-              rtt_ms: rttMs,
-              decode_ms: decodeMs,
-              jitter_ms: jitterMs,
-              packet_loss_pct: lossPct,
-              fps,
-              bitrate_kbps: bitrateKbps,
-              frames_dropped: framesDropped,
-              freeze_count: freezeCount,
-              ...(inputLatencyMs != null
-                ? {
-                    input_latency_ms: inputLatencyMs,
-                    input_latency_p90_ms: inputLatencyP90Ms ?? undefined,
-                  }
-                : {}),
-              ...(audioBufferMs != null ? { audio_buffer_ms: audioBufferMs } : {}),
-              ...(videoBufferMs != null ? { video_buffer_ms: videoBufferMs } : {}),
-            })
-              .then((res) => {
-                if (!cancelled) setLiveTelemetry({ ...browser, host: res.telemetry.host ?? null });
+              if (everLive && link.iceConnectionState !== 'disconnected')
+                setLinkQuality(quality.note({ ...now, newFreezes }));
+              const inputLatencyMs = latency.percentile(0.5);
+              const inputLatencyP90Ms = latency.percentile(0.9);
+              const browser = {
+                ...now,
+                inputLatencyMs,
+                inputLatencyP90Ms,
+                frameDisplayLatencyMs: frameDisplay.medianMs(),
+              };
+              setLiveTelemetry((prev) => ({ ...browser, host: prev?.host ?? null }));
+              // the answer carries the host's own numbers: both sides in the HUD
+              void postGameTelemetry(sessionId, {
+                rtt_ms: now.rttMs,
+                decode_ms: now.decodeMs,
+                jitter_ms: now.jitterMs,
+                packet_loss_pct: now.packetLossPct,
+                fps: now.fps,
+                bitrate_kbps: now.bitrateKbps,
+                frames_dropped: now.framesDropped,
+                freeze_count: now.freezeCount,
+                ...(inputLatencyMs != null
+                  ? {
+                      input_latency_ms: inputLatencyMs,
+                      input_latency_p90_ms: inputLatencyP90Ms ?? undefined,
+                    }
+                  : {}),
+                ...(now.audioBufferMs != null ? { audio_buffer_ms: now.audioBufferMs } : {}),
+                ...(now.videoBufferMs != null ? { video_buffer_ms: now.videoBufferMs } : {}),
+                ...(now.audioConcealedPct != null
+                  ? { audio_concealed_pct: now.audioConcealedPct }
+                  : {}),
               })
-              .catch(() => {});
-          });
+                .then((res) => {
+                  if (!stale()) setLiveTelemetry({ ...browser, host: res.telemetry.host ?? null });
+                })
+                .catch(() => {});
+            })
+            .catch(() => {});
         }, 1000);
       } catch (err) {
-        if (!cancelled) {
-          startup?.dispose();
-          setStreamState('error');
-          setStatusMessage(
-            err instanceof Error ? err.message : 'Falling back to control simulator.',
-          );
-        }
+        if (stale()) return;
+        const status = (err as { response?: { status?: number } } | null)?.response?.status;
+        // no server to ask yet: the next try, when this one's time is up. an
+        // answer that says no (the game ended, it's someone else's now) is final
+        if (again && (status === undefined || status >= 500)) return;
+        giveUp(err instanceof Error ? err.message : 'Falling back to control simulator.');
       }
     }
 
@@ -824,9 +889,8 @@ export function useGamesWebRtc({
 
     return () => {
       cancelled = true;
-      startup?.dispose();
-      if (retryAttach !== undefined) window.cancelAnimationFrame(retryAttach);
-      if (frameId !== undefined) watching?.cancelVideoFrameCallback?.(frameId);
+      window.removeEventListener('online', onOnline);
+      dropLink(false);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       unbindRelease();
@@ -834,20 +898,14 @@ export function useGamesWebRtc({
       window.removeEventListener('blur', onBlurStopHid);
       document.removeEventListener('visibilitychange', onVisStopHid);
       clearRumbleHold();
+      stopOtherRumble();
       rumble.dispose();
-      if (pollTimer) window.clearInterval(pollTimer);
-      if (statsTimer) window.clearInterval(statsTimer);
-      if (dcRef.current === dc) dcRef.current = null;
+      othersRef.current = null;
       void dualSenseRef.current?.disconnect();
       dualSenseRef.current = null;
       setDualSenseConnected(false);
       setDualSenseName(null);
-      try {
-        dc?.close();
-        pc?.close();
-      } catch {
-        // Ignore teardown errors.
-      }
+      setLinkQuality('good');
     };
   }, [sessionId, videoRef]);
 
@@ -906,11 +964,16 @@ export function useGamesWebRtc({
   };
 
   return {
-    retryVideo,
+    retry,
+    /** a player's seat was freed: its controller shares player 1's */
+    dropSeat: (seat: number) => othersRef.current?.drop(seat),
+    /** controllers that share may be players of their own again */
+    askSeats: () => othersRef.current?.askAgain(),
     streamState,
     statusMessage,
     gamepadConnected,
     liveTelemetry,
+    linkQuality,
     unavailable,
     sendTouchpad,
     sendTouchpadClick,

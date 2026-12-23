@@ -204,8 +204,12 @@ def register_routes(bp):
         body, error = json_object_body()
         if error is not None:
             return error
+        system = body.get("system") or None
+        if body.get("background"):
+            # every source for every missing game: minutes to hours, no page waits that long
+            return jsonify(library.acquisition.start_wishlist_run(system=system)), 202
         try:
-            summary = library.process_wishlist(system=body.get("system") or None)
+            summary = library.process_wishlist(system=system)
         except Exception:
             logger.exception("games wishlist search-all failed")
             return jsonify({"error": "wishlist search failed"}), 500

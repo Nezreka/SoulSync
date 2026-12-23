@@ -136,9 +136,16 @@ A new build of an emulator now and then breaks a game the one before played fine
 
 - **Stream quality:** 720p, 1080p (the default) or 1440p. The bandwidth follows: 8, 15 or 25 Mbps.
 - **Enhanced 3D graphics:** 3D games draw sharper than the console did, matched to the stream (a PS2 game at twice its resolution for 1080p), and PlayStation polygons stop wobbling. Off draws them at the console's own resolution.
+- **PC streaming frame rate:** 60 a second, or up to 90 or 120 for a gaming PC on a fast screen. A screen that shows fewer gets fewer.
 - **Console start-up intro:** the PlayStation logo or the PS2 towers play before the game, as on the real console. The first time a PS2 starts it asks for a language once, like a new console. Off goes straight to the game.
 
 A game waits at its first frame until you're watching, so nothing (the intro included) plays before your screen is ready.
+
+In the browser, **Fullscreen** puts the game on the whole screen. Move the mouse for **Pause**, **Save state**, **Stats** and **End game**; they go away by themselves, and the screen stays awake. A paused game says so and has **Resume** on it.
+
+If the connection drops, the game's last picture stays up while the player connects again by itself, for up to a minute and a half. A sign on the picture says when the connection is unsteady. If the same game is opened on another screen, this one stops and offers **Try again**.
+
+A game's own saves (memory cards, battery saves) are written to the server's disk while you play, a few seconds after the game writes them, not only when you end it.
 
 While a game streams, the server's own background work (song analysis, intros and credits, preview thumbnails, loudness, the library's tag reads) waits until it ends, so the game keeps its CPU core and the graphics card. Enrichment keeps going. If the game still runs slow, that work stays off for 2 more minutes after. **Background work → Always** (System › Tasks) turns this off. On Windows the game host also runs a step above normal priority.
 
@@ -214,6 +221,12 @@ Open the in-game menu for two things a PC needs and a controller doesn't have:
 
 A real keyboard or mouse works too, over Bluetooth or USB: connect it to the TV or phone and it's the PC's while you play.
 
+## A PC in the browser
+
+The mouse and keyboard are the PC's. **Mouse lock** is for games that turn the camera with the mouse: it uses the mouse's own movement, without this computer's pointer acceleration. In fullscreen, Chrome and Edge give the PC every key, Esc and Alt+Tab too: hold **Esc** to get out.
+
+Up to four controllers work on one PC. Each person's shows up on it as a controller of its own.
+
 ## Who can play
 
 The cog on a paired console, on the Games page or in Settings, says who may play it. Admins always can. Switch on anyone else and it shows up for them everywhere, TVs and phones included. They can only play: pairing, sharing and removing stay with admins. On a PC, whoever plays has the whole PC, so share that one with care.
@@ -232,7 +245,7 @@ A console plays to one screen at a time. When someone's on it, an admin can stop
             body: `
 ## When you need it
 
-Only for a collection another frontend already scraped. A new collection needs none of this: SoulSync scrapes new games as usual. Open **Games → Tools → Bring in existing metadata** (admins).
+Only for a collection another frontend already scraped. A new collection needs none of this: SoulSync scrapes new games as usual. Open **Games → Tools → Move from another launcher** (admins).
 
 Index the collection first (**Import → Use a collection where it sits**). Metadata only ever goes onto games SoulSync has verified against the DATs: a gamelist entry or a RomM record never adds a game, and never counts as a verified copy.
 

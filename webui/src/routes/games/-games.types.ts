@@ -36,6 +36,8 @@ export interface GamesPlaySettings {
   stream_resolution?: number;
   /** PS5/PS4 & PC Remote Play LAN quality tier (1080p60 ceiling on PS5/PS4) */
   remote_play_quality?: 'auto' | 'standard' | 'high' | 'max';
+  /** the most frames a second a gaming PC is asked for: 60, 90 or 120 */
+  remote_play_fps?: number;
   /** 3D cores render above their console's resolution, matched to the stream */
   high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
@@ -115,6 +117,8 @@ export interface GamesSettingsBody {
   default_run_ahead_tier1?: boolean;
   stream_resolution?: number;
   remote_play_quality?: 'auto' | 'standard' | 'high' | 'max';
+  /** the most frames a second a gaming PC is asked for: 60, 90 or 120 */
+  remote_play_fps?: number;
   high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
   console_intro?: boolean;
@@ -790,6 +794,8 @@ export interface GamesSession {
   >;
   viewers: Array<{ profile_id: number; client_kind: string; joined_at: string }>;
   viewer_count: number;
+  /** a PC or PlayStation stream: its half of the way, from the bridge */
+  remote_stream?: import('@/features/settings/tabs/remote-bridge.api').RemoteStreamStats | null;
   telemetry: Record<string, number>;
   max_players: number;
   coop_available: boolean;

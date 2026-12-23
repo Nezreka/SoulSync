@@ -24,12 +24,14 @@ import type { CSSProperties } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { HTTPError } from 'ky';
 import { useEffect, useMemo, useState } from 'react';
 
 import { DialogFrame, DialogHeader } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
+import { copyText } from '@/platform/copy-text';
 import { useMyPermissions } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
@@ -147,6 +149,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
     setPlayingVideoKey(null);
     setLightboxIdx(null);
     setFilesOpen(false);
+    setGetModalTarget(null); // back to another game: this one's window isn't its
   }, [system, titleId]);
 
   const detail = useQuery({
@@ -195,7 +198,11 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
         'success',
       );
     },
-    onError: () => window.showToast?.('Could not add game to wishlist.', 'error'),
+    onError: (err) =>
+      window.showToast?.(
+        err instanceof Error ? err.message : 'Could not add game to wishlist.',
+        'error',
+      ),
   });
 
   const removeWishMut = useMutation({
@@ -204,6 +211,8 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.('Removed from Games Wishlist.', 'info');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const { isAdmin } = useMyPermissions();
@@ -257,7 +266,11 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
       const msg = gameGetMessage(res, data?.name || 'this game');
       window.showToast?.(msg.text, msg.tone);
     },
-    onError: () => window.showToast?.('Could not add game to wishlist.', 'error'),
+    onError: (err) =>
+      window.showToast?.(
+        err instanceof Error ? err.message : 'Could not add game to wishlist.',
+        'error',
+      ),
   });
 
   const watchlistSeriesMut = useMutation({
@@ -323,6 +336,8 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
         outcome.state === 'failed' ? 'error' : 'success',
       );
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const backupMut = useMutation({
@@ -331,6 +346,8 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', catalogId] });
       window.showToast?.('SRAM save backed up.', 'success');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const restoreMut = useMutation({
@@ -339,6 +356,8 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', catalogId] });
       window.showToast?.('SRAM backup restored.', 'success');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const installCoreMut = useMutation({
@@ -500,8 +519,12 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
             </button>
           </div>
           <Notice tone="warning">
-            Could not find that title. Try returning to <Link to="/games/search">Games Search</Link>{' '}
-            or <Link to="/games/library">Games Library</Link>.
+            {detail.isError &&
+            !(detail.error instanceof HTTPError && detail.error.response.status === 404)
+              ? `This page could not be loaded: ${detail.error instanceof Error ? detail.error.message : 'no answer'}. `
+              : 'Could not find that title. '}
+            Try returning to <Link to="/games/search">Games Search</Link> or{' '}
+            <Link to="/games/library">Games Library</Link>.
           </Notice>
         </div>
       </PageFrame>
@@ -813,10 +836,11 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   ) : (
                     <Button
                       variant="secondary"
-                      disabled={addWishMut.isPending}
-                      onClick={() => addWishMut.mutate(false)}
+                      disabled={addWishMut.isPending || wishlistIgdbMut.isPending}
+                      // a member's goes by title: games.get decides (add, or ask)
+                      onClick={() => (isAdmin ? addWishMut : wishlistIgdbMut).mutate(false)}
                     >
-                      {addWishMut.isPending ? 'Adding…' : '+ Wishlist'}
+                      {addWishMut.isPending || wishlistIgdbMut.isPending ? 'Adding…' : '+ Wishlist'}
                     </Button>
                   )
                 ) : catalogId == null ? (
@@ -1114,8 +1138,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                           <Button
                             variant="ghost"
                             onClick={() => {
-                              void navigator.clipboard?.writeText(cand.release_title);
-                              window.showToast?.('Release title copied', 'success');
+                              copyText(cand.release_title, 'Release title copied');
                             }}
                           >
                             Copy
@@ -1396,8 +1419,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                               className={styles.hashBtn}
                               title="Copy SHA-1"
                               onClick={() => {
-                                void navigator.clipboard?.writeText(rom.sha1 as string);
-                                window.showToast?.('SHA-1 copied', 'success');
+                                copyText(rom.sha1 as string, 'SHA-1 copied');
                               }}
                             >
                               SHA1 {rom.sha1.slice(0, 12)}
@@ -1409,8 +1431,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                               className={styles.hashBtn}
                               title="Copy CRC32"
                               onClick={() => {
-                                void navigator.clipboard?.writeText(rom.crc32 as string);
-                                window.showToast?.('CRC32 copied', 'success');
+                                copyText(rom.crc32 as string, 'CRC32 copied');
                               }}
                             >
                               CRC {rom.crc32}
@@ -1429,7 +1450,12 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
             {isAdmin && catalogId != null ? (
               <section className={styles.section}>
                 <details className={styles.metaDetails}>
-                  <summary className={styles.sectionTitle}>Metadata &amp; locks</summary>
+                  <summary>
+                    <h2 className={styles.sectionTitle}>Metadata &amp; locks</h2>
+                    <span className={styles.metaHint}>
+                      Where each field came from, and which ones never change by themselves
+                    </span>
+                  </summary>
                   <MetadataFieldsPanel gameId={catalogId} />
                 </details>
               </section>

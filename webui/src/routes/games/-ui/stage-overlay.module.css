@@ -1,0 +1,201 @@
+/* Signs, the paused game and the fullscreen controls, over a game's picture
+   (stage-overlay.tsx): the same on the manager's page and in the player. */
+
+.signs {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: min(92%, 640px);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.sign {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 14px;
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 650;
+  text-align: center;
+  background: color-mix(in srgb, var(--bg-raised) 90%, transparent);
+  border: 1px solid var(--elev-a12);
+  border-radius: var(--radius-pill);
+}
+
+.sign[data-tone='warn'] {
+  border-color: var(--warning);
+}
+
+.sign[data-tone='bad'] {
+  border-color: var(--danger);
+}
+
+.spin {
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--elev-a12);
+  border-top-color: var(--text-1);
+  border-radius: var(--radius-pill);
+  animation: stageSpin 0.8s linear infinite;
+}
+
+@keyframes stageSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 13px;
+}
+
+.bars i {
+  width: 4px;
+  background: var(--elev-a12);
+}
+
+.bars i:nth-child(1) {
+  height: 5px;
+}
+
+.bars i:nth-child(2) {
+  height: 9px;
+}
+
+.bars i:nth-child(3) {
+  height: 13px;
+}
+
+.bars[data-quality='poor'] i:nth-child(1) {
+  background: var(--danger);
+}
+
+.bars[data-quality='fair'] i:nth-child(-n + 2) {
+  background: var(--warning);
+}
+
+.paused {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  color: var(--text-1);
+  background: color-mix(in srgb, var(--bg-primary) 62%, transparent);
+}
+
+.paused strong {
+  font-size: clamp(22px, 3.2vw, 42px);
+  font-weight: 800;
+}
+
+.paused span {
+  font-size: 14px;
+}
+
+.resume {
+  padding: 12px 34px;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 750;
+  cursor: pointer;
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.resume:focus-visible,
+.action:focus-visible {
+  outline: 2px solid var(--text-1);
+  outline-offset: 2px;
+}
+
+.bar {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 94%;
+  padding: 8px 10px 8px 18px;
+  background: color-mix(in srgb, var(--bg-raised) 93%, transparent);
+  border: 1px solid var(--elev-a12);
+  border-radius: var(--radius-pill);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+  transform: translate(-50%, 14px);
+}
+
+.bar[data-shown] {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%);
+}
+
+.title {
+  max-width: 300px;
+  margin-right: 8px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.action {
+  padding: 8px 15px;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.action:hover:not(:disabled),
+.action[aria-pressed='true'] {
+  background: var(--elev-a12);
+}
+
+.action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.action[data-danger] {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    transition: none;
+  }
+
+  .spin {
+    animation-duration: 2.4s;
+  }
+}

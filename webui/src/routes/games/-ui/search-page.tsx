@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
+import { copyText } from '@/platform/copy-text';
 import { useMyPermissions } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
@@ -454,6 +455,8 @@ export function GamesSearchPage() {
     usenet: true,
     soulseek: true,
   });
+  // a release search is for one console: the one the picker shows
+  const [fileSystem, setFileSystem] = useState('');
   const [grabbingRef, setGrabbingRef] = useState<string | null>(null);
   const [getModalTarget, setGetModalTarget] = useState<GameGetTarget | null>(null);
 
@@ -546,7 +549,7 @@ export function GamesSearchPage() {
   });
 
   const catalogSearch = useQuery({
-    queryKey: ['games', 'search', debouncedQuery, system],
+    queryKey: ['games', 'search', 'igdb', debouncedQuery, system],
     queryFn: () => searchGamesCatalog(debouncedQuery, system || undefined, { includeIgdb: true }),
     enabled: mode === 'catalog' && debouncedQuery.length > 0,
   });
@@ -561,7 +564,7 @@ export function GamesSearchPage() {
       setGrabbingRef(cand.ref_key);
       return grabGameFile({
         ref_key: cand.ref_key,
-        system: fileSearchMut.data?.system || system || 'snes',
+        system: fileSearchMut.data?.system || filesFor,
         title: fileSearchMut.data?.query || cand.release_title,
       });
     },
@@ -581,13 +584,14 @@ export function GamesSearchPage() {
 
   const { isAdmin } = useMyPermissions();
   const wishlistMut = useMutation({
-    mutationFn: (item: UnifiedCardItem) => {
+    mutationFn: async (item: UnifiedCardItem) => {
       // a member's Get goes by title: games.get decides (add, or a request)
       if (item.catalogGameId != null && isAdmin) {
-        return addGameToWishlist({ game_id: item.catalogGameId, search_now: true }).then((r) => ({
-          mode: 'wishlist' as const,
-          search: r.search,
-        }));
+        const { search } = await addGameToWishlist({
+          game_id: item.catalogGameId,
+          search_now: true,
+        });
+        return { mode: 'wishlist' as const, search };
       }
       return wishlistGameTitle({
         name: item.name,
@@ -774,6 +778,7 @@ export function GamesSearchPage() {
     }
     return SUPPORTED_SYSTEMS.map((s) => ({ code: s.code, label: s.label }));
   }, [dashboard.data]);
+  const filesFor = fileSystem || system || systemOptions[0].code;
 
   const openTitlePage = (item: UnifiedCardItem) => {
     const targetSystem = item.systemCode || item.systems[0]?.code || system || 'retro';
@@ -809,7 +814,7 @@ export function GamesSearchPage() {
         .map(([k]) => k);
       fileSearchMut.mutate({
         query: trimmed,
-        system: system || 'snes',
+        system: filesFor,
         sources: enabledSources.length > 0 ? enabledSources : ['torrent', 'usenet', 'soulseek'],
       });
     }
@@ -903,8 +908,11 @@ export function GamesSearchPage() {
           ) : null}
           <select
             className={styles.systemSelect}
-            value={system}
-            onChange={(e) => setSystem(e.target.value)}
+            value={mode === 'files' ? filesFor : system}
+            onChange={(e) => {
+              setSystem(e.target.value);
+              setFileSystem(e.target.value);
+            }}
             aria-label="System"
           >
             {mode === 'catalog' ? <option value="">All systems</option> : null}
@@ -1018,8 +1026,7 @@ export function GamesSearchPage() {
                         <Button
                           variant="ghost"
                           onClick={() => {
-                            void navigator.clipboard?.writeText(cand.release_title);
-                            window.showToast?.('Release title copied', 'success');
+                            copyText(cand.release_title, 'Release title copied');
                           }}
                         >
                           Copy
@@ -1135,8 +1142,7 @@ export function GamesSearchPage() {
           <>
             {catalogSearch.data?.igdb_error ? (
               <Notice tone="warning">
-                IGDB search unavailable ({catalogSearch.data.igdb_error}) — showing local DAT
-                catalog matches only.
+                {catalogSearch.data.igdb_error}, so these are only the matches in your own catalog.
               </Notice>
             ) : null}
 

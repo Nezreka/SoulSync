@@ -87,6 +87,24 @@
   background: var(--pl-bg);
 }
 
+/* fullscreen: the picture is the screen, and the pointer goes with the controls */
+.viewportFrame:fullscreen {
+  border: 0;
+  border-radius: 0;
+}
+
+.viewportFrame:fullscreen .viewportVideo {
+  max-height: none;
+}
+
+.viewportFrame[data-controls-hidden] {
+  cursor: none;
+}
+
+.viewportFrame[data-controls-hidden] video {
+  cursor: none;
+}
+
 .viewportPlaceholder {
   display: flex;
   flex-direction: column;

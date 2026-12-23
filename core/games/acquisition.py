@@ -1135,6 +1135,24 @@ class GamesAcquisition:
         finally:
             _WISHLIST_RUN_LOCK.release()
 
+    def start_wishlist_run(self, *, system: str | None = None) -> dict[str, Any]:
+        """process_wishlist on its own thread: {started, busy, paused}"""
+        paused = self._paused_reason()
+        if paused or _WISHLIST_RUN_LOCK.locked():
+            return {"started": False, "busy": not paused, "paused": paused or None}
+
+        def run() -> None:
+            try:
+                if self.process_wishlist(system=system).get("grabbed"):
+                    from core.games.download_monitor import ensure_started
+
+                    ensure_started(wake=True)
+            except Exception:
+                logger.exception("games wishlist run failed")
+
+        threading.Thread(target=run, daemon=True, name="games-wishlist-run").start()
+        return {"started": True, "busy": False, "paused": None}
+
     def _process_wishlist_items(self, system: str | None, now: datetime | None,
                                 summary: dict[str, Any]) -> dict[str, Any]:
         items = self.list_wishlist(system=system, monitored=True)

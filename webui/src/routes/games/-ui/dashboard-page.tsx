@@ -29,7 +29,6 @@ import { videoWorkerAction } from '@/routes/dashboard/-video/video-hero';
 import type { GamesDashboard, GamesRecentImport, GamesSetup } from '../-games.types';
 
 import {
-  enrichGamesCatalog,
   fetchGamesDashboard,
   fetchGamesSetup,
   fetchGamesWatchlist,
@@ -336,6 +335,8 @@ function GamesOrbStage({
     onSuccess: (payload) => {
       queryClient.setQueryData(['games', 'workers'], payload);
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const services = workersQuery.data?.services;
@@ -477,6 +478,8 @@ function GamesWorkersModal({ onClose }: { onClose: () => void }) {
         window.showToast?.(`Started ${vars.svc.toUpperCase()} enrichment pass.`, 'info');
       }
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const services = workersQuery.data?.services;
@@ -585,14 +588,19 @@ function GamesLibraryStrip({
   const menuRef = useRef<HTMLDivElement | null>(null);
   useDismiss(menuOpen, () => setMenuOpen(false), menuRef);
 
+  const workers = useQuery({
+    queryKey: ['games', 'workers'],
+    queryFn: fetchGamesWorkers,
+    retry: false,
+  }).data?.services;
+  const enriching = Boolean(workers?.igdb.running || workers?.screenscraper.running);
+
   const enrichMut = useMutation({
-    mutationFn: () => enrichGamesCatalog(),
-    onSuccess: (res) => {
-      void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.(
-        `Enrichment complete: ${res.enriched} enriched, ${res.no_match} unmatched.`,
-        'success',
-      );
+    // the server works through your games by itself, the orbs show how far it is
+    mutationFn: () => runGamesWorkerAction('igdb', 'run'),
+    onSuccess: (payload) => {
+      queryClient.setQueryData(['games', 'workers'], payload);
+      window.showToast?.('Looking up what your games are missing.', 'success');
     },
     onError: (err) => {
       window.showToast?.(
@@ -678,13 +686,15 @@ function GamesLibraryStrip({
                 type="button"
                 role="menuitem"
                 className="library-status-menu-item"
-                disabled={enrichMut.isPending}
+                disabled={enrichMut.isPending || enriching}
                 onClick={() => {
                   setMenuOpen(false);
                   enrichMut.mutate();
                 }}
               >
-                {enrichMut.isPending ? 'Enriching catalog…' : 'Enrich catalog'}
+                {enrichMut.isPending || enriching
+                  ? 'Filling in details…'
+                  : 'Fill in missing details'}
                 <span className="library-status-menu-hint">IGDB &amp; ScreenScraper</span>
               </button>
               <button
@@ -726,7 +736,12 @@ export function GamesDashboardPage() {
   const { isAdmin } = useMyPermissions();
   const [workersOpen, setWorkersOpen] = useState(false);
   const setup = useQuery({ queryKey: ['games', 'setup'], queryFn: fetchGamesSetup });
-  const dashboard = useQuery({ queryKey: ['games', 'dashboard'], queryFn: fetchGamesDashboard });
+  const dashboard = useQuery({
+    queryKey: ['games', 'dashboard'],
+    queryFn: fetchGamesDashboard,
+    // who's playing and what's downloading, while the page is looked at
+    refetchInterval: 15_000,
+  });
   const watchlist = useQuery({
     queryKey: ['games', 'watchlist'],
     queryFn: fetchGamesWatchlist,

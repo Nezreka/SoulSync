@@ -18,7 +18,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
-import { Badge, Skeleton } from '@/components/primitives';
+import { Badge, Notice, Skeleton } from '@/components/primitives';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
 
 import type { GamesCompanySearchHit, GamesWatchItem } from '../-games.types';
@@ -336,6 +336,8 @@ export function GamesWatchlistPage() {
       void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
       window.showToast?.('Watch removed.', 'info');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const scan = useMutation({
@@ -469,17 +471,23 @@ export function GamesWatchlistPage() {
       return;
     }
     setBatchBusy(true);
+    const left = new Set(ids);
     try {
       for (const id of ids) {
         await removeGamesWatch(id);
+        left.delete(id);
       }
-      setSelectedIds(new Set());
       setPickMode(false);
-      void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
       window.showToast?.(`Removed ${ids.length} watch(es).`, 'info');
     } catch {
-      window.showToast?.('Could not remove selected watches.', 'error');
+      window.showToast?.(
+        `Removed ${ids.length - left.size} of ${ids.length}. The rest are still selected.`,
+        'error',
+      );
     } finally {
+      // the ones that went are gone from the list and the selection, however far it got
+      setSelectedIds(left);
+      void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
       setBatchBusy(false);
     }
   };
@@ -686,6 +694,12 @@ export function GamesWatchlistPage() {
 
         {watchlist.isPending ? (
           <Skeleton style={{ height: 180, borderRadius: 16 }} />
+        ) : watchlist.isError && !watchlist.data ? (
+          <Notice tone="danger">
+            {watchlist.error instanceof Error
+              ? watchlist.error.message
+              : 'The watchlist could not be read.'}
+          </Notice>
         ) : items.length === 0 ? (
           <div className={styles.empty}>
             <h2 className={styles.emptyTitle}>Nothing on your Games Watchlist yet</h2>

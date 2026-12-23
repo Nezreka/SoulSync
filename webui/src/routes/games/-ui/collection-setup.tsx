@@ -21,6 +21,7 @@ import { Badge, Notice, Skeleton } from '@/components/primitives';
 import {
   type GamesCollection,
   type GamesCollectionDetect,
+  type GamesJob,
   type GamesPlatformFolder,
   createGamesCollection,
   deleteGamesCollection,
@@ -125,6 +126,8 @@ export function CollectionSetup({
   const [jobId, setJobId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const open = list.find((c) => c.id === openId) ?? null;
+  const openNow = useRef(openId);
+  openNow.current = openId;
 
   // a running job is found again on page entry (#2766): its collection opens on it
   const [reconnected, setReconnected] = useState(false);
@@ -199,12 +202,16 @@ export function CollectionSetup({
     onMutate: () => setError(null),
     onSuccess: (res) => {
       putCollection(res.collection);
-      setOpenId(res.collection.id);
+      // a big share takes a minute: you may have opened another one by now
+      if (openNow.current !== res.collection.id) return;
       setDetected(res);
       setStep('consoles');
       if (!res.available) setError(res.error ?? 'That folder can’t be read right now.');
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'That didn’t work.'),
+    onError: (err, id) => {
+      if (openNow.current === id)
+        setError(err instanceof Error ? err.message : 'That didn’t work.');
+    },
   });
 
   const edit = useMutation({
@@ -225,16 +232,19 @@ export function CollectionSetup({
       ),
   });
 
+  const follow = (started: GamesJob) => {
+    setJobId(started.job_id);
+    queryClient.setQueryData(['games', 'jobs', 'one', started.job_id], started);
+    setStep('index');
+  };
   const start = useMutation({
     mutationFn: (args: { id: number; folders?: string[] }) =>
       indexGamesCollection(args.id, args.folders),
     onMutate: () => setError(null),
     onSuccess: (started) => {
-      setJobId(started.job_id);
-      queryClient.setQueryData(['games', 'jobs', 'one', started.job_id], started);
       void queryClient.invalidateQueries({ queryKey: ['games', 'collections'] });
       void queryClient.invalidateQueries({ queryKey: ['games', 'jobs'] });
-      setStep('index');
+      follow(started);
     },
     onError: (err) => setError(err instanceof Error ? err.message : 'Couldn’t start indexing.'),
   });
@@ -397,7 +407,7 @@ export function CollectionSetup({
       ) : null}
 
       {step === 'consoles' && open ? (
-        detect.isPending ? (
+        detect.isPending && detect.variables === open.id ? (
           <Skeleton style={{ height: 200, borderRadius: 12 }} />
         ) : (
           <div className={styles.stack}>
@@ -472,7 +482,7 @@ export function CollectionSetup({
       {(step === 'index' || step === 'results') && open ? (
         job.data ? (
           <div className={styles.stack}>
-            <IndexJobPanel job={job.data} />
+            <IndexJobPanel job={job.data} onRetry={follow} />
             {step === 'results' ? (
               <div className={styles.row}>
                 <Button variant="primary" onClick={() => void navigate({ to: '/games/library' })}>

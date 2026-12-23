@@ -114,6 +114,7 @@ export function GameCompanyPage({ name }: { name: string }) {
     setDescExpanded(false);
     setLogoFailed(false);
     setParentLogoFailed(false);
+    setGetTarget(null);
   }, [name]);
 
   const detail = useQuery({
@@ -736,7 +737,7 @@ export function GameCompanyPage({ name }: { name: string }) {
 
               {data.igdb_error ? (
                 <Notice tone="warning">
-                  IGDB lookup returned an error ({data.igdb_error}) — showing local catalog matches.
+                  {data.igdb_error}, so these are only the matches in your own catalog.
                 </Notice>
               ) : null}
 
