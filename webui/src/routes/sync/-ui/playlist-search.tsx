@@ -3,6 +3,8 @@
  * playlist list carries it now, same markup, same .library-search styling.
  */
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 export function playlistNameMatches(names: readonly unknown[], query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
@@ -11,7 +13,10 @@ export function playlistNameMatches(names: readonly unknown[], query: string): b
 
 /** the empty-list line when the search, not the source, is what emptied it. */
 export function noMatchText(query: string): string {
-  return `No playlists match "${query.trim()}".`;
+  return i18nT('sync.playlist.noMatch', {
+    defaultValue: 'No playlists match "{{query}}".',
+    query: query.trim(),
+  });
 }
 
 export function PlaylistSearch({
@@ -30,6 +35,7 @@ export function PlaylistSearch({
   /** a leading glyph inside the box */
   icon?: React.ReactNode;
 }) {
+  const { t } = useTranslation();
   const own = Boolean(className);
   return (
     <div className={own ? className : 'library-search'}>
@@ -37,8 +43,8 @@ export function PlaylistSearch({
       <input
         type="search"
         className={own ? undefined : 'library-search-input'}
-        placeholder="Search playlists"
-        aria-label="Search playlists"
+        placeholder={t('sync.playlist.searchPlaylists', { defaultValue: 'Search playlists' })}
+        aria-label={t('sync.playlist.searchPlaylists', { defaultValue: 'Search playlists' })}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
@@ -51,7 +57,7 @@ export function PlaylistSearch({
         <button
           type="button"
           className={own ? undefined : 'library-search-clear'}
-          aria-label="Clear search"
+          aria-label={t('sync.playlist.clearSearch', { defaultValue: 'Clear search' })}
           onClick={() => onChange('')}
         >
           &times;

@@ -9,6 +9,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { BodyPortal } from '@/routes/artist-detail/-ui/portal';
 
 import type { ExplorerArtistSection } from '../-explorer.types';
@@ -28,10 +29,10 @@ import {
   type ExplorerWishlistFilters,
 } from '../-explorer.wishlist';
 
-const FILTER_LABELS: Record<string, string> = {
-  album: 'Albums',
-  ep: 'EPs',
-  single: 'Singles',
+const FILTER_LABELS: Record<string, () => string> = {
+  album: () => i18nT('sync.explorer.filterAlbums', { defaultValue: 'Albums' }),
+  ep: () => i18nT('sync.explorer.filterEps', { defaultValue: 'EPs' }),
+  single: () => i18nT('sync.explorer.filterSingles', { defaultValue: 'Singles' }),
 };
 
 type AlbumProgress = { status: 'waiting' | 'done' | 'error'; text: string };
@@ -53,6 +54,7 @@ export function ExplorerWishlistModal({
   onClose,
   onFinished,
 }: ExplorerWishlistModalProps) {
+  const { t } = useTranslation();
   const cards = useMemo(() => explorerWishlistCards(sections), [sections]);
   const [checked, setChecked] = useState(() => explorerWishlistDefaultChecked(cards));
   const [filters, setFilters] = useState<ExplorerWishlistFilters>(
@@ -101,7 +103,13 @@ export function ExplorerWishlistModal({
     setRunning(active);
     setProgress(
       Object.fromEntries(
-        active.map((card) => [card.albumId, { status: 'waiting', text: 'Waiting...' } as const]),
+        active.map((card) => [
+          card.albumId,
+          {
+            status: 'waiting',
+            text: t('sync.explorer.waiting', { defaultValue: 'Waiting...' }),
+          } as const,
+        ]),
       ),
     );
     setPhase('running');
@@ -117,7 +125,10 @@ export function ExplorerWishlistModal({
       } else if (update.status === 'error') {
         setProgress((current) => ({
           ...current,
-          [id]: { status: 'error', text: String(update.message ?? 'Error') },
+          [id]: {
+            status: 'error',
+            text: String(update.message ?? t('sync.explorer.error', { defaultValue: 'Error' })),
+          },
         }));
       }
     });
@@ -125,7 +136,13 @@ export function ExplorerWishlistModal({
     if (!alive.current) return;
     setTotalAdded(added);
     setPhase('done');
-    window.showToast?.(`Added ${added} tracks to wishlist`, 'success');
+    window.showToast?.(
+      t('sync.explorer.wishlistAddedToast', {
+        defaultValue: 'Added {{count}} tracks to wishlist',
+        count: added,
+      }),
+      'success',
+    );
     onFinished(added);
   }
 
@@ -139,9 +156,20 @@ export function ExplorerWishlistModal({
           <div className="discog-modal-hero" style={{ backgroundImage: `url('${heroImage}')` }}>
             <div className="discog-modal-hero-overlay" />
             <div className="discog-modal-hero-content">
-              <h2 className="discog-modal-title">Add to Wishlist</h2>
+              <h2 className="discog-modal-title">
+                {t('sync.explorer.addToWishlist', { defaultValue: 'Add to Wishlist' })}
+              </h2>
               <p className="discog-modal-artist">
-                {totals.artists} artist{totals.artists !== 1 ? 's' : ''} · {totals.albums} releases
+                {t('sync.explorer.artistCount', {
+                  count: totals.artists,
+                  defaultValue_one: '{{count}} artist',
+                  defaultValue_other: '{{count}} artists',
+                })}{' '}
+                ·{' '}
+                {t('sync.explorer.releaseCount', {
+                  defaultValue: '{{count}} releases',
+                  count: totals.albums,
+                })}
               </p>
             </div>
             <button type="button" className="discog-modal-close" onClick={onClose}>
@@ -160,7 +188,7 @@ export function ExplorerWishlistModal({
                     data-type={type}
                     onClick={() => toggleFilter(type)}
                   >
-                    {FILTER_LABELS[type]}
+                    {FILTER_LABELS[type]()}
                   </button>
                 ))}
               </div>
@@ -170,14 +198,14 @@ export function ExplorerWishlistModal({
                   className="discog-select-btn"
                   onClick={() => setAllChecked(true)}
                 >
-                  Select All
+                  {t('sync.explorer.selectAll', { defaultValue: 'Select All' })}
                 </button>
                 <button
                   type="button"
                   className="discog-select-btn"
                   onClick={() => setAllChecked(false)}
                 >
-                  Deselect
+                  {t('sync.explorer.deselect', { defaultValue: 'Deselect' })}
                 </button>
               </div>
             </div>
@@ -230,10 +258,17 @@ export function ExplorerWishlistModal({
                           {card.owned ? <span className="discog-card-status">✓</span> : null}
                         </div>
                         <div className="discog-card-info">
-                          <div className="discog-card-title">{card.album.title || 'Unknown'}</div>
+                          <div className="discog-card-title">
+                            {card.album.title ||
+                              t('sync.explorer.unknown', { defaultValue: 'Unknown' })}
+                          </div>
                           <div className="discog-card-meta">
                             {card.album.year ? `${card.album.year} · ` : ''}
-                            {card.typeLabel} · {card.album.track_count || '?'} tracks
+                            {card.typeLabel} ·{' '}
+                            {t('sync.explorer.trackCount', {
+                              defaultValue: '{{count}} tracks',
+                              count: card.album.track_count || '?',
+                            })}
                           </div>
                         </div>
                         <div className="discog-card-check" />
@@ -245,7 +280,10 @@ export function ExplorerWishlistModal({
           ) : (
             <div className="discog-progress" id="explorer-wishlist-progress">
               {running.map((card) => {
-                const state = progress[card.albumId] ?? { status: 'waiting', text: 'Waiting...' };
+                const state = progress[card.albumId] ?? {
+                  status: 'waiting',
+                  text: t('sync.explorer.waiting', { defaultValue: 'Waiting...' }),
+                };
                 return (
                   <div
                     key={card.albumId}
@@ -256,7 +294,10 @@ export function ExplorerWishlistModal({
                       {card.album.image_url ? <img src={card.album.image_url} alt="" /> : '♫'}
                     </div>
                     <div className="discog-prog-info">
-                      <div className="discog-prog-title">{card.album.title || 'Unknown'}</div>
+                      <div className="discog-prog-title">
+                        {card.album.title ||
+                          t('sync.explorer.unknown', { defaultValue: 'Unknown' })}
+                      </div>
                       <div className="discog-prog-status">{state.text}</div>
                     </div>
                     <div className="discog-prog-icon">
@@ -279,12 +320,14 @@ export function ExplorerWishlistModal({
               {phase === 'select'
                 ? footer.info
                 : phase === 'running'
-                  ? 'Processing...'
+                  ? t('sync.explorer.processing', { defaultValue: 'Processing...' })
                   : explorerWishlistDoneText(totalAdded)}
             </div>
             <div className="discog-footer-actions">
               <button type="button" className="discog-cancel-btn" onClick={onClose}>
-                {phase === 'done' ? 'Close' : 'Cancel'}
+                {phase === 'done'
+                  ? t('sync.explorer.close', { defaultValue: 'Close' })
+                  : t('sync.explorer.cancel', { defaultValue: 'Cancel' })}
               </button>
               {/* Static home: the submit button stays mounted through every
                   phase (disabled while running/done) so Cancel/Close never
@@ -294,7 +337,11 @@ export function ExplorerWishlistModal({
                 className="discog-submit-btn"
                 id="explorer-wishlist-submit"
                 disabled={phase !== 'select' || footer.disabled}
-                title={phase === 'running' ? 'Processing…' : undefined}
+                title={
+                  phase === 'running'
+                    ? t('sync.explorer.processingEllipsis', { defaultValue: 'Processing…' })
+                    : undefined
+                }
                 onClick={() => void submit()}
               >
                 <span className="discog-submit-icon">⬇</span>

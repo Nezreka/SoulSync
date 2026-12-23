@@ -14,6 +14,8 @@
  * Picking wrong does not fail loudly, it does the wrong thing successfully.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** One row as `/api/sync/history` returns it. */
 export interface SyncHistoryEntry {
   id: number;
@@ -42,12 +44,22 @@ export const SYNC_HISTORY_SOURCE_LABELS: Record<string, string> = {
   youtube: 'YouTube',
   tidal: 'Tidal',
   deezer: 'Deezer',
-  wishlist: 'Wishlist',
-  library: 'Library',
-  discover: 'Discover',
+  get wishlist() {
+    return i18nT('sync.history.sourceWishlist', { defaultValue: 'Wishlist' });
+  },
+  get library() {
+    return i18nT('sync.history.sourceLibrary', { defaultValue: 'Library' });
+  },
+  get discover() {
+    return i18nT('sync.history.sourceDiscover', { defaultValue: 'Discover' });
+  },
   listenbrainz: 'ListenBrainz',
-  spotify_public: 'Spotify Public',
-  mirrored: 'Mirrored',
+  get spotify_public() {
+    return i18nT('sync.history.sourceSpotifyPublic', { defaultValue: 'Spotify Public' });
+  },
+  get mirrored() {
+    return i18nT('sync.history.sourceMirrored', { defaultValue: 'Mirrored' });
+  },
 };
 
 /** Fallback mark for a row whose artwork failed or was never stored. */
@@ -95,7 +107,12 @@ export function syncHistorySourceTabs(
   const entries = Object.entries(stats ?? {}).filter(([, count]) => typeof count === 'number');
   const total = entries.reduce((sum, [, count]) => sum + count, 0);
   const tabs: SyncHistoryTab[] = [
-    { source: null, label: 'All', count: total, active: active === null },
+    {
+      source: null,
+      label: i18nT('sync.history.tabAll', { defaultValue: 'All' }),
+      count: total,
+      active: active === null,
+    },
   ];
   for (const [source, count] of [...entries].sort((a, b) => b[1] - a[1])) {
     tabs.push({
@@ -135,19 +152,50 @@ export interface SyncHistoryStat {
  * that was already complete reads as a failure when it was a no-op.
  */
 export function syncHistoryStats(entry: SyncHistoryEntry): SyncHistoryStat[] {
-  if (!entry.completed_at) return [{ kind: 'pending', label: 'In progress' }];
+  if (!entry.completed_at) {
+    return [
+      {
+        kind: 'pending',
+        label: i18nT('sync.history.inProgress', { defaultValue: 'In progress' }),
+      },
+    ];
+  }
   const stats: SyncHistoryStat[] = [];
   if ((entry.tracks_found ?? 0) > 0) {
-    stats.push({ kind: 'found', label: `${entry.tracks_found} found` });
+    stats.push({
+      kind: 'found',
+      label: i18nT('sync.history.countFound', {
+        count: entry.tracks_found ?? 0,
+        defaultValue: '{{count}} found',
+      }),
+    });
   }
   if ((entry.tracks_downloaded ?? 0) > 0) {
-    stats.push({ kind: 'downloaded', label: `${entry.tracks_downloaded} downloaded` });
+    stats.push({
+      kind: 'downloaded',
+      label: i18nT('sync.history.countDownloaded', {
+        count: entry.tracks_downloaded ?? 0,
+        defaultValue: '{{count}} downloaded',
+      }),
+    });
   }
   if ((entry.tracks_failed ?? 0) > 0) {
-    stats.push({ kind: 'failed', label: `${entry.tracks_failed} failed` });
+    stats.push({
+      kind: 'failed',
+      label: i18nT('sync.history.countFailed', {
+        count: entry.tracks_failed ?? 0,
+        defaultValue: '{{count}} failed',
+      }),
+    });
   }
   if (stats.length === 0) {
-    stats.push({ kind: 'found', label: `${entry.total_tracks ?? 0} in library` });
+    stats.push({
+      kind: 'found',
+      label: i18nT('sync.history.countInLibrary', {
+        count: entry.total_tracks ?? 0,
+        defaultValue: '{{count}} in library',
+      }),
+    });
   }
   return stats;
 }
@@ -240,7 +288,9 @@ export function syncHistoryResyncTracks(
         a && typeof a === 'object' ? asText((a as Record<string, unknown>).name) : asText(a),
       );
     } else {
-      artists = [asText(t.artists, 'Unknown Artist')];
+      artists = [
+        asText(t.artists, i18nT('sync.history.unknownArtist', { defaultValue: 'Unknown Artist' })),
+      ];
     }
     const album =
       t.album && typeof t.album === 'object'
@@ -291,8 +341,21 @@ export function syncHistoryProgress(state: unknown): SyncHistoryProgress {
     return {
       percent: 100,
       step:
-        `Sync complete — ${matched}/${total} matched, ${synced} synced` +
-        (folded > 0 ? `, ${folded} already on the playlist under another entry` : ''),
+        folded > 0
+          ? i18nT('sync.history.stepCompleteFolded', {
+              defaultValue:
+                'Sync complete — {{matched}}/{{total}} matched, {{synced}} synced, {{folded}} already on the playlist under another entry',
+              matched,
+              total,
+              synced,
+              folded,
+            })
+          : i18nT('sync.history.stepComplete', {
+              defaultValue: 'Sync complete — {{matched}}/{{total}} matched, {{synced}} synced',
+              matched,
+              total,
+              synced,
+            }),
       matched,
       failed,
       total,
@@ -300,12 +363,22 @@ export function syncHistoryProgress(state: unknown): SyncHistoryProgress {
     };
   }
   if (status === 'cancelled') {
-    return { percent: 0, step: 'Sync cancelled', matched, failed, total, phase: 'cancelled' };
+    return {
+      percent: 0,
+      step: i18nT('sync.history.stepCancelled', { defaultValue: 'Sync cancelled' }),
+      matched,
+      failed,
+      total,
+      phase: 'cancelled',
+    };
   }
   if (status === 'error') {
     return {
       percent: 0,
-      step: `Sync error: ${asText(s.error, 'Unknown')}`,
+      step: i18nT('sync.history.stepError', {
+        defaultValue: 'Sync error: {{error}}',
+        error: asText(s.error, i18nT('sync.history.unknown', { defaultValue: 'Unknown' })),
+      }),
       matched,
       failed,
       total,
@@ -314,11 +387,20 @@ export function syncHistoryProgress(state: unknown): SyncHistoryProgress {
   }
 
   const processed = matched + failed;
-  const step = asText(raw.current_step, 'Processing');
+  const step = asText(
+    raw.current_step,
+    i18nT('sync.history.processing', { defaultValue: 'Processing' }),
+  );
   const track = asText(raw.current_track);
   return {
     percent: total > 0 ? Math.round((processed / total) * 100) : 0,
-    step: track ? `${step} — ${track}` : step,
+    step: track
+      ? i18nT('sync.history.stepWithTrack', {
+          defaultValue: '{{step}} — {{track}}',
+          step,
+          track,
+        })
+      : step,
     matched,
     failed,
     total,

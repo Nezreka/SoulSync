@@ -22,6 +22,8 @@
 
 import type { CSSProperties } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { BeatportSlideAttributes } from './beatport-slider';
 
 /* ── Hero (86-103) ────────────────────────────────────────────────────────── */
@@ -51,6 +53,7 @@ export function heroSlideAttributes(track: HeroTrackLike): BeatportSlideAttribut
 }
 
 export function BeatportHeroSlide({ track }: { track: HeroTrackLike }) {
+  const { t } = useTranslation();
   return (
     <>
       <div className="beatport-rebuild-slide-background">
@@ -61,7 +64,9 @@ export function BeatportHeroSlide({ track }: { track: HeroTrackLike }) {
           <h2 className="beatport-rebuild-track-title">{track.title}</h2>
           <p className="beatport-rebuild-artist-name">{track.artist}</p>
           {/* 99: a fixed caption, not a field. */}
-          <p className="beatport-rebuild-album-name">New on Beatport</p>
+          <p className="beatport-rebuild-album-name">
+            {t('sync.beatport.newOnBeatport', { defaultValue: 'New on Beatport' })}
+          </p>
         </div>
       </div>
     </>
@@ -124,6 +129,7 @@ export function BeatportReleaseCard({
 
 /** 454-467: the filler carries real copy, unlike hype picks' bare icon. */
 export function BeatportReleasePlaceholder() {
+  const { t } = useTranslation();
   return (
     <div className="beatport-release-card beatport-release-placeholder">
       <div className="beatport-release-card-content">
@@ -131,8 +137,12 @@ export function BeatportReleasePlaceholder() {
           <div className="placeholder-icon">📀</div>
         </div>
         <div className="beatport-release-info">
-          <div className="beatport-release-title">More Releases</div>
-          <div className="beatport-release-artist">Coming Soon</div>
+          <div className="beatport-release-title">
+            {t('sync.beatport.moreReleases', { defaultValue: 'More Releases' })}
+          </div>
+          <div className="beatport-release-artist">
+            {t('sync.beatport.comingSoon', { defaultValue: 'Coming Soon' })}
+          </div>
           <div className="beatport-release-label">Beatport</div>
         </div>
       </div>
@@ -168,6 +178,7 @@ export function BeatportHypePickCard({
   release: ReleaseLike;
   onClick?: () => void;
 }) {
+  const { t } = useTranslation();
   const artworkUrl = release.image_url || '';
   return (
     <div
@@ -181,13 +192,23 @@ export function BeatportHypePickCard({
       <div className="beatport-hype-pick-card-content">
         <div className="beatport-hype-pick-artwork">
           {artworkUrl ? (
-            <img src={artworkUrl} alt={release.title || 'Release'} loading="lazy" />
+            <img
+              src={artworkUrl}
+              alt={release.title || t('sync.beatport.altRelease', { defaultValue: 'Release' })}
+              loading="lazy"
+            />
           ) : null}
         </div>
         <div className="beatport-hype-pick-info">
-          <div className="beatport-hype-pick-title">{release.title || 'Unknown Title'}</div>
-          <div className="beatport-hype-pick-artist">{release.artist || 'Unknown Artist'}</div>
-          <div className="beatport-hype-pick-label">{release.label || 'Hype Pick'}</div>
+          <div className="beatport-hype-pick-title">
+            {release.title || t('sync.beatport.unknownTitle', { defaultValue: 'Unknown Title' })}
+          </div>
+          <div className="beatport-hype-pick-artist">
+            {release.artist || t('sync.beatport.unknownArtist', { defaultValue: 'Unknown Artist' })}
+          </div>
+          <div className="beatport-hype-pick-label">
+            {release.label || t('sync.beatport.hypePick', { defaultValue: 'Hype Pick' })}
+          </div>
         </div>
       </div>
     </div>
@@ -229,6 +250,7 @@ export function BeatportChartCard({
   variant: 'chart' | 'dj';
   onClick?: () => void;
 }) {
+  const { t } = useTranslation();
   const property = variant === 'dj' ? '--dj-bg-image' : '--chart-bg-image';
   return (
     <div
@@ -238,8 +260,12 @@ export function BeatportChartCard({
       onClick={onClick}
     >
       <div className={`beatport-${variant}-card-content`}>
-        <div className={`beatport-${variant}-name`}>{chart.name || 'Unknown Chart'}</div>
-        <div className={`beatport-${variant}-creator`}>{chart.creator || 'Unknown Creator'}</div>
+        <div className={`beatport-${variant}-name`}>
+          {chart.name || t('sync.beatport.unknownChart', { defaultValue: 'Unknown Chart' })}
+        </div>
+        <div className={`beatport-${variant}-creator`}>
+          {chart.creator || t('sync.beatport.unknownCreator', { defaultValue: 'Unknown Creator' })}
+        </div>
       </div>
     </div>
   );

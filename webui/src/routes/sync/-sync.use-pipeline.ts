@@ -21,6 +21,8 @@
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { PipelineRunOptions } from './-sync.api';
 import type { MirroredPipelineState } from './-sync.pipeline';
 
@@ -105,7 +107,11 @@ export function useMirroredPipeline({ onState, reload }: UsePipelineOptions): Pi
           // A failed tick STOPS the poller — the vanilla does not retry (2520).
           stop(playlistId);
           window.showToast?.(
-            pipelineStatusErrorToast(err instanceof Error ? err.message : 'unknown error'),
+            pipelineStatusErrorToast(
+              err instanceof Error
+                ? err.message
+                : i18nT('sync.pipelineHook.unknownError', { defaultValue: 'unknown error' }),
+            ),
             'error',
           );
         }
@@ -130,14 +136,25 @@ export function useMirroredPipeline({ onState, reload }: UsePipelineOptions): Pi
         if (!alive.current) return;
         latest.current.onState(playlistId, data.state || PIPELINE_STARTING_STATE);
         window.showToast?.(
-          opts.refreshOnly ? `Refreshing ${name} from source` : pipelineStartedToast(name),
+          opts.refreshOnly
+            ? i18nT('sync.pipelineHook.refreshing', {
+                defaultValue: 'Refreshing {{name}} from source',
+                name,
+              })
+            : pipelineStartedToast(name),
           'success',
         );
         poll(playlistId, name);
       } catch (err) {
         if (!alive.current) return;
         window.showToast?.(
-          `Error: ${err instanceof Error ? err.message : 'unknown error'}`,
+          i18nT('sync.pipelineHook.errorToast', {
+            defaultValue: 'Error: {{message}}',
+            message:
+              err instanceof Error
+                ? err.message
+                : i18nT('sync.pipelineHook.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }

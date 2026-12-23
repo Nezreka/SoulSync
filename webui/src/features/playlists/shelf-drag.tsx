@@ -2,6 +2,8 @@
 
 import { useState, type DragEvent } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { droppedBeside, leads, tradesWith, type Placed } from './own-order';
 import s from './shelf-drag.module.css';
 
@@ -77,9 +79,11 @@ const PIN =
 
 /** before a pinned playlist's name */
 export function PinMark() {
+  const { t } = useTranslation();
+  const label = t('common.playlists.pinned', { defaultValue: 'Pinned' });
   return (
-    <svg className={s.pin} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Pinned">
-      <title>Pinned</title>
+    <svg className={s.pin} viewBox="0 0 24 24" fill="currentColor" role="img" aria-label={label}>
+      <title>{label}</title>
       <path d={PIN} />
     </svg>
   );

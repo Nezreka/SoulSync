@@ -24,6 +24,8 @@
  *     it is evidence the user has not finished pasting.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import {
   extractDeezerPlaylistId,
   extractITunesLinkId,
@@ -60,29 +62,34 @@ export interface UndetectedUrl {
 
 export type UrlDetection = DetectedUrl | UndetectedUrl;
 
-const NOTHING_PASTED = 'Paste a playlist link to get started.';
+const NOTHING_PASTED = () =>
+  i18nT('sync.urlDetect.nothingPasted', { defaultValue: 'Paste a playlist link to get started.' });
 
-const UNRECOGNISED =
-  'That link is not one we can read. Paste a playlist or album link from ' +
-  'Spotify, Apple Music, Deezer or YouTube.';
+const UNRECOGNISED = () =>
+  i18nT('sync.urlDetect.unrecognised', {
+    defaultValue:
+      'That link is not one we can read. Paste a playlist or album link from Spotify, Apple Music, Deezer or YouTube.',
+  });
 
 /**
  * A Deezer share link carries no id — it only exists behind a redirect the
  * browser cannot follow cross-origin. Naming the one step that fixes it beats
  * calling the user's own share button invalid.
  */
-const DEEZER_SHARE =
-  'That is a Deezer share link, which hides the playlist id behind a redirect. ' +
-  'Open it in a browser and paste the deezer.com/playlist/… address it lands on.';
+const DEEZER_SHARE = () =>
+  i18nT('sync.urlDetect.deezerShare', {
+    defaultValue:
+      'That is a Deezer share link, which hides the playlist id behind a redirect. Open it in a browser and paste the deezer.com/playlist/… address it lands on.',
+  });
 
 export function detectPlaylistUrl(raw: string): UrlDetection {
   const url = (raw || '').trim();
-  if (!url) return { source: null, error: NOTHING_PASTED };
+  if (!url) return { source: null, error: NOTHING_PASTED() };
 
   // Before the ordinary Deezer branch — a share link would otherwise fall all
   // the way through to "not recognised", which is the least useful thing we
   // could say about a link the user got from Deezer itself.
-  if (isDeezerShareUrl(url)) return { source: null, error: DEEZER_SHARE };
+  if (isDeezerShareUrl(url)) return { source: null, error: DEEZER_SHARE() };
 
   const spotify = extractSpotifyPublicId(url);
   if (spotify) {
@@ -103,7 +110,10 @@ export function detectPlaylistUrl(raw: string): UrlDetection {
     if (id) return { source: 'deezer', url, id };
     return {
       source: null,
-      error: 'That Deezer link has no playlist id. It should look like deezer.com/playlist/12345.',
+      error: i18nT('sync.urlDetect.deezerNoId', {
+        defaultValue:
+          'That Deezer link has no playlist id. It should look like deezer.com/playlist/12345.',
+      }),
     };
   }
 
@@ -116,11 +126,14 @@ export function detectPlaylistUrl(raw: string): UrlDetection {
   if (/(?:music\.)?youtube\.com|youtu\.be/i.test(url)) {
     return {
       source: null,
-      error: 'That is a YouTube link, but not a playlist one. Open the playlist and copy its URL.',
+      error: i18nT('sync.urlDetect.youtubeNotPlaylist', {
+        defaultValue:
+          'That is a YouTube link, but not a playlist one. Open the playlist and copy its URL.',
+      }),
     };
   }
 
-  return { source: null, error: UNRECOGNISED };
+  return { source: null, error: UNRECOGNISED() };
 }
 
 /** Narrowing helper, so call sites read as intent rather than as a null check. */
@@ -130,9 +143,15 @@ export function isDetected(d: UrlDetection): d is DetectedUrl {
 
 /** What each paste-a-link tab is called on screen. */
 export const DETECTED_SOURCE_TAB_LABELS: Readonly<Record<DetectedSource, string>> = {
-  spotify_public: 'Spotify Link',
-  itunes_link: 'iTunes Link',
-  deezer: 'Deezer Link',
+  get spotify_public() {
+    return i18nT('sync.urlDetect.tabSpotifyLink', { defaultValue: 'Spotify Link' });
+  },
+  get itunes_link() {
+    return i18nT('sync.urlDetect.tabItunesLink', { defaultValue: 'iTunes Link' });
+  },
+  get deezer() {
+    return i18nT('sync.urlDetect.tabDeezerLink', { defaultValue: 'Deezer Link' });
+  },
   youtube: 'YouTube',
 };
 
@@ -181,5 +200,9 @@ export function wrongTabError(url: string, thisSource: DetectedSource): string |
   if (detected.source === thisSource) return null;
   const service = DETECTED_SOURCE_SERVICE_LABELS[detected.source];
   const tab = DETECTED_SOURCE_TAB_LABELS[detected.source];
-  return `That is a ${service} link. Paste it on the ${tab} tab to load it.`;
+  return i18nT('sync.urlDetect.wrongTab', {
+    defaultValue: 'That is a {{service}} link. Paste it on the {{tab}} tab to load it.',
+    service,
+    tab,
+  });
 }

@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 
 import type { ExplorerArtist, ExplorerMeta, ExplorerMode, ExplorerTrack } from '../-explorer.types';
@@ -43,6 +44,7 @@ import { ExplorerWishlistModal } from './explorer-wishlist-modal';
 export const EXPLORER_PLAYLISTS_QUERY_KEY = ['playlist-explorer', 'mirrored-playlists'];
 
 export function ExplorerPage() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   useReactPageShell('playlist-explorer');
 
@@ -143,7 +145,10 @@ export function ExplorerPage() {
 
   async function buildTree() {
     if (selectedPlaylistId === null) {
-      window.showToast?.('Select a playlist first', 'error');
+      window.showToast?.(
+        t('sync.explorer.selectPlaylistFirst', { defaultValue: 'Select a playlist first' }),
+        'error',
+      );
       return;
     }
     if (building) return;
@@ -156,7 +161,10 @@ export function ExplorerPage() {
     setExpandedTracks({});
     setAddedAlbums(new Set());
     resetZoom();
-    setProgress({ pct: 0, text: 'Building tree...' });
+    setProgress({
+      pct: 0,
+      text: t('sync.explorer.buildingTree', { defaultValue: 'Building tree...' }),
+    });
 
     let total = 0;
     try {
@@ -176,7 +184,13 @@ export function ExplorerPage() {
       refreshPlaylists();
       scheduleRedraw({ animate: true, delayMs: CONNECTION_BUILD_DELAY_MS });
     } catch (error) {
-      window.showToast?.(`Explorer: ${(error as Error)?.message}`, 'error');
+      window.showToast?.(
+        t('sync.explorer.explorerError', {
+          defaultValue: 'Explorer: {{message}}',
+          message: (error as Error)?.message ?? '',
+        }),
+        'error',
+      );
       setMeta(null);
       setProgress(null);
     } finally {
@@ -201,11 +215,17 @@ export function ExplorerPage() {
 
   function openWishlist() {
     if (selectedAlbums.size === 0) {
-      window.showToast?.('No albums selected', 'error');
+      window.showToast?.(
+        t('sync.explorer.noAlbumsSelected', { defaultValue: 'No albums selected' }),
+        'error',
+      );
       return;
     }
     if (wishlistSections.length === 0) {
-      window.showToast?.('No valid albums selected', 'error');
+      window.showToast?.(
+        t('sync.explorer.noValidAlbumsSelected', { defaultValue: 'No valid albums selected' }),
+        'error',
+      );
       return;
     }
     setWishlistOpen(true);
@@ -242,11 +262,16 @@ export function ExplorerPage() {
               >
                 <path d="M15 5l-7 7 7 7" />
               </svg>
-              Playlists
+              {t('sync.explorer.backToPlaylists', { defaultValue: 'Playlists' })}
             </button>
-            <h1 className="pgf-title">Playlist Explorer</h1>
+            <h1 className="pgf-title">
+              {t('sync.explorer.pageTitle', { defaultValue: 'Playlist Explorer' })}
+            </h1>
             <p className="pgf-status">
-              Pick a mirrored playlist and see the albums and discographies behind it
+              {t('sync.explorer.pageSubtitle', {
+                defaultValue:
+                  'Pick a mirrored playlist and see the albums and discographies behind it',
+              })}
             </p>
           </div>
         </header>

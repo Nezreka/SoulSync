@@ -2,10 +2,13 @@
 
 import { useQuery } from '@tanstack/react-query';
 
+import { useTranslation } from '@/i18n';
+
 import s from './smart-line.module.css';
 import { fetchSmart, fetchSmartOptions, specInWords } from './smart-playlists';
 
 export function SmartLine({ playlistId, onEdit }: { playlistId: number; onEdit?: () => void }) {
+  const { t } = useTranslation();
   const smart = useQuery({
     queryKey: ['smart-playlist', playlistId, 'line'],
     queryFn: () => fetchSmart(playlistId),
@@ -22,12 +25,15 @@ export function SmartLine({ playlistId, onEdit }: { playlistId: number; onEdit?:
       <p>
         {specInWords(rules, options.data)}
         <span className={problem ? s.problem : s.state}>
-          {problem ?? (live ? 'Keeps itself up to date' : 'Stays as it is')}
+          {problem ??
+            (live
+              ? t('sync.smart.keptUpToDate', { defaultValue: 'Keeps itself up to date' })
+              : t('sync.smart.staysAsIs', { defaultValue: 'Stays as it is' }))}
         </span>
       </p>
       {onEdit ? (
         <button type="button" onClick={onEdit}>
-          Edit rules
+          {t('sync.smart.editRules', { defaultValue: 'Edit rules' })}
         </button>
       ) : null}
     </div>

@@ -33,6 +33,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import {
   AUTO_SYNC_WEEKDAYS,
   AUTO_SYNC_WEEKDAY_LABELS,
@@ -149,6 +151,7 @@ export function AutoSyncWeeklyEditor({
   onUnschedule,
   onClose,
 }: AutoSyncWeeklyEditorProps) {
+  const { t } = useTranslation();
   /**
    * Escape dismisses THIS popover, not the modal behind it.
    *
@@ -187,14 +190,14 @@ export function AutoSyncWeeklyEditor({
         }}
       >
         <div className="auto-sync-weekly-editor-head">
-          <h4>Weekly schedule</h4>
+          <h4>{t('sync.autosync.weeklySchedule', { defaultValue: 'Weekly schedule' })}</h4>
           <button type="button" className="auto-sync-close" onClick={onClose}>
             &times;
           </button>
         </div>
         <div className="auto-sync-weekly-editor-playlist">{playlistName}</div>
         <div className="auto-sync-weekly-editor-section">
-          <label>Days</label>
+          <label>{t('sync.autosync.days', { defaultValue: 'Days' })}</label>
           <div className="auto-sync-weekly-editor-days">
             {AUTO_SYNC_WEEKDAYS.map((day) => (
               <button
@@ -211,7 +214,9 @@ export function AutoSyncWeeklyEditor({
           </div>
         </div>
         <div className="auto-sync-weekly-editor-section">
-          <label htmlFor="auto-sync-weekly-time">Time</label>
+          <label htmlFor="auto-sync-weekly-time">
+            {t('sync.autosync.time', { defaultValue: 'Time' })}
+          </label>
           <input
             type="time"
             id="auto-sync-weekly-time"
@@ -230,7 +235,9 @@ export function AutoSyncWeeklyEditor({
         <div className="auto-sync-weekly-editor-section">
           {tzOpen ? (
             <>
-              <label htmlFor="auto-sync-weekly-tz">Timezone</label>
+              <label htmlFor="auto-sync-weekly-tz">
+                {t('sync.autosync.timezone', { defaultValue: 'Timezone' })}
+              </label>
               <input
                 type="text"
                 id="auto-sync-weekly-tz"
@@ -244,28 +251,35 @@ export function AutoSyncWeeklyEditor({
                 className={`auto-sync-weekly-editor-hint${tzValid ? '' : ' auto-sync-tz-bad'}`}
               >
                 {tzValid
-                  ? 'e.g. America/Los_Angeles, Europe/London, Asia/Tokyo'
-                  : `"${draft.tz}" is not a timezone this system knows. The schedule would never run at the hour you meant.`}
+                  ? t('sync.autosync.timezoneHint', {
+                      defaultValue: 'e.g. America/Los_Angeles, Europe/London, Asia/Tokyo',
+                    })
+                  : t('sync.autosync.timezoneInvalid', {
+                      defaultValue:
+                        '"{{tz}}" is not a timezone this system knows. The schedule would never run at the hour you meant.',
+                      tz: draft.tz,
+                    })}
               </small>
             </>
           ) : (
             <button type="button" className="auto-sync-tz-summary" onClick={() => setTzOpen(true)}>
-              Runs in <b>{draft.tz}</b> · change
+              {t('sync.autosync.runsIn', { defaultValue: 'Runs in' })} <b>{draft.tz}</b> ·{' '}
+              {t('sync.autosync.change', { defaultValue: 'change' })}
             </button>
           )}
         </div>
         <div className="auto-sync-weekly-editor-actions">
           {hasExisting ? (
             <button type="button" className="auto-sync-weekly-editor-delete" onClick={onUnschedule}>
-              Unschedule
+              {t('sync.autosync.unschedule', { defaultValue: 'Unschedule' })}
             </button>
           ) : null}
           <div className="auto-sync-weekly-editor-actions-right">
             <button type="button" className="auto-sync-weekly-editor-cancel" onClick={onClose}>
-              Cancel
+              {t('sync.autosync.cancel', { defaultValue: 'Cancel' })}
             </button>
             <button type="button" className="auto-sync-weekly-editor-save" onClick={onSave}>
-              Save
+              {t('sync.autosync.save', { defaultValue: 'Save' })}
             </button>
           </div>
         </div>
@@ -298,6 +312,7 @@ export function AutoSyncWeeklyBoard({
   now,
   actions,
 }: AutoSyncWeeklyBoardProps) {
+  const { t } = useTranslation();
   const [filter, setFilter] = useState('');
   const [expandedKinds, setExpandedKinds] = useState<Set<string>>(() => new Set());
   const [draft, setDraft] = useState<AutoSyncWeeklyDraft | null>(null);
@@ -331,11 +346,18 @@ export function AutoSyncWeeklyBoard({
     if (hourly) {
       return {
         stateClass: 'scheduled-elsewhere',
-        assigned: `Hourly (${autoSyncIntervalLabel(hourly.hours).toLowerCase()})`,
+        assigned: t('sync.autosync.hourlyWithInterval', {
+          defaultValue: 'Hourly ({{interval}})',
+          interval: autoSyncIntervalLabel(hourly.hours).toLowerCase(),
+        }),
         active: true,
       };
     }
-    return { stateClass: '', assigned: 'Unscheduled', active: false };
+    return {
+      stateClass: '',
+      assigned: t('sync.autosync.unscheduled', { defaultValue: 'Unscheduled' }),
+      active: false,
+    };
   };
 
   const draftPlaylist = draft
@@ -345,8 +367,13 @@ export function AutoSyncWeeklyBoard({
   return (
     <>
       <AutoSyncBoardIntro
-        heading="Drag a playlist onto the day it should sync"
-        blurb="Each placement creates a weekly-time schedule. Click a card to edit time, additional days, or timezone."
+        heading={t('sync.autosync.weeklyBoardHeading', {
+          defaultValue: 'Drag a playlist onto the day it should sync',
+        })}
+        blurb={t('sync.autosync.weeklyBoardBlurb', {
+          defaultValue:
+            'Each placement creates a weekly-time schedule. Click a card to edit time, additional days, or timezone.',
+        })}
       />
       <div className="auto-sync-body">
         <AutoSyncSidebar
@@ -363,7 +390,12 @@ export function AutoSyncWeeklyBoard({
             // scheduled card's click already opens the same draft. The
             // schedulable re-check mirrors the drop handler's.
             if (!autoSyncCanSchedulePlaylist(playlist)) {
-              window.showToast?.('That playlist source cannot be refreshed by Auto-Sync.', 'info');
+              window.showToast?.(
+                t('sync.autosync.sourceCannotRefresh', {
+                  defaultValue: 'That playlist source cannot be refreshed by Auto-Sync.',
+                }),
+                'info',
+              );
               return;
             }
             setDraft(
@@ -381,10 +413,13 @@ export function AutoSyncWeeklyBoard({
               <AutoSyncLane
                 key={day}
                 title={AUTO_SYNC_WEEKDAY_LABELS[day]}
-                subtitle="Weekly"
+                subtitle={t('sync.autosync.weekly', { defaultValue: 'Weekly' })}
                 count={cards.length || null}
                 dataAttrs={{ 'data-day': day }}
-                hint={`Drag a playlist here to sync every ${AUTO_SYNC_WEEKDAY_LABELS[day]}`}
+                hint={t('sync.autosync.weeklyLaneHint', {
+                  defaultValue: 'Drag a playlist here to sync every {{day}}',
+                  day: AUTO_SYNC_WEEKDAY_LABELS[day],
+                })}
                 onDropPlaylist={(playlistId) => {
                   // 2153-2158. A source that cannot be refreshed is refused
                   // here rather than at the sidebar, because the card is
@@ -395,7 +430,9 @@ export function AutoSyncWeeklyBoard({
                   const playlist = playlists.find((p) => parseInt(String(p.id), 10) === playlistId);
                   if (!playlist || !autoSyncCanSchedulePlaylist(playlist)) {
                     window.showToast?.(
-                      'That playlist source cannot be refreshed by Auto-Sync.',
+                      t('sync.autosync.sourceCannotRefresh', {
+                        defaultValue: 'That playlist source cannot be refreshed by Auto-Sync.',
+                      }),
                       'info',
                     );
                     return;
@@ -417,7 +454,9 @@ export function AutoSyncWeeklyBoard({
                       history={runHistory}
                       actions={actions}
                       extraClass="auto-sync-weekly-card"
-                      unscheduleTitle="Remove this weekly schedule"
+                      unscheduleTitle={t('sync.autosync.removeWeeklySchedule', {
+                        defaultValue: 'Remove this weekly schedule',
+                      })}
                       onCardClick={() => {
                         setDraft(
                           autoSyncWeeklyEditorDraft(
@@ -450,7 +489,12 @@ export function AutoSyncWeeklyBoard({
           onSave={() => {
             // 2218-2227. An empty day set is refused rather than saved.
             if (!draft.days.length) {
-              window.showToast?.('Pick at least one day for the weekly schedule.', 'error');
+              window.showToast?.(
+                t('sync.autosync.pickAtLeastOneDay', {
+                  defaultValue: 'Pick at least one day for the weekly schedule.',
+                }),
+                'error',
+              );
               return;
             }
             actions.onSave(draft);

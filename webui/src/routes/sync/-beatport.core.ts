@@ -7,6 +7,8 @@
  * blunt or lossy, that is recorded on the function rather than smoothed over.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /* ── Text ─────────────────────────────────────────────────────────────────── */
 
 /**
@@ -196,8 +198,16 @@ export const BEATPORT_SLIDERS: Readonly<Record<string, BeatportSliderConfig>> = 
     padsLastSlide: false,
     onFailure: 'keep-static-markup',
     marksLoadedBeforeFetch: true,
-    loadingTitle: '🎯 Loading Fresh Beatport Tracks...',
-    loadingSubtitle: 'Fetching the latest music from Beatport',
+    get loadingTitle() {
+      return i18nT('sync.beatport.heroLoadingTitle', {
+        defaultValue: '🎯 Loading Fresh Beatport Tracks...',
+      });
+    },
+    get loadingSubtitle() {
+      return i18nT('sync.beatport.heroLoadingSubtitle', {
+        defaultValue: 'Fetching the latest music from Beatport',
+      });
+    },
     loadingHeadingLevel: 'h2',
     sectionHeading: null,
   },
@@ -209,12 +219,26 @@ export const BEATPORT_SLIDERS: Readonly<Record<string, BeatportSliderConfig>> = 
     padsLastSlide: true,
     onFailure: 'error-block',
     marksLoadedBeforeFetch: false,
-    loadingTitle: '📀 Loading New Releases...',
-    loadingSubtitle: 'Fetching the latest albums and EPs',
+    get loadingTitle() {
+      return i18nT('sync.beatport.releasesLoadingTitle', {
+        defaultValue: '📀 Loading New Releases...',
+      });
+    },
+    get loadingSubtitle() {
+      return i18nT('sync.beatport.releasesLoadingSubtitle', {
+        defaultValue: 'Fetching the latest albums and EPs',
+      });
+    },
     loadingHeadingLevel: 'h3',
     sectionHeading: {
-      title: '🆕 New Releases',
-      subtitle: 'Latest albums and EPs from Beatport',
+      get title() {
+        return i18nT('sync.beatport.releasesTitle', { defaultValue: '🆕 New Releases' });
+      },
+      get subtitle() {
+        return i18nT('sync.beatport.releasesSubtitle', {
+          defaultValue: 'Latest albums and EPs from Beatport',
+        });
+      },
     },
   },
   hypePicks: {
@@ -225,12 +249,26 @@ export const BEATPORT_SLIDERS: Readonly<Record<string, BeatportSliderConfig>> = 
     padsLastSlide: true,
     onFailure: 'error-block',
     marksLoadedBeforeFetch: false,
-    loadingTitle: '🔥 Loading Hype Picks...',
-    loadingSubtitle: 'Fetching the hottest trending tracks',
+    get loadingTitle() {
+      return i18nT('sync.beatport.hypePicksLoadingTitle', {
+        defaultValue: '🔥 Loading Hype Picks...',
+      });
+    },
+    get loadingSubtitle() {
+      return i18nT('sync.beatport.hypePicksLoadingSubtitle', {
+        defaultValue: 'Fetching the hottest trending tracks',
+      });
+    },
     loadingHeadingLevel: 'h3',
     sectionHeading: {
-      title: '🔥 Hype Picks',
-      subtitle: 'Editor selected trending tracks from Beatport',
+      get title() {
+        return i18nT('sync.beatport.hypePicksTitle', { defaultValue: '🔥 Hype Picks' });
+      },
+      get subtitle() {
+        return i18nT('sync.beatport.hypePicksSubtitle', {
+          defaultValue: 'Editor selected trending tracks from Beatport',
+        });
+      },
     },
   },
   charts: {
@@ -241,12 +279,26 @@ export const BEATPORT_SLIDERS: Readonly<Record<string, BeatportSliderConfig>> = 
     padsLastSlide: false,
     onFailure: 'nothing',
     marksLoadedBeforeFetch: false,
-    loadingTitle: '📊 Loading Featured Charts...',
-    loadingSubtitle: 'Fetching top chart collections',
+    get loadingTitle() {
+      return i18nT('sync.beatport.chartsLoadingTitle', {
+        defaultValue: '📊 Loading Featured Charts...',
+      });
+    },
+    get loadingSubtitle() {
+      return i18nT('sync.beatport.chartsLoadingSubtitle', {
+        defaultValue: 'Fetching top chart collections',
+      });
+    },
     loadingHeadingLevel: 'h3',
     sectionHeading: {
-      title: '🔥 Featured Charts',
-      subtitle: 'Top chart collections from Beatport creators',
+      get title() {
+        return i18nT('sync.beatport.chartsTitle', { defaultValue: '🔥 Featured Charts' });
+      },
+      get subtitle() {
+        return i18nT('sync.beatport.chartsSubtitle', {
+          defaultValue: 'Top chart collections from Beatport creators',
+        });
+      },
     },
   },
   dj: {
@@ -257,12 +309,26 @@ export const BEATPORT_SLIDERS: Readonly<Record<string, BeatportSliderConfig>> = 
     padsLastSlide: false,
     onFailure: 'nothing',
     marksLoadedBeforeFetch: false,
-    loadingTitle: '🎧 Loading DJ Charts...',
-    loadingSubtitle: 'Fetching curated DJ selections',
+    get loadingTitle() {
+      return i18nT('sync.beatport.djLoadingTitle', {
+        defaultValue: '🎧 Loading DJ Charts...',
+      });
+    },
+    get loadingSubtitle() {
+      return i18nT('sync.beatport.djLoadingSubtitle', {
+        defaultValue: 'Fetching curated DJ selections',
+      });
+    },
     loadingHeadingLevel: 'h3',
     sectionHeading: {
-      title: '🎧 DJ Charts',
-      subtitle: 'Curated charts from top DJs and artists',
+      get title() {
+        return i18nT('sync.beatport.djTitle', { defaultValue: '🎧 DJ Charts' });
+      },
+      get subtitle() {
+        return i18nT('sync.beatport.djSubtitle', {
+          defaultValue: 'Curated charts from top DJs and artists',
+        });
+      },
     },
   },
 };

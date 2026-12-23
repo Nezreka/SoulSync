@@ -1,5 +1,7 @@
 /** the service a playlist comes from won't hand it over any more */
 
+import { useTranslation } from '@/i18n';
+
 import { myPermissions } from '../../platform/shell/my-permissions';
 import styles from './source-problem.module.css';
 
@@ -27,6 +29,7 @@ export function SourceProblemNote({
   /** looks again now. left out where there's nothing to press */
   onRefresh?: () => void;
 }) {
+  const { t } = useTranslation();
   if (!problem) return null;
   const signedOut = problem.kind === 'signed_out';
   const act = signedOut ? signInAgain : onRefresh;
@@ -38,7 +41,9 @@ export function SourceProblemNote({
       </div>
       {onRefresh && act ? (
         <button type="button" className={styles.act} onClick={act}>
-          {signedOut ? 'Sign in' : 'Refresh'}
+          {signedOut
+            ? t('common.sourceProblem.signIn', { defaultValue: 'Sign in' })
+            : t('common.sourceProblem.refresh', { defaultValue: 'Refresh' })}
         </button>
       ) : null}
     </div>

@@ -29,6 +29,8 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { BeatportGenre } from '../-beatport.api';
 import type { BeatportDownloadEnv } from '../-beatport.downloads';
 import type { BeatportListRequest } from '../-beatport.lists';
@@ -48,6 +50,7 @@ import { GenrePage } from './genre-page';
 import { useImporter } from './use-importer';
 
 export function BeatportTab() {
+  const { t } = useTranslation();
   /**
    * every chart-type list imports into SoulSync and lands on it (a release
    * still opens its album download). the importer changes every render; the
@@ -69,7 +72,13 @@ export function BeatportTab() {
       openList: (request: BeatportListRequest) => {
         const key = request.ref || request.url;
         if (!key) {
-          window.showToast?.(`No link for ${request.label}`, 'error');
+          window.showToast?.(
+            i18nT('sync.beatport.noLinkFor', {
+              defaultValue: 'No link for {{label}}',
+              label: request.label,
+            }),
+            'error',
+          );
           return;
         }
         void importerRef.current.importOrOpen({
@@ -122,25 +131,41 @@ export function BeatportTab() {
             onClick={() => setBrowsingGenres(true)}
           >
             <span className="beatport-nav-icon genre-icon" />
-            <span className="beatport-nav-text">Browse by Genre</span>
+            <span className="beatport-nav-text">
+              {t('sync.genre.browseByGenre', { defaultValue: 'Browse by Genre' })}
+            </span>
           </button>
           <button
             type="button"
             className="beatport-nav-button"
             id="beatport-top100-btn"
-            onClick={() => env.openList?.({ ref: 'top-100', label: 'Beatport Top 100' })}
+            onClick={() =>
+              env.openList?.({
+                ref: 'top-100',
+                label: t('sync.beatport.top100Label', { defaultValue: 'Beatport Top 100' }),
+              })
+            }
           >
             <span className="beatport-nav-icon top100-icon" />
-            <span className="beatport-nav-text">Beatport Top 100</span>
+            <span className="beatport-nav-text">
+              {t('sync.beatport.top100Label', { defaultValue: 'Beatport Top 100' })}
+            </span>
           </button>
           <button
             type="button"
             className="beatport-nav-button"
             id="hype-top100-btn"
-            onClick={() => env.openList?.({ ref: 'hype-100', label: 'Hype Top 100' })}
+            onClick={() =>
+              env.openList?.({
+                ref: 'hype-100',
+                label: t('sync.beatport.hype100Label', { defaultValue: 'Hype Top 100' }),
+              })
+            }
           >
             <span className="beatport-nav-icon hype-icon" />
-            <span className="beatport-nav-text">Hype Top 100</span>
+            <span className="beatport-nav-text">
+              {t('sync.beatport.hype100Label', { defaultValue: 'Hype Top 100' })}
+            </span>
           </button>
         </div>
       </div>

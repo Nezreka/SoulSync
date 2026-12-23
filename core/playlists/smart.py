@@ -338,9 +338,11 @@ def songs_named(db: Any, ids: List[int], profile_id: int) -> List[Dict[str, Any]
 def about() -> Dict[str, Any]:
     """the fields, how each may be asked and what may pick the songs, so the
     editor and the checks here can't disagree"""
-    return {"fields": [{"id": f, "label": label, "kind": kind, "unit": unit, "ops": list(R.OPS[kind])}
+    from core.i18n import tr
+
+    return {"fields": [{"id": f, "label": tr(f"sync.smart.fieldLabels.{f}"), "kind": kind, "unit": unit, "ops": list(R.OPS[kind])}
                        for f, (label, kind, unit) in R.FIELDS.items()],
-            "sorts": [{"id": k, "label": v} for k, v in R.SORTS.items()],
+            "sorts": [{"id": k, "label": tr(f"sync.smart.sortLabels.{k}")} for k, v in R.SORTS.items()],
             "limits": {"rules": R.MAX_RULES, "seeds": R.MAX_SEEDS, "songs": R.MAX_LENGTH, "default": R.DEFAULT_LENGTH}}
 
 

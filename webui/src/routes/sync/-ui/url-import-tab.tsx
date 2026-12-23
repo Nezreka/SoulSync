@@ -27,6 +27,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ImportSpec } from '../-sync.importer';
 import type { SourceVerticalConfig } from '../-sync.sources';
 import type { UrlTabPlaylist } from '../-sync.url-tabs';
@@ -238,6 +240,7 @@ function LinkTabShell({
   isAlreadyLoaded: (url: string) => UrlTabPlaylist | undefined;
   historyOps: ReturnType<typeof useUrlHistory>;
 }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   return (
     <div>
@@ -247,7 +250,7 @@ function LinkTabShell({
         placeholder={chrome.placeholder}
         buttonLabel={chrome.buttonLabel}
         busy={busy}
-        busyLabel={busyLabel || 'Loading...'}
+        busyLabel={busyLabel || t('sync.import.loading', { defaultValue: 'Loading...' })}
         value={input}
         onChange={setInput}
         onSubmit={() => parse(input.trim())}
@@ -291,7 +294,11 @@ function LinkTabShell({
                   key={String(spec.sourceId)}
                   id={`${chrome.cardIdPrefix}-${String(spec.sourceId)}`}
                   name={asString(p.name)}
-                  meta={`${trackCount} track${trackCount === 1 ? '' : 's'}`}
+                  meta={t('sync.import.trackCount', {
+                    count: trackCount,
+                    defaultValue_one: '{{count}} track',
+                    defaultValue_other: '{{count}} tracks',
+                  })}
                   artUrl={playlistArtUrl(p)}
                   glyph={cardIcon(p)}
                   badge={typeBadge?.(p).text}
@@ -335,6 +342,7 @@ export function DeezerLinkTab({
   pendingUrl?: string;
   onPendingConsumed?: () => void;
 } = {}) {
+  const { t } = useTranslation();
   const importer = useImporter();
   // Survives leaving /sync — see useRememberedPlaylists.
   const [playlists, setPlaylists] = useRememberedPlaylists(urlTabCacheKey('deezer'));
@@ -368,7 +376,9 @@ export function DeezerLinkTab({
       // inside a small button is easy to miss, and this wait is minutes long.
       // Same overlay the Deezer ACCOUNT tab already uses for the identical
       // wait, so the two paths now look the same.
-      const label = 'Loading Deezer playlist';
+      const label = t('sync.import.loadingDeezerPlaylist', {
+        defaultValue: 'Loading Deezer playlist',
+      });
       window.showLoadingOverlay?.(`${label}...`);
       // Only ever rewrites TEXT, so if the frames never arrive (older server,
       // socket down) the load still completes normally and the overlay still
@@ -392,7 +402,13 @@ export function DeezerLinkTab({
         await importer.importOrOpen(deezerLinkSpec(playlist, rawUrl));
       } catch (error) {
         window.showToast?.(
-          `Error loading Deezer playlist: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.import.errorLoadingDeezer', {
+            defaultValue: 'Error loading Deezer playlist: {{error}}',
+            error:
+              error instanceof Error
+                ? error.message
+                : t('sync.import.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       } finally {
@@ -402,7 +418,7 @@ export function DeezerLinkTab({
         setBusy(false);
       }
     },
-    [historyOps, importer],
+    [historyOps, importer, t],
   );
 
   usePendingUrl(pendingUrl, parse, onPendingConsumed);
@@ -413,10 +429,14 @@ export function DeezerLinkTab({
         historySource: 'deezer',
         inputId: 'deezer-url-input',
         buttonId: 'deezer-parse-btn',
-        placeholder: 'Paste Deezer Playlist URL...',
-        buttonLabel: 'Load Playlist',
+        placeholder: t('sync.import.deezerPlaceholder', {
+          defaultValue: 'Paste Deezer Playlist URL...',
+        }),
+        buttonLabel: t('sync.import.loadPlaylist', { defaultValue: 'Load Playlist' }),
         containerId: 'deezer-playlist-container',
-        emptyPlaceholder: 'Paste a Deezer playlist URL above to get started.',
+        emptyPlaceholder: t('sync.import.deezerEmpty', {
+          defaultValue: 'Paste a Deezer playlist URL above to get started.',
+        }),
         cardIdPrefix: 'deezer-card',
         cardClassName: 'deezer-playlist-card',
       }}
@@ -490,6 +510,7 @@ function PublicLinkTab({
   typeBadge: (p: UrlTabPlaylist) => { text: string; color: string };
 }) {
   const importer = useImporter();
+  const { t } = useTranslation();
   const [playlists, setPlaylists] = useRememberedPlaylists(urlTabCacheKey(chrome.historySource));
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -527,7 +548,13 @@ function PublicLinkTab({
       try {
         const result = await callParse(url);
         if (result.error) {
-          window.showToast?.(`Error: ${asString(result.error)}`, 'error');
+          window.showToast?.(
+            t('sync.import.errorGeneric', {
+              defaultValue: 'Error: {{error}}',
+              error: asString(result.error),
+            }),
+            'error',
+          );
           return;
         }
         const same = playlistsRef.current.find(
@@ -543,14 +570,21 @@ function PublicLinkTab({
         await importer.importOrOpen(specOf(result));
       } catch (error) {
         window.showToast?.(
-          `Error parsing ${errorNoun} URL: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.import.errorParsingUrl', {
+            defaultValue: 'Error parsing {{source}} URL: {{error}}',
+            source: errorNoun,
+            error:
+              error instanceof Error
+                ? error.message
+                : t('sync.import.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       } finally {
         setBusy(false);
       }
     },
-    [historyOps, validateError, loadedFor, callParse, errorNoun, importer, specOf],
+    [historyOps, validateError, loadedFor, callParse, errorNoun, importer, specOf, t],
   );
 
   usePendingUrl(pendingUrl, parse, onPendingConsumed);
@@ -580,6 +614,7 @@ export function SpotifyPublicTab(
     onPendingConsumed?: () => void;
   } = {},
 ) {
+  const { t } = useTranslation();
   return (
     <PublicLinkTab
       {...props}
@@ -587,11 +622,15 @@ export function SpotifyPublicTab(
         historySource: 'spotify-public',
         inputId: 'spotify-public-url-input',
         buttonId: 'spotify-public-parse-btn',
-        placeholder: 'Paste Spotify Playlist or Album URL...',
-        buttonLabel: 'Load',
+        placeholder: t('sync.import.spotifyPublicPlaceholder', {
+          defaultValue: 'Paste Spotify Playlist or Album URL...',
+        }),
+        buttonLabel: t('sync.import.load', { defaultValue: 'Load' }),
         containerId: 'spotify-public-playlist-container',
-        emptyPlaceholder:
-          'Paste a Spotify playlist or album URL above to load tracks without needing Spotify API credentials.',
+        emptyPlaceholder: t('sync.import.spotifyPublicEmpty', {
+          defaultValue:
+            'Paste a Spotify playlist or album URL above to load tracks without needing Spotify API credentials.',
+        }),
         cardIdPrefix: 'spotify-public-card',
         cardClassName: 'spotify-public-card',
       }}
@@ -614,6 +653,7 @@ export function ITunesLinkTab(
     onPendingConsumed?: () => void;
   } = {},
 ) {
+  const { t } = useTranslation();
   return (
     <PublicLinkTab
       {...props}
@@ -621,10 +661,14 @@ export function ITunesLinkTab(
         historySource: 'itunes-link',
         inputId: 'itunes-link-url-input',
         buttonId: 'itunes-link-parse-btn',
-        placeholder: 'Paste iTunes or Apple Music Album/Track URL...',
-        buttonLabel: 'Load',
+        placeholder: t('sync.import.itunesPlaceholder', {
+          defaultValue: 'Paste iTunes or Apple Music Album/Track URL...',
+        }),
+        buttonLabel: t('sync.import.load', { defaultValue: 'Load' }),
         containerId: 'itunes-link-playlist-container',
-        emptyPlaceholder: 'Paste an iTunes or Apple Music album/track URL above to load tracks.',
+        emptyPlaceholder: t('sync.import.itunesEmpty', {
+          defaultValue: 'Paste an iTunes or Apple Music album/track URL above to load tracks.',
+        }),
         cardIdPrefix: 'itunes-link-card',
         cardClassName: 'itunes-link-card',
       }}
@@ -665,6 +709,7 @@ export function YouTubeTab({
   pendingUrl?: string;
   onPendingConsumed?: () => void;
 } = {}) {
+  const { t } = useTranslation();
   const importer = useImporter();
   const [playlists, setPlaylists] = useRememberedPlaylists(urlTabCacheKey('youtube'));
   /** In-flight parses — each renders the vanilla's temp 'Parsing…' card (8879). */
@@ -731,7 +776,13 @@ export function YouTubeTab({
       try {
         const result = await parseYouTubeUrl(url);
         if (result.error) {
-          window.showToast?.(`Error parsing YouTube playlist: ${result.error}`, 'error');
+          window.showToast?.(
+            t('sync.import.errorParsingYoutube', {
+              defaultValue: 'Error parsing YouTube playlist: {{error}}',
+              error: String(result.error),
+            }),
+            'error',
+          );
           return;
         }
         const raw = result as Record<string, unknown>;
@@ -746,7 +797,13 @@ export function YouTubeTab({
         await importer.importOrOpen(youtubeSpec({ ...raw, url }));
       } catch (error) {
         window.showToast?.(
-          `Error parsing YouTube playlist: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.import.errorParsingYoutube', {
+            defaultValue: 'Error parsing YouTube playlist: {{error}}',
+            error:
+              error instanceof Error
+                ? error.message
+                : t('sync.import.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       } finally {
@@ -754,7 +811,7 @@ export function YouTubeTab({
         setPendingUrls((prev) => prev.filter((u) => u !== url));
       }
     },
-    [historyOps, loadedUrls, importer],
+    [historyOps, loadedUrls, importer, t],
   );
 
   usePendingUrl(pendingUrl, parse, onPendingConsumed);
@@ -764,8 +821,10 @@ export function YouTubeTab({
       <UrlInputSection
         inputId="youtube-url-input"
         buttonId="youtube-parse-btn"
-        placeholder="Paste YouTube Music Playlist URL..."
-        buttonLabel="Parse Playlist"
+        placeholder={t('sync.import.youtubePlaceholder', {
+          defaultValue: 'Paste YouTube Music Playlist URL...',
+        })}
+        buttonLabel={t('sync.import.parsePlaylist', { defaultValue: 'Parse Playlist' })}
         busy={pendingUrls.length > 0}
         busyLabel={null}
         value={input}
@@ -779,7 +838,10 @@ export function YouTubeTab({
         history={historyOps.history}
         onPick={(url) => {
           if (youtubeAlreadyLoaded(loadedUrls(), url)) {
-            window.showToast?.('This playlist is already loaded', 'info');
+            window.showToast?.(
+              t('sync.import.alreadyLoaded', { defaultValue: 'This playlist is already loaded' }),
+              'info',
+            );
             return;
           }
           setInput(url);
@@ -794,7 +856,11 @@ export function YouTubeTab({
       )}
       <div className="playlist-scroll-container" id="youtube-playlist-container">
         {playlists.length === 0 && pendingUrls.length === 0 ? (
-          <div className="playlist-placeholder">Parsed YouTube playlists will appear here.</div>
+          <div className="playlist-placeholder">
+            {t('sync.import.youtubeEmpty', {
+              defaultValue: 'Parsed YouTube playlists will appear here.',
+            })}
+          </div>
         ) : (
           <>
             {pendingUrls.length === 0 &&
@@ -811,7 +877,11 @@ export function YouTubeTab({
                     key={urlHash}
                     id={`youtube-card-${urlHash}`}
                     name={asString(p.name)}
-                    meta={`${tracks.length} track${tracks.length === 1 ? '' : 's'}`}
+                    meta={t('sync.import.trackCount', {
+                      count: tracks.length,
+                      defaultValue_one: '{{count}} track',
+                      defaultValue_other: '{{count}} tracks',
+                    })}
                     artUrl={playlistArtUrl(p)}
                     glyph="▶"
                     status={importer.statusOf('youtube', urlHash)}
@@ -828,20 +898,26 @@ export function YouTubeTab({
               <div className="youtube-playlist-card" key={url} data-url={url}>
                 <div className="playlist-card-icon youtube-icon">▶</div>
                 <div className="playlist-card-content">
-                  <div className="playlist-card-name">Parsing YouTube playlist...</div>
+                  <div className="playlist-card-name">
+                    {t('sync.import.parsingYoutube', {
+                      defaultValue: 'Parsing YouTube playlist...',
+                    })}
+                  </div>
                   <div className="playlist-card-info">
-                    <span className="playlist-card-track-count">-- tracks</span>
+                    <span className="playlist-card-track-count">
+                      {t('sync.import.tracksPlaceholder', { defaultValue: '-- tracks' })}
+                    </span>
                     <span
                       className="playlist-card-phase-text"
                       style={{ color: 'var(--white-a60)' }}
                     >
-                      Loading...
+                      {t('sync.import.loading', { defaultValue: 'Loading...' })}
                     </span>
                   </div>
                 </div>
                 <div className="playlist-card-progress hidden">♪ 0 / ✓ 0 / ✗ 0 / 0%</div>
                 <button type="button" className="playlist-card-action-btn" disabled>
-                  Parsing...
+                  {t('sync.import.parsing', { defaultValue: 'Parsing...' })}
                 </button>
               </div>
             ))}

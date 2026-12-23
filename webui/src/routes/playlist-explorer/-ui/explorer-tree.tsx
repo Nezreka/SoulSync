@@ -10,6 +10,8 @@
  * the connection layer measures the laid-out nodes by querying for them.
  */
 
+import { useTranslation } from '@/i18n';
+
 import type {
   ExplorerAlbum,
   ExplorerArtist,
@@ -57,6 +59,7 @@ interface AlbumNodeProps {
 }
 
 function AlbumNode({ album, nodeId, index, selected, added, tracks, onClick }: AlbumNodeProps) {
+  const { t } = useTranslation();
   const typeLabel = explorerAlbumTypeLabel(album.album_type);
   const owned = !!album.owned;
   const inPlaylist = !!album.in_playlist;
@@ -71,11 +74,22 @@ function AlbumNode({ album, nodeId, index, selected, added, tracks, onClick }: A
     .filter(Boolean)
     .join(' ');
 
-  const title =
-    `${album.title || ''}\n${album.year || ''} · ${typeLabel} · ${album.track_count || '?'} tracks` +
-    `${owned ? '\n✓ Already in library' : ''}` +
-    `${inPlaylist ? '\n♫ Track from this playlist' : ''}` +
-    `\nClick to select · Double-click for tracklist`;
+  const title = [
+    album.title || '',
+    `${album.year || ''} · ${typeLabel} · ${t('sync.explorer.trackCount', {
+      defaultValue: '{{count}} tracks',
+      count: album.track_count || '?',
+    })}`,
+    ...(owned
+      ? [t('sync.explorer.alreadyInLibrary', { defaultValue: '✓ Already in library' })]
+      : []),
+    ...(inPlaylist
+      ? [t('sync.explorer.trackFromPlaylist', { defaultValue: '♫ Track from this playlist' })]
+      : []),
+    t('sync.explorer.albumClickHint', {
+      defaultValue: 'Click to select · Double-click for tracklist',
+    }),
+  ].join('\n');
 
   return (
     <div
@@ -96,9 +110,15 @@ function AlbumNode({ album, nodeId, index, selected, added, tracks, onClick }: A
           <img className="explorer-node-img" src={album.image_url} alt="" loading="lazy" />
         ) : null}
         <div className="explorer-node-label">
-          <div className="explorer-node-label-main">{album.title || 'Unknown'}</div>
+          <div className="explorer-node-label-main">
+            {album.title || t('sync.explorer.unknown', { defaultValue: 'Unknown' })}
+          </div>
           <div className="explorer-node-label-meta">
-            {album.year || ''} · {album.track_count || '?'} tracks
+            {album.year || ''} ·{' '}
+            {t('sync.explorer.trackCount', {
+              defaultValue: '{{count}} tracks',
+              count: album.track_count || '?',
+            })}
           </div>
         </div>
         <div className={`explorer-node-select${selected ? ' active' : ''}`}>
@@ -113,7 +133,11 @@ function AlbumNode({ album, nodeId, index, selected, added, tracks, onClick }: A
             />
           </svg>
         </div>
-        {owned ? <div className="explorer-node-badge-float owned">Owned</div> : null}
+        {owned ? (
+          <div className="explorer-node-badge-float owned">
+            {t('sync.explorer.owned', { defaultValue: 'Owned' })}
+          </div>
+        ) : null}
         {inPlaylist ? <div className="explorer-node-badge-float playlist">♫</div> : null}
       </div>
       <div className="explorer-children" id={`explorer-tracks-${nodeId}`}>
@@ -148,6 +172,7 @@ function ArtistBranch({
   onToggleArtist,
   onAlbumClick,
 }: ArtistBranchProps) {
+  const { t } = useTranslation();
   const key = explorerArtistKey(artist.name);
   const albums = artist.albums || [];
   const hasError = !!artist.error;
@@ -180,9 +205,17 @@ function ArtistBranch({
           <img className="explorer-node-img" src={artist.image_url} alt="" loading="lazy" />
         ) : null}
         <div className="explorer-node-label">
-          <div className="explorer-node-label-main">{artist.name || 'Unknown'}</div>
+          <div className="explorer-node-label-main">
+            {artist.name || t('sync.explorer.unknown', { defaultValue: 'Unknown' })}
+          </div>
           <div className="explorer-node-label-meta">
-            {hasError ? 'Not found' : `${albums.length} album${albums.length !== 1 ? 's' : ''}`}
+            {hasError
+              ? t('sync.explorer.notFound', { defaultValue: 'Not found' })
+              : t('sync.explorer.albumCount', {
+                  count: albums.length,
+                  defaultValue_one: '{{count}} album',
+                  defaultValue_other: '{{count}} albums',
+                })}
           </div>
         </div>
         {clickable ? <div className="explorer-node-expand-hint">▾</div> : null}
@@ -240,6 +273,7 @@ export function ExplorerTree({
   connections,
   treeRef,
 }: ExplorerTreeProps) {
+  const { t } = useTranslation();
   const rows = chunkArtistRows(artists);
   let flatIndex = 0;
 
@@ -267,10 +301,20 @@ export function ExplorerTree({
                 <div className="explorer-node-img-placeholder">♫</div>
               )}
               <div className="explorer-node-label">
-                <div className="explorer-node-label-sub">SOURCE</div>
+                <div className="explorer-node-label-sub">
+                  {t('sync.explorer.sourceLabel', { defaultValue: 'SOURCE' })}
+                </div>
                 <div className="explorer-node-label-main">{meta.playlist_name}</div>
                 <div className="explorer-node-label-meta">
-                  {meta.total_tracks} tracks · {meta.total_artists} artists
+                  {t('sync.explorer.trackCount', {
+                    defaultValue: '{{count}} tracks',
+                    count: meta.total_tracks ?? 0,
+                  })}{' '}
+                  ·{' '}
+                  {t('sync.explorer.artistsCount', {
+                    defaultValue: '{{count}} artists',
+                    count: meta.total_artists ?? 0,
+                  })}
                 </div>
               </div>
             </div>
@@ -314,10 +358,14 @@ export function ExplorerTree({
               <line x1="40" y1="35" x2="40" y2="54" />
             </svg>
           </div>
-          <p className="explorer-empty-title">Select a playlist to explore</p>
+          <p className="explorer-empty-title">
+            {t('sync.explorer.emptyTitle', { defaultValue: 'Select a playlist to explore' })}
+          </p>
           <p className="explorer-empty-desc">
-            Choose a mirrored playlist and mode above, then click Explore to build the discovery
-            tree
+            {t('sync.explorer.emptyDesc', {
+              defaultValue:
+                'Choose a mirrored playlist and mode above, then click Explore to build the discovery tree',
+            })}
           </p>
         </div>
       )}

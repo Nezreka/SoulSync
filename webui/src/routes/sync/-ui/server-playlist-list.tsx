@@ -15,6 +15,8 @@ import type { CSSProperties, ReactElement } from 'react';
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type {
   MirroredMatch,
   ServerPlaylist,
@@ -105,6 +107,7 @@ function PlaylistCard({
   icon: ReactElement;
   onOpen: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       className={isSynced ? 'server-pl-card' : 'server-pl-card server-pl-unsynced'}
@@ -131,12 +134,25 @@ function PlaylistCard({
       <div className="server-pl-card-body">
         <div className="server-pl-card-name">{playlist.name}</div>
         <div className="server-pl-card-meta">
-          <span className="server-pl-track-count">{playlist.track_count}</span> tracks
-          {isSynced ? <span className="server-pl-synced-badge">Synced</span> : null}
+          <span className="server-pl-track-count">{playlist.track_count}</span>{' '}
+          {t('sync.server.tracksWord', {
+            count: playlist.track_count,
+            defaultValue_one: 'track',
+            defaultValue_other: 'tracks',
+          })}
+          {isSynced ? (
+            <span className="server-pl-synced-badge">
+              {t('sync.server.syncedBadge', { defaultValue: 'Synced' })}
+            </span>
+          ) : null}
         </div>
       </div>
       <div className="server-pl-card-footer">
-        <span className="server-pl-card-action">{isSynced ? 'Open Editor' : 'View Tracks'}</span>
+        <span className="server-pl-card-action">
+          {isSynced
+            ? t('sync.server.openEditor', { defaultValue: 'Open Editor' })
+            : t('sync.server.viewTracks', { defaultValue: 'View Tracks' })}
+        </span>
         <span className="server-pl-card-arrow">
           <svg
             width="14"
@@ -208,9 +224,15 @@ const SERVER_NAMES: Readonly<Record<string, string>> = {
 
 /** what a profile links to be itself on each server (#1265) */
 const SERVER_IDENTITY: Readonly<Record<string, string>> = {
-  plex: 'Plex Home user',
-  jellyfin: 'Jellyfin user',
-  navidrome: 'Navidrome login',
+  get plex() {
+    return i18nT('sync.server.identityPlex', { defaultValue: 'Plex Home user' });
+  },
+  get jellyfin() {
+    return i18nT('sync.server.identityJellyfin', { defaultValue: 'Jellyfin user' });
+  },
+  get navidrome() {
+    return i18nT('sync.server.identityNavidrome', { defaultValue: 'Navidrome login' });
+  },
 };
 
 /**
@@ -219,18 +241,28 @@ const SERVER_IDENTITY: Readonly<Record<string, string>> = {
  * and the one thing worth doing is linking its own server user.
  */
 export function LinkServerUserPrompt({ serverType }: { serverType: string | undefined }) {
-  const server = SERVER_NAMES[serverType ?? ''] ?? 'media server';
-  const identity = SERVER_IDENTITY[serverType ?? ''] ?? 'server login';
+  const { t } = useTranslation();
+  const server =
+    SERVER_NAMES[serverType ?? ''] ??
+    t('sync.server.mediaServerFallback', { defaultValue: 'media server' });
+  const identity =
+    SERVER_IDENTITY[serverType ?? ''] ??
+    t('sync.server.serverLoginFallback', { defaultValue: 'server login' });
   return (
     <div className="server-pl-link-prompt">
       <div className="server-pl-link-prompt-text">
         <div className="server-pl-link-prompt-title">
-          Link your {identity} to see your playlists
+          {t('sync.server.linkPromptTitle', {
+            defaultValue: 'Link your {{identity}} to see your playlists',
+            identity,
+          })}
         </div>
         <div className="server-pl-link-prompt-body">
-          Until then your synced playlists are made on the shared account, so {server} can&apos;t
-          tell they&apos;re yours. Link it once in Personal Settings and they&apos;re yours on{' '}
-          {server}.
+          {t('sync.server.linkPromptBody', {
+            defaultValue:
+              "Until then your synced playlists are made on the shared account, so {{server}} can't tell they're yours. Link it once in Personal Settings and they're yours on {{server}}.",
+            server,
+          })}
         </div>
       </div>
       <button
@@ -238,7 +270,10 @@ export function LinkServerUserPrompt({ serverType }: { serverType: string | unde
         className="server-pl-link-prompt-btn"
         onClick={() => void window.openPersonalSettings?.()}
       >
-        Link {identity}
+        {t('sync.server.linkPromptButton', {
+          defaultValue: 'Link {{identity}}',
+          identity,
+        })}
       </button>
     </div>
   );
@@ -250,8 +285,8 @@ export function OtherOwnersBlock({
   startIndex,
   serverType,
   onOpen,
-  title = 'Everyone else',
-  note = "Other people's playlists on this server. Editing or deleting one changes it for them.",
+  title,
+  note,
 }: {
   groups: ServerPlaylistGroup[];
   startIndex: number;
@@ -260,23 +295,39 @@ export function OtherOwnersBlock({
   title?: string;
   note?: string;
 }) {
+  const { t } = useTranslation();
+  const resolvedTitle = title ?? t('sync.server.everyoneElse', { defaultValue: 'Everyone else' });
+  const resolvedNote =
+    note ??
+    t('sync.server.othersNote', {
+      defaultValue:
+        "Other people's playlists on this server. Editing or deleting one changes it for them.",
+    });
   const total = groups.reduce((n, g) => n + g.playlists.length, 0);
   let index = startIndex;
   return (
     <div className="server-pl-section server-pl-others">
       <div className="server-pl-section-header">
-        <span className="server-pl-section-title">{title}</span>
+        <span className="server-pl-section-title">{resolvedTitle}</span>
         <span className="server-pl-section-count">{total}</span>
-        <span className="server-pl-admin-only">Admin only</span>
+        <span className="server-pl-admin-only">
+          {t('sync.server.adminOnly', { defaultValue: 'Admin only' })}
+        </span>
       </div>
-      <p className="server-pl-others-note">{note}</p>
+      <p className="server-pl-others-note">{resolvedNote}</p>
       {groups.map((group) => {
         const first = index;
         index += group.playlists.length;
         return (
           <div className="server-pl-owner-group" key={group.owner}>
             <div className="server-pl-owner-chip">
-              {group.profile ?? 'No SoulSync profile'} · {group.owner}
+              {t('sync.server.ownerChip', {
+                defaultValue: '{{profile}} · {{owner}}',
+                profile:
+                  group.profile ??
+                  t('sync.server.noSoulsyncProfile', { defaultValue: 'No SoulSync profile' }),
+                owner: group.owner,
+              })}
             </div>
             <div className="server-pl-grid">
               {group.playlists.map((pl, i) => (
@@ -337,6 +388,7 @@ export interface ServerPlaylistListProps {
 }
 
 export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
+  const { t } = useTranslation();
   const [state, setState] = useState<{
     synced: ServerPlaylist[];
     unsynced: ServerPlaylist[];
@@ -381,7 +433,12 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
     try {
       const { data, mirroredNames, historyNames } = await fetchServerPlaylistData();
       if (!data.success || !data.playlists) {
-        setPlaceholder(data.error || 'Could not load server playlists');
+        setPlaceholder(
+          data.error ||
+            t('sync.server.couldNotLoadServerPlaylists', {
+              defaultValue: 'Could not load server playlists',
+            }),
+        );
         return;
       }
       const { synced, unsynced } = splitServerPlaylists(
@@ -399,7 +456,11 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
         others.length === 0 &&
         data.scope !== 'shared'
       ) {
-        setPlaceholder('No playlists found on your media server.');
+        setPlaceholder(
+          t('sync.server.noPlaylistsFound', {
+            defaultValue: 'No playlists found on your media server.',
+          }),
+        );
         return;
       }
       serverTypeRef.current = data.server_type;
@@ -412,11 +473,19 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
         serverType: data.server_type,
       });
     } catch (error) {
-      setPlaceholder(`Error: ${error instanceof Error ? error.message : 'unknown error'}`);
+      setPlaceholder(
+        t('sync.server.errorLine', {
+          defaultValue: 'Error: {{message}}',
+          message:
+            error instanceof Error
+              ? error.message
+              : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+        }),
+      );
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [t]);
 
   useLayoutEffect(() => {
     void load();
@@ -429,12 +498,18 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
         openCompare(playlist, await fetchMirroredPlaylistById(mirroredId));
       } catch (error) {
         window.showToast?.(
-          `Failed to load mirrored playlist: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.server.failedToLoadMirrored', {
+            defaultValue: 'Failed to load mirrored playlist: {{message}}',
+            message:
+              error instanceof Error
+                ? error.message
+                : t('sync.server.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }
     },
-    [openCompare],
+    [openCompare, t],
   );
 
   /** openServerPlaylistEditor's three-way branch (172-183). */
@@ -462,7 +537,9 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
           disabled={refreshing}
           onClick={() => void load()}
         >
-          {refreshing ? '🔄 Loading...' : '🔄 Refresh'}
+          {refreshing
+            ? t('sync.server.refreshLoading', { defaultValue: '🔄 Loading...' })
+            : t('sync.server.refreshButton', { defaultValue: '🔄 Refresh' })}
         </button>
       </div>
       <div id="server-playlist-container">
@@ -480,7 +557,11 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
               <Section
                 className="server-pl-section"
                 icon="🔗"
-                title={shown.scope === 'shared' ? 'Synced for You' : 'Synced Playlists'}
+                title={
+                  shown.scope === 'shared'
+                    ? t('sync.server.syncedForYou', { defaultValue: 'Synced for You' })
+                    : t('sync.server.syncedPlaylists', { defaultValue: 'Synced Playlists' })
+                }
                 playlists={shown.synced}
                 startIndex={0}
                 isSynced
@@ -492,7 +573,9 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
               <Section
                 className="server-pl-section server-pl-section-unsynced"
                 icon="🎵"
-                title="Other Server Playlists"
+                title={t('sync.server.otherServerPlaylists', {
+                  defaultValue: 'Other Server Playlists',
+                })}
                 playlists={shown.unsynced}
                 startIndex={shown.synced.length}
                 isSynced={false}
@@ -505,8 +588,11 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
                 groups={shown.serverAdmin}
                 startIndex={shown.synced.length + shown.unsynced.length}
                 serverType={shown.serverType}
-                title="Server admin"
-                note="Playlists owned by other server admins. Editing or deleting one changes it for them."
+                title={t('sync.server.serverAdmin', { defaultValue: 'Server admin' })}
+                note={t('sync.server.serverAdminNote', {
+                  defaultValue:
+                    'Playlists owned by other server admins. Editing or deleting one changes it for them.',
+                })}
                 // never matched to a mirror by name: the admin's own mirror of
                 // the same name is not this person's playlist
                 onOpen={(pl) => openCompare(pl, null)}
@@ -521,8 +607,11 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
                   shown.serverAdmin.reduce((n, g) => n + g.playlists.length, 0)
                 }
                 serverType={shown.serverType}
-                title="Everyone else"
-                note="Other people's playlists on this server. Editing or deleting one changes it for them."
+                title={t('sync.server.everyoneElse', { defaultValue: 'Everyone else' })}
+                note={t('sync.server.othersNote', {
+                  defaultValue:
+                    "Other people's playlists on this server. Editing or deleting one changes it for them.",
+                })}
                 // never matched to a mirror by name: the admin's own mirror of
                 // the same name is not this person's playlist
                 onOpen={(pl) => openCompare(pl, null)}
@@ -608,6 +697,7 @@ export function ServerDisambigModal({
   onClose: () => void;
   onPick: (candidate: MirroredMatch) => void;
 }) {
+  const { t } = useTranslation();
   // 221-222 parks the handler on window._disambigEsc and removes it in
   // closeServerDisambig. Register before paint so an immediately pressed
   // Escape isn't lost while the visible overlay waits for passive effects.
@@ -621,6 +711,7 @@ export function ServerDisambigModal({
 
   // Two candidates the user cannot tell apart: same shown name, same source.
   const ambiguous = hasIndistinguishable(candidates);
+  const sourceCount = distinctSources(candidates);
 
   return (
     <div
@@ -640,17 +731,27 @@ export function ServerDisambigModal({
             (61012), which is what puts the × opposite the title. */}
         <div className="server-disambig-header">
           <div>
-            <h3 className="server-disambig-title">Multiple Sources Found</h3>
+            <h3 className="server-disambig-title">
+              {t('sync.server.multipleSourcesTitle', { defaultValue: 'Multiple Sources Found' })}
+            </h3>
             {/* #1219: this said "found on N sources" no matter what, so four
                 mirrors of four same-named TIDAL playlists read as "4 sources"
                 — and the reporter quite reasonably said "they are all the same
                 source". Count the sources actually present. */}
             <p className="server-disambig-subtitle" id="server-disambig-subtitle">
-              &ldquo;{playlistName}&rdquo;{' '}
-              {distinctSources(candidates) > 1
-                ? `was found on ${distinctSources(candidates)} sources.`
-                : `matches ${candidates.length} mirrored playlists.`}{' '}
-              Which one do you want to compare against?
+              {sourceCount > 1
+                ? t('sync.server.subtitleSources', {
+                    defaultValue:
+                      '“{{name}}” was found on {{count}} sources. Which one do you want to compare against?',
+                    name: playlistName,
+                    count: sourceCount,
+                  })
+                : t('sync.server.subtitleMirrors', {
+                    defaultValue:
+                      '“{{name}}” matches {{count}} mirrored playlists. Which one do you want to compare against?',
+                    name: playlistName,
+                    count: candidates.length,
+                  })}
             </p>
           </div>
           {/* 3248 — `onclick="closeServerDisambig()"`, the same close the
@@ -661,8 +762,10 @@ export function ServerDisambigModal({
         </div>
         {ambiguous ? (
           <p className="server-disambig-hint">
-            These share a name. You can rename a mirror from the Mirrored tab (card menu → Rename)
-            to tell them apart here.
+            {t('sync.server.disambigHint', {
+              defaultValue:
+                'These share a name. You can rename a mirror from the Mirrored tab (card menu → Rename) to tell them apart here.',
+            })}
           </p>
         ) : null}
         <div className="server-disambig-list" id="server-disambig-list">
@@ -687,8 +790,20 @@ export function ServerDisambigModal({
                 </div>
                 <div className="server-disambig-details">
                   <span className="source-badge">{candidate.source}</span>
-                  <span>{candidate.track_count || 0} tracks</span>
-                  {candidate.owner ? <span>by {candidate.owner}</span> : null}
+                  <span>
+                    {t('sync.server.tracksCount', {
+                      count: candidate.track_count || 0,
+                      defaultValue: '{{count}} tracks',
+                    })}
+                  </span>
+                  {candidate.owner ? (
+                    <span>
+                      {t('sync.server.byOwner', {
+                        defaultValue: 'by {{owner}}',
+                        owner: candidate.owner,
+                      })}
+                    </span>
+                  ) : null}
                   {/* When two candidates share a name AND a source, everything
                       above is identical and there is nothing to choose on. The
                       source reference is the one thing that differs. */}
@@ -700,7 +815,10 @@ export function ServerDisambigModal({
                   {/* 197: mirrored_at FIRST here. The mirrored tab's card reads
                       the same two fields in the OPPOSITE order (527). */}
                   <span>
-                    Mirrored {timeAgo(candidate.mirrored_at || candidate.updated_at, now)}
+                    {t('sync.server.mirroredWhen', {
+                      defaultValue: 'Mirrored {{when}}',
+                      when: timeAgo(candidate.mirrored_at || candidate.updated_at, now),
+                    })}
                   </span>
                 </div>
               </div>

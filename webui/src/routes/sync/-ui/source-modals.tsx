@@ -15,6 +15,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { FixTrack } from '../-sync.fix';
 import type { SourceVerticalConfig } from '../-sync.sources';
 import type { SourcePlaylistState } from '../-sync.state';
@@ -85,6 +87,7 @@ export function SourceModals({
   mirroredSource,
   discoveryStartBody,
 }: SourceModalsProps) {
+  const { t } = useTranslation();
   const [fixRow, setFixRow] = useState<DiscoveryRow | null>(null);
   // a download waiting for the misses to be identified again (#1912)
   const downloadAfterRetry = useRef<{
@@ -123,7 +126,12 @@ export function SourceModals({
       // Download button never renders with no rows. Transcribed faithfully
       // anyway rather than left as a silent expression drift.
       if (!state.rawResults) {
-        window.showToast?.('No discovery results available for download', 'error');
+        window.showToast?.(
+          t('sync.import.noDiscoveryResultsDownload', {
+            defaultValue: 'No discovery results available for download',
+          }),
+          'error',
+        );
         return;
       }
       const tracks = buildDownloadTracks(state.rawResults);
@@ -134,10 +142,19 @@ export function SourceModals({
       const misses = state.rawResults.length - tracks.length;
       if (config.id === 'mirrored' && misses > 0 && !options?.skipRetryPrompt) {
         const retry = await window.showConfirmDialog?.({
-          title: "Some tracks aren't identified",
-          message: `${misses} of ${state.rawResults.length} tracks aren't identified yet, so a download skips them. Try identifying them again first? The download starts once that's done.`,
-          confirmText: 'Retry, then download',
-          cancelText: 'Download the rest',
+          title: t('sync.import.someTracksNotIdentified', {
+            defaultValue: "Some tracks aren't identified",
+          }),
+          message: t('sync.import.notIdentifiedWarning', {
+            defaultValue:
+              "{{misses}} of {{total}} tracks aren't identified yet, so a download skips them. Try identifying them again first? The download starts once that's done.",
+            misses,
+            total: state.rawResults.length,
+          }),
+          confirmText: t('sync.import.retryThenDownload', {
+            defaultValue: 'Retry, then download',
+          }),
+          cancelText: t('sync.import.downloadTheRest', { defaultValue: 'Download the rest' }),
         });
         if (retry) {
           downloadAfterRetry.current = { id: openId, options, sawRetry: false };
@@ -148,11 +165,19 @@ export function SourceModals({
         }
       }
       if (tracks.length === 0) {
-        window.showToast?.('No Spotify matches found for download', 'error');
+        window.showToast?.(
+          t('sync.import.noSpotifyMatchesDownload', {
+            defaultValue: 'No Spotify matches found for download',
+          }),
+          'error',
+        );
         return;
       }
       const vpid = `${config.ids.vpidPrefix}${openId}`;
-      const name = typeof state.playlist?.name === 'string' ? state.playlist.name : 'Playlist';
+      const name =
+        typeof state.playlist?.name === 'string'
+          ? state.playlist.name
+          : t('sync.import.playlistDefault', { defaultValue: 'Playlist' });
       // The vanilla stores the hand-off on the STATE (10765) — the converted
       // id keeps the Download button available and lets rehydration find the
       // engine modal later.
@@ -175,7 +200,9 @@ export function SourceModals({
           // youtube_mirrored_ id read as YouTube. a mirror says its own source
           // (#1910); the real youtube vertical keeps the sniff.
           if (config.id === 'mirrored') {
-            const label = mirroredDetailSourceLabel(mirroredSource || '') || 'Playlist';
+            const label =
+              mirroredDetailSourceLabel(mirroredSource || '') ||
+              t('sync.import.playlistDefault', { defaultValue: 'Playlist' });
             await window.openDownloadMissingModalForYouTube?.(
               vpid,
               name,
@@ -190,12 +217,18 @@ export function SourceModals({
         }
       } catch (error) {
         window.showToast?.(
-          `Error starting downloads: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.import.errorStartingDownloads', {
+            defaultValue: 'Error starting downloads: {{error}}',
+            error:
+              error instanceof Error
+                ? error.message
+                : t('sync.import.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }
     },
-    [config, vertical, state, openId, hideWithoutReset, mirroredSource],
+    [config, vertical, state, openId, hideWithoutReset, mirroredSource, t],
   );
 
   // the retry the download is waiting on: once it has run and finished, carry
@@ -222,15 +255,25 @@ export function SourceModals({
         const data = await postUnmatch(config, openId, row.index);
         if (data.success) {
           vertical.patchState(openId, (s) => applyUnmatched(s, config, row.index));
-          window.showToast?.('Match removed', 'success');
+          window.showToast?.(
+            t('sync.import.matchRemoved', { defaultValue: 'Match removed' }),
+            'success',
+          );
         } else {
-          window.showToast?.(data.error || 'Failed to remove match', 'error');
+          window.showToast?.(
+            data.error ||
+              t('sync.import.failedRemoveMatch', { defaultValue: 'Failed to remove match' }),
+            'error',
+          );
         }
       } catch {
-        window.showToast?.('Failed to remove match', 'error');
+        window.showToast?.(
+          t('sync.import.failedRemoveMatch', { defaultValue: 'Failed to remove match' }),
+          'error',
+        );
       }
     },
-    [config, vertical, openId],
+    [config, vertical, openId, t],
   );
 
   const onFixed = useCallback(

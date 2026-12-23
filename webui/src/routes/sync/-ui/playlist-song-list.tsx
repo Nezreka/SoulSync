@@ -8,6 +8,8 @@
 
 import { memo, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { MirroredTrack } from '../-sync.mirrored';
 
 import { mirroredRowDuration, placementChip, trackStatusChip } from '../-sync.mirrored';
@@ -108,6 +110,7 @@ const TrackRow = memo(function TrackRow({
   /** its file can be swapped for another one */
   replaceable: boolean;
 }) {
+  const { t } = useTranslation();
   const cls = `mm-row${dragging ? ' mm-row--dragging' : ''}${over ? ' mm-row--over' : ''}${picked ? ' mm-row--picked' : ''}`;
   const chip = trackStatusChip(track.status);
   const placed = placementChip(track, serverType);
@@ -154,7 +157,7 @@ const TrackRow = memo(function TrackRow({
     >
       {pickable ? (
         <SongTick
-          title={track.track_name ?? 'this song'}
+          title={track.track_name ?? t('sync.playlist.thisSong', { defaultValue: 'this song' })}
           picked={picked}
           className="mm-row-check"
           onTick={(range) => act.tick(track, range)}
@@ -165,8 +168,11 @@ const TrackRow = memo(function TrackRow({
         <button
           type="button"
           className="mm-row-play"
-          aria-label={`Play from ${track.track_name ?? 'this song'}`}
-          title="Play from here"
+          aria-label={t('sync.playlist.playFromSong', {
+            defaultValue: 'Play from {{song}}',
+            song: track.track_name ?? t('sync.playlist.thisSong', { defaultValue: 'this song' }),
+          })}
+          title={t('sync.playlist.playFromHere', { defaultValue: 'Play from here' })}
           onClick={(e) => {
             e.stopPropagation();
             act.play(index);
@@ -203,12 +209,25 @@ const TrackRow = memo(function TrackRow({
               <Face
                 face={addedBy ?? { id: 0, name: '?' }}
                 size={16}
-                title={addedBy?.name ? `Added by ${addedBy.name}` : 'Added by someone who left'}
+                title={
+                  addedBy?.name
+                    ? t('sync.playlist.addedBy', {
+                        defaultValue: 'Added by {{name}}',
+                        name: addedBy.name,
+                      })
+                    : t('sync.playlist.addedBySomeoneLeft', {
+                        defaultValue: 'Added by someone who left',
+                      })
+                }
               />
             </span>
           ) : null}
           <span className="mm-row-artist-name">
-            {track.hidden ? 'Explicit, hidden for this profile' : track.artist_name}
+            {track.hidden
+              ? t('sync.playlist.explicitHidden', {
+                  defaultValue: 'Explicit, hidden for this profile',
+                })
+              : track.artist_name}
           </span>
           {showOrigin && (track.origin === 'manual' || track.origin === 'kept') ? (
             <span
@@ -216,11 +235,17 @@ const TrackRow = memo(function TrackRow({
               data-st={track.origin}
               title={
                 track.origin === 'manual'
-                  ? 'You put this in: it stays through every refresh'
-                  : 'The source dropped it, kept until you remove it'
+                  ? t('sync.playlist.originManualTitle', {
+                      defaultValue: 'You put this in: it stays through every refresh',
+                    })
+                  : t('sync.playlist.originKeptTitle', {
+                      defaultValue: 'The source dropped it, kept until you remove it',
+                    })
               }
             >
-              {track.origin === 'manual' ? 'Yours' : 'Kept'}
+              {track.origin === 'manual'
+                ? t('sync.playlist.originManual', { defaultValue: 'Yours' })
+                : t('sync.playlist.originKept', { defaultValue: 'Kept' })}
             </span>
           ) : null}
           {chip ? (
@@ -238,8 +263,11 @@ const TrackRow = memo(function TrackRow({
           <button
             type="button"
             className={styles.copy}
-            title="Get another copy"
-            aria-label={`Get another copy of ${track.track_name ?? 'this song'}`}
+            title={t('sync.playlist.getAnotherCopy', { defaultValue: 'Get another copy' })}
+            aria-label={t('sync.playlist.getAnotherCopyOf', {
+              defaultValue: 'Get another copy of {{song}}',
+              song: track.track_name ?? t('sync.playlist.thisSong', { defaultValue: 'this song' }),
+            })}
             onClick={() => act.copy(track)}
           >
             <svg
@@ -272,8 +300,13 @@ const TrackRow = memo(function TrackRow({
           type="button"
           className="mm-row-remove"
           disabled={busy}
-          title="Remove from this playlist"
-          aria-label={`Remove ${track.track_name ?? 'track'} from this playlist`}
+          title={t('sync.playlist.removeFromThisPlaylist', {
+            defaultValue: 'Remove from this playlist',
+          })}
+          aria-label={t('sync.playlist.removeSongFromPlaylist', {
+            defaultValue: 'Remove {{song}} from this playlist',
+            song: track.track_name ?? t('sync.playlist.trackWord', { defaultValue: 'track' }),
+          })}
           onClick={() => act.remove(index)}
         >
           &times;
@@ -328,6 +361,7 @@ export function PlaylistSongList({
   empty,
   toolbar,
 }: PlaylistSongListProps) {
+  const { t } = useTranslation();
   // replacing a library file is the admin's, as on the artist page
   const { isAdmin } = useMyPermissions();
   const [copying, setCopying] = useState<MirroredTrack | null>(null);
@@ -341,16 +375,22 @@ export function PlaylistSongList({
     setDragOver(null);
   }
 
-  const ids = useMemo(() => songIds(tracks, (t) => t.source_track_id), [tracks]);
-  const rowId = (t: MirroredTrack) => ids.get(t) ?? `p${t.position ?? ''}`;
+  const ids = useMemo(() => songIds(tracks, (track) => track.source_track_id), [tracks]);
+  const rowId = (track: MirroredTrack) => ids.get(track) ?? `p${track.position ?? ''}`;
   const selection = useSongSelection(
-    useMemo(() => shown.filter((t) => !t.hidden).map((t) => ids.get(t) ?? ''), [shown, ids]),
-    useMemo(() => tracks.filter((t) => !t.hidden).map((t) => ids.get(t) ?? ''), [tracks, ids]),
+    useMemo(
+      () => shown.filter((track) => !track.hidden).map((track) => ids.get(track) ?? ''),
+      [shown, ids],
+    ),
+    useMemo(
+      () => tracks.filter((track) => !track.hidden).map((track) => ids.get(track) ?? ''),
+      [tracks, ids],
+    ),
   );
   const { count, more, end } = useStretch(shown.length);
-  const dated = useMemo(() => tracks.some((t) => t.added_at), [tracks]);
+  const dated = useMemo(() => tracks.some((track) => track.added_at), [tracks]);
   // in the playlist's order, whatever order the page shows them in
-  const picked = tracks.filter((t) => selection.picked.has(rowId(t)));
+  const picked = tracks.filter((track) => selection.picked.has(rowId(track)));
 
   const edit = async (
     action: BatchAction,
@@ -363,7 +403,10 @@ export function PlaylistSongList({
         playlistId,
         action,
         songs: songs.map(
-          (t): PickedSong => ({ position: t.position ?? 0, key: t.source_track_id ?? '' }),
+          (track): PickedSong => ({
+            position: track.position ?? 0,
+            key: track.source_track_id ?? '',
+          }),
         ),
         title: songs.length === 1 ? songs[0].track_name : undefined,
         to,
@@ -409,8 +452,8 @@ export function PlaylistSongList({
   const [act] = useState<RowActions>(() => ({
     play: (i) => now.current.play(i),
     remove: (i) => now.current.remove(i),
-    copy: (t) => now.current.copy(t),
-    tick: (t, range) => now.current.tick(t, range),
+    copy: (track) => now.current.copy(track),
+    tick: (track, range) => now.current.tick(track, range),
     dragStart: (i) => now.current.dragStart(i),
     dragOver: (i) => now.current.dragOver(i),
     drop: (i) => now.current.drop(i),
@@ -422,8 +465,18 @@ export function PlaylistSongList({
     selection.clear();
   };
   const send = (verb: 'Copy' | 'Move') => ({
-    label: `${verb} to…`,
-    title: `${verb} to another playlist`,
+    label:
+      verb === 'Copy'
+        ? t('sync.playlist.copyTo', { defaultValue: 'Copy to…' })
+        : t('sync.playlist.moveTo', { defaultValue: 'Move to…' }),
+    title:
+      verb === 'Copy'
+        ? t('sync.playlist.copyToAnotherPlaylist', {
+            defaultValue: 'Copy to another playlist',
+          })
+        : t('sync.playlist.moveToAnotherPlaylist', {
+            defaultValue: 'Move to another playlist',
+          }),
     run: (button: HTMLElement) =>
       openAddToPlaylist(picked.map(songOf), button, {
         verb,
@@ -443,18 +496,38 @@ export function PlaylistSongList({
             onToggleAll={selection.toggleAll}
             onClear={selection.clear}
             actions={[
-              { label: 'Play', run: () => play('play') },
-              { label: 'Add to queue', run: () => play('queue') },
+              { label: t('sync.playlist.play', { defaultValue: 'Play' }), run: () => play('play') },
+              {
+                label: t('sync.playlist.addToQueue', { defaultValue: 'Add to queue' }),
+                run: () => play('queue'),
+              },
               send('Copy'),
               ...(isAdmin && picked.length === 1 && mayHaveFile(picked[0])
-                ? [{ label: 'Get another copy', run: () => setCopying(picked[0]) }]
+                ? [
+                    {
+                      label: t('sync.playlist.getAnotherCopy', {
+                        defaultValue: 'Get another copy',
+                      }),
+                      run: () => setCopying(picked[0]),
+                    },
+                  ]
                 : []),
               ...(editable
                 ? [
                     send('Move'),
-                    { label: 'To the top', run: () => void edit('top', picked) },
-                    { label: 'To the end', run: () => void edit('bottom', picked) },
-                    { label: 'Remove', danger: true, run: () => void edit('remove', picked) },
+                    {
+                      label: t('sync.playlist.toTheTop', { defaultValue: 'To the top' }),
+                      run: () => void edit('top', picked),
+                    },
+                    {
+                      label: t('sync.playlist.toTheEnd', { defaultValue: 'To the end' }),
+                      run: () => void edit('bottom', picked),
+                    },
+                    {
+                      label: t('sync.playlist.remove', { defaultValue: 'Remove' }),
+                      danger: true,
+                      run: () => void edit('remove', picked),
+                    },
                   ]
                 : []),
             ]}
@@ -470,10 +543,16 @@ export function PlaylistSongList({
         <div className="mm-list-head">
           <span>#</span>
           <span />
-          <span>Title</span>
-          <span className="mm-col-album">Album</span>
-          {dated ? <span className="mm-row-added">Added</span> : null}
-          <span className="mm-col-dur">Time</span>
+          <span>{t('sync.playlist.colTitle', { defaultValue: 'Title' })}</span>
+          <span className="mm-col-album">
+            {t('sync.playlist.colAlbum', { defaultValue: 'Album' })}
+          </span>
+          {dated ? (
+            <span className="mm-row-added">
+              {t('sync.playlist.colAdded', { defaultValue: 'Added' })}
+            </span>
+          ) : null}
+          <span className="mm-col-dur">{t('sync.playlist.colTime', { defaultValue: 'Time' })}</span>
           <span />
           {editable ? <span /> : null}
         </div>

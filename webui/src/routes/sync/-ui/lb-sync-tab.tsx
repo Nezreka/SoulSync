@@ -17,6 +17,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { ImportSpec } from '../-sync.importer';
 import type { LbCardData, LbMirrorTarget, LbSubTabType, LbTrack } from '../-sync.lb-tabs';
 
@@ -54,7 +56,12 @@ export function lbImportSpec(card: LbCardData, target: LbMirrorTarget): ImportSp
     sourceId: target.sourcePlaylistId,
     name: target.name,
     owner: target.owner,
-    description: `${card.count} tracks from ${card.title}`,
+    description: i18nT('sync.tabs.lbImportDescription', {
+      defaultValue: '{{count}} tracks from {{title}}',
+      count: card.count,
+      title: card.title,
+      hasCount: true,
+    }),
     loadTracks: async () => ({ tracks: await fetchLbPlaylistTracks(card.mbid) }),
     toMirrorTracks: (tracks) => (tracks as LbTrack[]).map(lbMirrorTrack),
   };
@@ -128,6 +135,7 @@ export function LbImportList({
   glyph: string;
   idPrefix: string;
 }) {
+  const { t } = useTranslation();
   const importer = useImporter();
   const targets = useLbTargets(cards);
   const statusOf = (card: LbCardData) => {
@@ -164,7 +172,12 @@ export function LbImportList({
               key={card.mbid}
               id={`${idPrefix}-${card.mbid}`}
               name={card.title}
-              meta={`${card.count} track${card.count === 1 ? '' : 's'} · by ${card.creator}`}
+              meta={t('sync.tabs.lbCardMeta', {
+                count: card.count,
+                defaultValue_one: '{{count}} track · by {{creator}}',
+                defaultValue_other: '{{count}} tracks · by {{creator}}',
+                creator: card.creator,
+              })}
               glyph={glyph}
               status={statusOf(card)}
               onAction={(to) => {
@@ -187,40 +200,67 @@ export function LbImportList({
 }
 
 export function ListenBrainzSyncTab() {
+  const { t } = useTranslation();
   const [subTab, setSubTab] = useState<LbSubTabType>('created_for_user');
   const [byType, setByType] = useState<Record<LbSubTabType, unknown[]> | null>(null);
-  const [placeholder, setPlaceholder] = useState('🔄 Loading ListenBrainz playlists...');
+  const [placeholder, setPlaceholder] = useState<
+    { kind: 'loading' } | { kind: 'unauthenticated' } | { kind: 'error'; message: string }
+  >({ kind: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
-    setPlaceholder('🔄 Loading ListenBrainz playlists...');
+    setPlaceholder({ kind: 'loading' });
     setByType(null);
     setRefreshing(true);
     try {
       const categories = await fetchLbCategories();
       if (categories.unauthenticated) {
-        setPlaceholder(
-          'ListenBrainz not connected. Add your token in Settings → Connections to see your playlists here.',
-        );
+        setPlaceholder({ kind: 'unauthenticated' });
         return;
       }
       setByType(categories.playlists);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'unknown error';
-      setPlaceholder(`❌ Error loading ListenBrainz playlists: ${message}`);
-      window.showToast?.(`Error loading ListenBrainz playlists: ${message}`, 'error');
+      const message =
+        error instanceof Error
+          ? error.message
+          : t('sync.tabs.unknownError', { defaultValue: 'unknown error' });
+      setPlaceholder({ kind: 'error', message });
+      window.showToast?.(
+        t('sync.tabs.errorLoadingListenbrainz', {
+          defaultValue: 'Error loading ListenBrainz playlists: {{message}}',
+          message,
+        }),
+        'error',
+      );
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const cards = (byType?.[subTab] ?? []).map((entry) =>
-    unwrapJspfPlaylist(entry, { title: 'ListenBrainz Playlist', creator: 'ListenBrainz' }),
+    unwrapJspfPlaylist(entry, {
+      title: t('sync.tabs.lbPlaylistFallback', { defaultValue: 'ListenBrainz Playlist' }),
+      creator: 'ListenBrainz',
+    }),
   );
+  const placeholderText =
+    placeholder.kind === 'loading'
+      ? t('sync.tabs.loadingListenbrainz', {
+          defaultValue: '🔄 Loading ListenBrainz playlists...',
+        })
+      : placeholder.kind === 'unauthenticated'
+        ? t('sync.tabs.listenbrainzNotConnected', {
+            defaultValue:
+              'ListenBrainz not connected. Add your token in Settings → Connections to see your playlists here.',
+          })
+        : t('sync.tabs.errorLoadingListenbrainzPlaceholder', {
+            defaultValue: '❌ Error loading ListenBrainz playlists: {{message}}',
+            message: placeholder.message,
+          });
 
   return (
     <div>
@@ -228,7 +268,11 @@ export function ListenBrainzSyncTab() {
           .listenbrainz-sub-tabs is inline-flex with margin-left:16px
           (style.css 14864), so as a sibling they'd drop to their own line. */}
       <div className="playlist-header">
-        <h3>Your ListenBrainz Playlists</h3>
+        <h3>
+          {t('sync.tabs.yourListenbrainzPlaylists', {
+            defaultValue: 'Your ListenBrainz Playlists',
+          })}
+        </h3>
         <div className="listenbrainz-sub-tabs">
           {LB_SUB_TABS.map((tab) => (
             <button
@@ -252,13 +296,15 @@ export function ListenBrainzSyncTab() {
             void postLbCacheRefresh().then(load);
           }}
         >
-          {refreshing ? '🔄 Loading...' : '🔄 Refresh'}
+          {refreshing
+            ? t('sync.tabs.loading', { defaultValue: '🔄 Loading...' })
+            : t('sync.tabs.refresh', { defaultValue: '🔄 Refresh' })}
         </button>
       </div>
       <div className="playlist-scroll-container">
         {byType === null || cards.length === 0 ? (
           <div className="playlist-placeholder">
-            {byType === null ? placeholder : LB_EMPTY_MESSAGES[subTab]}
+            {byType === null ? placeholderText : LB_EMPTY_MESSAGES[subTab]}
           </div>
         ) : (
           <LbImportList cards={cards} glyph="🎧" idPrefix="listenbrainz-sync-card" />
