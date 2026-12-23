@@ -7,6 +7,9 @@ is the reason this subsystem has its own file in the first place.
 
 import os
 import sqlite3
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -648,3 +651,74 @@ def test_series_ownership_also_removes_rows_when_asked(db):
     with _remove_owned(True):
         assert db.mark_owned_wishlist_done() == 1
     assert [r["asin"] for r in db.get_wishlist(1)] == ["B000000016"]
+
+
+# ── a restore closes every thread's connection ───────────────────────────────
+
+CLOSED_WHILE_IN_USE = """
+import sqlite3, sys, threading, time
+from core.audiobook_database import AudiobookDatabase
+
+db = AudiobookDatabase(sys.argv[1])
+with db._connect() as conn:
+    conn.execute("CREATE TABLE t (x TEXT)")
+    conn.executemany("INSERT INTO t VALUES (?)", [("x" * 50,)] * 3000)
+stop = time.monotonic() + 2
+
+
+def use():
+    while time.monotonic() < stop:
+        try:
+            conn = db._connect()
+            conn.execute("SELECT count(*) FROM t WHERE x LIKE '%y%'").fetchall()
+            for _row in conn.execute("SELECT x FROM t LIMIT 50"):
+                pass
+            with conn:
+                conn.execute("UPDATE t SET x = x WHERE rowid = 1")
+        except sqlite3.Error:
+            pass                # closed under it: it asks for a new one
+
+
+users = [threading.Thread(target=use) for _ in range(2)]
+for user in users:
+    user.start()
+closed = 0
+while time.monotonic() < stop:
+    db.close_all()
+    closed += 1
+    time.sleep(0.0005 * (closed % 7))
+for user in users:
+    user.join()
+assert closed > 5 and db._connect().execute("SELECT count(*) FROM t").fetchone()[0] == 3000
+print("fine")
+"""
+
+
+def test_closing_every_connection_never_hits_one_in_a_query(tmp_path):
+    """Dec 23, on ci: a restore closed the monitor's connection in the middle of
+    a query and python crashed, exit 139. on a server that's the whole server.
+    in a process of its own: it was gone within half a second, every time"""
+    ran = subprocess.run([sys.executable, "-X", "faulthandler", "-c", CLOSED_WHILE_IN_USE, str(tmp_path / "a.db")],
+                         cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True, timeout=90)
+    assert (ran.returncode, ran.stdout.strip()) == (0, "fine"), ran.stdout + ran.stderr
+
+
+def test_one_read_half_way_lets_go_of_the_file(tmp_path):
+    """sqlite keeps the file open for a statement somebody still holds"""
+    psutil = pytest.importorskip("psutil")
+    db = AudiobookDatabase(str(tmp_path / "a.db"))
+    conn = db._connect()
+    conn.execute("CREATE TABLE many (x TEXT)")
+    conn.executemany("INSERT INTO many VALUES (?)", [("x" * 200,)] * 2000)
+    conn.commit()
+    half = conn.execute("SELECT x FROM many")
+    assert half.fetchone()
+
+    def held():
+        return [f.path for f in psutil.Process().open_files() if Path(f.path).name.startswith("a.db")]
+
+    assert held()
+    db.close_all()
+    assert held() == []
+    with pytest.raises(sqlite3.ProgrammingError):
+        half.fetchone()

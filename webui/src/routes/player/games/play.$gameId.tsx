@@ -38,6 +38,7 @@ import {
   swapGameDisc,
 } from '@/routes/games/-games.api';
 import { stateName } from '@/routes/games/-games.format';
+import { playsAsGuest, seatNames, stillSeated } from '@/routes/games/-games.seats';
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 import { GameHudLines } from '@/routes/games/-ui/game-hud';
 import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
@@ -159,7 +160,7 @@ function PlayerGamePlayPage() {
 
   const sess = sessionQ.data?.session ?? null;
   const profileId = sessionQ.data?.current_profile_id;
-  const remote = Boolean(initialSlot && initialSessionId && sess?.host_profile_id !== profileId);
+  const remote = Boolean(initialSessionId) && playsAsGuest(initialSlot, sess, profileId);
   // a PS5 or PC stream (remote play), on this same page: no states, discs,
   // pause or park of ours, and the console's own reason when it ends
   const remotePlay = !!sessionId && isRemoteGameSession(sessionId);
@@ -172,23 +173,6 @@ function PlayerGamePlayPage() {
       params: { sessionId: sessionId! },
       replace: true,
     });
-  // Reclaim and removal return a guest to the receive-only stream.
-  useEffect(() => {
-    if (
-      !remote ||
-      !sess ||
-      !profileId ||
-      !initialSlot ||
-      !sessionId ||
-      !sessionQ.isFetchedAfterMount
-    )
-      return;
-    const owner =
-      initialSlot === 1 ? sess.driver_profile_id : sess.slots[String(initialSlot)]?.profile_id;
-    if (owner !== profileId) {
-      void navigate({ to: '/player/games/watch/$sessionId', params: { sessionId }, replace: true });
-    }
-  }, [remote, sess, profileId, initialSlot, sessionId, sessionQ.isFetchedAfterMount, navigate]);
   const messages = useMemo(() => chatQ.data?.messages ?? [], [chatQ.data]);
   const quickActions = chatQ.data?.quick_actions ?? sessionQ.data?.quick_actions;
   const isPlayStationRemote =
@@ -233,6 +217,22 @@ function PlayerGamePlayPage() {
     freeSeat,
     videoRef,
   });
+
+  // Reclaim and removal return a guest to the receive-only stream. A co-op
+  // player whose connection went away lost the seat with it, and gets it back
+  // by connecting again: they're out once the server says no to that.
+  const out =
+    remote &&
+    !!sess &&
+    !!profileId &&
+    !!initialSlot &&
+    sessionQ.isFetchedAfterMount &&
+    !stillSeated(initialSlot, sess, profileId) &&
+    (initialSlot === 1 || streamState === 'error' || streamState === 'simulator');
+  useEffect(() => {
+    if (out && sessionId)
+      void navigate({ to: '/player/games/watch/$sessionId', params: { sessionId }, replace: true });
+  }, [out, sessionId, navigate]);
 
   const {
     latencyTestOn,
@@ -553,6 +553,7 @@ function PlayerGamePlayPage() {
   const driverName = sess
     ? (profileNames.get(sess.driver_profile_id) ?? `Player ${sess.driver_profile_id}`)
     : 'Host';
+  const players = seatNames(sess?.slots, profileNames);
 
   return (
     <div className={st.stagePage}>
@@ -800,6 +801,9 @@ function PlayerGamePlayPage() {
           <div className={st.overlayTopLeft}>
             {sess ? (
               <>
+                {remote && initialSlot && initialSlot > 1 ? (
+                  <span className={st.hudChip}>You&apos;re player {initialSlot}</span>
+                ) : null}
                 {sess.driver_profile_id !== sess.host_profile_id ? (
                   <span className={st.hudChip}>{driverName} has the controller</span>
                 ) : sess.handoff_state === 'HELP_OPEN' ? (
@@ -976,7 +980,7 @@ function PlayerGamePlayPage() {
                   <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                     {Object.entries(sess.slots)
                       .filter(([slotKey]) => Number(slotKey) > 1)
-                      .map(([slotKey, info]) => {
+                      .map(([slotKey]) => {
                         const slotNum = Number(slotKey);
                         return (
                           <button
@@ -985,8 +989,7 @@ function PlayerGamePlayPage() {
                             className={st.quickPill}
                             onClick={() => coopLeaveMut.mutate(slotNum)}
                           >
-                            P{slotNum}:{' '}
-                            {profileNames.get(info.profile_id) ?? `Player ${info.profile_id}`} ×
+                            P{slotNum}: {players[slotKey]} ×
                           </button>
                         );
                       })}

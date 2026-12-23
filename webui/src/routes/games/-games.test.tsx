@@ -820,6 +820,7 @@ describe('games routes', () => {
 
   it('renders the desktop play page with telemetry HUD and IGDB-gated co-op', async () => {
     mockReadyApis();
+    vi.spyOn(gamesApi, 'fetchProfileNames').mockResolvedValue(new Map([[1, 'Kids']]));
     vi.spyOn(gamesApi, 'fetchGameSession').mockResolvedValue({
       session: {
         id: 'sess-1',
@@ -842,7 +843,10 @@ describe('games routes', () => {
         cpu_cost_pct: 24,
         gpu_encode_pct: 8,
         bitrate_kbps: 18000,
-        slots: { '1': { profile_id: 1, client_kind: 'desktop', local: true, connected_at: '' } },
+        slots: {
+          '1': { profile_id: 1, client_kind: 'desktop', local: true, connected_at: '' },
+          '2': { profile_id: 1, client_kind: 'android_tv', local: false, connected_at: '' },
+        },
         viewers: [],
         viewer_count: 0,
         telemetry: { rtt_ms: 6, decode_ms: 4, jitter_ms: 0.5, packet_loss_pct: 0 },
@@ -872,9 +876,17 @@ describe('games routes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stats' }));
     expect(document.querySelector('[data-games-telemetry-hud]')).not.toBeNull();
     expect(screen.getByText('Up to 2P co-op')).toBeInTheDocument();
+    // two kids on one profile are two players, and nothing's in the server's words
+    expect(await screen.findByText('P1: Kids')).toBeInTheDocument();
+    expect(screen.getByText('P2: Kids 2')).toBeInTheDocument();
+    expect(screen.getByText('You have the controller')).toBeInTheDocument();
   });
 
-  it('renders the spectator watch page with HLS feed and handoff/co-op controls', async () => {
+  it.each([
+    ["someone else's game", 7, 'button', 'Request control'],
+    // it can't be asked for: it moves to this screen
+    ["your own profile's game on another screen", 1, 'link', 'Play it here'],
+  ])('renders the spectator watch page with handoff and co-op: %s', async (_, me, role, name) => {
     mockReadyApis();
     const watchSession = {
       id: 'sess-1',
@@ -916,6 +928,7 @@ describe('games routes', () => {
       can_join_coop: true,
     });
     vi.spyOn(gamesApi, 'fetchWatchedSession').mockResolvedValue({
+      current_profile_id: me,
       session: watchSession,
       quick_actions: [{ id: 'ask_help', label: 'Ask for help' }],
     });
@@ -933,7 +946,9 @@ describe('games routes', () => {
       },
       { timeout: 5000 },
     );
-    expect(screen.getByRole('button', { name: 'Request control' })).toBeInTheDocument();
+    expect(screen.getByRole(role, { name })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Join Co-op' })).toBeInTheDocument();
+    expect(screen.queryAllByText(/^(Request control|Play it here)$/)).toHaveLength(1);
   });
 
   it('renders pure console logo links on Search and opens the dedicated Console Hub page', async () => {
