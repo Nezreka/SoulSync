@@ -1,0 +1,522 @@
+/**
+ * a playlist's songs, on its page: play from here, drag to reorder, take one
+ * out, and tick several to take out, move, copy, queue or play together.
+ *
+ * rows are drawn a stretch at a time and only the ones that changed draw
+ * again, so ticking one song of three thousand costs one song.
+ */
+
+import { memo, useMemo, useRef, useState, type ReactNode } from 'react';
+
+import type { MirroredTrack } from '../-sync.mirrored';
+
+import { mirroredRowDuration, placementChip, trackStatusChip } from '../-sync.mirrored';
+import {
+  AddToPlaylistButton,
+  openAddToPlaylist,
+} from '../../../features/playlists/add-to-playlist';
+import { AnotherCopy } from '../../../features/playlists/another-copy';
+import {
+  editSongs,
+  type BatchAction,
+  type PickedSong,
+} from '../../../features/playlists/batch-edit';
+import { Face } from '../../../features/playlists/faces';
+import { SelectionBar, SongTick } from '../../../features/playlists/selection-bar';
+import {
+  songIds,
+  useSongSelection,
+  useStretch,
+} from '../../../features/playlists/use-song-selection';
+import {
+  addedLabel,
+  movedOrder,
+  type ProfileFace,
+  type UserPlaylistTrack,
+} from '../../../features/playlists/user-playlists';
+import { useMyPermissions } from '../../../platform/shell/my-permissions';
+import styles from './playlist-song-list.module.css';
+import share from './share-sheet.module.css';
+
+/** what a row can ask for. one object for the life of the list, so a row that
+ *  didn't change isn't drawn again */
+interface RowActions {
+  play: (index: number) => void;
+  remove: (index: number) => void;
+  copy: (track: MirroredTrack) => void;
+  tick: (track: MirroredTrack, range: boolean) => void;
+  dragStart: (index: number) => void;
+  dragOver: (index: number) => void;
+  drop: (index: number) => void;
+  dragEnd: () => void;
+}
+
+/** a song as playlists take it */
+function songOf(track: MirroredTrack): UserPlaylistTrack {
+  return {
+    track_name: track.track_name ?? '',
+    artist_name: track.artist_name ?? '',
+    album_name: track.album_name ?? '',
+    duration_ms: track.duration_ms ?? 0,
+    image_url: track.image_url ?? null,
+  };
+}
+
+/** the library may have it, so there's a file to get another copy of */
+const mayHaveFile = (track: MirroredTrack) =>
+  !track.hidden && (!track.status || track.status === 'in_library' || track.status === 'unchecked');
+
+const TrackRow = memo(function TrackRow({
+  track,
+  index,
+  act,
+  editable,
+  canDrag,
+  busy,
+  dragging,
+  over,
+  picked,
+  picking,
+  dated,
+  serverType,
+  addedBy,
+  showOrigin,
+  replaceable,
+}: {
+  track: MirroredTrack;
+  /** where it is in what's shown */
+  index: number;
+  act: RowActions;
+  /** its songs are yours to change */
+  editable: boolean;
+  /** off while the list shows a sorted view: a drag there means nothing */
+  canDrag: boolean;
+  busy: boolean;
+  dragging: boolean;
+  over: boolean;
+  picked: boolean;
+  /** songs are being ticked: a click on the row ticks it too */
+  picking: boolean;
+  /** the list shows when each song was added */
+  dated: boolean;
+  /** the active media server, for "Not on Jellyfin yet" (#2235) */
+  serverType?: string | null;
+  /** who put it there, on a shared playlist. null: someone no longer here */
+  addedBy?: ProfileFace | null;
+  /** a curated mirror (#2506): tag the rows you put in or kept */
+  showOrigin: boolean;
+  /** its file can be swapped for another one */
+  replaceable: boolean;
+}) {
+  const cls = `mm-row${dragging ? ' mm-row--dragging' : ''}${over ? ' mm-row--over' : ''}${picked ? ' mm-row--picked' : ''}`;
+  const chip = trackStatusChip(track.status);
+  const placed = placementChip(track, serverType);
+  const pickable = !track.hidden;
+  return (
+    <div
+      className={cls}
+      // a shift-click would select the text between the two rows
+      onMouseDown={(e) => e.shiftKey && e.preventDefault()}
+      onClick={(e) => {
+        if (!pickable || !(picking || e.shiftKey || e.ctrlKey || e.metaKey)) return;
+        // its own buttons do their own thing
+        if ((e.target as HTMLElement).closest('button, input, a')) return;
+        act.tick(track, e.shiftKey);
+      }}
+      draggable={editable && canDrag && !busy ? true : undefined}
+      onDragStart={
+        canDrag
+          ? (e) => {
+              e.dataTransfer.effectAllowed = 'move';
+              // firefox won't start a drag without data
+              e.dataTransfer.setData('text/plain', String(index));
+              act.dragStart(index);
+            }
+          : undefined
+      }
+      onDragOver={
+        canDrag
+          ? (e) => {
+              e.preventDefault();
+              act.dragOver(index);
+            }
+          : undefined
+      }
+      onDrop={
+        canDrag
+          ? (e) => {
+              e.preventDefault();
+              act.drop(index);
+            }
+          : undefined
+      }
+      onDragEnd={editable ? act.dragEnd : undefined}
+    >
+      {pickable ? (
+        <SongTick
+          title={track.track_name ?? 'this song'}
+          picked={picked}
+          className="mm-row-check"
+          onTick={(range) => act.tick(track, range)}
+        />
+      ) : null}
+      <span className="mm-row-pos">
+        <span className="mm-row-num">{track.position}</span>
+        <button
+          type="button"
+          className="mm-row-play"
+          aria-label={`Play from ${track.track_name ?? 'this song'}`}
+          title="Play from here"
+          onClick={(e) => {
+            e.stopPropagation();
+            act.play(index);
+          }}
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+          </svg>
+        </button>
+      </span>
+      {track.image_url ? (
+        <img
+          className="mm-row-art"
+          src={track.image_url}
+          loading="lazy"
+          // 1102: on a broken image the vanilla swaps the <img> for the empty
+          // tile in place. Its `this.onerror=null` guard has no React
+          // equivalent and needs none — dropping the src is what stops a
+          // second error from firing.
+          onError={(event) => {
+            const img = event.currentTarget;
+            img.classList.add('mm-art-empty');
+            img.removeAttribute('src');
+          }}
+        />
+      ) : (
+        <span className="mm-row-art mm-art-empty" />
+      )}
+      <div className={`mm-row-main ${styles.main}`}>
+        <span className="mm-row-title">{track.track_name}</span>
+        <span className="mm-row-artist">
+          {addedBy !== undefined ? (
+            <span className={share.addedBy}>
+              <Face
+                face={addedBy ?? { id: 0, name: '?' }}
+                size={16}
+                title={addedBy?.name ? `Added by ${addedBy.name}` : 'Added by someone who left'}
+              />
+            </span>
+          ) : null}
+          <span className="mm-row-artist-name">
+            {track.hidden ? 'Explicit, hidden for this profile' : track.artist_name}
+          </span>
+          {showOrigin && (track.origin === 'manual' || track.origin === 'kept') ? (
+            <span
+              className="mm-row-st"
+              data-st={track.origin}
+              title={
+                track.origin === 'manual'
+                  ? 'You put this in: it stays through every refresh'
+                  : 'The source dropped it, kept until you remove it'
+              }
+            >
+              {track.origin === 'manual' ? 'Yours' : 'Kept'}
+            </span>
+          ) : null}
+          {chip ? (
+            <span className="mm-row-st" data-st={track.status} title={chip}>
+              {chip}
+            </span>
+          ) : null}
+          {placed ? (
+            <span className="mm-row-st" data-st={track.server_placement} title={placed.title}>
+              {placed.label}
+            </span>
+          ) : null}
+        </span>
+        {replaceable ? (
+          <button
+            type="button"
+            className={styles.copy}
+            title="Get another copy"
+            aria-label={`Get another copy of ${track.track_name ?? 'this song'}`}
+            onClick={() => act.copy(track)}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 9h13l-3.5-3.5M20 15H7l3.5 3.5" />
+            </svg>
+          </button>
+        ) : null}
+      </div>
+      <span className="mm-row-album">{track.album_name || ''}</span>
+      {dated ? <span className="mm-row-added">{addedLabel(track.added_at)}</span> : null}
+      <span className="mm-row-dur">{mirroredRowDuration(track.duration_ms)}</span>
+      {/* copy it onto one of your playlists, from any mirror or your own */}
+      {track.hidden ? (
+        <span />
+      ) : (
+        <AddToPlaylistButton track={songOf(track)} className="mm-row-add" size={15} />
+      )}
+      {editable ? (
+        <button
+          type="button"
+          className="mm-row-remove"
+          disabled={busy}
+          title="Remove from this playlist"
+          aria-label={`Remove ${track.track_name ?? 'track'} from this playlist`}
+          onClick={() => act.remove(index)}
+        >
+          &times;
+        </button>
+      ) : null}
+    </div>
+  );
+});
+
+export interface PlaylistSongListProps {
+  playlistId: number;
+  /** the whole playlist, in its own order */
+  tracks: readonly MirroredTrack[];
+  /** what's shown of it, sorted and filtered. hold it still between renders */
+  shown: readonly MirroredTrack[];
+  editable: boolean;
+  /** the playlist's own order, all of it: a drag means something */
+  draggable: boolean;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+  onPlayFrom: (index: number) => void;
+  onPlaySongs: (tracks: MirroredTrack[], mode: 'play' | 'queue') => void;
+  onRemoveTrack?: (position: number) => void;
+  onReorder?: (order: number[]) => unknown;
+  /** the playlist changed: fetch it again */
+  onRefresh: () => void;
+  serverType?: string | null;
+  showOrigin?: boolean;
+  addedBy?: (track: MirroredTrack) => ProfileFace | null;
+  /** what an empty one says */
+  empty: string;
+  /** the line above the list while nothing is ticked. ``select`` starts ticking */
+  toolbar?: (select: () => void) => ReactNode;
+}
+
+export function PlaylistSongList({
+  playlistId,
+  tracks,
+  shown,
+  editable,
+  draggable,
+  busy,
+  setBusy,
+  onPlayFrom,
+  onPlaySongs,
+  onRemoveTrack,
+  onReorder,
+  onRefresh,
+  serverType,
+  showOrigin = false,
+  addedBy,
+  empty,
+  toolbar,
+}: PlaylistSongListProps) {
+  // replacing a library file is the admin's, as on the artist page
+  const { isAdmin } = useMyPermissions();
+  const [copying, setCopying] = useState<MirroredTrack | null>(null);
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
+  const [data, setData] = useState(tracks);
+  if (data !== tracks) {
+    // a drag over the old list is a drag to nowhere in the new one
+    setData(tracks);
+    setDragFrom(null);
+    setDragOver(null);
+  }
+
+  const ids = useMemo(() => songIds(tracks, (t) => t.source_track_id), [tracks]);
+  const rowId = (t: MirroredTrack) => ids.get(t) ?? `p${t.position ?? ''}`;
+  const selection = useSongSelection(
+    useMemo(() => shown.filter((t) => !t.hidden).map((t) => ids.get(t) ?? ''), [shown, ids]),
+    useMemo(() => tracks.filter((t) => !t.hidden).map((t) => ids.get(t) ?? ''), [tracks, ids]),
+  );
+  const { count, more, end } = useStretch(shown.length);
+  const dated = useMemo(() => tracks.some((t) => t.added_at), [tracks]);
+  // in the playlist's order, whatever order the page shows them in
+  const picked = tracks.filter((t) => selection.picked.has(rowId(t)));
+
+  const edit = async (
+    action: BatchAction,
+    songs: readonly MirroredTrack[],
+    to?: { id: number; name: string },
+  ) => {
+    setBusy(true);
+    try {
+      const result = await editSongs({
+        playlistId,
+        action,
+        songs: songs.map(
+          (t): PickedSong => ({ position: t.position ?? 0, key: t.source_track_id ?? '' }),
+        ),
+        title: songs.length === 1 ? songs[0].track_name : undefined,
+        to,
+        say: (text, kind, action) =>
+          window.showToast?.(text, kind, null, action ? { action } : undefined),
+        changed: onRefresh,
+      });
+      if (result) selection.clear();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const now = useRef<RowActions>(null as never);
+  now.current = {
+    play: onPlayFrom,
+    copy: setCopying,
+    remove: (index) => {
+      const track = shown[index];
+      if (track.source_track_id) void edit('remove', [track]);
+      else {
+        // a row from before songs had ids of their own
+        setBusy(true);
+        onRemoveTrack?.(track.position ?? index + 1);
+      }
+    },
+    tick: (track, range) => selection.toggle(rowId(track), range),
+    dragStart: setDragFrom,
+    dragOver: setDragOver,
+    drop: (index) => {
+      const from = dragFrom;
+      setDragFrom(null);
+      setDragOver(null);
+      if (from === null || from === index) return;
+      setBusy(true);
+      void onReorder?.(movedOrder(tracks.length, from, index));
+    },
+    dragEnd: () => {
+      setDragFrom(null);
+      setDragOver(null);
+    },
+  };
+  const [act] = useState<RowActions>(() => ({
+    play: (i) => now.current.play(i),
+    remove: (i) => now.current.remove(i),
+    copy: (t) => now.current.copy(t),
+    tick: (t, range) => now.current.tick(t, range),
+    dragStart: (i) => now.current.dragStart(i),
+    dragOver: (i) => now.current.dragOver(i),
+    drop: (i) => now.current.drop(i),
+    dragEnd: () => now.current.dragEnd(),
+  }));
+
+  const play = (mode: 'play' | 'queue') => {
+    onPlaySongs(picked, mode);
+    selection.clear();
+  };
+  const send = (verb: 'Copy' | 'Move') => ({
+    label: `${verb} to…`,
+    title: `${verb} to another playlist`,
+    run: (button: HTMLElement) =>
+      openAddToPlaylist(picked.map(songOf), button, {
+        verb,
+        not: playlistId,
+        run: (to) => void edit(verb === 'Copy' ? 'copy' : 'move', picked, to),
+      }),
+  });
+
+  return (
+    <>
+      {selection.picking ? (
+        <div className="mm-selectbar">
+          <SelectionBar
+            count={picked.length}
+            allPicked={selection.allPicked}
+            busy={busy}
+            onToggleAll={selection.toggleAll}
+            onClear={selection.clear}
+            actions={[
+              { label: 'Play', run: () => play('play') },
+              { label: 'Add to queue', run: () => play('queue') },
+              send('Copy'),
+              ...(isAdmin && picked.length === 1 && mayHaveFile(picked[0])
+                ? [{ label: 'Get another copy', run: () => setCopying(picked[0]) }]
+                : []),
+              ...(editable
+                ? [
+                    send('Move'),
+                    { label: 'To the top', run: () => void edit('top', picked) },
+                    { label: 'To the end', run: () => void edit('bottom', picked) },
+                    { label: 'Remove', danger: true, run: () => void edit('remove', picked) },
+                  ]
+                : []),
+            ]}
+          />
+        </div>
+      ) : (
+        toolbar?.(selection.start)
+      )}
+      <div
+        className={`mm-list${editable ? ' mm-list--editable' : ''}${dated ? ' mm-list--dated' : ''}`}
+        data-picking={selection.picking || undefined}
+      >
+        <div className="mm-list-head">
+          <span>#</span>
+          <span />
+          <span>Title</span>
+          <span className="mm-col-album">Album</span>
+          {dated ? <span className="mm-row-added">Added</span> : null}
+          <span className="mm-col-dur">Time</span>
+          <span />
+          {editable ? <span /> : null}
+        </div>
+        {tracks.length > 0 ? (
+          shown
+            .slice(0, count)
+            .map((track, index) => (
+              <TrackRow
+                key={rowId(track)}
+                track={track}
+                index={index}
+                act={act}
+                editable={editable}
+                canDrag={draggable}
+                busy={busy}
+                dragging={dragFrom === index}
+                over={dragOver === index && dragFrom !== null && dragFrom !== index}
+                picked={selection.picked.has(rowId(track))}
+                picking={selection.picking}
+                dated={dated}
+                serverType={serverType}
+                showOrigin={showOrigin}
+                replaceable={isAdmin && mayHaveFile(track)}
+                addedBy={addedBy?.(track)}
+              />
+            ))
+        ) : (
+          <div className="mm-empty">{empty}</div>
+        )}
+        {more ? <div ref={end} className="mm-list-more" aria-hidden="true" /> : null}
+      </div>
+      {copying ? (
+        <AnotherCopy
+          song={{
+            title: copying.track_name ?? '',
+            artist: copying.artist_name ?? '',
+            album: copying.album_name,
+            row: copying,
+          }}
+          onDone={onRefresh}
+          onClose={() => setCopying(null)}
+        />
+      ) : null}
+    </>
+  );
+}

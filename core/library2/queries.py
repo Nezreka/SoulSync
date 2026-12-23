@@ -1019,12 +1019,12 @@ def shuffle_song_ids(conn, *, count: int = 150, rounds: int = 8,
     return picked
 
 
-def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = False,
-                  quality: str = "", profile_id: int = 1, limit: int = 50000) -> Dict[str, Any]:
-    """All matching track IDs for the Songs tab's current filters (#2339).
-    Uses the same predicates as list_songs so 'Select all matching' matches
-    what the user sees across every page."""
-    cap = max(1, min(int(limit), 100000))
+def song_filters(conn, *, search: str = "", letter: str = "all", dupes: bool = False,
+                 quality: str = "", profile_id: int = 1) -> tuple:
+    """(where, params, listed) for ``_SONG_FROM``: the songs with a live file
+    here that the Songs tab's filters leave, the same ones list_songs shows.
+    ``listed``: the filter is a list of ids already, so reading every match is
+    cheap"""
     where = [f"EXISTS (SELECT 1 {_song_files_sql('t')})"]
     params: Dict[str, Any] = {}
     if letter and letter != "all":
@@ -1077,6 +1077,16 @@ def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = 
                 title = f"{_fold_sql('t.title')} LIKE :like ESCAPE '\\'"
                 where.append(f"({title} OR {_fold_sql('t.track_artist')} LIKE :like ESCAPE '\\'"
                              f" OR {_fold_sql('ar.name')} LIKE :like ESCAPE '\\')")
+    return where, params, "unmet" in params or "hits" in params
+
+
+def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = False,
+                  quality: str = "", profile_id: int = 1, limit: int = 50000) -> Dict[str, Any]:
+    """All matching track IDs for the Songs tab's current filters (#2339).
+    Uses the same predicates as list_songs so 'Select all matching' matches
+    what the user sees across every page."""
+    cap = max(1, min(int(limit), 100000))
+    q = str(search or "").strip()
     unfiltered = not q and (not letter or letter == "all") and not dupes and not quality
     if unfiltered:
         from .sql_util import _LIVE_FILE
@@ -1089,6 +1099,8 @@ def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = 
             {"cap": cap + 1},
         ).fetchall()
     else:
+        where, params, _ = song_filters(conn, search=search, letter=letter, dupes=dupes,
+                                        quality=quality, profile_id=profile_id)
         base = f"{_SONG_FROM} WHERE {' AND '.join(where)}"
         rows = conn.execute(f"SELECT t.id {base} ORDER BY t.id LIMIT :cap", {**params, "cap": cap + 1}).fetchall()
     capped = len(rows) > cap

@@ -12,6 +12,7 @@ from utils.logging_config import get_logger
 from core.settings import config_manager
 from core.metadata.artist_album_cache import get_cached_artist_album_items, store_artist_album_items
 from core.metadata.cache import get_metadata_cache
+from core.playlists import source_state
 
 logger = get_logger("spotify_client")
 
@@ -611,6 +612,8 @@ class Album:
 # "Unsupported URL / URI". Anything resolving playlists by id must special-case
 # it (get_playlist_by_id does).
 LIKED_SONGS_PLAYLIST_ID = "spotify:liked-songs"
+# lists spotify makes itself. its api answers 404 for them, they're still there
+_SPOTIFY_OWN_LISTS = "37i9dQ"
 
 
 @dataclass
@@ -677,6 +680,7 @@ class SpotifyClient:
         self._auth_cache_lock = threading.Lock()
         self._auth_cached_result: Optional[bool] = None
         self._auth_cache_time: float = 0
+        self._login_refused = False
         self._AUTH_CACHE_TTL = 900  # 15 minutes — auth status doesn't change mid-session
         self._setup_client()
 
@@ -903,6 +907,15 @@ class SpotifyClient:
         with self._auth_cache_lock:
             self._auth_cached_result = None
             self._auth_cache_time = 0
+            self._login_refused = False
+
+    def needs_sign_in(self) -> bool:
+        """no account, or spotify refused its login. asks nobody.
+
+        is_spotify_authenticated is also False during a rate limit, an outage
+        or the premium wall, and signing in again wouldn't help with those."""
+        return (self.sp is None or not self._has_cached_oauth_token()
+                or bool(getattr(self, '_login_refused', False)))
 
     def _has_cached_oauth_token(self) -> bool:
         """Return True when a persisted OAuth token exists (no network I/O)."""
@@ -1049,6 +1062,7 @@ class SpotifyClient:
                 auth_manager=self.sp.auth_manager, retries=0, requests_timeout=15)
             probe.current_user()
             result = True
+            self._login_refused = False
         except Exception as e:
             error_str = str(e)
             # Rate limit means we ARE authenticated — just throttled.
@@ -1085,6 +1099,7 @@ class SpotifyClient:
             else:
                 logger.debug(f"Spotify authentication check failed: {e}")
                 result = False
+                self._login_refused = _status == 401 or getattr(e, "error", None) == "invalid_grant"
 
         with self._auth_cache_lock:
             self._auth_cached_result = result
@@ -1655,7 +1670,15 @@ class SpotifyClient:
             return Playlist.from_spotify_playlist(playlist_data, tracks)
 
         except Exception as e:
-            if http_error_status(e) == 403:
+            status = http_error_status(e)
+            if status == 401 or getattr(e, "error", None) == "invalid_grant":
+                self._login_refused = True
+                source_state.note(source_state.SIGNED_OUT)
+            elif status == 403 or (status == 404 and clean_id.startswith(_SPOTIFY_OWN_LISTS)):
+                source_state.note(source_state.REFUSED)
+            else:
+                source_state.note_status(status)
+            if status == 403:
                 logger.error(
                     f"Spotify refused the tracks of playlist {playlist_id} (403). Spotify only "
                     f"serves the items of playlists you own or collaborate on, so a playlist "

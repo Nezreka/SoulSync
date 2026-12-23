@@ -5,6 +5,10 @@ own token); a phone lists the screens it may drive (``/targets``: the same
 profile's, or every one for an admin) and sends one a command
 (``/<device_id>/command``). what a screen is playing comes from its presence
 beats. see core/player/remote.py.
+
+a browser drives another of the same profile's the same way (``/browsers``):
+what plays in its other tabs and computers, their queue, and orders for them.
+nobody else's, admins included. see core/player/browsers.py.
 """
 
 from __future__ import annotations
@@ -135,3 +139,92 @@ def remote_command(device_id):
     except remote.RemoteError as e:
         return jsonify({"success": False, "error": "bad_command", "message": str(e)}), 400
     return jsonify({"success": True, "command": cmd})
+
+
+# ── your other browsers ──────────────────────────────────────────────────
+
+def _not_there():
+    return jsonify({"success": False, "error": "not_found",
+                    "message": "That browser isn't playing any more."}), 404
+
+
+@bp.route("/api/player/remote/browsers", methods=["GET"])
+@device_playback
+@self_only
+def remote_browsers():
+    """?session=, ?key=: this profile's browsers with something playing or
+    paused, without the one that asks. ``key`` marks tabs of the same browser"""
+    from core.player import browsers
+    pid, _ = _me()
+    if pid is None:
+        return jsonify({"success": False, "error": "signed_out"}), 401
+    return jsonify({"success": True, "browsers": browsers.listing(
+        pid, mine=request.args.get("session") or "", key=request.args.get("key") or "")})
+
+
+@bp.route("/api/player/remote/browsers/<session>", methods=["GET"])
+@device_playback
+@self_only
+def remote_browser(session):
+    """one of them with its queue; ``queue`` is null until it said what's in it"""
+    from core.player import browsers
+    pid, _ = _me()
+    if pid is None:
+        return jsonify({"success": False, "error": "signed_out"}), 401
+    try:
+        return jsonify({"success": True, "browser": browsers.look(
+            pid, session, key=request.args.get("key") or "")})
+    except browsers.NotThere:
+        return _not_there()
+
+
+@bp.route("/api/player/remote/browsers/<session>/command", methods=["POST"])
+@device_playback
+@self_only
+def remote_browser_command(session):
+    """{action, args}: play, pause, toggle, next, prev, stop, seek {ms},
+    volume {percent}, jump {index, item_id}"""
+    from core.player import browsers
+    pid, _ = _me()
+    if pid is None:
+        return jsonify({"success": False, "error": "signed_out"}), 401
+    body = request.get_json(silent=True) or {}
+    try:
+        cmd = browsers.tell(pid, session, str(body.get("action") or ""), body.get("args"))
+    except browsers.NotThere:
+        return _not_there()
+    except remote.RemoteError as e:
+        return jsonify({"success": False, "error": "bad_command", "message": str(e)}), 400
+    return jsonify({"success": True, "command": cmd})
+
+
+@bp.route("/api/player/remote/browsers/<session>/orders", methods=["GET"])
+@self_only
+def remote_browser_orders(session):
+    """the browser itself, nudged: what it was told to do. each comes once"""
+    from core.player import browsers
+    pid, _ = _me()
+    if pid is None:
+        return jsonify({"success": False, "error": "signed_out"}), 401
+    try:
+        return jsonify({"success": True, "orders": browsers.orders(pid, session)})
+    except browsers.NotThere:
+        return _not_there()
+
+
+@bp.route("/api/player/remote/browsers/<session>/queue", methods=["PUT"])
+@self_only
+def remote_browser_queue(session):
+    """the browser itself: {items, index, first, total, fixed}, while somebody
+    looks at its queue"""
+    from core.player import browsers
+    pid, _ = _me()
+    if pid is None:
+        return jsonify({"success": False, "error": "signed_out"}), 401
+    try:
+        browsers.say(pid, session, request.get_json(silent=True))
+    except browsers.NotThere:
+        return _not_there()
+    except ValueError as e:
+        return jsonify({"success": False, "error": "bad_queue", "message": str(e)}), 400
+    return jsonify({"success": True})

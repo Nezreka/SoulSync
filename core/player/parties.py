@@ -7,6 +7,8 @@ Supports:
   with countdown timers & RSVPs)
 - Synchronized Playback across Desktop Web and Mobile apps (host-only or everyone
   play/pause/seek control, server-anchored drift-free `live_position`)
+- Listening together: a party of ``item_type`` "track" plays music, with a
+  shared queue (core/player/listening.py)
 """
 
 from __future__ import annotations
@@ -175,7 +177,16 @@ def _compute_live_position(status: str, position: float, position_at: float, now
     return max(0.0, float(position))
 
 
-def _hydrate_party(conn: Any, row: tuple, viewer_id: int, now: float, *, include_messages: bool) -> Dict[str, Any]:
+def _music_now(conn: Any, row: Any, now: float) -> Any:
+    """a listening party's row with the songs that ended by now behind it"""
+    if row is None or row[3] != "track":
+        return row
+    from core.player import listening
+    return listening.catch_up(conn, row, now)
+
+
+def _hydrate_party(conn: Any, row: tuple, viewer_id: int, now: float, *, include_messages: bool,
+                   music_rev: Optional[int] = None) -> Dict[str, Any]:
     (
         pid, host_id, title, item_type, item_id, meta_json, show_id,
         status, scheduled_for, control_mode, position, position_at,
@@ -251,7 +262,7 @@ def _hydrate_party(conn: Any, row: tuple, viewer_id: int, now: float, *, include
 
     clean_display_meta = {k: v for k, v in raw_meta.items() if k not in ("pee_break", "resume_at")}
 
-    return {
+    party = {
         "id": pid,
         "host_profile_id": int(host_id),
         "is_host": is_host,
@@ -281,6 +292,10 @@ def _hydrate_party(conn: Any, row: tuple, viewer_id: int, now: float, *, include
         "created_at": float(created_at),
         "updated_at": float(updated_at),
     }
+    if item_type == "track":
+        from core.player import listening
+        party["music"] = listening.about(conn, party, rev=music_rev, full=include_messages)
+    return party
 
 
 def _sweep_stale(conn: Any, now: float) -> None:
@@ -386,17 +401,21 @@ def list_parties(
     viewer_id: int,
     *,
     may_see: Optional[Callable[[str, str], bool]] = None,
+    music: bool = False,
     now: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
+    """``music``: with the listening parties. an app that doesn't know them
+    would open one as a film, so it has to ask"""
     ensure_schema(db)
     t = time.time() if now is None else float(now)
+    films_only = "" if music else "AND item_type != 'track' "
     with db._get_connection() as conn:
         _sweep_stale(conn, t)
         conn.commit()
         rows = conn.execute(
             f"SELECT id, host_profile_id, title, item_type, item_id, meta_json, show_id, "
             "status, scheduled_for, control_mode, position, position_at, lobby_track_json, created_at, updated_at "
-            f"FROM {PARTIES_TABLE} WHERE status != 'ended' "
+            f"FROM {PARTIES_TABLE} WHERE status != 'ended' {films_only}"
             "ORDER BY CASE status WHEN 'playing' THEN 0 WHEN 'paused' THEN 1 WHEN 'lobby' THEN 2 ELSE 3 END, "
             "COALESCE(scheduled_for, created_at) ASC LIMIT 40"
         ).fetchall()
@@ -404,6 +423,9 @@ def list_parties(
         for r in rows:
             item_type, item_id = r[3], r[4]
             if may_see and int(r[1]) != int(viewer_id) and not may_see(item_type, item_id):
+                continue
+            r = _music_now(conn, r, t)
+            if r[7] == "ended":
                 continue
             out.append(_hydrate_party(conn, r, int(viewer_id), t, include_messages=False))
         return out
@@ -416,6 +438,7 @@ def get_party(
     *,
     now: Optional[float] = None,
     may_see: Optional[Callable[[str, str], bool]] = None,
+    music_rev: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """``may_see(item_type, item_id)``: may this viewer see the title? the
     list of parties already left out the ones a profile's rating cap hides;
@@ -441,7 +464,8 @@ def get_party(
             (t, str(party_id), int(viewer_id)),
         )
         conn.commit()
-        return _hydrate_party(conn, row, int(viewer_id), t, include_messages=True)
+        row = _music_now(conn, row, t)
+        return _hydrate_party(conn, row, int(viewer_id), t, include_messages=True, music_rev=music_rev)
 
 
 def join_party(
@@ -492,7 +516,7 @@ def join_party(
             f"FROM {PARTIES_TABLE} WHERE id = ?",
             (str(party_id),),
         ).fetchone()
-        return _hydrate_party(conn, full, int(profile_id), t, include_messages=True)
+        return _hydrate_party(conn, _music_now(conn, full, t), int(profile_id), t, include_messages=True)
 
 
 def leave_party(db: Any, party_id: str, profile_id: int, *, now: Optional[float] = None) -> bool:
@@ -548,6 +572,11 @@ def update_state(
     if not isinstance(body, dict):
         raise PartyError("invalid state update")
     t = time.time() if now is None else float(now)
+    with db._get_connection() as conn:
+        kind = conn.execute(f"SELECT item_type FROM {PARTIES_TABLE} WHERE id = ?", (str(party_id),)).fetchone()
+    if kind and kind[0] == "track":
+        from core.player import listening
+        return listening.steer(db, party_id, profile_id, body, is_admin=is_admin, now=t)
     with db._get_connection() as conn:
         row = conn.execute(
             f"SELECT id, host_profile_id, title, item_type, item_id, meta_json, show_id, "

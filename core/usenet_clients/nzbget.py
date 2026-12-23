@@ -259,15 +259,16 @@ class NZBGetAdapter:
     def _remove_sync(self, job_id: str, delete_files: bool) -> bool:
         # editqueue commands take a list of NZBIDs. ``GroupFinalDelete``
         # both removes and deletes downloaded data; ``GroupDelete`` just
-        # removes the queue entry.
+        # removes the queue entry. a finished or failed job has left the queue
+        # for the history, which has commands of its own.
         try:
             id_int = int(job_id)
         except (TypeError, ValueError):
             return False
-        command = 'GroupFinalDelete' if delete_files else 'GroupDelete'
-        # editqueue(Command, Offset, EditText, IDs)
-        result = self._rpc_sync('editqueue', [command, 0, '', [id_int]])
-        return bool(result)
+        final = 'Final' if delete_files else ''
+        # editqueue(Command, Offset, EditText, IDs); false when the id isn't there
+        return any(self._rpc_sync('editqueue', [f'{where}{final}Delete', 0, '', [id_int]])
+                   for where in ('Group', 'History'))
 
     async def pause(self, job_id: str) -> bool:
         return await run_control(self._pause_sync, job_id)

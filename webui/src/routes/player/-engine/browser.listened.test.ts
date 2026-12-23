@@ -29,6 +29,16 @@ describe('listened', () => {
     });
   });
 
+  it('or the mix', async () => {
+    await browserDeps().listened?.(
+      { type: 'track', id: '42', title: 'Geyser', mixKey: 'on-repeat' },
+      180,
+    );
+    expect((post.mock.calls[0][1] as { json: Record<string, unknown> }).json).toMatchObject({
+      context: { type: 'mix', id: 'on-repeat' },
+    });
+  });
+
   it('a song from anywhere else sends no playlist', async () => {
     await browserDeps().listened?.({ type: 'track', id: '42', title: 'Geyser' }, null);
     expect((post.mock.calls[0][1] as { json: Record<string, unknown> }).json).not.toHaveProperty(

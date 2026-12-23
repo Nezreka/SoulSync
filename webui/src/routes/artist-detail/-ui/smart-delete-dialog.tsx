@@ -2,6 +2,7 @@ import clsx from 'clsx';
 
 import { DialogFrame } from '@/components/dialog';
 
+import { InPlaylists, type DeletingWhat } from './in-playlists';
 import styles from './smart-delete-dialog.module.css';
 
 /**
@@ -42,10 +43,13 @@ export const ALBUM_DELETE_COPY: SmartDeleteCopy = {
 
 export function SmartDeleteDialog({
   copy,
+  what,
   onChoose,
   onClose,
 }: {
   copy: SmartDeleteCopy;
+  /** the songs that go, to say which playlists have them */
+  what?: DeletingWhat;
   /** 'db_only' or the copy's destructive choice ('delete_file'/'delete_files'). */
   onChoose: (choice: string) => void;
   onClose: () => void;
@@ -71,6 +75,7 @@ export function SmartDeleteDialog({
           ? `How should the ${copy.noun} be deleted?`
           : `How should this ${copy.title === 'Delete Album' ? 'album' : 'track'} be deleted?`}
       </p>
+      {what ? <InPlaylists what={what} one={what.track_ids?.length === 1} /> : null}
       <div className="smart-delete-options">
         <button className="smart-delete-option" type="button" onClick={() => onChoose('db_only')}>
           <div className="smart-delete-option-icon">📋</div>

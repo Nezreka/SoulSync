@@ -221,6 +221,8 @@ export function fetchFlow(): Promise<{ success?: boolean; tracks?: unknown[]; er
 
 /** chill / focus / energy / feel good / late night, from your own tagged albums. */
 export const fetchMoodMixes = () => section<Record<string, unknown>>('discover/moods');
+/** this week's mixes of songs that belong together, from your own library. */
+export const fetchSoundMixes = () => section<Record<string, unknown>>('discover/sound-mixes');
 export const fetchHiddenGems = () =>
   section<Record<string, unknown>>('discover/personalized/hidden-gems');
 

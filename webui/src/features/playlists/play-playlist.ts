@@ -3,8 +3,8 @@
  *
  * a playlist row is artist + title, not a file. the same bridge the discover
  * mixes use (/api/discover/resolve-playable) turns the list into player rows:
- * the songs you own play straight away, the rest wait in the queue for their
- * download, the way any metadata row does.
+ * the songs you own play straight away; the rest are found online as they come
+ * up, or wait for their download when queue auto-download is on.
  */
 
 export interface PlaylistTrackLike {
@@ -12,6 +12,7 @@ export interface PlaylistTrackLike {
   artist_name?: string;
   album_name?: string;
   image_url?: string | null;
+  duration_ms?: number | null;
   /** the library check's stamp (JSON text from the mirror, or an object) */
   extra_data?: string | Record<string, unknown> | null;
   library_track_id?: string | number | null;
@@ -51,6 +52,8 @@ export function toResolvePairs(tracks: readonly PlaylistTrackLike[]) {
         artist: String(t.artist_name ?? '').trim(),
         album: String(t.album_name ?? ''),
         image_url: t.image_url ?? null,
+        // a song that isn't here is found online by its length too
+        ...(t.duration_ms ? { duration_ms: t.duration_ms } : {}),
         // play the file the playlist already matched, not a fresh guess
         ...(link ? { library_track_id: link } : {}),
       };
@@ -98,6 +101,14 @@ export async function resolvePlaylist(
     }
   }
   return { rows, owned };
+}
+
+/** what becomes of the songs you don't have, for "Playing X. ..." */
+export function missingSongsNote(count: number): string {
+  const songs = `${count} song${count === 1 ? '' : 's'}`;
+  return window.isQueueAutoDownloadEnabled?.()
+    ? `${songs} will download first`
+    : `${songs} ${count === 1 ? "isn't" : "aren't"} in your library`;
 }
 
 export type PlaylistPlayMode = 'play' | 'shuffle' | 'queue';
@@ -157,9 +168,7 @@ export async function playPlaylist(
     return false;
   }
   window.showToast?.(
-    waiting > 0
-      ? `Playing ${name}. ${waiting} song${waiting === 1 ? '' : 's'} will download first`
-      : `Playing ${name}`,
+    waiting > 0 ? `Playing ${name}. ${missingSongsNote(waiting)}` : `Playing ${name}`,
     'success',
   );
   return true;

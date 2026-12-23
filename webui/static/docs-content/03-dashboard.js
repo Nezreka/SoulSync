@@ -807,7 +807,7 @@ The **Duplicate Cleaner** card ("Detect and remove duplicate tracks in your musi
 
 ## How it decides
 
-It scans your music library folder and groups audio files (FLAC, MP3, M4A, AAC, Opus, OGG, WAV, APE, WMA, ALAC, AIFF, DSF, DFF) by **same directory + same filename ignoring extension**.
+It scans your music library folder and groups audio files (FLAC, MP3, M4A, AAC, Opus, OGG, OGA, WAV, APE, WavPack, WMA, ALAC, AIFF, DSF, DFF) by **same directory + same filename ignoring extension**.
 
 - **Keep rule:** best format wins — FLAC/lossless tier > OPUS/OGG > M4A/AAC > MP3/WMA; same-format ties broken by **larger file size**.
 - **Losers are moved, not deleted** — into a \`.deleted/\` folder inside your music library folder with relative paths preserved, recorded in the deleted-files quarantine so they can be restored and aged by your retention policy (see the 🗑 Deleted view on [Active Downloads](#dash-downloads-deep)).

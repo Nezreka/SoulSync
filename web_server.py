@@ -28,7 +28,8 @@ from core.idle_executor import IdleThreadPool
 # windows (utils/localhost_connect.py)
 from utils.localhost_connect import install as _install_localhost_connect
 _install_localhost_connect()
-from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay
+from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay, swap_in_staged as _swap_in_ytdlp
+_swap_in_ytdlp()
 _activate_ytdlp_overlay()
 from core.webui.mimetypes_fix import corrected_script_content_type, ensure_web_mimetypes
 # Register correct web-asset MIME types before the app serves anything — a bad OS
@@ -39,6 +40,7 @@ from flask import Flask, abort, render_template, request, jsonify, redirect, sen
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from utils.logging_config import SafeFormatter as _SafeFormatter, app_log_path, get_logger, redact as _redact_log_line, setup_logging
 from utils.async_helpers import run_async
+from core.audio_files import MUSIC_EXTENSIONS
 from mutagen.flac import FLAC
 from mutagen.mp4 import MP4
 from mutagen.oggvorbis import OggVorbis
@@ -2789,6 +2791,8 @@ def _register_automation_handlers():
         profile_id_getter=get_current_profile_id,
         discover_callable=_discover_callable_for_registry,
     )
+    from core.playlists import source_state
+    source_state.use_registry(_playlist_source_registry)
 
     _automation_deps = AutomationDeps(
         engine=automation_engine,
@@ -10460,8 +10464,8 @@ def get_task_candidates(task_id):
 
         # #2751: the Interactive Search shows these at once; a file you
         # blacklisted or one that failed import before is marked the way the
-        # fresh search marks it, so the window refuses it instead of letting
-        # a pick fail quietly
+        # fresh search marks it, so the window refuses the first instead of
+        # letting a pick fail quietly, and asks before the second
         from types import SimpleNamespace
         from core.downloads.decisions import accept
         from core.library2.entity_search import _refuse_blocked
@@ -12706,6 +12710,31 @@ def _get_file_not_found_error(file_path):
 from api.content_guard import VOUCHED_KEY as _CONTENT_GUARD_VOUCHED  # noqa: E402
 
 
+def _library_play_path(file_path, lib2_track_id):
+    """the file a queued library song plays from, given the path the player
+    kept and the song's id: (path, better copy or None)"""
+    if not lib2_track_id:
+        return file_path, None
+    # the same recording on another release in better quality (#2679)
+    try:
+        from core.player.sources.music import better_copy_file
+        better_copy = better_copy_file(lib2_track_id)
+    except Exception as e:  # noqa: BLE001 - the song asked for still plays
+        logger.debug("better copy lookup failed: %s", e)
+        better_copy = None
+    if better_copy:
+        return better_copy.pop('path'), better_copy
+    if not os.path.exists(file_path):
+        # a queue saved before the files moved still holds the old path: play
+        # the song's file where it is now
+        try:
+            from core.player.sources.music import moved_file
+            return moved_file(lib2_track_id, file_path) or file_path, None
+        except Exception as e:  # noqa: BLE001 - the path sent is still tried
+            logger.debug("current file lookup failed: %s", e)
+    return file_path, None
+
+
 @app.route('/api/library/play', methods=['POST'])
 @requires("music.access")
 def library_play_track():
@@ -12715,17 +12744,7 @@ def library_play_track():
         if not data or not data.get('file_path'):
             return jsonify({"success": False, "error": "file_path is required"}), 400
 
-        file_path = data['file_path']
-        better_copy = None
-        if data.get('lib2_track_id'):
-            # the same recording on another release in better quality (#2679)
-            try:
-                from core.player.sources.music import better_copy_file
-                better_copy = better_copy_file(data.get('lib2_track_id'))
-            except Exception as e:  # noqa: BLE001 - the song asked for still plays
-                logger.debug("better copy lookup failed: %s", e)
-            if better_copy:
-                file_path = better_copy.pop('path')
+        file_path, better_copy = _library_play_path(data['file_path'], data.get('lib2_track_id'))
 
         # Resolve server-side paths (e.g. /mnt/musicBackup/...) to local transfer path
         resolved = _resolve_library_file_path(file_path)
@@ -12794,6 +12813,7 @@ def library_play_track():
 
 @app.route('/api/library/log-play', methods=['POST'])
 @requires("music.access")
+@device_playback
 def library_log_play():
     """Record a SoulSync web-player play into listening_history + bump the
     track's play_count/last_played (feeds 'recently played' and smart radio).
@@ -12829,6 +12849,7 @@ def library_log_play():
 
 @app.route('/api/library/log-play/eligible', methods=['POST'])
 @requires("music.access")
+@device_playback
 def library_log_play_eligible():
     """Mark a web-player listening_history row as scrobble-eligible.
 
@@ -12864,6 +12885,11 @@ def library_now_playing():
     Body: ``{track: {title, artist, album}, duration_ms}``. Fire-and-forget
     from the player; the send runs in the background, so this answers at
     once with how many account sets were queued. Never a scrobble.
+
+    ``follow`` in the answer: somebody wants to know more than that a song
+    started (Discord status). the player then also says when it pauses, goes
+    on or jumps: ``{track, position_ms, playing, going_on: true}``, which
+    never reaches the accounts.
     """
     try:
         data = request.get_json(silent=True) or {}
@@ -12877,15 +12903,25 @@ def library_now_playing():
         # through record_play's gate: a private session, or a playlist that
         # doesn't count plays, says nothing to last.fm / listenbrainz either.
         # this called queue_now_playing straight and skipped the private check
+        from core.playback import discord_status, playing
         from core.playback.record_play import now_playing
+        from database.player_database import get_player_database
         context = data.get('context') if isinstance(data.get('context'), dict) else None
-        queued = now_playing(get_database(), config_manager, get_current_profile_id(), {
+        song = {
             'title': str(track.get('title') or ''),
             'artist': str(track.get('artist') or ''),
             'album': str(track.get('album') or ''),
             'duration_seconds': duration_seconds,
-        }, context=context)
-        return jsonify({"success": True, "queued": queued})
+        }
+        profile_id = get_current_profile_id()
+        if data.get('going_on') is True:
+            position = data.get('position_ms')
+            playing.say(profile_id, song, context=context, playing=data.get('playing') is True,
+                        position=position / 1000.0 if isinstance(position, (int, float)) else 0)
+            return jsonify({"success": True, "queued": 0})
+        queued = now_playing(get_database(), config_manager, profile_id, song, context=context)
+        return jsonify({"success": True, "queued": queued,
+                        "follow": discord_status.follows(get_player_database(), profile_id)})
     except Exception as e:
         logger.debug(f"now-playing failed (non-fatal): {e}")
         return jsonify({"success": False, "error": str(e)}), 200
@@ -13852,6 +13888,25 @@ def download_request_pick():
 from core.discovery.blocked import WORKS as _BLOCKED_WORKS, hide_blocked_in_response as _hide_blocked_artists  # noqa: E402
 
 
+def _set_radio_rows(kind, set_id, limit):
+    """a radio from an album, an artist or a playlist as player rows, the
+    song it opens with first"""
+    from core.player.radio import set_radio
+    from core.player.sources.music import _scope, hides_explicit
+    from core.radio.smart import rows_for
+    database = get_database()
+    with database._get_connection() as conn:
+        out = set_radio(conn, database, kind, set_id, scope=_scope(), hide_explicit=hides_explicit(),
+                        count=limit, profile_id=get_current_profile_id())
+        ids = [int(t["track_id"]) for t in [out["seed"], *out["tracks"]] if t]
+        rows = rows_for(conn, ids)
+    found = [rows[i] for i in ids if i in rows]
+    for row in found:
+        if row.get('image_url'):
+            row['image_url'] = fix_artist_image_url(row['image_url'])
+    return found
+
+
 @app.route('/api/library/radio')
 @requires("music.access")
 # radio keeps its own holiday check: a christmas seed plays christmas (#2332)
@@ -13859,10 +13914,18 @@ from core.discovery.blocked import WORKS as _BLOCKED_WORKS, hide_blocked_in_resp
 def library_radio():
     """Get a smart queue of similar tracks for radio mode auto-play.
 
-    Two modes: seeded (track_id → similar tracks, the classic radio refill)
-    and seedless (?library=1 → ranked-random across the whole library, the
-    Library Radio starter)."""
+    Three modes: seeded (track_id → similar tracks, the classic radio refill),
+    from a set (?kind=album|artist|playlist&id= → one of its songs, then what
+    fits it: a whole queue to start with) and seedless (?library=1 →
+    ranked-random across the whole library, the Library Radio starter)."""
     try:
+        from core.player.radio import SETS
+        kind, set_id = request.args.get('kind'), request.args.get('id', type=int)
+        if kind:
+            if kind not in SETS or not set_id:
+                return jsonify({"success": False, "error": "kind and id are required"}), 400
+            return jsonify({"success": True, "tracks": _set_radio_rows(
+                kind, set_id, max(1, min(request.args.get('limit', 25, type=int), 100)))})
         track_id = request.args.get('track_id')
         library_mode = request.args.get('library') in ('1', 'true')
         if not track_id and not library_mode:
@@ -13873,10 +13936,20 @@ def library_radio():
         exclude_ids = [eid.strip() for eid in exclude_raw.split(',') if eid.strip()] if exclude_raw else None
 
         database = get_database()
+        from core.radio.smart import radio_tracks, visible_to_me
+        allow = visible_to_me(database)
         if track_id:
-            result = database.get_radio_tracks(track_id, limit=limit, exclude_ids=exclude_ids)
+            # recent: what played before this song, newest first. from: the song
+            # the radio started from. both optional, both steer it
+            recent = [r.strip() for r in request.args.get('recent', '').split(',') if r.strip()]
+            result = radio_tracks(database, [track_id, *recent], limit=limit, exclude=exclude_ids or (),
+                                  anchor=request.args.get('from'), profile_id=get_current_profile_id(),
+                                  allow=allow, analyse=True)
         else:
             result = database.get_library_radio_tracks(limit=limit, exclude_ids=exclude_ids)
+            if allow is not None and result.get('success'):
+                ok = allow([t['id'] for t in result['tracks']])
+                result['tracks'] = [t for t in result['tracks'] if t['id'] in ok]
 
         if not result.get('success'):
             return jsonify(result), 404
@@ -14090,7 +14163,7 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
         # music apps (subsonic) never ask for this: they get the file
         from core.player import song_convert as _song_convert
         try:
-            file_path, converted_mime = _song_convert.for_browser(file_path)
+            file_path, converted_mime = _song_convert.for_browser(file_path, mp4=_song_convert.wants_mp4(request))
         except _song_convert.Failed as e:
             return jsonify({"error": str(e)}), 503
         if converted_mime:
@@ -14264,6 +14337,8 @@ def stream_library_audio():
         raw_path = request.args.get('path', '')
         if not raw_path:
             return jsonify({"error": "path is required"}), 400
+        # the file /api/library/play will play next, not where it used to be
+        raw_path, _ = _library_play_path(raw_path, request.args.get('lib2_track_id'))
         resolved = _resolve_library_file_path(raw_path)
         if not resolved or not os.path.exists(resolved):
             # Not on disk — same Navidrome stream fallback as /api/library/play
@@ -16228,6 +16303,8 @@ def parse_youtube_playlist(url):
             return playlist_data
 
     except Exception as e:
+        from core.playlists import source_state
+        source_state.note(source_state.youtube_kind(str(e)))
         logger.error(f"Error parsing YouTube playlist: {e}")
         return None
 
@@ -17472,7 +17549,7 @@ def ytdlp_status():
     version panel."""
     from core.ytdlp_update import (PYPI_URL, installed_version, is_behind,
                                    normalize_channel, parse_pypi, restart_pending,
-                                   version_on_disk)
+                                   staged_version, version_on_disk)
     channel = normalize_channel(request.args.get('channel'))
     installed = installed_version()
     on_disk = version_on_disk()
@@ -17489,6 +17566,8 @@ def ytdlp_status():
     return jsonify({'success': True, 'installed': installed, 'latest': latest,
                     'on_disk': on_disk,
                     'restart_pending': restart_pending(installed, on_disk),
+                    # a newer build the daily check got ready for the next start
+                    'staged': staged_version(),
                     'channel': channel, 'behind': is_behind(installed, latest),
                     'lookup_error': err})
 
@@ -18143,7 +18222,7 @@ def _attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
 _staging_tag_cache = {}  # full_path -> (mtime, size, meta)
 _staging_cache_lock = threading.Lock()
 
-STAGING_AUDIO_EXTENSIONS = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif'}
+STAGING_AUDIO_EXTENSIONS = MUSIC_EXTENSIONS
 
 
 def _get_staging_file_cache(batch_id):
@@ -23707,6 +23786,18 @@ def mirror_playlist_endpoint():
 
         database = get_database()
 
+        # one spotify playlist, two ways in: from the account it is kept by its
+        # id, from a pasted link by a hash of the link. when it's already here
+        # the other way, that mirror is the answer, left as it is (a pasted
+        # link can carry fewer songs than the account does)
+        from core.playlists.source_refs import spotify_twin_ref
+        twin = spotify_twin_ref(source, source_playlist_id, data.get('description'))
+        if twin and not database.get_mirrored_playlist_by_source(
+                source, str(source_playlist_id), profile_id):
+            already = database.get_mirrored_playlist_by_source(*twin, profile_id)
+            if already:
+                return jsonify({"success": True, "playlist_id": already['id'], "already_mirrored": True})
+
         # #1656: refuse to REPLACE a non-empty mirror with an empty track
         # list. An empty payload is what a failed client-side fetch looks
         # like, and storing it deletes every track the mirror had — the
@@ -24812,6 +24903,8 @@ _DISCOVER_WARM_PATHS = [
     '/api/discover/seasonal/current',
     '/api/discover/decades/available',
     '/api/discover/moods',
+    # asking also sorts the library again when that's due
+    '/api/discover/sound-mixes',
     '/api/discover/for-you',
     # the made-for-you draws: as the discover page asks for them (the shuffle
     # with its limit), so the warmed answer is the one it reads
@@ -25019,6 +25112,7 @@ _init_redownload(
     attempt_download_with_candidates_fn=_attempt_download_with_candidates,
     executor=missing_download_executor,
     monitor=download_monitor,
+    download_track_worker_fn=_download_track_worker,
 )
 
 _init_debug_info(
@@ -26948,6 +27042,7 @@ _cfg_mpl(
     _matching_engine=lambda: matching_engine,
     _get_automation_deps=lambda: _automation_deps,
     _repair_worker=lambda: repair_worker,
+    _media_server_engine=lambda: media_server_engine,
 )
 app.register_blueprint(_bp_mpl())
 
@@ -26955,6 +27050,10 @@ app.register_blueprint(_bp_mpl())
 from api.user_playlists import configure as _cfg_upl, create_blueprint as _bp_upl
 _cfg_upl(get_database=get_database, config_manager=config_manager)
 app.register_blueprint(_bp_upl())
+# smart playlists: rules over the library that keep a playlist filled
+from api.smart_playlists import configure as _cfg_smart, create_blueprint as _bp_smart
+_cfg_smart(get_database=get_database)
+app.register_blueprint(_bp_smart())
 # the /player app's own store: where each profile is in what it plays
 from api.player import create_blueprint as _bp_player
 app.register_blueprint(_bp_player())
@@ -26989,6 +27088,17 @@ app.register_blueprint(_bp_player_info())
 # ...and play on: a phone drives another screen through the server
 from api.player_remote import create_blueprint as _bp_player_remote
 app.register_blueprint(_bp_player_remote())
+from api.discord_status import create_blueprint as _bp_discord_status
+app.register_blueprint(_bp_discord_status())
+# ...and the songs of a queue that aren't in the library
+from api.player_missing import configure as _cfg_missing, create_blueprint as _bp_missing
+_cfg_missing(config_manager=config_manager, deezer=lambda: _get_deezer_client(),
+             proxy=_proxy_stream_url_with_range,
+             serve_file=lambda path: _serve_audio_file_with_range(path, for_browser=True))
+app.register_blueprint(_bp_missing())
+# ...and listening together: a party that plays music
+from api.player_listening import create_blueprint as _bp_player_listening
+app.register_blueprint(_bp_player_listening())
 # ...and one music queue across the web player and music apps
 from api.player_queue import create_blueprint as _bp_player_queue
 app.register_blueprint(_bp_player_queue())
@@ -28741,6 +28851,15 @@ def start_runtime_services():
         threading.Thread(target=roku_pack.refresh_until_ready, daemon=True,
                          name='city-pack-refresh').start()
 
+        # what a profile plays, on this computer's own Discord. asleep until
+        # somebody turns it on (core/playback/discord_status.py)
+        try:
+            from core.playback import discord_status
+            from database.player_database import get_player_database
+            discord_status.start(get_player_database, get_database, config_manager)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("discord status not started: %s", e)
+
         # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)
         try:
             from core import mp4_guard
@@ -28816,6 +28935,9 @@ def start_runtime_services():
             start_checkpoint_thread(str(get_database().database_path))
         except Exception as _ckpt_err:
             logger.debug(f"could not start the wal checkpoint thread: {_ckpt_err}")
+
+        from core.ytdlp_update import start_daily_check
+        start_daily_check(config_manager.get)
 
         # SoulSync Connect: obtain/renew wildcard TLS cert, serve HTTPS for
         # paired mobile/TV apps, and open the blind rendezvous WebSocket.

@@ -122,12 +122,12 @@ function SongRow({
   );
 }
 
+type SuggestedCandidate = SongCandidate & { in_library: boolean; reason?: string | null };
+
 /** suggestions as rows: one per song, keyed like the rest of the panel */
-export function suggestionCandidates(
-  tracks: readonly SuggestedTrack[],
-): (SongCandidate & { in_library: boolean })[] {
+export function suggestionCandidates(tracks: readonly SuggestedTrack[]): SuggestedCandidate[] {
   const seen = new Set<string>();
-  const out: (SongCandidate & { in_library: boolean })[] = [];
+  const out: SuggestedCandidate[] = [];
   for (const t of tracks) {
     if (!t.track_name || !t.artist_name) continue;
     const key = songKey(t.track_name, t.artist_name);
@@ -149,10 +149,11 @@ export function AddSongsPanel({
   const [results, setResults] = useState<SongCandidate[] | null>(null);
   const [recent, setRecent] = useState<SongCandidate[] | null>(null);
   // #2550: from the playlist's own artists and the ones like them
-  const [suggested, setSuggested] = useState<(SongCandidate & { in_library: boolean })[] | null>(
-    null,
-  );
+  const [suggested, setSuggested] = useState<SuggestedCandidate[] | null>(null);
   const [basedOn, setBasedOn] = useState<string[]>([]);
+  // the next page of suggestions, null when there isn't one
+  const [nextPage, setNextPage] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   // #2726: an empty playlist's suggestions come from what you play most
   const [fromListening, setFromListening] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -181,6 +182,7 @@ export function AddSongsPanel({
         setBasedOn(data.based_on);
         setFromListening(data.from_listening);
         setSuggested(suggestionCandidates(data.tracks));
+        setNextPage(data.more ? 1 : null);
       })
       .catch(() => live && setSuggested([]));
     return () => {
@@ -219,13 +221,27 @@ export function AddSongsPanel({
     };
   }, [query]);
 
+  const showMore = async () => {
+    if (nextPage === null || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const data = await fetchPlaylistSuggestions(playlistId, nextPage);
+      setSuggested((cur) => suggestionCandidates([...(cur ?? []), ...data.tracks]));
+      setNextPage(data.more ? nextPage + 1 : null);
+    } catch {
+      window.showToast?.('No more suggestions right now', 'error');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const stateOf = (song: SongCandidate): RowState =>
     added[song.key] ?? (have.has(song.key) ? 'in' : 'idle');
 
-  const add = async (song: SongCandidate & { in_library?: boolean }) => {
+  const add = async (song: SongCandidate & { in_library?: boolean; reason?: string | null }) => {
     setAdded((m) => ({ ...m, [song.key]: 'adding' }));
     try {
-      const { key: _key, in_library: _owned, ...track } = song;
+      const { key: _key, in_library: _owned, reason: _why, ...track } = song;
       const result = await addToUserPlaylist(playlistId, [track]);
       // the server's looser match found it already there
       setAdded((m) => ({ ...m, [song.key]: result.added > 0 ? 'added' : 'in' }));
@@ -315,57 +331,73 @@ export function AddSongsPanel({
         {searching ? <span className="as-spin as-spin--search" aria-hidden="true" /> : null}
       </label>
 
-      {suggestions.length ? (
-        <>
-          <div
-            className="as-section"
-            title={basedOn.length ? `Based on ${basedOn.join(', ')}` : undefined}
-          >
-            {fromListening ? 'Suggested from what you play' : 'Suggested for this playlist'}
-          </div>
-          <div className="as-list" aria-label="Suggested songs">
-            {suggestions.map((song) => (
+      <div className="as-scroll">
+        {suggestions.length ? (
+          <>
+            <div
+              className="as-section"
+              title={basedOn.length ? `Based on ${basedOn.join(', ')}` : undefined}
+            >
+              {fromListening ? 'Suggested from what you play' : 'Suggested for this playlist'}
+            </div>
+            <div className="as-list" aria-label="Suggested songs">
+              {suggestions.map((song) => (
+                <SongRow
+                  key={`s-${song.key}`}
+                  song={song}
+                  state={stateOf(song)}
+                  note={
+                    [song.reason, song.in_library ? 'In your library' : null]
+                      .filter(Boolean)
+                      .join(' · ') || undefined
+                  }
+                  onAdd={() => void add(song)}
+                />
+              ))}
+            </div>
+            {nextPage !== null ? (
+              <button
+                type="button"
+                className="mm-pill mm-pill--quiet"
+                disabled={loadingMore}
+                onClick={() => void showMore()}
+              >
+                {loadingMore ? 'Finding more…' : 'More suggestions'}
+              </button>
+            ) : null}
+          </>
+        ) : null}
+        <div className="as-section">{heading}</div>
+        <div className="as-list" aria-busy={searching || showing === null || undefined}>
+          {showing === null || (searching && !results?.length) ? (
+            Array.from({ length: 4 }, (_, i) => (
+              <div key={i} className="as-row as-row--skeleton" aria-hidden="true">
+                <span className="as-art" />
+                <span className="as-text">
+                  <span className="as-bar" />
+                  <span className="as-bar as-bar--short" />
+                </span>
+              </div>
+            ))
+          ) : failed ? (
+            <div className="as-note">The search didn’t come back. Try again in a moment.</div>
+          ) : showing.length === 0 ? (
+            <div className="as-note">
+              {query.trim()
+                ? `Nothing found for “${query.trim()}”.`
+                : 'Search above to find songs to add.'}
+            </div>
+          ) : (
+            showing.map((song) => (
               <SongRow
-                key={`s-${song.key}`}
+                key={song.key}
                 song={song}
                 state={stateOf(song)}
-                note={song.in_library ? 'In your library' : undefined}
                 onAdd={() => void add(song)}
               />
-            ))}
-          </div>
-        </>
-      ) : null}
-      <div className="as-section">{heading}</div>
-      <div className="as-list" aria-busy={searching || showing === null || undefined}>
-        {showing === null || (searching && !results?.length) ? (
-          Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="as-row as-row--skeleton" aria-hidden="true">
-              <span className="as-art" />
-              <span className="as-text">
-                <span className="as-bar" />
-                <span className="as-bar as-bar--short" />
-              </span>
-            </div>
-          ))
-        ) : failed ? (
-          <div className="as-note">The search didn’t come back. Try again in a moment.</div>
-        ) : showing.length === 0 ? (
-          <div className="as-note">
-            {query.trim()
-              ? `Nothing found for “${query.trim()}”.`
-              : 'Search above to find songs to add.'}
-          </div>
-        ) : (
-          showing.map((song) => (
-            <SongRow
-              key={song.key}
-              song={song}
-              state={stateOf(song)}
-              onAdd={() => void add(song)}
-            />
-          ))
-        )}
+            ))
+          )}
+        </div>
       </div>
       {byName.open ? (
         <form

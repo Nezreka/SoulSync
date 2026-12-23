@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { matchParts, shuffled } from './-library-v2.songs';
+import { matchParts } from './-library-v2.songs';
 
 /** The songs view's helpers (#1906). */
 
@@ -30,15 +30,5 @@ describe('matchParts', () => {
   it('no query, or no hit, marks nothing', () => {
     expect(matchParts('Neon', '')).toEqual([{ text: 'Neon', hit: false }]);
     expect(matchParts('Neon', 'zz')).toEqual([{ text: 'Neon', hit: false }]);
-  });
-});
-
-describe('shuffled', () => {
-  it('is a reordering of the same songs, leaving the list alone', () => {
-    const list = [1, 2, 3, 4, 5];
-    const out = shuffled(list, () => 0);
-    expect([...out].sort()).toEqual(list);
-    expect(out).not.toEqual(list);
-    expect(list).toEqual([1, 2, 3, 4, 5]);
   });
 });

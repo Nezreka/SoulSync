@@ -8,6 +8,8 @@
  * the backend predates the port and is not being re-contracted here.
  */
 
+import type { FilesDeleted } from '../../features/playlists/files-too';
+import type { SourceProblem } from '../../features/playlists/source-problem';
 import type { PlaylistSharing } from '../../features/playlists/user-playlists';
 import type { ExportJob, ExportMode, ExportStartResponse } from './-sync.export';
 import type { SyncHistoryEntry, SyncHistoryResyncTrack } from './-sync.history';
@@ -546,6 +548,8 @@ export interface MirroredPlaylistDetail {
   mirrored_at?: string;
   /** what the source never handed over when it was mirrored (#1613). */
   source_skipped?: SourceSkipped | null;
+  /** why its service won't hand it over any more */
+  source_problem?: SourceProblem | null;
   tracks?: {
     id?: number;
     position?: number;
@@ -554,7 +558,7 @@ export interface MirroredPlaylistDetail {
     album_name?: string;
     duration_ms?: number;
     image_url?: string;
-    source_track_id?: string;
+    source_track_id?: string | null;
     /** when it joined the playlist; null for rows from before that was kept */
     added_at?: string | null;
     /** the profile that put it there (a shared playlist shows their face) */
@@ -625,15 +629,28 @@ function announceMirrorsChanged(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(MIRRORS_CHANGED_EVENT));
 }
 
-/** DELETE /api/mirrored-playlists/<id> (deleteMirroredPlaylist, 2023). */
+/** DELETE /api/mirrored-playlists/<id> (deleteMirroredPlaylist, 2023). files is
+ *  a delete preview's token: the files it downloaded go too. */
 export async function deleteMirroredPlaylist(
   playlistId: number | string,
-): Promise<{ success?: boolean; error?: string }> {
-  const result = await readJson<{ success?: boolean; error?: string }>(
-    await fetch(`/api/mirrored-playlists/${playlistId}`, { method: 'DELETE' }),
+  files: string | null = null,
+): Promise<{ success?: boolean; error?: string; files?: FilesDeleted }> {
+  const result = await readJson<{ success?: boolean; error?: string; files?: FilesDeleted }>(
+    await fetch(
+      `/api/mirrored-playlists/${playlistId}${files ? `?files=${encodeURIComponent(files)}` : ''}`,
+      { method: 'DELETE' },
+    ),
   );
   if (result && !result.error) announceMirrorsChanged();
   return result;
+}
+
+export interface DeletedPlaylists {
+  success?: boolean;
+  error?: string;
+  deleted?: number[];
+  not_deleted?: number[];
+  files?: FilesDeleted;
 }
 
 /**
@@ -643,17 +660,13 @@ export async function deleteMirroredPlaylist(
  */
 export async function deleteMirroredPlaylists(
   playlistIds: readonly number[],
-): Promise<{ success?: boolean; error?: string; deleted?: number[]; not_deleted?: number[] }> {
-  const result = await readJson<{
-    success?: boolean;
-    error?: string;
-    deleted?: number[];
-    not_deleted?: number[];
-  }>(
+  files: string | null = null,
+): Promise<DeletedPlaylists> {
+  const result = await readJson<DeletedPlaylists>(
     await fetch('/api/mirrored-playlists/batch-delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: playlistIds }),
+      body: JSON.stringify({ ids: playlistIds, ...(files ? { files } : {}) }),
     }),
   );
   if (result?.deleted?.length) announceMirrorsChanged();

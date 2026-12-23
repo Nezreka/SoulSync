@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { useLeftOut } from '@/features/left-out/left-out';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 
 import type { LibraryV2Track } from '../-library-v2.types';
@@ -78,6 +79,7 @@ export function OwnedTrackMoreMenu({
   const admin = isAdmin();
   const label = track.title || 'Unknown Track';
   const refresh = () => void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+  const taste = useLeftOut(hasFile ? { kind: 'track', name: label, artist: artistName } : null);
 
   const items: ActionMenuItem[] = [];
   if (hasFile) {
@@ -93,6 +95,8 @@ export function OwnedTrackMoreMenu({
         title: 'Re-file this track under a different release',
         onSelect: () => setDialog('reidentify'),
       });
+    if (taste.offered)
+      items.push({ key: 'left-out', label: taste.label, onSelect: () => void taste.toggle() });
   } else if (admin && albumId) {
     items.push({
       key: 'move',

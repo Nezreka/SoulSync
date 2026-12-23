@@ -9,6 +9,8 @@
  * page's structural edge over every discovery tool that only downloads.
  */
 
+import { missingSongsNote } from '@/features/playlists/play-playlist';
+
 import { normalizeTrack } from './-discover.helpers';
 
 export interface PlayableResolution {
@@ -18,16 +20,31 @@ export interface PlayableResolution {
   total: number;
 }
 
-export function toPlayablePairs(tracks: unknown[]): { artist: string; title: string }[] {
+export interface PlayablePair {
+  artist: string;
+  title: string;
+  /** the exact library song, when the mix was built from the library */
+  library_track_id?: string;
+  /** what finds and shows a song that isn't in the library */
+  album?: string;
+  image_url?: string;
+  duration_ms?: number;
+}
+
+export function toPlayablePairs(tracks: unknown[]): PlayablePair[] {
   return (tracks || []).map((t) => {
     const n = normalizeTrack(t as never);
     // normalizeTrack speaks the pool/spotify shapes (name/artists/track_name);
     // some rows (lastfm radio, plain lists) carry bare title/artist instead -
     // fall back to those before settling for Unknown
-    const raw = (t ?? {}) as { title?: string; artist?: string };
+    const raw = (t ?? {}) as { title?: string; artist?: string; lib2_track_id?: number | string };
     return {
       artist: n.artist !== 'Unknown Artist' ? n.artist : raw.artist || n.artist,
       title: n.name !== 'Unknown Track' ? n.name : raw.title || n.name,
+      ...(raw.lib2_track_id ? { library_track_id: String(raw.lib2_track_id) } : {}),
+      ...(n.album ? { album: n.album } : {}),
+      ...(n.cover ? { image_url: n.cover } : {}),
+      ...(n.durationMs ? { duration_ms: n.durationMs } : {}),
     };
   });
 }
@@ -98,6 +115,7 @@ async function resolveAndPlay(
   contextName: string,
   say: (res: PlayableResolution) => [string, 'success' | 'info'],
   intent: PlayIntent,
+  mixKey?: string,
 ): Promise<PlayOutcome> {
   if (!intent.isCurrent()) return 'superseded';
   if (!playerBridgeAvailable()) {
@@ -115,7 +133,15 @@ async function resolveAndPlay(
     return 'empty';
   }
   try {
-    const result = await window.playTrackList?.(res.queueRows, contextName, intent);
+    const result = await window.playTrackList?.(
+      // the server hears which mix a song came from: one kept out of your
+      // recommendations stays out of them
+      mixKey
+        ? res.queueRows.map((row) => ({ ...row, play_context: { type: 'mix', id: mixKey } }))
+        : res.queueRows,
+      contextName,
+      intent,
+    );
     if (!intent.isCurrent() || result?.status === 'superseded') return 'superseded';
     if (result?.status === 'skipped') {
       // The first track could not play and the queue moved on. That is not a
@@ -145,6 +171,7 @@ export async function playMixNow(
   tracks: unknown[],
   contextName: string,
   intent = beginPlayIntent(),
+  mixKey?: string,
 ): Promise<PlayOutcome> {
   return resolveAndPlay(
     tracks,
@@ -153,9 +180,10 @@ export async function playMixNow(
       const missing = Math.max(0, res.total - res.matched);
       return res.matched === res.total
         ? [`Playing all ${res.matched} tracks`, 'success']
-        : [`Queued ${res.total} tracks, ${missing} will download first`, 'success'];
+        : [`Queued ${res.total} tracks. ${missingSongsNote(missing)}`, 'success'];
     },
     intent,
+    mixKey,
   );
 }
 
@@ -170,6 +198,7 @@ export async function playTrackNow(
   track: unknown,
   label: string,
   intent = beginPlayIntent(),
+  mixKey?: string,
 ): Promise<PlayOutcome> {
-  return resolveAndPlay([track], label, () => [`Playing ${label}`, 'success'], intent);
+  return resolveAndPlay([track], label, () => [`Playing ${label}`, 'success'], intent, mixKey);
 }

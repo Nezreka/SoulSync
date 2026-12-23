@@ -46,6 +46,29 @@
   background: var(--danger-light);
 }
 
+.action {
+  flex: none;
+  margin-left: auto;
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 0.75);
+  border: 1px solid var(--line-a18);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a06);
+  color: var(--accent-light-ink);
+  font: inherit;
+  font-size: calc(var(--u) * 0.85);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.action:hover {
+  background: var(--elev-a12);
+}
+
+.action:focus-visible {
+  outline: none;
+  box-shadow: var(--pl-ring);
+}
+
 @keyframes noticeIn {
   from {
     opacity: 0;

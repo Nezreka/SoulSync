@@ -235,12 +235,21 @@ declare global {
       options: { toast: boolean; fetchIfNeeded: boolean },
     ) => void;
     startLibraryRadio?: () => void | Promise<void>;
+    /** media-player.js: a radio from an album, an artist or a playlist.
+     *  false when nothing plays; it says why itself. */
+    startSetRadio?: (
+      kind: 'album' | 'artist' | 'playlist',
+      id: number,
+      name: string,
+    ) => Promise<boolean>;
     /** media-player.js — the track the player has loaded (title, artist,
      *  album, image_url, artist_id...), or null. */
     getCurrentTrack?: () => unknown;
     /** media-player.js — play a resolved library track list (radio-row shape)
      *  as the queue, labeled with a "Playing from" context. */
     cancelPendingPlayback?: () => void;
+    /** media-player.js: pause what's loaded, or go on with it. */
+    togglePlayback?: () => void;
     /** media-player.js — the queue's auto-download switch for missing rows. */
     isQueueAutoDownloadEnabled?: () => boolean;
     playTrackList?: (
@@ -251,6 +260,33 @@ declare global {
       | void
       | { status: string; error?: string }
       | Promise<void | { status: string; error?: string }>;
+    /** routes/player/-engine/loudness.ts: the levelling rules, for the dock player. */
+    SoulSyncLevelling?: Pick<
+      typeof import('@/routes/player/-engine/loudness'),
+      'dbToLinear' | 'inAlbumContext' | 'levelPrefsFrom' | 'songLevelDb'
+    >;
+    /** lib/milkdrop: the visual, for the dock player. */
+    SoulSyncMilkdrop?: typeof import('@/lib/milkdrop').milkdrop;
+    /** media-player-v2.js: shows its row when it's the visual picked. */
+    npv2SyncMilkdrop?: () => void;
+    /** platform/audio-output.ts: the output picker, for the dock player. */
+    SoulSyncAudioOutput?: Pick<
+      typeof import('@/platform/audio-output'),
+      | 'canPickOutput'
+      | 'chooseOutput'
+      | 'moreOutputs'
+      | 'outputState'
+      | 'refreshOutputs'
+      | 'speakers'
+      | 'subscribeOutput'
+    >;
+    /** media-player.js: shuffle everything a library view shows (the songs
+     *  list's filters), however much that is: the queue fills up as it runs
+     *  low. rejects when the songs can't be loaded. */
+    shuffleLibraryView?: (
+      view: Record<string, string>,
+      contextName?: string,
+    ) => Promise<{ status: string; error?: string }>;
     /** sync-services.js — the WHOLE ListenBrainz playlist sync: fetch, virtual
      *  playlist, status polling into the discover-lb-playlist-<id>-sync-*
      *  spans. Shared (survives discover.js's deletion), so the React page

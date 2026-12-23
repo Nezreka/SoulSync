@@ -1831,7 +1831,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_shuffle_songs():
         """songs from all over the library in a random order: "shuffle my
         library" (the app's home screen widget). ?count= up to 500; ?seed=
-        gives the same songs each time (the guide's music channel for a day)"""
+        gives the same songs each time (the guide's music channel for a day).
+
+        ?after= shuffles without an end (core/library2/song_shuffle.py): 0
+        starts, the answer's ``next`` with its ``seed`` goes on, and no song
+        comes twice until ``next`` is null. it takes the songs list's
+        ?search= ?letter= ?dupes= ?quality=, and ?artist= for one artist"""
         from core.library2 import queries as Q
         try:
             count = int(request.args.get("count", 150))
@@ -1839,6 +1844,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("count must be an integer")
         if not 1 <= count <= 500:
             return _fail("count must be between 1 and 500")
+        if "after" in request.args:
+            return _endless_shuffle(count)
         with closing(_conn()) as conn:
             from core.player.playlists import playable_shuffle
             from core.player.sources.music import _scope, hides_explicit
@@ -1847,6 +1854,27 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 seed=request.args.get("seed", "")[:80]))
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs})
+
+    def _endless_shuffle(count: int):
+        import secrets
+        from core.library2.queries import song_rows
+        from core.library2.song_shuffle import next_songs
+        from core.player.playlists import playable_ids
+        from core.player.sources.music import _scope, hides_explicit
+        seed = request.args.get("seed", "")[:80] or secrets.token_hex(8)
+        quality = request.args.get("quality", "")
+        with closing(_conn()) as conn:
+            scope, hide = _scope(), hides_explicit()
+            ids, go_on = next_songs(
+                conn, seed=seed, after=request.args.get("after", ""), count=count,
+                allow=lambda ids: playable_ids(conn, ids, scope=scope, hide_explicit=hide),
+                search=request.args.get("search", ""), letter=request.args.get("letter", "all"),
+                dupes=request.args.get("dupes") == "1",
+                quality=quality if quality in ("lossless", "upgradable") else "",
+                artist_id=request.args.get("artist", type=int), profile_id=_intent_profile())
+            songs = song_rows(conn, ids)
+        _song_payload(songs)
+        return jsonify({"success": True, "songs": songs, "seed": seed, "next": go_on})
 
     @_route("/api/library/v2/recent-albums")
     @device_playback
@@ -1881,13 +1909,17 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             except (TypeError, ValueError):
                 return default
 
+        from core.profile_visibility import current_rules
+
         q = (request.args.get("q") or "").strip()[:200]
+        want = {"artists": _n("artists", 12), "albums": _n("albums", 12), "songs": _n("songs", 20)}
+        # a profile that hides explicit music has rows taken out below: read
+        # past them, or the clean ones behind them never show
+        spare = 3 if current_rules().is_music_restricted else 1
         with closing(_conn()) as conn:
-            result = quick_search(conn, q, artists=_n("artists", 12), albums=_n("albums", 12),
-                                  songs=_n("songs", 20))
-            result["artists"] = _hidden_out(conn, result["artists"], "artist")
-            result["songs"] = _hidden_out(conn, result["songs"], "song")
-            result["albums"] = _hidden_out(conn, result["albums"], "album")
+            result = quick_search(conn, q, **{k: n * spare for k, n in want.items()})
+            for key, kind in (("artists", "artist"), ("songs", "song"), ("albums", "album")):
+                result[key] = _hidden_out(conn, result[key], kind)[:want[key]]
         for a in result["artists"]:
             _apply_artwork_urls(a, "artist")
         for a in result["albums"]:
@@ -1919,6 +1951,22 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             if "total" in result:
                 result["total"] = len(filtered)
         return jsonify({"success": True, **result})
+
+    @_route("/api/library/v2/playlists-holding", methods=["POST"])
+    def lib2_playlists_holding():
+        """The playlists with these songs in them, asked before they're deleted:
+        {track_ids|album_ids|artist_ids: [...]}. Admins only, like the delete."""
+        from core.playlists.holding import holding
+        body = request.get_json(silent=True) or {}
+        ids = {}
+        for key in ("track_ids", "album_ids", "artist_ids"):
+            raw = body.get(key) or []
+            if not isinstance(raw, list) or not all(isinstance(v, int) and not isinstance(v, bool) for v in raw):
+                return _fail(f"{key} must be a list of integers")
+            ids[key] = raw
+        if not any(ids.values()):
+            return _fail("Name some track_ids, album_ids or artist_ids")
+        return jsonify({"success": True, **holding(get_database(), _profile(), **ids)})
 
     @_route("/api/library/v2/songs/bulk-delete", methods=["POST"])
     def lib2_bulk_delete_songs():
@@ -2025,7 +2073,6 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         artists_removed = 0
         folders_removed = 0
         if delete_files and cleanup_empty:
-            _AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".aiff", ".alac", ".wma", ".wv", ".ape"}
             _SIDECAR_EXTS = {".lrc", ".txt", ".nfo", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".cue", ".log", ".m3u", ".m3u8"}
             roots = {os.path.normcase(os.path.abspath(transfer))}
             try:
@@ -2036,7 +2083,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             except Exception as exc:  # noqa: BLE001
                 logger.debug("could not read configured_roots for cleanup: %s", exc)
 
-            # remove sidecars in folders that no longer hold any audio files, then prune empty folders up to library roots
+            # remove the sidecars of a folder that holds nothing else any more, then prune empty folders up to
+            # library roots. anything we don't know may be a song in a format no list has, so it keeps them all
             for folder in sorted(touched_dirs, key=len, reverse=True):
                 if not folder or not os.path.isdir(folder):
                     continue
@@ -2047,18 +2095,17 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     entries = os.listdir(folder)
                 except OSError:
                     continue
-                has_audio = any(
-                    os.path.splitext(name)[1].lower() in _AUDIO_EXTS
-                    or os.path.isdir(os.path.join(folder, name))
+                only_sidecars = all(
+                    os.path.splitext(name)[1].lower() in _SIDECAR_EXTS
+                    and not os.path.isdir(os.path.join(folder, name))
                     for name in entries
                 )
-                if not has_audio:
+                if only_sidecars:
                     for name in entries:
-                        if os.path.splitext(name)[1].lower() in _SIDECAR_EXTS:
-                            try:
-                                os.remove(os.path.join(folder, name))
-                            except OSError:
-                                pass
+                        try:
+                            os.remove(os.path.join(folder, name))
+                        except OSError:
+                            pass
                 cur_dir = folder
                 while cur_dir and os.path.isdir(cur_dir):
                     if os.path.normcase(os.path.abspath(cur_dir)) in roots:
@@ -2944,6 +2991,31 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             data["tracklist_sync"] = {**sync, "status": "pending"}
         _apply_artwork_urls(data, "album")
         return jsonify({"success": True, "album": data})
+
+    @_route("/api/library/v2/albums/<int:album_id>/credits")
+    def lib2_album_credits(album_id):
+        """Who made this album, from MusicBrainz: asked by the album page after
+        it has drawn, and kept for weeks (core/metadata/connections.py).
+        ``success`` is false when MusicBrainz didn't answer."""
+        from core.metadata.connections import add_library_ids, album_credits
+        from core.musicbrainz_service import get_musicbrainz_service
+        with closing(_conn()) as conn:
+            row = conn.execute(
+                """SELECT a.musicbrainz_id, a.musicbrainz_release_group_id,
+                          COALESCE(NULLIF(a.expected_track_count, 0),
+                                   (SELECT COUNT(*) FROM lib2_tracks t WHERE t.album_id=a.id)) AS tracks
+                     FROM lib2_albums a WHERE a.id=?""", (album_id,)).fetchone()
+        if row is None:
+            return _fail("Album not found", 404)
+        # the connection is closed: MusicBrainz can take its time
+        found = album_credits(
+            get_musicbrainz_service(), release_id=row["musicbrainz_id"],
+            release_group_id=row["musicbrainz_release_group_id"], track_count=int(row["tracks"] or 0))
+        if found is None:
+            return jsonify({"success": False, "error": "MusicBrainz didn't answer", "release": None, "groups": []})
+        with closing(_conn()) as conn:
+            add_library_ids(conn, [p for group in found["groups"] for p in group["people"]])
+        return jsonify({"success": True, **found})
 
     @_route("/api/library/v2/tracks/<int:track_id>")
     def lib2_get_track(track_id):

@@ -174,3 +174,31 @@ def test_the_snapshot_is_rebuilt_when_a_file_changes(mdb, cat, seed):
         assert lib.snap() is first
         seed.track(cat["albums"][3], "Now Here")
         assert cat["albums"][3] in lib.snap().by_id
+
+
+def test_a_song_names_its_albums_artist_beside_its_own(mdb, seed):
+    various = seed.artist("Various Artists")
+    t = seed.track(seed.album(various, "Hits"), "A Song", track_artist="Somebody")
+    with closing(mdb._get_connection()) as conn, library_scope("shared"):
+        song = _lib(mdb, conn).song(t)
+    assert song["artist"] == "Somebody"
+    assert song["albumArtists"] == [{"id": "ar-%d" % various, "name": "Various Artists"}]
+    assert song["displayAlbumArtist"] == "Various Artists"
+
+
+def test_play_counts_are_your_own_when_your_listening_is(mdb, cat):
+    t, albums = cat["tracks"], cat["albums"]
+    with mdb._get_connection() as conn:
+        conn.execute("UPDATE lib2_tracks SET play_count = 40, last_played = '2026-01-01 00:00:00'")
+        for who, song, day in ((7, "come", 3), (7, "come", 5), (7, "something", 4), (1, "come", 9), (8, "help", 9)):
+            conn.execute("INSERT INTO listening_history (title, artist, played_at, lib2_track_id, profile_id) "
+                         "VALUES ('x', 'x', ?, ?, ?)", ("2026-12-0%d 10:00:00" % day, t[song], who))
+        conn.commit()
+    ids = [t["come"], t["something"], t["help"]]
+    with closing(mdb._get_connection()) as conn, library_scope("shared"):
+        def counts(lib):
+            return ([(s["playCount"], (s["played"] or "")[:10]) for s in lib.songs(ids)],
+                    [(a["playCount"], (a["played"] or "")[:10]) for a in lib.albums(albums[:2])])
+        assert counts(_lib(mdb, conn)) == ([(40, "2026-01-01")] * 3, [(80, "2026-01-01"), (40, "2026-01-01")])
+        assert counts(_lib(mdb, conn, own_plays=7)) == (
+            [(2, "2026-12-05"), (1, "2026-12-04"), (0, "")], [(3, "2026-12-05"), (0, "")])

@@ -50,12 +50,22 @@ def deezer_says_explicit(track: Optional[dict]) -> bool:
         return False
 
 
-def find_preview(deezer_client, artist_name: str, track_title: str) -> Optional[dict]:
+def _another_length(hit: dict, duration_ms: int) -> bool:
+    """a version that runs much longer or shorter than the song asked for"""
+    try:
+        theirs, ours = float(hit.get("duration") or 0), float(duration_ms or 0) / 1000
+    except (TypeError, ValueError):
+        return False
+    return bool(theirs and ours) and abs(theirs - ours) > max(15.0, ours * 0.10)
+
+
+def find_preview(deezer_client, artist_name: str, track_title: str, duration_ms: int = 0) -> Optional[dict]:
     """a stream-search result for the song's deezer preview, or None.
 
     search_track only answers with a hit by the artist we asked for and the
     version we named (no live cut or karaoke cover), which is the same bar
-    the full stream search holds."""
+    the full stream search holds. ``duration_ms``: the song's own length, when
+    it's known; another version by the same name is passed over."""
     if not deezer_client or not artist_name or not track_title:
         return None
     try:
@@ -63,7 +73,7 @@ def find_preview(deezer_client, artist_name: str, track_title: str) -> Optional[
     except Exception as e:
         logger.warning("deezer preview search failed for %s - %s: %s", artist_name, track_title, e)
         return None
-    if not hit or not hit.get("preview") or not hit.get("id"):
+    if not hit or not hit.get("preview") or not hit.get("id") or _another_length(hit, duration_ms):
         return None
     title = hit.get("title") or track_title
     album = hit.get("album") or {}

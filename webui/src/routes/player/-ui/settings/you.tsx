@@ -23,6 +23,7 @@ import {
 } from '../../-engine/crossfade';
 import { QUALITIES, type Quality } from '../../-engine/engine';
 import { levelPrefsFrom, type LevelMode } from '../../-engine/loudness';
+import { forgetAllMissing } from '../../-lib/missing-songs';
 import { playerSettingsQuery, type PlayerAccentColor, type SkipMode } from '../../-player.api';
 import { ChevronIcon, HomeIcon } from '../icons';
 import { styles as k } from '../kit';
@@ -121,6 +122,31 @@ export function PlaybackSection() {
           on={mine?.autoplay_next ?? true}
           busy={busy}
           onChange={(v) => save.mutate({ autoplay_next: v })}
+        />
+      </Row>
+      <Row
+        label="Keep the music going"
+        help="When your queue runs out, go on with songs like the ones you just heard."
+      >
+        <Switch
+          label="Keep the music going"
+          on={mine?.keep_music_going ?? true}
+          busy={busy}
+          onChange={(v) => save.mutate({ keep_music_going: v })}
+        />
+      </Row>
+      <Row
+        label="Play songs you don't have"
+        help="Songs in a playlist or mix that aren't in your library are found online and played. Some are only a 30 second clip."
+      >
+        <Switch
+          label="Play songs you don't have"
+          on={mine?.play_missing_songs ?? true}
+          busy={busy}
+          onChange={(v) => {
+            forgetAllMissing();
+            save.mutate({ play_missing_songs: v });
+          }}
         />
       </Row>
       <Row

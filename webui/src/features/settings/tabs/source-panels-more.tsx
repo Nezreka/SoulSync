@@ -1250,6 +1250,8 @@ interface YtdlpState {
   installedWarn: boolean;
   latest: string;
   latestWarn: boolean;
+  /** a newer build the daily check got ready for the next start */
+  staged: string;
   badge: { hidden: boolean; title: string };
 }
 
@@ -1258,6 +1260,7 @@ const YTDLP_LOADING: YtdlpState = {
   installedWarn: false,
   latest: 'Loading...',
   latestWarn: false,
+  staged: '',
   badge: { hidden: true, title: '' },
 };
 
@@ -1288,19 +1291,17 @@ export function YoutubePanel({
   const [paste, setPaste] = useState('');
 
   // ── yt-dlp ──
-  const [channel, setChannel] = useState('nightly');
+  const channel = str(y.ytdlp_channel, 'nightly');
   const [ytdlp, setYtdlp] = useState<YtdlpState>(YTDLP_LOADING);
   const [updating, setUpdating] = useState(false);
   const [update, setUpdate] = useState<{ text: string; tone: Tone } | null>(null);
   const [detail, setDetail] = useState('');
   const loads = useSyncExternalStore(store.subscribe, () => store.getState().loads);
 
-  async function loadYtdlp(chosen = channel) {
+  async function loadYtdlp() {
     setYtdlp((s) => ({ ...s, installed: 'Loading...', latest: 'Loading...' }));
     try {
-      const data = await json(
-        '/api/ytdlp/status?channel=' + encodeURIComponent(chosen || 'nightly'),
-      );
+      const data = await json('/api/ytdlp/status?channel=' + encodeURIComponent(channel));
       // after an update the running yt-dlp and the one on disk differ until a
       // restart: say both, or a good update reads as "still behind"
       const pending = !!data.restart_pending;
@@ -1314,13 +1315,16 @@ export function YoutubePanel({
           text(data.latest) ||
           (data.lookup_error ? "Couldn't check: no connection to PyPI" : 'Unknown'),
         latestWarn: !!data.behind,
+        staged: text(data.staged),
         badge: {
           hidden: !(data.behind || pending),
           title: pending
             ? 'yt-dlp is updated on disk. Restart SoulSync to use it'
-            : data.behind
-              ? 'A newer yt-dlp is available'
-              : '',
+            : data.staged
+              ? 'A newer yt-dlp is ready. Restart SoulSync to use it'
+              : data.behind
+                ? 'A newer yt-dlp is available'
+                : '',
         },
       });
     } catch (error) {
@@ -1329,10 +1333,11 @@ export function YoutubePanel({
     }
   }
 
-  // read where it now lives: arriving on Sources, and opening YouTube
+  // read where it now lives: arriving on Sources, opening YouTube, and for
+  // another channel
   useEffect(() => {
     if (active && opened) void loadYtdlp();
-  }, [opened, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [opened, active, channel]); // eslint-disable-line react-hooks/exhaustive-deps
   useOnOpen(model, 'youtube', () => void loadYtdlp());
 
   async function runUpdate() {
@@ -1565,16 +1570,29 @@ export function YoutubePanel({
         <Select
           id="ytdlp-channel"
           value={channel}
-          onChange={(event) => {
-            setChannel(event.target.value);
-            void loadYtdlp(event.target.value);
-          }}
+          onChange={(event) => set('ytdlp_channel', event.target.value)}
           options={[
             { value: 'nightly', label: 'Nightly (recommended)' },
             { value: 'stable', label: 'Stable' },
           ]}
         />
       </Row>
+      <Row
+        label="Keep yt-dlp up to date"
+        htmlFor="ytdlp-auto-update"
+        help="Looks for a newer build once a day and gets it ready. It's used after the next restart, and SoulSync goes back to the one you have if the new one doesn't start. Off by default."
+      >
+        <Switch
+          id="ytdlp-auto-update"
+          checked={y.ytdlp_auto_update === true}
+          onChange={(event) => set('ytdlp_auto_update', event.target.checked)}
+        />
+      </Row>
+      <Say id="ytdlp-staged" hidden={!ytdlp.staged} tone="ok">
+        {ytdlp.staged
+          ? `A newer version is ready (${ytdlp.staged}). It's used after the next restart.`
+          : null}
+      </Say>
       <ActionRow
         label="Update yt-dlp"
         help="When YouTube downloads start failing with 403 Forbidden, an out-of-date yt-dlp is nearly always why. An update takes effect only after you restart SoulSync: the running process keeps the version it loaded at startup."

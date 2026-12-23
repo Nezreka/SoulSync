@@ -1944,6 +1944,60 @@ def player_playlists():
         return _failed("playlists", "Couldn't load your playlists.")
 
 
+@bp.route("/api/player/playlists/<int:playlist_id>/pin", methods=["POST"])
+@device_playback
+@requires("music.access")
+def player_pin_playlist(playlist_id):
+    """keep a playlist at the top of this profile's lists, or stop. body
+    ``{"pinned": true}``"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    pinned = (request.get_json(silent=True) or {}).get("pinned")
+    if not isinstance(pinned, bool):
+        return _bad("Say pinned: true or false.")
+    from core.playlists import shelf_order
+    try:
+        done = shelf_order.set_pinned(get_database(), pid, playlist_id, pinned)
+    except Exception:  # noqa: BLE001
+        return _failed("pin playlist", "Couldn't pin that playlist." if pinned else "Couldn't unpin that playlist.")
+    if done is None:
+        return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
+    return jsonify({"success": True, **done})
+
+
+@bp.route("/api/player/playlists/order", methods=["PUT", "DELETE"])
+@device_playback
+@requires("music.access")
+def player_order_playlists():
+    """this profile's own order of its playlists. PUT ``{"ids": [...]}``, in the
+    order they show (all of them or one kind; pinned ones are ordered among the
+    pinned). DELETE goes back to the usual order, for the ``ids`` it's sent or
+    for all of them, and keeps the pins"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.playlists import shelf_order
+    try:
+        clearing = request.method == "DELETE"
+        ids = (request.get_json(silent=True) or {}).get("ids")
+        if clearing and ids is None:
+            shelf_order.clear_order(get_database(), pid)
+            return jsonify({"success": True})
+        if not isinstance(ids, list) or not ids or len(ids) > shelf_order.MAX_IDS \
+                or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+            return _bad("Send the playlists' ids in their new order.")
+        if clearing:
+            shelf_order.clear_order(get_database(), pid, ids)
+            return jsonify({"success": True})
+        placed = shelf_order.save_order(get_database(), pid, ids)
+    except Exception:  # noqa: BLE001
+        return _failed("playlist order", "Couldn't save that order.")
+    if not placed:
+        return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
+    return jsonify({"success": True, "placed": placed})
+
+
 @bp.route("/api/player/playlists/<int:playlist_id>", methods=["GET"])
 @device_playback
 @requires("music.access")
@@ -2053,21 +2107,53 @@ def artist_top_tracks(artist_id):
     return jsonify({"success": True, "tracks": rows})
 
 
+def _ids_arg(name, cap):
+    """?name=1,2,3 as ids, the junk left out"""
+    return [int(x) for x in str(request.args.get(name) or "").split(",") if x.strip().isdigit()][:cap]
+
+
 @bp.route("/api/player/music/radio/<int:track_id>", methods=["GET"])
 @device_playback
 @requires("music.access")
 def music_track_radio(track_id):
-    """a radio from one song: the songs that sound like it (the sonic index),
-    or the artist's songs while the analysis hasn't reached it. ?count= up to 100"""
+    """a radio from one song: what sounds like it and artists like its own,
+    weighed by what this profile plays. ?count= up to 100. to keep one going,
+    ?recent= is the songs just played (newest first), ?exclude= the ones in
+    the queue"""
     from core.player import radio
     from core.player.sources.music import _scope, hides_explicit
     try:
         with get_database()._get_connection() as conn:
             out = radio.track_radio(conn, get_database(), track_id, scope=_scope(),
                                     hide_explicit=hides_explicit(),
-                                    count=request.args.get("count", 50, type=int) or 50)
+                                    count=request.args.get("count", 50, type=int) or 50,
+                                    recent=_ids_arg("recent", 5), exclude=_ids_arg("exclude", 500),
+                                    profile_id=get_current_profile_id())
     except Exception:  # noqa: BLE001
         return _failed("radio", "Couldn't start a radio from this song.")
+    return jsonify({"success": True, **out})
+
+
+@bp.route("/api/player/music/radio/<kind>/<int:ref>", methods=["GET"])
+@device_playback
+@requires("music.access")
+def music_set_radio(kind, ref):
+    """a radio from an album, an artist or a playlist (yours, mirrored or
+    shared with you): opens with one of its songs (``seed``), then what fits
+    it. ?count= up to 100. to keep it going, the radio from a song above"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.player import radio
+    from core.player.sources.music import _scope, hides_explicit
+    if kind not in radio.SETS:
+        return _bad("a radio starts from an album, an artist or a playlist")
+    try:
+        with get_database()._get_connection() as conn:
+            out = radio.set_radio(conn, get_database(), kind, ref, scope=_scope(), hide_explicit=hides_explicit(),
+                                  count=request.args.get("count", 50, type=int) or 50, profile_id=pid)
+    except Exception:  # noqa: BLE001
+        return _failed("radio", "Couldn't start that radio.")
     return jsonify({"success": True, **out})
 
 
@@ -2076,7 +2162,8 @@ def music_track_radio(track_id):
 @requires("music.access")
 def music_sonic_adventure():
     """a sonic adventure: ?from=<track id>&to=<track id>&steps= (3 to 30), the
-    path of songs between them, only ones this profile may play"""
+    path of songs between them, only ones this profile may play. ?avoid= is
+    the songs of an earlier try, for another way there"""
     from core.player import radio
     from core.player.sources.music import _scope, hides_explicit
     start = request.args.get("from", type=int)
@@ -2087,7 +2174,8 @@ def music_sonic_adventure():
         with get_database()._get_connection() as conn:
             out = radio.adventure(conn, get_database(), start, end, scope=_scope(),
                                   hide_explicit=hides_explicit(),
-                                  steps=request.args.get("steps", 12, type=int) or 12)
+                                  steps=request.args.get("steps", 12, type=int) or 12,
+                                  avoid=_ids_arg("avoid", 200), profile_id=get_current_profile_id())
     except Exception:  # noqa: BLE001
         return _failed("adventure", "Couldn't plan that journey.")
     return jsonify({"success": True, **out})
@@ -2479,6 +2567,23 @@ def _beat_client() -> dict:
                               ("platform", system)) if v}
 
 
+def _tell_scrobble_accounts(pid: int, screen) -> None:
+    """last.fm and listenbrainz show what the player, the apps and the tvs
+    play too, not only the sidebar player. songs of the library: one that
+    was found online may be a clip"""
+    if not str(screen.item_id).isdigit():
+        return
+    try:
+        from core.settings import config_manager
+        from core.playback.record_play import now_playing
+        now_playing(get_database(), config_manager, pid, {
+            "title": screen.meta.get("title") or "", "artist": screen.meta.get("subtitle") or "",
+            "album": screen.meta.get("parent_title") or "", "duration_seconds": screen.duration or 0},
+            context=screen.context, beats=True)
+    except Exception:  # noqa: BLE001 - a scrobble account being down isn't the player's problem
+        logger.debug("now playing send failed", exc_info=True)
+
+
 @bp.route("/api/player/presence", methods=["POST"])
 @device_playback
 @self_only
@@ -2488,8 +2593,10 @@ def presence_beat():
     seconds. every beat is kept, marked with whether the profile shares
     (members only ever see profiles that share; the admin's Server Activity
     sees all). the answer carries the admin's orders for this screen:
-    {stop: {message}} or {message: {header, text}}"""
-    from core.player import presence
+    {stop: {message}} or {message: {header, text}}. a browser that can be
+    driven from another adds remote: {key, volume, muted}, and is answered
+    remote: {orders, watched, known} (core/player/browsers.py)"""
+    from core.player import browsers, presence
     pid = _profile()
     if pid is None:
         return _signed_out()
@@ -2497,11 +2604,14 @@ def presence_beat():
     shared = _shares(pid)
     try:
         dev = getattr(g, "device", None) or {}
-        presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
-                      device_id=dev.get("id"))
+        screen = presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
+                               device_id=dev.get("id"))
     except presence.PresenceError as e:
         return _bad(e)
-    return jsonify({"success": True, "shared": shared,
+    if presence.newly_heard(screen):
+        _tell_scrobble_accounts(pid, screen)
+    driven = browsers.beat(pid, body) if screen is not None and screen.device_id is None else None
+    return jsonify({"success": True, "shared": shared, **({"remote": driven} if driven else {}),
                     **presence.orders(pid, str((body or {}).get("session") or ""))})
 
 
@@ -2509,11 +2619,12 @@ def presence_beat():
 @device_playback
 @self_only
 def presence_stop():
-    from core.player import presence
+    from core.player import browsers, presence
     pid = _profile()
     if pid is None:
         return _signed_out()
     presence.stop(pid, request.args.get("session") or "")
+    browsers.gone(pid, request.args.get("session") or "")
     return jsonify({"success": True})
 
 
@@ -3195,6 +3306,9 @@ def _hydrate_party_profiles(party: dict, who: dict) -> dict:
     pee = party.get("pee_break")
     if isinstance(pee, dict) and pee.get("profile_id") is not None:
         pee["profile"] = who.get(int(pee["profile_id"]), {"name": "Someone"})
+    if party.get("music"):
+        from api.player_listening import for_viewer
+        return for_viewer(party, who)
     return party
 
 
@@ -3246,13 +3360,15 @@ def _party_may_see(item_type: str, item_id: str) -> bool:
 @device_playback
 @self_only
 def list_watch_parties():
-    """Active and scheduled watch parties visible to this profile."""
+    """Active and scheduled watch parties visible to this profile. ``music=1``:
+    with the listening parties (an app that doesn't know them doesn't get them)."""
     from core.player import parties
     pid = _profile()
     if pid is None:
         return _signed_out()
     try:
-        rows = parties.list_parties(player_db(), pid, may_see=_party_may_see)
+        rows = parties.list_parties(player_db(), pid, may_see=_party_may_see,
+                                    music=request.args.get("music") == "1")
     except Exception:  # noqa: BLE001
         return _failed("parties list", "Couldn't load watch parties.")
     who = _profiles_by_id()
@@ -3263,12 +3379,16 @@ def list_watch_parties():
 @device_playback
 @self_only
 def create_watch_party():
-    """Create a watch party (instant theater lobby or scheduled premiere)."""
+    """Create a watch party (instant theater lobby or scheduled premiere), or
+    with ``item_type`` "track" a listening party (api/player_listening.py)."""
     from core.player import parties
     pid = _profile()
     if pid is None:
         return _signed_out()
     body = request.get_json(silent=True) or {}
+    if body.get("item_type") == "track":
+        from api.player_listening import start_listening
+        return start_listening(pid, body)
     default_lobby = None if body.get("lobby_music") is False else _pick_default_lobby_track()
     try:
         party = parties.create_party(player_db(), pid, body, default_lobby_track=default_lobby)
@@ -3312,6 +3432,8 @@ def _tell_party_guests(party, host_id, invite, who):
             if kind in ("movie", "show"):
                 profiles = [p for p in profiles if item is not None
                             and int(item) in notify_gen._real_allow(p, kind, [int(item)])]
+            elif kind == "track":
+                profiles = [p for p in profiles if notify_gen._perm(p, "music.access")]
             elif not named:
                 return
             notifications.party_invites(player_db(), party, host_name, [p["id"] for p in profiles])
@@ -3325,12 +3447,14 @@ def _tell_party_guests(party, host_id, invite, who):
 @device_playback
 @self_only
 def get_watch_party(party_id):
-    """Live room state: members, ready flags, synced position, lobby music, chat."""
+    """Live room state: members, ready flags, synced position, lobby music, chat.
+    a listening party's queue comes along unless ``rev`` names the one they have."""
     from core.player import parties
     pid = _profile()
     if pid is None:
         return _signed_out()
-    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see)
+    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see,
+                              music_rev=request.args.get("rev", type=int))
     if not party:
         return jsonify({"success": False, "error": "not_found", "message": "Watch party not found."}), 404
     who = _profiles_by_id()

@@ -210,3 +210,48 @@ describe('every class the panel emits is styled', () => {
     }
   });
 });
+
+describe('a toast said twice', () => {
+  function toaster() {
+    document.body.innerHTML = '<div id="toast-container"></div>';
+    const show = lift<
+      (m: string, k: string, h: null, o?: { action?: { label: string; run: () => void } }) => void
+    >(['_notifPathOf', '_notifMessageHTML', '_dismissToast', 'showToast'], 'showToast', {
+      _recentToastKeys: new Map(),
+      _TOAST_MAX: 3,
+      _TOAST_MS: {},
+      _notifIcons: { success: 'i', info: 'i' },
+      _notifState: { history: [], maxHistory: 50, unreadCount: 0 },
+      _updateNotifBadge: () => undefined,
+      _queueNotifJournal: () => undefined,
+      _runNotifAction: (a: { run: () => void }) => a.run(),
+      _escToast: esc,
+      escapeHtml: esc,
+      _notifEsc: esc,
+    });
+    const standing = () => [
+      ...document.querySelectorAll<HTMLElement>('.toast-compact:not(.toast-exit)'),
+    ];
+    return { show, standing };
+  }
+
+  it('shows once', () => {
+    const { show, standing } = toaster();
+    show('Saved', 'success', null);
+    show('Saved', 'success', null);
+    expect(standing()).toHaveLength(1);
+  });
+
+  it("with a button, the newer one takes its place: its Undo is this edit's", () => {
+    const { show, standing } = toaster();
+    const undone: string[] = [];
+    const undo = (what: string) => ({
+      action: { label: 'Undo', run: () => void undone.push(what) },
+    });
+    show('Took out 3 songs', 'success', null, undo('first'));
+    show('Took out 3 songs', 'success', null, undo('second'));
+    expect(standing()).toHaveLength(1);
+    standing()[0].querySelector('button')!.click();
+    expect(undone).toEqual(['second']);
+  });
+});

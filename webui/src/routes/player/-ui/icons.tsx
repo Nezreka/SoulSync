@@ -354,6 +354,14 @@ export const SoundIcon = () => (
 );
 
 /** sound off: a speaker with a cross */
+/** a play that doesn't count for your taste: the sparks, crossed out */
+export const TasteIcon = () => (
+  <Icon>
+    <path d="M12 4l1.6 4.4L18 10l-4.4 1.6L12 16l-1.6-4.4L6 10l4.4-1.6z" />
+    <path d="M4 20 20 4" />
+  </Icon>
+);
+
 export const SoundOffIcon = () => (
   <Icon>
     <path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" />

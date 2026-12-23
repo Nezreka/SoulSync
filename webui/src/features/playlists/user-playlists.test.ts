@@ -15,7 +15,6 @@ import {
   fetchMembership,
   isLikedPlaylist,
   likeSongs,
-  pinLikedFirst,
   removeSongsFromUserPlaylist,
   unlikeSongs,
 } from './user-playlists';
@@ -178,14 +177,5 @@ describe('round two: ticks, likes, copying a mirror', () => {
     expect(isLikedPlaylist({ source: 'spotify', source_playlist_id: 'liked' })).toBe(false);
     expect(isLikedPlaylist({ source: 'soulsync', source_playlist_id: 'abc' })).toBe(false);
     expect(isLikedPlaylist(null)).toBe(false);
-  });
-
-  it('pinLikedFirst moves Liked Songs up and keeps the rest in order', () => {
-    const rows = [
-      { id: 1, source: 'soulsync' },
-      { id: 2, source: 'soulsync', source_playlist_id: 'liked' },
-      { id: 3, source: 'spotify' },
-    ];
-    expect(pinLikedFirst(rows).map((r) => r.id)).toEqual([2, 1, 3]);
   });
 });

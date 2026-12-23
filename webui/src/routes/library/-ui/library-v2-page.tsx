@@ -49,6 +49,7 @@ import {
   useAudiobookFolderConfigured,
   useSetAudiobookRoute,
 } from '@/features/audiobook-routes/audiobook-routes.queries';
+import { KEEP_OUT, useLeftOut } from '@/features/left-out/left-out';
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
 import { thumb } from '@/platform/artwork-thumb';
 import { getShellBridge } from '@/platform/shell/bridge';
@@ -62,7 +63,6 @@ import type {
   ArtistDetailResponse,
 } from '../../artist-detail/-artist-detail.types';
 
-import { playLibraryV2ArtistRadio } from '../-artist-radio';
 import { bitrateKbps, formatBitrate, formatQuality, qualityParts } from '../-bitrate';
 import { catalogueAbout } from '../-library-v2.about';
 import {
@@ -167,14 +167,13 @@ import { albumQueueRows, artistQueueRows, playlistTrack, queueableRows } from '.
 import { copiesNote, releaseLeads, withoutShadowEntries } from '../-library-v2.releases';
 import { getServiceUrl } from '../-library-v2.service-links';
 import {
-  fetchLibraryShuffle,
   fetchSongsToPlay,
   type LibrarySearch,
   type LibrarySong,
   librarySongsListQueryOptions,
   PLAY_ALL_LIMIT,
   readSongsResponse,
-  shuffled,
+  songFilters,
   songQueueTrack,
 } from '../-library-v2.songs';
 import {
@@ -230,12 +229,14 @@ import { ActionMenu } from '../../artist-detail/-ui/action-menu';
 import { AppearsOnSection } from '../../artist-detail/-ui/appears-on-section';
 import { ArtistVideosSection } from '../../artist-detail/-ui/artist-videos-section';
 import { ConcertsSection } from '../../artist-detail/-ui/concerts-section';
+import { ConnectionsSection } from '../../artist-detail/-ui/connections-section';
 import { DiscographyModal } from '../../artist-detail/-ui/discography-modal';
 import { NewsSection } from '../../artist-detail/-ui/news-section';
 import { ReassignModal } from '../../artist-detail/-ui/reassign-modal';
 import { ReidentifyModal } from '../../artist-detail/-ui/reidentify-modal';
 import { SimilarArtistsSection } from '../../artist-detail/-ui/similar-artists-section';
 import { WatchlistAddModal } from '../../artist-detail/-ui/watchlist-add-modal';
+import { AlbumCredits } from './album-credits';
 import { AlbumVersionsModal } from './album-versions-modal';
 import { AlbumArtPickerModal, ArtistImagePickerModal } from './art-picker-modal';
 import { ArtistHeroVideo } from './artist-hero-video';
@@ -2654,6 +2655,7 @@ export function ArtistSettingsModal({
                 <HolidayFlag entity="artist" id={artist.id} />
               </div>
             ) : null}
+            <TasteSetting name={artist.name} />
             <AudiobookRouteSetting name={artist.name} />
           </aside>
         </div>
@@ -3630,6 +3632,18 @@ export function AlbumOverflowMenu({
               >
                 Copy link
               </button>
+              {album.owns_files ? (
+                <button
+                  type="button"
+                  className={styles.overflowMenuItem}
+                  onClick={() => {
+                    setOpen(false);
+                    void window.startSetRadio?.('album', album.id, album.title || 'this album');
+                  }}
+                >
+                  Start radio
+                </button>
+              ) : null}
               <button
                 type="button"
                 className={styles.overflowMenuItem}
@@ -6216,26 +6230,25 @@ function SongIndexView() {
     void navigate({ search: (p) => ({ ...p, ...patch, page: 1 }) });
 
   /** Play all: the first PLAY_ALL_LIMIT songs of what's shown, in order.
-   *  Shuffle: with nothing filtered, songs from the whole library at random;
-   *  filtered, the first PLAY_ALL_LIMIT matches shuffled. */
+   *  Shuffle: all of what's shown, the queue fills up as it runs low. */
   const [queueing, setQueueing] = useState(false);
   const playSongs = async (shuffle: boolean) => {
     if (queueing) return;
     setQueueing(true);
     try {
-      const whole = shuffle && !filtered;
-      const list = (await (whole ? fetchLibraryShuffle() : fetchSongsToPlay(asked))).filter(
-        (s) => s.file_path,
-      );
+      const name = q ? `Songs matching "${q}"` : 'Your songs';
+      if (shuffle) {
+        const played = await window.shuffleLibraryView?.(songFilters(asked), name);
+        if (played?.status === 'empty') window.showToast?.('Nothing here to play', 'info');
+        return;
+      }
+      const list = (await fetchSongsToPlay(asked)).filter((s) => s.file_path);
       if (!list.length) {
         window.showToast?.('Nothing here to play', 'info');
         return;
       }
-      await window.playTrackList?.(
-        (shuffle ? shuffled(list) : list).map(songQueueTrack),
-        q ? `Songs matching "${q}"` : 'Your songs',
-      );
-      if (!whole && ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped)) {
+      await window.playTrackList?.(list.map(songQueueTrack), name);
+      if ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped) {
         window.showToast?.(`Playing the first ${PLAY_ALL_LIMIT} songs`, 'info');
       }
     } catch {
@@ -6337,11 +6350,7 @@ function SongIndexView() {
           <button
             type="button"
             disabled={queueing || songs.length === 0}
-            title={
-              filtered
-                ? `Shuffle these songs (up to ${PLAY_ALL_LIMIT})`
-                : `Shuffle ${PLAY_ALL_LIMIT} songs from your whole library`
-            }
+            title={filtered ? 'Shuffle all of these songs' : 'Shuffle your whole library'}
             onClick={() => void playSongs(true)}
           >
             Shuffle
@@ -6385,7 +6394,7 @@ function SongIndexView() {
           query={q}
           context={q ? `Songs matching "${q}"` : 'Your songs'}
           stale={songsQuery.isPlaceholderData}
-          search={search}
+          search={asked}
           totalCount={pagination?.total_count ?? songs.length}
           onChanged={() => void songsQuery.refetch()}
         />
@@ -7451,6 +7460,7 @@ function AlbumDetailView({ albumId }: { albumId: number }) {
             currentArtistId={previousArtist}
             onOpenArtist={openTrackArtist}
           />
+          <AlbumCredits albumId={album.id} />
           {modalAction && INTERACTIVE_RE.test(modalAction.action) ? (
             <InteractiveSearchModal
               initialQuery={buildSearchQuery(
@@ -7595,6 +7605,7 @@ const TOOLBAR_BUTTON_NOTES: Partial<Record<ArtistToolbarButton, string>> = {
 const SECTION_HINTS: Partial<Record<LibraryViewSection, string>> = {
   your_plays: 'Your plays of this artist, month by month',
   most_played: 'Their songs you play most',
+  connections: 'Who is in the band, and the bands they are in',
 };
 
 /** View Settings' artist page part, kept per profile: which toolbar buttons
@@ -9038,7 +9049,7 @@ function CatalogueArtistHero({
           <button
             type="button"
             className={`library-artist-radio-btn ${styles.heroSecondary}`}
-            onClick={() => void playLibraryV2ArtistRadio(artist.id, artist.name)}
+            onClick={() => void window.startSetRadio?.('artist', artist.id, artist.name)}
           >
             <SvgIcon name="radio" />
             Artist Radio
@@ -9129,6 +9140,25 @@ function AudiobookRouteSetting({ name }: { name: string }) {
           checked={routed}
           disabled={!canWrite || query.isPending || query.isError || noFolder || toggle.isPending}
           onChange={(checked) => toggle.mutate(checked)}
+        />
+      </div>
+    </SettingsGroup>
+  );
+}
+
+/** whether what you play by them shapes your recommendations. each person's own */
+function TasteSetting({ name }: { name: string }) {
+  const taste = useLeftOut({ kind: 'artist', name });
+  if (!taste.offered) return null;
+  return (
+    <SettingsGroup title="Recommendations">
+      <div className={ls.rows}>
+        <SwitchRow
+          label={KEEP_OUT}
+          sub="What you play by them still counts in your history, stats and scrobbles. It doesn't shape your mixes, radio or recommendations."
+          checked={taste.out}
+          disabled={taste.busy}
+          onChange={() => void taste.toggle()}
         />
       </div>
     </SettingsGroup>
@@ -9525,6 +9555,10 @@ function ProviderArtistView({
             <div className={styles.musicVideosPanel}>
               <ArtistVideosSection artistName={artistName} />
             </div>
+            <ConnectionsSection
+              artistName={artistName}
+              mbid={String(info?.musicbrainz_id || (source === 'musicbrainz' ? providerId : ''))}
+            />
             <SimilarArtistsSection />
             <ConcertsSection
               artistName={artistName}
@@ -10518,6 +10552,12 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
             onOpenAlbum={(a) => void navigate({ search: (p) => ({ ...p, album: Number(a.id) }) })}
             onOpenArtist={(id) => openArtist(Number(id))}
           />
+          {showSection('connections') ? (
+            <ConnectionsSection
+              artistName={artist.name}
+              mbid={String(artist.provider_ids?.musicbrainz ?? '')}
+            />
+          ) : null}
           {showSimilar ? <SimilarArtistsSection /> : null}
           {showSection('concerts') ? (
             <ConcertsSection

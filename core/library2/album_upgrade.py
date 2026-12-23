@@ -461,7 +461,7 @@ def _probe(path: str):
 
 def _integrity(path: str, expected_ms: Optional[int]):
     from core.imports.file_integrity import check_audio_integrity
-    return check_audio_integrity(path, expected_ms or None, verify_flac_decode=True)
+    return check_audio_integrity(path, expected_ms or None, verify_decode=True)
 
 
 def _rank(quality, profile: Dict[str, Any]) -> Tuple[int, int, str, int]:

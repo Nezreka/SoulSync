@@ -345,9 +345,9 @@ describe('visualization themes', () => {
   );
   const { npv2ThemeList, npv2ThemeIds, NPV2_PAINT } = lifted;
 
-  it('lists 18 themes with names and blurbs', () => {
+  it('lists 19 themes with names and blurbs', () => {
     const list = npv2ThemeList();
-    expect(list).toHaveLength(18);
+    expect(list).toHaveLength(19);
     for (const t of list) {
       expect(t.id).toBeTruthy();
       expect(t.name).toBeTruthy();
@@ -365,6 +365,7 @@ describe('visualization themes', () => {
       'warp',
       'nebula',
       'bloom',
+      'milkdrop',
     ]) {
       expect(npv2ThemeIds()).toContain(id);
     }
@@ -548,14 +549,14 @@ describe('theme cycling', () => {
 
   it('manual cycling includes the Off theme', () => {
     const { api, seen } = make();
-    api.NPV2.theme = 'bloom';
+    api.NPV2.theme = 'milkdrop';
     api.npv2CycleTheme();
     expect(seen).toEqual(['none']);
   });
 
   it('automatic cycling (skipOff) never lands on Off', () => {
     const { api, seen } = make();
-    api.NPV2.theme = 'bloom';
+    api.NPV2.theme = 'milkdrop';
     api.npv2CycleTheme(true);
     expect(seen).toEqual(['barscope']);
     // a full rotation visits every theme except none
@@ -563,7 +564,7 @@ describe('theme cycling', () => {
     api2.NPV2.theme = 'barscope';
     for (let i = 0; i < 20; i++) api2.npv2CycleTheme(true);
     expect(seen2).not.toContain('none');
-    expect(new Set(seen2).size).toBe(17);
+    expect(new Set(seen2).size).toBe(18);
   });
 
   it('automatic cycling from Off moves to the first visual', () => {
@@ -623,6 +624,7 @@ describe('v1 sleep timer', () => {
       'setPlayingState',
       `
       let npSleepMinutes = 0, npSleepTimerId = null, npSleepEndOfTrack = false;
+      const npWaits = new Map();
       let npXfadeTimer = null, npXfadeAudio = null, npXfadeHandoff = null;
       let npXfadeActive = false, npXfadeMainVol = null;
       const npStopHandoff = () => {};

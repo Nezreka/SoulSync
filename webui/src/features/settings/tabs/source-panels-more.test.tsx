@@ -425,4 +425,31 @@ describe('YouTube', () => {
       expect(document.getElementById('ytdlp-installed')!.textContent).toBe('2026.10.01'),
     );
   });
+
+  it('yt-dlp keeps itself up to date on the picked channel, and says when one is ready', async () => {
+    routes['GET /api/ytdlp/status?channel=stable'] = () => ({
+      installed: '2026.10.01',
+      latest: '2026.11.11',
+      behind: true,
+      staged: '2026.11.11',
+    });
+    act(() => store.hydrate({ youtube: { ytdlp_channel: 'stable' } }));
+    render(<YoutubePanel store={store} opened={1} active />);
+    const ready = document.getElementById('ytdlp-staged')!;
+    await waitFor(() => expect(ready.hidden).toBe(false));
+    expect(ready.textContent).toBe(
+      "A newer version is ready (2026.11.11). It's used after the next restart.",
+    );
+    expect(document.getElementById('ytdlp-hint-badge')!.title).toBe(
+      'A newer yt-dlp is ready. Restart SoulSync to use it',
+    );
+    const auto = input('ytdlp-auto-update');
+    expect(auto.checked).toBe(false);
+    fireEvent.click(auto);
+    routes['GET /api/ytdlp/status?channel=nightly'] = () => ({ installed: '2026.10.01' });
+    fireEvent.change(document.getElementById('ytdlp-channel')!, { target: { value: 'nightly' } });
+    await waitFor(() => expect(ready.hidden).toBe(true));
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved()).toEqual({ youtube: { ytdlp_auto_update: true, ytdlp_channel: 'nightly' } });
+  });
 });

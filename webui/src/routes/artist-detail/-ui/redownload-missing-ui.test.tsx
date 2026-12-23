@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { EnhancedAlbum, EnhancedTrack } from '../-artist-detail.enhanced';
@@ -112,6 +112,94 @@ describe('RedownloadModal', () => {
       delete_old_file: true,
       candidate: { display_name: 'xtal.flac' },
       metadata: { _source: 'itunes' },
+    });
+  });
+
+  describe('another copy', () => {
+    const calls: { url: string; body: Record<string, unknown> | null }[] = [];
+    let score = 0.97;
+    const open = (another: 'auto' | 'pick', task: Record<string, unknown> = {}) => {
+      calls.length = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+          const json = (body: unknown) => new Response(JSON.stringify(body));
+          if (url.endsWith('search-metadata')) {
+            return json({
+              success: true,
+              best_match: { source: 'itunes' },
+              current_track: { id: 1, duration_ms: 290_000, file_path: '/m/a.mp3', bitrate: 320 },
+              metadata_results: {
+                itunes: [{ name: 'Xtal', artist: 'Aphex Twin', match_score: score }],
+              },
+            });
+          }
+          if (url.endsWith('source-info')) {
+            return json({ downloads: [{ source_username: 'peer1', source_filename: 'had.flac' }] });
+          }
+          if (url.endsWith('search-sources')) {
+            return ndjson([
+              '{"source":"soulseek","candidates":[{"display_name":"had.flac","filename":"had.flac","username":"peer1","confidence":0.99},{"display_name":"new.flac","filename":"new.flac","username":"peer2","confidence":0.8}]}\n',
+            ]);
+          }
+          if (url.endsWith('download_status')) return json({ tasks: [task] });
+          return json({ success: true, batch_id: 'b1' });
+        }),
+      );
+      render(
+        <RedownloadModal
+          track={{ id: 1, title: 'Xtal' }}
+          album={{ id: 0, title: 'SAW 85-92' }}
+          artistName="Aphex Twin"
+          another={another}
+          onReload={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+    };
+    const started = () => calls.find((c) => c.url.endsWith('/redownload/start'))?.body;
+
+    it('found by itself: nothing to choose, and it says when there was none', async () => {
+      score = 0.97;
+      open('auto', { status: 'not_found', error_message: 'No results' });
+      await screen.findByText('Finding another copy everywhere you download from');
+      await waitFor(() => expect(started()).toBeTruthy());
+      expect(started()).toEqual({
+        metadata: { name: 'Xtal', artist: 'Aphex Twin', match_score: 0.97, _source: 'itunes' },
+        auto: true,
+        delete_old_file: true,
+      });
+      expect(screen.queryByText('Choose Metadata')).toBeNull();
+      await screen.findByText(/^Nothing else was found/, {}, { timeout: 4000 });
+    });
+
+    it('a doubtful match is left out: the song keeps the names it has', async () => {
+      score = 0.6;
+      open('auto', { status: 'searching' });
+      await waitFor(() => expect(started()).toBeTruthy());
+      expect(started()?.metadata).toEqual({
+        name: 'Xtal',
+        artist: 'Aphex Twin',
+        album: 'SAW 85-92',
+        duration_ms: 290_000,
+      });
+    });
+
+    it('picked by hand: straight to the files, the one you had is marked and not suggested', async () => {
+      score = 0.97;
+      open('pick', { status: 'searching' });
+      const had = (await screen.findByText('had.flac')).closest('label')!;
+      expect(await within(had).findByText('You had this one')).toBeTruthy();
+      const fresh = screen.getByText('new.flac').closest('label')!;
+      expect(within(fresh).getByText('Best')).toBeTruthy();
+      expect(screen.getByText('MP3')).toBeTruthy();
+      fireEvent.click(await screen.findByText('Download Selected'));
+      await waitFor(() =>
+        expect(started()).toMatchObject({ candidate: { filename: 'new.flac', username: 'peer2' } }),
+      );
+      expect(started()).not.toHaveProperty('auto');
     });
   });
 

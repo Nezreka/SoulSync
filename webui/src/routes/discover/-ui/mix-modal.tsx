@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { useId } from 'react';
 
 import { useAccessibleModal } from '@/components/dialog';
+import { useLeftOut } from '@/features/left-out/left-out';
 import { AddToPlaylistButton, openAddToPlaylist } from '@/features/playlists/add-to-playlist';
 import addStyles from '@/features/playlists/add-to-playlist.module.css';
 
@@ -18,6 +19,7 @@ import {
   mixSetAllSelected,
   mixStatusBase,
 } from '../-discover.mixes';
+import { ActionMenu } from '../../artist-detail/-ui/action-menu';
 import { SyncStatus } from './sync-status';
 
 /**
@@ -146,7 +148,10 @@ function CompactTrackRow({
       </div>
       <div className="track-compact-info">
         <div className="track-compact-name">{row.name}</div>
-        <div className="track-compact-artist">{row.artist}</div>
+        <div className="track-compact-artist">
+          {row.artist}
+          {row.why ? ` · ${row.why}` : null}
+        </div>
       </div>
       <div className="track-compact-album">{row.album}</div>
       {/* EMPTY for an unknown length — "0:00" claims a fact we do not have. */}
@@ -384,6 +389,36 @@ export interface MixModalProps {
   onDownloadSelected: () => void;
 }
 
+/** the mix's ⋯: whether what you play from it shapes your recommendations */
+function MixMore({ mix }: { mix: DiscoverMix }) {
+  const taste = useLeftOut({ kind: 'mix', name: mix.title, key: mix.key });
+  if (!taste.offered) return null;
+  return (
+    <ActionMenu
+      items={[
+        {
+          key: 'left-out',
+          label: taste.label,
+          title: 'What you play from it still counts in your history, stats and scrobbles',
+          onSelect: () => void taste.toggle(),
+        },
+      ]}
+      trigger={(props) => (
+        <button
+          type="button"
+          {...props}
+          className="btn btn--sm btn--secondary"
+          aria-label={`More for ${mix.title}`}
+          title="More"
+          disabled={taste.busy}
+        >
+          ⋯
+        </button>
+      )}
+    />
+  );
+}
+
 export function MixModal({
   mix,
   tracks,
@@ -430,32 +465,35 @@ export function MixModal({
           meta={tracks ? mixMetaLine(rows) : ''}
           covers={mixCoverArt(rows)}
           onClose={onClose}
-          actions={actions.map((action) => {
-            // Resolving a 50-track mix against the library takes a couple of
-            // seconds and this button used to say nothing for all of it.
-            const busy = playing && action.onclick.startsWith('play');
-            return (
-              <button
-                type="button"
-                key={action.label}
-                // play leads and is the one filled button. the rest stay quiet
-                // so the header has a single obvious thing to press.
-                className={
-                  action.onclick.startsWith('play')
-                    ? 'btn btn--sm btn--primary'
-                    : 'btn btn--sm btn--secondary'
-                }
-                // The live sync poller re-enables the button BY THIS ID (5035).
-                id={action.isSync && base ? `${base}-sync-btn` : undefined}
-                disabled={busy}
-                aria-busy={busy || undefined}
-                onClick={() => onAction(action)}
-              >
-                {actionIcon(action.onclick)}
-                {busy ? 'Starting…' : action.label.replace(/^▶\s*/, '')}
-              </button>
-            );
-          })}
+          actions={[
+            ...actions.map((action) => {
+              // Resolving a 50-track mix against the library takes a couple of
+              // seconds and this button used to say nothing for all of it.
+              const busy = playing && action.onclick.startsWith('play');
+              return (
+                <button
+                  type="button"
+                  key={action.label}
+                  // play leads and is the one filled button. the rest stay quiet
+                  // so the header has a single obvious thing to press.
+                  className={
+                    action.onclick.startsWith('play')
+                      ? 'btn btn--sm btn--primary'
+                      : 'btn btn--sm btn--secondary'
+                  }
+                  // The live sync poller re-enables the button BY THIS ID (5035).
+                  id={action.isSync && base ? `${base}-sync-btn` : undefined}
+                  disabled={busy}
+                  aria-busy={busy || undefined}
+                  onClick={() => onAction(action)}
+                >
+                  {actionIcon(action.onclick)}
+                  {busy ? 'Starting…' : action.label.replace(/^▶\s*/, '')}
+                </button>
+              );
+            }),
+            <MixMore key="more" mix={mix} />,
+          ]}
         />
 
         {syncStatusOverride ??

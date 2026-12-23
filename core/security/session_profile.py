@@ -132,6 +132,14 @@ def is_open_profile_path(path: str, method: str) -> bool:
     from core.video.calendar_feed import is_feed_path
     if is_feed_path(path, method):
         return True
+    # a playlist lidarr follows: the same, its secret is in the path
+    from core.playlists.lidarr_feed import is_feed_path as is_playlist_feed_path
+    if is_playlist_feed_path(path, method):
+        return True
+    # what a profile plays, for the helper next to its Discord: the same
+    from core.playback.discord_status import is_link_path as is_discord_path
+    if is_discord_path(path, method):
+        return True
     return method == 'GET' and re.fullmatch(r'/api/profiles/\d+/avatar', path or '') is not None
 
 

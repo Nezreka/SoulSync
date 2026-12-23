@@ -1,10 +1,11 @@
-// the 17 theater painters, transcribed from NPV2_PAINT in media-player-v2.js
+// the theater painters, transcribed from NPV2_PAINT in media-player-v2.js
 // (generated once from it, then typed). every painter gets (ctx, w, h, S).
 // keep the math in step with the vanilla source: same look, just typed.
 
 import type { VizFrame } from './frame';
 import type { ThemeId } from './themes';
 
+import { milkdrop } from '../milkdrop';
 import {
   beatAmp,
   bin,
@@ -1909,5 +1910,10 @@ export const PAINTERS: Record<ThemeId, Painter> = {
     ctx.beginPath();
     ctx.arc(cx, cy, core * 2.4, 0, 6.2832);
     ctx.fill();
+  },
+
+  // --- MilkDrop: its own engine (lib/milkdrop), aurora until it's there ----
+  milkdrop(ctx, w, h, S) {
+    milkdrop.paint(ctx, w, h, S, () => PAINTERS.aurora(ctx, w, h, S));
   },
 };

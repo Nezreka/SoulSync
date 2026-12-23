@@ -1329,6 +1329,9 @@ def _fresh_fold_index():
     # naming never asks musicbrainz in tests; the tests of that ask turn it on
     from core.imports import artist_facts as _artist_facts
     saved_online, _artist_facts.ONLINE_LOOKUP = _artist_facts.ONLINE_LOOKUP, False
+    # nor does a mix look up who its seeds are like
+    from core.personalized import recipe_circle as _recipe_circle
+    saved_circle, _recipe_circle.ONLINE = _recipe_circle.ONLINE, False
     _artist_facts.clear_cache()
     # the library's name for a download's artist (#2165) is cached for 30s;
     # one test's library must not name the next test's download
@@ -1350,6 +1353,7 @@ def _fresh_fold_index():
     MusicDatabase._OWNED_GENRES_TTL = saved_genres_ttl
     metadata_cache._TOUCH_FLUSH_SECONDS = saved_touch
     _artist_facts.ONLINE_LOOKUP = saved_online
+    _recipe_circle.ONLINE = saved_circle
 
 
 def _open_databases():

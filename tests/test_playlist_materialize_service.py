@@ -10,6 +10,7 @@ from pathlib import Path
 from core.playlists.materialize_service import (
     collect_batch_real_paths,
     materialize_playlist_from_batch,
+    rebuild_after_refill,
     rebuild_mirrored_playlist_if_organized,
     rebuild_organized_playlists_from_db,
     reconcile_batch_playlists,
@@ -263,6 +264,16 @@ def test_mirror_cleanup_skips_non_organized(tmp_path: Path):
     assert rebuild_mirrored_playlist_if_organized(db, cfg, 2, profile_id=1) is None     # Off (organize=0)
     assert rebuild_mirrored_playlist_if_organized(db, cfg, 999, profile_id=1) is None   # unknown
     assert rebuild_mirrored_playlist_if_organized(db, cfg, None, profile_id=1) is None
+
+
+def test_a_playlist_that_filled_itself_gets_its_folder_again(tmp_path: Path, monkeypatch):
+    """with the app's own settings, the way smart playlists and mixes call it"""
+    real = _mk(tmp_path, "A.flac")
+    db = _RebuildDB({"A": real[0]})
+    monkeypatch.setattr("core.settings.config_manager", _Cfg(tmp_path / "out"))
+    rebuild_after_refill(db, db.get_mirrored_playlist(1))
+    rebuild_after_refill(db, db.get_mirrored_playlist(2))
+    assert [p.name for p in (tmp_path / "out").rglob("*.flac")] == ["A.flac"]
 
 
 def test_rebuild_from_db_only_organized_and_owned(tmp_path: Path):

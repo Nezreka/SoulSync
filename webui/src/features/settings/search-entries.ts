@@ -605,6 +605,15 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     open: { source: 'youtube' },
   },
   {
+    label: 'Keep yt-dlp up to date',
+    tab: 'downloads',
+    anchor: id('ytdlp-auto-update'),
+    file: 'source-panels-more.tsx',
+    hint: 'YouTube',
+    keywords: 'ytdlp youtube update daily automatic 403 forbidden',
+    open: { source: 'youtube' },
+  },
+  {
     label: 'Download whole albums from YouTube Music',
     tab: 'downloads',
     anchor: id('youtube-album-bundle'),
@@ -884,6 +893,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'quality-tab.tsx',
     hint: 'Audio Verification',
     keywords: 'truncated broken files ffmpeg',
+  },
+  {
+    label: 'Check every download for damage',
+    tab: 'quality',
+    anchor: id('verify-decode'),
+    file: 'quality-tab.tsx',
+    hint: 'Audio Verification',
+    keywords: 'damaged corrupt broken cut off truncated decode flac mp3',
   },
   {
     label: 'Video quality profiles',

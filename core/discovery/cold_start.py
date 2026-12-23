@@ -190,7 +190,7 @@ def taste_seed_names(database, profile_id) -> set:
     its watchlist, or picked."""
     names = set()
     try:
-        for row in database.get_top_artists('all', 50, profile_id=profile_id) or []:
+        for row in database.get_top_artists('all', 50, profile_id=profile_id, taste=True) or []:
             if int(row.get('play_count') or 0) >= MIN_PLAYS and row.get('name'):
                 names.add(_norm(row['name']))
     except Exception as e:  # noqa: BLE001

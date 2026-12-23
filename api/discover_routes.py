@@ -207,6 +207,16 @@ def _discover_source_key():
         return 'unknown'
 
 
+def _discover_taste_key():
+    """What this profile told discovery, for shelves made from its listening:
+    an answer, or something left out of its taste, makes them again."""
+    try:
+        from core.discovery.feedback import Taste
+        return Taste.load(get_database(), get_current_profile_id()).fingerprint()
+    except Exception:
+        return 'unknown'
+
+
 def _discover_rank_key():
     """The two re-ranked artist shelves: the dial, and this profile's more /
     less feedback, so an answer re-ranks that profile's shelf and no other."""
@@ -643,6 +653,7 @@ def get_discover_similar_artists():
                     # more / less like this, through the artists of yours that point here
                     a['_base'] *= _taste_fb.rec_factor(
                         a.get('artist_name'), sources_by_name.get(a.get('artist_name')) or [])
+                    a['_base'] *= _taste_fb.genre_factor(a.get('genres'), a.get('artist_name'))
                     _aff = genre_affinity(a.get('genres') or [], _taste) if _taste else 0.0
                     a['_aff'] = a['_why_genre'] = _aff                    # _why_genre feeds the "why" chips
                     a['_nov'] = novelty_score(_plays.get((a.get('artist_name') or '').strip().lower(), 0))
@@ -892,8 +903,9 @@ def get_discover_listening_recommendations():
             _taste_fb = Taste.load(database, _pid)
             for a in stored:
                 if not _taste_fb.is_empty:
-                    a['score'] = float(a.get('score') or 0) * _taste_fb.rec_factor(
-                        a.get('name'), a.get('seeds') or [])
+                    a['score'] = (float(a.get('score') or 0)
+                                  * _taste_fb.rec_factor(a.get('name'), a.get('seeds') or [])
+                                  * _taste_fb.genre_factor(a.get('genres'), a.get('name')))
                 if a.get('popularity') is None:
                     a['popularity'] = pops.get((a.get('name') or '').strip().lower())
                 aff = genre_affinity(a.get('genres') or [], taste) if taste else 0.0
@@ -1523,7 +1535,7 @@ def _owned_album_keys_for(conn, artist_names):
 @bp.route('/api/discover/undiscovered-albums', methods=['GET'])
 @requires("music.discover")
 @_hide_blocked({'albums': WORKS})
-@_discover_shelf_cache()
+@_discover_shelf_cache(_discover_taste_key)
 def get_discover_undiscovered_albums():
     """Albums by artists you listen to that aren't in your library — from cache."""
     try:
@@ -1532,7 +1544,7 @@ def get_discover_undiscovered_albums():
         active_source = _get_active_discovery_source()
 
         # Get top played artists
-        top = database.get_top_artists('all', 25, profile_id=get_current_profile_id())
+        top = database.get_top_artists('all', 25, profile_id=get_current_profile_id(), taste=True)
         artist_names = [a['name'] for a in top if a.get('name')]
         if not artist_names:
             return jsonify({'success': True, 'albums': []})
@@ -1550,13 +1562,13 @@ def get_discover_undiscovered_albums():
 @bp.route('/api/discover/genre-new-releases', methods=['GET'])
 @requires("music.discover")
 @_hide_blocked({'albums': WORKS})
-@_discover_shelf_cache()
+@_discover_shelf_cache(_discover_taste_key)
 def get_discover_genre_new_releases():
     """Recent releases matching your top genres — from cache."""
     try:
         database = get_database()
         cache = get_metadata_cache()
-        genres = database.get_genre_breakdown('all', profile_id=get_current_profile_id())
+        genres = database.get_genre_breakdown('all', profile_id=get_current_profile_id(), taste=True)
         genre_names = [g['genre'] for g in (genres or [])[:10] if g.get('genre')]
         if not genre_names:
             return jsonify({'success': True, 'albums': []})
@@ -1593,13 +1605,13 @@ def get_discover_label_explorer():
 @bp.route('/api/discover/deep-cuts', methods=['GET'])
 @requires("music.discover")
 @_hide_blocked({'tracks': WORKS})
-@_discover_shelf_cache()
+@_discover_shelf_cache(_discover_taste_key)
 def get_discover_deep_cuts():
     """Low-popularity tracks by the artists you listen to — from cache."""
     try:
         database = get_database()
         cache = get_metadata_cache()
-        top = database.get_top_artists('all', 15, profile_id=get_current_profile_id())
+        top = database.get_top_artists('all', 15, profile_id=get_current_profile_id(), taste=True)
         artist_names = [a['name'] for a in top if a.get('name')]
         active_source = _get_active_discovery_source()
         if not artist_names:
@@ -1621,13 +1633,13 @@ def _get_genre_allowed_sources():
 
 @bp.route('/api/discover/genre-explorer', methods=['GET'])
 @requires("music.discover")
-@_discover_shelf_cache()
+@_discover_shelf_cache(_discover_taste_key)
 def get_discover_genre_explorer():
     """Genre landscape from cached artists — highlights unexplored genres."""
     try:
         database = get_database()
         cache = get_metadata_cache()
-        genres = database.get_genre_breakdown('all', profile_id=get_current_profile_id())
+        genres = database.get_genre_breakdown('all', profile_id=get_current_profile_id(), taste=True)
         user_genres = {g['genre'] for g in (genres or []) if g.get('genre')}
         allowed = _get_genre_allowed_sources()
         data = cache.get_genre_explorer(user_genres, sources=allowed)
@@ -2257,7 +2269,7 @@ def get_daily_mixes():
 @bp.route('/api/discover/for-you', methods=['GET'])
 @requires("music.discover")
 @_hide_blocked({'mixes[].tracks': WORKS})
-@_discover_shelf_cache()
+@_discover_shelf_cache(_discover_taste_key)
 def get_for_you_mixes():
     """on repeat, repeat rewind and any blends, read straight off listening
     history. owned tracks only, so they play straight away."""
@@ -2325,6 +2337,23 @@ def get_mood_mixes():
     except Exception as e:
         logger.error(f"Error building mood mixes: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
+
+@bp.route('/api/discover/sound-mixes', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'mixes[].tracks': WORKS})
+def get_sound_mixes():
+    """this week's mixes of songs that belong together by sound and style,
+    from your own library: the ones nearest what you play first, the rest take
+    turns. empty while too little is analysed (``analysed`` of ``needed``) or
+    the first sorting runs (``building``). ?refresh=1 draws them again"""
+    try:
+        from core.personalized.sound_mixes import get_or_build
+        force = request.args.get('refresh') in ('1', 'true')
+        return jsonify({"success": True, **get_or_build(get_database(), get_current_profile_id(), force=force)})
+    except Exception as e:
+        logger.error(f"Error building sound mixes: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
 
 @bp.route('/api/discover/discovery-shuffle', methods=['GET'])
 @bp.route('/api/discover/personalized/discovery-shuffle', methods=['GET'])
@@ -2540,6 +2569,69 @@ def reset_discovery_taste():
         return jsonify({"success": True, "cleared": cleared})
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+# ── left out of your taste (core/personalized/left_out.py) ──
+
+@bp.route('/api/discover/left-out', methods=['GET'])
+@requires("music.discover")
+@device_playback
+def list_left_out():
+    """What this profile keeps out of its recommendations, newest first."""
+    try:
+        from core.personalized import left_out
+        return jsonify({"success": True, "items": left_out.items(get_database(), get_current_profile_id())})
+    except Exception as e:
+        logger.error(f"Error reading what is left out: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/left-out', methods=['POST'])
+@requires("music.discover")
+@device_playback
+def add_left_out():
+    """Keep a song, an artist, a playlist or a mix from shaping what this
+    profile is recommended. ``{kind, name, artist?, key?}``: a song needs its
+    artist, a playlist its id and a mix its key as ``key``. Its plays still
+    count in history, stats and scrobbles. ``plays``: how many it has now."""
+    try:
+        from core.personalized import left_out
+        data = request.get_json(silent=True) or {}
+        kind, key, pid = str(data.get('kind') or ''), data.get('key'), get_current_profile_id()
+        if kind == 'playlist' and not _playlist_is_mine(key, pid):
+            return jsonify({"success": False, "error": "Playlist not found"}), 404
+        made = left_out.leave_out(get_database(), pid, kind, data.get('name'), artist=data.get('artist'), key=key)
+        if not made:
+            return jsonify({"success": False, "error": "Say what to leave out"}), 400
+        return jsonify({"success": True, **made})
+    except Exception as e:
+        logger.error(f"Error leaving something out: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/left-out/<int:item_id>', methods=['DELETE'])
+@requires("music.discover")
+@device_playback
+def remove_left_out(item_id):
+    """Let it shape recommendations again, its old plays too."""
+    try:
+        from core.personalized import left_out
+        if not left_out.put_back(get_database(), get_current_profile_id(), item_id):
+            return jsonify({"success": False, "error": "Not found"}), 404
+        return jsonify({"success": True})
+    except Exception as e:
+        logger.error(f"Error putting something back: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+def _playlist_is_mine(playlist_id, profile_id) -> bool:
+    """its own, or one shared with it"""
+    from core.playlists import collab
+    try:
+        db = get_database()
+        return collab.role_of(db, db.get_mirrored_playlist(int(playlist_id)), profile_id) is not None
+    except (TypeError, ValueError):
+        return False
 
 
 # ── further out: artists two steps from your taste (core/discovery/further_out) ──
@@ -3116,8 +3208,10 @@ def refresh_discovery_inbox():
 
 # ── renewable mixes: recipes (plan 7) ──
 
-def _recipe_card(row, payload):
-    """One recipe as a mix card, in the daily-mix shape the page renders."""
+def _recipe_card(row, payload, building=False, playlist_id=None):
+    """One recipe as a mix card, in the daily-mix shape the page renders.
+    ``playlist_id`` is the playlist that renews with it, when there is one."""
+    from core.playlists.smart import songs_named
     from core.discovery.explain import explanation as _expl
     recipe = row.get('recipe') or {}
     payload = payload or {}
@@ -3132,7 +3226,14 @@ def _recipe_card(row, payload):
         "tracks": payload.get('tracks') or [],
         "counts": payload.get('counts') or {},
         "replaced": payload.get('replaced') or 0,
+        # the filters it had to loosen to find anything
+        "broadened": payload.get('broadened') or [],
         "generated_at": payload.get('generated_at'),
+        "building": building,
+        "playlist_id": playlist_id,
+        # the songs it should sound like, for the editor: ids alone say nothing
+        "sounds": songs_named(get_database(), recipe['sounds_like'], get_current_profile_id())
+        if recipe.get('sounds_like') else [],
     }
 
 
@@ -3142,16 +3243,12 @@ def _recipe_card(row, payload):
 def list_mix_recipes():
     """Every recipe with its current mix, renewed if its schedule says so."""
     try:
-        from core.personalized import recipes as _recipes
+        from core.personalized import recipe_playlist, recipes as _recipes
         database, pid = get_database(), get_current_profile_id()
-        mixes = []
-        for row in _recipes.list_recipes(database, pid):
-            try:
-                payload = _recipes.get_or_build(database, pid, row['id'])
-            except Exception as exc:  # noqa: BLE001 - one bad recipe never hides the rest
-                logger.warning("recipe %s failed to build: %s", row['id'], exc)
-                payload = None
-            mixes.append(_recipe_card(row, payload))
+        kept, rows = recipe_playlist.followed(database, pid), _recipes.list_recipes(database, pid)
+        now = _recipes.current(database, pid, rows)
+        mixes = [_recipe_card(row, now.get(row['id']), building=_recipes.is_building(pid, row['id']),
+                              playlist_id=kept.get(row['id'])) for row in rows]
         return jsonify({"success": True, "mixes": mixes})
     except Exception as e:
         logger.error(f"Error listing mix recipes: {e}")
@@ -3161,6 +3258,38 @@ def list_mix_recipes():
 def _recipe_from_request():
     from core.personalized.recipes import Recipe
     return Recipe.from_dict(request.get_json() or {})
+
+
+def _playlist_of_recipe(database, pid, recipe_id):
+    from core.personalized.recipe_playlist import followed
+    return followed(database, pid).get(int(recipe_id))
+
+
+def _recipe_seed():
+    """the draw a preview was made with, so what's built is what was shown"""
+    seed = (request.get_json(silent=True) or {}).get('seed')
+    return seed if isinstance(seed, str) and 0 < len(seed) <= 40 else None
+
+
+@bp.route('/api/discover/recipes/preview', methods=['POST'])
+@requires("music.discover")
+@_hide_blocked({'mix.tracks': WORKS})
+def preview_mix_recipe():
+    """The songs a recipe would give, before it's saved. Nothing is kept."""
+    try:
+        from core.personalized import recipes as _recipes
+        body = request.get_json(silent=True) or {}
+        try:
+            recipe = _recipes.Recipe.from_dict({**body, 'name': body.get('name') or 'Mix'})
+        except ValueError as ve:
+            return jsonify({"success": False, "error": str(ve)}), 400
+        recipe_id = body.get('recipe_id')
+        payload = _recipes.preview(get_database(), get_current_profile_id(), recipe,
+                                   recipe_id if isinstance(recipe_id, int) else None, _recipe_seed())
+        return jsonify({"success": True, "mix": {k: payload[k] for k in ('tracks', 'counts', 'broadened')}})
+    except Exception as e:
+        logger.error(f"Error previewing mix recipe: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 @bp.route('/api/discover/recipes/starters', methods=['GET'])
@@ -3189,7 +3318,8 @@ def create_mix_recipe():
         database, pid = get_database(), get_current_profile_id()
         rid = _recipes.save_recipe(database, pid, recipe)
         row = _recipes.get_recipe(database, pid, rid)
-        return jsonify({"success": True, "mix": _recipe_card(row, _recipes.get_or_build(database, pid, rid))})
+        payload = _recipes.build_soon(database, pid, rid, seed=_recipe_seed())
+        return jsonify({"success": True, "mix": _recipe_card(row, payload, _recipes.is_building(pid, rid))})
     except Exception as e:
         logger.error(f"Error creating mix recipe: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
@@ -3208,8 +3338,10 @@ def update_mix_recipe(recipe_id):
         if not _recipes.save_recipe(database, pid, recipe, recipe_id):
             return jsonify({"success": False, "error": "no such recipe"}), 404
         row = _recipes.get_recipe(database, pid, recipe_id)
+        payload = _recipes.build_soon(database, pid, recipe_id, seed=_recipe_seed())
         return jsonify({"success": True,
-                        "mix": _recipe_card(row, _recipes.get_or_build(database, pid, recipe_id))})
+                        "mix": _recipe_card(row, payload, _recipes.is_building(pid, recipe_id),
+                                            _playlist_of_recipe(database, pid, recipe_id))})
     except Exception as e:
         logger.error(f"Error updating mix recipe: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
@@ -3234,13 +3366,37 @@ def refresh_mix_recipe(recipe_id):
     try:
         from core.personalized import recipes as _recipes
         database, pid = get_database(), get_current_profile_id()
-        payload = _recipes.get_or_build(database, pid, recipe_id, force=True)
+        payload = _recipes.get_or_build(database, pid, recipe_id, force=True,
+                                        patience=_recipes.recipe_circle.SECONDS)
         if payload is None:
             return jsonify({"success": False, "error": "no such recipe"}), 404
         return jsonify({"success": True,
-                        "mix": _recipe_card(_recipes.get_recipe(database, pid, recipe_id), payload)})
+                        "mix": _recipe_card(_recipes.get_recipe(database, pid, recipe_id), payload,
+                                            playlist_id=_playlist_of_recipe(database, pid, recipe_id))})
     except Exception as e:
         logger.error(f"Error refreshing mix recipe: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/recipes/<int:recipe_id>/playlist', methods=['POST', 'DELETE'])
+@requires("music.discover")
+def follow_mix_recipe(recipe_id):
+    """POST keeps the mix as one playlist that renews with it. DELETE stops
+    that: the playlist stays, with the songs it has now."""
+    try:
+        from core.personalized import recipe_playlist
+        database, pid = get_database(), get_current_profile_id()
+        if request.method == 'DELETE':
+            playlist_id = recipe_playlist.let_go(database, pid, recipe_id)
+            if not playlist_id:
+                return jsonify({"success": False, "error": "this mix has no playlist"}), 404
+        else:
+            playlist_id = recipe_playlist.follow(database, pid, recipe_id)
+            if not playlist_id:
+                return jsonify({"success": False, "error": "nothing to keep yet"}), 400
+        return jsonify({"success": True, "playlist_id": playlist_id})
+    except Exception as e:
+        logger.error(f"Error keeping mix recipe as a playlist: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
 
@@ -3553,7 +3709,7 @@ def _your_top_artists_fallback(database, profile_id: int):
         if rows:
             return [{'name': r['name']} for r in rows], 'listenbrainz'
     try:
-        rows = database.get_top_artists(time_range='all', limit=200, profile_id=profile_id) or []
+        rows = database.get_top_artists(time_range='all', limit=200, profile_id=profile_id, taste=True) or []
     except Exception as e:
         logger.debug(f"[Your Artists] listening history read failed: {e}")
         rows = []

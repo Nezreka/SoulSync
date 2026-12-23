@@ -7,6 +7,11 @@ import { createStore, withStore } from './state';
 import { stubCtx } from './test-ctx';
 import { THEME_IDS } from './themes';
 
+// no webgl in here: milkdrop draws what's under it
+vi.mock('../milkdrop/engine', () => ({
+  createEngine: () => Promise.reject(new Error('no webgl2')),
+}));
+
 function frame(over: Partial<VizFrame> = {}): VizFrame {
   return { ...createFrame(), ...over };
 }

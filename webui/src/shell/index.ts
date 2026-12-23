@@ -36,6 +36,7 @@ import {
 import { installBuildCheck } from './build-check';
 import { refreshDiscoverInboxBadge, startDiscoverInboxBadge } from './discover-inbox-badge';
 import { installFeatures } from './features';
+import { askForSeekableFlac } from './flac-seek';
 import { initGuestSignIn } from './guest-signin';
 import {
   _handoffLibrarySearchToEnhancedSearch,
@@ -202,6 +203,8 @@ installStepUp();
 window.addEventListener('ss:webui-profile-context-changed', () => void initProxyLink());
 // a tab left open across a server update offers a reload (never forces one)
 installBuildCheck();
+// before anything plays: safari needs its flac in an mp4 to seek in it
+askForSeekableFlac();
 // window.SoulSyncPerms (#2166): what this profile may do, from the server
 installMyPermissions();
 // the Settings page's keyboard, and password managers kept off its fields

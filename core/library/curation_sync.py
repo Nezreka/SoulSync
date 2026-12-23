@@ -52,6 +52,22 @@ def _accepts_status(marker) -> bool:
         return False
 
 
+def _merged(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
+    """Two files with the same trailing path share one key, and storage keeps
+    one row per key: the last one used to win, so a favourite could vanish
+    behind a file nobody chose. Everything either says counts."""
+    ratings = [r for r in (a['rating'], b['rating']) if r not in (None, '')]
+    try:
+        rating = max(ratings, key=float) if ratings else None
+    except (TypeError, ValueError):
+        rating = ratings[0]  # unreadable: the decision core keeps those
+    # a playlist nobody named makes the names of the other one incomplete
+    unnamed = any(s['in_playlist'] and s['playlists'] is None for s in (a, b))
+    return {**a, 'favorite': a['favorite'] or b['favorite'], 'rating': rating,
+            'in_playlist': a['in_playlist'] or b['in_playlist'],
+            'playlists': None if unnamed else (a['playlists'] or []) + (b['playlists'] or [])}
+
+
 def normalize_signals(raw: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
     """Turn a client's raw ``{user: [{path, ...}]}`` into storage rows keyed by
     ``track_key``. Rows with no usable path are dropped; a user whose rows all
@@ -59,7 +75,7 @@ def normalize_signals(raw: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Di
     successfully, likes nothing" — distinct from "could not read"."""
     out: Dict[str, List[Dict[str, Any]]] = {}
     for user, rows in (raw or {}).items():
-        cleaned = []
+        by_key: Dict[str, Dict[str, Any]] = {}
         offered = 0
         for row in rows or []:
             if not isinstance(row, dict):
@@ -68,13 +84,17 @@ def normalize_signals(raw: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Di
             key = path_suffix_key(row.get('path'))
             if not key:
                 continue
-            cleaned.append({
+            names = row.get('playlists')
+            signal = {
                 'track_key': key,
                 'favorite': bool(row.get('favorite')),
                 'rating': row.get('rating'),
                 'in_playlist': bool(row.get('in_playlist')),
+                'playlists': [str(n) for n in names] if isinstance(names, list) else None,
                 'source_path': row.get('path'),
-            })
+            }
+            by_key[key] = _merged(by_key[key], signal) if key in by_key else signal
+        cleaned = list(by_key.values())
         if offered and not cleaned:
             # The server returned rows for this user and NONE of them carried a
             # usable path — e.g. Jellyfin omitting Path because the key lacks

@@ -592,9 +592,10 @@ def test_mix_recipes(db, mode, frozen_today, monkeypatch):
         return [], []
     monkeypatch.setattr(recipes, "build_mix", build_mix)
     frozen_today(JULY)
-    recipes._build_variant(db, recipes.Recipe(name="x"), 1, [], set(), [], random.Random(1), None)
+    nobody = recipes.Around([], set(), {})
+    recipes._build_variant(db, recipes.Recipe(name="x"), 1, nobody, None, None, random.Random(1), None)
     assert seen["library"] == ["Song"]
-    recipes._build_variant(db, recipes.Recipe(name="x", genres=["Christmas"]), 1, [], set(), [],
+    recipes._build_variant(db, recipes.Recipe(name="x", genres=["Christmas"]), 1, nobody, None, None,
                            random.Random(1), None)
     assert seen["library"] == ["Jingle Bells", "Song"]
 

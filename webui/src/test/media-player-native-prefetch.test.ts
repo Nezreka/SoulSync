@@ -6,7 +6,9 @@ import { extractFunction } from './vanilla-extract';
 
 const source = readFileSync(resolve(process.cwd(), 'static/media-player.js'), 'utf8');
 const functions = [
-  'npFindQueuePreview',
+  'npFindMissingSong',
+  'npTrackMs',
+  'npMissingLabel',
   'npQueueIdentity',
   'npPrepareQueueTrack',
   'npPrepareQueueTracks',
@@ -91,9 +93,11 @@ function harness(auto = false) {
     'document',
     `
     ${globals}
-    let npQueue = [], npQueueIndex = -1, npRepeatMode = 'off', npRadioMode = false;
+    let npQueue = [], npQueueIndex = -1, npRepeatMode = 'off', npRadioMode = false, npShuffleOn = false;
     ${prefetchGlobals}
-    const npCancelCrossfade = () => {}, setTrackInfo = () => {}, showLoadingAnimation = () => {}, hideLoadingAnimation = () => {}, renderNpQueue = () => {}, updateNpPrevNextButtons = () => {}, setPlayingState = () => {}, clearTrack = () => {}, npSetPlayContext = () => {}, npScheduleQueuePrefetch = () => {}, npStartQueuePrefetchPolling = () => {};
+    let npMissing = new WeakMap();
+    const NP_MISSING_WAIT = 25000, NP_MISSING_KEEP = 600000, npPrepareMissing = () => {};
+    const npNotePlayed = () => {}, npTopUpQueue = () => {}, npCancelCrossfade = () => {}, setTrackInfo = () => {}, showLoadingAnimation = () => {}, hideLoadingAnimation = () => {}, renderNpQueue = () => {}, updateNpPrevNextButtons = () => {}, setPlayingState = () => {}, clearTrack = () => {}, npSetPlayContext = () => {}, npScheduleQueuePrefetch = () => {}, npStartQueuePrefetchPolling = () => {};
     const clearQueue = () => { npQueue = []; };
     const stopStream = async () => {};
     ${functions}
@@ -138,17 +142,13 @@ describe('real native queue player functions', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const h = harness();
     expect((await h.playList([missing, owned])).status).toBe('skipped');
-    expect(h.toast).toHaveBeenCalledWith(
-      expect.stringContaining('Auto-download is disabled'),
-      'error',
-    );
+    expect(h.toast).toHaveBeenCalledWith("Skipping track: Missing isn't in your library", 'error');
     await vi.runAllTimersAsync();
     expect(h.audio.play).toHaveBeenCalledOnce();
     expect(h.fetch.mock.calls.map((call) => call[0])).toEqual([
-      '/api/enhanced-search/stream-track',
+      '/api/player/music/missing',
       '/api/library/play',
     ]);
-    expect(JSON.parse(h.fetch.mock.calls[0]?.[1]?.body ?? '{}').preview_only).toBe(true);
   });
 
   it('uses the existing prefetch then plays the returned path with typed native identity', async () => {

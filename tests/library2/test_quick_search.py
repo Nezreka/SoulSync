@@ -9,7 +9,18 @@ import pytest
 
 from core.library2.quick_search import quick_search, recent_albums
 from core.library2.schema import ensure_library_v2_schema
+from core.library2.song_search import rebuild
 from tests import lib2_seed
+
+
+class _Db:
+    """rebuild() opens and closes its own connection to the fixture's file"""
+
+    def __init__(self, conn):
+        self.path = conn.execute("PRAGMA database_list").fetchone()["file"]
+
+    def _get_connection(self):
+        return lib2_seed.row_conn(self.path)
 
 
 @pytest.fixture()
@@ -57,6 +68,33 @@ def test_counts_are_what_you_own(conn):
 def test_accents_fold_both_ways(conn):
     assert [a["name"] for a in quick_search(conn, "bjork")["artists"]] == ["Björk"]
     assert [s["title"] for s in quick_search(conn, "army")["songs"]] == ["Army of Me"]
+
+
+def test_an_artist_and_a_title_together_find_both(conn):
+    """the artist holds one word of it and the title the others"""
+    assert [a["title"] for a in quick_search(conn, "radiohead ok computer")["albums"]] == ["OK Computer"]
+    assert [a["title"] for a in quick_search(conn, "kid a radiohead")["albums"]] == ["Kid A"]
+    # every word has to be there: a name that holds only one of them is no answer
+    assert quick_search(conn, "radiohead nevermind")["albums"] == []
+
+
+def test_the_song_named_in_the_query_leads_the_artists_other_songs(conn):
+    for title, plays in (("Creep", 0), ("Radiohead Creep Cover", 50), ("Creep Live", 9)):
+        tid = lib2_seed.track(conn, "Radiohead", "Pablo Honey", title)
+        conn.execute("UPDATE lib2_tracks SET play_count = ? WHERE id = ?", (plays, tid))
+    conn.commit()
+    assert rebuild(_Db(conn))
+    songs = [s["title"] for s in quick_search(conn, "creep radiohead")["songs"]]
+    assert songs[0] == "Creep"
+    assert set(songs) == {"Creep", "Radiohead Creep Cover", "Creep Live"}
+
+
+def test_an_artists_songs_come_most_played_first(conn):
+    conn.execute("UPDATE lib2_tracks SET play_count = 7 WHERE title = 'Idioteque'")
+    conn.commit()
+    assert rebuild(_Db(conn))
+    songs = [s["title"] for s in quick_search(conn, "radiohead")["songs"]]
+    assert songs[0] == "Idioteque" and "Paranoid Android" in songs
 
 
 def test_an_empty_query_reads_nothing(conn):

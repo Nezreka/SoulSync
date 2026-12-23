@@ -1,0 +1,32 @@
+.slot {
+  position: relative;
+}
+
+.slot[data-held] {
+  opacity: 0.45;
+}
+
+/* where it lands: a line in the gap beside the card */
+.slot[data-drop]::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: -5px;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: rgb(var(--accent-rgb));
+}
+
+.slot[data-drop='after']::before {
+  left: auto;
+  right: -5px;
+}
+
+.pin {
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.35em;
+  vertical-align: -0.08em;
+  color: rgb(var(--accent-light-rgb));
+}

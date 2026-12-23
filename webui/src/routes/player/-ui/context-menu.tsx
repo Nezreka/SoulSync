@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
+import { type LeftOutThing, useLeftOut } from '@/features/left-out/left-out';
 import { currentPlace } from '@/platform/place';
 import { usePermOn } from '@/platform/shell/my-permissions';
 
@@ -18,8 +19,10 @@ import type { DownloadItemType } from '../-lib/downloads';
 import type { ShareItem } from '../-player.types';
 
 import { resumeFrom } from '../-engine/resume';
+import { listeningRoom } from '../-lib/listening';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
+import { radioSetOf } from '../-lib/radio';
 import { backdropUrl } from '../-lib/rails';
 import { SHARE_LINKS_PERMISSION, shareLinkFor } from '../-lib/share-links';
 import {
@@ -46,28 +49,32 @@ import {
   InfoIcon,
   LinkIcon,
   MoreIcon,
+  PeopleIcon,
   PlayIcon,
   PlusIcon,
   SendIcon,
   ShuffleIcon,
   SparkIcon,
+  TasteIcon,
   WatchlistIcon,
   XIcon,
 } from './icons';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
-import { openAdventure, startRadio } from './music/sonic-adventure';
+import { openAdventure, startRadio, startSetRadio } from './music/sonic-adventure';
 import { StartOverIcon } from './playback/icons';
-import { getEngine, playFromStart, playItems } from './playback/use-player';
+import { getEngine, playFromStart, playInto, playItems } from './playback/use-player';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
 import { openShareLink } from './share-link';
+import { canListenTogether, openListenTogether } from './social/listen-together';
 import { shareArtwork, SHAREABLE, useSocial } from './social/reactions';
 import { openSendSheet } from './social/send-store';
 import { inPlayer } from './trailer';
 
 export interface ContextMenuExtraAction {
   label: string;
+  icon?: ReactNode;
   onSelect: () => void;
   danger?: boolean;
 }
@@ -88,6 +95,8 @@ export interface ContextMenuTarget {
     | 'podcast'
     | 'youtube'
     | 'other';
+  /** what an 'other' is, in its header */
+  kindLabel?: string;
   id?: string | null;
   title: string;
   subtitle?: string | null;
@@ -224,6 +233,13 @@ export function infoFor(target: ContextMenuTarget): { type: InfoItemType; id: st
   };
   const type = byKind[target.kind];
   return type ? { type, id: target.id } : null;
+}
+
+/** the song "don't learn my taste from this" is about, when the menu knows it by name */
+function tasteThing(target: ContextMenuTarget): LeftOutThing | null {
+  if (target.kind === 'track' && target.song?.artist)
+    return { kind: 'track', name: target.song.title, artist: target.song.artist };
+  return null;
 }
 
 type Listener = (target: ContextMenuTarget | null) => void;
@@ -438,6 +454,8 @@ export function ContextMenuHost() {
   const downloadsOff = !!offline.data && !offline.data.allow_downloads && !offline.data.is_admin;
   const social = useSocial();
   const copying = useCopying();
+  // your own taste: not in a friend's place
+  const taste = useLeftOut(target && !currentPlace() ? tasteThing(target) : null);
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
@@ -706,13 +724,15 @@ export function ContextMenuHost() {
   };
 
   const isOwned = target.owned !== false;
+  // a song that isn't in the library plays too, when its list says how
+  const plays = isOwned || (target.kind === 'track' && !!target.onPlay);
   const info = infoFor(target);
   const download = downloadsOff ? null : downloadFor(target);
   const report = target.report ?? null;
 
   const canPlayDirect =
     !target.page &&
-    isOwned &&
+    plays &&
     (!!target.onPlay ||
       target.kind === 'movie' ||
       target.kind === 'show' ||
@@ -721,7 +741,7 @@ export function ContextMenuHost() {
 
   const canQueue =
     !target.page &&
-    isOwned &&
+    plays &&
     (!!target.onQueue ||
       target.kind === 'album' ||
       target.kind === 'movie' ||
@@ -756,13 +776,14 @@ export function ContextMenuHost() {
       keepOpen: true,
     });
   }
-  if (isOwned && target.onPlayNext) {
+  if (plays && target.onPlayNext) {
     const fn = target.onPlayNext;
     items.push({ key: 'next', label: 'Play next', icon: <QueueIcon />, run: fn });
   }
   // a song's radio and a journey from it (the app's, plexamp's): the songs
-  // that sound like it, or the way from it to another song
-  if (isOwned && target.kind === 'track' && target.id) {
+  // that sound like it, or the way from it to another song. a friend's server
+  // doesn't share those
+  if (isOwned && target.kind === 'track' && target.id && !currentPlace()) {
     const seed = {
       type: 'track' as const,
       id: target.id,
@@ -783,6 +804,35 @@ export function ContextMenuHost() {
       icon: <SendIcon />,
       run: () => openAdventure(seed),
     });
+  }
+  const radioFrom =
+    target.page || !isOwned || currentPlace()
+      ? null
+      : target.kind === 'album' && target.id
+        ? { kind: 'album' as const, id: target.id }
+        : target.kind === 'other'
+          ? radioSetOf(target.href)
+          : null;
+  if (radioFrom) {
+    items.push({
+      key: 'radio',
+      label: 'Start radio',
+      icon: <SparkIcon />,
+      run: () => void startSetRadio(radioFrom, target.title),
+    });
+    // in a room already, playing it plays it there
+    if (canPlayDirect && canListenTogether() && !listeningRoom())
+      items.push({
+        key: 'together',
+        label: 'Listen together',
+        icon: <PeopleIcon />,
+        run: () =>
+          playInto(
+            (songs, index) => openListenTogether({ items: songs, index, title: target.title }),
+            () => runPlay(false),
+          ),
+        keepOpen: true,
+      });
   }
   if (canQueue) {
     items.push({
@@ -952,6 +1002,14 @@ export function ContextMenuHost() {
       run: () => openItemInfo({ ...info, title: target.title }),
     });
   }
+  if (taste.offered) {
+    items.push({
+      key: 'left-out',
+      label: taste.label,
+      icon: <TasteIcon />,
+      run: () => void taste.toggle(),
+    });
+  }
   if (report) {
     items.push({
       key: 'report',
@@ -973,7 +1031,7 @@ export function ContextMenuHost() {
     items.push({
       key: `extra:${act.label}`,
       label: act.label,
-      icon: <DotIcon />,
+      icon: act.icon ?? <DotIcon />,
       tone: act.danger ? 'danger' : undefined,
       run: act.onSelect,
     });
@@ -1035,7 +1093,7 @@ export function ContextMenuHost() {
             <div className={m.headText}>
               <div className={m.headTitle}>{target.title}</div>
               <div className={m.headSub}>
-                {KIND_LABELS[target.kind]}
+                {target.kindLabel ?? KIND_LABELS[target.kind]}
                 {target.subtitle ? ` · ${target.subtitle}` : ''}
               </div>
             </div>

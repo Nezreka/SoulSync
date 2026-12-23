@@ -95,6 +95,27 @@ class BlockedArtists:
             f"w:{a}>{t}" for a, t in self.works) + sorted(f"g:{g}" for g in self.genres)
         return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
+    def library_artist_ids(self) -> frozenset:
+        """the library artists this covers, by id: what a surface that works
+        in ids (the sonic index, a radio) leaves out"""
+        if self.database is None or not (self.names or any(self.ids.values())):
+            return frozenset()
+        from core.text.normalize import artist_name_key
+        wants = [("name_key", sorted({artist_name_key(n) for n in self.names} - {''})),
+                 ("spotify_id", sorted(self.ids.get('spotify', ()))),
+                 ("musicbrainz_id", sorted(self.ids.get('musicbrainz', ())))]
+        found = set()
+        try:
+            with self.database._get_connection() as conn:
+                for col, values in wants:
+                    for i in range(0, len(values), 500):
+                        chunk = values[i:i + 500]
+                        found.update(r[0] for r in conn.execute(
+                            f"SELECT id FROM lib2_artists WHERE {col} IN ({','.join('?' * len(chunk))})", chunk))
+        except Exception as exc:  # noqa: BLE001 - never take a page down
+            logger.warning("blocked artists' library ids unreadable: %s", exc)
+        return frozenset(found)
+
     def blocks_name(self, name: Any) -> bool:
         return bool(name) and _norm(name) in self.names
 

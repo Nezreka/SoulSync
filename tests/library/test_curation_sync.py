@@ -72,6 +72,24 @@ def test_unusable_rows_are_dropped_but_usable_ones_survive():
     assert out["alice"][0]["favorite"] is True
 
 
+def test_two_files_with_the_same_ending_add_up():
+    """storage keeps one row per key, and the last one won: "Album/01
+    Track.flac" by somebody else took the favourite off this one"""
+    out = normalize_signals({"alice": [
+        {"path": "/music/A/Album/01 Track.flac", "favorite": True, "rating": 2,
+         "in_playlist": True, "playlists": ["Mix"]},
+        {"path": "/music/B/Album/01 Track.flac", "rating": 4, "in_playlist": True, "playlists": ["Party"]},
+    ]})["alice"]
+    assert len(out) == 1
+    assert (out[0]["favorite"], out[0]["rating"], out[0]["playlists"]) == (True, 4, ["Mix", "Party"])
+    # one of them not named: the names are not the whole story
+    out = normalize_signals({"alice": [
+        {"path": "/a/Album/01.flac", "in_playlist": True, "playlists": ["Mix"]},
+        {"path": "/b/Album/01.flac", "in_playlist": True},
+    ]})["alice"]
+    assert out[0]["playlists"] is None and out[0]["in_playlist"] is True
+
+
 def test_a_user_who_likes_nothing_is_still_recorded():
     """Read successfully, chose nothing — distinct from 'could not read', and
     it must clear their old signals."""

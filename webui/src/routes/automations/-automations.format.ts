@@ -200,6 +200,17 @@ const ACTION_SENTENCES: Record<string, Sentence> = {
     const base = `Renewed ${plural(renewed, 'mix', 'mixes')}`;
     return failed ? `${base}, ${failed} didn't` : base;
   },
+  // checked / changed / failed
+  refresh_smart_playlists: (r) => {
+    const checked = num(r.checked);
+    const changed = num(r.changed);
+    const failed = num(r.failed);
+    if (!checked && !failed) return 'No smart playlists to check';
+    const base = changed
+      ? `${plural(changed, 'smart playlist')} changed`
+      : `Checked ${plural(checked, 'smart playlist')}, nothing changed`;
+    return failed ? `${base}, ${failed} didn't work` : base;
+  },
   // artists / albums / tracks
   start_database_update: (r) => {
     const tracks = num(r.tracks);
@@ -581,6 +592,7 @@ const ACTION_LABELS: Record<string, string> = {
   scan_library: 'Scan Library',
   refresh_mirrored: 'Refresh Mirrored',
   refresh_mix_recipes: 'Renew Mix Recipes',
+  refresh_smart_playlists: 'Renew Smart Playlists',
   sync_playlist: 'Sync Playlist',
   discover_playlist: 'Identify Playlist Tracks',
   notify_only: 'Notify Only',

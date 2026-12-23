@@ -28,6 +28,7 @@ describe('the section order', () => {
     expect(flat).toEqual([
       'your-mixes-section',
       'mood-mixes-section',
+      'sound-mixes-section',
       'adv-wave',
       'listening-recs-section',
       'recommended-artists-section',
@@ -167,6 +168,7 @@ describe('the empty policy is NOT uniform', () => {
       'recommended-artists-section',
       // no MetaSync, or nothing matched yet: nothing to offer, nothing to do
       'sin-charts',
+      'sound-mixes-section',
       'your-albums-section',
       'your-artists-section',
     ]);

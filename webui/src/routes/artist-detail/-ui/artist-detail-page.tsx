@@ -58,6 +58,7 @@ import { ArtistDetailBackButton } from './artist-detail-back-button';
 import { ArtistHero } from './artist-hero';
 import { ArtistVideosSection } from './artist-videos-section';
 import { ConcertsSection } from './concerts-section';
+import { ConnectionsSection } from './connections-section';
 import { DiscographyFilters } from './discography-filters';
 import { DiscographySection } from './discography-section';
 import { EnhancedView } from './enhanced-view';
@@ -566,6 +567,10 @@ export function ArtistDetailPage() {
             />
           )}
 
+          <ConnectionsSection
+            artistName={String(payload?.artist?.name || '')}
+            mbid={String(payload?.artist?.musicbrainz_id || '')}
+          />
           <ConcertsSection
             artistName={String(payload?.artist?.name || '')}
             mbid={String(payload?.artist?.musicbrainz_id || '')}

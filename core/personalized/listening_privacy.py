@@ -8,6 +8,11 @@ own, so one yes can't speak for the others (core.listening_scope).
 
 the For You shelf asks once ("asked" remembers the answer, yes or no).
 
+show what i play is a second yes, off until it's given: people here can open
+what you've played most and lately as playlists (core/player/people.py). a
+blend never shows whose plays are whose, this does, so one doesn't imply the
+other. the same rule for a pile several people play into.
+
 private session: while it's on, the web player's plays aren't recorded at all,
 so they never reach taste, blends, mixes, stats or a scrobble. it turns itself
 off after PRIVATE_SESSION_HOURS so a forgotten switch doesn't eat a month of
@@ -36,6 +41,7 @@ COLUMNS = (
     ("share_listening", "INTEGER DEFAULT 0"),
     ("share_listening_asked", "INTEGER DEFAULT 0"),
     ("private_session_until", "TEXT DEFAULT NULL"),
+    ("share_plays", "INTEGER DEFAULT 0"),
 )
 
 
@@ -75,17 +81,20 @@ def _cols(conn) -> Set[str]:
 
 
 def get_privacy(database, profile_id: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
-    """{share_listening, asked, private_session, private_until} for one profile"""
-    out = {"share_listening": False, "asked": False, "private_session": False, "private_until": None}
+    """{share_listening, asked, share_plays, private_session, private_until} for one profile"""
+    out = {"share_listening": False, "asked": False, "share_plays": False,
+           "private_session": False, "private_until": None}
     pid = _pid(profile_id)
     if pid is None:
         return out
     conn = database._get_connection()
     try:
-        if "share_listening" not in _cols(conn):
+        cols = _cols(conn)
+        if "share_listening" not in cols:
             return out
+        shows = "share_plays" if "share_plays" in cols else "0"
         row = conn.execute(
-            "SELECT share_listening, share_listening_asked, private_session_until "
+            f"SELECT share_listening, share_listening_asked, private_session_until, {shows} "
             "FROM profiles WHERE id = ?", (pid,)).fetchone()
     finally:
         conn.close()
@@ -93,7 +102,7 @@ def get_privacy(database, profile_id: Any, now: Optional[datetime] = None) -> Di
         return out
     until = row[2] or None
     live = bool(until and until > _stamp(now or _now()))
-    out.update(share_listening=bool(row[0]), asked=bool(row[1]),
+    out.update(share_listening=bool(row[0]), asked=bool(row[1]), share_plays=bool(row[3]),
                private_session=live, private_until=until if live else None)
     return out
 
@@ -118,6 +127,10 @@ def set_share_listening(database, profile_id: Any, on: bool) -> bool:
                    "share_listening = ?, share_listening_asked = 1", [1 if on else 0])
 
 
+def set_share_plays(database, profile_id: Any, on: bool) -> bool:
+    return _update(database, profile_id, "share_plays = ?", [1 if on else 0])
+
+
 def mark_asked(database, profile_id: Any) -> bool:
     """"not now": stop asking, change nothing else"""
     return _update(database, profile_id, "share_listening_asked = 1", [])
@@ -131,16 +144,19 @@ def set_private_session(database, profile_id: Any, on: bool,
     return until
 
 
-def in_private_session(database, profile_id: Any, now: Optional[datetime] = None) -> bool:
+def in_private_session(database, profile_id: Any, now: Optional[datetime] = None, *,
+                       unsure: bool = False) -> bool:
+    """``unsure``: the answer when it can't be told. False records the play as
+    before this existed; what others get to see says True"""
     # the Guest records nothing: always private
     from core.guest import is_guest
     if is_guest(profile_id, database):
         return True
     try:
         return bool(get_privacy(database, profile_id, now)["private_session"])
-    except Exception as e:  # noqa: BLE001 - can't tell: record, as before this existed
+    except Exception as e:  # noqa: BLE001 - can't tell
         logger.debug("private session lookup failed for %s: %s", profile_id, e)
-        return False
+        return unsure
 
 
 def playlist_of(context: Any) -> Optional[int]:
@@ -202,17 +218,26 @@ def private_context(database, profile_id: Any, context: Any) -> bool:
 
 
 def sharing_piles(database) -> Set[int]:
-    """the listening piles another profile may see: every profile that plays
-    into the pile (turned-off ones aside) has share listening on"""
+    """the listening piles another profile may blend with: every profile that
+    plays into the pile (turned-off ones aside) has share listening on"""
+    return _piles_that_said_yes(database, "share_listening")
+
+
+def showing_piles(database) -> Set[int]:
+    """the piles whose plays another profile may look at (show what i play)"""
+    return _piles_that_said_yes(database, "share_plays")
+
+
+def _piles_that_said_yes(database, switch: str) -> Set[int]:
     from core.listening_scope import SHARED_OWNER, _owns_pile_sql
     conn = database._get_connection()
     try:
         cols = _cols(conn)
-        if "share_listening" not in cols:
+        if switch not in cols:
             return set()
         disabled = "COALESCE(disabled, 0)" if "disabled" in cols else "0"
         rows = conn.execute(
-            f"SELECT id, COALESCE(share_listening, 0), {disabled}, "
+            f"SELECT id, COALESCE({switch}, 0), {disabled}, "
             f"CASE WHEN ({_owns_pile_sql(conn)}) THEN 1 ELSE 0 END FROM profiles").fetchall()
     finally:
         conn.close()
@@ -240,6 +265,7 @@ def global_shelf_piles(database) -> List[int]:
 
 __all__ = [
     "PRIVATE_SESSION_HOURS", "ensure_schema", "get_privacy", "set_share_listening",
+    "set_share_plays", "showing_piles",
     "mark_asked", "set_private_session", "in_private_session", "sharing_piles",
     "global_shelf_piles",
 ]

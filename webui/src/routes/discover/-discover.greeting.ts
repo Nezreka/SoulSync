@@ -29,8 +29,9 @@ export type QuickTile = { kind: 'flow' } | { kind: 'mix'; mix: DiscoverMix };
 
 /**
  * flow first (it's the one-tap button), then on repeat, the first two daily
- * mixes, the mood for this hour, repeat rewind, a blend, then more daily
- * mixes. only what exists; never padded with filler.
+ * mixes, what you play at this time of the week (the mood for this hour when
+ * there's no such habit), repeat rewind, a blend, then more daily mixes. only
+ * what exists; never padded with filler.
  */
 export function quickTiles(mixes: DiscoverMix[], moods: DiscoverMix[], hour: number): QuickTile[] {
   const byKey = new Map([...mixes, ...moods].map((m) => [m.key, m]));
@@ -39,7 +40,7 @@ export function quickTiles(mixes: DiscoverMix[], moods: DiscoverMix[], hour: num
     byKey.get('on_repeat'),
     daily[0],
     daily[1],
-    byKey.get(moodForHour(hour)),
+    byKey.get('moment') ?? byKey.get(moodForHour(hour)),
     byKey.get('repeat_rewind'),
     mixes.find((m) => m.key.startsWith('blend_')),
     ...daily.slice(2),

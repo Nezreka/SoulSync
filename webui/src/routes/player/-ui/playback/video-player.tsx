@@ -26,6 +26,7 @@ import { ReportIssueButton } from '../report-issue';
 import { MomentsLayer, ReactButton, SendMomentButton, useMomentsFor } from '../social/moments';
 import { inPlayer } from '../trailer';
 import { ChaptersPanel } from './chapters-panel';
+import { isKeyCombo, useSpacePressesButton } from './clicked-button';
 import {
   AudioMenu,
   PictureMenu,
@@ -50,6 +51,7 @@ import {
   StatsIcon,
 } from './icons';
 import { MarkButton, useMarks } from './marks';
+import { OutputMenu } from './output-menu';
 import {
   handleWatchPartyPlayerToggle,
   PartyReactionsOverlay,
@@ -149,9 +151,11 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
     else void root.current?.requestFullscreen?.();
   }, []);
 
+  const spacePresses = useSpacePressesButton();
   // the keys, ahead of the page's own (remote) navigation
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isKeyCombo(e)) return;
       const typing = (e.target as HTMLElement | null)?.closest(
         'input, textarea, select, [role="menu"]',
       );
@@ -203,8 +207,8 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       };
       const fn = act[e.key];
       if (!fn) return;
-      // a focused button takes space and enter itself
-      if (e.key === ' ' && (e.target as HTMLElement | null)?.closest('button')) return;
+      // a button you tabbed to takes space and enter itself
+      if (e.key === ' ' && spacePresses(e.target)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       wake();
@@ -212,7 +216,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [engine, onLeave, toggleFullscreen, wake]);
+  }, [engine, onLeave, spacePresses, toggleFullscreen, wake]);
 
   const playing = state.status === 'playing' || state.status === 'buffering';
   const video =
@@ -376,6 +380,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
             <StartOverButton state={state} />
             <ChannelButtons state={state} />
             <VolumeControl volume={state.volume} muted={state.muted} />
+            <OutputMenu />
             <span className={s.fullClock}>
               {clock(state.position)} / {clock(state.duration)}
             </span>

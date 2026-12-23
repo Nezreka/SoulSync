@@ -937,6 +937,7 @@ export type LibraryV2ArtistPageHeader = 'rich' | 'compact';
 export const LIBRARY_VIEW_SECTIONS = {
   your_plays: 'You and the artist',
   most_played: 'You play most',
+  connections: 'Members and related acts',
   similar_artists: 'Similar Artists',
   concerts: 'Concerts',
 } as const;

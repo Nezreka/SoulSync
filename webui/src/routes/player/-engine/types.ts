@@ -46,6 +46,18 @@ export interface PlayItem {
   discNumber?: number | null;
   /** the playlist it was started from: one set to "don't count plays" keeps it out of history */
   playlistId?: number;
+  /** the discover mix it was started from, for "don't learn my taste from this" */
+  mixKey?: string;
+  /** a radio's song: the radio never runs out */
+  radio?: boolean;
+  /** added by itself to keep the music going, not picked by anyone */
+  similar?: boolean;
+  /** a song that isn't in the library: found online by name when it plays (-lib/missing-songs.ts) */
+  missing?: boolean;
+  /** listening together: the room's own id for this song (-lib/listening.ts) */
+  roomSong?: number;
+  /** ...and one this profile may not hear: it's quiet until the next one */
+  barred?: boolean;
 }
 
 export const MEDIA_KIND: Record<ItemType, MediaKind> = {
@@ -85,4 +97,5 @@ export interface Chapter {
   thumb?: string | null;
 }
 
-export type RepeatMode = 'off' | 'all' | 'one';
+/** endless: this one, which goes on by jumping between places that sound alike */
+export type RepeatMode = 'off' | 'all' | 'one' | 'endless';

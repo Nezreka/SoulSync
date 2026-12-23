@@ -294,6 +294,8 @@ The Library previews the affected entries and file paths before removal:
 - **Remove from library database only** — removes the selected library records and keeps the physical files on disk.
 - **Permanently delete files** — removes the corresponding records and disk files after explicit confirmation. Paths outside configured Music Library Paths, or on unavailable storage, are blocked.
 
+Before you delete a song, an album or an artist, the dialog says which of your playlists have it. A song with another copy that stays isn't counted, because the playlists go on playing that one.
+
 File-removal operations are recorded in the deletion journal. Permanent deletion cannot be undone by reopening a finding. Maintenance fixes that move files into the deleted-files quarantine are recorded as quarantine operations instead; the confirmation for that action describes the move.
 `
         },
@@ -308,7 +310,7 @@ A 3-step wizard guides you through redownloading a specific track:
 ::: steps
 1. **Choose metadata source** — confirm the correct track identity (Spotify, iTunes, or Deezer match).
 2. **Choose download source** — search across all configured download sources (Soulseek, Tidal, Qobuz, YouTube, HiFi, Deezer) and pick a specific result.
-3. **Download & replace** — the new file replaces the existing one with updated metadata and tags.
+3. **Download & replace** — the new file replaces the existing one with updated metadata and tags. The one you had is marked in the list, and if the download fails it says so and your file stays.
 :::
 `
         },

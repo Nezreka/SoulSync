@@ -48,6 +48,21 @@ def normalize_for_comparison(text: str) -> str:
     return text.lower().strip()
 
 
+_SPELLED_OUT = {'\u00e4': 'ae', '\u00f6': 'oe', '\u00fc': 'ue', '\u00f8': 'oe', '\u00e5': 'aa'}
+_SPELLED_OUT.update({char.upper(): pair.capitalize() for char, pair in _SPELLED_OUT.items()})
+_SPELLED_OUT_RE = re.compile('[' + ''.join(_SPELLED_OUT) + ']')
+
+
+def spell_out_umlauts(text: str) -> str:
+    """"\u00dcber" as "Ueber", "M\u00f8" as "Moe": the way german and nordic names
+    are written without the letter. Folding the accent off gives "Uber", which
+    is another word to a search. Text without one comes back as it is."""
+    composed = unicodedata.normalize('NFC', text or '')
+    if not _SPELLED_OUT_RE.search(composed):
+        return text or ''
+    return _SPELLED_OUT_RE.sub(lambda m: _SPELLED_OUT[m.group()], composed)
+
+
 def artist_name_key(name: str) -> str:
     """one artist name, however it was typed: the catalogue's dedup key
     (``lib2_artists.name_key``) and the credit kernel's. marks folded
