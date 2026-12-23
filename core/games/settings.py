@@ -146,7 +146,7 @@ def resolve_remote_play_bitrate_kbps(
 # - 3D native / enhanced scale up smoothly; HIGH_STREAM_KBPS is the explicit
 #   wired-LAN max quality ceiling for 3D games.
 SYSTEMS_3D = frozenset({
-    "ps1", "n64", "saturn", "dreamcast", "ps2", "gc", "wii",
+    "psx", "n64", "saturn", "dc", "ps2", "gc", "wii",
     "psp", "3ds", "ps3", "xbox", "xbox360",
 })
 RETRO_2D_BITRATE_KBPS = {720: 6000, 1080: 10000, 1440: 14000}

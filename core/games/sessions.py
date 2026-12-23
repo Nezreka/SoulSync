@@ -606,6 +606,7 @@ class GamesSessionManager:
         already has running returns that session (a double click, a page that
         mounted twice, or a second tab), instead of a second emulator taking
         the other concurrent-session slot."""
+        self._unpack_first(int(game_id), int(host_profile_id))
         with self._start_lock:
             self._end_orphans()
             running = self._live_session_for(int(game_id), int(host_profile_id))
@@ -622,6 +623,16 @@ class GamesSessionManager:
                 client_kind=client_kind,
                 instant_resume=instant_resume,
             )
+
+    def _unpack_first(self, game_id: int, profile_id: int) -> None:
+        """A game that sits in a zip or 7z is unpacked before its turn to start:
+        gigabytes of disc would keep everybody else's game waiting."""
+        if not self.get_permissions(profile_id)["can_play"]:
+            return  # the start itself says so
+        if any(r.get("archive_member") for r in self.db.owned_files_for_set(game_id)):
+            from core.games.organization import launch_files_by_disc
+
+            launch_files_by_disc(self.db, game_id, cache_dir=self.saves.saves_dir.parent / "external_cache")
 
     def _live_session_for(self, game_id: int, profile_id: int) -> str | None:
         """this profile's session of this game with its host up, paused or

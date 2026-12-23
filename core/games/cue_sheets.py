@@ -22,14 +22,21 @@ STATUS_SHEET = "sheet"
 MAX_CUE_BYTES = 64 * 1024
 _FILE_LINE = re.compile(r'^(\s*FILE\s+)(?:"([^"]+)"|(\S+))(\s+\S+\s*)$', re.IGNORECASE)
 
+# "3 45000 4 2352 track03.bin 0": track, start, type, sector size, file, offset
+_GDI_LINE = re.compile(r'^\s*\d+\s+\d+\s+[04]\s+\d+\s+(?:"([^"]+)"|(\S+))\s+\d+\s*$')
+SHEET_EXTS = (".cue", ".gdi")
+
 
 def read_text(path: Path) -> Optional[str]:
     try:
         if path.stat().st_size > MAX_CUE_BYTES:
             return None
-        raw = path.read_bytes()
+        return decode(path.read_bytes())
     except OSError:
         return None
+
+
+def decode(raw: bytes) -> Optional[str]:
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             return raw.decode(enc)
@@ -39,8 +46,10 @@ def read_text(path: Path) -> Optional[str]:
 
 
 def track_names(text: str) -> List[str]:
-    """The files a cue sheet names, in order."""
-    out: List[str] = []
+    """The files a cue sheet (or a Dreamcast .gdi) names, in order."""
+    out: List[str] = [m.group(1) or m.group(2) for m in map(_GDI_LINE.match, (text or "").splitlines()) if m]
+    if out:
+        return out
     for line in (text or "").splitlines():
         m = _FILE_LINE.match(line)
         if m:
@@ -124,18 +133,22 @@ def rewrite(text: str, renames: Dict[str, str]) -> str:
     return "\r\n".join(out) + "\r\n"
 
 
+def names_track(text: Optional[str], track_name: str) -> bool:
+    want = track_name.lower()
+    return bool(text) and any(n.replace("\\", "/").rsplit("/", 1)[-1].lower() == want
+                              for n in track_names(text or ""))
+
+
 def sheet_for(track: Path) -> Optional[Path]:
-    """A .cue beside ``track`` that names it, or None: for a disc the library
-    holds as tracks with its sheet next to them (filed before sheets were
-    imported, or by hand)."""
+    """A .cue or .gdi beside ``track`` that names it, or None: for a disc the
+    library holds as tracks with its sheet next to them (filed before sheets
+    were imported, or by hand)."""
     try:
-        cues = sorted(p for p in track.parent.iterdir() if p.suffix.lower() == ".cue")
+        sheets = [p for p in track.parent.iterdir() if p.suffix.lower() in SHEET_EXTS]
     except OSError:
         return None
-    want = track.name.lower()
-    for cue in cues[:50]:
-        text = read_text(cue)
-        if text and any(n.replace("\\", "/").rsplit("/", 1)[-1].lower() == want
-                        for n in track_names(text)):
-            return cue
-    return None
+    stem = track.stem.lower()
+    # one folder may hold a whole console: the sheet called what the track is
+    # called ("Game.cue", "Game (Track 1).bin") is read before any other
+    sheets.sort(key=lambda p: (not stem.startswith(p.stem.lower()), -len(p.stem), p.name.lower()))
+    return next((sheet for sheet in sheets if names_track(read_text(sheet), track.name)), None)

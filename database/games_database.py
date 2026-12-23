@@ -1349,6 +1349,19 @@ class GamesDatabase:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def held_downloads_for_wish(self, wishlist_id: int) -> list[int]:
+        """finished downloads of the wish that only couldn't be checked or filed
+        (a full disk, a folder that was away), up to two weeks back: the newest
+        of each disc"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT MAX(id) AS id FROM game_downloads WHERE wishlist_id = ? AND status = 'failed' "
+                "AND verification_status = 'pending' AND COALESCE(verification_detail, '') != '' "
+                "AND updated_at > datetime('now', '-14 days') GROUP BY game_id",
+                (int(wishlist_id),),
+            ).fetchall()
+        return [int(r["id"]) for r in rows]
+
     def wish_attempts_overview(self) -> list[dict]:
         """every wish that has started a download, stopped, or blocked
         something: its attempts, why it stopped and what it blocked"""

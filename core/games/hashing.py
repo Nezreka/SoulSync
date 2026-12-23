@@ -621,7 +621,7 @@ def hash_chd_candidate(
     return candidates, []
 
 
-def _extract_7z_all(archive_path: Path, dest_dir: Path) -> None:
+def extract_7z_all(archive_path: Path, dest_dir: Path) -> None:
     """Extract a ``.7z`` archive into ``dest_dir`` using ``7z`` or ``bsdtar``."""
     extractor = find_7z_extractor()
     if extractor is None:
@@ -651,7 +651,7 @@ def extract_7z_member(
     """Extract one verified member from a ``.7z`` archive to ``dest_path``."""
     with tempfile.TemporaryDirectory(prefix="soulsync_7z_file_") as tmp_dir:
         root = Path(tmp_dir).resolve()
-        _extract_7z_all(archive_path, root)
+        extract_7z_all(archive_path, root)
         target = (root / member_rel).resolve()
         try:
             target.relative_to(root)
@@ -677,7 +677,7 @@ def hash_7z_candidate(
     with tempfile.TemporaryDirectory(prefix="soulsync_7z_scan_") as tmp_dir:
         root = Path(tmp_dir).resolve()
         try:
-            _extract_7z_all(path, root)
+            extract_7z_all(path, root)
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             return [], [(path.name, str(exc))]
 

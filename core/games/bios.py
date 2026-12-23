@@ -26,10 +26,15 @@ Provide-nothing posture (Settled Rule #3):
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import io
+import os
 import shutil
+import stat
+import uuid
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -99,16 +104,19 @@ SYSTEM_BIOS_SPECS: dict[str, SystemBiosSpec] = {
                 description="PlayStation BIOS (North America v3.0 — or any verified retail PS1 BIOS)",
                 md5="490f666e1afb15b7362b406ed1cea246",
                 required=True,
+                # in the order they'd stand in for it: American, then the
+                # region-free ones, then the other regions
                 alternate_md5s=(
                     "924e392ed05558ffdb115408c263dccf",  # scph1001.bin (USA v2.2)
                     "1e68c231d0896b7eadcad1d7d8e76129",  # scph7001.bin (USA v4.1)
-                    "b9d9a0286c33dc6b7237bb13cd46fdee",  # scph7502.bin (EUR v4.1)
                     "6e3735ff4c7dc899ee98981385f6f3d0",  # scph101.bin (PSone USA v4.5)
-                    "c53ca5908936d412331790f4426c6c33",  # psxonpsp660.bin (PSP PS1)
                     "dc2b9bf8da62ec93e868cfd29f0d067d",  # scph1001 alt
-                    "8dd7d5296a650fac7319bce665a6a53c",  # scph5500.bin (JPN v3.0)
+                    "c53ca5908936d412331790f4426c6c33",  # psxonpsp660.bin (from a PSP)
+                    "81bbe60ba7a3d1cea1d48c14cbcc647b",  # ps1_rom.bin (from a PS3)
                     "32736f17079d0b2b7024407c39bd3050",  # scph5502.bin (EUR v3.0)
+                    "b9d9a0286c33dc6b7237bb13cd46fdee",  # scph7502.bin (EUR v4.1)
                     "e56ec1b027e2fe8a49217d9678f7f6bb",  # scph5502 alt
+                    "8dd7d5296a650fac7319bce665a6a53c",  # scph5500.bin (JPN v3.0)
                 ),
                 alternate_names=(
                     "scph1001.bin",
@@ -132,7 +140,11 @@ SYSTEM_BIOS_SPECS: dict[str, SystemBiosSpec] = {
                 description="PlayStation BIOS (Europe v3.0)",
                 md5="32736f17079d0b2b7024407c39bd3050",
                 required=False,
-                alternate_names=("scph-5502.bin",),
+                alternate_md5s=(
+                    "b9d9a0286c33dc6b7237bb13cd46fdee",  # scph7502.bin (EUR v4.1)
+                    "e56ec1b027e2fe8a49217d9678f7f6bb",  # scph5502 alt
+                ),
+                alternate_names=("scph-5502.bin", "scph7502.bin"),
             ),
         ),
     ),
@@ -192,6 +204,7 @@ SYSTEM_BIOS_SPECS: dict[str, SystemBiosSpec] = {
     "saturn": SystemBiosSpec(
         system_code="saturn",
         subfolder="SATURN",
+        any_verified_satisfies=True,
         folder_aliases=("saturn", "sega saturn"),
         files=(
             BiosFileSpec(
@@ -199,26 +212,41 @@ SYSTEM_BIOS_SPECS: dict[str, SystemBiosSpec] = {
                 description="Sega Saturn BIOS (USA/Europe v1.01a)",
                 md5="3240872c70984b6cbfda1586cab68dbe",
                 required=True,
-                alternate_md5s=("af5828fdff51384f99b3c4926be27762",),  # sega_101.bin (JPN)
-                alternate_names=("sega_101.bin", "saturn_bios.bin"),
+                alternate_md5s=("af5828fdff51384f99b3c4926be27762",),  # saturn_bios.bin
+                alternate_names=("saturn_bios.bin",),
+            ),
+            BiosFileSpec(
+                filename="sega_101.bin",
+                description="Sega Saturn BIOS (Japan v1.01), for Japanese games",
+                md5="85ec9ca47d8f6807718151cbcca8b964",
+                required=False,
             ),
         ),
     ),
     "segacd": SystemBiosSpec(
         system_code="segacd",
         subfolder="SEGACD",
+        any_verified_satisfies=True,
         folder_aliases=("segacd", "sega cd", "mega-cd", "megacd"),
         files=(
             BiosFileSpec(
                 filename="bios_CD_U.bin",
-                description="Sega CD BIOS (USA v2.00)",
+                description="Sega CD BIOS (USA), for American games",
                 md5="2efd74e3232ff260e371b99f84024f7f",
                 required=True,
-                alternate_md5s=(
-                    "e66fa1dc5820d254611fdcdba0662372",  # bios_CD_E.bin
-                    "278a9397d192149e84e820ac621a8edd",  # bios_CD_J.bin
-                ),
-                alternate_names=("bios_cd_e.bin", "bios_cd_j.bin"),
+                alternate_md5s=("854b9150240a198070150e4566ae1290",),  # another USA revision
+            ),
+            BiosFileSpec(
+                filename="bios_CD_E.bin",
+                description="Mega-CD BIOS (Europe), for European games",
+                md5="e66fa1dc5820d254611fdcdba0662372",
+                required=False,
+            ),
+            BiosFileSpec(
+                filename="bios_CD_J.bin",
+                description="Mega-CD BIOS (Japan), for Japanese games",
+                md5="278a9397d192149e84e820ac621a8edd",
+                required=False,
             ),
         ),
     ),
@@ -279,13 +307,21 @@ SYSTEM_BIOS_SPECS: dict[str, SystemBiosSpec] = {
     ),
 }
 
-# Build reverse lookup: md5 -> (system_code, canonical_filename)
-_MD5_INDEX: dict[str, tuple[str, str]] = {}
-for _sys_code, _sys_spec in SYSTEM_BIOS_SPECS.items():
-    for _fspec in _sys_spec.files:
-        _MD5_INDEX.setdefault(_fspec.md5.lower(), (_sys_code, _fspec.filename))
-        for _alt in _fspec.alternate_md5s:
-            _MD5_INDEX.setdefault(_alt.lower(), (_sys_code, _fspec.filename))
+def _build_md5_index() -> dict[str, tuple[str, str]]:
+    """md5 -> (system_code, canonical_filename). A file belongs to the slot that
+    is made for it: the main one, which any region can stand in for, comes last."""
+    index: dict[str, tuple[str, str]] = {}
+    files = [(code, f) for code, spec in SYSTEM_BIOS_SPECS.items() for f in spec.files]
+    for code, f in files:
+        if f.md5:
+            index.setdefault(f.md5.lower(), (code, f.filename))
+    for code, f in sorted(files, key=lambda cf: cf[1].required):
+        for alt in f.alternate_md5s:
+            index.setdefault(alt.lower(), (code, f.filename))
+    return index
+
+
+_MD5_INDEX: dict[str, tuple[str, str]] = _build_md5_index()
 
 
 def _md5_bytes(data: bytes) -> str:
@@ -298,6 +334,30 @@ def _file_md5(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest().lower()
+
+
+def _write_whole(target: Path, fill: Any) -> None:
+    """``fill(tmp)`` writes the file beside ``target``, which it then becomes:
+    nobody ever reads half of one, and a read-only one is replaced too."""
+    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.part")
+    try:
+        fill(tmp)
+        if target.exists() and not os.access(target, os.W_OK):
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _copy_whole(source: Path, target: Path) -> None:
+    """A copy with the source's date but not its read-only mark (a NAS share or a
+    file off a disc has one, and the next copy over it would be refused)."""
+    def fill(tmp: Path) -> None:
+        shutil.copyfile(source, tmp)
+        st = source.stat()
+        os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    _write_whole(target, fill)
 
 
 def _detect_authentic_sony_bios_bytes(data: bytes) -> tuple[str, str, str] | None:
@@ -441,6 +501,10 @@ _NAS_DIRS = frozenset({"@eadir", "#recycle", "#snapshot", "$recycle.bin", "syste
 _ENTRY_CACHE: dict[tuple[str, str, int, int], list] = {}
 
 
+# what a damaged, locked or oddly packed zip member raises
+_UNREADABLE = (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError, zlib.error)
+
+
 def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
     """Recursively scan ``bios_root`` (up to depth 4) including ``.zip`` files."""
     entries: list[_ScannedEntry] = []
@@ -479,7 +543,13 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
                 entries.extend(hit)
                 continue
             start = len(entries)
-            _read_entry(child, size)
+            try:
+                _read_entry(child, size)
+            except OSError as exc:
+                # one file the server may not read says nothing of the others
+                logger.info("BIOS check: %s can't be read: %s", child.name, exc)
+                del entries[start:]
+                continue
             if len(_ENTRY_CACHE) > 20000:
                 _ENTRY_CACHE.clear()
             _ENTRY_CACHE[key] = entries[start:]
@@ -491,8 +561,12 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
                 with zipfile.ZipFile(child, "r") as zf:
                     for info in zf.infolist():
                         if info.is_dir() or info.file_size <= 0 or info.file_size > _MAX_BIOS_FILE_BYTES:
-                            return
-                        data = zf.read(info.filename)
+                            continue
+                        try:
+                            data = zf.read(info)
+                        except _UNREADABLE as exc:
+                            logger.info("BIOS check: %s in %s can't be read: %s", info.filename, child.name, exc)
+                            continue
                         entries.append(
                             _ScannedEntry(
                                 rel_path=f"{rel}::{info.filename}",
@@ -507,7 +581,7 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
                                 ds_firmware=_is_ds_firmware_bytes(data[:16], len(data)),
                             )
                         )
-            except (zipfile.BadZipFile, OSError):
+            except zipfile.BadZipFile:
                 entries.append(
                     _ScannedEntry(
                         rel_path=rel,
@@ -527,7 +601,8 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
                 slot=slot,
                 filename=child.name,
                 size=size,
-                md5=_file_md5(child),
+                # a console's hard disk or system software (up to 64 GB) goes by its header
+                md5=_file_md5(child) if size <= _MAX_BIOS_FILE_BYTES else "",
                 path=child,
                 sony_match=_detect_authentic_sony_bios_file(child),
                 ds_firmware=_is_ds_firmware_file(child, size),
@@ -538,8 +613,9 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
     return entries
 
 
-def _all_valid_md5s(fspec: BiosFileSpec) -> set[str]:
-    return {fspec.md5.lower(), *(m.lower() for m in fspec.alternate_md5s)}
+def _all_valid_md5s(fspec: BiosFileSpec) -> list[str]:
+    """best first: the file itself, then what can stand in for it"""
+    return [m.lower() for m in (fspec.md5, *fspec.alternate_md5s) if m]
 
 
 def _all_known_names(fspec: BiosFileSpec) -> set[str]:
@@ -576,9 +652,10 @@ def _evaluate_system_from_entries(
         valid_md5s = _all_valid_md5s(f)
         known_names = _all_known_names(f)
 
-        # 1) Exact MD5 match anywhere in bios_root (prefer loose file over zip entry)
+        # 1) Exact MD5 match anywhere in bios_root: the right region before any
+        # that stands in for it, then a loose file before one in a zip
         md5_hits = [e for e in entries if e.md5 in valid_md5s]
-        md5_hits.sort(key=lambda e: (e.path is None, not e.rel_path.lower().startswith(f"{spec.subfolder.lower()}/"), e.rel_path))
+        md5_hits.sort(key=lambda e: (valid_md5s.index(e.md5), e.path is None, not e.rel_path.lower().startswith(f"{spec.subfolder.lower()}/"), e.rel_path))
         chosen: _ScannedEntry | None = md5_hits[0] if md5_hits else None
         matched_by: str | None = "md5" if chosen else None
 
@@ -590,7 +667,7 @@ def _evaluate_system_from_entries(
         # 2) Authentic Sony PS1/PS2 ROM signature match for required primary slot
         if chosen is None and f.required and code in ("psx", "ps2"):
             sony_hits = [e for e in entries if e.sony_match and e.sony_match[0] == code]
-            sony_hits.sort(key=lambda e: (e.path is None, not e.rel_path.lower().startswith(f"{spec.subfolder.lower()}/"), e.rel_path))
+            sony_hits.sort(key=lambda e: (e.filename.lower() != f.filename.lower(), e.path is None, not e.rel_path.lower().startswith(f"{spec.subfolder.lower()}/"), e.rel_path))
             if sony_hits:
                 chosen = sony_hits[0]
                 matched_by = "rom_signature"
@@ -709,6 +786,12 @@ def check_system_bios(
     bios_root: str | Path | None,
 ) -> dict[str, Any]:
     """Evaluate one system's BIOS readiness without ever leaking full server paths."""
+    return _check_system(system_code, bios_root)[0]
+
+
+def _check_system(
+    system_code: str, bios_root: str | Path | None
+) -> tuple[dict[str, Any], list[_ScannedEntry]]:
     code = str(system_code or "").strip().lower()
     code = {"gc": "gc", "gamecube": "gc", "dc": "dc", "dreamcast": "dc", "ps1": "psx"}.get(code, code)
     sys_meta = get_system_spec(code)
@@ -722,7 +805,7 @@ def check_system_bios(
             "status": "not_required",
             "ready": True,
             "files": [],
-        }
+        }, []
 
     has_required = any(f.required for f in spec.files)
     if not bios_root or not Path(bios_root).is_dir():
@@ -748,12 +831,12 @@ def check_system_bios(
                 }
                 for f in spec.files
             ],
-        }
+        }, []
 
     root_path = Path(bios_root)
     entries = _scan_bios_root(root_path)
     result, _ = _evaluate_system_from_entries(code, root_path, entries)
-    return result
+    return result, entries
 
 
 def full_bios_checklist(settings: GamesSettings) -> dict[str, Any]:
@@ -772,18 +855,20 @@ def full_bios_checklist(settings: GamesSettings) -> dict[str, Any]:
             all_matched.update(matched)
 
         loose_verified_dupes: set[str] = set()
+        known_files: set[str] = set()
         for e in entries:
             if e.rel_path in all_matched or e.path is None:
                 continue
             hit_sys = _MD5_INDEX.get(e.md5)
             if hit_sys is not None:
-                sys_code, canonical = hit_sys
+                sys_code = hit_sys[0]
             elif e.sony_match is not None:
-                sys_code, canonical, _ = e.sony_match
+                sys_code = e.sony_match[0]
             else:
                 continue
-            target_rel = f"{SYSTEM_BIOS_SPECS[sys_code].subfolder}/{canonical}"
-            if e.rel_path.lower() != target_rel.lower():
+            known_files.add(e.rel_path)
+            # another region or revision in its console's own folder is at home
+            if not e.rel_path.lower().startswith(f"{SYSTEM_BIOS_SPECS[sys_code].subfolder.lower()}/"):
                 loose_verified_dupes.add(e.rel_path)
 
         unrecognized = [
@@ -795,7 +880,7 @@ def full_bios_checklist(settings: GamesSettings) -> dict[str, Any]:
                 "in_zip": e.path is None,
             }
             for e in entries
-            if e.rel_path not in all_matched and e.rel_path not in loose_verified_dupes
+            if e.rel_path not in all_matched and e.rel_path not in known_files
         ][:50]
         needs_organize = bool(loose_verified_dupes) or any(
             f.get("needs_organize")
@@ -826,6 +911,22 @@ def full_bios_checklist(settings: GamesSettings) -> dict[str, Any]:
         "unrecognized_files": unrecognized,
         "needs_organize": needs_organize,
     }
+
+
+def _place_for(dest_dir: Path, canonical: str, md5: str, own_name: str) -> Path:
+    """Where a verified file goes: the name its core knows, unless another good one
+    (another region or revision) has that name already. Both are kept then: files
+    are known by what's in them, not by name."""
+    dest = dest_dir / canonical
+    if not dest.is_file():
+        return dest
+    held = dest.read_bytes()
+    if _md5_bytes(held) == md5 or classify_bios_bytes(dest.name, held) is None:
+        return dest
+    own = dest_dir / own_name
+    if own_name.lower() != canonical.lower() and (not own.is_file() or _file_md5(own) == md5):
+        return own
+    return dest_dir / f"{dest.stem}-{md5[:8]}{dest.suffix}"
 
 
 def upload_user_bios_files(
@@ -865,14 +966,17 @@ def upload_user_bios_files(
         dest_dir = (bios_root / hit["subfolder"]).resolve()
         dest_dir.relative_to(bios_root)
         dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = (dest_dir / hit["canonical_filename"]).resolve()
+        dest = dest_dir / hit["canonical_filename"]
+        if hit["matched_by"] in ("md5", "rom_signature"):
+            dest = _place_for(dest_dir, hit["canonical_filename"], hit["md5"], name)
+        dest = dest.resolve()
         dest.relative_to(dest_dir)
-        dest.write_bytes(data)
+        _write_whole(dest, lambda tmp: tmp.write_bytes(data))
         accepted.append({
             "uploaded_name": name,
             "system": hit["system"],
             "subfolder": hit["subfolder"],
-            "saved_as": f"{hit['subfolder']}/{hit['canonical_filename']}",
+            "saved_as": f"{hit['subfolder']}/{dest.name}",
             "md5": hit["md5"],
             "matched_by": hit["matched_by"],
             "note": hit["note"],
@@ -887,7 +991,22 @@ def upload_user_bios_files(
                     rejected.append({"filename": safe_name, "reason": "Zip archive was empty", "md5": None})
                     continue
                 for info in members:
-                    _handle_one(Path(info.filename).name, zf.read(info.filename))
+                    member = Path(info.filename).name
+                    # as big as it says it is, before it's unpacked
+                    if info.file_size > _file_limit(member):
+                        rejected.append({"filename": member, "reason": "File exceeds 32 MB limit", "md5": None})
+                        continue
+                    try:
+                        data = zf.read(info)
+                    except _UNREADABLE as exc:
+                        locked = "password" in str(exc).lower()
+                        rejected.append({
+                            "filename": member,
+                            "reason": "It's locked with a password" if locked else "It couldn't be unpacked",
+                            "md5": None,
+                        })
+                        continue
+                    _handle_one(member, data)
         else:
             _handle_one(safe_name, raw_bytes)
 
@@ -922,20 +1041,24 @@ def organize_bios_folder(settings: GamesSettings) -> dict[str, Any]:
         else:
             continue
         subfolder = SYSTEM_BIOS_SPECS[sys_code].subfolder
-        target_rel = f"{subfolder}/{canonical}"
-        if e.path is not None and e.rel_path.lower() == target_rel.lower():
-            continue
         dest_dir = (bios_root / subfolder).resolve()
         dest_dir.relative_to(bios_root)
+        at_home = e.path is not None and e.rel_path.lower().startswith(f"{subfolder.lower()}/")
+        if at_home and (dest_dir / canonical).is_file():
+            continue
         dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = (dest_dir / canonical).resolve()
+        dest = dest_dir / canonical
+        if e.slot is None:
+            dest = _place_for(dest_dir, canonical, e.md5, e.filename)
+        dest = dest.resolve()
         dest.relative_to(dest_dir)
+        target_rel = f"{subfolder}/{dest.name}"
 
         if e.path is not None:
             if not dest.is_file():
-                shutil.copy2(e.path, dest)
+                _copy_whole(e.path, dest)
             # Verify destination integrity before removing the loose original
-            if dest.is_file() and _file_md5(dest) == e.md5:
+            if dest.is_file() and filecmp.cmp(e.path, dest, shallow=False):
                 if e.path.resolve() != dest:
                     e.path.unlink(missing_ok=True)
                 organized.append({
@@ -949,7 +1072,8 @@ def organize_bios_folder(settings: GamesSettings) -> dict[str, Any]:
             if dest.is_file():
                 continue
             with zipfile.ZipFile(e.zip_path, "r") as zf:
-                dest.write_bytes(zf.read(e.zip_member))
+                data = zf.read(e.zip_member)
+            _write_whole(dest, lambda tmp, data=data: tmp.write_bytes(data))
             organized.append({
                 "source": e.rel_path,
                 "saved_as": target_rel,
@@ -965,6 +1089,20 @@ def organize_bios_folder(settings: GamesSettings) -> dict[str, Any]:
     }
 
 
+def _already_staged(entry: _ScannedEntry, target: Path) -> bool:
+    """The same file is there from last time: a start doesn't copy it again (and a
+    game that's running keeps the one it has open)."""
+    try:
+        there = target.stat()
+        if there.st_size != entry.size:
+            return False
+        if entry.md5:
+            return _file_md5(target) == entry.md5
+        return entry.path is not None and abs(there.st_mtime - entry.path.stat().st_mtime) < 2
+    except OSError:
+        return False
+
+
 def stage_verified_bios(
     system_code: str,
     bios_root: str | Path | None,
@@ -975,7 +1113,7 @@ def stage_verified_bios(
     Raises :class:`BiosNotReadyError` if any required BIOS file is missing,
     unreachable, or hash-mismatched.
     """
-    verdict = check_system_bios(system_code, bios_root)
+    verdict, entries = _check_system(system_code, bios_root)
     if not verdict["ready"]:
         bad_names = [
             f"{f['filename']} ({f['status']}; expected MD5 {f['expected_md5']})"
@@ -993,8 +1131,6 @@ def stage_verified_bios(
     if spec is None or not bios_root:
         return []
 
-    root_path = Path(bios_root)
-    entries = _scan_bios_root(root_path)
     entries_by_rel = {e.rel_path: e for e in entries}
     dest_dir = Path(staging_dir) / spec.core_dir if spec.core_dir else Path(staging_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -1009,11 +1145,15 @@ def stage_verified_bios(
         target = dest_dir / f["filename"]
         if target.name == "xbox_hdd.qcow2" and target.exists():
             continue
+        if _already_staged(entry, target):
+            staged.append(target)
+            continue
         if entry.path is not None:
-            shutil.copy2(entry.path, target)
+            _copy_whole(entry.path, target)
         elif entry.zip_path is not None and entry.zip_member is not None:
             with zipfile.ZipFile(entry.zip_path, "r") as zf:
-                target.write_bytes(zf.read(entry.zip_member))
+                data = zf.read(entry.zip_member)
+            _write_whole(target, lambda tmp, data=data: tmp.write_bytes(data))
         else:
             continue
         staged.append(target)

@@ -1782,8 +1782,8 @@ class GamesLibrary:
     def cancel_download(self, download_id: int) -> dict | None:
         return self.acquisition.cancel_download(download_id)
 
-    def poll_downloads(self) -> dict:
-        return self.acquisition.poll_active_downloads()
+    def poll_downloads(self, *, verify_apart: bool = False) -> dict:
+        return self.acquisition.poll_active_downloads(verify_apart=verify_apart)
 
     def sweep_seeding(self) -> dict:
         return self.acquisition.sweep_seeding()
