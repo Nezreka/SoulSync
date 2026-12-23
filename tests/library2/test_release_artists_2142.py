@@ -663,3 +663,238 @@ def test_an_unreadable_file_is_not_read_again_every_start(imported_conn):
     rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
     rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
     assert len(reads) == 1
+
+
+@pytest.mark.parametrize("title,performers", [
+    ("Taxi 5 (Bande originale inspirée du film)",
+     [("Lartiste", "Attache ta ceinture", 3),
+      ("Alonzo", "Santana", 5),
+      ("Marwa Loud", "Calma", 9)]),
+    ("Midnight Signal OST",
+     [("Performer Alpha", "Opening Theme", 1),
+      ("Performer Beta", "Chase Scene", 4),
+      ("Performer Gamma", "End Credits", 8)]),
+])
+def test_unread_split_release_foldered_under_track_artist_is_rehomed_and_keeps_featured(
+        imported_conn, title, performers):
+    """A compilation or soundtrack split across performers whose folders ALSO
+    carry each performer's name (/Transfer/Lartiste/Taxi 5/...) still gets its
+    unread albumartist tag checked, merges into one release under Various
+    Artists, and keeps every merged performer credited as featured (Appears On).
+    Unrelated unique solo albums with matching folders cost zero disk reads."""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+
+    artist_ids = {}
+    for name, song, num in performers:
+        aid = _artist(imported_conn, name)
+        artist_ids[name] = aid
+        alb = _album(imported_conn, aid, title)
+        trk = _track(imported_conn, alb, song, [(aid, "primary")], number=num, owned=False)
+        imported_conn.execute(
+            "INSERT INTO lib2_track_files(track_id, path, is_primary) VALUES(?,?,1)",
+            (trk, f"/app/Transfer/{name}/{title}/{num:02d} - {song}.flac"))
+
+    # An unrelated unique solo album in its own artist folder must not be read.
+    solo = _artist(imported_conn, "Solo Act")
+    solo_alb = _album(imported_conn, solo, "Completely Unique Record")
+    solo_trk = _track(imported_conn, solo_alb, "Track 1", [(solo, "primary")], owned=False)
+    solo_path = "/app/Transfer/Solo Act/Completely Unique Record/01 - Track 1.flac"
+    imported_conn.execute(
+        "INSERT INTO lib2_track_files(track_id, path, is_primary) VALUES(?,?,1)",
+        (solo_trk, solo_path))
+    imported_conn.commit()
+
+    reads = []
+
+    def fetch(conn, file_id, path):
+        reads.append(path)
+        conn.execute("UPDATE lib2_track_files SET tags_json=? WHERE id=?",
+                     (json.dumps({"albumartist": "Various Artists"}), file_id))
+
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
+    imported_conn.commit()
+
+    assert solo_path not in reads
+    assert len(reads) == 3
+    assert stats["albums_moved"] == 1 and stats["albums_merged"] == 2
+    rows = imported_conn.execute(
+        "SELECT al.id, ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+        " WHERE al.title=?", (title,)).fetchall()
+    assert len(rows) == 1 and rows[0][1] == "Various Artists"
+    kept_album_id = rows[0][0]
+    featured = {r[0] for r in imported_conn.execute(
+        "SELECT artist_id FROM lib2_album_artists WHERE album_id=? AND role='featured'",
+        (kept_album_id,))}
+    assert set(artist_ids.values()) <= featured
+
+
+@pytest.mark.parametrize("duo_name,member_name,album_title,song_title", [
+    ("Bigflo & Oli", "Oli", "Karma", "tumemanques"),
+    ("Daft & Punk", "Punk", "Shared Horizon", "Solo Interlude"),
+])
+def test_solo_track_split_off_duo_album_merges_even_when_folder_matches_member(
+        imported_conn, duo_name, member_name, album_title, song_title):
+    """Reported shape (Karma: Bigflo & Oli vs Oli) and hostile twin: a solo
+    track split into the member's own folder still merges back into the
+    identified duo's album and preserves the member's featured credit."""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+
+    duo = _artist(imported_conn, duo_name, musicbrainz_id="f4824366-d97b-4929-a970-a94845306f4a")
+    member = _artist(imported_conn, member_name)
+    duo_album = _album(imported_conn, duo, album_title)
+    _track(imported_conn, duo_album, "Opening Track", [(duo, "primary")],
+           number=1, album_artist_tag=duo_name)
+
+    split_album = _album(imported_conn, member, album_title)
+    split_track = _track(imported_conn, split_album, song_title, [(member, "primary")],
+                         number=11, owned=False)
+    imported_conn.execute(
+        "INSERT INTO lib2_track_files(track_id, path, is_primary) VALUES(?,?,1)",
+        (split_track, f"/app/Transfer/{member_name}/{album_title}/11 - {song_title}.flac"))
+    imported_conn.commit()
+
+    def fetch(conn, file_id, path):
+        conn.execute("UPDATE lib2_track_files SET tags_json=? WHERE id=?",
+                     (json.dumps({"albumartist": duo_name}), file_id))
+
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
+    imported_conn.commit()
+
+    assert stats["albums_merged"] == 1
+    owners = [r[0] for r in imported_conn.execute(
+        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+        " WHERE al.title=?", (album_title,))]
+    assert owners == [duo_name]
+    roles = {r[0]: r[1] for r in imported_conn.execute(
+        "SELECT artist_id, role FROM lib2_album_artists WHERE album_id=?", (duo_album,))}
+    assert roles[duo] == "primary" and roles[member] == "featured"
+
+
+def test_unread_single_track_compilation_in_performer_folder_is_checked(imported_conn):
+    """Even with only one performer in the library, an unread album typed
+    compilation under a non-VA artist has its embedded albumartist read."""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+
+    performer = _artist(imported_conn, "Performer One")
+    comp = _album(imported_conn, performer, "Lone Compilation", album_type="compilation")
+    trk = _track(imported_conn, comp, "Hit Single", [(performer, "primary")], owned=False)
+    imported_conn.execute(
+        "INSERT INTO lib2_track_files(track_id, path, is_primary) VALUES(?,?,1)",
+        (trk, "/app/Transfer/Performer One/Lone Compilation/01 - Hit Single.flac"))
+    imported_conn.commit()
+
+    def fetch(conn, file_id, path):
+        conn.execute("UPDATE lib2_track_files SET tags_json=? WHERE id=?",
+                     (json.dumps({"albumartist": "Various Artists"}), file_id))
+
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
+    assert stats["albums_moved"] == 1
+    owner = imported_conn.execute(
+        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+        " WHERE al.id=?", (comp,)).fetchone()[0]
+    assert owner == "Various Artists"
+
+
+def test_unsplit_multi_artist_lead_credit_still_rehomes_but_featured_only_does_not(imported_conn):
+    """Before Split Artists runs, a track credited to 'Lartiste, Naza' on an
+    album filed under Lartiste still proves Lartiste leads the track; a track
+    credited to 'Naza feat. Lartiste' (featured only) does not."""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+
+    lartiste = _artist(imported_conn, "Lartiste")
+    combined_lead = _artist(imported_conn, "Lartiste, Naza")
+    combined_feat = _artist(imported_conn, "Naza feat. Lartiste")
+
+    lead_album = _album(imported_conn, lartiste, "Soundtrack Lead")
+    _track(imported_conn, lead_album, "Attache ta ceinture", [(combined_lead, "primary")],
+           album_artist_tag="Various Artists")
+
+    feat_album = _album(imported_conn, lartiste, "Soundtrack Featured")
+    _track(imported_conn, feat_album, "Guest Cut", [(combined_feat, "primary")],
+           album_artist_tag="Various Artists")
+    imported_conn.commit()
+
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    assert stats["albums_moved"] == 1
+    owners = {r[0]: r[1] for r in imported_conn.execute(
+        "SELECT al.id, ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+        " WHERE al.id IN (?,?)", (lead_album, feat_album))}
+    assert owners[lead_album] == "Various Artists"
+    assert owners[feat_album] == "Lartiste"
+
+
+def test_repair_worker_rehomes_after_tag_snapshot_and_retires_stale_retag_findings(
+        legacy_db, imported_conn, monkeypatch):
+    """Runtime healing without a restart: once Library Re-tag (or any tag
+    reader) persists albumartist = Various Artists onto a misfiled track-lead
+    album, RepairWorker._maybe_rehome_releases heals the album, retires the
+    stale pending library_retag finding, queues follow-ups, and skips future
+    ticks until lib2_track_files changes again."""
+    from core.library2 import bootstrap
+    from core.library2 import release_artist_repair as R
+    from core.library2.various_artists_guard import take_findings_followups
+    from core.repair_worker import RepairWorker
+
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+    worker = RepairWorker(legacy_db)
+
+    communards = _artist(imported_conn, "The Communards")
+    alb = _album(imported_conn, communards, "Best Of Compilation")
+    trk = _track(imported_conn, alb, "Never Can Say Goodbye", [(communards, "primary")],
+                 owned=False)
+    path = "/app/Transfer/The Communards/Best Of Compilation/02 - Never Can Say Goodbye.flac"
+    imported_conn.execute(
+        "INSERT INTO lib2_track_files(track_id, path, is_primary, tags_json, updated_at)"
+        " VALUES(?,?,1,'{}','2030-01-01 00:00:00')", (trk, path))
+    imported_conn.commit()
+
+    # Initial pass sees blank tags_json on a non-shared, non-compilation row:
+    # nothing moves yet, watermark settles at 2030-01-01.
+    monkeypatch.setattr(R, "fetch_tag_snapshot", lambda *_a, **_k: None)
+    worker._maybe_rehome_releases(force=True)
+    assert imported_conn.execute(
+        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+        " WHERE al.id=?", (alb,)).fetchone()[0] == "The Communards"
+
+    # Now Library Re-tag reads the file, stores albumartist=Various Artists,
+    # and files a bogus pending finding proposing Various Artists -> The Communards.
+    imported_conn.execute(
+        "UPDATE lib2_track_files SET tags_json=?, updated_at='2030-01-02 00:00:00'"
+        " WHERE track_id=?", (json.dumps({"albumartist": "Various Artists"}), trk))
+    imported_conn.execute("""
+        CREATE TABLE IF NOT EXISTS repair_findings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT, finding_type TEXT, severity TEXT,
+            entity_type TEXT, entity_id TEXT, file_path TEXT,
+            title TEXT, description TEXT, details_json TEXT,
+            status TEXT DEFAULT 'pending', user_action TEXT,
+            resolved_at TIMESTAMP, updated_at TIMESTAMP
+        )
+    """)
+    finding_id = imported_conn.execute(
+        "INSERT INTO repair_findings(job_id, finding_type, severity, entity_type, entity_id,"
+        " file_path, title, description, status)"
+        " VALUES('library_retag','library_retag','info','track',?,?,'Tags out of date',"
+        " 'Album artist: Various Artists -> The Communards','pending')",
+        (f"lib2:{trk}", path)).lastrowid
+    imported_conn.commit()
+
+    stats = worker._maybe_rehome_releases(force=True)
+    assert stats and stats["albums_moved"] == 1
+    assert stats["retag_findings_retired"] == 1
+    assert worker._followups_next == 0.0
+    assert imported_conn.execute(
+        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+        " WHERE al.id=?", (alb,)).fetchone()[0] == "Various Artists"
+    finding = imported_conn.execute(
+        "SELECT status, user_action FROM repair_findings WHERE id=?", (finding_id,)).fetchone()
+    assert tuple(finding) == ("resolved", "obsolete")
+    assert take_findings_followups(imported_conn) == {
+        "library_retag": [path], "library_reorganize": [path]}
+
+    # Subsequent tick with no new file updates short-circuits without invoking
+    # the healer again.
+    calls = []
+    monkeypatch.setattr(R, "rehome_track_lead_releases", lambda *a, **k: calls.append(1) or {})
+    assert worker._maybe_rehome_releases(force=True) == {}
+    assert calls == []

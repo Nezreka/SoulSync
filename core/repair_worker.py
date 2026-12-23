@@ -1002,6 +1002,10 @@ def _findings_put_back():
         pass
 
 
+#: sentinel distinguishing "never checked" from a NULL MAX(updated_at)
+_UNSET_REHOME_MARK = object()
+
+
 class RepairWorker:
     """Multi-job background maintenance worker.
 
@@ -1884,6 +1888,9 @@ class RepairWorker:
                 # staleness picker anymore.
                 self._current_job_id = None
                 self._current_job_name = None
+                # idle: heal newly observed track-lead split releases before
+                # filling blank tags or draining follow-up projection runs
+                self._maybe_rehome_releases()
                 # idle: fill the blank tags the open tag findings point at,
                 # a small batch every few minutes (core/library2/tag_fill)
                 self._maybe_fill_tags()
@@ -2159,6 +2166,13 @@ class RepairWorker:
             elif job_id == 'dead_file_cleaner':
                 self.retire_resolved_dead_file_findings()
                 self.retire_unreachable_finding()
+            # If this job persisted newly read tag snapshots (e.g. Library
+            # Re-tag discovering albumartist = Various Artists or a duo name
+            # on a track-lead split album), heal the catalogue before finish
+            # notifications or _apply_safe_after_scan see stale findings.
+            rehomed = self._maybe_rehome_releases(force=True)
+            if rehomed and (rehomed.get('albums_moved') or rehomed.get('albums_merged')):
+                self._maybe_queue_findings_followups()
 
         duration = time.time() - start_time
 
@@ -2229,6 +2243,62 @@ class RepairWorker:
             return tag_fill.drain(self.db, self._config_manager, should_stop=stop)
         except Exception as exc:  # noqa: BLE001 - the next pass tries again
             logger.warning("Fill empty tags pass failed: %s", exc, exc_info=True)
+            return None
+
+    def _maybe_rehome_releases(self, *, force: bool = False) -> Optional[dict]:
+        """Run the incremental track-lead release healer when file tag
+        snapshots have changed since the last pass.
+
+        The startup pass only runs at boot, so newly arrived tag snapshots
+        (from Library Re-tag, tag precache, scans, or downloads) otherwise
+        waited until a restart while Re-tag filed findings to overwrite the
+        real album artist. Skips with a single read when ``lib2_track_files``
+        has not advanced. Never raises."""
+        now = time.monotonic()
+        if not force and now < getattr(self, '_rehome_next', 0.0):
+            return None
+        self._rehome_next = now + 60
+        if self._held or self.db is None:
+            return None
+        try:
+            from core.library2.bootstrap import (
+                _REHOME_SEEN, _rehome_track_lead_releases, get_state,
+            )
+            from core.library2.release_artist_repair import PASS_VERSION
+            from core.library2.schema import _done_once
+            if get_state(self.db).get('status') != 'done':
+                return None
+            conn = self.db._get_connection()
+            try:
+                if not conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_track_files'"
+                ).fetchone():
+                    return None
+                mark = conn.execute("SELECT MAX(updated_at) FROM lib2_track_files").fetchone()[0]
+                last_mark = getattr(self, '_rehome_last_mark', _UNSET_REHOME_MARK)
+                full = f"track_lead_releases_rehomed_v{PASS_VERSION}"
+                if last_mark is _UNSET_REHOME_MARK and _done_once(conn.cursor(), full):
+                    row = conn.execute(
+                        "SELECT applied_at FROM lib2_upgrade_repairs WHERE name=?",
+                        (_REHOME_SEEN,)).fetchone()
+                    if row is not None and row[0] == mark:
+                        self._rehome_last_mark = mark
+                        return {}
+                elif last_mark is not _UNSET_REHOME_MARK and mark == last_mark:
+                    return {}
+                stats = _rehome_track_lead_releases(self.db, conn)
+                self._rehome_last_mark = conn.execute(
+                    "SELECT MAX(updated_at) FROM lib2_track_files").fetchone()[0]
+                if stats.get('albums_moved') or stats.get('albums_merged'):
+                    # Drain the queued Re-tag / Reorganize follow-ups on this
+                    # tick rather than waiting a full minute.
+                    self._followups_next = 0.0
+                    _findings_put_back()
+                return stats
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001 - the next tick tries again
+            logger.warning("Incremental release artist repair failed: %s", exc)
             return None
 
     def _maybe_queue_findings_followups(self) -> int:
