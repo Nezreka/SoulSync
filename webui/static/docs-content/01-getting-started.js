@@ -183,7 +183,7 @@ The entry's count is the one that needs you most; each tab has its own. If your 
 
 ## Show only what you use
 
-That's a lot of pages, and most people use a few. **Customize**, at the bottom of the sidebar, opens **Make SoulSync yours**. Pick **Simple** (music, Discover, playlists and import) or **Everything**, then switch single parts on or off. A part you switch off leaves the sidebar, the dashboard and the tabs that lead to it. It keeps working in the background, and it comes back with the same switch. Once nobody uses a whole side (Movies & TV, Audiobooks, Podcasts or Games), an admin can turn it off for the server, and then nothing of it runs at all. Each profile picks its own, and an admin can set it for someone and lock it. See [Show Only What You Use](#prof-features).
+That's a lot of pages, and most people use a few. **Customize**, at the bottom of the sidebar, opens **Make SoulSync yours**. Pick **Simple** (music, Discover, playlists and import) or **Everything**, then switch single parts on or off. A part you switch off leaves the sidebar, the dashboard and the tabs that lead to it. It keeps working in the background, and it comes back with the same switch. Once nobody uses a whole side (Movies & TV, Audiobooks, Podcasts or Games), an admin can turn it off for the server, and then nothing of it runs at all. Here for the music alone? **Music only** does that for all four at once. Each profile picks its own, and an admin can set it for someone and lock it. See [Show Only What You Use](#prof-features).
 
 ## Video side pages
 

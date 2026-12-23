@@ -32,6 +32,7 @@ import { createPortal } from 'react-dom';
 
 import type { SettingsPayload } from '../settings-store';
 
+import { KindSwitch } from '../kinds';
 import { nav, useNav } from '../nav';
 import { settingsStore } from '../settings-store';
 import {
@@ -39,7 +40,6 @@ import {
   Mark,
   Note,
   SectionLabel,
-  Segmented,
   Sheet,
   SheetFootSay,
   StatusWords,
@@ -723,7 +723,7 @@ export function ServicesPart({
         hint="Accounts and API keys SoulSync connects to"
         action={
           state.version ? (
-            <Segmented
+            <KindSwitch
               id="svc-tabs"
               label="Which side's services"
               value={state.kind}

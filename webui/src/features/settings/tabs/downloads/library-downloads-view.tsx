@@ -8,8 +8,11 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { useSidesOff } from '@/platform/features';
+
 import type { SettingsStore } from '../../settings-store';
 
+import { KindSwitch, shownKinds } from '../../kinds';
 import { nav } from '../../nav';
 import {
   Btn,
@@ -19,7 +22,6 @@ import {
   KindSay,
   Note,
   Row,
-  Segmented,
   Select,
   Sheet,
   SheetField,
@@ -44,7 +46,9 @@ import {
   type ProwlarrIndexer,
   downloadRoutingStore,
   findIndexerConflicts,
+  librariesOn,
   libraryIndexerIds,
+  mediaBucket,
   parseIndexerIds,
   shownLibraries,
   typeLabel,
@@ -53,6 +57,14 @@ import {
 import { nameOf } from './words';
 
 type MediaFilter = 'all' | 'music' | 'audiobooks' | 'video' | 'games';
+
+const FILTERS: Array<{ value: MediaFilter; label: string }> = [
+  { value: 'all', label: 'All libraries' },
+  { value: 'music', label: 'Music' },
+  { value: 'audiobooks', label: 'Audiobooks' },
+  { value: 'video', label: 'Movies & TV' },
+  { value: 'games', label: 'Games' },
+];
 
 const VIDEO_SOURCES: Array<[string, string]> = [
   ['soulseek', 'Soulseek'],
@@ -63,12 +75,6 @@ const VIDEO_SOURCES: Array<[string, string]> = [
 ];
 
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
-
-function mediaBucket(lib: LibraryRouting): 'music' | 'audiobooks' | 'video' {
-  if (lib.key === 'music' || lib.media_type === 'music') return 'music';
-  if (lib.key === 'audiobooks' || lib.media_type === 'audiobooks') return 'audiobooks';
-  return 'video';
-}
 
 function mediaBadgeLabel(lib: LibraryRouting): string {
   const bucket = mediaBucket(lib);
@@ -198,21 +204,23 @@ export function LibraryDownloadsView({
     }
   }, [active, gamesSnap.loaded, gamesSnap.loading, model, routingStore, settings.prowlarr?.url]);
 
-  const allShown = shownLibraries(routing.libraries);
+  const off = useSidesOff();
+  const libraries = librariesOn(routing.libraries, off);
+  const allShown = shownLibraries(libraries);
   const visible =
     filter === 'games'
       ? []
       : filter === 'all'
         ? allShown
         : allShown.filter((lib) => mediaBucket(lib) === filter);
-  const showGamesCard = filter === 'all' || filter === 'games';
+  const showGamesCard = !off.includes('games') && (filter === 'all' || filter === 'games');
   const totalShownCount = visible.length + (showGamesCard ? 1 : 0);
 
   const globalIds = parseIndexerIds(
     settings.prowlarr?.indexer_ids ?? routing.prowlarrGlobalIndexerIds,
   );
   const globalSet = new Set(globalIds);
-  const conflicts = findIndexerConflicts(routing.libraries, globalIds, routing.indexers);
+  const conflicts = findIndexerConflicts(libraries, globalIds, routing.indexers);
   const conflictMap = new Map(conflicts.map((c) => [c.libraryKey, c]));
 
   const indexerName = (id: number) => routing.indexers?.find((i) => i.id === id)?.name || `#${id}`;
@@ -341,17 +349,12 @@ export function LibraryDownloadsView({
   return (
     <div id="library-downloads-view" data-library-downloads="">
       <KindBar>
-        <Segmented
+        <KindSwitch
           id="stg-libdl-filter"
           label="Filter libraries by media type"
           value={filter}
-          options={[
-            { value: 'all', label: 'All libraries' },
-            { value: 'music', label: 'Music' },
-            { value: 'audiobooks', label: 'Audiobooks' },
-            { value: 'video', label: 'Movies & TV' },
-            { value: 'games', label: 'Games' },
-          ]}
+          // with music alone, all of them is music
+          options={shownKinds(FILTERS, filter, off).length > 2 ? FILTERS : []}
           panel="library-downloads-list"
           onChange={(next) => setFilter(next as MediaFilter)}
         />
@@ -689,7 +692,10 @@ export function LibraryDownloadsView({
 
           {/* Always mounted in DOM so Settings Key Guard & Search find #audiobook-torrent-category
               and #audiobook-prowlarr-categories regardless of active filter */}
-          <div hidden={filter !== 'all' && filter !== 'audiobooks'} data-audiobook-options="">
+          <div
+            hidden={off.includes('audiobooks') || (filter !== 'all' && filter !== 'audiobooks')}
+            data-audiobook-options=""
+          >
             <Card
               title="Audiobook category defaults"
               hint="Default downloader category and Prowlarr Newznab search category IDs used by Audiobooks"

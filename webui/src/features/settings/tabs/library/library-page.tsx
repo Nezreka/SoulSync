@@ -17,8 +17,9 @@ import { type ComponentType, useEffect, useSyncExternalStore } from 'react';
 import type { SettingsTabProps } from '../../host';
 import type { SettingsStore } from '../../settings-store';
 
+import { KindSwitch } from '../../kinds';
 import { type SettingsSide, nav, useNav } from '../../nav';
-import { Hero, KindBar, KindSay, Segmented } from '../../ui';
+import { Hero, KindBar, KindSay } from '../../ui';
 import s from '../../ui/settings.module.css';
 import { aboutOf } from '../about';
 import { ViewPanel } from '../downloads/downloads-page';
@@ -160,7 +161,7 @@ function KindPage({
     <>
       <Hero>{aboutOf(TAB, view, kind)}</Hero>
       <KindBar>
-        <Segmented
+        <KindSwitch
           id={`stg-library-${view}-kind`}
           label="Which kind of media these settings are for"
           value={kind}

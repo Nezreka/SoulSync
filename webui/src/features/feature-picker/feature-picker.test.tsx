@@ -454,6 +454,96 @@ describe('pausing what nobody uses (admins)', () => {
     await waitFor(() => expect(posts).toEqual([{ feature: 'podcasts', paused: false }]));
   });
 
+  /** music only (#2973): the server's answer to an admin, and what was sent */
+  function musicOnlyServer(state: { on?: boolean; fixed?: boolean; others?: number }) {
+    const sent: unknown[] = [];
+    const music = { on: false, fixed: false, others: 0, ...state };
+    const body = () => ({
+      background: { podcasts: { paused: music.on, everyone_hid: false, off: music.on } },
+      music_only: { ...music },
+    });
+    server.use(
+      http.get('*/api/profiles/me/features', () =>
+        HttpResponse.json({
+          ...payload([]),
+          ...body(),
+          sides_off: music.on ? ['podcasts'] : [],
+          hidden_pages: music.on ? ['podcasts'] : [],
+        }),
+      ),
+      http.post('*/api/profiles/me/features/background', async ({ request }) => {
+        const asked = (await request.json()) as { music_only: boolean };
+        sent.push(asked);
+        music.on = asked.music_only;
+        return HttpResponse.json({ success: true, ...body() });
+      }),
+    );
+    return sent;
+  }
+  const inMenu = () =>
+    !document.querySelector('[data-page="podcasts"]')!.classList.contains('nav-feature-hidden');
+
+  it('music only is one switch, and the menu follows at once', async () => {
+    const sent = musicOnlyServer({});
+    await openPicker();
+    expect(inMenu()).toBe(true);
+    fireEvent.click(switchFor('Music only'));
+    await waitFor(() => expect(sent).toEqual([{ music_only: true }]));
+    await waitFor(() => expect(inMenu()).toBe(false));
+    expect(switchFor('Music only')).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(switchFor('Music only'));
+    await waitFor(() => expect(sent).toEqual([{ music_only: true }, { music_only: false }]));
+    await waitFor(() => expect(inMenu()).toBe(true));
+  });
+
+  it('music only asks first when other people would lose something', async () => {
+    const sent = musicOnlyServer({ others: 2 });
+    const asked: string[] = [];
+    let answer = false;
+    (window as { showConfirmDialog?: unknown }).showConfirmDialog = async (o: {
+      message: string;
+    }) => {
+      asked.push(o.message);
+      return answer;
+    };
+    try {
+      await openPicker();
+      fireEvent.click(switchFor('Music only'));
+      await waitFor(() => expect(asked).toHaveLength(1));
+      expect(asked[0]).toMatch(/^2 other profiles still use movies & TV/);
+      expect(sent).toEqual([]);
+      expect(switchFor('Music only')).toHaveAttribute('aria-checked', 'false');
+      answer = true;
+      fireEvent.click(switchFor('Music only'));
+      await waitFor(() => expect(sent).toEqual([{ music_only: true }]));
+    } finally {
+      delete (window as { showConfirmDialog?: unknown }).showConfirmDialog;
+    }
+  });
+
+  it('music only set on the server itself says so, and nothing here changes it', async () => {
+    musicOnlyServer({ on: true, fixed: true });
+    await openPicker();
+    await screen.findByText(/Set by SOULSYNC_MUSIC_ONLY/);
+    expect(switchFor('Music only')).toHaveAttribute('data-disabled');
+    expect(
+      screen.getByRole('switch', { name: /Turn it off for the whole server/ }),
+    ).toHaveAttribute('data-disabled');
+  });
+
+  it("says the server's own reason when it can't switch now", async () => {
+    musicOnlyServer({ on: true });
+    server.use(
+      http.post('*/api/profiles/me/features/background', () =>
+        HttpResponse.json({ success: false, error: 'A restore is running.' }, { status: 409 }),
+      ),
+    );
+    await openPicker();
+    fireEvent.click(switchFor('Music only'));
+    await screen.findByText('A restore is running.');
+    expect(switchFor('Music only')).toHaveAttribute('aria-checked', 'true');
+  });
+
   it('says why not when someone else still uses it', async () => {
     adminServer(false);
     await openPicker();
@@ -465,7 +555,8 @@ describe('pausing what nobody uses (admins)', () => {
     await openPicker();
     fireEvent.click(switchFor('Podcasts'));
     await waitFor(() => expect(posts).toEqual([{ off: ['podcasts'] }]));
-    expect(screen.queryByText(/whole server/)).toBeNull();
+    expect(screen.queryByText(/whole server/i)).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Music only' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Free up space' })).toBeNull();
   });
 });

@@ -45,6 +45,41 @@ PODCAST_AUTO = {'id': 7, 'name': 'Podcast check', 'enabled': True,
                 'profile_id': 1}
 
 
+# ── the list ─────────────────────────────────────────────────────────────────
+
+def test_the_list_leaves_out_what_a_side_thats_off_would_run(monkeypatch):
+    """#2973: with audiobooks off for the server its automations never run, and
+    they stood in the list with a next run. switched off here means gone
+    here, and back with the side."""
+    from flask import Flask
+
+    import api.automations as api
+    from core import sides
+
+    rows = [{'id': 1, 'action_type': 'process_wishlist'},
+            {'id': 2, 'action_type': 'audiobook_scan_library'},
+            {'id': 3, 'action_type': 'scan_watchlist_podcasts'},
+            {'id': 4, 'action_type': 'video_import_lists'},
+            {'id': 5, 'action_type': 'notify', 'trigger_type': 'games_download_complete'}]
+    monkeypatch.setattr(api._auto_api, 'list_automations', lambda db, pid: list(rows))
+    monkeypatch.setattr(api, 'get_database', lambda: None)
+    app = Flask(__name__)
+    app.secret_key = 'x'
+    app.register_blueprint(api.bp, name='automations_2973')
+    saved = sides._check
+
+    def listed(*off):
+        sides.set_check(lambda side: side in off)
+        return [r['id'] for r in app.test_client().get('/api/automations').get_json()]
+
+    try:
+        assert listed() == [1, 2, 3, 4, 5]
+        assert listed('audiobooks') == [1, 3, 4, 5]
+        assert listed('video', 'audiobooks', 'podcasts', 'games') == [1]
+    finally:
+        sides.set_check(saved)
+
+
 # ── the rules ────────────────────────────────────────────────────────────────
 
 def test_which_part_an_automation_belongs_to():

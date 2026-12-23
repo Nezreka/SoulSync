@@ -20,6 +20,9 @@ services:
       # Configure the proxy for the same path; see docs/REVERSE_PROXY_SUBPATH.md.
       # After changing this setting, recreate the container to apply it.
       # - SOULSYNC_URL_BASE=/soulsync
+      # Optional: music and nothing else. Movies & TV, audiobooks, podcasts and
+      # games are off for everyone, and none of their background jobs start.
+      # - SOULSYNC_MUSIC_ONLY=1
       # Optional: Configure through environment variables
       - SOULSYNC_CONFIG_PATH=/app/config/config.json
       # Set timezone (change to your timezone)

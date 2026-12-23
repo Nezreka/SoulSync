@@ -34,6 +34,8 @@ import json
 import logging
 from typing import Any, Dict, Iterable, List, Optional
 
+from core.sides import music_only_env
+
 logger = logging.getLogger(__name__)
 
 # id, label, one line, which side it's on, the pages it owns.
@@ -663,6 +665,23 @@ def load_paused(db) -> List[str]:
     return [f for f in BACKGROUND_FEATURES if f in wanted]
 
 
+def _save_paused(db, features: Iterable[str]) -> List[str]:
+    clean = [f for f in BACKGROUND_FEATURES if f in set(features)]
+    db.set_metadata(_PAUSED_KEY, json.dumps(clean))
+    if load_paused(db) != clean:
+        raise RuntimeError("couldn't save the background pause")
+    return clean
+
+
+def _nudge_sides() -> None:
+    """the side's workers start or stop now, no restart (#2783)"""
+    try:
+        from core import sides
+        sides.changed()
+    except Exception:  # noqa: BLE001 - the reconcile catches it within a minute
+        logger.debug("sides not nudged", exc_info=True)
+
+
 def set_paused(db, feature: str, paused: bool) -> List[str]:
     if feature not in BACKGROUND_FEATURES:
         raise ValueError(f"{feature} can't be paused")
@@ -671,20 +690,69 @@ def set_paused(db, feature: str, paused: bool) -> List[str]:
         now.add(feature)
     else:
         now.discard(feature)
-    clean = [f for f in BACKGROUND_FEATURES if f in now]
-    db.set_metadata(_PAUSED_KEY, json.dumps(clean))
-    if load_paused(db) != clean:
-        raise RuntimeError("couldn't save the background pause")
+    clean = _save_paused(db, now)
     if not paused:
         # the admin's switch is the one thing that turns a side back on
         _set_latched(db, feature, False)
-    # the side's workers start or stop now, no restart (#2783)
-    try:
-        from core import sides
-        sides.changed()
-    except Exception:  # noqa: BLE001 - the reconcile catches it within a minute
-        logger.debug("sides not nudged", exc_info=True)
+    _nudge_sides()
     return clean
+
+
+# "Music only" (#2973): one switch for what took hiding four parts in every
+# profile and then four more switches. it's the admin's call for the whole
+# server, whoever still uses a side. what was off before it is kept, so
+# switching it back puts things as they were. one side turned back on by its
+# own switch ends it, and the others stay off.
+_BEFORE_MUSIC_ONLY_KEY = "ui_features_before_music_only"
+
+
+def _before_music_only(db) -> Dict[str, List[str]]:
+    try:
+        raw = db.get_metadata(_BEFORE_MUSIC_ONLY_KEY)
+        got = json.loads(raw) if raw else {}
+    except Exception:  # noqa: BLE001 - unreadable: everything comes back on
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def music_only(db) -> bool:
+    """does this server run music and nothing else?"""
+    return all(side_off(db, side) for side in BACKGROUND_FEATURES)
+
+
+def set_music_only(db, on: bool) -> None:
+    if on == music_only(db):
+        return
+    if on:
+        before = {"paused": load_paused(db),
+                  "off": [f for f in BACKGROUND_FEATURES if background_paused(db, f)]}
+        db.set_metadata(_BEFORE_MUSIC_ONLY_KEY, json.dumps(before))
+        paused = off = list(BACKGROUND_FEATURES)
+    else:
+        before = _before_music_only(db)
+        paused, off = before.get("paused") or [], before.get("off") or []
+    _save_paused(db, paused)
+    for feature in BACKGROUND_FEATURES:
+        _set_latched(db, feature, feature in off)
+    if not on:
+        db.set_metadata(_BEFORE_MUSIC_ONLY_KEY, "")
+    _nudge_sides()
+
+
+def music_only_state(db, asking: Optional[int] = None) -> Dict[str, Any]:
+    """for the admin's switch: is it on, is it the server's own setting
+    (nothing here changes it), and how many other people still use a side
+    that would go."""
+    others = 0
+    running = [f for f in BACKGROUND_FEATURES if not side_off(db, f)]
+    try:
+        others = sum(
+            1 for p in (db.get_all_profiles() or [] if running else [])
+            if p.get("id") != asking and not p.get("is_guest") and not p.get("disabled")
+            and any(not _profile_hides(db, p, f) for f in running))
+    except Exception:  # noqa: BLE001 - only what the question says
+        logger.debug("music only: who uses what is unknown", exc_info=True)
+    return {"on": not running, "fixed": music_only_env(), "others": others}
 
 
 # the sides that went off for the server (#2783). a side goes off when an
@@ -724,6 +792,8 @@ def background_paused(db, feature: Optional[str]) -> bool:
     the admin's switch does."""
     if feature not in BACKGROUND_FEATURES:
         return False
+    if music_only_env():
+        return True
     if feature not in load_paused(db):
         return False
     if feature in _latched(db):
@@ -792,6 +862,27 @@ def pause_from_setup(db, purposes: Any, *, video_in_use: bool = False,
     return done(["video"])
 
 
+# what setup asks for -> the side that is
+_PURPOSE_SIDES = {"video": "video", "youtube": "video", "podcasts": "podcasts",
+                  "audiobooks": "audiobooks", "games": "games"}
+
+
+def turn_on_from_setup(db, profile_id: Optional[int], purposes: Any) -> List[str]:
+    """setup run again was told to use a side that's off for the server: it
+    comes on, and shows again for whoever ran it (hiding it was half of
+    turning it off). it used to save the side's settings and leave it off."""
+    if music_only_env() or not isinstance(purposes, (list, tuple)):
+        return []
+    picked = {_PURPOSE_SIDES.get(str(p)) for p in purposes}
+    back = [side for side in BACKGROUND_FEATURES if side in picked and side_off(db, side)]
+    for side in back:
+        set_paused(db, side, False)
+    hidden = load_off(db, profile_id) if back else []
+    if set(hidden) & set(back):
+        save_off(db, profile_id, [f for f in hidden if f not in back])
+    return back
+
+
 def background_state(db) -> Dict[str, Dict[str, bool]]:
     """per side: paused by an admin, hidden by everyone, and so off for the
     server (#2783: nothing of it runs)."""
@@ -829,5 +920,6 @@ __all__ = ["FEATURES", "FEATURE_IDS", "GROUPS", "PRESETS", "normalize_off", "pre
            "is_locked", "set_locked", "reset", "profile_payload", "default_payload",
            "admin_set_off", "own_off", "carry_over_2157", "save_admin_off", "admin_lock", "reset_own", "admin_payload",
            "BACKGROUND_FEATURES", "feature_for_automation", "everyone_hid", "load_paused",
-           "set_paused", "background_paused", "side_off", "background_state", "pause_from_setup",
+           "set_paused", "music_only", "set_music_only", "music_only_state", "background_paused", "side_off", "background_state", "pause_from_setup",
+           "turn_on_from_setup",
            "payload"]

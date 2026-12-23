@@ -219,6 +219,177 @@ def test_the_apps_can_ask_which_sides_run(db, video_off):
     assert 'workers' not in mine['video']
 
 
+# ── music only (#2973) ───────────────────────────────────────────────────────
+
+SWITCH = '/api/profiles/me/features/background'
+ALL = ['video', 'audiobooks', 'podcasts', 'games']
+
+
+@pytest.fixture
+def member(db):
+    """someone who uses every side"""
+    pid = db.create_profile(name=f'm_{os.urandom(3).hex()}')
+    yield pid
+    if uf.music_only(db):
+        uf.set_music_only(db, False)
+    db.delete_profile(pid)
+    sides.forget()
+    sides.apply()
+
+
+def _features(pid):
+    return _client(pid).get('/api/profiles/me/features').get_json()
+
+
+def test_music_only_is_one_switch_whoever_still_uses_a_side(db, member):
+    before = _features(1)['music_only']
+    assert before['on'] is False and before['fixed'] is False and before['others'] >= 1
+    assert 'music_only' not in _features(member)
+
+    r = _client(1).post(SWITCH, json={'music_only': True})
+    assert r.status_code == 200 and r.get_json()['music_only']['on'] is True
+    assert sides.off_sides() == ALL
+    mine = _features(member)
+    assert mine['sides_off'] == ALL
+    # gone from their menu and their own switches, though they never hid it
+    assert mine['off'] == []
+    assert {'games-dashboard', 'podcasts', 'audiobooks'} <= set(mine['hidden_pages'])
+    assert 'video-dashboard' in _features(1)['hidden_pages']
+    assert 'discover' not in mine['hidden_pages']
+    assert not set(ALL) & set(mine['offered']) and 'discover' in mine['offered']
+    # nothing of a side runs: its workers, its automations, its api
+    sides.apply()
+    assert not [w.name for s in ALL for w in sides.workers(s) if w.running and w.stop]
+    for action in ('video_extto_fresh_refresh', 'games_seeding_sweep', 'video_import_lists'):
+        assert uf.background_paused(db, uf.feature_for_automation({'action_type': action}))
+    assert _client(1).post('/api/games/settings', json={}).status_code == 409
+
+    r = _client(1).post(SWITCH, json={'music_only': False})
+    assert r.get_json()['music_only']['on'] is False
+    assert sides.off_sides() == [] and _features(member)['hidden_pages'] == []
+
+
+def test_music_only_is_an_admins_switch(db, member):
+    assert _client(member).post(SWITCH, json={'music_only': True}).status_code == 403
+    assert not uf.music_only(db)
+
+
+def test_switching_it_back_leaves_off_what_was_off_before(db, video_off, member):
+    uf.save_admin_off(db, member, ['video'])
+    c = _client(1)
+    assert sides.off_sides() == ['video']
+    c.post(SWITCH, json={'music_only': True})
+    c.post(SWITCH, json={'music_only': True})        # twice is once
+    assert sides.off_sides() == ALL
+    c.post(SWITCH, json={'music_only': False})
+    assert sides.off_sides() == ['video']
+
+
+def test_one_side_back_on_leaves_the_others_off(db, member):
+    c = _client(1)
+    c.post(SWITCH, json={'music_only': True})
+    try:
+        r = c.post(SWITCH, json={'feature': 'podcasts', 'paused': False}).get_json()
+        assert r['music_only']['on'] is False and r['background']['podcasts']['off'] is False
+        assert sides.off_sides() == ['video', 'audiobooks', 'games']
+        # music only again, and back: podcasts was the one that was on
+        c.post(SWITCH, json={'music_only': True})
+        c.post(SWITCH, json={'music_only': False})
+        assert sides.off_sides() == ['video', 'audiobooks', 'games']
+    finally:
+        for side in ALL:
+            uf.set_paused(db, side, False)
+
+
+def test_music_only_waits_out_free_up_space(db, member):
+    c = _client(1)
+    c.post(SWITCH, json={'music_only': True})
+    sides.maintenance_job.set()
+    try:
+        r = c.post(SWITCH, json={'music_only': False})
+        assert r.status_code == 409 and r.get_json()['busy'] is True
+    finally:
+        sides.maintenance_job.clear()
+    assert uf.music_only(db)
+
+
+@pytest.mark.parametrize('value', ['1', 'true', ' Yes '])
+def test_the_server_can_be_set_to_music_only_from_outside(db, member, monkeypatch, value):
+    kept = {k: db.get_metadata(k) for k in (uf._PAUSED_KEY, uf._LATCH_KEY)}
+    monkeypatch.setenv('SOULSYNC_MUSIC_ONLY', value)
+    sides.forget()
+    assert sides.off_sides() == ALL
+    c = _client(1)
+    assert _features(1)['music_only'] == {'on': True, 'fixed': True, 'others': 0}
+    # no switch here changes it, and the answers say why
+    for body in ({'music_only': False}, {'feature': 'video', 'paused': False}):
+        r = c.post(SWITCH, json=body)
+        assert r.status_code == 409 and r.get_json()['fixed'] is True
+        assert 'SOULSYNC_MUSIC_ONLY' in r.get_json()['error']
+    assert 'SOULSYNC_MUSIC_ONLY' in c.post('/api/video/scan', json={}).get_json()['error']
+    # taken out again, everything is as it was
+    monkeypatch.delenv('SOULSYNC_MUSIC_ONLY')
+    sides.forget()
+    assert sides.off_sides() == []
+    assert {k: db.get_metadata(k) for k in kept} == kept
+
+
+@pytest.fixture
+def setup_flags():
+    """setup run again: put back what finishing it writes"""
+    cm = web_server.config_manager
+    keys = {'setup.completed': False, 'setup.in_progress': False, 'setup.rerun_at': 0, 'setup.purposes': None}
+    was = {k: cm.get(k, d) for k, d in keys.items()}
+    cm.set('setup.completed', True)
+    yield cm
+    for k, v in was.items():
+        cm.set(k, v)
+
+
+def test_setup_run_again_turns_on_the_side_it_was_told_to_use(db, video_off, member, setup_flags):
+    c = _client(1)
+    # an answer without it leaves it off
+    c.post('/api/setup/complete', json={'purposes': ['music', 'games']})
+    assert sides.off_sides() == ['video']
+    c.post(SWITCH, json={'music_only': True})
+    c.post('/api/setup/complete', json={'purposes': ['music', 'youtube']})
+    sides.forget()
+    assert sides.off_sides() == ['audiobooks', 'podcasts', 'games']
+    # and the admin sees it again, they had hidden it to turn it off
+    assert 'video-dashboard' not in _features(1)['hidden_pages']
+    for side in ALL:
+        uf.set_paused(db, side, False)
+
+
+def test_setup_leaves_a_server_set_to_music_only_alone(db, member, setup_flags, monkeypatch):
+    monkeypatch.setenv('SOULSYNC_MUSIC_ONLY', '1')
+    sides.forget()
+    c = _client(1)
+    # the page knows, so setup doesn't ask what it's for
+    assert 'window.SOULSYNC_MUSIC_ONLY = true' in c.get('/').get_data(as_text=True)
+    # while setup runs an off side answers anyway. never here
+    c.post('/api/settings', json={'setup': {'in_progress': True}})
+    assert c.post('/api/video/scan', json={}).status_code == 409
+    import api.video
+    opened = []
+    kept = db.get_metadata(uf._PAUSED_KEY)
+    with monkeypatch.context() as m:
+        m.setattr(api.video, 'get_video_db', lambda: opened.append(1))
+        assert c.post('/api/setup/complete', json={'purposes': ['music', 'video']}).status_code == 200
+    assert opened == []
+    assert db.get_metadata(uf._PAUSED_KEY) == kept
+    assert sides.off_sides() == ALL
+    monkeypatch.delenv('SOULSYNC_MUSIC_ONLY')
+    sides.forget()
+    assert 'window.SOULSYNC_MUSIC_ONLY = false' in c.get('/').get_data(as_text=True)
+
+
+@pytest.mark.parametrize('value', ['', '0', 'false', 'no'])
+def test_set_to_nothing_it_does_nothing(monkeypatch, value):
+    monkeypatch.setenv('SOULSYNC_MUSIC_ONLY', value)
+    assert sides.music_only_env() is False
+
+
 def test_free_up_space_is_admin_only_and_refused_while_on(db):
     member = db.create_profile(name=f'm_{os.urandom(3).hex()}')
     assert _client(member).get('/api/sides/video/space').status_code == 403

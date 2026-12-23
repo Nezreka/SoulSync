@@ -9,10 +9,13 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { useSidesOff } from '@/platform/features';
+
 import type { SettingsStore } from '../../settings-store';
 
+import { KindSwitch } from '../../kinds';
 import { nav } from '../../nav';
-import { Btn, Card, KindBar, KindSay, Note, Row, Segmented, Tag } from '../../ui';
+import { Btn, Card, KindBar, KindSay, Note, Row, Tag } from '../../ui';
 import s from '../../ui/settings.module.css';
 import { GamesDownloadPolicies, gamesSettingsStore } from '../games-settings';
 import {
@@ -29,8 +32,7 @@ import { MusicBehaviour, VideoBehaviour } from './behaviour-view';
 export type PolicyScope = 'shared' | 'music' | 'video' | 'audiobooks' | 'games';
 
 const SCOPE_HINT: Record<PolicyScope, string> = {
-  shared:
-    'Shared torrent safety rules and a quick comparison of Music, Video, Audiobooks, and Games.',
+  shared: 'Shared torrent safety rules, and what each kind of download does side by side.',
   music: 'How music downloads run, retry, seed, and clean up. Saves with the page.',
   video:
     'How movie and TV downloads fail over, seed (with per-indexer rules), and clean up. Saves at once.',
@@ -95,7 +97,8 @@ export function PoliciesView({
     (videoCfg?.seed_overrides as Record<string, unknown> | undefined) || {},
   ).length;
 
-  const summaryRows: Array<{
+  const off = useSidesOff();
+  const everyKind: Array<{
     key: PolicyScope;
     label: string;
     seeding: string;
@@ -147,11 +150,12 @@ export function PoliciesView({
       retries: 'DAT hash-verify & auto-retry',
     },
   ];
+  const summaryRows = everyKind.filter((row) => !off.includes(row.key));
 
   return (
     <>
       <KindBar>
-        <Segmented
+        <KindSwitch
           id="stg-behaviour-kind"
           label="Which downloads these policies are for"
           value={scope}
@@ -245,7 +249,13 @@ export function PoliciesView({
       </div>
 
       {/* Video policies */}
-      <div id="stg-behaviour-video" role="tabpanel" aria-label="Video" hidden={scope !== 'video'}>
+      <div
+        id="stg-behaviour-video"
+        role="tabpanel"
+        aria-label="Video"
+        data-kind="video"
+        hidden={scope !== 'video'}
+      >
         <div className={s.cards}>
           <VideoBehaviour />
           <Card
@@ -268,6 +278,7 @@ export function PoliciesView({
         id="stg-behaviour-audiobooks"
         role="tabpanel"
         aria-label="Audiobooks"
+        data-kind="audiobooks"
         hidden={scope !== 'audiobooks'}
       >
         <div className={s.cards}>
@@ -312,7 +323,13 @@ export function PoliciesView({
       </div>
 
       {/* Games policies */}
-      <div id="stg-behaviour-games" role="tabpanel" aria-label="Games" hidden={scope !== 'games'}>
+      <div
+        id="stg-behaviour-games"
+        role="tabpanel"
+        aria-label="Games"
+        data-kind="games"
+        hidden={scope !== 'games'}
+      >
         <GamesDownloadPolicies open={scope === 'games'} />
       </div>
     </>

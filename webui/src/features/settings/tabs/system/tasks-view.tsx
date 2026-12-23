@@ -14,6 +14,8 @@
 import clsx from 'clsx';
 import { useCallback, useEffect, useState } from 'react';
 
+import { useSidesOff } from '@/platform/features';
+
 import {
   Btn,
   Card,
@@ -151,6 +153,7 @@ export function TasksView({ shown }: { shown: boolean }) {
   const [denied, setDenied] = useState(false);
   const [side, setSide] = useState('all');
   const [busy, setBusy] = useState<string | null>(null);
+  const off = useSidesOff();
 
   const read = useCallback(async () => {
     try {
@@ -260,18 +263,21 @@ export function TasksView({ shown }: { shown: boolean }) {
         </Items>
       </Card>
 
-      <div className={t.filter}>
-        <Segmented
-          label="Show"
-          value={side}
-          onChange={setSide}
-          options={[
-            { value: 'all', label: 'Everything' },
-            { value: 'music', label: 'Music' },
-            { value: 'video', label: 'Video' },
-          ]}
-        />
-      </div>
+      {/* music and video: with the video side off, everything is music */}
+      {off.includes('video') && side === 'all' ? null : (
+        <div className={t.filter}>
+          <Segmented
+            label="Show"
+            value={side}
+            onChange={setSide}
+            options={[
+              { value: 'all', label: 'Everything' },
+              { value: 'music', label: 'Music' },
+              { value: 'video', label: 'Video' },
+            ]}
+          />
+        </div>
+      )}
 
       {GROUPS.map((group) => {
         const rows = tasks.filter((task) => task.group === group);
