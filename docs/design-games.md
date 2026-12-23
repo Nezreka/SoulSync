@@ -266,6 +266,10 @@ step as any other source. Games-specific steps:
   disabled for that core); second-instance mode where a core's audio
   state doesn't survive state loads. Cost is real CPU: the core runs
   frames multiple times, which the concurrency budget (§6) must count.
+  Only a core libretro lists as `deterministic` (`savestate_features`)
+  is saved and loaded around its frames. bsnes isn't one, its games
+  stayed black: the host turns bsnes's own run-ahead up and down
+  instead (`own_run_ahead` in `core/games/cores.py`).
   **Multi-slot rule**: Run-Ahead re-simulates frames when input changes;
   with more than one controller slot active, a jittery remote player's
   late packets would trigger repeated rollbacks and CPU spikes, so

@@ -126,6 +126,8 @@ services/emu_host/tests/controller_ports_test
 services/emu_host/tests/controller_ports_test.exe
 services/emu_host/tests/game_keyboard_test
 services/emu_host/tests/game_keyboard_test.exe
+services/emu_host/tests/core_options_test
+services/emu_host/tests/core_options_test.exe
 services/remote_bridge/tests/bridge_core_test
 services/remote_bridge/tests/bridge_core_test.exe
 

@@ -93,6 +93,7 @@ KEYBOARD_TEST := tests/game_keyboard_test$(EXE)
 PORTS_TEST := tests/controller_ports_test$(EXE)
 SAVES_TEST := tests/save_files_test$(EXE)
 PIXELS_TEST := tests/pixel_scale_test$(EXE)
+OPTIONS_TEST := tests/core_options_test$(EXE)
 
 .PHONY: test-vulkan
 test-vulkan:
@@ -100,15 +101,19 @@ test-vulkan:
 	$(CXX) $(CXXFLAGS) -o tests/test_vulkan$(EXE) tests/test_vulkan.cpp $(LDFLAGS)
 	./tests/test_vulkan$(EXE)
 
-test: $(UNIT_TEST) $(KEYBOARD_TEST) $(PORTS_TEST) $(SAVES_TEST) $(PIXELS_TEST)
+test: $(UNIT_TEST) $(KEYBOARD_TEST) $(PORTS_TEST) $(SAVES_TEST) $(PIXELS_TEST) $(OPTIONS_TEST)
 	./$(UNIT_TEST)
 	./$(KEYBOARD_TEST)
 	./$(PORTS_TEST)
 	./$(SAVES_TEST)
 	./$(PIXELS_TEST)
+	./$(OPTIONS_TEST)
 
 $(PIXELS_TEST): tests/pixel_scale_test.cpp src/pixel_scale.hpp
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -o $@ tests/pixel_scale_test.cpp
+
+$(OPTIONS_TEST): tests/core_options_test.cpp src/core_options.hpp include/libretro_host.h include/libretro.h
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Iinclude -o $@ tests/core_options_test.cpp
 
 $(SAVES_TEST): tests/save_files_test.cpp src/save_files.hpp
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -pthread -o $@ tests/save_files_test.cpp
@@ -123,4 +128,4 @@ $(PORTS_TEST): tests/controller_ports_test.cpp src/controller_ports.hpp include/
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -Iinclude -o $@ tests/controller_ports_test.cpp
 
 clean:
-	rm -f $(TARGET) $(TEST_CORE) $(WIN_RES) $(UNIT_TEST) $(KEYBOARD_TEST) $(PORTS_TEST) $(SAVES_TEST) $(PIXELS_TEST) tests/test_vulkan$(EXE)
+	rm -f $(TARGET) $(TEST_CORE) $(WIN_RES) $(UNIT_TEST) $(KEYBOARD_TEST) $(PORTS_TEST) $(SAVES_TEST) $(PIXELS_TEST) $(OPTIONS_TEST) tests/test_vulkan$(EXE)
