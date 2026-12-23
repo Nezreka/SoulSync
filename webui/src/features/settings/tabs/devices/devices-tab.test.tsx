@@ -428,7 +428,10 @@ describe('Settings > Devices', () => {
   it('saves the remote address and says what the reachability check found', async () => {
     const { findByText, getByText, getByLabelText } = tab();
     await findByText('Car');
-    fireEvent.change(getByLabelText(/Remote address/), {
+    // the saved address first, or it lands on top of what's typed here
+    const remote = getByLabelText(/Remote address/) as HTMLInputElement;
+    await waitFor(() => expect(remote.value).toBe('http://music.example.com'));
+    fireEvent.change(remote, {
       target: { value: 'https://music.example.com' },
     });
     await act(async () => {
