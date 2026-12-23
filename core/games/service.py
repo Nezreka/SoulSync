@@ -22,7 +22,6 @@ from typing import Any
 
 from core.games import dat as dat_module
 from core.games.acquisition import GamesAcquisition
-from core.games.artcache import default_art_cache_dir
 from core.games.bios import full_bios_checklist, organize_bios_folder, upload_user_bios_files
 from core.games.clients import all_client_capabilities, capabilities_for
 from core.games.cores import GamesCoreManager
@@ -1878,13 +1877,6 @@ class GamesLibrary:
         return self.db.game_is_owned(game_id)
 
     # ── read models for the manager UI (P1b) ────────────────────────────
-    @property
-    def art_cache_dir(self) -> Path:
-        """The directory the art cache writes to (routes serve from it)."""
-        if self._art_cache_dir is not None:
-            return Path(self._art_cache_dir)
-        return default_art_cache_dir()
-
     def dashboard(self, *, profile_id: int = 1) -> dict:
         """Per-system catalog/owned/completeness + recent imports.
 
@@ -1970,6 +1962,7 @@ class GamesLibrary:
 
         from database.packed_rows import packed_dicts
 
+        states = self.saves.states_here(pid)
         # one json row, not a row a game (#2816): each row stepped waited for
         # the GIL behind the downloads' busy threads, and this took minutes
         with self.db.connect() as conn:
@@ -1997,8 +1990,8 @@ class GamesLibrary:
                 " LIMIT 1) AS backdrop_path, "
                 "EXISTS(SELECT 1 FROM game_saves sv "
                 " WHERE sv.game_id = g.id AND sv.profile_id = ?) AS has_sram, "
-                "EXISTS(SELECT 1 FROM game_save_states st "
-                " WHERE st.game_id = g.id AND st.profile_id = ? AND st.kind = 'instant_resume') "
+                "EXISTS(SELECT 1 FROM game_save_states st WHERE st.game_id = g.id "
+                " AND st.id IN (SELECT value FROM json_each(?)) AND st.kind = 'instant_resume') "
                 " AS has_instant_resume, "
                 "(SELECT MAX(ts) FROM ("
                 "  SELECT sv.updated_at AS ts FROM game_saves sv "
@@ -2013,7 +2006,7 @@ class GamesLibrary:
                 f"WHERE {_ONE_ROW_PER_SET} "
                 f"AND {_IS_OWNED_SQL} "
                 "ORDER BY imported_at DESC, name COLLATE NOCASE ASC",
-                (pid, pid, pid, pid),
+                (pid, states, pid, pid),
             )
         # newest import first, then by name (nulls last, as sqlite sorts them)
         rows.sort(key=lambda r: str(r["name"] or "").lower())

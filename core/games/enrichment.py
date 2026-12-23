@@ -20,9 +20,12 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from core.games import libretro
 from core.games.artcache import ArtFetchError, GamesArtCache
@@ -54,6 +57,9 @@ _BRACKET_RE = re.compile(r"\s*\[[^\]]*\]")
 # sources: ScreenScraper primary, libretro packs behind it, IGDB cover
 # last (boxart only).
 _FALLBACK_KINDS = ("boxart", "screenshot", "title_screen")
+
+# lost pictures fetched again at once; a page of covers asks for sixty
+ART_FETCHES = 6
 
 # the metadata fields a gaps-only run asks IGDB for (#2778)
 GAP_FIELDS = ("summary", "genres", "release_date", "developer", "publisher")
@@ -123,6 +129,8 @@ class GamesEnrichment:
         self._screenscraper: ScreenScraperClient | None = None
         self._clients_key: tuple | None = None
         self._art_cache = art_cache or GamesArtCache(art_cache_dir, http=http)
+        self._art_fetches = threading.BoundedSemaphore(ART_FETCHES)
+        self._no_art_until: dict[str, float] = {}
 
     # ── clients (credentials read at call time) ─────────────────────
     def _refresh_clients(self) -> None:
@@ -161,6 +169,47 @@ class GamesEnrichment:
         self._refresh_clients()
         assert self._igdb is not None
         return self._igdb
+
+    # ── a picture ───────────────────────────────────────────────────────
+    def art_file(self, key: str) -> Path | None:
+        """the picture with this key, off the disk. one that's gone is fetched
+        again from where it came from: covers were kept in the app folder,
+        which a docker update starts without, and a backup put back on a new
+        server names pictures it doesn't hold. they stayed blank for good"""
+        found = self._art_cache.existing(key)
+        if found is not None or self._not_yet(key):
+            return found
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT source, source_url FROM game_art WHERE local_path LIKE ? LIMIT 1", (f"%{key}.%",)
+            ).fetchone()
+        url = str(row["source_url"] or "") if row else ""
+        if not url.startswith(("http://", "https://")) or self._art_cache.key_for_url(url) != key:
+            self._ask_again_in(3600, key)
+            return None
+        host = urlsplit(url).netloc
+        with self._art_fetches:
+            if self._not_yet(host):
+                return None
+            try:
+                # a RomM server is only ever asked itself, never where it points
+                found = self._art_cache.fetch(url, follow_redirects=row["source"] != "romm")
+            except ArtFetchError as error:
+                logger.warning("a game picture that's gone couldn't be fetched again: %s", redact(str(error)))
+                self._ask_again_in(60, host)  # down, or enough for now: sixty covers don't each wait for it
+                self._ask_again_in(600, key)
+                return None
+        if found is None:
+            self._ask_again_in(3600, key)
+        return found
+
+    def _not_yet(self, what: str) -> bool:
+        return self._no_art_until.get(what, 0) > time.monotonic()
+
+    def _ask_again_in(self, seconds: float, what: str) -> None:
+        if len(self._no_art_until) > 5000:
+            self._no_art_until.clear()
+        self._no_art_until[what] = time.monotonic() + seconds
 
     # ── one game ────────────────────────────────────────────────────────
     def enrich_game(self, game_id: int, *, only_missing: bool = False, retry: bool = False) -> dict:

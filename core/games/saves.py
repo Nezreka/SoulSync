@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -157,6 +158,19 @@ class GamesSaveManager:
         """a path the db stored, found again after the saves folder moved"""
         from core.data_dir import remap_saved_path
         return remap_saved_path(stored, self.saves_dir)
+
+    def _here(self, rows, column: str) -> list[dict[str, Any]]:
+        """the ones whose file is on this disk: a backup put back on a new
+        server names save states and copies it doesn't hold"""
+        return [dict(r) for r in rows if self._on_disk(r[column]).is_file()]
+
+    def states_here(self, profile_id: int) -> str:
+        """the ids of a profile's save states that can be loaded, as json"""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, state_path FROM game_save_states WHERE profile_id = ?", (int(profile_id),)
+            ).fetchall()
+        return json.dumps([r["id"] for r in self._here(rows, "state_path")])
 
     # ── Durable SRAM ────────────────────────────────────────────────────
     def sram_file(self, profile_id: int, game_id: int) -> Path:
@@ -504,9 +518,8 @@ class GamesSaveManager:
                 "ORDER BY created_at DESC, id DESC",
                 (int(profile_id), int(game_id)),
             ).fetchall()
-        out = []
-        for r in rows:
-            d = dict(r)
+        out = self._here(rows, "state_path")
+        for d in out:
             if current_core_id and current_core_version_hash:
                 d["compatible"] = (d["core_id"], d["core_version_hash"]) == (
                     current_core_id,
@@ -514,7 +527,6 @@ class GamesSaveManager:
                 )
             else:
                 d["compatible"] = True
-            out.append(d)
         return out
 
     def delete_state(self, state_id: int, profile_id: int | None = None) -> bool:
@@ -669,7 +681,7 @@ class GamesSaveManager:
         digest = _sha256_bytes(data)
         if reason == "scheduled" and (last := self.list_backups(profile_id, game_id)):
             # nobody saved since the last one: another copy tells nothing new
-            if last[0]["sha256"] == digest and self._on_disk(last[0]["backup_path"]).is_file():
+            if last[0]["sha256"] == digest:
                 return None
         bdir = self.saves_dir / "backups" / f"profile_{int(profile_id)}" / f"game_{int(game_id)}"
         bdir.mkdir(parents=True, exist_ok=True)
@@ -728,7 +740,7 @@ class GamesSaveManager:
                 "ORDER BY created_at DESC, id DESC",
                 (int(profile_id), int(game_id)),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return self._here(rows, "backup_path")
 
     def restore_backup(self, backup_id: int, profile_id: int | None = None) -> dict[str, Any]:
         """restore a battery-save backup; with profile_id, only that profile's own"""
@@ -802,6 +814,7 @@ class GamesSaveManager:
     def continue_playing_games(self, profile_id: int, *, limit: int = 12) -> list[dict[str, Any]]:
         """Games with server-side saves or parked/resume states for Continue Playing shelf."""
         self._note_all_once()
+        states = self.states_here(profile_id)
         with self.db.connect() as conn:
             rows = conn.execute(
                 "SELECT g.id AS game_id, COALESCE(g.disc_set, g.name) AS game_name, s.code AS system, "
@@ -813,11 +826,11 @@ class GamesSaveManager:
                 "JOIN game_systems s ON s.id = g.system_id "
                 "LEFT JOIN game_metadata m ON m.game_id = g.id "
                 "LEFT JOIN game_saves sv ON sv.game_id = g.id AND sv.profile_id = ? "
-                "LEFT JOIN game_save_states st ON st.game_id = g.id AND st.profile_id = ? "
+                "LEFT JOIN game_save_states st ON st.game_id = g.id AND st.id IN (SELECT value FROM json_each(?)) "
                 "WHERE sv.id IS NOT NULL OR st.id IS NOT NULL "
                 "GROUP BY g.id "
                 "ORDER BY last_played_at DESC LIMIT ?",
-                (int(profile_id), int(profile_id), int(limit)),
+                (int(profile_id), states, int(limit)),
             ).fetchall()
         out = []
         for r in rows:
