@@ -23,6 +23,17 @@ import styles from './enriched-modal.module.css';
 
 /** at or above this the file→track match needs no second look */
 const SURE = 0.8;
+const isSure = (a: Assignment) => a.track_index != null && a.confidence >= SURE;
+
+/** every file has a track of its own and none is a guess: nothing to check */
+function allSure(mapped: Assignment[], fileCount: number): boolean {
+  return (
+    mapped.length > 0 &&
+    mapped.length === fileCount &&
+    mapped.every(isSure) &&
+    new Set(mapped.map((a) => a.track_index)).size === mapped.length
+  );
+}
 
 interface Candidate {
   id: string;
@@ -229,8 +240,13 @@ export function EnrichedModal({
         );
         return;
       }
+      const mapped = result.assignments ?? [];
       setMatch(result);
-      setAssignments(result.assignments ?? []);
+      setAssignments(mapped);
+      if (allSure(mapped, files.length)) {
+        await start(false, mapped);
+        return;
+      }
       setStep('tracks');
     } catch {
       setError(
@@ -243,7 +259,7 @@ export function EnrichedModal({
     }
   }
 
-  async function start(ignoreBlocklist = false): Promise<void> {
+  async function start(ignoreBlocklist = false, mapped = assignments): Promise<void> {
     if (!picked || !info) return;
     setBusy(true);
     setError('');
@@ -254,7 +270,7 @@ export function EnrichedModal({
           album_name: picked.name,
           artist: info.artist,
           files,
-          assignments: assignments.map((a) => ({
+          assignments: mapped.map((a) => ({
             file_key: a.file_key,
             track_index: a.track_index,
           })),
@@ -277,7 +293,7 @@ export function EnrichedModal({
           }),
           cancelText: i18nT('search.common.blocklistSkip', { defaultValue: 'Skip' }),
         });
-        if (ok) return start(true);
+        if (ok) return start(true, mapped);
         setBusy(false);
         return;
       }
@@ -307,7 +323,7 @@ export function EnrichedModal({
     }
   }
 
-  const sure = assignments.filter((a) => a.track_index != null && a.confidence >= SURE).length;
+  const sure = assignments.filter(isSure).length;
   const unsure = assignments.filter((a) => a.track_index != null && a.confidence < SURE).length;
 
   return (
@@ -334,17 +350,13 @@ export function EnrichedModal({
               : null}
           </div>
         </div>
-        {info.isAlbum ? (
+        {step === 'tracks' ? (
           <ol
             className={styles.steps}
             aria-label={t('search.enrichedModal.steps', { defaultValue: 'Steps' })}
           >
-            <li data-on={step === 'release' || undefined}>
-              {t('search.enrichedModal.stepRelease', { defaultValue: 'Release' })}
-            </li>
-            <li data-on={step === 'tracks' || undefined}>
-              {t('search.enrichedModal.stepTracks', { defaultValue: 'Tracks' })}
-            </li>
+            <li>{t('search.enrichedModal.stepRelease', { defaultValue: 'Release' })}</li>
+            <li data-on>{t('search.enrichedModal.stepTracks', { defaultValue: 'Tracks' })}</li>
           </ol>
         ) : null}
         <Dialog.Close
@@ -576,11 +588,14 @@ export function EnrichedModal({
             type="button"
             className={`${styles.button} ${styles.primary}`}
             disabled={!picked || busy}
+            title={t('search.enrichedModal.downloadHint', {
+              defaultValue: "You're only asked about tracks that don't match for sure",
+            })}
             onClick={() => void toTracks()}
           >
             {busy
-              ? t('search.enrichedModal.loading', { defaultValue: 'Loading…' })
-              : t('search.common.next', { defaultValue: 'Next' })}
+              ? t('search.enrichedModal.matching', { defaultValue: 'Matching…' })
+              : t('search.common.download', { defaultValue: 'Download' })}
           </button>
         ) : (
           <button

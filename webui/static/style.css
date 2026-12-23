@@ -525,11 +525,11 @@ body::-webkit-scrollbar-thumb:hover {
     padding: 20px 12px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
 }
 
 .nav-button {
-    height: 44px;
+    height: 40px;
     width: 216px;
     background: transparent;
     border: 1px solid transparent;
@@ -636,8 +636,8 @@ body.max-performance .nav-button.active:hover {
 }
 
 .nav-icon {
-    width: 40px;
-    height: 40px;
+    width: 32px;
+    height: 32px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -8688,109 +8688,6 @@ body:has(.discog-modal-overlay.visible) .activity-float-btn {
     border-radius: 2px;
     overflow: hidden;
 }
-
-/* Backup Manager List */
-.backup-list-container {
-    max-height: 200px;
-    overflow-y: auto;
-    border-top: 1px solid var(--line-a08);
-    margin-top: 10px;
-    padding-top: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.backup-list-container:empty {
-    display: none;
-}
-
-.backup-list-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    background: var(--well-a25);
-    border-radius: var(--radius-md);
-    padding: 8px 10px;
-    transition: background var(--dur-base) ease;
-}
-
-.backup-list-item:hover {
-    background: var(--elev-a06);
-}
-
-.backup-list-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-}
-
-.backup-list-date {
-    font-size: 12px;
-    color: var(--text-1);
-    white-space: nowrap;
-}
-
-.backup-list-size {
-    font-size: 11px;
-    color: #888;
-}
-
-.backup-list-version {
-    font-size: 10px;
-    color: var(--accent-ink);
-    background: rgba(var(--accent-rgb), 0.12);
-    padding: 1px 6px;
-    border-radius: var(--radius-xs);
-    font-weight: 600;
-}
-
-.backup-list-actions {
-    display: flex;
-    gap: 4px;
-    flex-shrink: 0;
-}
-
-.backup-list-actions button {
-    background: var(--elev-a08);
-    border: none;
-    border-radius: var(--radius-sm);
-    color: var(--text-soft);
-    font-size: 11px;
-    padding: 4px 8px;
-    cursor: pointer;
-    transition: all var(--dur-base) ease;
-}
-
-.backup-list-actions .backup-dl-btn:hover {
-    background: rgba(var(--accent-rgb), 0.25);
-    color: var(--accent-ink);
-}
-
-.backup-list-actions .backup-restore-btn:hover {
-    background: rgba(255, 183, 77, 0.25);
-    color: #ffb74d;
-}
-
-.backup-list-actions .backup-delete-btn:hover {
-    background: rgba(244, 67, 54, 0.25);
-    color: #f44336;
-}
-
-.backup-list-container::-webkit-scrollbar {
-    width: 4px;
-}
-
-.backup-list-container::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.backup-list-container::-webkit-scrollbar-thumb {
-    background: var(--elev-a15);
-    border-radius: 2px;
-}
-
 
 /* Activity Feed */
 .activity-title {
@@ -52452,47 +52349,6 @@ body.max-performance #page-particles-canvas {
     color: var(--danger-light);
 }
 
-/* thin rule between "do something to the library" and "go somewhere". margin
-   auto on neither side, it should sit right where the list breaks.
-   No markup renders it now; kept because library-strip-layout.test.ts pins it. */
-.library-status-divider {
-    width: 1px;
-    align-self: stretch;
-    min-height: 20px;
-    margin: 0 4px;
-    background: var(--elev-a10);
-    flex-shrink: 0;
-}
-
-/* Review with files waiting. amber, same language as the badge on the
-   downloads page, so the two read as the same thing in two places. */
-.library-status-btn-attention {
-    background: rgba(var(--warning-strong-rgb), 0.12);
-    border-color: rgba(var(--warning-strong-rgb), 0.35);
-    color: var(--warning);
-}
-
-.library-status-btn-attention:hover {
-    background: rgba(var(--warning-strong-rgb), 0.2);
-    border-color: rgba(var(--warning-strong-rgb), 0.5);
-    color: #fcd34d;
-}
-
-.library-status-btn-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 17px;
-    height: 17px;
-    padding: 0 5px;
-    border-radius: 9px;
-    background: rgba(var(--warning-strong-rgb), 0.28);
-    color: #fcd34d;
-    font-size: 10px;
-    font-weight: 700;
-    line-height: 1;
-}
-
 .library-status-stats {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -54677,11 +54533,33 @@ body[data-artist-source="source"] .artist-detail-page #library-artist-enhance-bt
     background: var(--elev-a04);
     border: 1px solid var(--line-a12);
     color: var(--fg-a75);
+    text-decoration: none;
     cursor: pointer;
 }
 .dash-alert-action:hover {
     background: var(--elev-a09);
     color: var(--text-1);
+}
+/* a phone has no room beside the button: the detail goes under its label */
+@media (max-width: 600px) {
+    .dash-alert {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 0 10px;
+        align-items: center;
+    }
+    .dash-alert-dot,
+    .dash-alert-action {
+        grid-row: 1 / span 2;
+    }
+    .dash-alert-action {
+        grid-column: 3;
+    }
+    .dash-alert-detail {
+        grid-column: 2;
+        grid-row: 2;
+        white-space: normal;
+    }
 }
 /* requests waiting on you (#2821): no pulse, it's a job not an outage,
    and the way in is the loud part */
@@ -61617,6 +61495,63 @@ html.nav-pending .sidebar-nav .nav-button,
 html.nav-pending .sidebar-nav .nav-section-label,
 html.nav-pending .side-toggle { visibility: hidden; }
 
+/* a page folded into its hub (nav-hubs.js): the hub stands in for it */
+.sidebar-nav .nav-button.nav-in-hub { display: none; }
+
+/* the tabs of the hub you're in, in the space every page keeps free above its
+   card. same look as discover's row (discover-switcher.module.css), so moving
+   between related pages works one way everywhere. */
+.nav-hub-bar {
+    position: absolute;
+    top: 10px;
+    left: 0;
+    right: 0;
+    z-index: var(--z-sticky);
+    display: flex;
+    justify-content: center;
+    gap: 2px;
+    width: max-content;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin: 0 auto;
+    padding: 4px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--line-a08);
+    background: var(--elev-a06);
+}
+.nav-hub-bar[hidden] { display: none; }
+.nav-hub-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 16px;
+    border-radius: var(--radius-pill);
+    color: var(--fg-a70);
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.nav-hub-tab:hover { color: var(--text-1); background: var(--elev-a06); }
+.nav-hub-tab[aria-current="page"] { color: var(--bg-primary); background: var(--text-1); }
+.nav-hub-tab:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.9); outline-offset: 2px; }
+.nav-hub-count {
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.7;
+}
+.nav-hub-count--attention {
+    padding: 0 6px;
+    border-radius: var(--radius-md);
+    background: rgb(var(--warning-rgb));
+    color: rgb(var(--on-warning-rgb));
+    opacity: 1;
+}
+
 /* the way into the picker. quiet on purpose, it's not a page. */
 .sidebar-customize {
     padding: 6px 12px 0;
@@ -61831,6 +61766,21 @@ html[data-sidebar="collapsed"] .nav-button {
     justify-content: center;
 }
 
+/* the icon is all there is to tell a page by: its count sits in the corner,
+   not on top of it */
+html[data-sidebar="collapsed"] .nav-button :is(.dl-nav-badge, .issues-nav-badge) {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    transform: none;
+    min-width: 16px;
+    height: 16px;
+    margin: 0;
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 16px;
+}
+
 /* A section header with no readable text is a dead control — you would be
    clicking a nameless chevron and items would vanish with no way to tell what
    you hid or how to get it back. So the label becomes a plain divider and
@@ -61847,7 +61797,7 @@ html[data-sidebar="collapsed"] .nav-section-label {
     pointer-events: none;
     overflow: hidden;
 }
-html[data-sidebar="collapsed"] .nav-item-hidden:not(.nav-feature-hidden) { display: flex !important; }
+html[data-sidebar="collapsed"] .nav-item-hidden:not(.nav-feature-hidden):not(.nav-in-hub) { display: flex !important; }
 
 /* The header's 24px side padding eats 48px of a 68px sidebar, leaving a 20px
    content box — everything inside it overflowed right and got clipped by the
@@ -68474,18 +68424,6 @@ body.src-modal-open { overflow: hidden; }
 }
 #dashboard-page .library-status-more:hover,
 #dashboard-page .library-status-more[aria-expanded="true"] { background: var(--elev-a10); border-color: var(--line-a26); }
-/* something waits in review: a quiet dot on the menu, the count inside it */
-#dashboard-page .library-status-more--attention::after {
-    content: '';
-    position: absolute;
-    top: 3px;
-    right: 3px;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-circle);
-    background: #f0b35a;
-    box-shadow: 0 0 0 2px rgb(var(--s12-rgb));
-}
 #dashboard-page .library-status-menu {
     position: absolute;
     top: calc(100% + 8px);
@@ -68529,20 +68467,6 @@ body.src-modal-open { overflow: hidden; }
 #dashboard-page .library-status-history-attempt { grid-column: 1 / -1; font-size: 12px; overflow-wrap: anywhere; }
 #dashboard-page .library-status-history-attempt.is-running { color: var(--accent-light-ink); }
 #dashboard-page .library-status-history-attempt.is-bad { color: var(--danger-light); }
-#dashboard-page .library-status-menu-item .library-status-btn-badge {
-    margin-left: auto;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: rgba(240, 179, 90, 0.18);
-    color: #f0b35a;
-    font-size: 12px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
 #dashboard-page .dash-hero-library .library-status-progress { margin-top: 12px; max-width: 520px; }
 #dashboard-page .dash-hero-library .library-status-message {
     margin-top: 10px;
@@ -70219,6 +70143,7 @@ body.src-modal-open { overflow: hidden; }
     text-transform: none;
 }
 #tools-page .tools-section-blurb { font-size: 13px; color: var(--text-3); }
+#tools-page .tools-section-link { color: var(--accent-light-ink); }
 #tools-page .repair-triage-count { font-size: 15px; font-weight: 600; color: var(--text-2); }
 
 /* shared quiet states */
@@ -72041,55 +71966,6 @@ body.src-modal-open { overflow: hidden; }
 /* its button is the one on the tab that carries the accent */
 #tools-page .tool-card--feature .tool-card-controls > button:first-of-type { background: rgba(var(--accent-rgb), 0.2); color: var(--accent-light-ink); }
 #tools-page .tool-card--feature .tool-card-controls > button:first-of-type:hover:not(:disabled) { background: rgba(var(--accent-rgb), 0.3); }
-
-/* the backups a card lists */
-#tools-page .backup-list-container,
-#tools-page .vbk-list { display: flex; flex-direction: column; max-height: 232px; overflow-y: auto; margin: 0; padding: 0; border: 0; background: none; }
-#tools-page .backup-list-container:empty { display: none; }
-#tools-page .backup-list-item,
-#tools-page .vbk-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 46px;
-    padding: 4px 0;
-    border: 0;
-    border-top: 1px solid var(--tl-line);
-    border-radius: 0;
-    background: none;
-    font-size: 14px;
-}
-#tools-page .backup-list-info,
-#tools-page .vbk-name { flex: 1 1 0; min-width: 0; display: flex; align-items: baseline; gap: 12px; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#tools-page .backup-list-size,
-#tools-page .backup-list-version { font-size: 13px; color: var(--text-3); }
-#tools-page .backup-list-actions { display: flex; gap: 2px; flex: none; }
-#tools-page .backup-dl-btn,
-#tools-page .backup-restore-btn,
-#tools-page .backup-delete-btn,
-#tools-page .vbk-btn,
-#tools-page .vbk-cancel {
-    height: 32px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: none;
-    color: var(--text-2);
-    font: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-    cursor: pointer;
-}
-#tools-page .backup-dl-btn:hover,
-#tools-page .backup-restore-btn:hover,
-#tools-page .vbk-btn:hover,
-#tools-page .vbk-cancel:hover { background: var(--elev-a08); color: var(--text-1); }
-#tools-page .backup-delete-btn:hover { background: rgba(var(--danger-rgb), 0.14); color: var(--danger-light); }
-#tools-page .vbk-empty,
-#tools-page .vbk-pending { padding: 10px 0; font-size: 14px; color: var(--text-3); }
 
 @media (max-width: 760px) {
     #tools-page > .pgf-page { gap: 20px; }

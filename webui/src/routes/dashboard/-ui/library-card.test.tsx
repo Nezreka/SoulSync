@@ -6,16 +6,8 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { fetchReviewQueueSummary } from '@/routes/active-downloads/-adl.api';
-
 import { lastDbStats } from '../-dash.library';
 import { LibraryCard } from './library-card';
-
-vi.mock('@/routes/active-downloads/-adl.api', () => ({
-  fetchReviewQueueSummary: vi.fn(async () => null),
-}));
-
-const reviewSummary = vi.mocked(fetchReviewQueueSummary);
 
 const fetchMock = vi.fn();
 const showToast = vi.fn();
@@ -38,8 +30,6 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockImplementation(() => Promise.reject(new Error('down')));
   showToast.mockReset();
-  reviewSummary.mockReset();
-  reviewSummary.mockResolvedValue(null);
   vi.stubGlobal('fetch', fetchMock);
   window.showToast = showToast;
 });
@@ -95,7 +85,6 @@ describe('the hero status line', () => {
       'library-status-verify-btn',
       'library-status-repair-btn',
       'library-status-backup-btn',
-      'library-status-review-btn',
       // the four-stat row retired with the header's hello strip —
       // albums + db size live in the subtitle now
       'library-status-progress',
@@ -112,7 +101,7 @@ describe('the hero status line', () => {
       expect(root.querySelector(`#${id}`)).toBeNull();
     }
     const menu = root.querySelector('.library-status-menu')!;
-    for (const id of ['deep', 'browse', 'verify', 'repair', 'backup', 'review']) {
+    for (const id of ['deep', 'browse', 'verify', 'repair', 'backup']) {
       expect(menu.querySelector(`#library-status-${id}-btn`)).not.toBeNull();
     }
   });
@@ -137,7 +126,7 @@ describe('the hero status line', () => {
       fireDbStats({ tracks: 5, albums: 2, artists: 1, database_size_mb: 8500 });
       const root = view.container.querySelector('[data-card="library"]')!;
       expect(root.querySelector('#library-status-browse-btn')).not.toBeNull();
-      for (const id of ['scan', 'deep', 'verify', 'repair', 'backup', 'review']) {
+      for (const id of ['scan', 'deep', 'verify', 'repair', 'backup']) {
         expect(root.querySelector(`#library-status-${id}-btn`)).toBeNull();
       }
       expect(root.querySelector('.library-status-menu')).toBeNull();
@@ -152,7 +141,6 @@ describe('the hero status line', () => {
       await mountCard(false);
       const urls = fetchMock.mock.calls.map((c) => String(c[0]));
       expect(urls).toEqual(['/api/database/stats']);
-      expect(reviewSummary).not.toHaveBeenCalled();
       // the hero reads what it published
       expect(lastDbStats()).toEqual({ tracks: 9, albums: 3, artists: 2 });
     });
@@ -391,42 +379,9 @@ describe('the quick access links', () => {
   it.each([
     ['library-status-browse-btn', 'library'],
     ['library-status-repair-btn', 'tools'],
-    ['library-status-review-btn', 'active-downloads'],
   ])('%s goes to %s', async (id, page) => {
     const view = await mountCard();
     fireEvent.click(view.container.querySelector(`#${id}`)!);
     expect(navigate).toHaveBeenCalledWith(page);
-  });
-
-  it('shows the waiting count on Review and calls it out', async () => {
-    reviewSummary.mockResolvedValue({ quarantine: 72, unverified: 2, total: 74 });
-    const view = await mountCard();
-
-    const btn = view.container.querySelector('#library-status-review-btn')!;
-    // the real class list, not just "the rule exists". a badge nobody can
-    // select is the shape that has shipped here before.
-    expect(btn.className).toContain('library-status-btn-attention');
-    // it lives in the menu now, so the menu button carries the dot
-    expect(view.container.querySelector('.library-status-more')!.className).toContain(
-      'library-status-more--attention',
-    );
-    expect(btn.querySelector('.library-status-btn-badge')?.textContent).toBe('74');
-  });
-
-  it('stays quiet when there is nothing waiting', async () => {
-    reviewSummary.mockResolvedValue({ quarantine: 0, unverified: 0, total: 0 });
-    const view = await mountCard();
-
-    const btn = view.container.querySelector('#library-status-review-btn')!;
-    expect(btn.className).not.toContain('library-status-btn-attention');
-    expect(btn.querySelector('.library-status-btn-badge')).toBeNull();
-  });
-
-  it('stays quiet when the count cannot be read at all', async () => {
-    reviewSummary.mockResolvedValue(null);
-    const view = await mountCard();
-
-    const btn = view.container.querySelector('#library-status-review-btn')!;
-    expect(btn.querySelector('.library-status-btn-badge')).toBeNull();
   });
 });

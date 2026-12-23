@@ -127,7 +127,7 @@ describe('scroll targets still resolve', () => {
 });
 
 describe('what a member gets on the music side (S6, S14)', () => {
-  // the scans, the cleaner, the updater, backups, the cache and the download
+  // the scans, the cleaner, the updater, the cache and the download
   // blacklist are admin-only on the server, so a member never sees their cards
   const member = PAGE.slice(PAGE.indexOf('if (!isAdmin) {'), PAGE.indexOf('  return (\n    <>'));
 
@@ -139,7 +139,6 @@ describe('what a member gets on the music side (S6, S14)', () => {
       'DuplicateCleanerCard',
       'MediaScanCard',
       'MetadataUpdaterCard',
-      'BackupManagerCard',
       'MetadataCacheCard',
       'BlacklistCard',
       'ServerCompareCard',

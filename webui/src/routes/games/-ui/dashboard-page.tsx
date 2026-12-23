@@ -7,7 +7,7 @@
  * playing) -> the board (your systems as compact rows, the empty ones behind a
  * toggle; watchlist/wishlist counts and downloads & play stacked beside it,
  * sized to their content) -> room-shelves (recently imported, one art card per
- * game) -> quiet QuickSettings footer.
+ * game) -> the quiet look-and-feel footer (members).
  */
 
 import type { CSSProperties, ReactNode } from 'react';
@@ -18,9 +18,10 @@ import { useEffect, useRef, useState } from 'react';
 
 import { Badge, Skeleton } from '@/components/primitives';
 import { FinishSetupCard } from '@/features/onboarding/checklist-card';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 import { greetingForHour } from '@/routes/dashboard/-dash.hello';
-import { QuickSettings } from '@/routes/dashboard/-ui/automations-card';
+import { DashboardFooter } from '@/routes/dashboard/-ui/automations-card';
 import { MORE_ICON, useDismiss } from '@/routes/dashboard/-ui/library-card';
 import { useWorkerSheet, WorkerSheet } from '@/routes/dashboard/-ui/worker-sheet';
 import { videoWorkerAction } from '@/routes/dashboard/-video/video-hero';
@@ -722,6 +723,7 @@ function GamesLibraryStrip({
 export function GamesDashboardPage() {
   const navigate = useNavigate();
   const profileName = useProfileName();
+  const { isAdmin } = useMyPermissions();
   const [workersOpen, setWorkersOpen] = useState(false);
   const setup = useQuery({ queryKey: ['games', 'setup'], queryFn: fetchGamesSetup });
   const dashboard = useQuery({ queryKey: ['games', 'dashboard'], queryFn: fetchGamesDashboard });
@@ -1078,9 +1080,7 @@ export function GamesDashboardPage() {
         </div>
       ) : null}
 
-      <footer className="dash-footer">
-        <QuickSettings />
-      </footer>
+      <DashboardFooter isAdmin={isAdmin} />
     </div>
   );
 }

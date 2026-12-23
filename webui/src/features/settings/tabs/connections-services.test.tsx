@@ -9,6 +9,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { nav } from '../nav';
 import { settingsStore } from '../settings-store';
 import { statusFrames } from './connections';
 import { testConnection, testResults } from './connections-servers';
@@ -307,6 +308,45 @@ describe('the sheet', () => {
     expect(document.getElementById('service-config-modal')!.hidden).toBe(false);
     fireEvent.click(document.querySelector('[data-sheet-scrim]')!);
     expect(document.getElementById('service-config-modal')!.hidden).toBe(true);
+  });
+});
+
+describe('a card named in the address (&open=)', () => {
+  const at = (open: string) =>
+    act(() => nav.fromAddress({ tab: 'connections', view: 'services', open }));
+  const modal = () => document.getElementById('service-config-modal')!;
+  afterEach(() => act(() => nav.reset()));
+
+  it('opens once the cards are drawn; closing it clears the address', async () => {
+    at('deezer');
+    page();
+    await waitFor(() => expect(modal().hidden).toBe(false));
+    expect(document.getElementById('svc-modal-title')!.textContent).toBe('Deezer');
+    fireEvent.click(modal().querySelector('button[aria-label="Close"]')!);
+    expect(modal().hidden).toBe(true);
+    expect(nav.get().open).toBeNull();
+    // the same link again opens it again
+    at('deezer');
+    expect(modal().hidden).toBe(false);
+  });
+
+  it('finds a video card, and closes when the address moves on', async () => {
+    page();
+    act(() => servicesModel.rebuild());
+    at('omdb');
+    await waitFor(() =>
+      expect(document.getElementById('svc-modal-title')!.textContent).toBe('OMDb'),
+    );
+    act(() => nav.go('downloads'));
+    expect(modal().hidden).toBe(true);
+  });
+
+  it('a name with no card is just the list', async () => {
+    page();
+    act(() => servicesModel.rebuild());
+    at('nonsense');
+    await waitFor(() => expect(nav.get().open).toBeNull());
+    expect(modal().hidden).toBe(true);
   });
 });
 

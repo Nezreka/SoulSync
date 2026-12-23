@@ -20,7 +20,7 @@ import { vdlCanBlock, vdlIsFail } from '../-vdl.helpers';
 import { useVideoDownloads } from '../-vdl.use-downloads';
 import { AdlClientsTab } from './adl-clients';
 import { useReportActive } from './dl-header';
-import { useOpenRecycleBin } from './use-open-recycle-bin';
+import { useOpenFromAddress } from './use-open-from-address';
 import { VdlHeader } from './vdl-header';
 import { VdlHistoryModal } from './vdl-history';
 import { VdlList, useVdlCanImport } from './vdl-list';
@@ -143,10 +143,12 @@ export function VideoDownloadsView() {
   const review = useVdlReview();
   const [historyOpen, setHistoryOpen] = useState(false);
   // #2128: the Library's recycle bin button: Review, on the bin
-  useOpenRecycleBin(() => {
-    if (!isAdmin) return;
-    showVideoRecycleBin();
-    dl.setView('review');
+  useOpenFromAddress({
+    recycle: () => {
+      if (!isAdmin) return;
+      showVideoRecycleBin();
+      dl.setView('review');
+    },
   });
   // #2029: only one video library's downloads; offered once two show up
   const [library, setLibrary] = useState('');

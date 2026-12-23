@@ -21,7 +21,7 @@ The dashboard is organized into bands that appear when they have something to sh
 - **The board** — four cards, two by two: **This week** (hours listened, the seven days, top artist, discoveries, streak), the **Watchlist and Wishlist** tiles, **Playlist sync**, and **Up next**.
 - **Content rails** — what's new in your library: recently added albums, new releases from watched artists. The newest card is larger.
 - **Listening history** — what you've been playing, once history exists.
-- **Footer** — quick settings toggles.
+- **Footer** — theme, accent color and effects, for profiles that can't open Settings. An admin has them in **Settings > Appearance**.
 
 Stats update in real time over WebSocket — no page refresh needed.
 
@@ -146,12 +146,12 @@ Under the listen band the dashboard holds four live cards:
 - **Playlist sync** — a ring for the share of playlist tracks in your library, with how many of how many, and a bar splitting your playlists into complete and missing tracks. Each row shows how much of that playlist you own. Sort by **Most missing**, **Last synced**, **Next run** or **Name**. Each row says what the playlist needs and when it syncs next; point at a row (or tap it) for **Listen**, **Sync**, and **Sync and download**. **Manage** opens the sync board.
 - **Up next** — a line of the next hour with a mark per automation due, then the next five with how long until each. Point at a row for pause and **Run**. The **Automations** link opens the full [Automations page](#auto-overview).
 
-The dashboard footer holds quick settings toggles.
+For profiles that can't open Settings, the dashboard footer has the theme, accent color and effects switches. An admin finds the same ones in **Settings > Appearance**.
 
 ![Dashboard sidebar with the playlist sync rail, automations card, and quick navigation tiles](dash-tools.jpg)
 
 > [!TIP]
-> The old per-tool dashboard cards (Database Updater, Metadata Updater, Retag, Backup Manager, repair jobs) now live on the dedicated **Tools** page, organized into Operations and Tools tabs.
+> The old per-tool dashboard cards (Database Updater, Metadata Updater, Retag, repair jobs) now live on the dedicated **Tools** page, and backups in **Settings > System > Backups**.
 `
         },
         {
@@ -185,20 +185,18 @@ Values taken from file tags stay until you let go of them. The window counts the
         },
         {
             id: 'dash-backup',
-            title: 'Backup Manager',
+            title: 'Backups',
             lede: 'Protect your database: create, download, restore, and prune backups.',
             body: `
 ## Where it lives now
 
-The **Backup Manager** is a server card on the **Tools** page. It protects your SoulSync database — library data, watchlists, playlists, automations, and settings.
+Backups have one place: **Settings > System > Backups**, for every database SoulSync keeps (music, video, player, audiobooks). They protect your library data, watchlists, playlists, automations and settings. See [Backups](#set-db-maintenance) for all of it.
 
-- **Backup Now** — creates a timestamped copy of the database.
+- **Back up now** — creates a timestamped copy of the database.
 - **Download** — save any backup to your local machine.
 - **Restore** — restore from a selected backup (your current state is backed up first, so restores are reversible).
 - **Delete** — remove individual backups.
-- **Rolling cleanup** — automatically keeps only the 5 most recent backups to save disk space.
-
-![Backup Manager with timestamped database backups and restore controls](dash-backup.jpg)
+- **Rolling cleanup** — automatically keeps the newest backups of each database, five unless you change it there.
 
 > [!TIP]
 > The **Auto-Backup Database** system automation creates a backup every 3 days automatically. Adjust the interval in [Automations](#auto-system).
@@ -218,7 +216,7 @@ Repair and maintenance live on the **Tools** page, which has four pills:
 - **Findings** — what the repair jobs found (missing tags, duplicates, dead files, …), with the library's health score. You fix them one at a time or in bulk.
 - **Jobs** — what is running, **Run a check** (a few jobs queued together), the **Areas**, and every job with its schedule, switch and settings.
 - **History** — every run of every job: what it checked, what it found, and why it failed if it did.
-- **Tools** — scans and maintenance you start by hand: **Media Server Scan**, **Metadata Updater**, **Backup Manager**, **Download Blacklist**, **Metadata Cache**, **Discovery Pool**, and more.
+- **Tools** — scans and maintenance you start by hand: **Media Server Scan**, **Metadata Updater**, **Download Blacklist**, **Metadata Cache**, **Discovery Pool**, and more.
 
 The **Scheduled jobs** switch at the top lets enabled jobs run on their schedules. With it off, a job only runs when you start it.
 
@@ -622,7 +620,7 @@ The tracker also logs rate-limit **events** (bans, peaks, escalations — last 2
             title: 'Config Migration',
             lede: 'Export every setting as one JSON file to move installs — or import one here.',
             body: `
-The **Config Migration** card ("Export every setting (music + video) as one JSON file to move to a new install, or import one here.") opens the export/import modal via **Export / Import Config**. **Admin only.**
+**Settings > System > Backups** has a **Settings only** card: every setting of every side as one JSON file, to set up a new install the same way. **Export or import settings** opens the window below. **Admin only.**
 
 ![Config Migration modal for exporting or importing every setting as one JSON file](dash-config-migration.jpg)
 

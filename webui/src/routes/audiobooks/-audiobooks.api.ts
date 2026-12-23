@@ -1042,6 +1042,7 @@ export async function unfollowAuthor(
     const data = await readJson<{ success?: boolean }>(
       audiobookClient.delete(`audiobooks/watchlist/${encodeURIComponent(name)}`, {
         searchParams: { role },
+        keepalive: true,
       }),
     );
     return Boolean(data?.success);

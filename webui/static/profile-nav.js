@@ -131,7 +131,8 @@
     }
 
     function itemShown(el) {
-        return el.classList.contains('nav-button') && !el.classList.contains('nav-feature-hidden')
+        return el.classList.contains('nav-button') && !el.classList.contains('nav-hub')
+            && !el.classList.contains('nav-feature-hidden')
             && el.style.display !== 'none';
     }
 

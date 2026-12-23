@@ -876,7 +876,7 @@
         }
         if (side === 'video') {
             // Land on the last-active video page and give it a real URL.
-            var active = document.querySelector('.video-nav .nav-button.active');
+            var active = document.querySelector('.video-nav .nav-button[data-video-page].active');
             navigate(active ? active.getAttribute('data-video-page') : DEFAULT_VIDEO_PAGE);
         } else if (onSharedVideoUrl()) {
             // a React page on its video view stays mounted when the side flips,
@@ -1071,7 +1071,7 @@
         // genuine page deep link re-asserts its URL against music's boot clobber;
         // the plain last-side-was-video case leaves the URL untouched (as before).
         if (bootSide === 'video' && !bootDetail && !onPlayerPath(BOOT_PATH)) {
-            var activeBtn = document.querySelector('.video-nav .nav-button.active');
+            var activeBtn = document.querySelector('.video-nav .nav-button[data-video-page].active');
             var initialPage = bootPage || bootShared || (activeBtn && activeBtn.getAttribute('data-video-page')) || DEFAULT_VIDEO_PAGE;
             setActiveNav(initialPage);
             var pagePath = buildPagePath(initialPage);

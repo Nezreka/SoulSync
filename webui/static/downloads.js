@@ -5712,6 +5712,10 @@ function _patchOverlayActive() {
 // ("Fetching full discography...") is said once, not kept (#2191)
 // opts.action = { label, page } or { label, run } gives the note one thing to
 // do, on the toast and in the panel
+// opts.duration is how long it stands, opts.onClose runs once when it leaves
+// (its clock, a click, a fourth toast): src/platform/undo.ts. such a toast is
+// never dropped as a repeat, somebody waits for it to close
+// true when it is on screen
 const _TOAST_MAX = 3;                       // more than this and the bell counts, the screen does not fill
 const _TOAST_MS = { success: 3800, info: 3800, warning: 6000, error: 8000 };
 
@@ -5719,12 +5723,14 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     const toastKey = `${type}:${message}`;
     const now = Date.now();
 
-    // Deduplication — suppress identical toasts within 5 seconds. one with a
-    // button is about something new (its Undo undoes this edit, not the last
-    // one), so it takes the standing one's place instead
+    // Deduplication — suppress identical toasts within 5 seconds. one somebody
+    // waits for (onClose) always stands. one with a button is about something
+    // new (its Undo undoes this edit, not the last one), so it takes the
+    // standing one's place instead
+    const onClose = opts && typeof opts.onClose === 'function' ? opts.onClose : null;
     const again = _recentToastKeys.has(toastKey) && now - _recentToastKeys.get(toastKey) < 5000;
-    if (again && !(opts && opts.action && opts.action.label)) return;
-    if (again) {
+    if (again && !onClose) {
+        if (!(opts && opts.action && opts.action.label)) return false;
         document.querySelectorAll('#toast-container .toast-compact').forEach((el) => {
             if (el.dataset.key === toastKey) _dismissToast(el);
         });
@@ -5748,7 +5754,7 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     }
 
     const container = document.getElementById('toast-container');
-    if (!container) return;
+    if (!container) return false;
 
     // up to three stand, newest nearest the bell. a fourth takes the oldest's
     // place: the count on the bell is what says there were more
@@ -5775,7 +5781,7 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     else if (helpSection) addButton('Learn more', () => { if (typeof navigateToDocsSection === 'function') navigateToDocsSection(helpSection); });
 
     // the line along the bottom is the time left. it stops while you point at it
-    const life = (_TOAST_MS[kind] || 3800) + (helpSection || action ? 1500 : 0);
+    const life = (opts && opts.duration) || (_TOAST_MS[kind] || 3800) + (helpSection || action ? 1500 : 0);
     const timer = document.createElement('span');
     timer.className = 'toast-compact-timer';
     timer.style.animationDuration = life + 'ms';
@@ -5789,16 +5795,19 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
         toast._fallback = setTimeout(() => _dismissToast(toast), life);
     });
     toast.onclick = () => _dismissToast(toast);
+    toast._onClose = onClose;
 
     container.appendChild(toast);
     requestAnimationFrame(() => toast.classList.add('toast-enter'));
     _notifState.currentToast = toast;
+    return true;
 }
 
 function _dismissToast(toast) {
     if (!toast || toast.classList.contains('toast-exit')) return;
     clearTimeout(toast._fallback);
     toast.classList.add('toast-exit');
+    if (toast._onClose) toast._onClose();
     setTimeout(() => { toast.remove(); }, 260);
     if (_notifState.currentToast === toast) _notifState.currentToast = null;
 }

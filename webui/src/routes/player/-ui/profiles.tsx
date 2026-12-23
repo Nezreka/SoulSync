@@ -324,6 +324,7 @@ export function ProfileChip({
   const signOut = async () => {
     let next: string | null = null;
     try {
+      await window.finishRemovals?.();
       const res = await fetch(appURL('/api/auth/logout'), { method: 'POST' });
       const body = (await res.json().catch(() => ({}))) as { logout_url?: unknown };
       // sign out at the auth proxy or the oidc provider too

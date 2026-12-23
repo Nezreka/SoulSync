@@ -361,7 +361,7 @@ describe('wishlist route', () => {
     expect(screen.getAllByText('Aphex Twin').length).toBeGreaterThan(0);
   });
 
-  it('removing an album confirms first, removing a track does not', async () => {
+  it('removing an album or a track asks nothing, and offers Undo', async () => {
     const calls: string[] = [];
     stubFetch();
     // capture POSTs on top of the standard stub
@@ -381,6 +381,7 @@ describe('wishlist route', () => {
       }),
     );
     window.showConfirmDialog = vi.fn(async () => true);
+    window.showToast = vi.fn();
     renderRoute();
 
     await waitFor(() => expect(document.querySelector('.wl-orb')).toBeTruthy());
@@ -388,15 +389,15 @@ describe('wishlist route', () => {
 
     fireEvent.click(screen.getByLabelText('Remove album SAW'));
     await waitFor(() => expect(calls.some((u) => u.includes('remove-album'))).toBe(true));
-    expect(window.showConfirmDialog).toHaveBeenCalled();
 
-    // Track removal is deliberately confirm-free, matching the vanilla handler.
-    const confirmCallsBefore = (window.showConfirmDialog as ReturnType<typeof vi.fn>).mock.calls
-      .length;
     fireEvent.click(screen.getByLabelText('Remove Xtal'));
     await waitFor(() => expect(calls.some((u) => u.includes('remove-track'))).toBe(true));
-    expect((window.showConfirmDialog as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
-      confirmCallsBefore,
+    expect(window.showConfirmDialog).not.toHaveBeenCalled();
+    expect(window.showToast).toHaveBeenCalledWith(
+      'Removed the track from the wishlist',
+      'success',
+      null,
+      expect.objectContaining({ action: expect.objectContaining({ label: 'Undo' }) }),
     );
   });
 
@@ -440,7 +441,7 @@ describe('wishlist route', () => {
     );
   });
 
-  it('declining the album confirm removes nothing', async () => {
+  it('Undo keeps the album, and nothing is sent', async () => {
     const calls: string[] = [];
     stubFetch();
     const base = globalThis.fetch as unknown as (
@@ -458,14 +459,23 @@ describe('wishlist route', () => {
         return base(i, init);
       }),
     );
-    window.showConfirmDialog = vi.fn(async () => false);
+    let undo: () => void = () => {};
+    window.showToast = vi.fn(
+      (_m: string, _t?: string, _h?: unknown, opts?: { action?: { run?: () => void } }) => {
+        undo = () => opts?.action?.run?.();
+        return true;
+      },
+    ) as never;
     renderRoute();
 
     await waitFor(() => expect(document.querySelector('.wl-orb')).toBeTruthy());
     fireEvent.click(document.querySelector('.wl-orb')!);
     fireEvent.click(screen.getByLabelText('Remove album SAW'));
 
-    await waitFor(() => expect(window.showConfirmDialog).toHaveBeenCalled());
+    await waitFor(() => expect(document.querySelector('.wl-orb')).toBeNull());
+    act(() => undo());
+    Reflect.deleteProperty(window, 'showToast');
+    await waitFor(() => expect(document.querySelector('.wl-orb')).toBeTruthy());
     expect(calls).toEqual([]);
   });
 
@@ -830,10 +840,15 @@ describe('wishlist route', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('1 track keeps failing');
 
     fireEvent.click(screen.getByText('Retry all now'));
-    await waitFor(() => expect(bulkCalls).toHaveLength(1));
-    // …and retries ONLY the stuck track, not the healthy one.
-    expect(bulkCalls[0].action).toBe('retry');
-    expect(bulkCalls[0].ids).toEqual(['Aphex Twin-SAW-Xtal']);
+    // …and searches ONLY for the stuck track, not the healthy one: its clock
+    // goes back, then it is queued. clearing the clock alone started nothing
+    await waitFor(() => expect(bulkCalls).toHaveLength(2));
+    expect(bulkCalls).toEqual([
+      { action: 'retry', ids: ['Aphex Twin-SAW-Xtal'] },
+      { action: 'grab', ids: ['Aphex Twin-SAW-Xtal'] },
+    ]);
+    // the only zone with stuck tracks doesn't repeat the banner's button
+    expect(document.querySelector('.wlp-zone-retry')).toBeNull();
   });
 
   it('a zone retries only its own stuck tracks, the panel only its artist', async () => {
@@ -875,14 +890,20 @@ describe('wishlist route', () => {
     expect(document.querySelector('.wlp-zone--hunting .wlp-zone-retry')).toBeNull();
 
     fireEvent.click(screen.getByText('Retry all 2'));
-    await waitFor(() => expect(bulkCalls).toHaveLength(1));
-    expect(bulkCalls[0]).toEqual({ action: 'retry', ids: ['Lost One-A-x', 'Lost Two-B-y'] });
+    await waitFor(() => expect(bulkCalls).toHaveLength(2));
+    expect(bulkCalls).toEqual([
+      { action: 'retry', ids: ['Lost One-A-x', 'Lost Two-B-y'] },
+      { action: 'grab', ids: ['Lost One-A-x', 'Lost Two-B-y'] },
+    ]);
 
     fireEvent.click(document.querySelector('[data-artist="Bad File"] .wl-orb')!);
     const panel = screen.getByRole('complementary', { name: 'Bad File on the wishlist' });
     fireEvent.click(within(panel).getByText('Retry now'));
-    await waitFor(() => expect(bulkCalls).toHaveLength(2));
-    expect(bulkCalls[1]).toEqual({ action: 'retry', ids: ['Bad File-C-z'] });
+    await waitFor(() => expect(bulkCalls).toHaveLength(4));
+    expect(bulkCalls.slice(2)).toEqual([
+      { action: 'retry', ids: ['Bad File-C-z'] },
+      { action: 'grab', ids: ['Bad File-C-z'] },
+    ]);
   });
 
   it('the list view splits into the same zones', async () => {
@@ -994,7 +1015,6 @@ describe('wishlist route', () => {
     fireEvent.click(document.querySelector('.wl-orb')!);
     fireEvent.click(screen.getByLabelText('Remove Aphex Twin from the wishlist'));
 
-    await waitFor(() => expect(window.showConfirmDialog).toHaveBeenCalled());
     await waitFor(() => expect(bulkCalls).toHaveLength(1));
     // Exact ids, one call — no per-album name matching.
     expect(bulkCalls[0]).toEqual({

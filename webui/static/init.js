@@ -950,8 +950,15 @@ async function submitLogin() {
     }
 }
 
+// something removed with its Undo still showing is sent before the profile
+// changes: the server takes it off the list of whoever is signed in by then
+async function pfFinishRemovals() {
+    try { if (window.finishRemovals) await window.finishRemovals(); } catch (e) { /* the toast said so */ }
+}
+
 async function soulsyncLogout() {
     let next = null;
+    await pfFinishRemovals();
     try {
         const res = await fetch('/api/auth/logout', { method: 'POST' });
         const data = await res.json().catch(() => ({}));
@@ -1793,6 +1800,7 @@ function showPinDialog(profile, mode = 'pin') {
         if (!secret || busy || lockTimer) return;
         busy = true;
         try {
+            await pfFinishRemovals();
             const res = await fetch('/api/profiles/select', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1928,6 +1936,7 @@ function pfReconnectSocket() {
 
 async function selectProfile(profileId) {
     _pfLastSelect = null;
+    await pfFinishRemovals();
     try {
         const res = await fetch('/api/profiles/select', {
             method: 'POST',
@@ -4935,6 +4944,13 @@ function initializeMobileNavigation() {
             touchDragged = true;
         }
     }, { passive: true });
+
+    // A drag that ends without a click must not latch either: the next click to
+    // come through here may be a page's tabs opening its nav button
+    // (nav-hubs.js), with no touchstart in the sidebar to clear it.
+    const settleTouch = () => setTimeout(() => { touchDragged = false; }, 400);
+    sidebar.addEventListener('touchend', settleTouch, { passive: true });
+    sidebar.addEventListener('touchcancel', settleTouch, { passive: true });
 
     sidebar.addEventListener('click', (event) => {
         if (!touchDragged) return;

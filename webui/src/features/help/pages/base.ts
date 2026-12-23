@@ -163,7 +163,7 @@ const A = {
   },
   backup: {
     id: 'dash-backup',
-    title: 'Backup Manager',
+    title: 'Backups',
     lede: 'Create, download and restore backups',
   },
   stats: {

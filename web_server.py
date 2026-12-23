@@ -27177,6 +27177,11 @@ _cfg_is(
 )
 app.register_blueprint(_bp_is())
 
+# what waits on a person, for the dashboard's list (api/attention.py)
+from api.attention import configure as _cfg_att, create_blueprint as _bp_att
+_cfg_att(get_database=get_database)
+app.register_blueprint(_bp_att())
+
 # sample studio: resolve track files with the same resolver playback uses, so
 # a track that plays can also be analyzed, previewed and chopped. warm=False
 # keeps librosa out of boot for people who never open the studio.

@@ -267,6 +267,23 @@
         width: 100%;
     }
 
+    /* a hub's tabs share the hamburger's row, right of it and as tall. */
+    .nav-hub-bar {
+        top: 16px;
+        left: 68px;
+        right: 12px;
+        max-width: calc(100% - 80px);
+        justify-content: flex-start;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .nav-hub-tab {
+        flex: none;
+        height: 34px;
+        padding: 0 12px;
+    }
+
     /* --- Phase 2: Dashboard --- */
 
     .dashboard-content {
