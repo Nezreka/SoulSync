@@ -29,7 +29,7 @@ import weakref
 import time
 import unicodedata
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional, Set
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set
 
 from utils.logging_config import get_logger
 
@@ -205,6 +205,68 @@ def _json_load(raw: Any) -> List[Any]:
         return []
 
 
+def _alone(name: str) -> Callable[..., Any]:
+    """sqlite3.Cursor's method, while nobody closes its connection"""
+    method = getattr(sqlite3.Cursor, name)
+
+    def step(self, *args: Any) -> Any:
+        with self.connection.using:
+            return method(self, *args)
+    return step
+
+
+class _Cursor(sqlite3.Cursor):
+    execute, executemany, executescript = map(_alone, ("execute", "executemany", "executescript"))
+    fetchone, fetchmany, fetchall = map(_alone, ("fetchone", "fetchmany", "fetchall"))
+    __next__, close = map(_alone, ("__next__", "close"))
+
+
+class _Connection(sqlite3.Connection):
+    """One thread's connection, that another may close (a restore does).
+
+    Never while a statement runs on it: python goes on with the closed one and
+    crashes, and the whole server with it. ``using`` is held for every step."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.using = threading.RLock()
+        self._cursors: "weakref.WeakSet[_Cursor]" = weakref.WeakSet()
+
+    def cursor(self, factory: Any = _Cursor) -> sqlite3.Cursor:
+        with self.using:
+            cursor = super().cursor(factory)
+            self._cursors.add(cursor)
+        return cursor
+
+    def execute(self, *args: Any) -> sqlite3.Cursor:
+        return self.cursor().execute(*args)
+
+    def executemany(self, *args: Any) -> sqlite3.Cursor:
+        return self.cursor().executemany(*args)
+
+    def executescript(self, *args: Any) -> sqlite3.Cursor:
+        return self.cursor().executescript(*args)
+
+    def commit(self) -> None:
+        with self.using:
+            super().commit()
+
+    def rollback(self) -> None:
+        with self.using:
+            super().rollback()
+
+    def __exit__(self, *exc: Any) -> Any:
+        with self.using:
+            return super().__exit__(*exc)
+
+    def close(self) -> None:
+        with self.using:
+            # one read half way would keep the file open
+            for cursor in list(self._cursors):
+                cursor.close()
+            super().close()
+
+
 class AudiobookDatabase:
     """Thin SQLite wrapper for the audiobook subsystem.
 
@@ -247,7 +309,7 @@ class AudiobookDatabase:
 
     def _open(self) -> sqlite3.Connection:
         # still one per thread; not tied to it so close_all() can close it
-        conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
+        conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False, factory=_Connection)
         conn.row_factory = sqlite3.Row
         # WAL so a long search pass writing rows never blocks the page
         # reading them. Same reason the rest of the app uses it.
