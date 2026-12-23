@@ -298,6 +298,17 @@ def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
                            source: Optional[str] = None,
                            create: bool = True,
                            id_names: Any = ()) -> Optional[int]:
+    """the artist a credit belongs to: the one it names, or the main artist of
+    an alias that files its music there (#2948)"""
+    from core.library2.alias_filing import filing_id
+    return filing_id(conn, _named_artist(conn, name, spotify_id=spotify_id, source=source,
+                                         create=create, id_names=id_names))
+
+
+def _named_artist(conn, name: str, *, spotify_id: Optional[str] = None,
+                  source: Optional[str] = None,
+                  create: bool = True,
+                  id_names: Any = ()) -> Optional[int]:
     """``create=False`` makes this a pure lookup: no id backfill, no INSERT,
     ``None`` when the artist has no catalogue row yet. ldp-02's discovery mode
     needs to ask "do we already have this artist?" on a plain GET without
@@ -1567,6 +1578,8 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
             if context.get('_monitor_album_extra') is True:
                 from core.library2.import_monitor import monitor_imported_extra
                 monitor_imported_extra(conn, track_id, context)
+            from core.library2.alias_filing import settle
+            settle(conn, artist_id)  # a file for a release an alias listed (#2948)
             conn.commit()
             # perf25-04: an artist/album born from a finished download is not
             # covered by the last precache run, so warm its artwork now instead

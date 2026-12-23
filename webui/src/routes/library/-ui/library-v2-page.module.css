@@ -3076,6 +3076,16 @@ button.statusWarn:disabled {
   opacity: 1;
 }
 
+.aliasModes {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.modal .aliasNextStep {
+  margin-top: 10px;
+}
+
 .aliasLinkButton {
   font-size: 10.5px;
   font-weight: 600;

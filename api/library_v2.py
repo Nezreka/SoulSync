@@ -2752,7 +2752,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 return _fail("Artist not found", 404)
             group = resolve_alias_group(conn, artist_id)
             rows = conn.execute(
-                f"SELECT id, name, image_url FROM lib2_artists "
+                f"SELECT id, name, image_url, files_under_main FROM lib2_artists "
                 f"WHERE id IN ({','.join('?' for _ in group)})",
                 tuple(group),
             ).fetchall()
@@ -2760,6 +2760,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         members = [by_id[i] for i in group if i in by_id]
         for m in members:
             _apply_artwork_urls(m, "artist")
+            m["music_moved"] = bool(m.pop("files_under_main", 0))
         return jsonify({
             "success": True,
             "canonical_artist_id": group[0],
@@ -2771,28 +2772,43 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         """§40: mark ``artist_id`` as an alias of another artist row — the same
         real artist under a different, unlinked provider identity. Body
         ``{"alias_of": <artist_id>}``. Both rows keep their own albums/tracks
-        (soft link); see docs/library-v2.md §24."""
+        (soft link); see docs/library-v2.md §24.
+
+        ``"move_music": true`` (#2948): the alias's albums go to that artist,
+        and so does everything that comes in under its name from now on. No
+        file is touched: ``moved_albums`` says how many a Retag and an
+        Organize of the artist would bring in line. Unlinking undoes it."""
         body = request.get_json(silent=True) or {}
         try:
             alias_of = int(body.get("alias_of"))
         except (TypeError, ValueError):
             return _fail("alias_of must be an integer artist id")
+        from core.library2.alias_filing import file_under_main
         from core.library2.artist_aliases import AliasLinkError, link_artist_alias
+        moved = None
         with closing(_conn()) as conn:
             try:
                 link_artist_alias(conn, artist_id, alias_of)
+                if body.get("move_music") is True:
+                    moved = file_under_main(conn, artist_id)["albums"]
             except AliasLinkError as exc:
+                conn.rollback()
                 return _fail(str(exc), exc.status)
             conn.commit()
+        if moved is not None:
+            from core.imports.library_names import clear_cache
+            clear_cache()  # the next import already asks the new way
         return jsonify({
             "success": True,
             "artist_id": artist_id,
             "canonical_artist_id": alias_of,
+            "moved_albums": moved,
         })
 
     @_route("/api/library/v2/artists/<int:artist_id>/link-alias", methods=["DELETE"])
     def lib2_unlink_artist_alias(artist_id):
-        """§40: detach ``artist_id`` from its canonical artist, if any."""
+        """§40: detach ``artist_id`` from its canonical artist, if any. Music
+        that was moved for it (#2948) comes back to it."""
         from core.library2.artist_aliases import AliasLinkError, unlink_artist_alias
         with closing(_conn()) as conn:
             try:
@@ -2800,6 +2816,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             except AliasLinkError as exc:
                 return _fail(str(exc), exc.status)
             conn.commit()
+        from core.imports.library_names import clear_cache
+        clear_cache()
         return jsonify({"success": True, "artist_id": artist_id})
 
     _tracklist_resolves: set = set()

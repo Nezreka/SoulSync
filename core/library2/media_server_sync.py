@@ -322,6 +322,8 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
     already did it with more knowledge -- an import that carries a release id
     and has decided this is a different release of the same name (#1299).
     """
+    from core.library2.alias_filing import filing_id
+    artist_id = filing_id(cursor, artist_id)  # the server still says the alias's name (#2948)
     mapped_id = resolve_mapping(cursor, "album", server_source, server_id)
     row = ((mapped_id,) if mapped_id is not None else cursor.execute(
         "SELECT id FROM lib2_albums WHERE server_source=? AND server_id=? AND (? OR"
