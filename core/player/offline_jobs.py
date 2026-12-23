@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from core import child_processes
 from core.player import offline_catalog as C
 from core.player import offline_store as S
 from core.player.playable import Refused
@@ -558,7 +559,7 @@ def _ffmpeg(cmd: List[str], duration: float, progress: Callable[[float], None]) 
     from core.player import hwaccel
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL,  # noqa: S603 - our own argv
-                                text=True, errors="replace")
+                                text=True, errors="replace", env=child_processes.env())
         hwaccel.lower_priority(proc.pid)
         last = 0.0
         assert proc.stdout is not None

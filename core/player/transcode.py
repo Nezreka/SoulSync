@@ -30,6 +30,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from core import child_processes
 from utils.logging_config import get_logger
 
 logger = get_logger("player.transcode")
@@ -826,7 +827,7 @@ class _Run:
         err_file = tempfile.TemporaryFile()
         try:
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err_file,  # noqa: S603 - our own argv
-                                    stdin=subprocess.DEVNULL, bufsize=0)
+                                    stdin=subprocess.DEVNULL, bufsize=0, env=child_processes.env())
         except Exception:  # noqa: BLE001 - no retry either: the stream ends
             err_file.close()
             logger.exception("couldn't start the retry on %s", what)
@@ -1012,7 +1013,7 @@ def stream(cmd: Any, owner: Optional[str] = None, preview: bool = False) -> Iter
         argv, progress = _progress_file(list(argv))
         err_file = tempfile.TemporaryFile()
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err_file,  # noqa: S603 - our own argv
-                                stdin=subprocess.DEVNULL, bufsize=0)
+                                stdin=subprocess.DEVNULL, bufsize=0, env=child_processes.env())
     except Exception:
         _slots.release()
         if err_file is not None:

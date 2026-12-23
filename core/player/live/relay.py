@@ -34,6 +34,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from core import child_processes
 from utils.logging_config import get_logger
 
 logger = get_logger("player.live.relay")
@@ -350,7 +351,7 @@ class LiveRelaySupervisor:
         # never logged by us; ffmpeg's lines are read back sanitized
         log = open(os.path.join(work_dir, "ffmpeg.log"), "wb")  # noqa: SIM115 - the process owns it
         try:
-            return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log)
+            return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log, env=child_processes.env())
         finally:
             log.close()
 

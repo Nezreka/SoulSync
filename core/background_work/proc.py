@@ -21,6 +21,7 @@ import threading
 import time
 from typing import Any, Callable, List, Optional, Sequence
 
+from core import child_processes
 from utils.logging_config import get_logger
 
 from .governor import HEAVY, get_governor
@@ -58,7 +59,7 @@ def _wants_cancel(cancel: Callable[[], bool]) -> bool:
         return False
 
 
-def _why(gov: Any, cost: str) -> str:
+def why_paused(gov: Any, cost: str) -> str:
     try:
         return str(gov.gate_reason(cost) or "paused")
     except Exception:  # noqa: BLE001 - a fake governor, or none
@@ -80,7 +81,8 @@ def run(cmd: Sequence[str], *, job: str, cost: str = HEAVY, timeout: Optional[fl
     if os.name == "nt":  # windows has no nice: its idle priority class instead
         extra["creationflags"] = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
     proc = subprocess.Popen(list(cmd), stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,  # noqa: S603 - our own argv
-                            stdout=stdout, stderr=stderr, **extra)
+                            stdout=stdout, stderr=stderr, env=child_processes.env(), **extra)
+    child_processes.goes_first(proc.pid)
     gov.register(job, proc.pid, cost)
     out: List[Any] = [None, None]
     err: List[BaseException] = []
@@ -116,7 +118,7 @@ def run(cmd: Sequence[str], *, job: str, cost: str = HEAVY, timeout: Optional[fl
                     warned = True
                     logger.warning("%s: its ffmpeg has been paused %.0f min (%s), it ends at %.0f min "
                                    "and the file is left for later", job, parked / 60,
-                                   _why(gov, cost), max_suspended / 60)
+                                   why_paused(gov, cost), max_suspended / 60)
                 if parked >= max_suspended and t.is_alive():
                     proc.kill()
                     t.join(5)

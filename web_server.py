@@ -28879,7 +28879,8 @@ def start_runtime_services():
             logger.warning("discord status not started: %s", e)
 
         # folders a killed server left in the temp folder
-        from core import temp_leftovers
+        from core import child_processes, temp_leftovers
+        child_processes.end_leftovers()
         temp_leftovers.start()
 
         # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)

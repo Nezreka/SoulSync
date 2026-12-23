@@ -183,6 +183,14 @@ from flask_socketio import SocketIO, join_room, leave_room
 # passed alone and failed together.
 import core.settings  # noqa: E402,F401
 
+# the server ends programs that a killed one left running, whatever computer
+# it's on. in the tests it sees none at all: a mistake in it, made on purpose
+# to see a test fail, ended nearly every program on Boulder's PC. its own tests
+# name the ones they started (tests/test_child_processes_2980.py).
+import core.child_processes  # noqa: E402
+
+core.child_processes._programs = lambda: []
+
 
 @pytest.fixture(autouse=True)
 def _games_saves_in_a_temp_folder(tmp_path_factory, monkeypatch):

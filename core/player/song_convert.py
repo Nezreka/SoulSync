@@ -49,6 +49,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from core import child_processes
 from utils.logging_config import get_logger
 
 logger = get_logger("player.song_convert")
@@ -546,7 +547,8 @@ def _run_nice(cmd: list[str], timeout: float):
                               timeout=timeout, stdin=subprocess.DEVNULL)
     from core.player import hwaccel
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,  # noqa: S603
-                            stdin=subprocess.DEVNULL, text=True, errors="replace")
+                            stdin=subprocess.DEVNULL, text=True, errors="replace",
+                            env=child_processes.env())
     hwaccel.lower_priority(proc.pid)
     try:
         out, err = proc.communicate(timeout=timeout)
