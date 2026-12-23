@@ -8,6 +8,8 @@
  * profile's own seeds and its first recommendations are built right away.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface StarterPick {
   name: string;
   deezer_id: string | null;
@@ -79,7 +81,11 @@ export async function fetchPickerArtists(params: {
   if (params.query) qs.set('q', params.query);
   else qs.set('genre', String(params.genre ?? 0));
   const res = await fetch(`/api/discover/starter/artists?${qs.toString()}`);
-  if (!res.ok) throw new Error('Could not load artists');
+  if (!res.ok) {
+    throw new Error(
+      i18nT('discover.starter.loadArtistsFailed', { defaultValue: 'Could not load artists' }),
+    );
+  }
   const data = (await res.json()) as PickerPayload;
   return { artists: data.artists ?? [], genres: data.genres ?? [] };
 }
@@ -99,7 +105,12 @@ export async function savePicks(artists: StarterPick[]): Promise<SavePicksResult
   });
   const data = (await res.json().catch(() => null)) as SavePicksResult | null;
   if (!res.ok || !data || !data.success) {
-    return { success: false, error: data?.error || 'Could not save your picks' };
+    return {
+      success: false,
+      error:
+        data?.error ||
+        i18nT('discover.starter.savePicksFailed', { defaultValue: 'Could not save your picks' }),
+    };
   }
   return data;
 }
@@ -121,25 +132,40 @@ export function starterOffers(status: StarterStatus): StarterOffer[] {
   const offers: StarterOffer[] = [
     {
       id: 'pick',
-      title: 'Pick artists you love',
-      detail: `Choose ${MIN_PICKS} or more and get picks right away`,
+      title: i18nT('discover.starter.offerPickTitle', { defaultValue: 'Pick artists you love' }),
+      detail: i18nT('discover.starter.offerPickDetail', {
+        count: MIN_PICKS,
+        defaultValue: 'Choose {{count}} or more and get picks right away',
+      }),
     },
   ];
   if (!status.connections?.listenbrainz) {
     offers.push({
       id: 'listenbrainz',
-      title: 'Connect ListenBrainz',
-      detail: 'Bring your listening history',
+      title: i18nT('discover.starter.offerListenbrainzTitle', {
+        defaultValue: 'Connect ListenBrainz',
+      }),
+      detail: i18nT('discover.starter.offerListenbrainzDetail', {
+        defaultValue: 'Bring your listening history',
+      }),
     });
   }
   if (!status.connections?.lastfm) {
-    offers.push({ id: 'lastfm', title: 'Connect Last.fm', detail: 'Bring your scrobbles' });
+    offers.push({
+      id: 'lastfm',
+      title: i18nT('discover.starter.offerLastfmTitle', { defaultValue: 'Connect Last.fm' }),
+      detail: i18nT('discover.starter.offerLastfmDetail', { defaultValue: 'Bring your scrobbles' }),
+    });
   }
   if (status.spotify_import?.available) {
     offers.push({
       id: 'spotify',
-      title: 'Import Spotify history',
-      detail: 'From your Spotify data download',
+      title: i18nT('discover.starter.offerSpotifyTitle', {
+        defaultValue: 'Import Spotify history',
+      }),
+      detail: i18nT('discover.starter.offerSpotifyDetail', {
+        defaultValue: 'From your Spotify data download',
+      }),
       href: status.spotify_import.href,
     });
   }
@@ -148,9 +174,19 @@ export function starterOffers(status: StarterStatus): StarterOffer[] {
 
 /** "3 more to go" / "Ready" for the picker footer. */
 export function pickProgressLabel(count: number): string {
-  if (count >= MIN_PICKS) return `${count} picked`;
+  if (count >= MIN_PICKS) {
+    return i18nT('discover.starter.pickedCount', {
+      count,
+      defaultValue: '{{count}} picked',
+    });
+  }
   const left = MIN_PICKS - count;
-  return `${count} of ${MIN_PICKS} · ${left} more to go`;
+  return i18nT('discover.starter.picksNeeded', {
+    defaultValue: '{{count}} of {{total}} · {{left}} more to go',
+    count,
+    total: MIN_PICKS,
+    left,
+  });
 }
 
 export function canSavePicks(count: number): boolean {
@@ -173,8 +209,14 @@ export function togglePick(selected: StarterPick[], pick: StarterPick): StarterP
 /** The banner's line while the first picks are being built, or null. */
 export function buildLine(build: StarterBuild | null | undefined): string | null {
   if (!build || build.state !== 'running') return null;
-  if (!build.total) return 'Building your first picks…';
-  return `Building your first picks · ${Math.min(build.done, build.total)} of ${build.total} artists`;
+  if (!build.total) {
+    return i18nT('discover.starter.buildingPicks', { defaultValue: 'Building your first picks…' });
+  }
+  return i18nT('discover.starter.buildingPicksProgress', {
+    defaultValue: 'Building your first picks · {{done}} of {{total}} artists',
+    done: Math.min(build.done, build.total),
+    total: build.total,
+  });
 }
 
 /** How full the seed meter is, 0..1. */

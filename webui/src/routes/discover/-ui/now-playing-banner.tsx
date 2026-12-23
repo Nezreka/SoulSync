@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 /**
  * a slim live banner for whatever soulsync is playing right now, with the one
  * thing you'd want from it on discover: more like this. it follows the media
@@ -67,11 +69,15 @@ export interface NowPlayingBannerProps {
 }
 
 export function NowPlayingBanner({ state, onMoreLikeThis, artistHref }: NowPlayingBannerProps) {
+  const { t } = useTranslation();
   const { track, playing } = state;
   if (!track) return null;
   const art = track.image_url || null;
   return (
-    <section className={`dsc-now${playing ? ' playing' : ''}`} aria-label="Now playing">
+    <section
+      className={`dsc-now${playing ? ' playing' : ''}`}
+      aria-label={t('discover.nowPlaying.nowPlaying', { defaultValue: 'Now playing' })}
+    >
       {art ? (
         <div
           className="dsc-now-wash"
@@ -92,7 +98,9 @@ export function NowPlayingBanner({ state, onMoreLikeThis, artistHref }: NowPlayi
             <span />
             <span />
           </span>
-          {playing ? 'Now playing' : 'Paused'}
+          {playing
+            ? t('discover.nowPlaying.nowPlaying', { defaultValue: 'Now playing' })
+            : t('discover.nowPlaying.paused', { defaultValue: 'Paused' })}
         </span>
         <span className="dsc-now-title">{cleanTitle(track.title)}</span>
         {track.artist ? (
@@ -107,7 +115,7 @@ export function NowPlayingBanner({ state, onMoreLikeThis, artistHref }: NowPlayi
       </div>
       {track.artist_id ? (
         <button type="button" className="dsc-pulse-btn" onClick={() => onMoreLikeThis(track)}>
-          More like this
+          {t('discover.nowPlaying.moreLikeThis', { defaultValue: 'More like this' })}
         </button>
       ) : null}
     </section>

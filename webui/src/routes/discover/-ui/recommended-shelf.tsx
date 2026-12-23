@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import type { DiscoverSectionId } from '../-discover.layout';
@@ -9,8 +10,6 @@ import {
   recommendedCard,
   recommendedVisible,
   recWatchlistClickable,
-  REC_WATCH_ADD_LABEL,
-  REC_WATCH_ON_LABEL,
   RECOMMENDED_SECTIONS,
 } from '../-discover.recommended';
 import { DiscoverSection } from './discover-section';
@@ -48,16 +47,39 @@ export interface RecommendedShelfProps {
 
 const TITLES: Record<RecommendedKind, { title: string; subtitle: string }> = {
   recommended: {
-    title: "Artists You'll Like",
-    subtitle: 'Similar to whole shelves of your library — not yet on your watchlist',
+    get title() {
+      return i18nT('discover.recommendedShelf.recommendedTitle', {
+        defaultValue: "Artists You'll Like",
+      });
+    },
+    get subtitle() {
+      return i18nT('discover.recommendedShelf.recommendedSub', {
+        defaultValue: 'Similar to whole shelves of your library — not yet on your watchlist',
+      });
+    },
   },
   listening: {
-    title: 'Based On Your Listening',
-    subtitle: "Artists you'd love — ranked from who you actually play the most",
+    get title() {
+      return i18nT('discover.recommendedShelf.listeningTitle', {
+        defaultValue: 'Based On Your Listening',
+      });
+    },
+    get subtitle() {
+      return i18nT('discover.recommendedShelf.listeningSub', {
+        defaultValue: "Artists you'd love — ranked from who you actually play the most",
+      });
+    },
   },
   further: {
-    title: 'Further Out',
-    subtitle: 'A step past your recommendations: who they sound like. The dial sets how far',
+    get title() {
+      return i18nT('discover.recommendedShelf.furtherTitle', { defaultValue: 'Further Out' });
+    },
+    get subtitle() {
+      return i18nT('discover.recommendedShelf.furtherSub', {
+        defaultValue:
+          'A step past your recommendations: who they sound like. The dial sets how far',
+      });
+    },
   },
 };
 
@@ -78,6 +100,7 @@ export function RecommendedShelf({
   onAddToWatchlist,
   onViewAll,
 }: RecommendedShelfProps) {
+  const { t } = useTranslation();
   const visible = recommendedVisible(artists);
   const def = RECOMMENDED_SECTIONS[kind];
   const copy = TITLES[kind];
@@ -97,7 +120,7 @@ export function RecommendedShelf({
             className="btn btn--sm btn--secondary ya-header-btn ya-viewall-btn"
             onClick={onViewAll}
           >
-            <span>View All</span>
+            <span>{t('discover.recommendedShelf.viewAll', { defaultValue: 'View All' })}</span>
             <svg
               width="12"
               height="12"
@@ -149,6 +172,7 @@ function RecommendedMiniCard({
   buildDetailPath,
   onAddToWatchlist,
 }: RecommendedMiniCardProps) {
+  const { t } = useTranslation();
   // A broken image must fall back, not leave a hole. The vanilla does this with
   // an inline onerror that rewrites the parent; state is the React equivalent.
   const [broken, setBroken] = useState(false);
@@ -209,8 +233,20 @@ function RecommendedMiniCard({
           }
           data-artist-id={card.artistId}
           data-artist-name={card.artistName}
-          title={watching ? 'On watchlist' : 'Add to watchlist'}
-          aria-label={watching ? 'On watchlist' : 'Add to watchlist'}
+          title={
+            watching
+              ? t('discover.recommendedShelf.onWatchlist', { defaultValue: 'On watchlist' })
+              : t('discover.recommendedShelf.addToWatchlist', {
+                  defaultValue: 'Add to watchlist',
+                })
+          }
+          aria-label={
+            watching
+              ? t('discover.recommendedShelf.onWatchlist', { defaultValue: 'On watchlist' })
+              : t('discover.recommendedShelf.addToWatchlist', {
+                  defaultValue: 'Add to watchlist',
+                })
+          }
           // A card with neither an id nor a name cannot be watched — the request
           // would have nothing to identify.
           disabled={!clickable || watching}
@@ -230,7 +266,13 @@ function RecommendedMiniCard({
             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
             <circle cx="12" cy="12" r="3" />
           </svg>
-          <span className="sr-only">{watching ? REC_WATCH_ON_LABEL : REC_WATCH_ADD_LABEL}</span>
+          <span className="sr-only">
+            {watching
+              ? t('discover.recommendedShelf.watchingSr', { defaultValue: 'Watching' })
+              : t('discover.recommendedShelf.addWatchlistSr', {
+                  defaultValue: 'Add to Watchlist',
+                })}
+          </span>
         </button>
       ) : null}
       {card.feedbackEntity.name ? (

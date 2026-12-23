@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import type { YourArtist } from '../-discover.your-artists';
@@ -59,10 +60,11 @@ export function YourArtistsShelf({
   onOpenInfo,
   onToggleWatchlist,
 }: YourArtistsShelfProps) {
+  const { t } = useTranslation();
   return (
     <DiscoverSection
       id="your-artists-section"
-      title="Your Artists"
+      title={t('discover.yourArtists.title', { defaultValue: 'Your Artists' })}
       subtitle={subtitle}
       count={artists.length}
       loaded={loaded}
@@ -72,8 +74,12 @@ export function YourArtistsShelf({
             type="button"
             className="btn btn--sm btn--secondary ya-header-btn ya-refresh-btn"
             id="your-artists-refresh-btn"
-            title="Refresh from services"
-            aria-label="Refresh from services"
+            title={t('discover.yourArtists.refreshServices', {
+              defaultValue: 'Refresh from services',
+            })}
+            aria-label={t('discover.yourArtists.refreshServices', {
+              defaultValue: 'Refresh from services',
+            })}
             disabled={refreshing}
             onClick={onRefresh}
           >
@@ -82,8 +88,12 @@ export function YourArtistsShelf({
           <button
             type="button"
             className="btn btn--sm btn--secondary ya-header-btn ya-settings-btn"
-            title="Configure sources"
-            aria-label="Configure sources"
+            title={t('discover.yourArtists.configureSources', {
+              defaultValue: 'Configure sources',
+            })}
+            aria-label={t('discover.yourArtists.configureSources', {
+              defaultValue: 'Configure sources',
+            })}
             onClick={onConfigureSources}
           >
             <GearIcon />
@@ -93,7 +103,7 @@ export function YourArtistsShelf({
             className="btn btn--sm btn--secondary ya-header-btn ya-viewall-btn"
             onClick={onViewAll}
           >
-            <span>View All</span>
+            <span>{t('discover.yourArtists.viewAll', { defaultValue: 'View All' })}</span>
             <ArrowIcon />
           </button>
         </>
@@ -130,6 +140,7 @@ export function YourArtistCard({
   onOpenInfo,
   onToggleWatchlist,
 }: YourArtistCardProps) {
+  const { t } = useTranslation();
   const [imageFailed, setImageFailed] = useState(false);
   const [triedDeezer, setTriedDeezer] = useState(false);
   const detail = pickArtistDetailSource(artist);
@@ -210,7 +221,10 @@ export function YourArtistCard({
                 key={s}
                 className="ya-origin-dot"
                 style={{ background: sourceColor(s) }}
-                title={`From ${s}`}
+                title={t('discover.yourArtists.fromService', {
+                  defaultValue: 'From {{service}}',
+                  service: s,
+                })}
               />
             ))}
           </div>

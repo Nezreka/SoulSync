@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { DiscoverMix } from './-discover.mixes';
 
 import { fetchDecadeTracks } from './-discover.api';
@@ -153,22 +155,40 @@ export function useMixModal(
 
   const downloadSelection = useCallback((): DownloadSelectionResult => {
     if (selected.length === 0) {
-      return { kind: 'none-selected', toast: 'Select at least one track first', level: 'info' };
+      return {
+        kind: 'none-selected',
+        toast: i18nT('discover.mixes.selectTrackFirst', {
+          defaultValue: 'Select at least one track first',
+        }),
+        level: 'info',
+      };
     }
     const all = tracks ?? [];
     const subset = selected
       .map((i) => all[i] as Record<string, unknown> | undefined)
       .filter((t): t is Record<string, unknown> => Boolean(t));
     if (subset.length === 0) {
-      return { kind: 'stale', toast: 'Selected tracks are no longer available', level: 'error' };
+      return {
+        kind: 'stale',
+        toast: i18nT('discover.mixes.selectedUnavailable', {
+          defaultValue: 'Selected tracks are no longer available',
+        }),
+        level: 'error',
+      };
     }
     const idBase = mix?.syncKey || mix?.key || 'discover_selected';
+    const nameBase =
+      mix?.title || i18nT('discover.mixes.playlistFallbackName', { defaultValue: 'Playlist' });
     return {
       kind: 'ok',
       // Unique so a subset download never collides with the whole-playlist
       // download's state, which stays keyed by the playlist's own id (4818).
       virtualId: `${idBase}_sel_${Date.now()}`,
-      name: `${mix?.title || 'Playlist'} (${subset.length} selected)`,
+      name: i18nT('discover.mixes.selectedDownloadName', {
+        count: subset.length,
+        defaultValue: '{{name}} ({{count}} selected)',
+        name: nameBase,
+      }),
       tracks: subset.map((t) => discoverTrackToSpotifyShape(t as never)),
     };
   }, [selected, tracks, mix]);

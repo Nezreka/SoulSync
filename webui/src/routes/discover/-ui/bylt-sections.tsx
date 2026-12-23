@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
+import { useTranslation } from '@/i18n';
 
 import type { ByltSection, ByltTrack } from '../-discover.bylt';
 
@@ -14,7 +15,6 @@ import {
   byltTracks,
   byltUnavailableNote,
   BYLT_CONTAINER_ID,
-  BYLT_SUBTITLE,
 } from '../-discover.bylt';
 import { FeedbackMenu } from './feedback-menu';
 
@@ -110,6 +110,7 @@ function ByltShelf({
   section: ByltSection;
   idx: number;
 } & Omit<ByltSectionsProps, 'sections' | 'statusNote' | 'historyNote'>) {
+  const { t } = useTranslation();
   const [headBroken, setHeadBroken] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const tracks = byltTracks(section);
@@ -136,7 +137,9 @@ function ByltShelf({
           <div>
             {/* The eyebrow sits ABOVE the title, and the title is an h3 —
                 these shelves are sub-sections, not peers of the page's h2s. */}
-            <div className="discover-section-subtitle">{BYLT_SUBTITLE}</div>
+            <div className="discover-section-subtitle">
+              {t('discover.byltSections.subtitle', { defaultValue: 'Because you listen to' })}
+            </div>
             <h3 className="discover-section-title" id={titleId}>
               {section.artist_name}
             </h3>
@@ -153,7 +156,7 @@ function ByltShelf({
                 className="btn btn--sm btn--secondary"
                 onClick={() => onPlayShelf(section)}
               >
-                ▶ Play what I own
+                {t('discover.byltSections.playOwned', { defaultValue: '▶ Play what I own' })}
               </button>
             ) : null}
             {onDownloadShelf ? (
@@ -162,7 +165,7 @@ function ByltShelf({
                 className="btn btn--sm btn--secondary"
                 onClick={() => onDownloadShelf(section)}
               >
-                Download shelf
+                {t('discover.byltSections.downloadShelf', { defaultValue: 'Download shelf' })}
               </button>
             ) : null}
           </div>
@@ -178,7 +181,12 @@ function ByltShelf({
       {byltIsInsufficient(section) ? (
         // Not enough evidence for a shelf. Say so; do not leave one card
         // consuming a full shelf's height, and do not pad it with filler.
-        <p className="bylt-insufficient">Not enough to recommend from {section.artist_name} yet.</p>
+        <p className="bylt-insufficient">
+          {t('discover.byltSections.insufficient', {
+            defaultValue: 'Not enough to recommend from {{artist}} yet.',
+            artist: section.artist_name,
+          })}
+        </p>
       ) : (
         <ul className="bylt-track-list" id={byltCarouselId(idx)}>
           {visibleTracks.map((track, i) => (
@@ -205,7 +213,12 @@ function ByltShelf({
           aria-controls={byltCarouselId(idx)}
           onClick={() => setExpanded((value) => !value)}
         >
-          {expanded ? 'Show less' : `View all ${tracks.length} tracks`}
+          {expanded
+            ? t('discover.byltSections.showLess', { defaultValue: 'Show less' })
+            : t('discover.byltSections.viewAll', {
+                count: tracks.length,
+                defaultValue: 'View all {{count}} tracks',
+              })}
         </button>
       ) : null}
     </section>
@@ -233,11 +246,18 @@ function ByltTrackRow({
   onDownloadTrack?: (track: ByltTrack, section: ByltSection) => void;
   onOpenAlbum?: (track: ByltTrack, section: ByltSection) => void;
 }) {
+  const { t } = useTranslation();
   const [broken, setBroken] = useState(false);
   const [hidden, setHidden] = useState(false);
   const row = byltRow(track, index);
   const showImage = Boolean(row.cover) && !broken;
-  const label = row.artist ? `${row.title} by ${row.artist}` : row.title;
+  const label = row.artist
+    ? t('discover.byltSections.trackBy', {
+        defaultValue: '{{title}} by {{artist}}',
+        title: row.title,
+        artist: row.artist,
+      })
+    : row.title;
 
   if (hidden) return null;
   return (
@@ -277,8 +297,13 @@ function ByltTrackRow({
       <span className="bylt-track-duration">{row.duration}</span>
 
       {row.owned ? (
-        <span className="bylt-track-owned" title="Already in your library">
-          In library
+        <span
+          className="bylt-track-owned"
+          title={t('discover.byltSections.alreadyInLibrary', {
+            defaultValue: 'Already in your library',
+          })}
+        >
+          {t('discover.byltSections.inLibrary', { defaultValue: 'In library' })}
         </span>
       ) : null}
 
@@ -287,7 +312,10 @@ function ByltTrackRow({
           <button
             type="button"
             className="btn btn--sm btn--secondary"
-            aria-label={`Play ${label}`}
+            aria-label={t('discover.byltSections.playTrack', {
+              defaultValue: 'Play {{name}}',
+              name: label,
+            })}
             disabled={pending}
             aria-busy={pending || undefined}
             onClick={() => onPlayTrack(track, section)}
@@ -304,20 +332,26 @@ function ByltTrackRow({
           <button
             type="button"
             className="btn btn--sm btn--secondary"
-            aria-label={`Download ${label}`}
+            aria-label={t('discover.byltSections.downloadTrack', {
+              defaultValue: 'Download {{name}}',
+              name: label,
+            })}
             onClick={() => onDownloadTrack(track, section)}
           >
-            Download
+            {t('discover.byltSections.download', { defaultValue: 'Download' })}
           </button>
         ) : null}
         {onOpenAlbum && row.album ? (
           <button
             type="button"
             className="btn btn--sm btn--secondary"
-            aria-label={`Open the album ${row.album}`}
+            aria-label={t('discover.byltSections.openAlbum', {
+              defaultValue: 'Open the album {{album}}',
+              album: row.album,
+            })}
             onClick={() => onOpenAlbum(track, section)}
           >
-            Album
+            {t('discover.byltSections.album', { defaultValue: 'Album' })}
           </button>
         ) : null}
         {row.title && row.artist ? (

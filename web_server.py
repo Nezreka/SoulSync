@@ -29473,6 +29473,7 @@ def _shell_language() -> str:
 
 
 _i18n_core.set_request_language_resolver(_shell_language)
+_i18n_core.set_request_config_resolver(_i18n_config_dir)
 
 
 @app.context_processor

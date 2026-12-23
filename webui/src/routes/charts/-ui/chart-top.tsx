@@ -1,14 +1,21 @@
 /** the top ten: the #1 large, then 2 to 10 as cards */
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { ChartRow } from '../-charts.api';
 
 import { Art, ChartSongActions, Move, Owned, moveTitle } from './chart-row';
 import s from './charts.module.css';
 
 function numberOneNote(top: ChartRow): string {
-  if (top.days_at_1 > 1) return `#1 for ${top.days_at_1} of the last 14 days`;
-  if (top.move === 'new') return 'New at #1 today';
-  return 'At #1 today';
+  if (top.days_at_1 > 1)
+    return i18nT('charts.top.numberOneDays', {
+      count: top.days_at_1,
+      defaultValue: '#1 for {{count}} of the last 14 days',
+    });
+  if (top.move === 'new')
+    return i18nT('charts.top.numberOneNew', { defaultValue: 'New at #1 today' });
+  return i18nT('charts.top.numberOneToday', { defaultValue: 'At #1 today' });
 }
 
 export function ChartHero({
@@ -20,8 +27,13 @@ export function ChartHero({
   kind: 'songs' | 'albums';
   onPlay?: () => void;
 }) {
+  const { t } = useTranslation();
   return (
-    <section className={s.hero} aria-label="Number one" data-chart-row={row.rank}>
+    <section
+      className={s.hero}
+      aria-label={t('charts.top.numberOneLabel', { defaultValue: 'Number one' })}
+      data-chart-row={row.rank}
+    >
       {row.image ? (
         <span
           className={s.heroGlow}
@@ -31,7 +43,7 @@ export function ChartHero({
       ) : null}
       <Art row={row} className={s.heroArt} onPlay={onPlay} lazy={false} />
       <div className={s.heroBody}>
-        <div className={s.heroRank}>No. 1</div>
+        <div className={s.heroRank}>{t('charts.top.rankOne', { defaultValue: 'No. 1' })}</div>
         <div className={s.heroTitle}>{row.title}</div>
         <div className={s.heroSub}>
           {row.artist}
@@ -44,8 +56,14 @@ export function ChartHero({
               <Move row={row} />
             </span>
           ) : null}
-          {row.owned === true ? <span className={s.factOwned}>In your library</span> : null}
-          {row.owned === false ? <span>Not in your library</span> : null}
+          {row.owned === true ? (
+            <span className={s.factOwned}>
+              {t('charts.row.inLibrary', { defaultValue: 'In your library' })}
+            </span>
+          ) : null}
+          {row.owned === false ? (
+            <span>{t('charts.top.notInLibrary', { defaultValue: 'Not in your library' })}</span>
+          ) : null}
         </div>
         {/* #2545: the #1 gets the same actions as every row */}
         {kind === 'songs' ? <ChartSongActions row={row} className={s.heroActions} /> : null}
@@ -63,9 +81,10 @@ export function ChartCards({
   kind: 'songs' | 'albums';
   onPlay?: (row: ChartRow) => void;
 }) {
+  const { t } = useTranslation();
   if (!rows.length) return null;
   return (
-    <ol className={s.cards} aria-label="2 to 10">
+    <ol className={s.cards} aria-label={t('charts.top.cardsLabel', { defaultValue: '2 to 10' })}>
       {rows.map((r) => (
         <li
           key={`${r.rank}:${r.title}`}

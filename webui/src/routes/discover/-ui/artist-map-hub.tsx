@@ -6,6 +6,8 @@
  * props.
  */
 
+import { useTranslation } from '@/i18n';
+
 export interface ArtistMapHubProps {
   onOpenWatchlist: () => void;
   onOpenGenre: () => void;
@@ -28,6 +30,7 @@ const ARROW = (
 );
 
 export function ArtistMapHub({ onOpenWatchlist, onOpenGenre, onOpenExplorer }: ArtistMapHubProps) {
+  const { t } = useTranslation();
   return (
     <div className="artmap-hub">
       <div className="artmap-hub-bg" />
@@ -53,8 +56,14 @@ export function ArtistMapHub({ onOpenWatchlist, onOpenGenre, onOpenExplorer }: A
             <line x1="14" y1="14" x2="18" y2="17" />
           </svg>
           <div>
-            <h2 className="artmap-hub-title">Artist Map</h2>
-            <p className="artmap-hub-subtitle">Explore the connections between your artists</p>
+            <h2 className="artmap-hub-title">
+              {t('discover.artistMap.hubTitle', { defaultValue: 'Artist Map' })}
+            </h2>
+            <p className="artmap-hub-subtitle">
+              {t('discover.artistMap.hubSubtitle', {
+                defaultValue: 'Explore the connections between your artists',
+              })}
+            </p>
           </div>
         </div>
         <div className="artmap-hub-cards">
@@ -72,8 +81,12 @@ export function ArtistMapHub({ onOpenWatchlist, onOpenGenre, onOpenExplorer }: A
               </svg>
             </div>
             <div className="artmap-hub-card-text">
-              <h3>Watchlist</h3>
-              <p>Your watched artists and their similar connections</p>
+              <h3>{t('discover.artistMap.hubWatchlist', { defaultValue: 'Watchlist' })}</h3>
+              <p>
+                {t('discover.artistMap.hubWatchlistDesc', {
+                  defaultValue: 'Your watched artists and their similar connections',
+                })}
+              </p>
             </div>
             {ARROW}
           </button>
@@ -93,8 +106,12 @@ export function ArtistMapHub({ onOpenWatchlist, onOpenGenre, onOpenExplorer }: A
               </svg>
             </div>
             <div className="artmap-hub-card-text">
-              <h3>Genres</h3>
-              <p>Artists clustered by genre across your library and cache</p>
+              <h3>{t('discover.artistMap.hubGenres', { defaultValue: 'Genres' })}</h3>
+              <p>
+                {t('discover.artistMap.hubGenresDesc', {
+                  defaultValue: 'Artists clustered by genre across your library and cache',
+                })}
+              </p>
             </div>
             {ARROW}
           </button>
@@ -115,8 +132,12 @@ export function ArtistMapHub({ onOpenWatchlist, onOpenGenre, onOpenExplorer }: A
               </svg>
             </div>
             <div className="artmap-hub-card-text">
-              <h3>Explorer</h3>
-              <p>Pick any artist and explore outward through their connections</p>
+              <h3>{t('discover.artistMap.hubExplorer', { defaultValue: 'Explorer' })}</h3>
+              <p>
+                {t('discover.artistMap.hubExplorerDesc', {
+                  defaultValue: 'Pick any artist and explore outward through their connections',
+                })}
+              </p>
             </div>
             {ARROW}
           </button>
@@ -138,6 +159,7 @@ export function ArtistWebHub({
 }: {
   onOpenLens: (lens: 'genre' | 'community' | 'discovery') => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="artmap-hub">
       <div className="artmap-hub-bg" />
@@ -163,8 +185,14 @@ export function ArtistWebHub({
             <line x1="12" y1="12" x2="19" y2="19" />
           </svg>
           <div>
-            <h2 className="artmap-hub-title">Artist Web</h2>
-            <p className="artmap-hub-subtitle">Your library as an interactive similarity graph</p>
+            <h2 className="artmap-hub-title">
+              {t('discover.artistWeb.title', { defaultValue: 'Artist Web' })}
+            </h2>
+            <p className="artmap-hub-subtitle">
+              {t('discover.artistWeb.hubSubtitle', {
+                defaultValue: 'Your library as an interactive similarity graph',
+              })}
+            </p>
           </div>
         </div>
         <div className="artmap-hub-cards">
@@ -191,8 +219,12 @@ export function ArtistWebHub({
               </svg>
             </div>
             <div className="artmap-hub-card-text">
-              <h3>Taste Map</h3>
-              <p>Every artist in your library, wired together by similarity</p>
+              <h3>{t('discover.artistWeb.hubTasteMap', { defaultValue: 'Taste Map' })}</h3>
+              <p>
+                {t('discover.artistWeb.hubTasteMapDesc', {
+                  defaultValue: 'Every artist in your library, wired together by similarity',
+                })}
+              </p>
             </div>
             {ARROW}
           </button>
@@ -215,8 +247,13 @@ export function ArtistWebHub({
               </svg>
             </div>
             <div className="artmap-hub-card-text">
-              <h3>Communities</h3>
-              <p>Your library's real scenes, found from who sounds alike — not genre tags</p>
+              <h3>{t('discover.artistWeb.hubCommunities', { defaultValue: 'Communities' })}</h3>
+              <p>
+                {t('discover.artistWeb.hubCommunitiesDesc', {
+                  defaultValue:
+                    "Your library's real scenes, found from who sounds alike — not genre tags",
+                })}
+              </p>
             </div>
             {ARROW}
           </button>
@@ -235,8 +272,12 @@ export function ArtistWebHub({
               </svg>
             </div>
             <div className="artmap-hub-card-text">
-              <h3>Discovery Web</h3>
-              <p>Artists you don't have yet, mapped from the ones you do</p>
+              <h3>{t('discover.artistWeb.hubDiscovery', { defaultValue: 'Discovery Web' })}</h3>
+              <p>
+                {t('discover.artistWeb.hubDiscoveryDesc', {
+                  defaultValue: "Artists you don't have yet, mapped from the ones you do",
+                })}
+              </p>
             </div>
             {ARROW}
           </button>

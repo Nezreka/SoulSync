@@ -15,6 +15,8 @@
  * operation logs — every call and every property assignment, in order.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import {
   type ArtMapIsland,
   type ArtMapNode,
@@ -249,7 +251,14 @@ export function artMapDrawNodeToBuffer(octx: Ctx, n: ArtMapNode, scale: number):
     octx.globalAlpha = 0.55 * mul;
     octx.font = `600 ${titleSize * 0.42}px system-ui, sans-serif`;
     octx.fillStyle = 'rgba(255,255,255,0.7)';
-    octx.fillText(`${n._count || 0} artists`, n.x, n.y + titleSize * 0.85);
+    octx.fillText(
+      i18nT('discover.artistMap.genreLabelCount', {
+        count: n._count || 0,
+        defaultValue: '{{count}} artists',
+      }),
+      n.x,
+      n.y + titleSize * 0.85,
+    );
     octx.globalAlpha = 1;
     return;
   }
@@ -961,11 +970,29 @@ export function artMapPerfReport(drawMs: number, fps: number) {
       fps,
     },
     lines: [
-      `nodes ${artMap.placed.length}   edges ${(artMap.edges || []).length}`,
-      `buffer ${oc ? oc.width + '×' + oc.height : '—'}   scale ${(artMap._bufferScale || 0).toFixed(3)}`,
-      `zoom ${artMap.zoom.toFixed(3)}`,
-      `rebuild ${(artMap._rebuildMs || 0).toFixed(1)}ms   draw ${drawMs.toFixed(1)}ms`,
-      `~${fps} fps (while interacting)`,
+      i18nT('discover.artistMap.perfNodesEdges', {
+        defaultValue: 'nodes {{nodes}}   edges {{edges}}',
+        nodes: artMap.placed.length,
+        edges: (artMap.edges || []).length,
+      }),
+      i18nT('discover.artistMap.perfBufferScale', {
+        defaultValue: 'buffer {{buffer}}   scale {{scale}}',
+        buffer: oc ? oc.width + '×' + oc.height : '—',
+        scale: (artMap._bufferScale || 0).toFixed(3),
+      }),
+      i18nT('discover.artistMap.perfZoom', {
+        defaultValue: 'zoom {{zoom}}',
+        zoom: artMap.zoom.toFixed(3),
+      }),
+      i18nT('discover.artistMap.perfRebuildDraw', {
+        defaultValue: 'rebuild {{rebuild}}ms   draw {{draw}}ms',
+        rebuild: (artMap._rebuildMs || 0).toFixed(1),
+        draw: drawMs.toFixed(1),
+      }),
+      i18nT('discover.artistMap.perfFps', {
+        defaultValue: '~{{fps}} fps (while interacting)',
+        fps,
+      }),
     ],
   };
 }

@@ -15,6 +15,7 @@ import s from '@/features/smart-playlists/smart-editor.module.css';
 import { fetchSmartOptions } from '@/features/smart-playlists/smart-playlists';
 import { SongRows } from '@/features/smart-playlists/song-rows';
 import { type Choice, TokenPicker } from '@/features/smart-playlists/token-picker';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import { whyLine } from '../-discover.explanation';
 import {
@@ -32,8 +33,10 @@ import {
   saveRecipe,
   SHARES,
   songsFrom,
+  spanText,
   suggestedMixName,
   WEEKDAYS,
+  weekdayLabel,
 } from '../-discover.recipes';
 import { fetchPickerArtists } from '../-discover.starter';
 import r from './recipe-editor.module.css';
@@ -54,7 +57,10 @@ async function anyArtist(term: string, signal: AbortSignal): Promise<Choice[]> {
   ]);
   const has = new Set(mine.map((c) => c.label.toLowerCase()));
   return [
-    ...mine.map((c) => ({ ...c, note: 'in your library' })),
+    ...mine.map((c) => ({
+      ...c,
+      note: i18nT('discover.recipes.inYourLibrary', { defaultValue: 'in your library' }),
+    })),
     ...theirs.artists.filter((a) => !has.has(a.name.toLowerCase())).map((a) => chips([a.name])[0]),
   ];
 }
@@ -64,7 +70,11 @@ async function askForMix(question: string, signal: AbortSignal): Promise<RecipeP
     JSON.parse(question) as Parameters<typeof previewRecipe>[0],
     signal,
   );
-  if (!answer.mix) throw new Error(answer.error || "Couldn't make a mix of that.");
+  if (!answer.mix)
+    throw new Error(
+      answer.error ||
+        i18nT('discover.recipes.previewFailed', { defaultValue: "Couldn't make a mix of that." }),
+    );
   return answer.mix;
 }
 
@@ -92,9 +102,18 @@ function usePreview(question: string) {
 /** what the filters had to give, in words */
 function loosened(mix: RecipePreview, form: RecipeForm): string {
   const said: Record<string, string> = {
-    year_range: `Nothing fits ${[form.yearFrom, form.yearTo].filter(Boolean).join(' to ') || 'those years'}, so the years are wider`,
-    tags: 'no song has those tags, so they don’t count',
-    genres: 'nothing in those genres, so they don’t count',
+    year_range: i18nT('discover.recipes.widerYears', {
+      years:
+        spanText(form.yearFrom, form.yearTo) ||
+        i18nT('discover.recipes.thoseYears', { defaultValue: 'those years' }),
+      defaultValue: 'Nothing fits {{years}}, so the years are wider',
+    }),
+    tags: i18nT('discover.recipes.noTags', {
+      defaultValue: 'no song has those tags, so they don’t count',
+    }),
+    genres: i18nT('discover.recipes.noGenres', {
+      defaultValue: 'nothing in those genres, so they don’t count',
+    }),
   };
   const text = mix.broadened
     .map((b) => said[b])
@@ -114,6 +133,7 @@ function Preview({
   draw?: string;
   onOthers: () => void;
 }) {
+  const { t } = useTranslation();
   const problem = recipeFormProblem(form);
   const asking = useMemo(() => {
     if (problem) return '';
@@ -132,7 +152,9 @@ function Preview({
   if (problem)
     return (
       <div className={s.nothing}>
-        <strong>Your songs show up here</strong>
+        <strong>
+          {t('discover.recipes.previewEmptyTitle', { defaultValue: 'Your songs show up here' })}
+        </strong>
         <span>{problem}</span>
       </div>
     );
@@ -141,49 +163,66 @@ function Preview({
       <div className={s.nothing} role="alert">
         <strong>{error.message}</strong>
         <button type="button" className={r.others} onClick={() => void again()}>
-          Try again
+          {t('discover.recipes.tryAgain', { defaultValue: 'Try again' })}
         </button>
       </div>
     );
-  if (!data) return <div className={s.nothing}>Putting it together…</div>;
+  if (!data)
+    return (
+      <div className={s.nothing}>
+        {t('discover.recipes.puttingTogether', { defaultValue: 'Putting it together…' })}
+      </div>
+    );
 
   const { tracks } = data;
-  const mine = tracks.filter((t) => t.owned).length;
+  const mine = tracks.filter((song) => song.owned).length;
   const note = loosened(data, form);
   return (
     <>
       <div className={s.previewHead} aria-busy={old}>
         <div>
           <strong>
-            {tracks.length} {tracks.length === 1 ? 'song' : 'songs'}
+            {t('discover.recipes.songCount', {
+              count: tracks.length,
+              defaultValue: '{{count}} songs',
+              defaultValue_one: '{{count}} song',
+            })}
           </strong>
           <span>
             {!tracks.length
               ? ''
               : mine === tracks.length
-                ? 'all yours'
+                ? t('discover.recipes.allYours', { defaultValue: 'all yours' })
                 : mine
-                  ? `${mine} yours, ${tracks.length - mine} new to you`
-                  : 'all new to you'}
+                  ? t('discover.recipes.someYours', {
+                      mine,
+                      fresh: tracks.length - mine,
+                      defaultValue: '{{mine}} yours, {{fresh}} new to you',
+                    })
+                  : t('discover.recipes.allNew', { defaultValue: 'all new to you' })}
           </span>
         </div>
         <div className={r.headButtons}>
           <button type="button" className={r.others} disabled={!tracks.length} onClick={onOthers}>
-            Show others
+            {t('discover.recipes.showOthers', { defaultValue: 'Show others' })}
           </button>
           <button
             type="button"
             className={s.play}
             disabled={!mine || old}
-            title={mine ? undefined : 'You have none of these yet'}
+            title={
+              mine
+                ? undefined
+                : t('discover.recipes.noneYet', { defaultValue: 'You have none of these yet' })
+            }
             onClick={() =>
               void playPlaylist(
-                tracks.map((t) => ({
-                  track_name: t.name,
-                  artist_name: t.artists[0]?.name,
-                  album_name: t.album?.name,
-                  image_url: t.album?.images?.[0]?.url,
-                  library_track_id: t.library_track_id,
+                tracks.map((song) => ({
+                  track_name: song.name,
+                  artist_name: song.artists[0]?.name,
+                  album_name: song.album?.name,
+                  image_url: song.album?.images?.[0]?.url,
+                  library_track_id: song.library_track_id,
                 })),
                 form.name || suggestedMixName(form),
               )
@@ -192,7 +231,7 @@ function Preview({
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M8 5.5v13l11-6.5z" />
             </svg>
-            Play
+            {t('discover.recipes.play', { defaultValue: 'Play' })}
           </button>
         </div>
       </div>
@@ -200,28 +239,35 @@ function Preview({
       {tracks.length ? (
         <SongRows
           old={old}
-          songs={tracks.map((t) => {
-            const who = t.artists.map((a) => a.name).join(', ');
-            const why = whyLine(t.why);
+          songs={tracks.map((song) => {
+            const who = song.artists.map((a) => a.name).join(', ');
+            const why = whyLine(song.why);
             return {
-              key: `${who}|${t.name}`,
-              title: t.name,
+              key: `${who}|${song.name}`,
+              title: song.name,
               line: why ? `${who} · ${why}` : who,
-              image: t.album?.images?.[0]?.url,
-              note: t.owned ? undefined : 'New',
+              image: song.album?.images?.[0]?.url,
+              note: song.owned ? undefined : t('discover.recipes.newSong', { defaultValue: 'New' }),
             };
           })}
         />
       ) : (
         <div className={s.nothing}>
-          <strong>Nothing fits yet</strong>
-          <span>Add another artist or genre, or loosen what narrows it down.</span>
+          <strong>{t('discover.recipes.nothingFits', { defaultValue: 'Nothing fits yet' })}</strong>
+          <span>
+            {t('discover.recipes.nothingFitsHint', {
+              defaultValue: 'Add another artist or genre, or loosen what narrows it down.',
+            })}
+          </span>
         </div>
       )}
       {tracks.length && tracks.length < form.length ? (
         <p className={r.note}>
-          That&apos;s all there is: one song per artist, and {tracks.length} artists fit. Add an
-          artist or a genre for more.
+          {t('discover.recipes.allThereIs', {
+            artists: tracks.length,
+            defaultValue:
+              "That's all there is: one song per artist, and {{artists}} artists fit. Add an artist or a genre for more.",
+          })}
         </p>
       ) : null}
     </>
@@ -239,24 +285,25 @@ function Range({
   to: string;
   onChange: (from: string, to: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <>
       <input
         type="number"
         inputMode="numeric"
         className={`${s.number} ${s.wide}`}
-        aria-label={`${label} from`}
-        placeholder="Any"
+        aria-label={t('discover.recipes.rangeFrom', { label, defaultValue: '{{label}} from' })}
+        placeholder={t('discover.recipes.anyPlaceholder', { defaultValue: 'Any' })}
         value={from}
         onChange={(e) => onChange(e.target.value, to)}
       />
-      <span className={s.quiet}>to</span>
+      <span className={s.quiet}>{t('discover.recipes.rangeBetween', { defaultValue: 'to' })}</span>
       <input
         type="number"
         inputMode="numeric"
         className={`${s.number} ${s.wide}`}
-        aria-label={`${label} to`}
-        placeholder="Any"
+        aria-label={t('discover.recipes.rangeTo', { label, defaultValue: '{{label}} to' })}
+        placeholder={t('discover.recipes.anyPlaceholder', { defaultValue: 'Any' })}
         value={to}
         onChange={(e) => onChange(from, e.target.value)}
       />
@@ -275,11 +322,16 @@ export function RecipeEditor({
   /** Saved or deleted: the caller refreshes the mixes. */
   onSaved: (message: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <DialogFrame
       open
       onOpenChange={(open) => !open && onClose()}
-      aria-label={editing ? 'Edit mix' : 'Build a mix'}
+      aria-label={
+        editing
+          ? t('discover.recipes.editTitle', { defaultValue: 'Edit mix' })
+          : t('discover.recipes.buildTitle', { defaultValue: 'Build a mix' })
+      }
       id="mix-editor"
       viewportClassName={s.back}
       className={s.dialog}
@@ -298,6 +350,7 @@ function Form({
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
+  const { t } = useTranslation();
   const id = useId();
   const [form, setForm] = useState<RecipeForm>(() =>
     editing ? formFromRecipe(editing.recipe, editing.sounds) : RECIPE_FORM_DEFAULTS,
@@ -358,11 +411,22 @@ function Form({
     const recipe = recipeFromForm(form);
     const res = (await run(
       saveRecipe(recipe, editing?.recipe_id, draw),
-      "Couldn't save the mix.",
+      t('discover.recipes.saveFailed', { defaultValue: "Couldn't save the mix." }),
     )) as { mix?: RecipeMixCard } | null;
     if (!res) return;
-    if (res.mix?.building) onSaved(`Saved ${recipe.name}. It's still building`);
-    else onSaved(editing ? `Updated ${recipe.name}` : `Built ${recipe.name}`);
+    if (res.mix?.building)
+      onSaved(
+        t('discover.recipes.stillBuilding', {
+          name: recipe.name,
+          defaultValue: "Saved {{name}}. It's still building",
+        }),
+      );
+    else
+      onSaved(
+        editing
+          ? t('discover.recipes.updated', { name: recipe.name, defaultValue: 'Updated {{name}}' })
+          : t('discover.recipes.built', { name: recipe.name, defaultValue: 'Built {{name}}' }),
+      );
   };
 
   const remove = async () => {
@@ -371,8 +435,15 @@ function Form({
       setSure(true);
       return;
     }
-    if (await run(deleteRecipe(editing.recipe_id), "Couldn't delete the mix."))
-      onSaved(`Deleted ${editing.name}`);
+    if (
+      await run(
+        deleteRecipe(editing.recipe_id),
+        t('discover.recipes.deleteFailed', { defaultValue: "Couldn't delete the mix." }),
+      )
+    )
+      onSaved(
+        t('discover.recipes.deleted', { name: editing.name, defaultValue: 'Deleted {{name}}' }),
+      );
   };
 
   const names = (
@@ -407,13 +478,20 @@ function Form({
       <header className={s.head}>
         <input
           className={s.name}
-          aria-label="Name"
+          aria-label={t('discover.recipes.nameLabel', { defaultValue: 'Name' })}
           maxLength={80}
-          placeholder={suggested || 'Name your mix'}
+          placeholder={
+            suggested || t('discover.recipes.nameYourMix', { defaultValue: 'Name your mix' })
+          }
           value={form.name}
           onChange={(e) => set({ name: e.target.value })}
         />
-        <button type="button" className={s.close} aria-label="Close" onClick={onClose}>
+        <button
+          type="button"
+          className={s.close}
+          aria-label={t('discover.recipes.close', { defaultValue: 'Close' })}
+          onClick={onClose}
+        >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M6 6l12 12M18 6L6 18" />
           </svg>
@@ -422,7 +500,13 @@ function Form({
       <div className={s.sides}>
         <div className={s.left}>
           {starters.data?.starters?.length ? (
-            <div className={s.starters} role="group" aria-label="Start from an idea">
+            <div
+              className={s.starters}
+              role="group"
+              aria-label={t('discover.recipes.startFromIdea', {
+                defaultValue: 'Start from an idea',
+              })}
+            >
               {starters.data.starters.map((st) => (
                 <button
                   key={st.key}
@@ -437,21 +521,37 @@ function Form({
           ) : null}
 
           <section>
-            <h3>Starts from</h3>
+            <h3>{t('discover.recipes.startsFrom', { defaultValue: 'Starts from' })}</h3>
             <div className={r.pair}>
               {names(
                 'artists',
-                'Artists',
-                'Type an artist, in your library or not',
-                'Them, and artists like them.',
+                t('discover.recipes.artistsLabel', { defaultValue: 'Artists' }),
+                t('discover.recipes.artistsPlaceholder', {
+                  defaultValue: 'Type an artist, in your library or not',
+                }),
+                t('discover.recipes.artistsHint', { defaultValue: 'Them, and artists like them.' }),
                 { search: anyArtist, max: 20 },
               )}
-              {names('genres', 'Genres', 'Rock, metal, jazz…', '', { choices: genres, max: 10 })}
+              {names(
+                'genres',
+                t('discover.recipes.genresLabel', { defaultValue: 'Genres' }),
+                t('discover.recipes.genresPlaceholder', { defaultValue: 'Rock, metal, jazz…' }),
+                '',
+                { choices: genres, max: 10 },
+              )}
               <div className={r.field}>
-                <span>Songs it should sound like</span>
+                <span>
+                  {t('discover.recipes.soundsLabel', {
+                    defaultValue: 'Songs it should sound like',
+                  })}
+                </span>
                 <TokenPicker
-                  label="Songs it should sound like"
-                  placeholder="Up to five songs of yours"
+                  label={t('discover.recipes.soundsLabel', {
+                    defaultValue: 'Songs it should sound like',
+                  })}
+                  placeholder={t('discover.recipes.soundsPlaceholder', {
+                    defaultValue: 'Up to five songs of yours',
+                  })}
                   max={5}
                   picked={form.sounds.map((x) => ({ value: x.id, label: x.title, note: x.artist }))}
                   search={findSongs}
@@ -470,7 +570,9 @@ function Form({
           </section>
 
           <section>
-            <h3>Where the songs come from</h3>
+            <h3>
+              {t('discover.recipes.sharesLegend', { defaultValue: 'Where the songs come from' })}
+            </h3>
             <div className={r.shares}>
               {SHARES.map(({ key, label, hint }) => {
                 const n = songsFrom(form, key);
@@ -478,7 +580,13 @@ function Form({
                   <label key={key} className={form.shares[key] ? r.share : `${r.share} ${r.off}`}>
                     {label}
                     <output htmlFor={`${id}-${key}`}>
-                      {form.shares[key] ? `${n} ${n === 1 ? 'song' : 'songs'}` : 'none'}
+                      {form.shares[key]
+                        ? t('discover.recipes.songCount', {
+                            count: n,
+                            defaultValue: '{{count}} songs',
+                            defaultValue_one: '{{count}} song',
+                          })
+                        : t('discover.recipes.noSongs', { defaultValue: 'none' })}
                     </output>
                     <i>{hint}</i>
                     <input
@@ -488,7 +596,10 @@ function Form({
                       max={100}
                       step={5}
                       value={form.shares[key]}
-                      aria-label={`${label} share`}
+                      aria-label={t('discover.recipes.shareAria', {
+                        label,
+                        defaultValue: '{{label}} share',
+                      })}
                       onChange={(e) =>
                         set({ shares: { ...form.shares, [key]: Number(e.target.value) } })
                       }
@@ -497,24 +608,32 @@ function Form({
                 );
               })}
             </div>
-            <p className={s.quiet}>One that comes up short hands its share to the others.</p>
+            <p className={s.quiet}>
+              {t('discover.recipes.shareShortHint', {
+                defaultValue: 'One that comes up short hands its share to the others.',
+              })}
+            </p>
           </section>
 
           <section>
-            <h3>Narrow it down</h3>
+            <h3>{t('discover.recipes.narrowDown', { defaultValue: 'Narrow it down' })}</h3>
             <div className={r.pair}>
               <div className={r.field}>
-                <span>Years</span>
+                <span>{t('discover.recipes.years', { defaultValue: 'Years' })}</span>
                 <div className={r.line}>
                   <Range
-                    label="Years"
+                    label={t('discover.recipes.years', { defaultValue: 'Years' })}
                     from={form.yearFrom}
                     to={form.yearTo}
                     onChange={(yearFrom, yearTo) => set({ yearFrom, yearTo })}
                   />
                 </div>
                 {library.data?.decades?.length ? (
-                  <div className={s.decades} role="group" aria-label="Decades">
+                  <div
+                    className={s.decades}
+                    role="group"
+                    aria-label={t('discover.recipes.decades', { defaultValue: 'Decades' })}
+                  >
                     {library.data.decades
                       .filter((d) => d.year >= 1950)
                       .map((d) => {
@@ -541,36 +660,48 @@ function Form({
                 ) : null}
               </div>
               <div className={r.field}>
-                <span>Tempo</span>
+                <span>{t('discover.recipes.tempo', { defaultValue: 'Tempo' })}</span>
                 <div className={r.line}>
                   <Range
-                    label="Tempo"
+                    label={t('discover.recipes.tempo', { defaultValue: 'Tempo' })}
                     from={form.bpmFrom}
                     to={form.bpmTo}
                     onChange={(bpmFrom, bpmTo) => set({ bpmFrom, bpmTo })}
                   />
-                  <span className={s.quiet}>beats a minute</span>
+                  <span className={s.quiet}>
+                    {t('discover.recipes.bpmUnit', { defaultValue: 'beats a minute' })}
+                  </span>
                 </div>
                 {timed
-                  ? `Only songs of yours: SoulSync has to hear a song to know how fast it is${
-                      heard != null && songs && heard < songs * 0.9
-                        ? `, and it has heard ${heard.toLocaleString()} of ${songs.toLocaleString()} so far`
-                        : ''
-                    }.`
+                  ? heard != null && songs && heard < songs * 0.9
+                    ? t('discover.recipes.tempoNoteHeard', {
+                        heard: heard.toLocaleString(),
+                        songs: songs.toLocaleString(),
+                        defaultValue:
+                          'Only songs of yours: SoulSync has to hear a song to know how fast it is, and it has heard {{heard}} of {{songs}} so far.',
+                      })
+                    : t('discover.recipes.tempoNote', {
+                        defaultValue:
+                          'Only songs of yours: SoulSync has to hear a song to know how fast it is.',
+                      })
                   : null}
               </div>
               {names(
                 'tags',
-                'Only with these tags',
-                'Any',
-                'A song needs one of them, whoever it’s by.',
+                t('discover.recipes.tagsLabel', { defaultValue: 'Only with these tags' }),
+                t('discover.recipes.anyPlaceholder', { defaultValue: 'Any' }),
+                t('discover.recipes.tagsHint', {
+                  defaultValue: 'A song needs one of them, whoever it’s by.',
+                }),
                 { choices: genres, max: 10 },
               )}
               {names(
                 'excludeTags',
-                'Never these',
-                'Christmas, metalcore…',
-                'A genre takes its own kinds along: metal takes black metal.',
+                t('discover.recipes.excludeLabel', { defaultValue: 'Never these' }),
+                t('discover.recipes.excludePlaceholder', { defaultValue: 'Christmas, metalcore…' }),
+                t('discover.recipes.excludeHint', {
+                  defaultValue: 'A genre takes its own kinds along: metal takes black metal.',
+                }),
                 { choices: genres, max: 10 },
               )}
             </div>
@@ -583,14 +714,18 @@ function Form({
               onChange={(e) => set({ deepCuts: e.target.checked })}
             />
             <span>
-              <b>Deep cuts</b>
-              <i>The songs an artist isn’t known for.</i>
+              <b>{t('discover.recipes.deepCutsLabel', { defaultValue: 'Deep cuts' })}</b>
+              <i>
+                {t('discover.recipes.deepCutsHint', {
+                  defaultValue: 'The songs an artist isn’t known for.',
+                })}
+              </i>
             </span>
           </label>
 
           <section className={s.shape}>
             <label className={s.pick}>
-              <span>Songs</span>
+              <span>{t('discover.recipes.songsLabel', { defaultValue: 'Songs' })}</span>
               <select
                 className={s.select}
                 value={form.length}
@@ -606,7 +741,7 @@ function Form({
               </select>
             </label>
             <label className={s.pick}>
-              <span>A new one</span>
+              <span>{t('discover.recipes.renewsLabel', { defaultValue: 'A new one' })}</span>
               <select
                 className={s.select}
                 value={form.schedule}
@@ -621,13 +756,17 @@ function Form({
             </label>
             {form.schedule === 'weekly' ? (
               <div className={s.pick}>
-                <span>On</span>
-                <div className={r.days} role="group" aria-label="Days it renews">
+                <span>{t('discover.recipes.onLabel', { defaultValue: 'On' })}</span>
+                <div
+                  className={r.days}
+                  role="group"
+                  aria-label={t('discover.recipes.renewDays', { defaultValue: 'Days it renews' })}
+                >
                   {WEEKDAYS.map((day, n) => (
                     <button
                       key={day}
                       type="button"
-                      aria-label={day}
+                      aria-label={weekdayLabel(n)}
                       aria-pressed={form.weekdays.includes(n)}
                       onClick={() =>
                         set({
@@ -637,21 +776,30 @@ function Form({
                         })
                       }
                     >
-                      {day.slice(0, 3)}
+                      {weekdayLabel(n).slice(0, 3)}
                     </button>
                   ))}
                 </div>
               </div>
             ) : null}
             {form.schedule === 'daily' || (form.schedule === 'weekly' && form.weekdays.length) ? (
-              <label className={s.pick} title="By the server’s clock">
-                <span>At</span>
+              <label
+                className={s.pick}
+                title={t('discover.recipes.serverClockHint', {
+                  defaultValue: 'By the server’s clock.',
+                })}
+              >
+                <span>{t('discover.recipes.atLabel', { defaultValue: 'At' })}</span>
                 <select
                   className={s.select}
                   value={form.hour}
                   onChange={(e) => set({ hour: e.target.value })}
                 >
-                  <option value="">{form.schedule === 'daily' ? 'midnight' : '06:00'}</option>
+                  <option value="">
+                    {form.schedule === 'daily'
+                      ? t('discover.recipes.midnight', { defaultValue: 'midnight' })
+                      : '06:00'}
+                  </option>
                   {Array.from({ length: 24 }, (_, h) => (
                     <option key={h} value={String(h)}>
                       {`${String(h).padStart(2, '0')}:00`}
@@ -664,7 +812,12 @@ function Form({
             ) : null}
           </section>
         </div>
-        <aside className={s.right} aria-label="The songs it would give">
+        <aside
+          className={s.right}
+          aria-label={t('discover.recipes.previewAria', {
+            defaultValue: 'The songs it would give',
+          })}
+        >
           <Preview
             form={form}
             recipeId={editing?.recipe_id}
@@ -682,17 +835,23 @@ function Form({
             onClick={() => void remove()}
             onBlur={() => setSure(false)}
           >
-            {sure ? 'Delete this mix?' : 'Delete'}
+            {sure
+              ? t('discover.recipes.deleteConfirm', { defaultValue: 'Delete this mix?' })
+              : t('discover.recipes.delete', { defaultValue: 'Delete' })}
           </button>
         ) : null}
         <span className={s.problem} role={error ? 'alert' : undefined}>
           {error}
         </span>
         <button type="button" className={s.cancel} onClick={onClose}>
-          Cancel
+          {t('discover.recipes.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button type="submit" className={s.save} disabled={busy || (!editing && !!problem)}>
-          {busy ? 'Saving…' : editing ? 'Save' : 'Build it'}
+          {busy
+            ? t('discover.recipes.saving', { defaultValue: 'Saving…' })
+            : editing
+              ? t('discover.recipes.save', { defaultValue: 'Save' })
+              : t('discover.recipes.buildIt', { defaultValue: 'Build it' })}
         </button>
       </footer>
     </form>

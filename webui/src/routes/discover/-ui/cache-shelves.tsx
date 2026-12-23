@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { CacheItem, CacheSectionDef, CacheSectionKey } from '../-discover.cache-sections';
 
 import { cacheDiscoverCard, GENRE_EXPLORER_SECTION, genrePill } from '../-discover.cache-sections';
@@ -73,6 +75,7 @@ export interface GenreExplorerSectionProps {
  * page's ordering concern, not this component's.
  */
 export function GenreExplorerSection({ genres, onOpenGenre, limit }: GenreExplorerSectionProps) {
+  const { t } = useTranslation();
   if (genres.length === 0) return null;
   const visibleGenres = typeof limit === 'number' ? genres.slice(0, limit) : genres;
   const hiddenCount = Math.max(0, genres.length - visibleGenres.length);
@@ -97,11 +100,22 @@ export function GenreExplorerSection({ genres, onOpenGenre, limit }: GenreExplor
             >
               <span className="genre-pill-name">{pill.genre}</span>
               <span className="genre-pill-count">{pill.countLabel}</span>
-              {pill.isNew && <span className="genre-pill-badge">New</span>}
+              {pill.isNew && (
+                <span className="genre-pill-badge">
+                  {t('discover.cacheShelves.new', { defaultValue: 'New' })}
+                </span>
+              )}
             </div>
           );
         })}
-        {hiddenCount > 0 && <div className="genre-explorer-pill more">+{hiddenCount} more</div>}
+        {hiddenCount > 0 && (
+          <div className="genre-explorer-pill more">
+            {t('discover.cacheShelves.more', {
+              defaultValue: '+{{count}} more',
+              count: hiddenCount,
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

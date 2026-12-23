@@ -1,6 +1,8 @@
 import { QueryClientContext } from '@tanstack/react-query';
 import { useContext, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { Explanation } from '../-discover.explanation';
 
 import { type FeedbackAction, type FeedbackEntity, postDiscoverFeedback } from '../-discover.api';
@@ -23,15 +25,27 @@ export function feedbackToast(action: FeedbackAction, entity: FeedbackEntity): s
   const artist = entity.type === 'artist' ? entity.name : entity.artist_name || entity.name;
   switch (action) {
     case 'save':
-      return 'Saved to your inbox';
+      return i18nT('discover.feedback.savedToast', { defaultValue: 'Saved to your inbox' });
     case 'more':
-      return `You'll see more like ${entity.name}`;
+      return i18nT('discover.feedback.moreToast', {
+        name: entity.name,
+        defaultValue: "You'll see more like {{name}}",
+      });
     case 'less':
-      return `You'll see less like ${entity.name}`;
+      return i18nT('discover.feedback.lessToast', {
+        name: entity.name,
+        defaultValue: "You'll see less like {{name}}",
+      });
     case 'not_now':
-      return `Hidden for ${NOT_NOW_DAYS} days`;
+      return i18nT('discover.feedback.notNowToast', {
+        days: NOT_NOW_DAYS,
+        defaultValue: 'Hidden for {{days}} days',
+      });
     case 'block':
-      return `Blocked ${artist}`;
+      return i18nT('discover.feedback.blockedToast', {
+        artist,
+        defaultValue: 'Blocked {{artist}}',
+      });
   }
 }
 
@@ -43,34 +57,42 @@ export function feedbackItems(
   return [
     {
       key: 'save',
-      label: 'Save for later',
-      title: 'Keep it in your inbox',
+      label: i18nT('discover.feedback.saveForLater', { defaultValue: 'Save for later' }),
+      title: i18nT('discover.feedback.saveTitle', { defaultValue: 'Keep it in your inbox' }),
       className: 'discover-feedback-save',
       onSelect: () => answer('save'),
     },
     {
       key: 'more',
-      label: 'More like this',
+      label: i18nT('discover.feedback.moreLikeThis', { defaultValue: 'More like this' }),
       className: 'discover-feedback-more',
       onSelect: () => answer('more'),
     },
     {
       key: 'less',
-      label: 'Less like this',
+      label: i18nT('discover.feedback.lessLikeThis', { defaultValue: 'Less like this' }),
       className: 'discover-feedback-less',
       onSelect: () => answer('less'),
     },
     {
       key: 'not_now',
-      label: 'Not now',
-      title: `Hide it for ${NOT_NOW_DAYS} days`,
+      label: i18nT('discover.feedback.notNow', { defaultValue: 'Not now' }),
+      title: i18nT('discover.feedback.notNowTitle', {
+        days: NOT_NOW_DAYS,
+        defaultValue: 'Hide it for {{days}} days',
+      }),
       className: 'discover-feedback-not-now',
       onSelect: () => answer('not_now'),
     },
     {
       key: 'block',
-      label: `Block ${artist}`,
-      title: 'Never recommend or download this artist',
+      label: i18nT('discover.feedback.blockArtist', {
+        artist,
+        defaultValue: 'Block {{artist}}',
+      }),
+      title: i18nT('discover.feedback.blockTitle', {
+        defaultValue: 'Never recommend or download this artist',
+      }),
       className: 'discover-feedback-block',
       danger: true,
       onSelect: () => answer('block'),
@@ -90,6 +112,7 @@ export function FeedbackMenu({
   onHidden?: () => void;
   className?: string;
 }) {
+  const { t } = useTranslation();
   // optional: the menu still records an answer where no query client is mounted
   const queryClient = useContext(QueryClientContext);
   const [busy, setBusy] = useState(false);
@@ -108,7 +131,12 @@ export function FeedbackMenu({
         void queryClient?.invalidateQueries({ queryKey: ['discover'] });
       })
       .catch(() => {
-        window.showToast?.("Couldn't save that. Try again in a moment.", 'error');
+        window.showToast?.(
+          t('discover.feedback.saveFailed', {
+            defaultValue: "Couldn't save that. Try again in a moment.",
+          }),
+          'error',
+        );
       })
       .finally(() => setBusy(false));
   };
@@ -122,8 +150,13 @@ export function FeedbackMenu({
           type="button"
           {...props}
           className={`discover-feedback-trigger${className ? ` ${className}` : ''}`}
-          aria-label={`Tell discovery about ${entity.name}`}
-          title="More like this, less like this, not now, block"
+          aria-label={t('discover.feedback.triggerAria', {
+            name: entity.name,
+            defaultValue: 'Tell discovery about {{name}}',
+          })}
+          title={t('discover.feedback.triggerTitle', {
+            defaultValue: 'More like this, less like this, not now, block',
+          })}
           disabled={busy}
           onClick={(e) => {
             // the cards are links: the menu opens, the card does not navigate

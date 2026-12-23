@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { ArtMapNode } from './-discover.artist-map';
 import type { ArtMapGenrePayload, ArtMapPoolEntry } from './-discover.artist-map.entry';
 import type { ArtMapInteractionHost } from './-discover.artist-map.interaction';
@@ -15,10 +17,8 @@ import {
 } from './-discover.artist-map';
 import {
   ARTMAP_EXPLORE_FAIL_MS,
-  ARTMAP_EMPTY_WATCHLIST,
   ARTMAP_GENRE_LIST_URL,
   ARTMAP_GENRES_URL,
-  ARTMAP_LOADING,
   ARTMAP_TITLES,
   ARTMAP_URL,
   ARTMAP_EXPLORE_URL,
@@ -169,7 +169,9 @@ export function useArtistMap(onToast: (toast: ArtMapToast) => void): ArtistMapCo
     setKind('watchlist');
     setTitle(ARTMAP_TITLES.watchlist);
     setStats('');
-    setLoading(ARTMAP_LOADING);
+    setLoading(
+      i18nT('discover.artistMap.loadingBuilding', { defaultValue: 'Building artist map...' }),
+    );
     resetWorld();
     try {
       const data = (await (await fetch(ARTMAP_URL)).json()) as Parameters<
@@ -179,7 +181,11 @@ export function useArtistMap(onToast: (toast: ArtMapToast) => void): ArtistMapCo
       if (artMapPayloadIsEmpty(data)) {
         // The vanilla paints this line onto the canvas (8313); the loading
         // overlay is the port's one place for copy.
-        setLoading(ARTMAP_EMPTY_WATCHLIST);
+        setLoading(
+          i18nT('discover.artistMap.emptyWatchlist', {
+            defaultValue: 'No watchlist artists. Add artists to your watchlist first.',
+          }),
+        );
         return;
       }
       setStats(artMapWatchlistStats(data));
@@ -189,7 +195,11 @@ export function useArtistMap(onToast: (toast: ArtMapToast) => void): ArtistMapCo
       artMap._oneIsland = artMapUsesOneIsland('watchlist');
       finishBuild(0);
     } catch {
-      if (token.current === t) setLoading('Failed to load artist map');
+      if (token.current === t) {
+        setLoading(
+          i18nT('discover.artistMap.loadFailed', { defaultValue: 'Failed to load artist map' }),
+        );
+      }
     }
   }, [resetWorld, finishBuild]);
 
@@ -201,7 +211,13 @@ export function useArtistMap(onToast: (toast: ArtMapToast) => void): ArtistMapCo
       artMap.edges = [];
       artMap._oneIsland = artMapUsesOneIsland('genre');
       const gs = artMapGenreStats(payload.genres || []);
-      setStats(`${gs.count} genres · ${gs.artists} artists`);
+      setStats(
+        i18nT('discover.artistMap.genreStats', {
+          defaultValue: '{{genres}} genres · {{artists}} artists',
+          genres: gs.count,
+          artists: gs.artists,
+        }),
+      );
       const idx = Math.max(
         0,
         (artMap._islands || []).findIndex((i) => i.name.toLowerCase() === selected.toLowerCase()),
@@ -218,7 +234,9 @@ export function useArtistMap(onToast: (toast: ArtMapToast) => void): ArtistMapCo
       setKind('genre');
       setTitle(ARTMAP_TITLES.genre);
       setStats('');
-      setLoading('Loading genre map...');
+      setLoading(
+        i18nT('discover.artistMap.loadingGenre', { defaultValue: 'Loading genre map...' }),
+      );
       resetWorld();
       try {
         // The sidebar's genre list rides along (9457, cached like
@@ -236,7 +254,13 @@ export function useArtistMap(onToast: (toast: ArtMapToast) => void): ArtistMapCo
         setSidebarGenres(listData.genres ?? []);
         buildGenreWorld(payload, selected);
       } catch {
-        if (token.current === t) setLoading('Failed to load genre map');
+        if (token.current === t) {
+          setLoading(
+            i18nT('discover.artistMap.genreLoadFailed', {
+              defaultValue: 'Failed to load genre map',
+            }),
+          );
+        }
       }
     },
     [resetWorld, buildGenreWorld],
@@ -264,7 +288,12 @@ export function useArtistMap(onToast: (toast: ArtMapToast) => void): ArtistMapCo
       setKind('explorer');
       setTitle(ARTMAP_TITLES.explorer);
       setStats('');
-      setLoading(`Exploring ${name}...`);
+      setLoading(
+        i18nT('discover.artistMap.loadingExploring', {
+          defaultValue: 'Exploring {{name}}...',
+          name,
+        }),
+      );
       resetWorld();
       try {
         const res = await fetch(`${ARTMAP_EXPLORE_URL}?name=${encodeURIComponent(name.trim())}`);
@@ -286,7 +315,11 @@ export function useArtistMap(onToast: (toast: ArtMapToast) => void): ArtistMapCo
         artMap._oneIsland = artMapUsesOneIsland('explorer');
         finishBuild(0);
       } catch {
-        if (token.current === t) setLoading('Failed to load artist map');
+        if (token.current === t) {
+          setLoading(
+            i18nT('discover.artistMap.loadFailed', { defaultValue: 'Failed to load artist map' }),
+          );
+        }
       }
     },
     [resetWorld, finishBuild, close],

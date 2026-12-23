@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { DiscoverMix } from './-discover.mixes';
 import type { SyncProgress } from './-discover.playlist-sync';
 
@@ -141,7 +143,13 @@ export function usePlaylistSync(onToast: (toast: SyncToast) => void): PlaylistSy
       tracks: unknown[];
     }): SyncToast | null => {
       if (!opts.tracks.length) {
-        return { message: `No tracks available for ${opts.name}`, level: 'warning' };
+        return {
+          message: i18nT('discover.playlistSync.noTracks', {
+            defaultValue: 'No tracks available for {{name}}',
+            name: opts.name,
+          }),
+          level: 'warning',
+        };
       }
       void window.startDiscoverVirtualSync?.(opts.virtualId, opts.name, opts.tracks);
       // Visible immediately, before the first poll answers (2768).
@@ -168,7 +176,12 @@ export function usePlaylistSync(onToast: (toast: SyncToast) => void): PlaylistSy
       if (!tracks || tracks.length === 0) {
         // 2721 / 11952 — different wording per family, both 'warning'.
         return decade !== null
-          ? { message: 'No tracks available for this decade', level: 'warning' }
+          ? {
+              message: i18nT('discover.playlistSync.noTracksDecade', {
+                defaultValue: 'No tracks available for this decade',
+              }),
+              level: 'warning',
+            }
           : {
               message: noTracksToast(playlistDisplayName(mix.syncKey ?? mix.key)),
               level: 'warning',
@@ -179,7 +192,13 @@ export function usePlaylistSync(onToast: (toast: SyncToast) => void): PlaylistSy
         decade !== null ? rows.map((t) => decadeTrackToSpotify(t, true)) : toSyncTracks(rows);
       const virtualId =
         decade !== null ? `discover_decade_${decade}` : virtualPlaylistId(mix.syncKey ?? mix.key);
-      const name = decade !== null ? `${decade}s Classics` : mix.title;
+      const name =
+        decade !== null
+          ? i18nT('discover.decadeShelf.classicsName', {
+              defaultValue: '{{year}}s Classics',
+              year: decade,
+            })
+          : mix.title;
       const statusBase = mix.statusBase ?? (mix.syncKey ? mix.syncKey.replace(/_/g, '-') : mix.key);
       const doneToast =
         decade !== null

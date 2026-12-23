@@ -19,6 +19,8 @@
  * cache.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** Poll cadence — `setInterval(..., 5000)` in both sections. */
 export const YOUR_ARTISTS_POLL_MS = 5000;
 /** `if (attempts > 60)` — five minutes, five times your-albums' budget. */
@@ -102,9 +104,17 @@ export function yourArtistsSubtitle(
 ): string {
   const sources = new Set<string>();
   for (const a of artists) for (const s of a.source_services || []) sources.add(s);
-  const list = [...sources].map((s) => SOURCE_NAMES[s] || s).join(' and ');
-  let text = `Artists you follow on ${list || YOUR_ARTISTS_NO_SOURCES}`;
-  if (data?.stale) text += YOUR_ARTISTS_UPDATING_SUFFIX;
+  const list = [...sources]
+    .map((s) => SOURCE_NAMES[s] || s)
+    .join(i18nT('discover.yourArtists.listAnd', { defaultValue: ' and ' }));
+  let text = i18nT('discover.yourArtists.subtitle', {
+    defaultValue: 'Artists you follow on {{sources}}',
+    sources:
+      list || i18nT('discover.yourArtists.noSources', { defaultValue: 'your music services' }),
+  });
+  if (data?.stale) {
+    text += i18nT('discover.yourArtists.updatingSuffix', { defaultValue: ' (updating...)' });
+  }
   return text;
 }
 
@@ -182,5 +192,7 @@ export function artistCardIsClickable(artist: YourArtist | null | undefined): bo
 
 /** Watchlist button state (5316, 5338). */
 export function watchlistButtonTitle(onWatchlist: boolean | undefined): string {
-  return onWatchlist ? 'On watchlist' : 'Add to watchlist';
+  return onWatchlist
+    ? i18nT('discover.yourArtists.onWatchlist', { defaultValue: 'On watchlist' })
+    : i18nT('discover.yourArtists.addToWatchlist', { defaultValue: 'Add to watchlist' });
 }

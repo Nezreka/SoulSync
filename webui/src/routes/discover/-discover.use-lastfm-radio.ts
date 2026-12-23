@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { LastfmTrackResult } from './-discover.lastfm-radio';
 import type { DiscoverMix } from './-discover.mixes';
 
 import {
   lastfmSelectionLabel,
   LASTFM_CONFIGURED_URL,
-  LASTFM_GENERATE_ERROR,
-  LASTFM_GENERATE_FAILED,
   LASTFM_RADIO_CARD_KIND,
   LASTFM_RADIO_GENERATE_URL,
   LASTFM_RADIO_PLAYLISTS_URL,
@@ -151,7 +151,11 @@ export function useLastfmRadio(onToast: (toast: LastfmToast) => void): LastfmRad
             // a server error used to be indistinguishable from "no results" -
             // the dropdown just hid. say what actually happened.
             toastRef.current({
-              message: data.error || 'Last.fm search failed',
+              message:
+                data.error ||
+                i18nT('discover.lastfmRadio.searchFailed', {
+                  defaultValue: 'Last.fm search failed',
+                }),
               level: 'error',
             });
             setDropdownOpen(false);
@@ -201,7 +205,14 @@ export function useLastfmRadio(onToast: (toast: LastfmToast) => void): LastfmRad
         });
         const data = (await res.json()) as { success?: boolean; error?: string };
         if (!data.success) {
-          toastRef.current({ message: data.error || LASTFM_GENERATE_FAILED, level: 'error' });
+          toastRef.current({
+            message:
+              data.error ||
+              i18nT('discover.lastfmRadio.generateFailed', {
+                defaultValue: 'Failed to generate radio',
+              }),
+            level: 'error',
+          });
           return;
         }
         await loadPlaylists();
@@ -210,7 +221,12 @@ export function useLastfmRadio(onToast: (toast: LastfmToast) => void): LastfmRad
         void window.loadListenBrainzPlaylistsFromBackend?.();
         setQueryState('');
       } catch {
-        toastRef.current({ message: LASTFM_GENERATE_ERROR, level: 'error' });
+        toastRef.current({
+          message: i18nT('discover.lastfmRadio.generateError', {
+            defaultValue: 'Error generating Last.fm radio',
+          }),
+          level: 'error',
+        });
       } finally {
         setGenerating(false);
       }

@@ -1,6 +1,7 @@
 import { useId } from 'react';
 
 import { useAccessibleModal } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import type { StationSnapshot } from '../-discover.stations';
 
@@ -75,6 +76,7 @@ export function StationModal({
   onDownloadSelected,
   onSyncSelected,
 }: StationModalProps) {
+  const { t } = useTranslation();
   const titleId = useId();
   // escape, focus trap, initial focus, focus restore, scroll lock
   const { ref, onBackdropClick } = useAccessibleModal<HTMLDivElement>(onClose);
@@ -101,8 +103,15 @@ export function StationModal({
       >
         <MixModalHeader
           titleId={titleId}
-          eyebrow="Station preview"
-          title={snapshot ? stationTitle(snapshot) : `${stationName} Station`}
+          eyebrow={t('discover.stationModal.eyebrow', { defaultValue: 'Station preview' })}
+          title={
+            snapshot
+              ? stationTitle(snapshot)
+              : t('discover.stationModal.titleFallback', {
+                  defaultValue: '{{name}} Station',
+                  name: stationName,
+                })
+          }
           meta={
             <>
               {snapshot ? stationScopeCopy(snapshot) : ''}
@@ -119,7 +128,9 @@ export function StationModal({
               disabled={loading}
               aria-busy={loading || undefined}
             >
-              {loading ? 'Refreshing…' : 'Refresh'}
+              {loading
+                ? t('discover.stationModal.refreshing', { defaultValue: 'Refreshing…' })
+                : t('discover.stationModal.refresh', { defaultValue: 'Refresh' })}
             </button>
           }
         />
@@ -140,7 +151,12 @@ export function StationModal({
 
         {unavailable > 0 ? (
           <p className="station-modal-note" role="status">
-            {unavailable} of {total} are referenced by the library but missing from disk.
+            {t('discover.stationModal.missingOnDisk', {
+              count: unavailable,
+              defaultValue:
+                '{{count}} of {{total}} are referenced by the library but missing from disk.',
+              total,
+            })}
           </p>
         ) : null}
 
@@ -163,11 +179,18 @@ export function StationModal({
         <div className="mix-modal-body" id="station-modal-tracks">
           {loading && !snapshot ? (
             <div className="discover-empty">
-              <p>Building this station…</p>
+              <p>
+                {t('discover.stationModal.building', { defaultValue: 'Building this station…' })}
+              </p>
             </div>
           ) : snapshot && snapshot.status !== 'ok' && snapshot.status !== 'partial' ? (
             <div className="discover-empty">
-              <p>{snapshot.message || 'This station has nothing to preview.'}</p>
+              <p>
+                {snapshot.message ||
+                  t('discover.stationModal.nothingToPreview', {
+                    defaultValue: 'This station has nothing to preview.',
+                  })}
+              </p>
             </div>
           ) : (
             <CompactPlaylist
@@ -188,7 +211,7 @@ export function StationModal({
             className="mix-modal-selbar"
             id="station-modal-selbar"
             role="region"
-            aria-label="Selection"
+            aria-label={t('discover.stationModal.selectionAria', { defaultValue: 'Selection' })}
           >
             <span className="mix-sel-count" id="station-sel-count">
               {bar.countLabel}
@@ -198,11 +221,11 @@ export function StationModal({
               className="btn btn--sm mix-selbar-clear"
               onClick={onClearSelection}
             >
-              Clear
+              {t('discover.stationModal.clear', { defaultValue: 'Clear' })}
             </button>
             <button type="button" className="btn btn--sm btn--secondary" onClick={onPlaySelected}>
               <PlayIcon />
-              Play
+              {t('discover.stationModal.play', { defaultValue: 'Play' })}
             </button>
             <button
               type="button"
@@ -210,7 +233,7 @@ export function StationModal({
               id="station-dl-selected"
               onClick={onDownloadSelected}
             >
-              Download
+              {t('discover.stationModal.download', { defaultValue: 'Download' })}
             </button>
             <button
               type="button"
@@ -223,7 +246,10 @@ export function StationModal({
               {/* the finite scope, in the label itself */}
               {snapshot && selected.length === total
                 ? stationSyncCopy(snapshot)
-                : `Sync selected (${selected.length})`}
+                : t('discover.stationModal.syncSelected', {
+                    count: selected.length,
+                    defaultValue: 'Sync selected ({{count}})',
+                  })}
             </button>
           </div>
         ) : null}
