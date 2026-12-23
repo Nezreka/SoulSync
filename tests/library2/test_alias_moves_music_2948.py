@@ -190,3 +190,25 @@ def test_a_found_file_under_the_other_name_is_accepted(db, two, monkeypatch):
         raise RuntimeError("no network")
     monkeypatch.setattr(A, "_get_mb_service", down)
     assert A._resolve_expected_artist_aliases(MAIN) == [ALIAS]
+
+
+@pytest.mark.parametrize("moved", [True, False])
+def test_a_grab_that_names_the_track_files_it_too(db, two, tmp_path, moved):
+    """an interactive grab says which track it is for and no artist is looked up"""
+    from core.library2.autolink import link_download_into_library_v2
+    with closing(db._get_connection()) as conn:
+        song = conn.execute("INSERT INTO lib2_tracks(album_id,title,track_number) VALUES(?,'Fish',1)",
+                            (two.only_listed,)).lastrowid
+        conn.commit()
+        if moved:
+            move(conn, two)
+    path = tmp_path / "fish.flac"
+    path.write_bytes(b"audio")
+    link_download_into_library_v2(
+        {"_final_processed_path": str(path), "username": "grab", "lib2_entity": {
+            "track_id": song, "album_id": two.only_listed, "artist_id": two.alias},
+         "track_info": {"name": "Fish", "artist": ALIAS, "album": "Fishes", "track_number": 1}}, raise_on_error=True)
+    with closing(db._get_connection()) as conn:
+        assert conn.execute("SELECT track_id FROM lib2_track_files WHERE path=?", (str(path),)).fetchall()[0][0] == song
+        assert conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE title='Fishes'").fetchone()[0] == (
+            two.main if moved else two.alias)

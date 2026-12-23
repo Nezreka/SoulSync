@@ -557,7 +557,7 @@ def quiet_pipeline(monkeypatch):
     monkeypatch.setattr('core.downloads.task_worker._record_decision', lambda *a, **k: None)
     monkeypatch.setattr('core.quality.selection.load_search_mode', lambda *a, **k: 'priority')
     monkeypatch.setattr('core.downloads.search_queries.automatic_search_queries',
-                        lambda engine, track: engine.generate_download_queries(track))
+                        lambda engine, track, *_: engine.generate_download_queries(track))
 
 
 def _seed(task_id='t1', batch_id='b1', **task):
