@@ -42,6 +42,18 @@
       "uploadHint": "The file replaces this language's pack. A language the list does not have is added by the upload.",
       "uploaded": "Translation loaded"
     },
+    "player": {
+      "audioPlayer": "Audio player",
+      "close": "Close player",
+      "forward": "Forward 30 seconds",
+      "pause": "Pause",
+      "play": "Play",
+      "rewind": "Rewind 15 seconds",
+      "seek": "Seek",
+      "speed": "Change playback speed",
+      "volume": "Volume",
+      "volumeLevel": "Volume: {{percent}}%"
+    },
     "playlists": {
       "add": "Add",
       "addAnyway": "Add anyway",

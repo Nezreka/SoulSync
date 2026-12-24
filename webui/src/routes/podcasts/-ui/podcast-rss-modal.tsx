@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import styles from './podcasts-page.module.css';
 
@@ -12,6 +13,7 @@ interface PodcastRssModalProps {
 }
 
 export function PodcastRssModal({ isOpen, onClose, onSubmitUrl, isLoading }: PodcastRssModalProps) {
+  const { t } = useTranslation();
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
 
@@ -28,16 +30,20 @@ export function PodcastRssModal({ isOpen, onClose, onSubmitUrl, isLoading }: Pod
     e.preventDefault();
     const trimmed = url.trim();
     if (!trimmed) {
-      setError('Please enter an RSS feed URL');
+      setError(t('podcasts.rss.errEmpty', { defaultValue: 'Please enter an RSS feed URL' }));
       return;
     }
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-      setError('URL must begin with http:// or https://');
+      setError(
+        t('podcasts.rss.errScheme', { defaultValue: 'URL must begin with http:// or https://' }),
+      );
       return;
     }
     setError('');
     onSubmitUrl(trimmed);
   };
+
+  const modalTitle = t('podcasts.rss.title', { defaultValue: 'Add Podcast by RSS Feed' });
 
   return (
     <DialogFrame
@@ -47,7 +53,7 @@ export function PodcastRssModal({ isOpen, onClose, onSubmitUrl, isLoading }: Pod
       }}
       viewportClassName={styles.modalBackdrop}
       className={`${styles.modalDialog} ${styles.rssDialog}`}
-      aria-label="Add Podcast by RSS Feed"
+      aria-label={modalTitle}
     >
       <div className={styles.modalHeader}>
         <div className={styles.modalTitleGroup}>
@@ -67,9 +73,11 @@ export function PodcastRssModal({ isOpen, onClose, onSubmitUrl, isLoading }: Pod
             </svg>
           </div>
           <div>
-            <h2 className={styles.modalTitle}>Add Podcast by RSS Feed</h2>
+            <h2 className={styles.modalTitle}>{modalTitle}</h2>
             <p className={styles.modalSubtitle}>
-              Add custom, Patreon, Substack, or private member podcast feeds.
+              {t('podcasts.rss.subtitle', {
+                defaultValue: 'Add custom, Patreon, Substack, or private member podcast feeds.',
+              })}
             </p>
           </div>
         </div>
@@ -77,7 +85,7 @@ export function PodcastRssModal({ isOpen, onClose, onSubmitUrl, isLoading }: Pod
           type="button"
           className={styles.modalCloseButton}
           onClick={onClose}
-          aria-label="Close"
+          aria-label={t('common.action.close', { defaultValue: 'Close' })}
         >
           &times;
         </button>
@@ -85,11 +93,15 @@ export function PodcastRssModal({ isOpen, onClose, onSubmitUrl, isLoading }: Pod
 
       <form onSubmit={handleSubmit} className={styles.modalBody}>
         <div className={styles.inputGroup}>
-          <label className={styles.inputLabel}>RSS Feed URL</label>
+          <label className={styles.inputLabel}>
+            {t('podcasts.rss.label', { defaultValue: 'RSS Feed URL' })}
+          </label>
           <input
             type="url"
             className={styles.modalInput}
-            placeholder="https://feeds.patreon.com/private/12345 or https://example.com/rss"
+            placeholder={t('podcasts.rss.placeholder', {
+              defaultValue: 'https://feeds.patreon.com/private/12345 or https://example.com/rss',
+            })}
             value={url}
             onChange={(e) => {
               setUrl(e.target.value);
@@ -101,7 +113,9 @@ export function PodcastRssModal({ isOpen, onClose, onSubmitUrl, isLoading }: Pod
           />
           {error && <span className={styles.inputError}>{error}</span>}
           <span className={styles.inputHint}>
-            Works with standard RSS 2.0 and iTunes-compliant podcast feeds.
+            {t('podcasts.rss.hint', {
+              defaultValue: 'Works with standard RSS 2.0 and iTunes-compliant podcast feeds.',
+            })}
           </span>
         </div>
 
@@ -112,14 +126,16 @@ export function PodcastRssModal({ isOpen, onClose, onSubmitUrl, isLoading }: Pod
             onClick={onClose}
             disabled={isLoading}
           >
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="submit"
             className={styles.confirmButton}
             disabled={isLoading || !url.trim()}
           >
-            {isLoading ? 'Loading Feed…' : 'Load Podcast'}
+            {isLoading
+              ? t('podcasts.rss.loadingFeed', { defaultValue: 'Loading Feed…' })
+              : t('podcasts.rss.load', { defaultValue: 'Load Podcast' })}
           </button>
         </div>
       </form>

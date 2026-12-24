@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import styles from './podcasts-page.module.css';
 
 interface PodcastSeasonTabsProps {
@@ -23,6 +25,7 @@ export function PodcastSeasonTabs({
   totalEpisodes,
   filteredCount,
 }: PodcastSeasonTabsProps) {
+  const { t } = useTranslation();
   return (
     <div className={styles.episodeFilterBar}>
       <div className={styles.seasonTabs}>
@@ -31,11 +34,20 @@ export function PodcastSeasonTabs({
           className={`${styles.seasonTab} ${selectedSeason === null ? styles.seasonTabActive : ''}`}
           onClick={() => onSelectSeason(null)}
         >
-          All Episodes ({totalEpisodes})
+          {t('podcasts.seasons.all', {
+            count: totalEpisodes,
+            defaultValue: 'All Episodes ({{count}})',
+          })}
         </button>
 
         {seasons.map((s) => {
-          const label = s >= 1900 ? String(s) : `Season ${s}`;
+          const label =
+            s >= 1900
+              ? String(s)
+              : t('podcasts.seasons.season', {
+                  count: s,
+                  defaultValue: 'Season {{count}}',
+                });
           return (
             <button
               key={s}
@@ -53,7 +65,9 @@ export function PodcastSeasonTabs({
         <input
           type="text"
           className={styles.episodeSearchInput}
-          placeholder="Filter episodes…"
+          placeholder={t('podcasts.seasons.filterPlaceholder', {
+            defaultValue: 'Filter episodes…',
+          })}
           value={searchFilter}
           onChange={(e) => onSearchFilterChange(e.target.value)}
         />
@@ -62,13 +76,30 @@ export function PodcastSeasonTabs({
           type="button"
           className={styles.sortBtn}
           onClick={onToggleSort}
-          title={`Sorting ${sortOrder === 'newest' ? 'newest first' : 'oldest first'}. Click to toggle.`}
+          title={
+            sortOrder === 'newest'
+              ? t('podcasts.seasons.sortTitleNewest', {
+                  defaultValue: 'Sorting newest first. Click to toggle.',
+                })
+              : t('podcasts.seasons.sortTitleOldest', {
+                  defaultValue: 'Sorting oldest first. Click to toggle.',
+                })
+          }
         >
-          <span>{sortOrder === 'newest' ? '↓ Newest' : '↑ Oldest'}</span>
+          <span>
+            {sortOrder === 'newest'
+              ? t('podcasts.seasons.sortNewest', { defaultValue: '↓ Newest' })
+              : t('podcasts.seasons.sortOldest', { defaultValue: '↑ Oldest' })}
+          </span>
         </button>
 
         {searchFilter && (
-          <span style={{ fontSize: 12, color: 'var(--white-a50)' }}>({filteredCount} matched)</span>
+          <span style={{ fontSize: 12, color: 'var(--white-a50)' }}>
+            {t('podcasts.seasons.matched', {
+              count: filteredCount,
+              defaultValue: '({{count}} matched)',
+            })}
+          </span>
         )}
       </div>
     </div>
