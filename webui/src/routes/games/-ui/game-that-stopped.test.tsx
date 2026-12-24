@@ -117,7 +117,7 @@ describe('a game that stopped by itself', () => {
     await waitFor(() => expect(history.location.pathname).toBe('/games/play/again'));
     expect(start).toHaveBeenCalledWith(
       { game_id: 5, client_kind: 'desktop', instant_resume: true },
-      { again: true },
+      expect.objectContaining({ again: true }),
     );
     await waitFor(() => expect(screen.queryByText('The game stopped')).toBeNull());
   });
@@ -141,11 +141,23 @@ describe('a game that stopped by itself', () => {
     expect(start).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Start it again' }));
     await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
-    expect(start.mock.lastCall?.[1]).toEqual({ again: true });
+    expect(start.mock.lastCall?.[1]).toMatchObject({ again: true });
     await waitFor(() => expect(screen.queryByText('The game stopped')).toBeNull());
     expect(await screen.findByRole('button', { name: 'Save #1' })).toBeVisible();
     // reloading the page doesn't open the one that's over
     expect(history.location.search).toBe('');
+  });
+
+  it('a press before the server is back says it is waiting for it', async () => {
+    mockGames().mockImplementation((_body, more) => {
+      more?.onAway?.(true);
+      return new Promise(() => undefined);
+    });
+    open('/player/games/play/5?session=old');
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start it again' }, { timeout: 5000 }),
+    );
+    expect(await screen.findByText('Waiting for SoulSync to come back…')).toBeVisible();
   });
 
   it("a game that didn't start says why and can be tried again", async () => {

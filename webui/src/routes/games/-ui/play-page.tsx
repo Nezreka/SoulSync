@@ -31,7 +31,6 @@ import {
   resumeGameSession,
   saveControllerProfile,
   saveGameSessionState,
-  startGameSession,
   swapGameDisc,
 } from '../-games.api';
 import { seatNames } from '../-games.seats';
@@ -46,6 +45,7 @@ import { buildKeyMap, useGamesWebRtc } from './use-games-webrtc';
 import { useStagePcTools } from './use-stage-pc-tools';
 import { useStagePs5Tools } from './use-stage-ps5-tools';
 import { useStageScreen } from './use-stage-screen';
+import { useStartGame } from './use-start-game';
 
 const REBINDABLE_BUTTONS: ReadonlyArray<readonly [string, number]> = [
   ['B (South)', 0],
@@ -278,26 +278,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   });
   // it crashed under us: the page stays, says why, and starts it again
   const crashed = sessionQuery.data?.session.stopped ?? null;
-  const startAgainMut = useMutation({
-    mutationFn: () =>
-      startGameSession(
-        {
-          game_id: sessionQuery.data!.session.game_id,
-          client_kind: 'desktop',
-          instant_resume: true,
-        },
-        { again: true },
-      ),
-    onSuccess: (res) => {
-      if (res.toast) window.showToast?.(res.toast, 'info');
-      void navigate({
-        to: '/games/play/$sessionId',
-        params: { sessionId: res.session.id },
-        replace: true,
-      });
-    },
-    onError: failed("The game couldn't be started again."),
-  });
+  const again = useStartGame({ again: true });
   useEndedElsewhere(
     sessionQuery.data?.session.state,
     endMut.isPending || endMut.isSuccess || !!crashed,
@@ -588,10 +569,10 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                   <button
                     type="button"
                     className={styles.button}
-                    disabled={startAgainMut.isPending}
-                    onClick={() => startAgainMut.mutate()}
+                    disabled={again.starting}
+                    onClick={() => again.play(sess.game_id)}
                   >
-                    {startAgainMut.isPending ? 'Starting…' : 'Start it again'}
+                    {again.label('Start it again')}
                   </button>
                 ) : retry ? (
                   <button type="button" className={styles.button} onClick={retry.run}>

@@ -380,6 +380,23 @@ def test_a_second_press_while_it_starts_joins_the_same_game(two_games, slow_host
     assert second.result()["resumed_from"] == "running"
 
 
+@pytest.mark.parametrize("pressed_again", [True, False])
+def test_backing_out_of_a_slow_start_and_pressing_play_again(two_games, slow_host, pressed_again):
+    # the first press put the game away, right as the second one opened it
+    library, alpha, _ = two_games
+    first = _in_background(library.sessions.start_session, alpha)
+    assert slow_host.starting.wait(10)
+    second = _in_background(library.sessions.start_session, alpha) if pressed_again else first
+    slow_host.go.set()
+    sid = first.result(30)["session"]["id"]
+    assert second.result(30)["session"]["id"] == sid
+    left = library.sessions.pause_or_park(sid, park=True, left_early=True)
+    assert left["state"] == ("playing" if pressed_again else "parked")
+    # and whoever came to it puts it away as ever
+    assert library.sessions.pause_or_park(sid, park=True)["state"] == "parked"
+    assert sid not in library.sessions._joined
+
+
 def _ways_to_leave(sessions):
     return {"ended": sessions.end_session, "parked": lambda sid: sessions.pause_or_park(sid, park=True)}
 
@@ -459,12 +476,19 @@ def test_somebody_elses_start_of_the_game_holds_up_no_pause(two_games, request):
     assert theirs.result(30)["session"]["state"] == "playing"
 
 
-def test_a_park_that_comes_after_the_end_leaves_it_ended(two_games):
+@pytest.mark.parametrize("over", ["ended", "parked"])
+@pytest.mark.parametrize("late", [{}, {"park": True}, {"park": True, "left_early": True}])
+def test_a_pause_or_a_park_that_comes_too_late_changes_nothing(two_games, over, late):
+    # a pause made a game that was put away "paused", with nothing running
     library, alpha, _ = two_games
-    sid = library.sessions.start_session(alpha)["session"]["id"]
-    library.sessions.end_session(sid)
-    assert library.sessions.pause_or_park(sid, park=True)["state"] == "ended"
-    assert library.sessions.pause_or_park(sid)["state"] == "ended"
+    sessions = library.sessions
+    sid = sessions.start_session(alpha)["session"]["id"]
+    assert sessions.start_session(alpha)["session"]["id"] == sid  # a second press
+    _ways_to_leave(sessions)[over](sid)
+    before = [(s["kind"], s["created_at"]) for s in library.saves.list_states(1, alpha)]
+    assert sessions.pause_or_park(sid, **late)["state"] == over
+    assert _state(library, sid) == over and sessions.hosted_count() == 0
+    assert [(s["kind"], s["created_at"]) for s in library.saves.list_states(1, alpha)] == before
 
 
 def test_a_start_that_fails_gives_its_place_back(two_games, slow_host):

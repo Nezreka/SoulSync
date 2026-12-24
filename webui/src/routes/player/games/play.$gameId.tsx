@@ -111,6 +111,7 @@ function PlayerGamePlayPage() {
   const startedForGame = useRef<number | null>(null);
   // a new launch after parking or ending what filled the cap
   const [launchNonce, setLaunchNonce] = useState(0);
+  const [serverAway, setServerAway] = useState(false);
   const relaunch = () => {
     startedForGame.current = null;
     setLaunchNonce((n) => n + 1);
@@ -142,7 +143,7 @@ function PlayerGamePlayPage() {
     setStartError(null);
     void startGameSession(
       { game_id: gameId, client_kind: 'desktop', instant_resume: true },
-      { again: launchNonce > 0 },
+      { again: launchNonce > 0, onAway: setServerAway },
     )
       .then((res) => {
         setSessionId(res.session.id);
@@ -466,7 +467,7 @@ function PlayerGamePlayPage() {
       <div className={st.stagePage}>
         <div className={st.viewportFrame} style={{ height: '66vh' }}>
           <div className={st.viewportPlaceholder}>
-            <GameStartingMessage />
+            <GameStartingMessage away={serverAway} />
           </div>
         </div>
       </div>

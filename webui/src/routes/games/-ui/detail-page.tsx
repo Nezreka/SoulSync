@@ -24,7 +24,6 @@ import {
   removeGamesWishlistItem,
   restoreGameBackup,
   searchGamesWishlistItem,
-  startGameSession,
   wishlistGameTitle,
 } from '../-games.api';
 import {
@@ -40,6 +39,7 @@ import {
 import { GameAddons } from './addons';
 import { CoverImg } from './cover-img';
 import styles from './games.module.css';
+import { useStartGame } from './use-start-game';
 
 export function GameDetailPage({ gameId }: { gameId: number }) {
   const navigate = useNavigate();
@@ -63,20 +63,11 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
   });
   const data = detail.data;
 
-  const playMut = useMutation({
-    mutationFn: () => startGameSession({ game_id: gameId, client_kind: 'desktop' }),
-    onSuccess: (res) => {
-      if (res.toast) window.showToast?.(res.toast, 'info');
-      void navigate({ to: '/games/play/$sessionId', params: { sessionId: res.session.id } });
-    },
-    onError: (err) => {
-      const msg = err instanceof Error ? err.message : 'Could not launch game.';
-      window.showToast?.(msg, 'error');
-      if (msg.toLowerCase().includes('settings')) {
-        void navigate({ to: '/games/settings' });
-      }
-    },
-  });
+  const { play, starting, label } = useStartGame();
+  /** what a game still needs is found there */
+  const toSettings = (err: Error) => {
+    if (/settings/i.test(err.message)) void navigate({ to: '/games/settings' });
+  };
 
   const backupMut = useMutation({
     mutationFn: () => backupGameSave(gameId),
@@ -236,10 +227,10 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
                     <button
                       className={styles.button}
                       type="button"
-                      disabled={playMut.isPending}
-                      onClick={() => playMut.mutate()}
+                      disabled={starting}
+                      onClick={() => play(gameId, { onError: toSettings })}
                     >
-                      {playMut.isPending ? 'Launching…' : 'Play'}
+                      {label('Play')}
                     </button>
                   ) : null}
                   {data.upgrade_reason === 'iso_to_chd' ? (

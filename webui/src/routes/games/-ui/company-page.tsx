@@ -30,13 +30,13 @@ import {
   fetchGameCompanyDetail,
   removeGamesWatch,
   scanGamesWatchlist,
-  startGameSession,
 } from '../-games.api';
 import { initialsFor, ownedLabel } from '../-games.format';
 import styles from './company-page.module.css';
 import { ConsoleLogo } from './console-logos';
 import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
+import { useStartGame } from './use-start-game';
 
 type RoleFilter = 'all' | 'developer' | 'publisher';
 type StatusFilter = 'all' | 'missing' | 'owned' | 'coop';
@@ -173,17 +173,7 @@ export function GameCompanyPage({ name }: { name: string }) {
     onError: () => window.showToast?.('Watchlist scan failed', 'error'),
   });
 
-  const playMut = useMutation({
-    mutationFn: (gameId: number) =>
-      startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true }),
-    onSuccess: (res) => {
-      if (res.toast) window.showToast?.(res.toast, 'info');
-      void navigate({ to: '/games/play/$sessionId', params: { sessionId: res.session.id } });
-    },
-    onError: (err) => {
-      window.showToast?.(err instanceof Error ? err.message : 'Could not launch game', 'error');
-    },
-  });
+  const { play, starting, label } = useStartGame();
 
   const data = detail.data;
   const company = data?.company;
@@ -623,10 +613,10 @@ export function GameCompanyPage({ name }: { name: string }) {
                             <Button
                               size="sm"
                               variant="primary"
-                              disabled={playMut.isPending}
-                              onClick={() => playMut.mutate(g.catalog_game_id as number)}
+                              disabled={starting}
+                              onClick={() => play(g.catalog_game_id as number)}
                             >
-                              ▶ Play
+                              {label('▶ Play', g.catalog_game_id as number)}
                             </Button>
                           </div>
                         </div>

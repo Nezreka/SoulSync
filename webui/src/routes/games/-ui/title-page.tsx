@@ -54,7 +54,6 @@ import {
   restoreGameBackup,
   saveGameOverride,
   searchGamesFiles,
-  startGameSession,
   wishlistGameTitle,
 } from '../-games.api';
 import {
@@ -73,6 +72,7 @@ import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './game-title.module.css';
 import { MetadataFieldsPanel } from './metadata-fields-panel';
+import { useStartGame } from './use-start-game';
 
 interface MediaItem {
   kind: 'video' | 'screenshot' | 'artwork';
@@ -177,22 +177,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
     retry: false,
   });
 
-  const playMut = useMutation({
-    mutationFn: () =>
-      startGameSession({
-        game_id: catalogId as number,
-        client_kind: 'desktop',
-        instant_resume: true,
-      }),
-    onSuccess: (res) => {
-      if (res.toast) window.showToast?.(res.toast, 'info');
-      void navigate({ to: '/games/play/$sessionId', params: { sessionId: res.session.id } });
-    },
-    onError: (err) => {
-      const msg = err instanceof Error ? err.message : 'Could not launch game.';
-      window.showToast?.(msg, 'error');
-    },
-  });
+  const { play, starting, label } = useStartGame();
 
   const addWishMut = useMutation({
     mutationFn: (searchNow: boolean) =>
@@ -798,10 +783,10 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                 {catalogId != null && (state === 'owned' || state === 'partial') ? (
                   <Button
                     variant="primary"
-                    disabled={playMut.isPending}
-                    onClick={() => playMut.mutate()}
+                    disabled={starting}
+                    onClick={() => play(catalogId as number)}
                   >
-                    {playMut.isPending ? 'Starting…' : hasSaveData ? '▶ Resume' : '▶ Play'}
+                    {label(hasSaveData ? '▶ Resume' : '▶ Play')}
                   </Button>
                 ) : null}
 

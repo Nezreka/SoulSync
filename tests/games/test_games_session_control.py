@@ -59,6 +59,15 @@ def test_someone_elses_session_cannot_be_ended_or_parked(tmp_path, monkeypatch):
     assert lib.sessions.get_session("s-host7")["state"] == "ended"
 
 
+def test_a_player_who_left_early_says_so(tmp_path, monkeypatch):
+    client, lib, games, _who = _app(tmp_path, monkeypatch)
+    _session(lib, games["Kirby Super Star (USA)"], "s-slow", host=7)
+    lib.sessions._joined.add("s-slow")
+    park = lambda body: client.post("/api/games/sessions/s-slow/park", json=body).get_json()["session"]["state"]  # noqa: E731
+    assert park({"left_early": True}) == "playing"
+    assert park({}) == "parked"
+
+
 def test_an_admin_can_end_anyones_session(tmp_path, monkeypatch):
     client, lib, games, who = _app(tmp_path, monkeypatch)
     _session(lib, games["Kirby Super Star (USA)"], "s-kid", host=9)
