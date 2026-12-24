@@ -27,6 +27,7 @@ import threading
 import time
 from typing import Any, Dict, Optional
 
+from core import child_processes
 from core.analysis import kernel_cache
 from utils.logging_config import get_logger
 
@@ -62,10 +63,11 @@ def _child() -> subprocess.Popen:
             _KERNELS.release()
         # a fresh child finds what the last one compiled
         _KERNELS = kernel_cache.claim()
-        env = {**os.environ, "NUMBA_CACHE_DIR": _KERNELS.path}
+        env = child_processes.env(NUMBA_CACHE_DIR=_KERNELS.path)
         _CHILD = subprocess.Popen(
             [sys.executable, "-m", "core.sample.isolated"], cwd=_ROOT, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        child_processes.goes_first(_CHILD.pid)
     return _CHILD
 
 

@@ -21,6 +21,10 @@ line protocol on its stdin and stdout:
   2048 by default) it's stopped and restarted, and that song fails with why
 - idle for ``IDLE_EXIT_S`` it exits and hands its memory back; the next song
   starts it again (numba's disk cache makes that seconds, not a recompile)
+- paused it keeps its memory. when memory is what's missing, or the pause goes
+  on for long, it's ended and its song waits for another time. and none is
+  started without room for it (``NEEDS_MB``): on a small server the system
+  ended the whole app for a song (#2980)
 
 ``multiprocessing`` isn't used for the same reason as sample studio: spawn
 re-imports the main module in the child, which is the app.
@@ -38,7 +42,11 @@ import time
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, Optional, Set
 
+from core import child_processes
 from core.analysis import kernel_cache
+from core.background_work import proc
+from core.background_work.governor import LOW_MEMORY, MIN_FREE_MEMORY
+from core.diagnostics import memory_guard
 from utils.logging_config import get_logger
 
 logger = get_logger("analysis.isolated")
@@ -48,6 +56,7 @@ IDLE_EXIT_S = float(os.environ.get("SOULSYNC_SONG_ANALYSIS_IDLE_EXIT", "120") or
 TIMEOUT_S = 900.0            # one song, not counting time the governor held it
 POLL_S = 0.5
 DEFAULT_MEMORY_MB = 2048
+NEEDS_MB = 500               # what one takes for an ordinary song, and a little over
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _LOCK = threading.Lock()
@@ -69,6 +78,11 @@ _REAPER: Optional[threading.Timer] = None
 
 class AnalysisFailed(RuntimeError):
     """the child couldn't analyse this song (it said why, crashed, hung, or ran out of memory)"""
+
+
+class NoRoom(AnalysisFailed, InterruptedError):
+    """there's no memory for it right now. an InterruptedError like a server
+    that stops: not the song's fault"""
 
 
 class _Crashed(AnalysisFailed):
@@ -95,7 +109,7 @@ class _Child:
     def __init__(self, waited_for: bool = False):
         self._stopped_here = False
         self._kernels = kernel_cache.claim()
-        env = {**os.environ, "NUMBA_CACHE_DIR": self._kernels.path}
+        env = child_processes.env(NUMBA_CACHE_DIR=self._kernels.path)
         extra: Dict[str, Any] = {}
         if os.name == "nt":  # like every background job: idle priority on windows
             extra["creationflags"] = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
@@ -103,6 +117,7 @@ class _Child:
             _child_cmd(), cwd=_ROOT, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=1, **extra,
             text=True, encoding="utf-8", errors="replace")
+        child_processes.goes_first(self.pid)
         self.replies: "queue.Queue[Optional[str]]" = queue.Queue()
         threading.Thread(target=self._read, name="song-analysis-reader", daemon=True).start()
         self._hurried = False
@@ -183,12 +198,38 @@ class _Child:
         return _Crashed(why)
 
 
-def _child_locked() -> _Child:
+def _too_big(waited_for: bool) -> Optional[str]:
+    """why another one can't be started now, None when it can. the background's
+    also has to leave what the governor wants free: it would only be stopped
+    again in the middle of its song"""
+    short = memory_guard.short_of(NEEDS_MB * 1024 * 1024, 0.0 if waited_for else MIN_FREE_MEMORY)
+    if short is None:
+        return None
+    needed, free = (n // (1024 * 1024) for n in short)
+    return f"not enough free memory: it needs {needed} MB, {free} MB are free"
+
+
+def no_room() -> Optional[str]:
+    """why the background's next song has to wait, None when it can go"""
+    child = _CHILD
+    if child is not None and child.alive():
+        return None             # it has its memory already
+    return _too_big(waited_for=False)
+
+
+def _start(waited_for: bool) -> _Child:
+    why = _too_big(waited_for)
+    if why:
+        raise NoRoom(why)
+    return _Child(waited_for)
+
+
+def _child_locked(waited_for: bool) -> _Child:
     global _CHILD
     if _CHILD is not None and not _CHILD.alive():
         _drop_locked(kill=True)
     if _CHILD is None:
-        _CHILD = _Child()
+        _CHILD = _start(waited_for)
     return _CHILD
 
 
@@ -267,7 +308,7 @@ def _child(waited_for: bool) -> Iterator[_Child]:
     global _LAST_USED
     if _LOCK.acquire(blocking=not waited_for):
         try:
-            child = _child_locked()
+            child = _child_locked(waited_for)
             child.hurry(waited_for)
             yield child
         finally:
@@ -276,7 +317,7 @@ def _child(waited_for: bool) -> Iterator[_Child]:
             _LOCK.release()
         return
     with _APART_ROOM:
-        own = _take_spare() or _Child(waited_for=True)
+        own = _take_spare() or _start(waited_for=True)
         _APART.add(own)
         try:
             yield own
@@ -315,7 +356,7 @@ def _ask(path: str, what: str, gov: Any, timeout: float) -> Dict[str, Any]:
             raise AnalysisFailed("the analysis process couldn't be reached") from None
         if gov is not None:
             gov.register(JOB, child.pid, "heavy")
-        active, last = 0.0, time.monotonic()
+        active, held, last = 0.0, 0.0, time.monotonic()
         try:
             while True:
                 try:
@@ -333,6 +374,12 @@ def _ask(path: str, what: str, gov: Any, timeout: float) -> Dict[str, Any]:
                 now = time.monotonic()
                 if gov is None or not gov.is_suspended(child.pid):
                     active += now - last
+                else:
+                    held += now - last
+                    why = proc.why_paused(gov, "heavy")
+                    if why == LOW_MEMORY or held >= proc.MAX_SUSPENDED:
+                        child.kill()
+                        raise proc.Parked(why)
                 last = now
                 if cap and child.rss_mb() > cap:
                     child.kill()

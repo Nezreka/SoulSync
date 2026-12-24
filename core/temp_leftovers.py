@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Set
 
+from core import child_processes
 from utils.logging_config import get_logger
 
 logger = get_logger("temp_leftovers")
@@ -111,6 +112,8 @@ def start() -> None:
         while True:
             time.sleep(wait)
             wait = EVERY_S
+            # a server that was still going down while this one started
+            child_processes.end_leftovers()
             try:
                 sweep()
             except Exception:  # noqa: BLE001 - the next look tries again

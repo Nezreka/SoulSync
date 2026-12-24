@@ -248,6 +248,8 @@ SoulSync prepares a lot in the background: it finds intros and credits, measures
 
 The other choices: **When nobody is playing** (waits until every screen has stopped), **Nights only** (1 to 7 am) and **Always** (never steps aside, for a machine with room to spare). Pick one in player setup's **Extras** step, or Settings, System, Tasks, where **Song analysis** can also be turned off for good (a pause there only lasts until a restart).
 
+Analysing a song takes about 500 MB of memory. On a small server, or in a container with a low memory limit, it waits until that much is free, and the strip says how much is missing.
+
 Song analysis skips a song whose file can't be found and tries it again on a later pass; files the library scan already found missing are not asked for at all. It only waits with "the music files aren't reachable right now" when the library folder those files live in can't be reached, like a NAS that is off.
 
 Every job takes what matters first: something someone just played, then what was added lately, then what people watch, then the rest, newest first.

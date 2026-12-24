@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from core import child_processes
 from utils.logging_config import get_logger
 
 logger = get_logger("player.hls_cast")
@@ -860,7 +861,8 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
     err_path = Path(out_dir) / "ffmpeg.log"
     err_file = open(err_path, "wb")
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err_file)  # noqa: S603 - our own argv
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err_file,  # noqa: S603 - our own argv
+                                env=child_processes.env())
     except Exception:
         err_file.close()
         shutil.rmtree(out_dir, ignore_errors=True)

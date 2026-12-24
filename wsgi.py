@@ -2,7 +2,7 @@
 import os
 import sys
 
-from core import memory_return
+from core import child_processes, memory_return
 from core.request_watchdog import track_requests
 from core.startup_application import StartupApplication
 
@@ -28,6 +28,9 @@ def gil_switch_interval_seconds() -> float:
 sys.setswitchinterval(gil_switch_interval_seconds())
 # before the app starts its threads
 memory_return.start()
+# and before it takes its memory: the server that was here before may have been
+# killed, and what it left running holds some
+child_processes.end_leftovers()
 
 
 def _load_application():

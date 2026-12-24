@@ -154,7 +154,7 @@ def fake_ffmpeg(monkeypatch, tmp_path):
     monkeypatch.setattr(H.tempfile, "mkdtemp", lambda prefix="": str(_next_dir(tmp_path)))
     runs = []
 
-    def popen(cmd, stdout=None, stderr=None):
+    def popen(cmd, stdout=None, stderr=None, **_kw):
         out_dir = Path(cmd[-1]).parent
         runs.append(cmd)
         return scenario["fn"](cmd, out_dir)

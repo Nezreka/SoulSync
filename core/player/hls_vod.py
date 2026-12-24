@@ -16,6 +16,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+from core import child_processes
 from core.player.transcode import Plan, ffmpeg_path
 from utils.logging_config import get_logger
 
@@ -223,7 +224,8 @@ class HlsVodManager:
             proc = (
                 self._spawner(cmd, work_dir)
                 if self._spawner is not None
-                else subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603
+                else subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,  # noqa: S603
+                                      env=child_processes.env())
             )
             sess = HlsVodSession(
                 session_id=sid,
