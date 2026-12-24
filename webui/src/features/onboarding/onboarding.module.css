@@ -34,11 +34,12 @@
   animation: ob-fade 0.35s ease;
 }
 
-/* the shell's floating buttons (activity, notifications, help) sit above
-   everything: here they covered Continue */
+/* the shell's floating buttons (activity, notifications, help and its first
+   hint) sit above everything: here they covered Continue */
 :global(body):has(.overlay) :global(#activity-float-btn),
 :global(body):has(.overlay) :global(#notif-bell-btn),
-:global(body):has(.overlay) :global(#helper-float-btn) {
+:global(body):has(.overlay) :global(#helper-float-btn),
+:global(body):has(.overlay) :global(.helper-first-launch-tip) {
   visibility: hidden;
 }
 

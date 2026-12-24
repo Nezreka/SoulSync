@@ -731,7 +731,11 @@ export function AdlDownloadsEmpty({ onNavigate }: { onNavigate: (page: string) =
       <div className="adl-empty-title">Nothing downloading</div>
       <div className="adl-empty-sub">Start something from one of these and it lands here.</div>
       <div className="adl-empty-links">
-        {['search', 'sync', 'wishlist'].map((page) => (
+        {[
+          ['search', 'Search'],
+          ['sync', 'Playlists'],
+          ['wishlist', 'Wishlist'],
+        ].map(([page, name]) => (
           <a
             key={page}
             href="#"
@@ -740,7 +744,7 @@ export function AdlDownloadsEmpty({ onNavigate }: { onNavigate: (page: string) =
               onNavigate(page);
             }}
           >
-            {page[0].toUpperCase() + page.slice(1)}
+            {name}
           </a>
         ))}
       </div>

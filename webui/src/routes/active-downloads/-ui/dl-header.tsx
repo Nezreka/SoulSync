@@ -8,7 +8,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 
-import { useSidesOff } from '@/platform/features';
+import { useFeatureOn, useSidesOff } from '@/platform/features';
 
 import type { ActionMenuItem } from '../../artist-detail/-ui/action-menu';
 
@@ -91,11 +91,15 @@ const SIDES: readonly { media: DownloadsMedia; label: string; icon: React.ReactN
   { media: 'games', label: 'Games', icon: GamesIcon },
 ];
 
-/** a side that is off for the whole server (#2783) has no downloads to go to.
- *  the open one stays, so an old link still shows where you are */
+/** a side that is off for the whole server (#2783) has no downloads to go to,
+ *  and one this profile hid is gone from the menu too. the open one stays, so
+ *  an old link still shows where you are */
 function MediaSwitch({ ctx }: { ctx: DownloadsMediaState }) {
   const off = useSidesOff();
-  const shown = SIDES.filter((s) => s.media === ctx.media || !off.includes(s.media));
+  const on = { music: true, video: useFeatureOn('video'), games: useFeatureOn('games') };
+  const shown = SIDES.filter(
+    (s) => s.media === ctx.media || (on[s.media] && !off.includes(s.media)),
+  );
   if (shown.length < 2) return null;
   const side = (media: DownloadsMedia, label: string, icon: React.ReactNode) => {
     const n = ctx.active[media];

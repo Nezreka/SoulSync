@@ -153,7 +153,13 @@
    narrow windows have the picture up here, the visuals have the row below */
 @media (min-width: 861px) {
     #np-modal-overlay .np-modal:not(.npv2-visuals-on) .np-util-row {
+        gap: 6px;
         padding-right: 46px;
+    }
+
+    /* all nine in one row beside the arrow, at the window's full width */
+    #np-modal-overlay .np-modal:not(.npv2-visuals-on) .np-util-btn {
+        padding-inline: 9px;
     }
 }
 

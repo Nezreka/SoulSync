@@ -76,6 +76,23 @@ describe('the Music | Video switch', () => {
     expect(ctx.setMedia).toHaveBeenCalledWith('games');
   });
 
+  it('leaves out a side this profile hid, but never the open one', () => {
+    window.SoulSyncFeatures = {
+      isOn: (id: string) => id !== 'video',
+      get: () => ({ loaded: true, off: ['video'], hiddenPages: [], payload: null }),
+    } as unknown as Window['SoulSyncFeatures'];
+    try {
+      withSwitch();
+      expect(screen.queryByRole('tab', { name: 'Video' })).toBeNull();
+      expect(screen.getByRole('tab', { name: 'Games' })).toBeTruthy();
+      cleanup();
+      withSwitch({ media: 'video' });
+      expect(screen.getByRole('tab', { name: 'Video' })).toBeTruthy();
+    } finally {
+      delete window.SoulSyncFeatures;
+    }
+  });
+
   it('leaves out a side that is off for the whole server, but never the open one', () => {
     window.SOULSYNC_SIDES_OFF = ['games'];
     withSwitch();

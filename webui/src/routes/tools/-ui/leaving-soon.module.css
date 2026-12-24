@@ -63,7 +63,7 @@
   min-width: 0;
   min-height: 36px;
   box-sizing: border-box;
-  padding: 0 12px;
+  padding-inline: 12px;
   border: 1px solid var(--line-a12);
   border-radius: var(--radius-control);
   background: var(--elev-a05);
@@ -79,7 +79,7 @@
 
 .body textarea {
   width: 100%;
-  padding: 9px 12px;
+  padding-block: 9px;
   line-height: 1.45;
   resize: vertical;
 }
@@ -220,6 +220,10 @@
 /* on its own line the 200px would be its height */
 .dialog > .field {
   flex: none;
+}
+
+.body section > .field {
+  margin-top: 10px;
 }
 
 .row {

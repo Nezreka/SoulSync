@@ -70160,11 +70160,11 @@ body.src-modal-open { overflow: hidden; }
     text-align: left;
 }
 #tools-page .repair-empty-state {
-    padding: 40px 0;
+    padding: 40px 24px;
     display: flex;
     flex-direction: column;
+    align-items: center;
     gap: 6px;
-    text-align: left;
 }
 #tools-page .repair-empty-title { font-size: 17px; font-weight: 600; color: var(--text-1); }
 #tools-page .repair-empty-text { font-size: 14px; color: var(--text-3); margin: 0; }
