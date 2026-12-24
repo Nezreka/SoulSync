@@ -38,6 +38,10 @@ NO_BRIDGE_REASON = (
     "Remote bridge binary is not installed yet. Install it in one click from "
     "Settings > Games > Remote Play."
 )
+NO_PLAYSTATION_REASON = (
+    "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
+    "(discovery, pairing, and standby wakeup are supported)."
+)
 
 
 class HostInUse(RuntimeError):
@@ -113,6 +117,11 @@ class RemoteBridgeSession:
     height: int = 1080
     fps: int = 60
     bitrate_kbps: int = 15000
+    # what the bridge says it got: a player's offer has to match it
+    video_codec: str = ""
+    hdr: bool = False
+    sound: dict[str, Any] | None = None
+    can_rest: bool = False
     created_at: str = field(default_factory=_utc_now)
     native_bridge: bool = False
     unavailable_reason: str | None = None
@@ -223,7 +232,17 @@ class RemoteBridgeSession:
         finally:
             self._rpc_lock.release()
 
-    def stop(self, *, quit_app: bool = False) -> None:
+    def stop(self, *, quit_app: bool = False, rest: bool = False) -> None:
+        if rest and self.kind == "chiaki" and self.running:
+            # told, and given the moment it takes to say goodbye itself: a
+            # stream cut off right behind the word left it awake
+            res = self.send_rpc("rest", timeout=2.0)
+            deadline = time.monotonic() + 3.0
+            while res.get("ok") and time.monotonic() < deadline:
+                now = self.send_rpc("stats", timeout=1.0)
+                if not now.get("ok") or now.get("upstream_connected") is False:
+                    break
+                time.sleep(0.1)
         if self.proc is not None:
             if self.proc.poll() is None:
                 with contextlib.suppress(Exception):
@@ -314,6 +333,13 @@ class RemoteBridgeSession:
             "height": self.height,
             "fps": self.fps,
             "bitrate_kbps": self.bitrate_kbps,
+            "video_codec": self.video_codec or None,
+            "hdr": self.hdr,
+            # only for surround: how its channels are packed (see SoundLayout
+            # in the bridge), which a player's offer has to repeat
+            "sound": self.sound,
+            # a PlayStation this bridge can put in rest mode on the way out
+            "can_rest": self.can_rest,
             "native_bridge": self.running,
             "unavailable_reason": None if self.running else self.why_not,
             # Remote PC/PS5 streams are admin-driven only: viewers may watch,
@@ -352,6 +378,10 @@ class RemoteHostManager:
         # one start at a time for each console or PC: two at once (a double
         # press, two screens) both took it, and one was left running unseen
         self._starting: dict[str, threading.Lock] = {}
+        # what each of those starts is waiting for, and when a console's last
+        # stream ended
+        self._stages: dict[str, tuple[str, float]] = {}
+        self._ended: dict[str, float] = {}
         # what each host last said of itself, and a PC's app list and art
         self._states: dict[str, tuple[float, dict[str, str]]] = {}
         self._apps: dict[str, tuple[float, list[dict[str, Any]]]] = {}
@@ -703,7 +733,16 @@ class RemoteHostManager:
             if info.get("server_codec_mode_support"):
                 meta["server_codec_mode_support"] = int(info["server_codec_mode_support"])
             new_name = info.get("name") or row["name"]
-            new_mac = info.get("mac_address") or row.get("mac_address") or ""
+            # the open door it was asked at says only zeros
+            new_mac = next((m for m in (info.get("mac_address"), row.get("mac_address")) if ML.real_mac(m)), "")
+            with contextlib.suppress(Exception):
+                new_mac = ML.paired_mac(
+                    row["host"],
+                    res["identity"],
+                    https_port=int(meta.get("https_port") or ML.DEFAULT_HTTPS_PORT),
+                    pinned_cert_sha256=new_creds["server_cert_sha256"],
+                    server_cert_pem=new_creds["server_cert_pem"],
+                ) or new_mac
         else:
             ht = (host_type or meta.get("host_type") or "PS5").upper()
             is_ps5 = ht != "PS4"
@@ -782,8 +821,13 @@ class RemoteHostManager:
         poll /serverinfo until the PC comes online (mirroring _wake_playstation)."""
         with contextlib.suppress(Exception):
             return ML.probe_sunshine_host(addr, http_port=http_port, uniqueid=uniqueid, timeout=1.5)
-        with contextlib.suppress(Exception):
+        try:
             self.wake_host(host_id)
+        except Exception as exc:  # noqa: BLE001
+            # nothing was sent, and nobody comes: said at once, not after the wait
+            logger.info("PC host %s isn't answering and can't be woken: %s", addr, exc)
+            return {}
+        self._say(host_id, "waking")
         deadline = time.monotonic() + self.PC_WAKE_WAIT_S
         while time.monotonic() < deadline:
             time.sleep(1.0)
@@ -808,6 +852,7 @@ class RemoteHostManager:
         of a console still waking times out at its first connect"""
         if self._playstation_status(addr) == "awake":
             return
+        self._say(host_id, "waking")
         self.wake_host(host_id)
         deadline = time.monotonic() + self.PS_WAKE_WAIT_S
         while time.monotonic() < deadline:
@@ -825,6 +870,26 @@ class RemoteHostManager:
         rates = gs.HIGH_STREAM_KBPS if getattr(self.settings, "high_quality_stream", False) else gs.STREAM_BITRATE_KBPS
         rung = max((h for h in rates if h <= out_h), default=None)
         return rates[rung] if rung is not None else None
+
+    def _lines(self, kind: str, height: int | None, screen: int | None, *, hevc: bool, client_is_lan: bool) -> int:
+        """how tall a picture to ask for. height: exactly that. otherwise what
+        the settings say, which by themselves is what the screen has"""
+        chosen = int(self.settings.remote_play_resolution)
+        if height:
+            lines = int(height)
+        elif not screen:  # an app from before they said
+            lines = chosen or int(self.settings.stream_resolution or 1080)
+        elif chosen:
+            # more than the screen shows is only thrown away on it
+            lines = min(chosen, max(720, int(screen)))
+        else:
+            lines = max((v for v in (720, 1080, 1440, 2160) if v <= int(screen)), default=720)
+            # 4K in H.264 is more than most players get through, and over the
+            # internet a larger picture is only a blurrier one
+            lines = min(lines, 2160 if hevc else 1440, 2160 if client_is_lan else 1080)
+        if kind == "chiaki":
+            return max(360, min(1080, lines))  # a console's stream ends at 1080p60
+        return max(480, min(2160, lines))
 
     def _save_login_pin(self, host_id: str, creds: dict[str, Any], pin: str, account_id: str = "") -> str:
         """the console user's sign-in passcode, kept with their pairing; empty
@@ -855,8 +920,9 @@ class RemoteHostManager:
         kind = str(row["kind"])
         if kind == "moonlight":
             mac = str(row.get("mac_address") or "").strip()
-            if not mac:
-                raise ML.MoonlightError("No MAC address recorded for this PC — pair it or enter its MAC address first.")
+            if not ML.real_mac(mac):
+                raise ML.MoonlightError("This PC can't be woken yet. Play on it once while it's on: SoulSync "
+                                        "learns its network address then.")
             ML.send_wol(mac)
             return {"ok": True, "method": "wol", "mac_address": mac}
         creds = json.loads(row.get("credentials_json") or "{}")
@@ -864,6 +930,30 @@ class RemoteHostManager:
         is_ps5 = str(meta.get("host_type") or "PS5").upper() != "PS4"
         CH.wakeup_playstation_host(row["host"], creds.get("regist_key", ""), is_ps5=is_ps5)
         return {"ok": True, "method": "ps_wakeup", "host_type": "PS5" if is_ps5 else "PS4"}
+
+    def _learn_mac(self, row: dict[str, Any], creds: dict[str, Any], https_port: int) -> None:
+        """the network address of a PC paired before it was asked for properly
+        (all of them had zeros, and none was ever woken). it's on right now:
+        asked aside, nobody waits for it"""
+        if ML.real_mac(row.get("mac_address")):
+            return
+
+        def ask() -> None:
+            with contextlib.suppress(Exception):
+                mac = ML.paired_mac(
+                    row["host"],
+                    creds.get("identity") or {},
+                    https_port=https_port,
+                    pinned_cert_sha256=creds.get("server_cert_sha256"),
+                    server_cert_pem=creds.get("server_cert_pem"),
+                )
+                if not mac:
+                    return
+                with self.db.connect() as conn:
+                    conn.execute("UPDATE game_remote_hosts SET mac_address = ? WHERE id = ?", (mac, str(row["id"])))
+                    conn.commit()
+                logger.info("PC host %s can be woken from now on", row["host"])
+        threading.Thread(target=ask, name="remote-play-mac", daemon=True).start()
 
     def list_apps(self, host_id: str) -> list[dict[str, Any]]:
         row = self._get_host_row(host_id)
@@ -906,6 +996,8 @@ class RemoteHostManager:
         rtsp_url: str = "",
         server_codec_support: int = 0,
         prefer_hevc: bool = False,
+        hdr: bool = False,
+        audio_channels: int = 2,
         rp_key: str = "",
         regist_key: str = "",
         psn_account_id: str = "",
@@ -921,11 +1013,7 @@ class RemoteHostManager:
         if kind == "moonlight" and not caps.get("moonlight"):
             return None, "Installed remote bridge binary does not include Moonlight (PC/Steam) support."
         if kind == "chiaki" and not caps.get("chiaki"):
-            return (
-                None,
-                "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
-                "(discovery, pairing, and standby wakeup are supported).",
-            )
+            return None, NO_PLAYSTATION_REASON
 
         argv = [
             str(exe),
@@ -962,6 +1050,10 @@ class RemoteHostManager:
                 argv.extend(["--server-codec-support", str(int(server_codec_support))])
             if prefer_hevc and caps.get("hevc"):
                 argv.append("--prefer-hevc")
+                if hdr:
+                    argv.append("--hdr")
+            if audio_channels > 2 and caps.get("surround"):
+                argv.extend(["--audio-channels", str(int(audio_channels))])
         else:
             secret("rp_key", rp_key)
             secret("regist_key", regist_key)
@@ -973,6 +1065,8 @@ class RemoteHostManager:
                 argv.append("--ps4")
             if prefer_hevc and is_ps5 and caps.get("hevc"):
                 argv.append("--prefer-hevc")
+                if hdr:
+                    argv.append("--hdr")
 
         try:
             proc = subprocess.Popen(  # noqa: S603
@@ -1005,10 +1099,29 @@ class RemoteHostManager:
     ABANDONED_S = 120.0
     ABANDONED_EVERY_S = 15.0
 
-    # a console holds on to a stream for a few seconds after it ends
+    # a console holds on to a stream for a few seconds after it ends (five to
+    # six on a PS5), and says "already in use" until then: asked again this
+    # often, for this long after the end
     IN_USE_CODE = "0x80108b10"
-    RELEASE_TRIES = 5
-    RELEASE_WAIT_S = 2.0
+    RELEASE_S = 14.0
+    RELEASE_WAIT_S = 0.7
+    # LiStartConnection and a console that's asked twice take their time
+    READY_WAIT_S = 20.0
+
+    def _say(self, host_id: str, stage: str) -> None:
+        """what a start is waiting for, for the player's screen (see starting)"""
+        with self._lock:
+            if stage:
+                self._stages[str(host_id)] = (stage, time.monotonic())
+            else:
+                self._stages.pop(str(host_id), None)
+
+    def starting(self, host_id: str) -> dict[str, Any]:
+        """what a start of this console or PC is busy with right now: {stage:
+        '' (nothing), 'loading', 'waking', 'connecting', 'letting_go' or 'opening', for_s}"""
+        with self._lock:
+            stage, since = self._stages.get(str(host_id), ("", 0.0))
+        return {"stage": stage, "for_s": round(time.monotonic() - since, 1) if stage else 0.0}
 
     def _take_over(self, host_id: str, profile_id: int) -> bool:
         """a console plays to one screen: this person's own earlier stream of it
@@ -1032,7 +1145,10 @@ class RemoteHostManager:
         with self._lock:
             turn = self._starting.setdefault(str(host_id), threading.Lock())
         with turn:
-            return self._start_in_turn(host_id, host_profile_id=host_profile_id, take_over=take_over, **options)
+            try:
+                return self._start_in_turn(host_id, host_profile_id=host_profile_id, take_over=take_over, **options)
+            finally:
+                self._say(host_id, "")
 
     def _start_in_turn(self, host_id: str, *, host_profile_id: int, take_over: bool,
                        **options: Any) -> dict[str, Any]:
@@ -1043,15 +1159,40 @@ class RemoteHostManager:
                 raise HostInUse(other.host_name, int(other.host_profile_id))
             took = self._take_over(host_id, other.host_profile_id)
         took = self._take_over(host_id, host_profile_id) or took
+        # one of ours that ended a moment ago counts as well: somebody who
+        # stopped and started again was told the console is in use
+        ended = self._ended.get(str(host_id))
+        until = (time.monotonic() if took or ended is None else ended) + self.RELEASE_S
         out = self._start_session(host_id, host_profile_id=host_profile_id, **options)
-        tries = 0
-        while took and out.get("quit_reason_code") == self.IN_USE_CODE and tries < self.RELEASE_TRIES:
-            tries += 1
-            with contextlib.suppress(ValueError):
-                self.end_session(out["session_id"])
+        while ((took or ended is not None) and out.get("quit_reason_code") == self.IN_USE_CODE
+               and time.monotonic() < until):
+            self._say(host_id, "letting_go")
+            self._drop(out["session_id"])
             time.sleep(self.RELEASE_WAIT_S)
             out = self._start_session(host_id, host_profile_id=host_profile_id, **{**options, "wake": False})
         return out
+
+    # the first start after an update or a restart waits this long for the
+    # bridge to come off a busy drive
+    BRIDGE_LOADS_S = 60.0
+
+    def _bridge_caps(self, host_id: str, exe: Path) -> dict[str, Any]:
+        """what the bridge can do. one that's still loading isn't one that can't"""
+        until = time.monotonic() + self.BRIDGE_LOADS_S
+        caps = bridge_install.probe_caps(exe)
+        while caps.get("loading"):
+            if time.monotonic() >= until:
+                raise ValueError("The server is busy and its streaming bridge is still loading. Try again in a minute.")
+            self._say(host_id, "loading")
+            caps = bridge_install.probe_caps(exe)
+        return caps
+
+    def _drop(self, session_id: str) -> None:
+        """a start that came to nothing, gone again"""
+        with self._lock:
+            sess = self._sessions.pop(str(session_id), None)
+        if sess is not None:
+            sess.stop()
 
     def _watch(self, session_id: str) -> None:
         threading.Thread(target=self._end_when_abandoned, args=(session_id,), name="remote-play-abandoned",
@@ -1091,11 +1232,15 @@ class RemoteHostManager:
         app_id: str | None = None,
         app_title: str = "",
         height: int | None = None,
+        screen_height: int | None = None,
         fps: int = 60,
         bitrate_kbps: int | None = None,
         wake: bool = False,
         client_is_lan: bool = True,
         prefer_hevc: bool = False,
+        hdr: bool = False,
+        audio_channels: int = 2,
+        max_kbps: int | None = None,
         login_pin: str | None = None,
     ) -> dict[str, Any]:
         row = self._get_host_row(host_id)
@@ -1105,31 +1250,20 @@ class RemoteHostManager:
             raise ValueError("Pair this remote host before starting a stream.")
 
         kind = str(row["kind"])
-        exe: Path | None = None
-        caps: dict[str, Any] = {}
-        if kind == "chiaki":
-            exe = bridge_install.resolve_bridge_binary()
-            caps = bridge_install.probe_caps(exe) if exe is not None else {}
-            if not caps.get("chiaki"):
-                raise NotImplementedError(
-                    "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
-                    "(discovery, pairing, and standby wakeup are supported)."
-                )
-        else:
-            exe = bridge_install.resolve_bridge_binary()
-            caps = bridge_install.probe_caps(exe) if exe is not None else {}
+        exe: Path | None = bridge_install.resolve_bridge_binary()
+        caps = self._bridge_caps(host_id, exe) if exe is not None else {}
+        if kind == "chiaki" and not caps.get("chiaki"):
+            raise NotImplementedError(NO_PLAYSTATION_REASON if exe is not None else NO_BRIDGE_REASON)
 
         account_id, creds = self._account_for(row, host_profile_id)
         meta = json.loads(row.get("metadata_json") or "{}")
         is_ps5 = str(meta.get("host_type") or "PS5").upper() != "PS4"
         if kind == "chiaki" and login_pin is not None:
             creds["login_pin"] = self._save_login_pin(host_id, creds, login_pin, account_id)
-        out_h = int(height or self.settings.stream_resolution or 1080)
-        if kind == "chiaki":
-            # This chiaki-ng version caps video profiles at 1080p60.
-            out_h = max(360, min(1080, out_h))
-        else:
-            out_h = max(480, min(2160, out_h))
+        effective_hevc = bool(
+            prefer_hevc and caps.get("hevc") and (kind != "chiaki" or is_ps5)
+        )
+        out_h = self._lines(kind, height, screen_height, hevc=effective_hevc, client_is_lan=client_is_lan)
         out_w = (out_h * 16 // 9) & ~1
         want_fps = int(fps or 60)
         out_fps = 60 if want_fps >= 45 else 30
@@ -1145,9 +1279,6 @@ class RemoteHostManager:
 
             remote_cap = hwaccel.remote_cap_kbps()
 
-        effective_hevc = bool(
-            prefer_hevc and caps.get("hevc") and (kind != "chiaki" or is_ps5)
-        )
         if bitrate_kbps is not None:
             out_br = max(1000, min(150_000, int(bitrate_kbps)))
             if not client_is_lan and remote_cap is not None and remote_cap > 0:
@@ -1162,7 +1293,13 @@ class RemoteHostManager:
                 remote_cap_kbps=remote_cap,
                 base_kbps=self._stream_base_kbps(out_h),
                 fps=out_fps,
+                height=out_h,
+                device_max_kbps=max_kbps,
             )
+        want_hdr = bool(hdr and effective_hevc and caps.get("hdr") and self.settings.remote_play_hdr)
+        want_channels = 2
+        if kind == "moonlight" and caps.get("surround") and self.settings.remote_play_surround:
+            want_channels = next((n for n in (8, 6) if int(audio_channels or 2) >= n), 2)
 
         live_info: dict[str, Any] = {}
         ml_http_port = int(row["port"] or ML.DEFAULT_HTTP_PORT)
@@ -1182,6 +1319,7 @@ class RemoteHostManager:
         rikeyid = 0
         https_port = int(meta.get("https_port") or ML.DEFAULT_HTTPS_PORT)
         chosen_app = app_id
+        self._say(host_id, "connecting")
 
         proc, unavail = self._spawn_bridge(
             kind=kind,
@@ -1196,6 +1334,7 @@ class RemoteHostManager:
             login_pin=str(creds.get("login_pin") or ""),
             is_ps5=str(meta.get("host_type") or "PS5").upper() != "PS4",
             prefer_hevc=prefer_hevc,
+            hdr=want_hdr,
         ) if kind == "chiaki" else (None, None)
 
         if kind == "moonlight":
@@ -1238,8 +1377,13 @@ class RemoteHostManager:
                 codec_support = int(
                     live_info.get("server_codec_mode_support") or meta.get("server_codec_mode_support") or 0
                 )
-                try:
-                    launched = ML.launch_app(
+                # asked for HDR, a PC puts its screen in HDR: only one that can
+                # send it is
+                want_hdr = want_hdr and bool(codec_support & ML.CODEC_HEVC_MAIN10)
+                self._say(host_id, "opening")
+
+                def launch(resume: bool) -> dict[str, Any]:
+                    return ML.launch_app(
                         row["host"],
                         creds.get("identity") or {},
                         str(chosen_app),
@@ -1250,24 +1394,16 @@ class RemoteHostManager:
                         height=out_h,
                         fps=out_fps,
                         bitrate_kbps=out_br,
-                        resume=should_resume,
+                        resume=resume,
+                        hdr=want_hdr,
+                        audio_channels=want_channels,
                     )
+                try:
+                    launched = launch(should_resume)
                 except ML.MoonlightError:
                     if not should_resume:
                         raise
-                    launched = ML.launch_app(
-                        row["host"],
-                        creds.get("identity") or {},
-                        str(chosen_app),
-                        https_port=https_port,
-                        pinned_cert_sha256=creds.get("server_cert_sha256"),
-                        server_cert_pem=creds.get("server_cert_pem"),
-                        width=out_w,
-                        height=out_h,
-                        fps=out_fps,
-                        bitrate_kbps=out_br,
-                        resume=False,
-                    )
+                    launched = launch(False)
                 rikey = launched["rikey"]
                 rikeyid = int(launched["rikeyid"])
                 proc, unavail = self._spawn_bridge(
@@ -1284,7 +1420,10 @@ class RemoteHostManager:
                     rtsp_url=str(launched.get("session_url") or ""),
                     server_codec_support=codec_support,
                     prefer_hevc=prefer_hevc,
+                    hdr=want_hdr,
+                    audio_channels=want_channels,
                 )
+                self._learn_mac(row, creds, https_port)
 
         sid = f"remote-{uuid.uuid4().hex[:16]}"
         sess = RemoteBridgeSession(
@@ -1302,6 +1441,7 @@ class RemoteHostManager:
             bitrate_kbps=out_br,
             native_bridge=proc is not None,
             unavailable_reason=unavail,
+            can_rest=kind == "chiaki" and bool(caps.get("rest")),
             proc=proc,
             _identity=creds.get("identity") if kind == "moonlight" else None,
             _https_port=https_port,
@@ -1312,9 +1452,14 @@ class RemoteHostManager:
             sess.start_reader()
             # Read initial readiness handshake line from bridge
             try:
-                first = sess._answers.get(timeout=8.0)
+                first = sess._answers.get(timeout=self.READY_WAIT_S)
                 if first:
                     init_msg = json.loads(first)
+                    sess.video_codec = str(init_msg.get("video_codec") or "")
+                    sess.hdr = bool(init_msg.get("hdr"))
+                    sound = init_msg.get("sound")
+                    if isinstance(sound, dict) and int(sound.get("channels") or 2) > 2:
+                        sess.sound = sound
                     q_reason = str(init_msg.get("quit_reason") or "").strip()
                     q_code = str(init_msg.get("quit_reason_code") or "").strip()
                     if q_reason:
@@ -1325,7 +1470,7 @@ class RemoteHostManager:
                         sess.unavailable_reason = init_msg.get("error") or q_reason or "Remote bridge failed to connect upstream."
                         sess.stop()
             except queue.Empty:
-                sess.unavailable_reason = "Remote bridge did not report ready within 8 s."
+                sess.unavailable_reason = f"{sess.host_name} didn't start its stream in time. Try again in a moment."
                 sess.stop()
             except ValueError:
                 # never left running behind an error: it holds the console
@@ -1374,6 +1519,8 @@ class RemoteHostManager:
             "native_host": sess.running,
             **({} if sess.running else {"unavailable_reason": sess.why_not, "reason": "no_bridge"}),
             "ice_servers": self.settings.ice_servers(client_is_lan=client_is_lan),
+            # a player that wants surround says so in its offer, in these words
+            "sound": sess.sound,
             "webrtc": {
                 "signaling_mode": "p2p_connect_ssync",
                 "playout_delay_hint_s": 0.0,
@@ -1494,10 +1641,14 @@ class RemoteHostManager:
                 res["network_hint"] = hint
         return res
 
-    def end_session(self, session_id: str, *, quit_app: bool = False) -> dict[str, Any]:
+    def end_session(self, session_id: str, *, quit_app: bool = False, rest: bool = False) -> dict[str, Any]:
+        """rest: a PlayStation goes to rest mode with it"""
         with self._lock:
             sess = self._sessions.pop(str(session_id), None)
         if sess is None:
             raise ValueError("Remote session not found.")
-        sess.stop(quit_app=quit_app)
+        was_on = sess.running
+        sess.stop(quit_app=quit_app, rest=rest)
+        if was_on and sess.kind == "chiaki":
+            self._ended[str(sess.host_id)] = time.monotonic()
         return {"ended": True, "session_id": session_id}

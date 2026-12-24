@@ -55,7 +55,7 @@ For OpenGL 3D emulator cores on NVIDIA GPUs (e.g. GTX 1080 / RTX series), `souls
 
 ---
 
-## 4. PS5 Remote Play Quality & DualSense Notes
+## 4. PS5 and PC Remote Play Quality & DualSense Notes
 
 - **Settings → Quality → Games → Remote Play quality (LAN)**:
   - **Auto** (default): selects **High (30 Mbps)** on LAN when HEVC is negotiated and **Standard (15 Mbps)** otherwise.
@@ -63,5 +63,6 @@ For OpenGL 3D emulator cores on NVIDIA GPUs (e.g. GTX 1080 / RTX series), `souls
   - **High**: 30 Mbps at up to 1080p60.
   - **Max**: 50 Mbps at up to 1080p60 (recommended for wired Ethernet only).
   - Remote (WAN) sessions never exceed the server's remote bandwidth cap.
-  - Resolution is capped at **1080p60** (the maximum supported by the bundled `chiaki-ng` library).
+  - Resolution is capped at **1080p60** (the maximum supported by the bundled `chiaki-ng` library). A PC goes up to **4K** and 120 fps: 1440p gets 1.5 times the bitrate above and 4K 2.4 times (36, 72 or 120 Mbps).
+- **HDR** and **surround** (a PC's 5.1 or 7.1) are asked for when the screen and speakers in front of the player take them, and the picture isn't re-encoded on the way. The HUD's codec line says what a stream became, like `HEVC · 3840×2160 HDR · 5.1 sound`.
 - **DualSense WebHID (opt-in)**: Click **Connect DualSense for full features** on a PS5 session in Chrome/Edge to enable gyroscope, accelerometer, orientation, and adaptive triggers over WebHID. When disconnected or on browsers without WebHID, standard W3C Gamepad API controls and dual-rumble continue working unchanged.

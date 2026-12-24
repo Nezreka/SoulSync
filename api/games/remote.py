@@ -154,13 +154,15 @@ def register_routes(bp):
             return jsonify({"hosts": []})
         bridge = bridge_install.status()
         caps = bridge.get("caps") or {}
+        # one that's still loading may well: a start waits for it and finds out
+        unknown = bool(caps.get("loading"))
         pid, admin = _profile_id(), _is_admin()
         out = []
         for h in hosts:
             ps = h["kind"] == "chiaki"
             model = str((h.get("metadata") or {}).get("host_type") or "PS5").upper() if ps else "PC"
             card = {"id": h["id"], "kind": h["kind"], "name": h["name"], "model": model,
-                    "can_play": bool(bridge.get("installed")) and bool(caps.get("chiaki" if ps else "moonlight"))}
+                    "can_play": bool(bridge.get("installed")) and (unknown or bool(caps.get("chiaki" if ps else "moonlight")))}
             accounts = remote.accounts(h["id"])
             if len(accounts) > 1:
                 mine = remote.players(h["id"]).get(pid, "")
@@ -173,7 +175,7 @@ def register_routes(bp):
                 if me or admin:
                     card["playing"]["session_id"] = on.session_id
             out.append(card)
-        return jsonify({"hosts": out, "can_manage": admin, "hevc": bool(caps.get("hevc"))})
+        return jsonify({"hosts": out, "can_manage": admin, "hevc": unknown or bool(caps.get("hevc"))})
 
     @bp.route("/remote/player/state", methods=["GET"])
     @device_playback
@@ -404,11 +406,15 @@ def register_routes(bp):
                 app_id=str(body["app_id"]) if body.get("app_id") is not None else None,
                 app_title=str(body.get("app_title") or ""),
                 height=_number(body, "height"),
+                screen_height=_number(body, "screen_height"),
                 fps=_number(body, "fps") or 60,
                 bitrate_kbps=_number(body, "bitrate_kbps"),
+                max_kbps=_number(body, "max_kbps"),
                 wake=bool(body.get("wake", False)),
                 client_is_lan=client_is_lan,
                 prefer_hevc=bool(body.get("prefer_hevc", False)),
+                hdr=bool(body.get("hdr", False)),
+                audio_channels=_number(body, "audio_channels") or 2,
                 login_pin=str(body["login_pin"]) if body.get("login_pin") is not None else None,
             )
         except HostInUse as exc:
@@ -422,6 +428,19 @@ def register_routes(bp):
         except (MoonlightError, ChiakiError) as exc:
             return jsonify({"error": str(exc)}), 502
         return jsonify({"session": sess}), 201
+
+    @bp.route("/remote/hosts/<host_id>/starting", methods=["GET"])
+    @device_playback
+    @remote_driver
+    def games_remote_starting(host_id: str):
+        """what a start that's still going is waiting for, for the screen that
+        waits with it: {stage: '' | loading | waking | connecting | letting_go |
+        opening, for_s}"""
+        from . import get_games_library
+
+        resp = jsonify(get_games_library().remote_hosts.starting(host_id))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @bp.route("/remote/sessions", methods=["GET"])
     @signed_in
@@ -597,4 +616,5 @@ def register_routes(bp):
         body, err = json_object_body()
         if err is not None:
             return err
-        return jsonify(lib.remote_hosts.end_session(session_id, quit_app=bool(body.get("quit_app", False))))
+        return jsonify(lib.remote_hosts.end_session(session_id, quit_app=bool(body.get("quit_app", False)),
+                                                    rest=bool(body.get("rest", False))))

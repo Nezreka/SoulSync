@@ -234,6 +234,39 @@ def probe_sunshine_host(
     }
 
 
+def paired_mac(
+    host: str,
+    identity: dict[str, str],
+    *,
+    https_port: int = DEFAULT_HTTPS_PORT,
+    pinned_cert_sha256: str | None = None,
+    server_cert_pem: str | None = None,
+    timeout: float = 3.0,
+) -> str:
+    """the PC's own network address, to wake it with. Sunshine and Apollo say
+    it only over the secure connection of somebody they're paired with: the
+    open one answers with zeros. '' when it doesn't say"""
+    if not identity or not identity.get("cert_pem") or not identity.get("key_pem"):
+        return ""
+    fp = resolve_pinned_fingerprint(pinned_cert_sha256, server_cert_pem)
+    with _client_cert_files(identity) as cert_pair:
+        root = _http_get(
+            f"https://{host}:{int(https_port)}/serverinfo",
+            params={"uniqueid": identity["uniqueid"], "uuid": uuid.uuid4().hex},
+            cert=cert_pair,
+            pinned_fingerprint=fp,
+            timeout=timeout,
+        )
+    mac = _xml_text(root, "mac")
+    return mac if real_mac(mac) else ""
+
+
+def real_mac(mac: str | None) -> bool:
+    """an address a wake-up can be sent to (zeros are nobody's)"""
+    text = str(mac or "").strip()
+    return bool(_MAC_RE.match(text)) and bool(text.strip("0:-"))
+
+
 def _build_mdns_ptr_query(service: str) -> bytes:
     header = struct.pack("!HHHHHH", 0, 0, 1, 0, 0, 0)
     qname = b"".join(bytes([len(p)]) + p.encode("ascii") for p in service.strip(".").split(".")) + b"\x00"
@@ -545,6 +578,20 @@ def fetch_app_art(
     return data if 0 < len(data) <= 8 * 1024 * 1024 else None
 
 
+# which speakers there are, and how many (Limelight.h's own numbers)
+SURROUND_AUDIO_INFO = {2: 0x3 << 16 | 2, 6: 0x3F << 16 | 6, 8: 0x63F << 16 | 8}
+# the words Moonlight asks for an HDR picture with
+HDR_LAUNCH = {
+    "hdrMode": "1",
+    "clientHdrCapVersion": "0",
+    "clientHdrCapSupportedFlagsInUint32": "0",
+    "clientHdrCapMetaDataId": "NV_STATIC_METADATA_TYPE_1",
+    "clientHdrCapDisplayData": "0x0x0x0x0x0x0x0x0x0x0",
+}
+# ServerCodecModeSupport: this PC's graphics card makes HEVC in 10 bits
+CODEC_HEVC_MAIN10 = 0x200
+
+
 def launch_app(
     host: str,
     identity: dict[str, str],
@@ -558,9 +605,15 @@ def launch_app(
     fps: int = 60,
     bitrate_kbps: int = 15000,
     resume: bool = False,
-    timeout: float = 10.0,
+    hdr: bool = False,
+    audio_channels: int = 2,
+    timeout: float = 20.0,
 ) -> dict[str, Any]:
-    """Launch (or resume) an app on a paired Sunshine/Apollo PC and return RTSP session details."""
+    """Launch (or resume) an app on a paired Sunshine/Apollo PC and return RTSP session details.
+
+    It can take a good ten seconds: when the PC's screens changed since the
+    last time (another one, HDR on or off, a new driver), Sunshine and Apollo
+    try out every encoder before they answer."""
     if not identity or not identity.get("cert_pem") or not identity.get("key_pem"):
         raise MoonlightError("Host is not paired.")
     fp = resolve_pinned_fingerprint(pinned_cert_sha256, server_cert_pem)
@@ -580,7 +633,8 @@ def launch_app(
                 "rikey": rikey.hex(),
                 "rikeyid": str(rikeyid),
                 "localAudioPlayMode": "0",
-                "surroundAudioInfo": "196610",  # stereo
+                "surroundAudioInfo": str(SURROUND_AUDIO_INFO.get(int(audio_channels), SURROUND_AUDIO_INFO[2])),
+                **(HDR_LAUNCH if hdr else {}),
                 "remoteControllersBitmap": "1",
                 "gcmap": "1",
                 "gcpersist": "0",
