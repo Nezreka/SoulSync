@@ -546,7 +546,7 @@ function PlayerGamePlayPage() {
                   {installCoreMut.isPending ? 'Installing core…' : 'Install required core'}
                 </button>
               ) : null}
-              {sections.isAdmin ? (
+              {sections.isAdmin && !startError?.away ? (
                 <a
                   className={k.btn}
                   href={appURL('/settings?media=games&tab=library&view=emulation')}

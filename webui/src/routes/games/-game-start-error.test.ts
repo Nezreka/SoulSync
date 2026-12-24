@@ -126,11 +126,11 @@ describe('a game that stopped because the server did', () => {
   ])('a minute after the press it says so: %s', async (_what, state, words) => {
     const { starts } = answers([state], [started]);
     const failed = vi.fn();
-    void again().catch((err: Error) => failed(err.message));
+    void again().catch((err: Error) => failed(gameStartError(err)));
     await vi.advanceTimersByTimeAsync(55_000);
     expect(failed).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(12_000);
-    expect(failed).toHaveBeenCalledExactlyOnceWith(words);
+    expect(failed).toHaveBeenCalledExactlyOnceWith({ message: words, away: true });
     expect(starts).not.toHaveBeenCalled();
   });
 

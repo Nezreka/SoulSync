@@ -945,13 +945,18 @@ export interface GameStartError {
   code?: string;
   coreId?: string;
   sessions?: RunningGameSession[];
+  /** nobody was there to refuse it */
+  away?: boolean;
 }
+
+class ServerAwayError extends Error {}
 
 export function gameStartError(
   err: unknown,
   fallback = 'Could not launch game session.',
 ): GameStartError {
   const message = err instanceof Error && err.message ? err.message : fallback;
+  if (err instanceof ServerAwayError) return { message, away: true };
   if (!(err instanceof HTTPError) || !err.data || typeof err.data !== 'object') return { message };
   const data = err.data as { code?: unknown; core_id?: unknown; sessions?: unknown };
   return {
@@ -979,7 +984,8 @@ function cutShort(err: unknown): boolean {
 function inPlainWords(err: unknown): unknown {
   const itsOwn = err instanceof HTTPError && !!err.data && typeof err.data === 'object';
   if (itsOwn || !serverIsAway(err)) return err;
-  return new Error(cutShort(err) ? 'The game takes too long to start.' : UNREACHABLE);
+  if (cutShort(err)) return new Error('The game takes too long to start.');
+  return new ServerAwayError(UNREACHABLE);
 }
 
 /** asked on its own: a start takes minutes when all is well, and one to a
@@ -1022,7 +1028,9 @@ export async function startGameSession(
       const state = await serverState();
       if (state === 'up') break;
       if (!within(SERVER_BACK_MS)) {
-        throw new Error(state === 'starting' ? 'SoulSync is still starting.' : UNREACHABLE);
+        throw new ServerAwayError(
+          state === 'starting' ? 'SoulSync is still starting.' : UNREACHABLE,
+        );
       }
       onAway?.(true);
       await pause();

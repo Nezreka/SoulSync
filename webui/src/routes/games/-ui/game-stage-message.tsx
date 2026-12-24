@@ -25,8 +25,8 @@ const LINKS: Record<Exclude<GameHostUnavailable, 'host_failed'>, string> = {
 
 /** over a start that was refused, by the server's code */
 export function gameStartTitle(code: string | undefined): string {
-  if (code === 'host_failed') return "The game couldn't start";
-  return TITLES[code as GameHostUnavailable] ?? 'Could not start game session';
+  const missing = code === 'host_failed' ? null : TITLES[code as GameHostUnavailable];
+  return missing ?? "The game couldn't start";
 }
 
 export function gameStageTitle(
