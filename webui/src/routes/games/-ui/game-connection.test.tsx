@@ -3,7 +3,7 @@
  * itself, one the server closed isn't fought over, and the input says how far
  * a trigger is pulled only to a host that reads it.
  */
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -23,8 +23,10 @@ class Channel {
   onclose?: () => void;
   onmessage?: (e: { data: string }) => void;
   sent: ArrayBuffer[] = [];
+  said: { type: string; log?: { n: number }[] }[] = [];
   send(d: ArrayBuffer | string) {
-    if (typeof d !== 'string') this.sent.push(d);
+    if (typeof d === 'string') this.said.push(JSON.parse(d));
+    else this.sent.push(d);
   }
   close() {}
 }
@@ -80,6 +82,7 @@ function Page({ id = 'one' }: { id?: string }) {
       <video ref={videoRef} />
       <output>{`${s.streamState}|${s.statusMessage ?? ''}`}</output>
       {s.retry ? <button onClick={s.retry.run}>{s.retry.label}</button> : null}
+      <button onClick={() => s.sendKey({ type: 'key', vk: 87, down: true, mods: 0 })}>W</button>
     </>
   );
 }
@@ -216,7 +219,10 @@ it("doesn't fight another screen for the game", async () => {
   act(() => last().channel.onclose?.());
   // a server that's restarting is only there for a moment to say so
   expect(hungUp).toHaveBeenCalledTimes(1);
-  await pass(5000);
+  // and a game that closed itself was still on its way out
+  await pass(500);
+  expect(hungUp).toHaveBeenCalledTimes(2);
+  await pass(4500);
   expect(says()).toMatch(/^error\|This stream was closed/);
   await pass(60_000);
   expect(Peer.all).toHaveLength(1);
@@ -276,6 +282,26 @@ it.each([
   await pass(200);
   const sent = last().channel.sent as ArrayBuffer[];
   expect([...new Set(sent.map((b) => new Uint8Array(b)[2]))].sort()).toEqual(slots);
+});
+
+it.each([
+  [3, 'presses'],
+  [2, 'key'], // a host from before
+])('a key for a host that reads input %i goes out as %s', async (version, type) => {
+  api.offer.mockResolvedValue({ ok: true, sdp: 'v=0', type: 'answer', input_version: version });
+  await playing();
+  const keys = () => last().channel.said.filter((m) => m.type !== 'net');
+  fireEvent.click(screen.getByText('W'));
+  expect(keys().map((m) => m.type)).toEqual([type]);
+  act(() => last().ice('failed'));
+  await pass(1);
+  act(() => last().show());
+  expect(Peer.all).toHaveLength(2);
+  await pass(5000);
+  expect(keys()).toEqual([]); // what the last connection was told doesn't happen again
+  fireEvent.click(screen.getByText('W'));
+  expect(keys()[0].type).toBe(type);
+  if (version === 3) expect(keys()[0].log?.map((p) => p.n)).toEqual([1]);
 });
 
 it("gives the game its keys, and leaves the browser's alone", async () => {

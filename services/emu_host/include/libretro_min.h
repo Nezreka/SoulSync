@@ -47,6 +47,8 @@ extern "C" {
 #define RETRO_ENVIRONMENT_SET_ROTATION                   1
 #define RETRO_ENVIRONMENT_GET_OVERSCAN                   2
 #define RETRO_ENVIRONMENT_GET_CAN_DUPE                   3
+#define RETRO_ENVIRONMENT_SET_MESSAGE                    6
+#define RETRO_ENVIRONMENT_SHUTDOWN                       7
 #define RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY           9
 #define RETRO_ENVIRONMENT_SET_PIXEL_FORMAT               10
 #define RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK          12
@@ -114,6 +116,11 @@ struct retro_game_geometry {
 struct retro_system_av_info {
     struct retro_game_geometry geometry;
     struct retro_system_timing timing;
+};
+
+struct retro_message {
+    const char *msg;
+    unsigned frames;
 };
 
 struct retro_variable {

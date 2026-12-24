@@ -172,6 +172,7 @@ class EmuHostHandle:
     _state_counter: int = 0
     # stop() was called: its end is no crash
     _ended_here: bool = False
+    _stderr_drain: threading.Thread | None = None
 
     @property
     def is_native(self) -> bool:
@@ -189,6 +190,8 @@ class EmuHostHandle:
         if self._ended_here:
             return self.unavailable_reason or "This game has ended."
         if not self.unavailable_reason and self.has_stopped:
+            if self._stderr_drain is not None:
+                self._stderr_drain.join(1.0)  # its last words, before they're quoted
             self.unavailable_reason = _host_exit_reason(self.native_proc, self._stderr_tail)
             logger.warning("emu-host for %s stopped: %s", self.session_id[:8], self.unavailable_reason)
         return self.unavailable_reason or NO_HOST_REASON
@@ -643,6 +646,10 @@ def _drain_stderr(proc: subprocess.Popen, tail: deque, session_id: str) -> None:
         pass
 
 
+# the host's own code for a game that was closed from inside, by its "Quit" for
+# one, and what it says then (kClosedItself in services/emu_host/src/main.cpp)
+CLOSED_ITSELF, CLOSED_WORDS = 40, "the game closed itself:"
+
 _WINDOWS_EXIT = {
     0xC0000135: "a DLL it needs is missing (rebuild with build-windows.ps1, or reinstall the game host)",
     0xC000007B: "a DLL it loaded is the wrong kind (32-bit beside 64-bit)",
@@ -727,6 +734,10 @@ def _host_exit_reason(proc: subprocess.Popen, tail: deque, first_line: str = "")
     if not detail and tail:
         detail = tail[-1]
     code = proc.poll()
+    if code == CLOSED_ITSELF:
+        # and what its emulator told the player, if it did
+        said = next((line.partition(CLOSED_WORDS)[2].strip() for line in reversed(tail) if CLOSED_WORDS in line), "")
+        return f"The game closed itself: {said}" if said else "The game closed itself."
     msg = "The game host stopped"
     if code is not None:
         msg += f" (exit {code})"
@@ -915,4 +926,5 @@ def spawn_emu_host(
         roster=roster if proc is not None else None,
         unavailable_reason=reason if proc is None else "",
         _stderr_tail=tail,
+        _stderr_drain=drain if proc is not None else None,
     )

@@ -32,6 +32,8 @@
  *   SOULSYNC_TEST_CORE_PULLS=1    says on stderr how far L2 and R2 are pulled
  *   SOULSYNC_TEST_CORE_STACK_KB=n the sound comes with n KB of stack left, as
  *                                 from bsnes's chips (n up to 60)
+ *   SOULSYNC_TEST_CORE_CLOSES_AT=n closes itself at frame n, as a PSP game's own
+ *                                 "Quit" does, with a word to the player
  *   SOULSYNC_TEST_CORE_OWN_AHEAD=1 runs ahead by itself, as bsnes does: says on
  *                                 stderr how far, each frame of it costs its
  *                                 time, and a state loaded in its first second
@@ -230,6 +232,13 @@ void retro_get_system_av_info(struct retro_system_av_info *info) {
 }
 
 void retro_run(void) {
+    static int frames = 0;
+    const char *closes = getenv("SOULSYNC_TEST_CORE_CLOSES_AT");
+    if (closes && ++frames == atoi(closes)) {
+        struct retro_message said = { "Goodbye.", 60 };
+        g_env(RETRO_ENVIRONMENT_SET_MESSAGE, &said);
+        g_env(RETRO_ENVIRONMENT_SHUTDOWN, NULL);
+    }
     if (g_poll) g_poll();
     bool changed = false;
     if (g_own_ahead && g_env && g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) && changed) read_own_ahead();

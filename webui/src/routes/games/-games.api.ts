@@ -1436,7 +1436,7 @@ export interface GameWebRtcAnswer {
   reason?: GameHostUnavailable;
   /** the server saw only addresses this device can't reach (Docker's bridge network, #2852) */
   network_hint?: string;
-  /** the newest input packet the host reads (2: how far a trigger is pulled) */
+  /** the newest input the host reads (2: how far a trigger is pulled, 3: numbered presses) */
   input_version?: number;
 }
 

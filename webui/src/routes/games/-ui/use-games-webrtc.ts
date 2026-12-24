@@ -43,8 +43,8 @@ import {
 import { ExtraPads, type PadState, readPad, together } from './extra-pads';
 import { FrameDisplayLatencyMeter, InputLatencyMeter } from './input-latency';
 import { bindKeyRelease } from './key-release';
-import { type PcKeyPayload, type PcMousePayload, pressSender } from './pc-mouse-keyboard';
-import { type TouchpadEventPayload, buildTouchpadClickMessage } from './ps5-touchpad';
+import { type InputMessage, pressLog, pressSender } from './pc-mouse-keyboard';
+import { buildTouchpadClickMessage } from './ps5-touchpad';
 import { RumbleController, type RumbleGamepad, RumbleHold } from './rumble-controller';
 import { setStereoOffer } from './stream-offer';
 import { type LinkQuality, LinkQualityMeter, StreamStats } from './stream-stats';
@@ -93,6 +93,16 @@ const RECONNECT_WAITS_MS = [0, 1000, 2000, 4000, 5000];
 const RECONNECT_FOR_MS = 90_000;
 // a stream the server closed: the page gets this long to hear the game ended
 const CLOSED_FOR_MS = 3500;
+
+/** one message on the input channel, which loses what it can't send */
+function sayTo(channel: RTCDataChannel | null, msg: object): void {
+  if (channel?.readyState !== 'open') return;
+  try {
+    channel.send(JSON.stringify(msg));
+  } catch {
+    // congested: a move or a report is followed by the next, a press is said again
+  }
+}
 
 /** Encode a compact 24-byte little-endian binary input packet matching
  *  services/emu_host/src/stream_control.hpp `parse_binary_input_packet`. */
@@ -281,6 +291,8 @@ export function useGamesWebRtc({
   const dualSenseSupported = isWebHidSupported();
 
   const dcRef = useRef<RTCDataChannel | null>(null);
+  // keys, clicks and touches, the way this connection's other end takes them
+  const pressRef = useRef<((msg: InputMessage) => void) | null>(null);
   const dualSenseRef = useRef<DualSenseHidSession | null>(null);
   const onHungUpRef = useRef(onHungUp);
   onHungUpRef.current = onHungUp;
@@ -742,6 +754,10 @@ export function useGamesWebRtc({
           void onHungUpRef.current?.().then((answered) => {
             if (!answered && !stale()) lost();
           });
+          // and once more: a game that closed itself was still on its way out
+          window.setTimeout(() => {
+            if (!stale()) void onHungUpRef.current?.();
+          }, 500);
         };
         channel.onmessage = (ev) => {
           if (typeof ev.data !== 'string' || stale()) return;
@@ -815,6 +831,8 @@ export function useGamesWebRtc({
         // and a bridge from before says every controller is the first: two of
         // them fought over it. there they play as one, as they did
         manyPlayers = !isRemote || (answer.input_version ?? 1) >= 2;
+        const say = (msg: object) => sayTo(channel, msg);
+        pressRef.current = (answer.input_version ?? 1) >= 3 ? pressLog(say) : pressSender(say);
         networkHint = answer.network_hint ?? null;
         picture.wait();
         await link.setRemoteDescription({ type: answer.type ?? 'answer', sdp: answer.sdp });
@@ -834,21 +852,13 @@ export function useGamesWebRtc({
               const { bytesReceived, framesDecoded, newFreezes, ...now } = stats.read(report);
               picture.stats(bytesReceived, framesDecoded);
               // the host sets its bitrate by these: loss this second, round trip, and jitter trend
-              if (channel.readyState === 'open') {
-                try {
-                  channel.send(
-                    JSON.stringify({
-                      type: 'net',
-                      loss_pct: now.packetLossPct,
-                      rtt_ms: now.rttMs,
-                      recv_kbps: now.bitrateKbps,
-                      jitter_ms: now.jitterMs,
-                    }),
-                  );
-                } catch {
-                  // the next second's report
-                }
-              }
+              sayTo(channel, {
+                type: 'net',
+                loss_pct: now.packetLossPct,
+                rtt_ms: now.rttMs,
+                recv_kbps: now.bitrateKbps,
+                jitter_ms: now.jitterMs,
+              });
               if (everLive && link.iceConnectionState !== 'disconnected')
                 setLinkQuality(quality.note({ ...now, newFreezes }));
               const inputLatencyMs = latency.percentile(0.5);
@@ -923,47 +933,17 @@ export function useGamesWebRtc({
     };
   }, [sessionId, videoRef]);
 
-  const sendTouchpad = (msg: TouchpadEventPayload) => {
-    const ch = dcRef.current;
-    if (!ch || ch.readyState !== 'open') return;
-    try {
-      ch.send(JSON.stringify(msg));
-    } catch {
-      // Unreliable channel: drop silently if congested.
-    }
-  };
+  const sendInput = (msg: InputMessage) => pressRef.current?.(msg);
 
   const sendTouchpadClick = (pressed: boolean) => {
     if (pressed) onInputPressRef.current?.();
-    sendTouchpad(buildTouchpadClickMessage(pressed));
+    sendInput(buildTouchpadClickMessage(pressed));
   };
-
-  // one for the life of the page: it remembers what's pressed between renders
-  const pressRef = useRef<ReturnType<typeof pressSender> | null>(null);
-  pressRef.current ??= pressSender((msg) => {
-    const ch = dcRef.current;
-    if (!ch || ch.readyState !== 'open') return;
-    try {
-      ch.send(JSON.stringify(msg));
-    } catch {
-      // Unreliable channel: drop silently if congested.
-    }
-  });
-  const sendMouse = (msg: PcMousePayload) => pressRef.current?.(msg);
-  const sendKey = (msg: PcKeyPayload) => pressRef.current?.(msg);
 
   const connectDualSense = async (): Promise<boolean> => {
     if (!isWebHidSupported()) return false;
     if (!dualSenseRef.current) {
-      dualSenseRef.current = new DualSenseHidSession((motion) => {
-        const ch = dcRef.current;
-        if (!ch || ch.readyState !== 'open') return;
-        try {
-          ch.send(JSON.stringify(motion));
-        } catch {
-          // Unreliable channel: drop silently if congested.
-        }
-      });
+      dualSenseRef.current = new DualSenseHidSession((motion) => sayTo(dcRef.current, motion));
     }
     const ok = await dualSenseRef.current.connect();
     setDualSenseConnected(ok);
@@ -989,10 +969,10 @@ export function useGamesWebRtc({
     liveTelemetry,
     linkQuality,
     unavailable,
-    sendTouchpad,
+    sendTouchpad: sendInput,
     sendTouchpadClick,
-    sendMouse,
-    sendKey,
+    sendMouse: sendInput,
+    sendKey: sendInput,
     dualSenseSupported,
     dualSenseConnected,
     dualSenseName,
