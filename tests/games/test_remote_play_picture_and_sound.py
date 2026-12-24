@@ -21,7 +21,7 @@ from tests.games.test_games_session_control import _app
 from tests.games.test_remote_playstation_start import _paired_ps5
 
 ALL = {"webrtc": True, "chiaki": True, "moonlight": True, "hevc": True, "secrets_stdin": False,
-       "pads": 4, "hdr": True, "surround": True, "rest": True}
+       "pads": 4, "hdr": True, "surround": True, "rest": True, "eases": False}
 SURROUND = {"channels": 6, "streams": 4, "coupled": 2, "mapping": [0, 1, 4, 5, 2, 3]}
 MAIN10 = 0x301  # H.264, HEVC and HEVC in 10 bits
 

@@ -393,11 +393,12 @@ def register_routes(bp):
     @remote_driver
     def games_remote_session_start(host_id: str):
         from . import get_games_library, json_object_body
+        from .sessions import _screen
 
         body, err = json_object_body()
         if err is not None:
             return err
-        _, _, _, client_is_lan = _request_net_context()
+        _, client_ip, _, client_is_lan = _request_net_context()
         try:
             sess = get_games_library().remote_hosts.start_session(
                 host_id,
@@ -416,6 +417,8 @@ def register_routes(bp):
                 hdr=bool(body.get("hdr", False)),
                 audio_channels=_number(body, "audio_channels") or 2,
                 login_pin=str(body["login_pin"]) if body.get("login_pin") is not None else None,
+                viewer=_screen() or client_ip,
+                fresh=body.get("fresh") is True,
             )
         except HostInUse as exc:
             who = _profile_names().get(exc.profile_id, "Someone else")

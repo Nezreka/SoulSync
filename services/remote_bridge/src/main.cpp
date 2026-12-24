@@ -14,7 +14,11 @@
  *   {"cmd":"webrtc_ice","candidate":...,"mid":...}
  *   {"cmd":"watch_rtc","viewer":...,"action":"offer|ice|renew|close",...}
  *   {"cmd":"stats"}
+ *   {"cmd":"pause"}                      the PC's stream ends, the player stays
+ *   {"cmd":"again","height":...,...}     ... and comes back as large as this
  *   {"cmd":"stop"}
+ * and, with --events, says by itself:
+ *   {"event":"too_much","got_kbps":...,"sent_kbps":...}
  */
 
 #ifdef _WIN32
@@ -77,6 +81,14 @@ inline int64_t now_ms() {
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// one line for the server. the main loop answers it there, and another thread
+// may have something to say of its own
+inline void say(const json &line) {
+    static std::mutex mu;
+    std::lock_guard<std::mutex> lk(mu);
+    std::cout << line.dump() << std::endl;
+}
+
 // what the stream is, for whoever wants to play it
 struct StreamKind {
     bool hevc = false;
@@ -106,6 +118,8 @@ struct BridgeStats {
     std::atomic<uint64_t> rumble_events{0};
     std::atomic<uint64_t> trigger_effect_events{0};
     std::atomic<uint64_t> idr_requests{0};
+    // whole pictures the player couldn't go on without
+    std::atomic<uint64_t> pictures_asked{0};
     std::atomic<bool> upstream_connected{false};
     std::atomic<bool> webrtc_connected{false};
 };
@@ -123,6 +137,7 @@ public:
     using MotionCb = std::function<void(const std::array<float, 3> &gyro, const std::array<float, 3> &accel,
                                         const std::array<float, 4> &orient)>;
     using KeyframeCb = std::function<void()>;
+    using NetCb = std::function<void(double lost_pct, int got_kbps)>;
 
     explicit WebRtcOut(BridgeStats &stats, const JoinBuffer &join, bool track_driver_state = true)
         : stats_(stats), join_(join), track_driver_state_(track_driver_state) {}
@@ -135,6 +150,7 @@ public:
     void set_touchpad_cb(TouchpadCb cb) { change([&](Callbacks &c) { c.touchpad = std::move(cb); }); }
     void set_motion_cb(MotionCb cb) { change([&](Callbacks &c) { c.motion = std::move(cb); }); }
     void set_keyframe_cb(KeyframeCb cb) { change([&](Callbacks &c) { c.keyframe = std::move(cb); }); }
+    void set_net_cb(NetCb cb) { change([&](Callbacks &c) { c.net = std::move(cb); }); }
 
     // what the player holds is let go of on the PC or console. last: the
     // connection it came over is done with, and nothing more of it counts
@@ -309,7 +325,11 @@ public:
                     try {
                         json msg = json::parse(std::get<std::string>(data));
                         const std::string mtype = msg.value("type", "");
-                        if (mtype == "net") return;
+                        if (mtype == "net") {
+                            // the player's last second: what got lost, and what got through
+                            if (cbs->net) cbs->net(msg.value("loss_pct", 0.0), msg.value("recv_kbps", 0));
+                            return;
+                        }
                         if (event(msg, mtype)) return;
                         if (mtype == "presses") {
                             // the last few, oldest first, numbered from 1: one that
@@ -438,6 +458,7 @@ public:
                 // packets are a tenth of one)
                 vpkt->addToChain(std::make_shared<rtc::RtcpNackResponder>(2048));
                 auto pli = std::make_shared<rtc::PliHandler>([this]() {
+                    if (track_driver_state_) stats_.pictures_asked++;
                     if (const auto cbs = callbacks(); cbs->keyframe) cbs->keyframe();
                 });
                 vpkt->addToChain(pli);
@@ -720,6 +741,7 @@ private:
         TouchpadCb touchpad;
         MotionCb motion;
         KeyframeCb keyframe;
+        NetCb net;
     };
 
     template <typename Fn>
@@ -810,6 +832,7 @@ public:
     void set_keyboard_cb(WebRtcOut::KeyboardCb cb) { driver_.set_keyboard_cb(std::move(cb)); }
     void set_touchpad_cb(WebRtcOut::TouchpadCb cb) { driver_.set_touchpad_cb(std::move(cb)); }
     void set_motion_cb(WebRtcOut::MotionCb cb) { driver_.set_motion_cb(std::move(cb)); }
+    void set_net_cb(WebRtcOut::NetCb cb) { driver_.set_net_cb(std::move(cb)); }
     void send_driver_json(const json &msg) { driver_.send_data_json(msg); }
     void set_keyframe_cb(WebRtcOut::KeyframeCb cb) {
         driver_.set_keyframe_cb(cb);
@@ -830,10 +853,14 @@ public:
     }
     // for how long after a whole picture one who joins starts with that one
     void join_within(int64_t ms) { join_.keep_for(ms); }
+    // the next picture is the first of a new stream. nothing may be sent just now
+    void start_over() { clock_.start_over(); }
 
     // whole: a picture that needs none before it
-    void send_video(const uint8_t *data, size_t size, uint32_t pts_90k, bool is_hevc, bool whole) {
-        const uint64_t number = join_.add(data, size, pts_90k, whole, now_ms());
+    void send_video(const uint8_t *data, size_t size, uint32_t its_time, bool is_hevc, bool whole) {
+        const int64_t now = now_ms();
+        const uint32_t pts_90k = clock_.at(its_time, now);
+        const uint64_t number = join_.add(data, size, pts_90k, whole, now);
         driver_.send_video(number, data, size, pts_90k, is_hevc);
         const auto t = now_s();
         for (auto &v : viewers_)
@@ -903,6 +930,7 @@ private:
     mutable std::mutex kind_mu_;
     StreamKind kind_;
     StereoMix mixer_;  // only the sound's own thread uses it
+    PictureClock clock_;  // and this one the pictures'
     std::array<Viewer, 8> viewers_;
 };
 
@@ -1033,6 +1061,8 @@ public:
         audio_samples_per_frame_.store(240u);  // Moonlight default 5 ms at 48 kHz
         set_video(false, false);
         out_.set_sound(SoundLayout{});
+        out_.start_over();
+        last_frame_ = 0;
         // a PC sends a whole picture as soon as it's asked: the start is only
         // worth sending again while it's a short one
         out_.join_within(400);
@@ -1226,6 +1256,11 @@ public:
             return false;
         }
         kind_ = "moonlight";
+        {
+            std::lock_guard<std::mutex> lk(net_mu_);
+            network_.start_over();
+        }
+        out_.set_net_cb([this](double lost_pct, int got_kbps) { note_network(lost_pct, got_kbps); });
         out_.set_pad_gone_cb([this](int slot) {
             // a player who left takes their controller out of the PC
             const int bit = 1 << (slot - 1);
@@ -1653,6 +1688,7 @@ public:
         out_.set_touchpad_cb(nullptr);
         out_.set_motion_cb(nullptr);
         out_.set_keyframe_cb(nullptr);
+        out_.set_net_cb(nullptr);
 #ifdef SOULSYNC_WITH_MOONLIGHT
         if (kind_ == "moonlight") {
             LiStopConnection();
@@ -1682,7 +1718,59 @@ public:
         stats_.upstream_connected.store(false);
     }
 
+    // the server wants to hear when the network doesn't carry the stream
+    void say_too_much() { says_too_much_ = true; }
+
+    // it came back smaller: the player is told, more than once, because what's
+    // said on that channel can get lost
+    void eased(int was, int height, int kbps) {
+        std::lock_guard<std::mutex> lk(net_mu_);
+        eased_ = {{"type", "eased"}, {"n", ++times_eased_}, {"was", was}, {"height", height}, {"kbps", kbps}};
+        say_eased_ = 4;
+    }
+
 private:
+    // the player's last second, once a second
+    void note_network(double lost_pct, int got_kbps) {
+        const int64_t now = now_ms();
+        const uint64_t bytes = stats_.video_bytes.load();
+        const uint64_t asked = stats_.pictures_asked.load();
+        const uint64_t missing = stats_.upstream_frames_lost.load();
+        NetworkWatch::Verdict v;
+        json news;
+        {
+            std::lock_guard<std::mutex> lk(net_mu_);
+            NetworkWatch::Second s;
+            s.lost_pct = lost_pct;
+            s.got_kbps = got_kbps;
+            if (net_at_ > 0 && now > net_at_)
+                s.sent_kbps = static_cast<int>(static_cast<int64_t>(bytes - net_bytes_) * 8 / (now - net_at_));
+            s.asked = static_cast<int>(asked - net_asked_);
+            s.missing = static_cast<int>(missing - net_missing_);
+            net_at_ = now;
+            net_bytes_ = bytes;
+            net_asked_ = asked;
+            net_missing_ = missing;
+            v = network_.note(s);
+            if (say_eased_ > 0) {
+                --say_eased_;
+                news = eased_;
+            }
+        }
+        if (!news.is_null()) out_.send_driver_json(news);
+        if (v.too_much && says_too_much_)
+            say({{"event", "too_much"}, {"got_kbps", v.got_kbps}, {"sent_kbps", v.sent_kbps}});
+    }
+    std::mutex net_mu_;
+    NetworkWatch network_;
+    bool says_too_much_ = false;
+    int64_t net_at_ = 0;
+    uint64_t net_bytes_ = 0;
+    uint64_t net_asked_ = 0;
+    uint64_t net_missing_ = 0;
+    json eased_;
+    int times_eased_ = 0;
+    int say_eased_ = 0;
     // the first one takes a moment to come out of rest mode, and a console
     // that lost a request is asked once more
     static constexpr int kConsoleConnectMs = 12000;
@@ -2087,6 +2175,9 @@ static json caps_json() {
 #endif
     // a PlayStation can be put to rest mode
     caps["rest"] = caps["chiaki"];
+    // a PC's stream that's too much for the network can come back smaller,
+    // without the player starting over
+    caps["eases"] = caps["moonlight"];
     return {{"caps", caps}};
 }
 
@@ -2097,6 +2188,7 @@ int main(int argc, char **argv) {
     soulsync_bridge::MoonlightOptions ml;
     soulsync_bridge::ChiakiOptions ch;
     bool secrets_stdin = false;
+    bool events = false;
     bool bad_args = false;
 
     try {
@@ -2104,7 +2196,7 @@ int main(int argc, char **argv) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { return (i + 1 < argc) ? std::string(argv[++i]) : std::string(); };
         if (a == "--caps") {
-            std::cout << soulsync_bridge::caps_json().dump() << std::endl;
+            soulsync_bridge::say(soulsync_bridge::caps_json());
             return 0;
         }
         if (a == "--kind") kind = next();
@@ -2128,6 +2220,7 @@ int main(int argc, char **argv) {
         else if (a == "--login-pin") ch.login_pin = next();
         else if (a == "--ps4") ch.is_ps5 = false;
         else if (a == "--secrets-stdin") secrets_stdin = true;
+        else if (a == "--events") events = true;
     }
     if (secrets_stdin) {
         std::string first;
@@ -2155,7 +2248,7 @@ int main(int argc, char **argv) {
     soulsync_bridge::BridgeStats stats;
     soulsync_bridge::BridgePeers peers(stats);
     soulsync_bridge::UpstreamSession upstream(peers, stats);
-
+    if (events) upstream.say_too_much();
     std::string err;
     bool started = false;
     if (bad_args) {
@@ -2171,7 +2264,7 @@ int main(int argc, char **argv) {
     std::string init_q_reason, init_q_detail, init_q_code;
     upstream.get_quit_status(init_q_reason, init_q_detail, init_q_code);
     const soulsync_bridge::StreamKind got = peers.kind();
-    std::cout << json({
+    soulsync_bridge::say({
         {"ready", started},
         {"kind", kind},
         {"video_codec", got.hevc ? "hevc" : "h264"},
@@ -2186,7 +2279,7 @@ int main(int argc, char **argv) {
         {"quit_reason", init_q_reason},
         {"quit_reason_detail", init_q_detail},
         {"quit_reason_code", init_q_code},
-    }).dump() << std::endl;
+    });
 
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -2195,7 +2288,7 @@ int main(int argc, char **argv) {
         try {
             req = json::parse(line);
         } catch (...) {
-            std::cout << json({{"ok", false}, {"error", "invalid json"}}).dump() << std::endl;
+            soulsync_bridge::say({{"ok", false}, {"error", "invalid json"}});
             continue;
         }
         // a request with a word where a number belongs ended the stream with it
@@ -2204,7 +2297,7 @@ int main(int argc, char **argv) {
         if (cmd == "stop") {
             upstream.stop();
             peers.close();
-            std::cout << json({{"ok", true}}).dump() << std::endl;
+            soulsync_bridge::say({{"ok", true}});
             break;
         }
         if (cmd == "webrtc_offer") {
@@ -2215,21 +2308,45 @@ int main(int argc, char **argv) {
             }
             auto ans = peers.driver().handle_offer(req.value("sdp", ""), req.value("type", "offer"),
                                                    req.value("ice_servers", json::array()), pr, true, peers.kind());
-            std::cout << ans.dump() << std::endl;
+            soulsync_bridge::say(ans);
         } else if (cmd == "rest") {
             std::string why;
             const bool ok = upstream.rest(why);
-            std::cout << json({{"ok", ok}, {"error", why}}).dump() << std::endl;
+            soulsync_bridge::say({{"ok", ok}, {"error", why}});
+        } else if (cmd == "pause") {
+            // the PC has to be done with this one before it's asked for the next
+            const bool pc = kind == "moonlight";
+            if (pc) upstream.stop();
+            soulsync_bridge::say({{"ok", pc}, {"error", pc ? "" : "Only a PC's stream can come back smaller."}});
+        } else if (cmd == "again") {
+            const int lines = ml.height;
+            ml.width = req.value("width", ml.width);
+            ml.height = req.value("height", ml.height);
+            ml.bitrate_kbps = req.value("bitrate_kbps", ml.bitrate_kbps);
+            ml.rikey_hex = req.value("rikey", ml.rikey_hex);
+            ml.rikeyid = req.value("rikeyid", ml.rikeyid);
+            ml.rtsp_url = req.value("rtsp_url", ml.rtsp_url);
+            const soulsync_bridge::StreamKind was = peers.kind();
+            std::string why;
+            upstream.stop();
+            const bool ok = kind == "moonlight" && upstream.start_moonlight(ml, why);
+            const soulsync_bridge::StreamKind is = peers.kind();
+            // the player asked for what it was. something else, and it has to ask again
+            const bool same = is.hevc == was.hevc && is.ten_bit == was.ten_bit &&
+                              is.sound.channels == was.sound.channels;
+            if (ok && !same) peers.close();
+            if (ok) upstream.eased(lines, ml.height, ml.bitrate_kbps);
+            soulsync_bridge::say({{"ok", ok}, {"error", why}, {"same", same}});
         } else if (cmd == "webrtc_ice") {
             auto ans = peers.driver().add_ice(req.value("candidate", ""), req.value("mid", ""));
-            std::cout << ans.dump() << std::endl;
+            soulsync_bridge::say(ans);
         } else if (cmd == "watch_rtc") {
             auto ans = peers.watch_rpc(req);
-            std::cout << ans.dump() << std::endl;
+            soulsync_bridge::say(ans);
         } else if (cmd == "stats") {
             std::string q_reason, q_detail, q_code;
             upstream.get_quit_status(q_reason, q_detail, q_code);
-            std::cout << json({
+            soulsync_bridge::say({
                 {"ok", true},
                 {"kind", kind},
                 {"video_codec", upstream.upstream_is_hevc() ? "hevc" : "h264"},
@@ -2256,12 +2373,12 @@ int main(int argc, char **argv) {
                 {"quit_reason", q_reason},
                 {"quit_reason_detail", q_detail},
                 {"quit_reason_code", q_code},
-            }).dump() << std::endl;
+            });
         } else {
-            std::cout << json({{"ok", false}, {"error", "unknown cmd"}}).dump() << std::endl;
+            soulsync_bridge::say({{"ok", false}, {"error", "unknown cmd"}});
         }
         } catch (const std::exception &ex) {
-            std::cout << json({{"ok", false}, {"error", std::string("bad request: ") + ex.what()}}).dump() << std::endl;
+            soulsync_bridge::say({{"ok", false}, {"error", std::string("bad request: ") + ex.what()}});
         }
     }
     upstream.stop();

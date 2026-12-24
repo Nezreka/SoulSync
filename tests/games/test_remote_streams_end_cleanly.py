@@ -204,4 +204,5 @@ def test_a_new_bridge_in_the_same_place_is_asked_again(tmp_path, monkeypatch):
     assert BI.probe_caps(exe)["secrets_stdin"] is False  # the same file: remembered
     exe.write_bytes(b"another")
     assert BI.probe_caps(exe) == {"webrtc": True, "moonlight": False, "chiaki": False, "hevc": False,
-                                  "secrets_stdin": True, "pads": 4, "hdr": False, "surround": False, "rest": False}
+                                  "secrets_stdin": True, "pads": 4, "hdr": False, "surround": False, "rest": False,
+                                  "eases": False}

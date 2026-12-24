@@ -228,8 +228,93 @@ static void sound_knows_what_time_it_is() {
     CHECK(clock.packet(240, 4810) == 960 + 3200 * 48 + 240 + 505 * 48);
 }
 
+static void a_stream_that_starts_over_goes_on_in_time() {
+    PictureClock clock;
+    CHECK(clock.at(5000, 1000) == 5000);
+    CHECK(clock.at(6500, 1017) == 6500);
+    // the PC counts from anywhere again, a second and a half later
+    clock.start_over();
+    CHECK(clock.at(90, 2517) == 6500 + 1500 * 90);
+    CHECK(clock.at(90 + 1500, 2534) == 6500 + 1500 * 90 + 1500);
+    // and once more, also backwards and over the end of the count
+    clock.start_over();
+    const uint32_t before = 6500 + 1500 * 90 + 1500;
+    CHECK(clock.at(0xFFFFFFF0u, 2535) == before + 90);
+    CHECK(clock.at(0xFFFFFFF0u + 1500u, 2551) == before + 90 + 1500);
+}
+
+static void a_network_too_small_is_noticed() {
+    using S = NetworkWatch::Second;
+    const S fine{0, 72000, 72000, 0, 0};
+    const S gone{70, 37000, 72000, 5, 0};     // measured: 72 Mbps into 40
+    const S rough{4, 30000, 31000, 0, 0};
+    const S far{0, 20000, 20000, 0, 20};      // the PC's own wi-fi
+    const auto after = [](NetworkWatch &w, const S &s) {
+        for (int i = 1; i <= 30; ++i)
+            if (w.note(s).too_much) return i;
+        return 0;
+    };
+    NetworkWatch w;
+    CHECK(after(w, fine) == 0);
+    // nothing to see: three seconds. what got through comes with it
+    CHECK(!w.note(gone).too_much);
+    CHECK(!w.note(gone).too_much);
+    const auto v = w.note(gone);
+    CHECK(v.too_much && v.got_kbps == 37000 && v.sent_kbps == 72000);
+    // it starts over: the first two seconds of the new one don't count
+    CHECK(after(w, gone) == 5);
+    // losses that only disturb: five seconds
+    NetworkWatch r;
+    CHECK(after(r, fine) == 0);
+    CHECK(after(r, rough) == 5);
+    NetworkWatch f;
+    CHECK(after(f, fine) == 0);
+    CHECK(after(f, far) == 3);
+    // a bad moment now and then is no reason
+    NetworkWatch m;
+    for (int i = 0; i < 60; ++i) CHECK(!m.note(i % 4 == 0 ? gone : fine).too_much);
+    // the good seconds don't water down what it got in the bad ones
+    NetworkWatch b;
+    CHECK(after(b, fine) == 0);
+    b.note(gone);
+    b.note(fine);
+    b.note(gone);
+    const auto got = b.note(gone);
+    CHECK(got.too_much && got.got_kbps == 37000);
+    // the first bad second is half a good one, and says too much for a small
+    // network: the one in the middle counts
+    NetworkWatch n;
+    CHECK(after(n, fine) == 0);
+    n.note({25, 55000, 72000, 0, 0});
+    n.note({78, 15000, 72000, 4, 0});
+    CHECK(n.note({78, 16000, 72000, 4, 0}).got_kbps == 16000);
+    // and where nearly nothing came for a second, that one doesn't
+    NetworkWatch d;
+    CHECK(after(d, fine) == 0);
+    d.note({40, 40000, 72000, 1, 0});
+    d.note({97, 2000, 72000, 1, 0});
+    CHECK(d.note({80, 15000, 72000, 1, 0}).got_kbps == 15000);
+    // a player that asks for whole pictures while nothing gets lost has another
+    // trouble: a smaller stream wouldn't help it
+    const S asks{0, 72000, 72000, 1, 0};
+    NetworkWatch p;
+    CHECK(after(p, asks) == 0);
+    // with losses it's the network, also where they're few and a second older
+    NetworkWatch q;
+    CHECK(after(q, fine) == 0);
+    CHECK(after(q, S{0.5, 71000, 72000, 1, 0}) == 5);
+    NetworkWatch o;
+    CHECK(after(o, fine) == 0);
+    int bad = 0;
+    for (int i = 0; i < 20 && !bad; ++i)
+        if (o.note(i % 2 == 0 ? S{1, 71000, 72000, 0, 0} : asks).too_much) bad = i + 1;
+    CHECK(bad == 0);  // four of the last eight: not enough
+}
+
 int main() {
     sound_knows_what_time_it_is();
+    a_stream_that_starts_over_goes_on_in_time();
+    a_network_too_small_is_noticed();
     packets();
     newest_first();
     a_player_who_drops_out_lets_go();

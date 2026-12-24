@@ -18,8 +18,10 @@ import time
 import uuid
 import weakref
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,7 @@ from core import child_processes
 from core.games import bridge_install
 from core.games import chiaki_protocol as CH
 from core.games import moonlight_protocol as ML
-from core.games.settings import GamesSettings
+from core.games.settings import GamesSettings, easier_remote_play, remote_play_lines_for
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
 
@@ -36,7 +38,7 @@ logger = get_logger("games_remote_hosts")
 VALID_KINDS = frozenset({"moonlight", "chiaki"})
 NO_BRIDGE_REASON = (
     "Remote bridge binary is not installed yet. Install it in one click from "
-    "Settings > Games > Remote Play."
+    "Settings > Library > Emulation & BIOS."
 )
 NO_PLAYSTATION_REASON = (
     "PlayStation Remote Play live streaming is not yet enabled in this bridge build "
@@ -122,6 +124,8 @@ class RemoteBridgeSession:
     hdr: bool = False
     sound: dict[str, Any] | None = None
     can_rest: bool = False
+    # smaller than asked for, because the network didn't carry more
+    eased: bool = False
     created_at: str = field(default_factory=_utc_now)
     native_bridge: bool = False
     unavailable_reason: str | None = None
@@ -146,6 +150,13 @@ class RemoteBridgeSession:
     _https_port: int = ML.DEFAULT_HTTPS_PORT
     _pinned_cert_sha256: str | None = field(default=None, repr=False)
     _server_cert_pem: str | None = field(default=None, repr=False)
+    # who watches (a device or browser, "": not known)
+    viewer: str = field(default="", repr=False)
+    # asks the PC for the same app again, (lines, kbps) -> what the bridge
+    # needs to go on with. None: this stream can't come back smaller
+    _resume: Callable[[int, int], dict[str, Any]] | None = field(default=None, repr=False)
+    # what the bridge says by itself goes here
+    on_event: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)
 
     @property
     def running(self) -> bool:
@@ -171,7 +182,8 @@ class RemoteBridgeSession:
                     # line a library prints) is logged, never taken for an answer:
                     # a PC's start failed on "Expecting value" from one
                     if text.startswith("{"):
-                        self._answers.put(text)
+                        if not self._by_itself(text):
+                            self._answers.put(text)
                     elif text:
                         self.log_tail.append(text)
                         logger.info("remote bridge %s said: %s", self.session_id[:8], text[:300])
@@ -183,6 +195,24 @@ class RemoteBridgeSession:
         if self.proc.stderr is not None:
             threading.Thread(target=self._drain_stderr, daemon=True,
                              name=f"RemoteBridgeLog-{self.session_id[:8]}").start()
+
+    def _by_itself(self, line: str) -> bool:
+        """whether that's something the bridge says without being asked, which
+        is nobody's answer"""
+        if '"event"' not in line:
+            return False
+        try:
+            said = json.loads(line)
+        except ValueError:
+            return False
+        if "event" not in said:
+            return False
+        if self.on_event is not None:
+            try:
+                self.on_event(said)
+            except Exception:
+                logger.exception("remote play %s: %s wasn't dealt with", self.session_id, said.get("event"))
+        return True
 
     def _drain_stderr(self) -> None:
         """the bridge's stderr (its own lines, chiaki-ng's and moonlight's) into
@@ -205,11 +235,12 @@ class RemoteBridgeSession:
 
     def send_rpc(self, cmd: str, timeout: float = 10.0, *, wait_turn: bool = True, **payload: Any) -> dict[str, Any]:
         """one command, its one answer line. wait_turn=False gives up at once
-        (busy: True) when another command is waiting on its answer"""
+        (busy: True) when another command is waiting on its answer, and the
+        others after ``timeout``"""
         if not self.running or self.proc is None or self.proc.stdin is None:
             return {"ok": False, "simulated": True, "error": self.why_not}
         msg = json.dumps({"cmd": cmd, **payload}) + "\n"
-        if not self._rpc_lock.acquire(blocking=wait_turn):
+        if not (self._rpc_lock.acquire(timeout=timeout) if wait_turn else self._rpc_lock.acquire(blocking=False)):
             return {"ok": False, "busy": True, "error": "Remote bridge is busy."}
         try:
             deadline = time.monotonic() + timeout
@@ -340,6 +371,7 @@ class RemoteBridgeSession:
             "sound": self.sound,
             # a PlayStation this bridge can put in rest mode on the way out
             "can_rest": self.can_rest,
+            "eased": self.eased,
             "native_bridge": self.running,
             "unavailable_reason": None if self.running else self.why_not,
             # Remote PC/PS5 streams are admin-driven only: viewers may watch,
@@ -382,6 +414,9 @@ class RemoteHostManager:
         # stream ended
         self._stages: dict[str, tuple[str, float]] = {}
         self._ended: dict[str, float] = {}
+        # how much got through to each viewer from each PC, where a stream was
+        # too much, and since when that's known (see _ease)
+        self._carries: dict[tuple[str, str], tuple[int, float]] = {}
         # what each host last said of itself, and a PC's app list and art
         self._states: dict[str, tuple[float, dict[str, str]]] = {}
         self._apps: dict[str, tuple[float, list[dict[str, Any]]]] = {}
@@ -1030,6 +1065,8 @@ class RemoteHostManager:
         by_stdin = bool(caps.get("secrets_stdin"))
         if by_stdin:
             argv.append("--secrets-stdin")
+        if caps.get("eases"):
+            argv.append("--events")
 
         def secret(name: str, value: Any) -> None:
             if by_stdin:
@@ -1187,6 +1224,83 @@ class RemoteHostManager:
             caps = bridge_install.probe_caps(exe)
         return caps
 
+    # a network that was too small is asked for no more than it carried for the
+    # rest of the evening: the next game would begin with a frozen picture too.
+    # not for longer, because it may have been a bad moment only
+    CARRIES_FOR_S = 2 * 3600.0
+    def _carried(self, host_id: str, viewer: str) -> int | None:
+        with self._lock:
+            kbps, since = self._carries.get((str(host_id), viewer), (0, 0.0))
+        return kbps if kbps and time.monotonic() - since < self.CARRIES_FOR_S else None
+
+    def _said(self, session_id: str, said: dict[str, Any]) -> None:
+        """something the bridge says by itself. from its reading thread, which
+        has the next answers to read: what takes time gets one of its own"""
+        if said.get("event") == "too_much":
+            threading.Thread(
+                target=self._ease, args=(session_id, int(said.get("got_kbps") or 0), int(said.get("sent_kbps") or 0)),
+                name="remote-play-ease", daemon=True,
+            ).start()
+
+    def _ease(self, session_id: str, got_kbps: int, sent_kbps: int) -> None:
+        """the network doesn't carry this stream, and the picture stands still
+        or falls apart. the PC is asked for a smaller one. the player stays
+        connected and sees the last picture for a moment"""
+        sess = self.get_session(session_id)
+        if sess is None or not sess.running or sess._resume is None:
+            return
+        to = easier_remote_play(sess.height, sess.bitrate_kbps, got_kbps=got_kbps, sent_kbps=sent_kbps, fps=sess.fps)
+        if to is None:
+            return
+        lines, kbps = to
+        with self._lock:
+            turn = self._starting.setdefault(str(sess.host_id), threading.Lock())
+        if not turn.acquire(blocking=False):
+            return  # it's being started again already
+        try:
+            began = time.monotonic()
+            if sess.viewer:
+                with self._lock:
+                    self._carries[(str(sess.host_id), sess.viewer)] = (kbps, began)
+            why = self._again(sess, lines, kbps)
+            if why is None:
+                logger.info("remote play %s: %d of %d kbps got through, going on as %dp at %d kbps after %.1f s",
+                            session_id, got_kbps, sent_kbps, lines, kbps, time.monotonic() - began)
+                sess.width, sess.height, sess.bitrate_kbps = (lines * 16 // 9) & ~1, lines, kbps
+                sess.eased = True
+                return
+            if self.get_session(session_id) is None:
+                return  # ended by the player meanwhile
+            logger.warning("remote play %s: didn't come back smaller: %s", session_id, why)
+            sess.quit_reason = f"The network was too slow for this stream, and {sess.host_name} didn't send a smaller one."
+            sess.unavailable_reason = sess.quit_reason
+            sess.stop()
+        finally:
+            turn.release()
+
+    # a PC that hasn't noticed the end of the last stream says no to the next
+    AGAIN_WITHIN_S = 6.0
+
+    def _again(self, sess: RemoteBridgeSession, lines: int, kbps: int) -> str | None:
+        """the PC's side of a stream ends and starts anew. why not, or None"""
+        res = sess.send_rpc("pause", timeout=10.0)
+        if not res.get("ok"):
+            return str(res.get("error"))
+        until = time.monotonic() + self.AGAIN_WITHIN_S
+        while True:
+            try:
+                asked = sess._resume(lines, kbps)
+                break
+            except Exception as exc:  # noqa: BLE001
+                if time.monotonic() >= until or not sess.running:
+                    return str(exc)
+                time.sleep(0.5)
+        res = sess.send_rpc(
+            "again", timeout=self.READY_WAIT_S, width=(lines * 16 // 9) & ~1, height=lines, bitrate_kbps=kbps,
+            rikey=asked["rikey"], rikeyid=int(asked["rikeyid"]), rtsp_url=str(asked.get("session_url") or ""),
+        )
+        return None if res.get("ok") else str(res.get("error"))
+
     def _drop(self, session_id: str) -> None:
         """a start that came to nothing, gone again"""
         with self._lock:
@@ -1242,6 +1356,8 @@ class RemoteHostManager:
         audio_channels: int = 2,
         max_kbps: int | None = None,
         login_pin: str | None = None,
+        viewer: str = "",
+        fresh: bool = False,
     ) -> dict[str, Any]:
         row = self._get_host_row(host_id)
         if row is None:
@@ -1279,6 +1395,14 @@ class RemoteHostManager:
 
             remote_cap = hwaccel.remote_cap_kbps()
 
+        if height or fresh:
+            carried = None
+            with self._lock:
+                self._carries.pop((str(host_id), viewer), None)
+        else:
+            # what got through to this screen the last time it was too much
+            carried = self._carried(host_id, viewer)
+            max_kbps = min(max_kbps or carried, carried) if carried else max_kbps
         if bitrate_kbps is not None:
             out_br = max(1000, min(150_000, int(bitrate_kbps)))
             if not client_is_lan and remote_cap is not None and remote_cap > 0:
@@ -1296,6 +1420,9 @@ class RemoteHostManager:
                 height=out_h,
                 device_max_kbps=max_kbps,
             )
+        if not height and remote_play_lines_for(out_br, out_h, out_fps) < out_h:
+            out_h = remote_play_lines_for(out_br, out_h, out_fps)
+            out_w = (out_h * 16 // 9) & ~1
         want_hdr = bool(hdr and effective_hevc and caps.get("hdr") and self.settings.remote_play_hdr)
         want_channels = 2
         if kind == "moonlight" and caps.get("surround") and self.settings.remote_play_surround:
@@ -1315,6 +1442,7 @@ class RemoteHostManager:
                 uniqueid=ml_uniqueid,
             )
 
+        again: Callable[[int, int], dict[str, Any]] | None = None
         rikey = ""
         rikeyid = 0
         https_port = int(meta.get("https_port") or ML.DEFAULT_HTTPS_PORT)
@@ -1382,7 +1510,7 @@ class RemoteHostManager:
                 want_hdr = want_hdr and bool(codec_support & ML.CODEC_HEVC_MAIN10)
                 self._say(host_id, "opening")
 
-                def launch(resume: bool) -> dict[str, Any]:
+                def launch(resume: bool, lines: int = out_h, kbps: int = out_br) -> dict[str, Any]:
                     return ML.launch_app(
                         row["host"],
                         creds.get("identity") or {},
@@ -1390,14 +1518,16 @@ class RemoteHostManager:
                         https_port=https_port,
                         pinned_cert_sha256=creds.get("server_cert_sha256"),
                         server_cert_pem=creds.get("server_cert_pem"),
-                        width=out_w,
-                        height=out_h,
+                        width=(lines * 16 // 9) & ~1,
+                        height=lines,
                         fps=out_fps,
-                        bitrate_kbps=out_br,
+                        bitrate_kbps=kbps,
                         resume=resume,
                         hdr=want_hdr,
                         audio_channels=want_channels,
                     )
+                if caps.get("eases"):
+                    again = partial(launch, True)
                 try:
                     launched = launch(should_resume)
                 except ML.MoonlightError:
@@ -1442,11 +1572,15 @@ class RemoteHostManager:
             native_bridge=proc is not None,
             unavailable_reason=unavail,
             can_rest=kind == "chiaki" and bool(caps.get("rest")),
+            eased=carried is not None and out_br >= carried,
             proc=proc,
             _identity=creds.get("identity") if kind == "moonlight" else None,
             _https_port=https_port,
             _pinned_cert_sha256=creds.get("server_cert_sha256") if kind == "moonlight" else None,
             _server_cert_pem=creds.get("server_cert_pem") if kind == "moonlight" else None,
+            viewer=viewer,
+            _resume=again,
+            on_event=lambda said: self._said(sid, said),
         )
         if proc is not None:
             sess.start_reader()

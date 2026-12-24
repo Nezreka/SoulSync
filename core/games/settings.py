@@ -106,6 +106,10 @@ REMOTE_PLAY_QUALITY_KBPS = {
 # as it has pixels: they're each like the next one
 REMOTE_PLAY_LARGER = {1440: 1.5, 2160: 2.4}
 MOST_REMOTE_PLAY_KBPS = 150_000
+# what a picture with this many lines needs at 60 fps to still look like one.
+# with less it comes smaller: a sharp 1440p beats a smeared 4K
+REMOTE_PLAY_LEAST_KBPS = {2160: 35_000, 1440: 16_000, 1080: 8_000}
+LEAST_REMOTE_PLAY_KBPS = 4_000
 DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS = 10000
 # the lines a PC (720 and 1080: a PlayStation too) is asked for. 0: as many as
 # the screen it's played on has
@@ -115,6 +119,34 @@ VALID_REMOTE_PLAY_RESOLUTIONS = (0, 720, 1080, 1440, 2160)
 # screen that shows fewer is sent fewer
 DEFAULT_REMOTE_PLAY_FPS = 60
 VALID_REMOTE_PLAY_FPS = (60, 90, 120)
+
+
+def remote_play_lines_for(kbps: int, lines: int, fps: int = 60) -> int:
+    """the largest picture of up to ``lines`` that ``kbps`` is enough for"""
+    worth = (1 + min(fps, 120) / 60) / 2 if fps > 60 else 1.0
+    best = lines
+    for size, least in REMOTE_PLAY_LEAST_KBPS.items():
+        if best < size:
+            continue
+        if kbps >= least * worth:
+            return best
+        best = next((s for s in REMOTE_PLAY_LEAST_KBPS if s < size), 720)
+    return best
+
+
+def easier_remote_play(
+    lines: int, kbps: int, *, got_kbps: int = 0, sent_kbps: int = 0, fps: int = 60,
+) -> tuple[int, int] | None:
+    """(lines, kbps) for a PC's stream the network didn't carry, or None when it
+    is as small as it gets. where a good part of what was sent never arrived,
+    what did is how much fits through. otherwise something disturbs it, and
+    with less on the way less gets lost"""
+    full = 0 < got_kbps < sent_kbps * 0.85
+    less = min(got_kbps * 0.8 if full else kbps * 0.6, kbps * 0.8)
+    now = max(LEAST_REMOTE_PLAY_KBPS, int(less))
+    if now >= kbps * 0.95:
+        return None
+    return remote_play_lines_for(now, lines, fps), now
 
 
 def resolve_remote_play_bitrate_kbps(

@@ -356,6 +356,7 @@ OPTED_IN = {
     "games_api.games_remote_app_art": A.PLAYBACK,
     "games_api.games_remote_host_apps": A.PLAYBACK,
     "games_api.games_remote_session_start": A.PLAYBACK,
+    "games_api.games_remote_starting": A.PLAYBACK,
     "games_api.games_remote_session_detail": A.PLAYBACK,
     "games_api.games_remote_session_ice_config": A.PLAYBACK,
     "games_api.games_remote_session_offer": A.PLAYBACK,

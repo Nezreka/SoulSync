@@ -12,9 +12,11 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace soulsync_bridge {
@@ -333,6 +335,101 @@ private:
     int64_t came_ms_ = -1;
     uint32_t last_ = 0;
     uint32_t next_ = 0;
+};
+
+// The pictures' clock. A PC that starts its stream over counts from the start
+// again; for whoever plays it, time only ever goes on.
+class PictureClock {
+public:
+    uint32_t at(uint32_t ts, int64_t now_ms) {
+        if (over_ && last_ms_ >= 0) {
+            const int64_t since = std::max<int64_t>(1, now_ms - last_ms_);
+            ahead_ = last_ + static_cast<uint32_t>(since * 90) - ts;
+        }
+        over_ = false;
+        last_ = ts + ahead_;
+        last_ms_ = now_ms;
+        return last_;
+    }
+
+    // the next one is the first of a new stream
+    void start_over() { over_ = true; }
+
+private:
+    bool over_ = false;
+    int64_t last_ms_ = -1;
+    uint32_t last_ = 0;
+    uint32_t ahead_ = 0;
+};
+
+// Whether the network carries the stream. A PC sends what it was asked for, come
+// what may: over a network that's too small for it most of it gets lost, and the
+// picture stands still for as long as that lasts (72 Mbps into 40: not one
+// picture shown). The player says every second what got through. Too many bad
+// seconds in a row, and the stream has to come smaller.
+class NetworkWatch {
+public:
+    struct Second {
+        double lost_pct = 0;  // of the packets on the way to the player
+        int got_kbps = 0;     // what got there
+        int sent_kbps = 0;    // what left here
+        int asked = 0;        // whole pictures the player had to ask for
+        int missing = 0;      // pictures of the PC that never got here
+    };
+    // what got through and what was sent in the middle one of the bad seconds:
+    // the first is half a good one, and in one of them next to nothing may
+    // have got there
+    struct Verdict {
+        bool too_much = false;
+        int got_kbps = 0;
+        int sent_kbps = 0;
+    };
+
+    Verdict note(const Second &s) {
+        if (skip_ > 0) {
+            --skip_;
+            return {};
+        }
+        // a whole picture asked for where nothing got lost is the player's own
+        // business (a decoder that starts over), and no smaller stream helps
+        const bool losing = s.lost_pct > 0 || lost_before_;
+        lost_before_ = s.lost_pct > 0;
+        int bad = 0;
+        if (s.lost_pct >= 3 || (s.asked > 0 && losing) || s.missing >= 3) bad = 1;
+        if (s.lost_pct >= 20 || s.missing >= 15) bad = 2;  // nothing to see at all: that's quicker
+        last_.push_back({s, bad});
+        if (last_.size() > kLook) last_.pop_front();
+        int sum = 0;
+        std::vector<int> got;
+        std::vector<int> sent;
+        for (const auto &[second, points] : last_) {
+            if (points == 0) continue;
+            sum += points;
+            got.push_back(second.got_kbps);
+            sent.push_back(second.sent_kbps);
+        }
+        if (sum < kTooMuch) return {};
+        start_over();
+        return {true, middle(got), middle(sent)};
+    }
+
+    // a new stream: its first moments are one big picture, and say nothing
+    void start_over() {
+        last_.clear();
+        lost_before_ = false;
+        skip_ = 2;
+    }
+
+private:
+    static int middle(std::vector<int> &v) {
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    }
+    static constexpr size_t kLook = 8;
+    static constexpr int kTooMuch = 5;
+    std::deque<std::pair<Second, int>> last_;
+    bool lost_before_ = false;
+    int skip_ = 2;
 };
 
 // Matches compact binary input packets from use-games-webrtc.ts:

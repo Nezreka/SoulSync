@@ -177,6 +177,9 @@ def _ask(exe: Path, key: str) -> None:
                     "hdr": bool(caps.get("hdr")),
                     "surround": bool(caps.get("surround")),
                     "rest": bool(caps.get("rest")),
+                    # a PC's stream that's too much for the network comes back
+                    # smaller while the player stays connected
+                    "eases": bool(caps.get("eases")),
                 }
                 _caps_cache = (key, out)
 
