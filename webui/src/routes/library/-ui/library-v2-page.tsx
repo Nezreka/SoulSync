@@ -16718,8 +16718,11 @@ export function ImportButton({
   // import/migration is active so its progress remains visible, and keep the
   // empty-state trigger below for installations that genuinely have nothing.
   // Completion/artwork/error text may still be useful without presenting a
-  // misleading action that starts the legacy bootstrap again.
-  const hideImportAction = hasArtists && !running && !migrating && !startImport.isPending;
+  // misleading action that starts the legacy bootstrap again. A failed upgrade
+  // keeps its button: its text says you can start it here.
+  const failed = migration?.tone === 'error';
+  const hideImportAction =
+    hasArtists && !running && !migrating && !failed && !startImport.isPending;
   const showStatusOnly = hideImportAction && Boolean(statusMessage);
 
   if (hideImportAction && !showStatusOnly) return null;
@@ -16737,7 +16740,7 @@ export function ImportButton({
             if (canWrite) startImport.mutate({ force: false });
           }}
         >
-          {migrating ? 'Migrating…' : busy ? 'Importing…' : 'Import library'}
+          {migrating ? 'Migrating…' : busy ? 'Importing…' : failed ? 'Retry now' : 'Import library'}
         </button>
       ) : null}
       {canForce && !hideImportAction ? (

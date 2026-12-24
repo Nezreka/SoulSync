@@ -17,7 +17,7 @@ import type { ActivityJob, JobAction } from './api';
 import d from '../server-activity/drawer.module.css';
 import { CloseIcon, OpenIcon, RetryIcon } from '../server-activity/icons';
 import { Button, EmptyState, ErrorState, Segmented, Skel } from '../server-activity/ui';
-import { controlJob } from './api';
+import { controlJob, retryLibraryUpgrade } from './api';
 import {
   ACTION_LABEL,
   STATE_LABEL,
@@ -27,6 +27,7 @@ import {
   fraction,
   isLive,
   progressText,
+  upgradeFailed,
   whenText,
 } from './format';
 import j from './jobs.module.css';
@@ -70,6 +71,7 @@ function JobRow({
   job,
   receivedAt,
   now,
+  isAdmin,
   busy,
   onControl,
   onOpen,
@@ -77,11 +79,14 @@ function JobRow({
   job: ActivityJob;
   receivedAt: number;
   now: number;
+  isAdmin: boolean;
   busy: JobAction | null;
   onControl: (job: ActivityJob, action: JobAction) => void;
   onOpen: (href: string) => void;
 }) {
   const share = fraction(job);
+  const failedUpgrade = upgradeFailed(job);
+  const state = failedUpgrade ? 'failed' : job.state;
   const live = isLive(job.state);
   const elapsed = elapsedNow(job, receivedAt, now);
   const finished = !live && job.finished_at;
@@ -93,12 +98,12 @@ function JobRow({
     progressText(job),
   ].filter(Boolean);
   return (
-    <li className={j.row} data-state={job.state} aria-busy={busy ? true : undefined}>
+    <li className={j.row} data-state={state} aria-busy={busy ? true : undefined}>
       <div className={j.head}>
         <span className={j.type}>{job.type}</span>
-        <span className={j.state} data-state={job.state}>
+        <span className={j.state} data-state={state}>
           <i aria-hidden="true" />
-          {STATE_LABEL[job.state] ?? job.state}
+          {STATE_LABEL[state] ?? state}
         </span>
       </div>
       <div className={j.title}>
@@ -134,6 +139,15 @@ function JobRow({
       ) : null}
       {job.controls.length || job.link ? (
         <div className={j.actions}>
+          {failedUpgrade && isAdmin ? (
+            <Button
+              busy={busy === 'resume'}
+              disabled={busy !== null}
+              onClick={() => onControl(job, 'resume')}
+            >
+              {busy === 'resume' ? 'Retrying…' : 'Retry now'}
+            </Button>
+          ) : null}
           {job.controls.map((action) => (
             <Button
               key={action}
@@ -242,7 +256,9 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
       if (action === 'cancel' && !(await sureToCancel(job))) return;
       setBusy((b) => ({ ...b, [job.key]: action }));
       setSaid(null);
-      const result = await controlJob(job, action);
+      const result = upgradeFailed(job)
+        ? await retryLibraryUpgrade()
+        : await controlJob(job, action);
       setBusy((b) => {
         const next = { ...b };
         delete next[job.key];
@@ -281,6 +297,7 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
       job={job}
       receivedAt={live.receivedAt}
       now={now}
+      isAdmin={data?.is_admin === true}
       busy={busy[job.key] ?? null}
       onControl={(x, a) => void onControl(x, a)}
       onOpen={onOpen}

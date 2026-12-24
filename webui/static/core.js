@@ -927,8 +927,11 @@ function initializeWebSocket() {
         window._socketConnected = false;
     });
 
-    socket.on('reconnect', (attemptNumber) => {
+    // socket.io says this on the manager, never on the socket itself
+    socket.io.on('reconnect', (attemptNumber) => {
         console.log(`WebSocket reconnected after ${attemptNumber} attempts`);
+        // what started or ended meanwhile nudged nobody here
+        window.dispatchEvent(new CustomEvent('ss:jobs-changed'));
         // Rejoin profile room for scoped WebSocket emits
         if (currentProfile) {
             socket.emit('profile:join', { profile_id: currentProfile.id });

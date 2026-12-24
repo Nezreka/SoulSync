@@ -52,6 +52,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from core import activity
 from core.library2 import ADMIN_PROFILE_ID
 from core.library2.importer import ResumePoint
 from core.library2.importer import import_legacy_library as _import_legacy_library
@@ -262,7 +263,7 @@ def settle_failed_without_source(database: Any) -> bool:
     which failed on the missing tables and left ``failed`` behind: the Library
     page then said the upgrade had failed and everything was paused. Nothing
     was (the migration gate reads the tables, not this row), but the row is
-    wrong and it is what the banner shows. True when a row was corrected.
+    wrong and it is what the page shows. True when a row was corrected.
     """
     if legacy_source_present(database):
         return False
@@ -446,6 +447,8 @@ def try_claim(database: Any, *, stale_after_seconds: int = STALE_AFTER_SECONDS,
             )
         won = cursor.rowcount > 0
         conn.commit()
+        if won:
+            activity.notify(activity.EVERYONE)  # the bell shows it
         return owner_token if won else None
     except sqlite3.OperationalError as exc:
         logger.debug("lib2 bootstrap claim contended: %s", exc)
@@ -639,6 +642,7 @@ def mark_done(database: Any, owner_token: str, *, watermark: Optional[str] = Non
         updated = cursor.rowcount > 0
         conn.commit()
         if updated:
+            activity.notify(activity.EVERYONE)
             from core.library2.source_snapshot import retire_legacy_tables
             retire_legacy_tables(conn)
         return updated
@@ -658,6 +662,8 @@ def mark_failed(database: Any, owner_token: str, error: str) -> bool:
         )
         updated = cursor.rowcount > 0
         conn.commit()
+        if updated:
+            activity.notify(activity.EVERYONE)
         return updated
 
 

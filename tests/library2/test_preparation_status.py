@@ -1,8 +1,8 @@
-"""The library banner can see the upgrade's finishing work.
+"""The bell can see the upgrade's finishing work.
 
 The credit split, tracklists and tags moved behind a working library, so the
-migration banner, which only knew the import, went away while pages were
-still slow. The preparation now reports its stage and counts."""
+note about the upgrade, which only knew the import, went away while pages were
+still slow. The preparation reports its stage and counts."""
 
 import threading
 
@@ -21,12 +21,13 @@ def test_the_preparation_reports_its_stage_and_clears_when_done(monkeypatch):
     thread = post_import.start_background_preparation(object(), None, full=False)
     release.set()
     thread.join(5)
+    assert seen.pop("started_at")
     assert seen == {"active": True, "full": False, "stage": "artists", "current": 5, "total": 10}
     assert post_import.preparation_state()["active"] is False
 
 
 def test_the_state_says_whether_it_is_the_full_preparation(monkeypatch):
-    """the banner calls only the one-time preparation after an upgrade
+    """the bell calls only the one-time preparation after an upgrade
     "finishing your library upgrade"; the credit pass a restart repeats is
     not one"""
     seen = []
@@ -47,7 +48,7 @@ def test_the_state_says_whether_it_is_the_full_preparation(monkeypatch):
 
 
 def test_the_credit_pass_reports_its_total_before_the_first_lookup(monkeypatch):
-    """the first artist is a network lookup; until it answered the banner had
+    """the first artist is a network lookup; until it answered the bell had
     a stage and no numbers"""
     from core.library2 import native_enrich
     calls = []

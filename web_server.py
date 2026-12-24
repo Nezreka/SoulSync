@@ -26733,6 +26733,9 @@ def _activity_games_library():
 
 
 def _activity_nudge(owner):
+    if owner == _activity.EVERYONE:
+        socketio.emit('jobs:changed', {})
+        return
     socketio.emit('jobs:changed', {}, to=ADMIN_SOCKET_ROOM)
     if owner is not None:
         socketio.emit('jobs:changed', {}, to=f'member:{owner}')

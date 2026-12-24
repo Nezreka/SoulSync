@@ -22,6 +22,7 @@ import threading
 from contextlib import closing
 from typing import Any, Callable, Dict, Optional
 
+from core import activity
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.post_import")
@@ -142,12 +143,12 @@ def _governed_wait() -> None:
 
 _background_lock = threading.Lock()
 _background_thread: Optional[threading.Thread] = None
-# what the background preparation is doing, for the library banner: the
+# what the background preparation is doing, for the bell (core/activity): the
 # library works while it runs, but pages are slower until it's done
 # ``full``: the one-time preparation after an upgrade, not the credit pass a
-# restart repeats (the banner only calls the first "finishing your upgrade")
+# restart repeats (the bell only calls the first "finishing your upgrade")
 _preparation_state: Dict[str, Any] = {"active": False, "full": False, "stage": None,
-                                      "current": 0, "total": 0}
+                                      "current": 0, "total": 0, "started_at": None}
 
 
 def preparation_state() -> Dict[str, Any]:
@@ -210,7 +211,10 @@ def start_background_preparation(database: Any, config_manager: Any, *, full: bo
     last = [0.0]
 
     def progress(stage, current=0, total=0, *_rest):
+        counted = bool(_preparation_state["total"])
         _preparation_state.update(stage=stage, current=int(current or 0), total=int(total or 0))
+        if total and not counted:
+            activity.notify(activity.EVERYONE)
         # one line every 30 s, so the log shows it moving without flooding
         now = time.monotonic()
         if total and current < total and now - last[0] < 30:
@@ -221,7 +225,9 @@ def start_background_preparation(database: Any, config_manager: Any, *, full: bo
                         f"{total:,}", int(current * 100 / total))
 
     def run():
-        _preparation_state.update(active=True, full=bool(full), stage=None, current=0, total=0)
+        _preparation_state.update(active=True, full=bool(full), stage=None, current=0, total=0,
+                                  started_at=time.time())
+        activity.notify(activity.EVERYONE)
         try:
             if full:
                 _set_full_pending(database, True)
@@ -235,6 +241,7 @@ def start_background_preparation(database: Any, config_manager: Any, *, full: bo
             logger.warning("Library background preparation stopped: %s", exc)
         finally:
             _preparation_state.update(active=False)
+            activity.notify(activity.EVERYONE)
         if after is not None:
             try:
                 after()

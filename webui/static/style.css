@@ -5315,6 +5315,8 @@ body.max-performance .nav-button.active:hover {
     cursor: pointer;
 }
 .notif-active-link:hover { color: var(--text-1); }
+.notif-active-link:disabled { color: var(--text-3); cursor: default; }
+.notif-active-note { margin-top: 3px; color: var(--text-3); font-size: 12px; line-height: 1.45; }
 .notif-active-line {
     min-width: 0;
     overflow: hidden;

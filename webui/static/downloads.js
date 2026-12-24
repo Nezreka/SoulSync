@@ -4984,7 +4984,7 @@ function _taskCount(value, fallback = 0) {
     return Number.isFinite(n) ? n : fallback;
 }
 
-function _taskCardHTML(title, pct, line, cls = '', actionHTML = '') {
+function _taskCardHTML(title, pct, line, cls = '', actionHTML = '', note = '') {
     const safePct = _taskHasPct(pct) ? _taskClampPct(pct) : 0;
     return `
         <div class="${_taskCardClass(cls, pct)}">
@@ -4994,6 +4994,7 @@ function _taskCardHTML(title, pct, line, cls = '', actionHTML = '') {
             </div>
             <div class="notif-active-bar"><div class="notif-active-fill" ${_taskFillStyle(pct, safePct)}></div></div>
             <div class="notif-active-sub">${line}${actionHTML}</div>
+            ${note ? `<div class="notif-active-note">${_escToast(note)}</div>` : ''}
         </div>`;
 }
 
@@ -5841,8 +5842,10 @@ function _escToast(s) { const d = document.createElement('div'); d.textContent =
 function _updateNotifBadge() {
     const badge = document.getElementById('notif-bell-badge');
     if (badge) {
-        badge.textContent = _notifState.unreadCount > 99 ? '99+' : _notifState.unreadCount;
-        badge.style.display = _notifState.unreadCount > 0 ? '' : 'none';
+        const n = _notifState.unreadCount;
+        // a failed upgrade marks the bell for as long as it stands
+        badge.textContent = n > 99 ? '99+' : n || '!';
+        badge.style.display = n > 0 || _upgradeFailed() ? '' : 'none';
     }
 }
 
@@ -6023,8 +6026,9 @@ function toggleNotifPanel() {
 // a member's own, an admin's every one. the bell glows while any runs, counts
 // them on its Activity button, and pins a card for the ones it has no card of
 // its own for (indexing a games collection, syncing catalogs, the backup
-// download, the library upgrade). the button and "See all" open the Activity
-// drawer (src/features/activity), which shows them all with their history.
+// download, the library upgrade and the work it leaves for later). the button
+// and "See all" open the Activity drawer (src/features/activity), which shows
+// them all with their history.
 // a page load reads the list once, so a job started before a refresh lights
 // the bell again; the server's 'jobs:changed' nudge (core.js) reads it again.
 // only what goes on by itself (running, queued, cancelling) lights the bell and
@@ -6056,6 +6060,34 @@ function _activitySaw(payload) {
     if (btn) { btn.title = _activityButtonTitle(); btn.setAttribute('aria-label', _activityButtonTitle()); }
     _updateOverlayBell();
     _patchOverlayActive();
+    _sayUpgradeFailed();
+}
+
+// downloads, sync and automations wait for the library upgrade: a failed one
+// is said once, and the bell keeps a mark until it runs again
+let _upgradeFailureSaid = false;
+
+function _upgradeFailed() {
+    return (_activityJobs.jobs || []).some(j => j.source === 'library-upgrade' && j.state === 'interrupted');
+}
+
+function _sayUpgradeFailed() {
+    if (!_notifState.panelOpen) _updateNotifBadge();
+    if (!_upgradeFailed() || _upgradeFailureSaid) return;
+    _upgradeFailureSaid = true;
+    showToast('The library upgrade failed. Downloads, sync and automations wait for it.', 'error', null,
+        { history: false, action: { label: 'See why', run: () => { if (!_notifState.panelOpen) _openNotifPanel(); } } });
+}
+
+function _retryLibraryUpgrade(btn) {
+    btn.disabled = true;
+    btn.textContent = 'Retrying…';
+    const refused = d => showToast((d && d.error) || "Couldn't start the upgrade again", 'error');
+    fetch('/api/library/v2/import', { method: 'POST' })
+        .then(r => r.json().catch(() => null))
+        .then(d => { if (!d || !d.success) refused(d); })
+        .catch(() => refused())
+        .finally(_seedActivityJobs);
 }
 
 // several nudges in a row (a job's start, its first checkpoint) read once
@@ -6083,6 +6115,7 @@ function _activityRan(seconds) {
 function _activityCardHTML(j, waiting) {
     const p = j.progress;
     const pct = p && p.total ? (Number(p.done) / Number(p.total)) * 100 : null;
+    if (j.source === 'library-upgrade') return _upgradeCardHTML(j, waiting, pct);
     const bits = [waiting ? (j.state === 'interrupted' ? 'Stopped by a restart' : 'Paused') : j.phase, j.scope]
         .filter(Boolean).map(_escToast);
     if (p && p.total && p.unit !== 'bytes' && p.unit !== '%') {
@@ -6093,6 +6126,23 @@ function _activityCardHTML(j, waiting) {
     const line = `<span class="notif-active-line">${bits.join(' · ') || _escToast(j.type)}</span>`;
     return _taskCardHTML(j.title || j.type, pct, line, waiting ? 'done' : '',
         `<button type="button" class="notif-active-link" onclick="_openJobsActivity()">${waiting ? 'Resume in Activity' : 'Open Activity'}</button>`);
+}
+
+// the library upgrade and the work behind it: what it means for you has a
+// line of its own, and a failed one starts again right here
+function _upgradeCardHTML(j, failed, pct) {
+    const p = j.progress;
+    const said = failed ? j.error
+        : [j.phase, p && p.total ? `${Number(p.done).toLocaleString()} of ${Number(p.total).toLocaleString()}` : ''].filter(Boolean).join(' · ');
+    const line = `<span class="notif-active-line" title="${_escAttr(said || '')}">${_escToast(said || '')}</span>`;
+    if (!failed) {
+        return _taskCardHTML(j.title, pct, line, '',
+            '<button type="button" class="notif-active-link" onclick="_openJobsActivity()">Open Activity</button>', j.summary);
+    }
+    const admin = _notifViewerIsAdmin();
+    return _taskCardHTML(j.title, pct, line, 'error',
+        admin ? '<button type="button" class="notif-active-link" onclick="_retryLibraryUpgrade(this)">Retry now</button>' : '',
+        admin ? j.phase : `${j.phase} Ask an admin to retry it.`);
 }
 
 // the running jobs the bell has no card of its own for
