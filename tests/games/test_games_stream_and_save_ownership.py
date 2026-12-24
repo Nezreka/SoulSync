@@ -260,6 +260,8 @@ def test_controller_signaling_follows_server_owned_seats(tmp_path, monkeypatch):
 
 
 def test_controller_monitor_reclaims_and_releases_disconnected_seat(tmp_path, monkeypatch):
+    import threading
+    import time
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -282,8 +284,12 @@ def test_controller_monitor_reclaims_and_releases_disconnected_seat(tmp_path, mo
     tasks = []
     monkeypatch.setattr(sessions, "threading", SimpleNamespace(
         Thread=lambda **kw: SimpleNamespace(start=lambda: tasks.append(kw["target"]))))
-    ticks = iter([0, 4])
-    monkeypatch.setattr(sessions, "time", SimpleNamespace(sleep=lambda _: None, monotonic=lambda: next(ticks)))
+    # this thread's own clock: the idle check of another test's game took a tick
+    # from it now and then, and the seat was never let go
+    ticks, here = iter([0, 4]), threading.current_thread()
+    monkeypatch.setattr(sessions, "time", SimpleNamespace(
+        sleep=lambda s: None if threading.current_thread() is here else time.sleep(s),
+        monotonic=lambda: next(ticks) if threading.current_thread() is here else time.monotonic()))
     lib.sessions._monitor_players("seats", host)
     tasks[0]()
     assert lib.sessions.get_session("seats")["driver_profile_id"] == 7
