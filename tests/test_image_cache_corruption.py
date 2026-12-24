@@ -263,22 +263,23 @@ def test_damage_under_a_kept_connection_heals_too(tmp_path, monkeypatch):
     for conn in [cache._connect(), cache._connect()]:
         conn.close()
     assert len(connection_pool._idle[path]) == 2
-    # somebody else writes and folds the wal in, so a kept one has to read again
+    # somebody else writes and folds the wal in, so a kept one has to read again.
+    # closed before the damage: on windows it would hold the file as well
     with closing(sqlite3.connect(path)) as other:
         other.execute("UPDATE image_cache SET last_accessed = last_accessed + 1")
         other.commit()
         assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
-        with open(path, "r+b") as handle:
-            handle.write(b"not a sqlite file at all" * 200)
+    with open(path, "r+b") as handle:
+        handle.write(b"not a sqlite file at all" * 200)
 
-        kept_while_moving = []
-        real = cache._move_aside
+    kept_while_moving = []
+    real = cache._move_aside
 
-        def moving(damaged, target):
-            kept_while_moving.append(len(connection_pool._idle.get(path, [])))
-            return real(damaged, target)
-        monkeypatch.setattr(cache, "_move_aside", moving)
-        served = cache.get_url(URL_A)
+    def moving(damaged, target):
+        kept_while_moving.append(len(connection_pool._idle.get(path, [])))
+        return real(damaged, target)
+    monkeypatch.setattr(cache, "_move_aside", moving)
+    served = cache.get_url(URL_A)
 
     assert served.path == first.path and calls == [URL_A]
     assert list(tmp_path.glob("image_cache.sqlite3.corrupt-*"))
