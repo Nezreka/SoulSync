@@ -56,6 +56,8 @@ class WebScanManager:
         # window (a manual or scheduled scan) makes it a whole-library scan
         self._pending_downloads_only = True
         self._queued_downloads_only = True
+        # folders a file moved away from, for the next folder scan
+        self._left_folders = set()
         # catalogue clock (utc) of the last scan's trigger. None until this
         # process has scanned once: downloads from before a restart may never
         # have been scanned, so the first scan is always the whole library
@@ -85,7 +87,8 @@ class WebScanManager:
             logger.error(f"Error determining active media server: {e}")
             return None, None
 
-    def request_scan(self, reason: str = "Download completed", callback=None, scope: str = "full"):
+    def request_scan(self, reason: str = "Download completed", callback=None, scope: str = "full",
+                     folders=()):
         """
         Request a library scan with smart debouncing logic.
 
@@ -94,6 +97,8 @@ class WebScanManager:
             callback: Optional callback function to call when scan completes
             scope: "downloads" when finished downloads ask for it, so only the
                 folders that changed need scanning; "full" for anything else
+            folders: changed folders the catalogue can't name (where a moved
+                file was), scanned along with the ones it can
 
         Returns:
             dict: Scan request status and timing info
@@ -113,6 +118,7 @@ class WebScanManager:
             if callback and callback not in self._scan_completion_callbacks:
                 self._scan_completion_callbacks.append(callback)
 
+            self._left_folders.update(folders)
             downloads_only = scope == "downloads"
             if self._scan_in_progress:
                 # Server is currently scanning - mark that we need another scan later
@@ -212,6 +218,7 @@ class WebScanManager:
             self._downloads_during_scan = False
             downloads_only = self._pending_downloads_only
             self._pending_downloads_only = True
+            left_folders, self._left_folders = self._left_folders, set()
             since = self._last_trigger_utc
             self._timer = None
             self._scan_start_time = time.time()
@@ -222,7 +229,7 @@ class WebScanManager:
         media_client, server_type = self._get_active_media_client()
         if not media_client:
             logger.error("No active media client available for web library scan")
-            self._reset_scan_state()
+            self._not_scanned(since, left_folders)
             return
 
         self._current_server_type = server_type
@@ -258,7 +265,7 @@ class WebScanManager:
                     "outcome": None,
                     "state_readable": False,
                 }
-            folders = (self._folder_scan_plan(media_client, server_type, since)
+            folders = (self._folder_scan_plan(media_client, server_type, since, left_folders)
                        if downloads_only and since else None)
             self._last_trigger_utc = self._utc_now(margin_seconds=120)
             success = False
@@ -288,7 +295,7 @@ class WebScanManager:
                         "status": "failed",
                         "message": f"Failed to start {server_type.upper()} scan"
                     }
-                self._reset_scan_state()
+                self._not_scanned(since, left_folders)
 
         except Exception as e:
             logger.error(f"Error during {server_type.upper()} library scan via web: {e}")
@@ -297,7 +304,15 @@ class WebScanManager:
                     "status": "error",
                     "message": f"Scan error: {str(e)}"
                 }
-            self._reset_scan_state()
+            self._not_scanned(since, left_folders)
+
+    def _not_scanned(self, since, left_folders):
+        """the server didn't take this scan: the next one still has to cover
+        what it was for, or a new album never shows up there"""
+        with self._lock:
+            self._last_trigger_utc = since
+            self._left_folders |= left_folders
+        self._reset_scan_state()
 
     @staticmethod
     def _utc_now(margin_seconds: int = 0) -> str:
@@ -305,7 +320,7 @@ class WebScanManager:
         so a file written while the scan was being triggered is caught next time"""
         return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - margin_seconds))
 
-    def _folder_scan_plan(self, media_client, server_type, since):
+    def _folder_scan_plan(self, media_client, server_type, since, left_folders=()):
         """the folders, as the server sees them, that changed since the last
         scan; None means scan the whole library (see core.library2.scan_paths)"""
         if server_type not in ("plex", "jellyfin") or not callable(
@@ -329,7 +344,7 @@ class WebScanManager:
                         scan_paths.server_pairs(conn, server_type)))
                     self._roots_cache[server_type] = cached
                 return scan_paths.plan_folder_scan(conn, server_type, since, locations,
-                                                   roots=cached[1] or None)
+                                                   roots=cached[1] or None, also=left_folders)
         except Exception as e:  # noqa: BLE001 - any doubt scans the whole library
             logger.debug(f"folder scan plan failed, scanning everything: {e}")
             return None

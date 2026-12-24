@@ -920,7 +920,7 @@ def _move_one_track_file(
             final = _case_rename(current_abs, new_abs, sibling_paths)
             if moved_paths is not None:
                 moved_paths.update(final)
-            server_look.moved(new_abs)
+            server_look.moved(new_abs, current_abs)
             return True, None
         if same:
             return True, None
@@ -941,7 +941,7 @@ def _move_one_track_file(
                 shutil.move(current_abs, new_abs)  # crosses a filesystem boundary
             else:
                 raise
-        server_look.moved(new_abs)
+        server_look.moved(new_abs, current_abs)
         if moved_paths is not None:
             moved_paths[current_abs] = new_abs
         # Carry sibling-format audio to the same destination with the renamed stem,

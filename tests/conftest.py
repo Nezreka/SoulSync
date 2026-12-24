@@ -1224,6 +1224,14 @@ def _no_cover_art_archive_probe(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_scan_after_moves(monkeypatch):
+    """a file that moves has the media server scan a little later, on a timer.
+    in tests nobody is asked; the tests for that bring their own server"""
+    from core.library import after_moves
+    monkeypatch.setattr(after_moves, "_of_the_server", lambda name: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_match_credit_fetch(monkeypatch):
     """a manual match fetches the new release's credits on a thread. in tests
     no provider is asked; the tests for that turn it back on."""

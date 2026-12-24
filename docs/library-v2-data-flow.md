@@ -229,12 +229,14 @@ search for the kernel. The ones that exist:
 | what is the value the user sees? | `core/library2/metadata_overrides.project_metadata` |
 | which provider id does this entity have? | `core/library2/worker_support.stored_provider_id` |
 | are these the same recording? | `core/library2/importer.dedup_title_key` |
+| is a song from elsewhere one the library has under another name of its cut ("Sandstorm" and "Sandstorm (Radio Edit)")? | `core/library2/same_cut` (`same_cut` for two titles with their lengths, `find_same_cut` for the library). Asked last, when no name fits: both lengths are known and at most three seconds apart. A live version, a remix or an extended mix never is |
 | is one title the other plus a version qualifier ("Song (Instrumental)" and "Song")? re-tag, Make it perfect, a Full Retag and the media server sync never drop it, and the scan gives a library title back its file's qualifier (#2549) | `core/library2/version_words.drops_version_qualifier` |
 | what tags does this file get? | `core/tag_writer` (via `core/library2/retag.py`) |
 | does this file's stored snapshot differ from the catalogue? | `core/library2/retag.stored_differences` |
 | what do a file's tags say, without opening it? | `core/library2/tag_cache.stored_snapshot` |
 | where does the release place this track? | `core/repair_jobs/track_number_repair.release_numbering` |
 | may this file move, or get new tags, right now? | `core/library/server_look` (`before_move`, `before_tags`, asked once for all files of a job). Navidrome follows one change between two scans, so the second one waits for a scan (#2978). Whoever writes or moves a file says so (`tagged`, `moved`) |
+| when does the media server look for files that moved? | `core/library/after_moves`: one scan when nothing has moved for a while and Organize is done. Told by `server_look.moved(dst, src)`; `core/library2/scan_paths` turns the old and new folders into the ones the server scans |
 | which id does the media server have for this song right now? | `core/library/live_ids` (`find_live_ids` for a playlist about to be written, `live_id` for one picked song). Jellyfin makes the id from the file's path, so a rename is a new song there. Only the same file counts, never a title |
 
 A kernel takes what the caller knows as arguments (evidence, names the context
