@@ -33,6 +33,7 @@ class _Host:
     is_native = True
     native_proc = None
     unavailable_reason = None
+    has_stopped = False
 
     def __init__(self, *, waiting=False, paused=False):
         self.calls: list[str] = []
