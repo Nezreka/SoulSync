@@ -116,6 +116,17 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _contents(file: Path | None) -> str | None:
+    """what's in a save file, in short: "" for no file, None when nobody can
+    tell"""
+    try:
+        return _sha256_bytes(file.read_bytes()) if file is not None else None
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return None
+
+
 def _clock_of(sram: Path) -> Path:
     return sram.with_name(sram.name + CLOCK_SUFFIX)
 
@@ -511,6 +522,28 @@ class GamesSaveManager:
             current_core_version_hash=current_core_version_hash,
         )
 
+    def note_left_with(self, state_id: int, save_file: Path | None) -> None:
+        """what the game's own save holds as this Instant Resume is made"""
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_save_states SET save_sha256 = ? WHERE id = ?", (_contents(save_file), int(state_id)))
+            conn.commit()
+
+    def saved_since_left(self, profile_id: int, game_id: int, save_file: Path) -> bool:
+        """whether the game's own save was written after its Instant Resume was
+        made: the game crashed, or the server stopped, before it could keep its
+        place again. most states bring their battery, so going on from this one
+        put the older save back over the newer one"""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT save_sha256 FROM game_save_states WHERE profile_id = ? AND game_id = ? "
+                "AND kind = 'instant_resume' ORDER BY id DESC LIMIT 1",
+                (int(profile_id), int(game_id)),
+            ).fetchone()
+        if row is None or row["save_sha256"] is None:
+            return False
+        return _contents(save_file) not in ("", None, row["save_sha256"])
+
     def state_in_slot(self, profile_id: int, game_id: int, slot: int) -> int | None:
         """the id of the quick save a slot holds, None when it's empty"""
         with self.db.connect() as conn:
@@ -795,23 +828,23 @@ class GamesSaveManager:
             target.parent.mkdir(parents=True, exist_ok=True)
             write_whole(_clock_of(target), clock.read_bytes())
         restored = self.write_sram(pid, gid, data, target)
-        self._set_resume_aside(pid, gid)
+        # Instant Resume brings the battery it was made with: the next start
+        # would load it, and the save just restored was overwritten a moment later
+        self.set_resume_aside(pid, gid, "Before the restore")
         return restored
 
-    def _set_resume_aside(self, profile_id: int, game_id: int) -> None:
-        """Instant Resume brings the battery it was made with: the next start
-        would load it, and the save just restored was overwritten a moment
-        later. it's kept as a save state of its own, and the game starts from
-        the restored save"""
+    def set_resume_aside(self, profile_id: int, game_id: int, label: str) -> None:
+        """Instant Resume kept as a save state of its own: the game starts from
+        its own save"""
         with self.db.connect() as conn:
             free = conn.execute(
                 "SELECT MAX(slot) + 1 FROM game_save_states WHERE profile_id = ? AND game_id = ? AND kind = 'manual'",
                 (profile_id, game_id),
             ).fetchone()[0]
             conn.execute(
-                "UPDATE game_save_states SET kind = 'manual', slot = ?, label = 'Before the restore' "
+                "UPDATE game_save_states SET kind = 'manual', slot = ?, label = ? "
                 "WHERE profile_id = ? AND game_id = ? AND kind = 'instant_resume'",
-                (max(int(free or 0), FIRST_KEPT_SLOT), profile_id, game_id),
+                (max(int(free or 0), FIRST_KEPT_SLOT), label, profile_id, game_id),
             )
             conn.commit()
 

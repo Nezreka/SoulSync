@@ -221,7 +221,7 @@ def test_controller_signaling_follows_server_owned_seats(tmp_path, monkeypatch):
     client, lib, games, who = _app(tmp_path, monkeypatch)
     _session(lib, games["Kirby Super Star (USA)"], "multi", host=7, driver=9)
     _coop(lib, "multi", 8)
-    host = Mock(player_rtc=True, is_native=False)
+    host = Mock(player_rtc=True, is_native=False, has_stopped=False)
     host.encode_config.return_value = {}
     host.send_rpc.return_value = {"ok": True}
     host.negotiate_webrtc_offer.return_value = {"ok": True}

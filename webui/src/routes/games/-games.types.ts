@@ -819,6 +819,8 @@ export interface GamesSession {
   }>;
   boxart_url: string | null;
   started_at: string;
+  /** why it stopped by itself (a crash); null while it runs and however else it ended */
+  stopped?: string | null;
 }
 
 export interface GamesSessionStartResponse {

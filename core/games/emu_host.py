@@ -72,8 +72,10 @@ def compute_drc_audio_ratio(
 # the host's own folder in the repo; a built Windows host sits in
 # bin/windows-x86_64 with the DLLs it needs beside it
 _HOST_DIR = Path(__file__).resolve().parents[2] / "services" / "emu_host"
-# how long the host may take to load a core and a game and say it's ready
-HOST_READY_TIMEOUT_S = 20.0
+# how long the host may take to load a core and a game and say it's ready. one
+# that can't says so at once, so this is for a slow start: the first one after a
+# restart reads 150 MB of libraries, from a disk that may be busy
+HOST_READY_TIMEOUT_S = 60.0
 
 
 def _host_names() -> tuple[str, ...]:
@@ -139,6 +141,8 @@ class EmuHostHandle:
     unavailable_reason: str = ""
     # the file the game's own save is in while it runs (saves.ready_save)
     save_file: Path | None = None
+    # when its Instant Resume state went in (time.monotonic), None without one
+    resumed_at: float | None = None
     _rpc_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _stderr_tail: deque = field(default_factory=lambda: deque(maxlen=40), repr=False)
     # the host's answers, read by one thread so a request can stop waiting
@@ -424,7 +428,7 @@ class EmuHostHandle:
         return event
 
     def capture_state_bytes(self) -> bytes:
-        """Serialize core state (real libretro bytes when native, tagged bytes in simulator)."""
+        """Serialize core state (real libretro bytes when native, tagged bytes without a host: tests)."""
         if self.is_native:
             # through a file, not the pipe: a GameCube state is 160 MB, 213 MB
             # of base64 on one line, and reading it hung End on Zelda
@@ -448,8 +452,8 @@ class EmuHostHandle:
             # no state from a real host: nothing, never placeholder bytes
             # that would replace the last real Instant Resume
             return b""
-        if self.native_proc is not None:
-            return b""  # the same for a host that has stopped
+        if self.native_proc is not None or self.unavailable_reason:
+            return b""  # the same for a host that has stopped, or never started
         self._state_counter += 1
         return json.dumps({
             "session_id": self.session_id,
@@ -689,10 +693,12 @@ def host_vulkan_cached() -> bool:
         key = (str(binary), binary.stat().st_mtime)
     except OSError:
         return False
-    if key not in _VULKAN_CACHE:
+    known = _VULKAN_CACHE.get(key)
+    if known is None:
+        known = host_has_vulkan()
         _VULKAN_CACHE.clear()
-        _VULKAN_CACHE[key] = host_has_vulkan()
-    return _VULKAN_CACHE[key]
+        _VULKAN_CACHE[key] = known
+    return known
 
 
 def _host_has_3d(first_line: str) -> bool:

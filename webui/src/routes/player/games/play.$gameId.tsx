@@ -41,7 +41,11 @@ import { stateName } from '@/routes/games/-games.format';
 import { playsAsGuest, seatNames, stillSeated } from '@/routes/games/-games.seats';
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 import { GameHudLines } from '@/routes/games/-ui/game-hud';
-import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
+import {
+  GameStageMessage,
+  GameStartingMessage,
+  gameStartTitle,
+} from '@/routes/games/-ui/game-stage-message';
 import { LatencyTestMarker } from '@/routes/games/-ui/latency-test-marker';
 import { type StageAction, StageOverlay } from '@/routes/games/-ui/stage-overlay';
 import { useEndedElsewhere } from '@/routes/games/-ui/use-ended-elsewhere';
@@ -75,6 +79,9 @@ export const Route = createFileRoute('/player/games/play/$gameId')({
   }),
   component: PlayerGamePlayPage,
 });
+
+/** a start that may well work the next time */
+const TRY_AGAIN = ['host_failed', 'not_running'];
 
 interface FloatingReaction {
   id: string;
@@ -333,7 +340,22 @@ function PlayerGamePlayPage() {
     },
   });
 
-  useEndedElsewhere(sess?.state, endMut.isPending || endMut.isSuccess, () => {
+  // it crashed under us: the page stays, says why, and starts it again
+  const crashed = sess?.stopped ?? null;
+  const startAgain = () => {
+    setStarting(true);
+    setSessionId(null);
+    if (initialSessionId) {
+      void navigate({
+        to: '/player/games/play/$gameId',
+        params: { gameId: String(sess?.game_id ?? gameId) },
+        search: {},
+        replace: true,
+      });
+    }
+    relaunch();
+  };
+  useEndedElsewhere(sess?.state, endMut.isPending || endMut.isSuccess || !!crashed, () => {
     void qc.invalidateQueries({ queryKey: ['player', 'games'] });
     void navigate({ to: '/player/games' });
   });
@@ -438,7 +460,11 @@ function PlayerGamePlayPage() {
   if (starting) {
     return (
       <div className={st.stagePage}>
-        <div className={k.skeleton} style={{ height: '66vh' }} />
+        <div className={st.viewportFrame} style={{ height: '66vh' }}>
+          <div className={st.viewportPlaceholder}>
+            <GameStartingMessage />
+          </div>
+        </div>
       </div>
     );
   }
@@ -446,7 +472,7 @@ function PlayerGamePlayPage() {
   if (startError || !sessionId) {
     return (
       <div className={st.stagePage}>
-        <Empty title="Could not start game session">
+        <Empty title={gameStartTitle(startError?.code)}>
           <div
             style={{
               display: 'flex',
@@ -500,6 +526,11 @@ function PlayerGamePlayPage() {
             <div
               style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center' }}
             >
+              {!startError?.code || TRY_AGAIN.includes(startError.code) ? (
+                <button type="button" className={k.btnPrimary} onClick={relaunch} data-nav>
+                  Try again
+                </button>
+              ) : null}
               {startError?.coreId && sections.isAdmin ? (
                 <button
                   type="button"
@@ -529,7 +560,7 @@ function PlayerGamePlayPage() {
   }
 
   const paused = sess?.state === 'paused';
-  const picture = streamState === 'live' || streamState === 'reconnecting';
+  const picture = !crashed && (streamState === 'live' || streamState === 'reconnecting');
   const stageActions: StageAction[] = [
     ...(remote || remotePlay
       ? []
@@ -714,7 +745,7 @@ function PlayerGamePlayPage() {
           ) : null}
           {!remote && (
             <>
-              {remotePlay ? null : (
+              {remotePlay || crashed ? null : (
                 <>
                   <button
                     type="button"
@@ -779,15 +810,19 @@ function PlayerGamePlayPage() {
           <LatencyTestMarker active={latencyTestOn} flashing={flashing} flashCount={flashCount} />
           {!picture ? (
             <div className={st.viewportPlaceholder}>
-              {retry && (
+              {crashed && !remote ? (
+                <button type="button" className={k.btnPrimary} onClick={startAgain} data-nav>
+                  Start it again
+                </button>
+              ) : retry ? (
                 <button type="button" className={k.btnPrimary} onClick={retry.run} data-nav>
                   {retry.label}
                 </button>
-              )}
+              ) : null}
               <GameStageMessage
-                state={streamState}
-                unavailable={unavailable}
-                message={remoteQuit ?? statusMessage}
+                state={crashed ? 'simulator' : streamState}
+                unavailable={crashed ? 'host_failed' : unavailable}
+                message={remoteQuit ?? crashed ?? statusMessage}
                 controller={
                   activeController
                     ? `${activeController.name} connected`

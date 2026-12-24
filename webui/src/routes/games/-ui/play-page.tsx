@@ -31,6 +31,7 @@ import {
   resumeGameSession,
   saveControllerProfile,
   saveGameSessionState,
+  startGameSession,
   swapGameDisc,
 } from '../-games.api';
 import { seatNames } from '../-games.seats';
@@ -274,10 +275,33 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
       void navigate({ to: '/games' });
     },
   });
-  useEndedElsewhere(sessionQuery.data?.session.state, endMut.isPending || endMut.isSuccess, () => {
-    void queryClient.invalidateQueries({ queryKey: ['games'] });
-    void navigate({ to: '/games' });
+  // it crashed under us: the page stays, says why, and starts it again
+  const crashed = sessionQuery.data?.session.stopped ?? null;
+  const startAgainMut = useMutation({
+    mutationFn: () =>
+      startGameSession({
+        game_id: sessionQuery.data!.session.game_id,
+        client_kind: 'desktop',
+        instant_resume: true,
+      }),
+    onSuccess: (res) => {
+      if (res.toast) window.showToast?.(res.toast, 'info');
+      void navigate({
+        to: '/games/play/$sessionId',
+        params: { sessionId: res.session.id },
+        replace: true,
+      });
+    },
+    onError: failed("The game couldn't be started again."),
   });
+  useEndedElsewhere(
+    sessionQuery.data?.session.state,
+    endMut.isPending || endMut.isSuccess || !!crashed,
+    () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void navigate({ to: '/games' });
+    },
+  );
   const saveStateMut = useMutation({
     mutationFn: () => saveGameSessionState(sessionId, 0),
     onSuccess: () => window.showToast?.('State saved.', 'success'),
@@ -352,7 +376,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   }
 
   const paused = sess.state === 'paused';
-  const picture = streamState === 'live' || streamState === 'reconnecting';
+  const picture = !crashed && (streamState === 'live' || streamState === 'reconnecting');
   const stageActions: StageAction[] = [
     ...(remotePlay
       ? []
@@ -480,7 +504,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                 ) : null}
               </>
             ) : null}
-            {remotePlay ? null : (
+            {remotePlay || crashed ? null : (
               <>
                 <button
                   className={styles.buttonPlain}
@@ -545,15 +569,24 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             <LatencyTestMarker active={latencyTestOn} flashing={flashing} flashCount={flashCount} />
             {!picture ? (
               <div className={styles.viewportPlaceholder}>
-                {retry && (
+                {crashed && sess.host_profile_id === sessionQuery.data?.current_profile_id ? (
+                  <button
+                    type="button"
+                    className={styles.button}
+                    disabled={startAgainMut.isPending}
+                    onClick={() => startAgainMut.mutate()}
+                  >
+                    {startAgainMut.isPending ? 'Starting…' : 'Start it again'}
+                  </button>
+                ) : retry ? (
                   <button type="button" className={styles.button} onClick={retry.run}>
                     {retry.label}
                   </button>
-                )}
+                ) : null}
                 <GameStageMessage
-                  state={streamState}
-                  unavailable={unavailable}
-                  message={remoteQuit ?? statusMessage}
+                  state={crashed ? 'simulator' : streamState}
+                  unavailable={crashed ? 'host_failed' : unavailable}
+                  message={remoteQuit ?? crashed ?? statusMessage}
                   controller={
                     gamepadConnected
                       ? 'Controller connected'

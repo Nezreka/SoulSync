@@ -72,6 +72,9 @@ ANALOG_RECLAIM_HOLD_MS = 120
 # Resume state saved), and the liveness pass runs this often while any runs
 IDLE_PARK_SECONDS = 180
 REAP_EVERY_SECONDS = 30.0
+# a crash this soon after the Instant Resume state went in is its doing (a
+# liveness pass may be the first to notice)
+CRASHED_ON_RESUME_S = 60.0 + REAP_EVERY_SECONDS
 # a viewer who hasn't asked for the picture in this long has gone (a tab
 # closed, a TV switched off): the watch stream isn't encoded for nobody
 WATCH_GONE_SECONDS = 90.0
@@ -122,6 +125,16 @@ def _tell_governor_slow(session_id: str, emu_fps: float, target_fps: float) -> N
                 session_id[:8], emu_fps, target_fps)
 
 
+CRASHED_ON_RESUME_TOAST = (
+    "This game crashed twice going on from where you left off, so it started from its own save. "
+    "That spot is still among its save states."
+)
+NEWER_SAVE_TOAST = (
+    "Your in-game save is newer than the spot you left off at, so the game started from that save. "
+    "The older spot is still among its save states."
+)
+
+
 class ConcurrencyLimitError(RuntimeError):
     """Raised when active play sessions have reached ``max_concurrent_sessions``."""
 
@@ -132,6 +145,19 @@ class SessionPermissionError(PermissionError):
 
 class SessionNotRunningError(RuntimeError):
     """the game this session was playing has no host any more"""
+
+
+class GameDidNotStartError(RuntimeError):
+    """no game host, no emulator, or one that couldn't get the game up: in its
+    own words, with reason_code's ``code``"""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.code = reason_code(reason)
+
+
+class _CrashedOnResume(GameDidNotStartError):
+    """its Instant Resume state took the emulator down with it"""
 
 
 def _encoder_share(host: dict[str, Any]) -> float | None:
@@ -237,9 +263,17 @@ class GamesSessionManager:
         self._lock = threading.Lock()
         self._hosts: dict[str, EmuHostHandle] = {}
         self._reaper: threading.Thread | None = None
-        # starts one at a time: a second start of a game already running
-        # joins it instead of racing it to a second emulator
-        self._start_lock = threading.RLock()
+        # a game's starts one at a time: a second one (a double click, another
+        # tab) waits for the first and joins it, instead of racing it to a
+        # second emulator
+        self._game_locks: dict[int, Any] = {}
+        # and the places left and the BIOS files, one start at a time. not held
+        # while a game host starts: everybody else's game waited for it, minutes
+        # when a PS3 game started for the first time
+        self._place_lock = threading.Lock()
+        # session id -> (profile, system) of the games starting right now, which
+        # have their place and aren't in the database yet
+        self._starting: dict[str, tuple[int, str]] = {}
         self._watch_lock = threading.Lock()
         # (session, profile, screen) -> when it last asked for the picture, and
         # whether it's watching (False once it left)
@@ -251,6 +285,12 @@ class GamesSessionManager:
         # the seat when their connection went away (seat_back), None when they
         # left it or were removed
         self._left_seats: dict[str, dict[tuple[int, str | None], dict | None]] = {}
+        # why the last games that stopped by themselves did: the player's
+        # screen says so, and offers to start it again
+        self._died: dict[str, str] = {}
+        # (profile, game) -> how often in a row it crashed right after going on
+        # from its Instant Resume: twice, and the next start goes without
+        self._resume_crashes: dict[tuple[int, int], int] = {}
         _MANAGERS.add(self)
 
     def streaming_count(self) -> int:
@@ -441,8 +481,9 @@ class GamesSessionManager:
                 self._watch_seen.pop(key, None)
         self.saves.drop_insurance(session_id)
 
-    def _note_sram(self, session_id: str) -> None:
-        """the battery save the host wrote, into the save manager's records"""
+    def _note_sram(self, session_id: str, place: int | None = None) -> None:
+        """the battery save the host wrote, into the save manager's records, and
+        beside the Instant Resume (``place``) that was made with it"""
         try:
             with self.db.connect() as conn:
                 row = conn.execute(
@@ -452,6 +493,8 @@ class GamesSessionManager:
                 host = self.get_host(session_id)
                 self.saves.note_sram(
                     int(row["host_profile_id"]), int(row["game_id"]), host.save_file if host else None)
+                if place is not None and host is not None:
+                    self.saves.note_left_with(place, host.save_file)
         except Exception:  # noqa: BLE001 - the save itself is on disk either way
             logger.warning("game session %s: its battery save wasn't recorded", session_id[:8], exc_info=True)
 
@@ -478,29 +521,42 @@ class GamesSessionManager:
             logger.info("game session %s had no host behind it (server restart?): ended", sid[:8])
         return orphans
 
+    def _end_died(self) -> list[str]:
+        """sessions whose game host stopped under them end: what it saved while
+        it ran is on disk, and there's nothing more to take"""
+        with self._lock:
+            hosts = [(sid, host) for sid, host in self._hosts.items() if sid not in self._starting]
+        died = [(sid, host) for sid, host in hosts if host.has_stopped]
+        for sid, host in died:
+            sess = self.get_session(sid) if host.resumed_at is not None else None
+            if sess is not None:
+                game = (int(sess["host_profile_id"]), int(sess["game_id"]))
+                soon = time.monotonic() - host.resumed_at < CRASHED_ON_RESUME_S
+                self._resume_crashes[game] = self._resume_crashes.get(game, 0) + 1 if soon else 0
+            self._died[sid] = host.why_unavailable()
+            for old in list(self._died)[:-20]:
+                self._died.pop(old, None)
+            self._note_sram(sid)
+            self._forget(sid)
+            host.stop()  # its folder of picture segments
+            with self.db.connect() as conn:
+                conn.execute(
+                    "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP "
+                    "WHERE id = ? AND state IN ('playing', 'paused')",
+                    (sid,),
+                )
+                conn.commit()
+            logger.warning("game session %s: its host stopped (%s)", sid[:8], self._died.get(sid))
+        return [sid for sid, _ in died]
+
     def reap_idle(self, *, idle_seconds: int = IDLE_PARK_SECONDS) -> dict[str, list[str]]:
         """one pass: orphans end, a host that died ends, a session whose
         stream is connected is alive, and one nobody has been on for
         idle_seconds is parked (its Instant Resume state saved first)"""
-        out: dict[str, list[str]] = {"ended": self._end_orphans(), "parked": [], "died": []}
+        out: dict[str, list[str]] = {"ended": self._end_orphans(), "parked": [], "died": self._end_died()}
         with self._lock:
             hosts = dict(self._hosts)
         for sid, host in hosts.items():
-            if host.has_stopped:
-                # the host process stopped under the session: what it saved
-                # while it ran is on disk, and there's nothing more to take
-                self._note_sram(sid)
-                self._forget(sid)
-                with self.db.connect() as conn:
-                    conn.execute(
-                        "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP "
-                        "WHERE id = ? AND state IN ('playing', 'paused')",
-                        (sid,),
-                    )
-                    conn.commit()
-                logger.warning("game session %s: its host stopped (%s)", sid[:8], host.why_unavailable())
-                out["died"].append(sid)
-                continue
             self._note_sram(sid)
             self._drop_gone_watchers(sid)
             if host.is_native and host.send_rpc("stats").get("webrtc_connected"):
@@ -551,12 +607,13 @@ class GamesSessionManager:
 
     # ── Launch / Pause / Park / Resume / End (§6, §7, §8, §9) ───────────
     def active_session_count(self) -> int:
+        """games running or starting"""
         self._end_orphans()
+        with self._lock:
+            ids = set(self._starting)
         with self.db.connect() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM game_sessions WHERE state IN ('playing', 'paused')"
-            ).fetchone()
-        return int(row["n"])
+            rows = conn.execute("SELECT id FROM game_sessions WHERE state IN ('playing', 'paused')").fetchall()
+        return len(ids.union(r["id"] for r in rows))
 
     def _resolve_launch_target(self, game_id: int, system_code: str) -> tuple[str, int]:
         # the whole game: every owned disc of its set, disc by disc, each by
@@ -614,8 +671,9 @@ class GamesSessionManager:
         mounted twice, or a second tab), instead of a second emulator taking
         the other concurrent-session slot."""
         self._unpack_first(int(game_id), int(host_profile_id))
-        with self._start_lock:
+        with self._game_locks.setdefault(int(game_id), threading.RLock()):
             self._end_orphans()
+            self._end_died()
             running = self._live_session_for(int(game_id), int(host_profile_id))
             if running is not None:
                 host = self.get_host(running)
@@ -639,8 +697,8 @@ class GamesSessionManager:
             )
 
     def _unpack_first(self, game_id: int, profile_id: int) -> None:
-        """A game that sits in a zip or 7z is unpacked before its turn to start:
-        gigabytes of disc would keep everybody else's game waiting."""
+        """A game that sits in a zip or 7z is unpacked before it takes a place:
+        gigabytes of disc would keep somebody else's game out."""
         if not self.get_permissions(profile_id)["can_play"]:
             return  # the start itself says so
         if any(r.get("archive_member") for r in self.db.owned_files_for_set(game_id)):
@@ -661,7 +719,7 @@ class GamesSessionManager:
         for r in rows:
             host = self.get_host(r["id"])
             if host is None or host.has_stopped:
-                continue  # its host died: the liveness pass ends it
+                continue  # its host just died
             return r["id"]
         return None
 
@@ -700,30 +758,78 @@ class GamesSessionManager:
             raise ValueError(f"game {game_id} not found")
         system_code = str(game["system"])
 
-        # Concurrency governance (§6).
-        cap = self.settings.max_concurrent_sessions
-        running = self.active_session_count()
-        if running >= cap:
-            raise ConcurrencyLimitError(
-                f"Maximum concurrent sessions reached ({running}/{cap}). End or park an active session first."
-            )
+        session_id = uuid.uuid4().hex
+        staging_dir = self._take_place(session_id, system_code, int(host_profile_id))
+        try:
+            for again in (True, True, False):  # the third time goes without the state that took it down
+                try:
+                    return self._start_in_place(
+                        session_id, game_id, system_code, staging_dir,
+                        host_profile_id=host_profile_id, kind=kind, instant_resume=instant_resume, screen=screen,
+                    )
+                except _CrashedOnResume:
+                    if not again:
+                        raise
+                    self._let_go(session_id)
+        except BaseException:
+            self._let_go(session_id)
+            raise
+        finally:
+            with self._lock:
+                self._starting.pop(session_id, None)
 
-        # BIOS verification gate (§9) — blocks launch if required BIOS missing/wrong.
-        staging_dir = self.saves.saves_dir / "bios_staging" / system_code
-        if system_code in {"ps3", "xbox", "xbox360"}:
-            # each emulated disk has a single writer
-            with self.db.connect() as conn:
-                busy = conn.execute(
-                    "SELECT 1 FROM game_sessions WHERE host_profile_id = ? AND system_code = ? "
-                    "AND state IN ('playing', 'paused')",
-                    (host_profile_id, system_code),
-                ).fetchone()
-            if busy:
-                raise ConcurrencyLimitError("Exit the other game on this console before starting another.")
-            staging_dir = self.saves.saves_dir / "systems" / f"profile_{int(host_profile_id)}" / system_code
-            staging_dir.mkdir(parents=True, exist_ok=True)
-        stage_verified_bios(system_code, self.settings.bios_folder, staging_dir)
+    def _let_go(self, session_id: str) -> None:
+        """the host of a start that failed: it would run on with nobody knowing"""
+        host = self.get_host(session_id)
+        if host is not None:
+            self._forget(session_id)
+            host.stop()
 
+    def _take_place(self, session_id: str, system_code: str, profile_id: int) -> Path:
+        """one of the places for games at the same time, and the console's BIOS
+        files made ready: the folder they're in. raises without either"""
+        with self._place_lock:
+            # Concurrency governance (§6).
+            cap = self.settings.max_concurrent_sessions
+            running = self.active_session_count()
+            if running >= cap:
+                raise ConcurrencyLimitError(
+                    f"Maximum concurrent sessions reached ({running}/{cap}). End or park an active session first."
+                )
+
+            # BIOS verification gate (§9) — blocks launch if required BIOS missing/wrong.
+            staging_dir = self.saves.saves_dir / "bios_staging" / system_code
+            if system_code in {"ps3", "xbox", "xbox360"}:
+                # each emulated disk has a single writer
+                with self._lock:
+                    busy = (profile_id, system_code) in self._starting.values()
+                with self.db.connect() as conn:
+                    busy = busy or conn.execute(
+                        "SELECT 1 FROM game_sessions WHERE host_profile_id = ? AND system_code = ? "
+                        "AND state IN ('playing', 'paused')",
+                        (profile_id, system_code),
+                    ).fetchone()
+                if busy:
+                    raise ConcurrencyLimitError("Exit the other game on this console before starting another.")
+                staging_dir = self.saves.saves_dir / "systems" / f"profile_{profile_id}" / system_code
+                staging_dir.mkdir(parents=True, exist_ok=True)
+            stage_verified_bios(system_code, self.settings.bios_folder, staging_dir)
+            with self._lock:
+                self._starting[session_id] = (profile_id, system_code)
+            return staging_dir
+
+    def _start_in_place(
+        self,
+        session_id: str,
+        game_id: int,
+        system_code: str,
+        staging_dir: Path,
+        *,
+        host_profile_id: int,
+        kind: str,
+        instant_resume: bool,
+        screen: str | None,
+    ) -> dict[str, Any]:
         # Core installation check (§12) — zero bundled cores, routes to Settings if missing.
         core_info = self.cores.resolve_core_for_game(game_id, system_code)
         spec = core_info["spec"]
@@ -801,6 +907,8 @@ class GamesSessionManager:
                     f"This game's save couldn't be made ready ({exc.strerror or exc}). "
                     "Check that the games saves folder can be written to and has room."
                 ) from exc
+        # looked at now: the game writes to it once it runs
+        saved_since = save_file is not None and self.saves.saved_since_left(host_profile_id, game_id, save_file)
 
         roster = None
         if core_id == "xenia_edge" and self._allow_native_host:
@@ -812,7 +920,6 @@ class GamesSessionManager:
                 logger.exception("Automatic Xbox sign-in unavailable, using original title settings")
 
         target_bitrate_kbps = self.settings.stream_bitrate_for(system_code)
-        session_id = uuid.uuid4().hex
         host = spawn_emu_host(
             session_id=session_id,
             system_code=system_code,
@@ -833,6 +940,13 @@ class GamesSessionManager:
             runs_ahead_itself=bool(spec.own_run_ahead),
         )
         host.save_file = save_file
+        with self._lock:
+            self._hosts[session_id] = host
+        if host.unavailable_reason or host.has_stopped:
+            # no game, no session. there was one: it counted as a running game,
+            # Play joined it again and again, and leaving it put a stand-in
+            # where the game's Instant Resume had been
+            raise GameDidNotStartError(host.why_unavailable())
 
         # Instant Resume (§6 + §7): check core version tag before loading state!
         resume_toast: str | None = None
@@ -840,27 +954,8 @@ class GamesSessionManager:
         if core_id in {"xemu", "rpcs3", "xenia_edge"}:
             resume_toast = "Use in-game saves before exiting. This core has no Instant Resume."
         elif instant_resume:
-            res = self.saves.latest_instant_resume(
-                host_profile_id,
-                game_id,
-                current_core_id=core_id,
-                current_core_version_hash=version_hash,
-            )
-            if res.get("loaded") and res.get("payload") and host.load_state_bytes(res["payload"]):
-                resumed_from = "instant_resume"
-            elif res.get("loaded") and res.get("payload"):
-                # the core refused the state: say so, and the game starts from
-                # its in-game save instead of pretending it resumed
-                logger.warning("game %s: the core refused the Instant Resume state, starting fresh", game_id)
-                resume_toast = "Couldn't resume where you left off, so the game started fresh."
-                resumed_from = "sram" if self.saves.read_sram(host_profile_id, game_id) is not None else "cold_boot"
-            elif res.get("skipped_version_mismatch"):
-                resume_toast = res.get("toast")
-                resumed_from = "sram_after_core_update"
-            else:
-                resume_toast = res.get("toast")  # its file is gone
-                if self.saves.read_sram(host_profile_id, game_id) is not None:
-                    resumed_from = "sram"
+            resumed_from, resume_toast = self._go_on(
+                host, int(host_profile_id), int(game_id), core_id, version_hash, saved_since=saved_since)
 
         slots = {
             "1": {
@@ -873,8 +968,6 @@ class GamesSessionManager:
         }
         init_bitrate_kbps = int(target_bitrate_kbps)
 
-        with self._lock:
-            self._hosts[session_id] = host
         self._ensure_reaper()
 
         with self.db.connect() as conn:
@@ -908,6 +1001,43 @@ class GamesSessionManager:
 
         return self._start_answer(session_id, host, resumed_from=resumed_from, toast=resume_toast)
 
+    def _go_on(
+        self, host: EmuHostHandle, profile_id: int, game_id: int, core_id: str, version_hash: str, *, saved_since: bool
+    ) -> tuple[str, str | None]:
+        """back to where the player left off: what the game goes on from, and
+        what to tell them about it"""
+        def own_save() -> str:
+            return "sram" if self.saves.read_sram(profile_id, game_id) is not None else "cold_boot"
+
+        game = (profile_id, game_id)
+        if self._resume_crashes.get(game, 0) > 1:
+            del self._resume_crashes[game]  # it would never open again
+            self.saves.set_resume_aside(profile_id, game_id, "Where it crashed")
+            return own_save(), CRASHED_ON_RESUME_TOAST
+        if saved_since:
+            self.saves.set_resume_aside(profile_id, game_id, "Older than your in-game save")
+            return "sram", NEWER_SAVE_TOAST
+        res = self.saves.latest_instant_resume(
+            profile_id,
+            game_id,
+            current_core_id=core_id,
+            current_core_version_hash=version_hash,
+        )
+        if res.get("loaded") and res.get("payload"):
+            if host.load_state_bytes(res["payload"]):
+                host.resumed_at = time.monotonic()
+                return "instant_resume", None
+            if host.has_stopped:
+                self._resume_crashes[game] = self._resume_crashes.get(game, 0) + 1
+                raise _CrashedOnResume(host.why_unavailable())
+            # the core refused the state: say so, and the game starts from
+            # its in-game save instead of pretending it resumed
+            logger.warning("game %s: the core refused the Instant Resume state, starting fresh", game_id)
+            return own_save(), "Couldn't resume where you left off, so the game started fresh."
+        if res.get("skipped_version_mismatch"):
+            return "sram_after_core_update", res.get("toast")
+        return own_save(), res.get("toast")  # its file is gone
+
     def get_host(self, session_id: str) -> EmuHostHandle | None:
         with self._lock:
             return self._hosts.get(session_id)
@@ -917,14 +1047,13 @@ class GamesSessionManager:
         if sess is None:
             raise ValueError("session not found")
         host = self.get_host(session_id)
+        why = host.why_unavailable() if host is not None and not host.is_native else self._died.get(session_id)
         return {
             "session_id": session_id,
             "native_host": bool(host and host.is_native),
             # why not, in words and as a code the play page titles (#black
             # screen with "binary not present" while the host was there)
-            **({"unavailable_reason": host.why_unavailable(),
-                "reason": reason_code(host.why_unavailable())}
-               if host is not None and not host.is_native else {}),
+            **({"unavailable_reason": why, "reason": reason_code(why)} if why else {}),
             "ice_servers": self.settings.ice_servers(client_is_lan=client_is_lan),
             "encode": host.encode_config() if host else None,
             "webrtc": {
@@ -1144,6 +1273,8 @@ class GamesSessionManager:
             "hls_url": f"/api/games/sessions/{row['id']}/hls/index.m3u8",
             "insurance_checkpoints": self.saves.list_insurance(row["id"]),
             "boxart_path": boxart["local_path"] if boxart else None,
+            # why it stopped by itself. None while it runs, and however else it ended
+            "stopped": host.why_unavailable() if host and host.has_stopped else self._died.get(row["id"]),
         }
 
     def resume_session(self, session_id: str) -> dict[str, Any]:
@@ -1164,6 +1295,28 @@ class GamesSessionManager:
             conn.commit()
         return self.get_session(session_id) or {}
 
+    def _keep_place(self, sess: dict[str, Any], host: EmuHostHandle, label: str) -> int | None:
+        """the game's Instant Resume state, its id. a host that couldn't save
+        (hung, or the core refused) keeps the last real one instead of an empty
+        one: None"""
+        payload = host.capture_state_bytes()
+        if not payload:
+            return None
+        profile_id, game_id = int(sess["host_profile_id"]), int(sess["game_id"])
+        state = self.saves.save_state(
+            profile_id=profile_id,
+            game_id=game_id,
+            core_id=sess["core_id"],
+            core_version_hash=sess["core_version_hash"],
+            payload=payload,
+            kind="instant_resume",
+            slot=0,
+            session_id=sess["id"],
+            label=label,
+        )
+        self._resume_crashes.pop((profile_id, game_id), None)
+        return int(state["id"])
+
     def pause_or_park(self, session_id: str, *, park: bool = False) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
@@ -1174,27 +1327,13 @@ class GamesSessionManager:
             # the game used to run on under it
             host.pause()
             # Snapshot Instant Resume state on pause/park (§6).
-            payload = host.capture_state_bytes()
-            # a host that couldn't save (hung, or the core refused) keeps the
-            # last real Instant Resume instead of writing an empty one
-            if payload:
-                self.saves.save_state(
-                    profile_id=int(sess["host_profile_id"]),
-                    game_id=int(sess["game_id"]),
-                    core_id=sess["core_id"],
-                    core_version_hash=sess["core_version_hash"],
-                    payload=payload,
-                    kind="instant_resume",
-                    slot=0,
-                    session_id=session_id,
-                    label="Instant Resume",
-                )
-            if park and not payload:
+            place = self._keep_place(sess, host, "Instant Resume")
+            if park and place is None:
                 return self.end_session(session_id)
             host.save_sram()
             if park:
                 host.stop()
-            self._note_sram(session_id)
+            self._note_sram(session_id, place)
             if park:
                 self._forget(session_id)
 
@@ -1209,34 +1348,18 @@ class GamesSessionManager:
             conn.commit()
         return self.get_session(session_id) or {}
 
-    def end_session(self, session_id: str, *, save_sram: bytes | None = None) -> dict[str, Any]:
+    def end_session(self, session_id: str) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
         host = self.get_host(session_id)
-        payload = b""
+        place = None
         if host is not None:
             host.pause()
-            payload = host.capture_state_bytes()
-            # a host that couldn't save (hung, or the core refused) keeps the
-            # last real Instant Resume instead of writing an empty one
-            if payload:
-                self.saves.save_state(
-                    profile_id=int(sess["host_profile_id"]),
-                    game_id=int(sess["game_id"]),
-                    core_id=sess["core_id"],
-                    core_version_hash=sess["core_version_hash"],
-                    payload=payload,
-                    kind="instant_resume",
-                    slot=0,
-                    session_id=session_id,
-                    label="Session End Resume",
-                )
+            place = self._keep_place(sess, host, "Session End Resume")
             host.stop()
-            self._note_sram(session_id)
+            self._note_sram(session_id, place)
             self._forget(session_id)
-        if save_sram is not None:
-            self.saves.write_sram(int(sess["host_profile_id"]), int(sess["game_id"]), save_sram)
 
         with self.db.connect() as conn:
             conn.execute(
@@ -1246,7 +1369,7 @@ class GamesSessionManager:
             )
             conn.commit()
         result = self.get_session(session_id) or {}
-        if host is not None and not payload:
+        if host is not None and place is None:
             result["toast"] = "Exited without a resume state. Use the game's own save feature before exiting."
         return result
 
