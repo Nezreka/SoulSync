@@ -24,6 +24,8 @@ Implementation:
   (core/player/pace): one slower than it plays starts again at 1080p from
   the segment asked for, and the server remembers that kind of source.
 - Idle sessions are automatically stopped and their temp folders pruned.
+- A song or a book has no picture (``Plan.picture``): its segments are only
+  sound, for a roku that asked for it at another volume.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import child_processes
+from core.player import volume
 from utils.logging_config import get_logger
 
 logger = get_logger("player.hls_cast")
@@ -61,6 +64,13 @@ PROGRESS_FILE = "progress.txt"
 # segments one ffmpeg makes before the next session takes over (3 minutes):
 # hard bound under all circumstances (§3a cut from 100 -> 30)
 WINDOW_SEGMENTS = 30
+# a song's or a book's: 20 minutes, some 40 MB. each session starts its own
+# AAC, and where one takes over from the last there's a tick a listener hears
+# in a song and not under a film, so a song is made in one go
+SOUND_WINDOW_SEGMENTS = 200
+# songs and books being made at once. they cost next to nothing, so they
+# neither take a converter slot nor wait for one
+SOUND_SESSIONS = 12
 # Plex-class producer throttle: SIGSTOP ffmpeg once it is 60s (10 segments)
 # ahead of the viewer, SIGCONT once the gap closes to half that (POSIX only)
 AHEAD_SEGMENTS = 10
@@ -331,6 +341,7 @@ def hls_command(
       * copied video starts on the first keyframe inside its first segment
         (``seek`` = copy_start's answer) and is cut at the first keyframe
         after each boundary
+      * a song has no keyframes to wait for: it's cut at the boundary
     timestamps stay the source's own (-output_ts_offset), and the segment
     list (list.csv) says where each one really starts, which is how a
     copied file with a long gap between keyframes is caught.
@@ -363,13 +374,16 @@ def hls_command(
         cmd += ["-ss", f"{ss:.3f}"]
     # read a segment past the window: its last cut needs the keyframe after it
     cmd += ["-t", f"{(end_seg + 2) * seg_sec - ss:.3f}", "-i", source]
+    if plan.picture:
+        cmd += ["-map", "[v]" if plan.burn is not None and not plan.copy_video else "0:v:0"]
     cmd += [
-        "-map", "[v]" if plan.burn is not None and not plan.copy_video else "0:v:0",
         "-map", f"0:a:{plan.audio}?",
         "-sn", "-dn",
     ]
     times = window_times(start_seg, end_seg, first, t0, seg_sec)
-    if plan.copy_video:
+    if not plan.picture:
+        cmd += ["-vn"]
+    elif plan.copy_video:
         cmd += ["-c:v", "copy", "-bsf:v", _ANNEXB.get(_codec(plan), "h264_mp4toannexb")]
     else:
         eff_enc = enc or ("libx264", "CPU", [], "")
@@ -378,14 +392,11 @@ def hls_command(
         cmd += T._video_args(eff_enc, plan, tonemap, on_gpu,
                              keyframes=["-force_key_frames", times, "-g", "48", "-sc_threshold", "0"],
                              threads=cpu_t, gpu_tonemap=gpu_tm, use_libplacebo=use_libplacebo)
-    if plan.copy_audio and not plan.delay_ms:
-        cmd += ["-c:a", "copy"]
-    else:
-        if plan.delay_ms > 0:
-            cmd += ["-af", f"adelay={plan.delay_ms}:all=1"]
-        elif plan.delay_ms < 0:
-            cmd += ["-af", f"atrim=start={-plan.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS"]
-        cmd += T.audio_args(plan)
+    # a file's length is sometimes a guess (an old mp3): every segment the
+    # playlist named is made, the last ones silent, or the player stops there
+    # with an error
+    end = min(plan.seconds or 0.0, float((end_seg + 2) * seg_sec))
+    cmd += T.sound_args(plan, fill=max(0.0, end - ss))
     cmd += [
         "-output_ts_offset", f"{ss:.3f}",
         "-muxdelay", "0",
@@ -418,6 +429,8 @@ class _HlsSession:
     first: float = 0.0
     t0: float = 0.0
     copy: bool = False
+    # a song's or a book's: no picture, no converter slot
+    sound: bool = False
     enc: object = None
     hw_decode: object = None
     end_seg: int = 1 << 30
@@ -632,6 +645,11 @@ class Busy(Exception):
     """a hero preview found every slot taken by someone watching"""
 
 
+def _is_sound(sess: "_HlsSession") -> bool:
+    """a song's or a book's session"""
+    return bool(getattr(sess, "sound", False))
+
+
 def _idle_limit(sess: "_HlsSession") -> float:
     return PREVIEW_IDLE_SEC if sess.preview else IDLE_TIMEOUT_SEC
 
@@ -646,30 +664,34 @@ def _prune_locked(now: float) -> None:
 def _room_for_preview_locked(keep: str) -> bool:
     """a preview may start: a free slot, or one another preview holds. it
     never takes a slot from someone watching"""
-    others = [s for k, s in _sessions.items() if k != keep]
+    others = [s for k, s in _sessions.items() if k != keep and not _is_sound(s)]
     return len(others) < _max_sessions() or any(s.preview for s in others)
 
 
-def _make_room_locked(preview: bool = False) -> None:
+def _make_room_locked(preview: bool = False, sound: bool = False) -> None:
     """a new session needs a slot: a hero preview gives its slot up first,
     then the longest idle one. a new preview takes only a preview's slot
-    (Busy when every slot is someone watching)"""
-    while _sessions and len(_sessions) >= _max_sessions():
-        previews = [k for k, s in _sessions.items() if s.preview]
+    (Busy when every slot is someone watching). songs have their own room"""
+    limit = SOUND_SESSIONS if sound else _max_sessions()
+    while True:
+        alike = [k for k, s in _sessions.items() if _is_sound(s) == sound]
+        if not alike or len(alike) < limit:
+            return
+        previews = [k for k in alike if _sessions[k].preview]
         if previews:
             pool = previews
         elif preview:
             raise Busy()
         else:
-            pool = list(_sessions)
+            pool = alike
         oldest_key = min(pool, key=lambda k: _sessions[k].last_access)
         _sessions.pop(oldest_key).close()
 
 
 def watching_sessions() -> int:
-    """sessions serving someone watching (hero previews left out)"""
+    """sessions serving someone watching (hero previews and songs left out)"""
     with _lock:
-        return sum(1 for s in _sessions.values() if not s.preview)
+        return sum(1 for s in _sessions.values() if not s.preview and not _is_sound(s))
 
 
 def transcoding_sessions() -> int:
@@ -831,11 +853,12 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
     from core.player import transcode as T
     p = plan
     seek = None
-    if p.copy_video and _codec(p) not in _ANNEXB:
+    copies = p.copy_video and p.picture
+    if copies and _codec(p) not in _ANNEXB:
         p = replace(p, copy_video=False,
                     tonemap=bool(p.src_hdr) and not p.keep_hdr and can_tonemap,
                     reasons=list(p.reasons) + [f"{(_codec(p) or 'this').upper()} video can't go in HLS segments"])
-    if p.copy_video:
+    elif copies:
         if session_key not in _no_copy:
             seek = copy_ok(T.ffprobe_for(ffmpeg), source, seg_idx, t0)
         if seek is None:
@@ -849,7 +872,7 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
     if p.out_codec == "hevc" and hwaccel.enc_for(enc).key not in hwaccel.HEVC:
         p = p.for_h264(can_tonemap=can_tonemap)
     out_dir = tempfile.mkdtemp(prefix="ss_cast_hls_")
-    end_seg = seg_idx + WINDOW_SEGMENTS
+    end_seg = seg_idx + (WINDOW_SEGMENTS if p.picture else SOUND_WINDOW_SEGMENTS)
     if preview_end_seg is not None:
         # a hero preview converts its clip and stops
         end_seg = max(seg_idx + 1, min(end_seg, preview_end_seg))
@@ -871,7 +894,7 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
         key=session_key, start_seg=seg_idx, out_dir=out_dir, proc=proc, err_path=err_path,
         err_file=err_file, last_access=time.monotonic(), highest_written=seg_idx - 1,
         first=(seek[1] if seek else t0 + seg_idx * SEGMENT_SECONDS), t0=t0,
-        copy=p.copy_video, enc=None if p.copy_video else _job_enc(enc, p),
+        copy=p.copy_video, sound=not p.picture, enc=None if p.copy_video else _job_enc(enc, p),
         hw_decode=hw_decode, end_seg=end_seg, meter=_meter(p), preview=preview_end_seg is not None,
         remote_source="://" in str(source))
 
@@ -911,7 +934,7 @@ def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan,
             if old is not None:
                 old.close()
             try:
-                _make_room_locked(preview)
+                _make_room_locked(preview, _is_sound(new))
             except Busy:
                 new.close()
                 raise
@@ -1037,6 +1060,10 @@ def plan_signature(
         getattr(plan, "src_codec", None),
         e.key, e.device, tuple(e.extra),
         speed,
+        # the volume, for one that isn't the file's own: everything stored
+        # before there was one keeps its name
+        *((("gain", plan.gain),) if getattr(plan, "gain", volume.FULL) != volume.FULL else ()),
+        *(() if getattr(plan, "picture", True) else ("sound",)),
     ))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
