@@ -28,7 +28,7 @@ export function PodcastCategoryPills({
 
   return (
     <div
-      className={`pgf-pills ${styles.categoryPills}`}
+      className="pgf-pills"
       role="tablist"
       aria-label={t('podcasts.pills.aria', { defaultValue: 'Podcast categories' })}
     >
