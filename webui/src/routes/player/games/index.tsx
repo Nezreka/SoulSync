@@ -394,6 +394,9 @@ function PlayerGamesPage() {
         </div>
       ) : null}
 
+      {/* a paired PC or PS5 needs no games in the library */}
+      {data && games.length === 0 ? <RemotePlayShelf variant="player" /> : null}
+
       {data && !data.ready && games.length === 0 ? (
         <div>
           <Empty title="Games setup isn’t finished yet">

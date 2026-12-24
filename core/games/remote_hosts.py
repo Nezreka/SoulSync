@@ -1228,6 +1228,7 @@ class RemoteHostManager:
     # rest of the evening: the next game would begin with a frozen picture too.
     # not for longer, because it may have been a bad moment only
     CARRIES_FOR_S = 2 * 3600.0
+
     def _carried(self, host_id: str, viewer: str) -> int | None:
         with self._lock:
             kbps, since = self._carries.get((str(host_id), viewer), (0, 0.0))

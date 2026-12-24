@@ -236,7 +236,7 @@ Each game you play is a **session** on the server.
 3. Press **Pair** and follow the steps on the card. A PlayStation shows 8 digits and needs your PSN account ID (a long number, not your name). A PC takes a 4 digit PIN you make up and enter on its own page too.
 :::
 
-It then shows on the Games page and in the apps, with what it's doing now: ready, in rest mode, or who's playing. **Play** wakes it first when it's asleep. A PC lists its games with their covers. A PC you paired a while ago may have to be played on once while it's on: SoulSync learns then how to wake it.
+It then shows on the Games page and in the apps, with what it's doing now: ready, in rest mode, or who's playing. It needs none of the accounts or games the rest of Games does. **Play** wakes it first when it's asleep. A PC lists its games with their covers. A PC you paired a while ago may have to be played on once while it's on: SoulSync learns then how to wake it.
 
 ## Picture and sound
 
