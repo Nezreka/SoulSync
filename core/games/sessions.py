@@ -494,7 +494,7 @@ class GamesSessionManager:
                 self.saves.note_sram(
                     int(row["host_profile_id"]), int(row["game_id"]), host.save_file if host else None)
                 if place is not None and host is not None:
-                    self.saves.note_left_with(place, host.save_file)
+                    self.saves.note_left_with(place, host.saved_in)
         except Exception:  # noqa: BLE001 - the save itself is on disk either way
             logger.warning("game session %s: its battery save wasn't recorded", session_id[:8], exc_info=True)
 
@@ -863,6 +863,7 @@ class GamesSessionManager:
         # probe only hosts that need a renderer decision
         import os
 
+        from core.games import console_memory
         from core.games.core_options import declared_options, overrides_for, still_offered
         from core.games.emu_host import host_vulkan_cached
 
@@ -874,6 +875,7 @@ class GamesSessionManager:
         stream_height = self.settings.stream_resolution
         options: dict[str, str] = {}
         if self._allow_native_host:
+            options = console_memory.settings(core_id)
             try:
                 declared = declared_options(core_info["installed_path"], system_dir=staging_dir)
                 options = overrides_for(
@@ -893,22 +895,24 @@ class GamesSessionManager:
             chosen = options[spec.own_run_ahead]
             req_ra = int(chosen) if chosen.isdigit() else 0
 
-        # a PS2 game has its own memory card, unless the admin set the core to
-        # one card for every game: that one is in its system folder
+        # each game has its own memory card, unless the admin set the core to
+        # one for every game: that one is in the console's folder
         save_file = None
-        if core_id != "lrps2" or options.get("pcsx2_shared_memory_cards") == "disabled":
+        if console_memory.apart(core_id, system_code, options):
             try:
                 save_file = self.saves.ready_save(
                     host_profile_id, game_id, system=system_code, core_id=core_id, launch_path=launch_path,
-                    shared_card=Path(staging_dir) / "pcsx2" / "memcards" / "Mcd001.ps2",
+                    system_dir=Path(staging_dir),
                 )
             except OSError as exc:
                 raise ValueError(
                     f"This game's save couldn't be made ready ({exc.strerror or exc}). "
                     "Check that the games saves folder can be written to and has room."
                 ) from exc
-        # looked at now: the game writes to it once it runs
-        saved_since = save_file is not None and self.saves.saved_since_left(host_profile_id, game_id, save_file)
+        # looked at now: the game writes to it once it runs. on a unit all games
+        # share, an older place would undo what another one saved there since
+        saved_in = save_file or console_memory.in_every_state(core_id, Path(staging_dir))
+        saved_since = saved_in is not None and self.saves.saved_since_left(host_profile_id, game_id, saved_in)
 
         roster = None
         if core_id == "xenia_edge" and self._allow_native_host:
@@ -939,7 +943,7 @@ class GamesSessionManager:
             roster=roster,
             runs_ahead_itself=bool(spec.own_run_ahead),
         )
-        host.save_file = save_file
+        host.save_file, host.saved_in = save_file, saved_in
         with self._lock:
             self._hosts[session_id] = host
         if host.unavailable_reason or host.has_stopped:

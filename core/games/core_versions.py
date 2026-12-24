@@ -118,6 +118,7 @@ def add(manager: GamesCoreManager, spec: CoreSpec, library: bytes, *, source: st
     path = folder / f"{spec.libretro_stem}{host_platform_key()[2]}"
     known = one(manager, digest, spec.core_id)
     if known is None:
+        from core.games.core_options import read_ahead
         tmp = path.with_suffix(".part")
         tmp.write_bytes(library)
         tmp.replace(path)
@@ -128,6 +129,7 @@ def add(manager: GamesCoreManager, spec: CoreSpec, library: bytes, *, source: st
                          (spec.core_id, digest, source, label[:80], str(path), _now()))
             conn.commit()
         logger.info("core %s: version %s installed (%s)", spec.core_id, digest[:12], label)
+        read_ahead(path)
     if make_default or manager.get_installed_core(spec.core_id) is None:
         set_default(manager, spec, digest)
     return one(manager, digest, spec.core_id) or {}

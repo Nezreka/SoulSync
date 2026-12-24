@@ -98,7 +98,8 @@ def _remote_play_counts_its_own(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_real_game_host(monkeypatch):
     """a test's game session has no emulator behind it, on a computer that has
-    the game host in services/emu_host/bin too"""
+    the game host in services/emu_host/bin too, and nor has a core it installs"""
+    from core.games import core_options
     from core.games.sessions import GamesSessionManager
 
     real = GamesSessionManager.__init__
@@ -107,3 +108,4 @@ def _no_real_game_host(monkeypatch):
         real(self, *args, allow_native_host=allow_native_host, **kw)
 
     monkeypatch.setattr(GamesSessionManager, "__init__", without)
+    monkeypatch.setattr(core_options, "read_ahead", lambda _path: None)

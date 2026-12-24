@@ -334,16 +334,24 @@ step as any other source. Games-specific steps:
 
 - Battery saves (SRAM) and save states live **on the server**, per profile
   per game. Start on one client, continue on another.
-- Three cores write a game's save themselves, in a file named after the
-  game's: bsnes (`.srm`, only as the game is unloaded), melonDS (`.sav`) and
-  LRPS2 (`.ps2`, a memory card per game: the shared one is off).
-  `saves.ready_save` finds that file under an older name, on the other core
-  of the same console or on the old shared PS2 card before the game starts,
-  and keeps a backup of whatever it replaces.
-- GameCube, PSP, Sega CD, Dreamcast, PS3, Xbox and Xbox 360 keep all their
-  games' saves in the console. The save manager says where instead of
-  "nothing yet" (`save_kind`), and the app's own backup takes them, all but
-  the original Xbox's hard disk.
+- Five cores write a game's save themselves, in a file named after the
+  game's: bsnes (`.srm`, only as the game is unloaded), melonDS (`.sav`),
+  LRPS2 (`.ps2`), Flycast (`.A1.bin`, `.B1.bin` to `.D1.bin` for the other
+  controllers' units) and Genesis Plus GX for a Sega CD disc (`.brm`, only as
+  it's unloaded). `saves.ready_save` finds that file under an older name, on
+  the other core of the same console or on the memory all games used to share
+  before the game starts, and keeps a backup of whatever it replaces.
+- A PS2, Dreamcast or Sega CD game has a memory card of its own
+  (`core/games/console_memory.py`). The cores' default is one for all games:
+  it fills up, and a Dreamcast's is part of every save state, so going on
+  with one game undid what another had saved since. The setting for it is
+  sent even when a core couldn't be listed in time. An admin can have the
+  games share one again; a Dreamcast game then goes on from Instant Resume
+  only when nobody saved on the shared unit since.
+- GameCube, PSP, PS3, Xbox and Xbox 360 keep all their games' saves in the
+  console. The save manager says where instead of "nothing yet"
+  (`save_kind`), and the app's own backup takes them, all but the original
+  Xbox's hard disk.
 - SRAM is the durable layer. Save states are core- and core-version-
   specific; a core upgrade can orphan old states, so states are treated as
   convenience, SRAM as truth, and the save manager says so.
