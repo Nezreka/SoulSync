@@ -1,83 +1,133 @@
-# soulsync 3.7.4: `dev` → `main`
+# soulsync 3.7.5: `dev` → `main`
 
-**games, played from your server. a soul city screensaver with seasons and holidays, hero previews on the tv home, a smarter converter with 4k hevc, a live tv guide that keeps up, sides you don't use that don't load, one activity view, chat on react, translations and a big pile of fixes.** soulsync gets a third side: a games library with dat-verified roms, search and downloads, and games that stream from the server to a browser or tv with a controller, co-op, handoff and spectating, while game mode moves background work out of the way. the player gets a screensaver city that changes with the seasons, previews that play when you rest on a title, quality badges and hevc up to 4k. #2632 to #2830 are in.
+**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #2992, with android app 1.0.24 and roku 0.3.25.
+
+## before you update
+
+- **the first start looks through your library once.** earlier versions looked albums, songs and artists up by their name alone, so some carry another artist's id. those are checked in the background while you use soulsync, and the bell shows how far it is. my own library (312,000 songs) took about 15 minutes. your files aren't touched by it, and there's no setting to change.
+- **if you sync to jellyfin**, let your playlists sync once after the update. the versions from 3.6.6 to 3.7.4 left some of them wrong on the server (see playlists below).
+
+## sharing, friends and signing in
+
+- **one-time share links.** open the menu on a film, show, season, episode, album or song, pick share a one-time link and send it. no account needed. it opens a page with only the player in it, whoever presses play first has it, and a chat app making a preview doesn't use it up. 24 hours to open it, then 24 hours to watch in that tab. nothing they play is recorded, your age limit and quality limit count, and there's no way from that page into the rest of soulsync. an admin decides who can make them.
+- **friend servers.** link your soulsync with a friend's: one makes a code, the other types it, and the two servers talk straight to each other. nothing is shared until you tick it. they visit your movies, shows and music from the server switcher on the web, android and roku, inside the age, speed and stream limits you set. their place in a film and their plays stay on their own server, and nobody sees your playlists, likes, wishlist or history.
+- **copies between friends**, off until each admin turns it on. copy to our server brings a title over about as fast as it plays (songs at four times that), with daily limits and an upload cap, and your server names and tags it like any download. the wishlist can look at a friend's library too.
+- **listen together.** one queue and one clock: everyone hears the same moment, each on their own device. the host says who adds songs and who only suggests them.
+- **sign in with a username and password in the player (#2846).** in login mode the player asks for your account and never shows a list of everyone's profiles.
+- **watchlist sync (#2845).** each person links their own plex, jellyfin or emby. titles match by tmdb id, in, out or both ways, and the first sync shows what would change before it does anything.
+- **link a device with the code on its screen.** a tv shows a short code, you type it into the player on your phone, done. the devices page is new as well: paired, from outside, apps and friends, with a search and unpair several at once.
+- **discord status.** the song you're playing with its cover, from every player. off until you turn it on.
+- **people here.** what someone else on the server plays, as playlists, only when they said so.
+
+## playing music
+
+- **one radio everywhere.** from a song, album, artist or playlist, in both players and the music apps: similar artists, sound, genre and what you play, in an order that flows. it starts within seconds, also from a song nobody has analysed yet, and it never ends.
+- **sonic adventure** shows you the way from one song to another before it plays. pick how long, try another way, or keep it as a playlist.
+- **the music keeps going** when your queue runs out (a switch, on by default). **endless song** repeats one song without a seam. **shuffle everything** draws from all that matches, not the first 500, each song once.
+- **songs you don't have play too.** a playlist plays its missing songs from the web, in full when title, artist and length fit, else a 30 second clip, with get it beside them.
+- **your other browsers.** music playing on another computer of yours shows in the player: pause it, skip, turn it down, or move it here at the same moment. and you can pick the speakers this browser uses.
+- **milkdrop**, 470 presets, in the web player and the sidebar player. nothing of it is downloaded until you pick it.
+- **play when it's ready.** a song on its way plays the moment it's in.
+- **skipping in a flac on an iphone lands where you tapped.** safari guesses the spot from the file's size. it gets the same audio wrapped in an mp4 now, not encoded again.
+- **a paired tv or phone counts.** songs played there never reached your history, stats and scrobbles. they do now, and last.fm and listenbrainz get "now playing" from every player.
+- **who's in the band and who made the record**, on artist and album pages.
+- **the screensaver.** soul city got its motion back on the desktop, android tv and roku: moving water, haze, lanterns, an aurora, lit windows with people behind them, and snow all the way through the railway at christmas (#2924, #2929, #2938). toybox '98 is new, a toy-high ride along the shelves of a bedroom, and sea and voyage are gone (#2945).
+
+## finding music (#2947)
+
+- **sounds of your library.** your own songs sorted into scenes by how they sound, a fresh shelf every week.
+- **mixes for right now.** what you play on a tuesday morning, an era you've been in lately, the best of an artist, old favourites, and songs you own but never played. they stay on the shelf in the apps, too (#2964).
+- **mixes you build** show their songs and why each is there before you save, and every renewal is new.
+- **don't learn my taste from this**, on a song, artist, playlist or mix. more like this and less like this count everywhere now.
+- **search finds what you have.** your own albums and songs show up in the results before any source answers. umlauts, accents, names like "!!!", and titles in japanese, hindi or thai are found, and cyrillic titles count as owned everywhere (#2874 to #2882, thanks @kytmanov).
+
+## playlists and sync
+
+- **a playlist changes on jellyfin the way you asked.** every jellyfin version takes a change differently, and soulsync knew one of them. since 3.6.6, a changed playlist lost the songs that were already on it on 10.8, never lost its old songs on 10.9, and didn't change at all on 10.10. 10.11 and 12 worked unless a playlist file had the same name. it's tried on real servers from 10.8 to 12 now, touches as little as possible and reads back what's on the playlist afterwards.
+- **renamed files stay on their playlists.** jellyfin makes a song's id from its path, so after an organize or a new naming template soulsync kept adding an id that no longer existed, jellyfin answered "fine" and dropped it. the new id is looked up before every write and in every library update.
+- **the server scans after files moved.** organize, an undo or a corrected path now asks your media server for one scan, once everything's in place. two old holes went with it: on windows, new albums could wait for the next full scan when the server spells the library folder in another case, and so could albums that came in while the server was asleep.
+- **"no answer" isn't "no playlists".** a server that didn't answer was read as having none, so a second playlist with the same name was made. and deleting one that jellyfin keeps never takes a namesake with it.
+- **the editor for server playlists** keeps the order, can take the last song out and says why a change failed. your covers arrive on jellyfin and navidrome now. playlists that come from an .m3u in your music folder are shown but never written or deleted.
+- **one song under two names of its cut.** "sandstorm" on a playlist is your "sandstorm (radio edit)" when both are the same length, so it syncs instead of being downloaded again. live versions, remixes and extended mixes stay their own songs.
+- **smart playlists.** rules over your library (genre, year, plays, rating, bpm, key, sounds like these songs) that keep a playlist filled, with the songs shown while you write them.
+- **several songs at once:** tick, play, move, copy or remove, with one undo for all of it, half an hour long. pin playlists and drag them into your own order, per person.
+- **suggestions by sound** that say why, and an order where each song leads into the next.
+- **get another copy** of a bad file right from the playlist, delete a playlist with the songs it downloaded, play songs from the import preview, and import straight into my playlists instead of a mirror (#2921).
+- **a playlist that's gone says so.** deleted, private or signed out at its service, in words on the card, instead of failing every run. a refresh that only got half of it keeps your songs, their covers stay (#2869, #2871, thanks @yolo-wuyou), and one spotify playlist is mirrored once, whether it came from your account or its link.
+- **lidarr can follow a playlist** through a private link for its custom list.
+
+## library, albums and ids
+
+- **one album gets one answer (#2974).** album window, deezer playlist, spotify link, csv, wishlist retry, quarantine or the media server: whichever way a song came in, it used to work out the album and its artist by itself, so one release became several. now they all read the same stored answer: one folder, one album, one credit, also while the source is down. a deluxe you asked for stays a deluxe on every retry. thanks @cremonies for the write-up, its test list runs on every change now.
+- **found by its artist too, not only by its title.** tidal, qobuz, deezer, itunes, spotify and amazon were asked for a title and the first hit was believed. on my library 1,905 albums had another artist's release on them and 103,000 songs another recording's code, and playlists, wishes and new downloads followed them. artist, title and length or year have to agree now, and what was wrong is put right once.
+- **a musicbrainz artist has to answer to your artist's name.** 2,600 of mine didn't. the ids and links are healed, an act that was split into its words ("earth, wind & fire" as three artists) is one again, and a link you take off stays off.
+- **a release belongs to its own artist.** albums split over everyone who sings on them go back together under the artist the source names, re-tag and organize offer to follow with the files, and album tag consistency no longer argues with re-tag about it (#2972, #2975, thanks @nick2000713). a soundtrack is one album, a various artists single goes where various artists go (#2962).
+- **two songs of one name stay two.** "run boy run" and its version with a guest are kept apart when the album lists both, and a song you removed isn't brought back by a scan or a playlist (#2946, #2949, #2950).
+- **one artist under two names.** move the music here gives an alias' albums, new downloads and tags to the main artist (#2948). artist merge review finds pairs like that and you pick the name to keep (#2868, #2923).
+- **an album folder's name is never the artist (#2930).** files without tags turned folders into artists and wrote that into the tags. there's a repair that moves whole albums back.
+- **other versions finds a release that's filed under the wrong artist (#2978)** and moves the album there. and on navidrome, new tags and a new place are never changed in one go anymore, so plays, stars and ratings stay.
+- **better tags.** files say which release group they belong to and what kind of release it is, also when musicbrainz has no match (#2979, #2982). dates, isrcs, bpm, album loudness, guests and arrangements got twelve fixes from one careful reporter (#2951 to #2962, thanks @PfannkuchenWolf). re-tag findings that wrote style, mood or copyright close (#2935), dismissed ones stay away (#2853), fix all finishes what it can (#2890), and an applied finding leaves the year and genre it only showed (#2965, thanks @chaitanya-y20).
+- **duplicates.** two releases with the same recordings are one, whatever their ids say. review merge all really merges. a file the import couldn't confirm stays in review until you've looked at it (#2886).
+- **more kinds of files.** wavpack and dsd are found and imported, and an album downloads as one zip.
+
+## downloads
+
+- **every download is checked for damage**, in any format. one with sound missing goes to quarantine and the next candidate is tried, and a bad file isn't tried again for 90 days unless you ask.
+- **a longer file acoustid can't confirm tries the next one (#2870)**, and a song acoustid has never heard of can skip review when its musicbrainz id and length agree (#2963, off by default). wrong song no longer leaves its length behind, so the right copy isn't turned down as too short (#2865).
+- **force download really replaces the file.** the old one stayed and the new one was thrown away. "delete files too" on several songs deletes them now, too.
+- **an upgrade has to be one (#2957).** no swap for a few kbps, no endless tries, no downgrade of a file somebody checked.
+- **your own torrents are left alone.** one that was in your client before is never removed or limited, and a private torrent that stalls is not a hit and run.
+- **the right song.** a music video isn't a song, a torrent without the song in it is refused, a word that starts with "-" is no longer an exclusion on soulseek (#2885), and japanese songs are searched by their title alone again (#2958, #2971).
+- **jackett beside prowlarr (#2860)**, indexers ranked the way prowlarr ranks them (#2858), and yt-dlp can keep itself up to date (off by default).
+- **less by accident.** full cleanup leaves quarantine alone until you've looked (#2848), and one song on the wishlist no longer brings the whole album (#2782).
+
+## video and live tv
+
+- **the converter reads facts instead of guessing (#2851, #2863, #2873).** burned-in subtitles, hdr to sdr, dolby vision profiles 5, 7 and 8, surround, bitrate limits and odd files each get the plan that fits, and a device over its limit gets a converted picture instead of an error.
+- **packs.** a season pack numbered by a dvd or another country's order is read onto tmdb's (#2861), "s01 - 03" and "07 - title" count as episodes (#2862), extras in a pack are found (#2857), and a library scan follows a file that was converted in place (#2864).
+- **collection studio.** groups, a list view, filters, range select and the server's own order (#2912, #2913, #2942), progress while many are adopted (#2939), and a kometa review that starts from your config.yml and reads templates the way kometa does (#2839, #2910, #2943).
+- **make channels.** hand-pick exactly what's on: shows, single seasons, films and youtube channels in any mix, how often each airs and when, with a preview of the next hours. a your channels button edits or deletes them, and a paused program plays on from where it was.
+- **holiday channels** come and go by themselves: every christmas movie and episode you own, plus halloween, thanksgiving, hanukkah, new year's, valentine's, st. patrick's, easter and the fourth of july.
+- **notifications.** new release found says which release (#2932), telegram sends the cover as a photo and says what kind of release it is (#2941), and declining a seerr request takes its wish back off (#2922).
+- **fixes.** an episode whose import fails isn't downloaded again every hour until the disk is full (#2838), continue watching really forgets a title you remove (#2841, #2844), saving video settings says so when it failed (#2847), shows with the same name aren't mixed up (#2856), and a show that was listed twice is one (#2855).
 
 ## games
 
-- **a games side.** a library, search, downloads, wishlist, watchlist, requests, issues, automations and settings, laid out like music and video. roms are checked against no-intro and redump dats (chd, 7z, and rvz through dolphintool too), and a file that fails verification is never grabbed again for that game. every console's catalog loads on its own, and a console with no catalog yet waits instead of trying release after release. igdb and screenscraper fill in the art and details, a multi-disc game is one game with its discs, and studio pages list a developer's or publisher's games.
-- **play on the server, stream anywhere.** a native game host runs libretro cores on the server and streams over webrtc (ll-hls for watchers), with usb or bluetooth controllers, quick chat, co-op, handoff and instant resume. 3d cores (ps2, n64, dreamcast, gamecube, psp) render on the gpu and nvenc takes the frame straight from it: ff x on ps2 runs at 59.90 of 59.94 fps on a gtx 1080 at 1080p. the play page says why a game won't stream when it can't, and the windows game host installs in one click.
-- **ps3, xbox and xbox 360, experimental (#2807).** rpcs3, xemu and xenia edge run in the game host on vulkan (opengl stays the default for everything else), with the ps3 firmware and xbox bios checked by name, size and header, and settings says which cores need vulkan when the host has none. every games page knows the three consoles: browse by console, search filters, import, collection folders (batocera and romm names too), the get window and download categories, with their own logos.
-- **anyone can watch a live game** from watching now, on any device. playing, handoff and co-op still need games access, and age ratings hold.
-- **game mode.** while a game streams, heavy and medium background work pauses in smart, idle and night mode (network work keeps going), and a game running under 90% of its speed holds heavy work off a little longer. the game host runs at above normal priority on windows.
-- **game streams in server activity.** who, which device, the game and its system, box art, playing or paused, how long, and the host's own numbers (emulating fps, sending fps, encoder, bitrate). stop game is the player's own exit, so instant resume and the memory card are saved before it stops.
-- **your collection where it sits.** a batocera or romm folder is indexed in place, read only, zips and 7z included (#2738 to #2742), and gamelist.xml or the romm api bring in metadata you already have, with source priority and field locks (#2776 to #2781). the index is a job with progress, pause, resume and a per-console report, and a mount that's down never forgets games (#2766 to #2775).
-- **the rest.** bios uploads and checks, cores installed several at once (#2746), ds firmware optional (#2731), scans read roms and not artwork or manuals (#2733, #2734, #2741), read only mounts say so (#2743), synology metadata skipped (#2744, #2745), the games db lives in the docker data volume (#2708), saves and the games database ride along with backups, stuck downloads move on, and the bell says when a game download lands or fails. search no longer turns down a release tagged with its console ("halo" read as "alo", "ps2" as a sequel), game music rips (vgmpp, hcs64, "music rips only") are never taken for the game, and game boy checks against its own catalog, not the gba one.
+- **your pc and playstation on any screen.** pair a pc with sunshine or apollo, or a ps5 or ps4, and play it from the games page, a tv or a phone, with rumble, real triggers, keyboard and mouse, wake on lan and up to four controllers on a pc. pair a console once per psn account and pick who plays as whom. (#2892 to #2894, #2909 to #2918)
+- **every game keeps its own save.** each playstation, ps2 and dreamcast game has its own memory card and each sega cd game its own memory, per profile, so games don't fill up or overwrite each other's (#2977, #2986). the one-file backup holds the games database and everyone's in-game saves, and finds them again on a new server (#2983).
+- **nobody loses their place.** when soulsync stops, updates or the pc shuts down, every running game saves first and the page offers start it again. a slow start is waited for, a crash says why, and a newer in-game save is never overwritten by an older one (#2984, #2985, #2988, #2989).
+- **play together on one profile (#2981).** four kids on one profile are four players, a second controller is player 2, and end really ends the game.
+- **several versions of an emulator side by side.** hold a game to the one it likes, with settings per emulator and per game.
+- **the whole side was reviewed line by line (#2970).** super nintendo games start again and aren't black (#2976), playstation games get sticks and rumble, load works in the app, a restored save is what you play next, a connection that suddenly gets slower freezes the picture for 1 second instead of 9, and a wishlist of 300 loads in about a second instead of 5.
+- **the rest.** games that take a keyboard get one, each region its own bios, zipped discs play, streaming works through docker's bridge network (#2840, #2852), watching starts when there's a picture to watch and the sound no longer stutters (#2834 to #2837, #2842), a lost key or click is said again on a bad connection, and only libretro's own cores can be installed.
 
-- **downloads that stop when they should.** a wish gets 8 tries and never grabs the same release twice, a verified game closes its wish once, a file that turns out to be another version is deleted and blocked instead of filed, pc releases are never taken for a console, a failed download cleans up its own files and an emergency stop pauses everything if 30 grabs start in 10 minutes. a wish attempts tab says why a wish stopped and resets it.
-- **updates and dlc for ps3 and xbox 360 (#2812).** an add-on is read from its own header, kept once and linked into each profile, saves are never linked or touched, and a launch waits at most 20 s for an install. thanks codex.
-- **a cleaner games home.** systems you own as compact rows with their logo and the empty ones folded away, recently imported grouped one card per game with its discs and versions, art for every card (sims 2 and the zelda combo disc too), counts on the games sidebar and a downloads list that pages.
+## settings, setup and the rest of the app
 
-## the player
+- **music only (#2973).** one switch in customize, or SOULSYNC_MUSIC_ONLY=1, turns off movies and tv, audiobooks, podcasts and games for the whole server: no workers, no pages, no settings, no automations. it's off by default and everything comes back when you turn it off again.
+- **each job has one place (#2933, thanks @LightD31).** a shorter menu, fewer clicks for the everyday jobs, what needs you first, and undo on most of them.
+- **setup keeps what you typed.** going back a step cleared passwords and api keys (#2859, #2872, thanks @yolo-wuyou). picking music only in the guide turns the rest off, and picking a side again turns it back on.
+- **progress lives in the bell.** the library upgrade no longer sits in a bar over every page.
+- **backups.** a restore can't be crossed by a thread that still has the database open, an audiobook restore no longer takes the server down, and old data files move into the data folder on windows too.
+- **sign in.** members of your provider's admin group can become admins when they sign in, if you turn that on (#2903, thanks @crossingdawn007).
+- **small things on many pages.** windows on a phone open in front of the menu, addresses open on their own side, a pin is asked once, lists that couldn't load say so instead of "nothing here", the artist list no longer fails with many filters on (#2854), biographies from genius and qobuz are text again, and a deezer silhouette is no artist photo (#2888).
+- **russian** for the dashboard, search, discover, charts, news, shows, playlists, podcasts, audiobooks and the sidebar, thanks @fenihx (#2919, #2920, #2934, #2967, #2969, #2990, #2992).
 
-- **soul city.** a screensaver for the player and the tv apps with three scenes: soul city, sea and voyage. the city is a six district drive with traffic, a harbour, a steam railway, wildlife, room lights, local daylight and weather, real moon phases and continue watching billboards. it follows the season (snow, autumn leaves) and holidays run two weeks with the day in the middle: christmas dec 18 to 28 around a riverside toy mill and tree farm, new year fireworks dec 29 to jan 4, plus halloween and thanksgiving. the tv apps get it as a baked pack that the docker image ships, and a tv holding an older pack swaps to the new one cleanly instead of mixing old map and new art.
-- **hero previews on the tv home.** rest on a title and it plays, muted: the 30 s before where you stopped, "previously" from the end of the episode you watched last, or the tmdb trailer. never a guessed clip. downloaded youtube videos get one too, and a continue watching card whose file can't play as it is (4k av1 youtube on the shield and roku) gets a light 720p conversion of just the clip, one that never takes a watcher's slot and steps aside while a game streams.
-- **watched or unwatched at every level, and both start over.** the player and the video pages mark a film, episode, season, show, audiobook, youtube video, podcast episode or whole podcast, and a home video. watched finishes the resume point, unwatched drops it, and a plex title marked unplayed comes off plex's continue watching so the next scan can't bring the place back.
-- **quality badges** with the controls: resolution, hdr, sound and direct or converted, readable over a bright picture.
-- **a smarter converter.** a device that decodes hevc gets hevc when the gpu can make it, up to 4k, with hdr10 and hlg kept on an hdr screen. auto quality gets a 2160p rung, and a 4k conversion that can't keep up is remembered for 14 days so the next one starts at 1080p. on a gtx 1080 a 4k60 av1 file converts to 4k hevc at 1.6x. copied ac3 and eac3 beside a converted picture start again on ffmpeg 8, and a gpu that can't decode a stream decodes on the cpu and keeps the gpu encoding, at the same resolution, and remembers that across restarts instead of converting the next one in software at 1080p.
-- **a video that ends with nothing next goes back to its page**, your games' continue playing row sits under continue watching when you played in the last 2 weeks, and your ratings moved to the bottom of the sidebar.
+## memory and big libraries
 
-- **pictures made for each card (#2819).** continue watching shows the episode's own still, a movie its backdrop, live tv the episode on now, and a poster that's the only picture shows whole over a blur of itself instead of cropped. web now, the tv apps in their next release.
-- **the player starts fast on a big library (#2816).** big reads come back in one step, each catalog builds once with the last copy served meanwhile and kept on disk across a restart, and heavy pages can only use half the request slots so login and status always answer. on a 56k episode library the catalog went from 455 s to 6.6 s under load.
+- **memory goes back to the system (#2936).** with 32 busy threads the server kept 575 mb it no longer used. now it's 51.
+- **searches on ext.to share one browser.** each one started its own in flaresolverr and left it running, until the pc was out of memory.
+- **a killed server leaves nothing behind (#2980).** frozen converters and song analyses of the last run are ended at the next start, song analysis waits for 500 mb of room, and when linux runs out of memory it takes the analysis first and not the server.
+- **a busy server answers.** big reads next to busy threads went from 239 s to 0.8 s and the sign-in check from 25 s to 1 s (#2816, #2649). without docker, a page you left counted as still loading, and after about forty of them every request was turned away. saving a quality profile no longer locks the database for minutes (#2937).
+- **pairing a phone** no longer fails now and then because the phone before it hung up, and one silent client can't block the port for everybody.
+- **the duplicate review reads in chunks (#2987, thanks @DCFrost).** 13.2 gb down to 2.5 on just under 400,000 files.
+- **@rogerr90** kept going on the 1.2 million file library: long repair jobs take turns and go on where they stopped, mismatch checks ask about 100 recordings at once, finished downloads come before background jobs, a wishlist run favours new songs over retries, streaming downloads renew their session and skip 30 second samples, and expensive answers survive a restart (#2895 to #2902, #2904 to #2908, #2926 to #2928, #2968).
 
-## live tv
+## music apps (subsonic)
 
-- **the guide is built on the server** for every app. a roku took about two minutes to schedule 940 channels and starved playback while it did. now it's one schedule per profile, cached, identical to the web guide to the minute.
-- **a better guide (#2691 to #2701, #2709 to #2714, #2727 to #2729).** station logos, live, new and premiere marks, category colours, a program preview, group filters and per-profile group access, channels and favorites, a number column and a resizable column. auto reads what each channel sends, a tune has a real deadline and viewers let go sooner.
-- **live tv on the guide's own timeline (#2672)**, a pick of which sources show (#2673), playback settings and stream stats (#2674), a guide data panel per feed, and a favorite channels row on the home. live tv tunes in docker (#2664) and plays in firefox (#2665, #2667).
+- **artists you don't own work.** radio, track numbers, playlist links, every artist of a collab as a link, and search pages past the first (#2866, #2867, #2883, #2889).
+- **a heart** files a song under the artist's real name and not the romanised one (#2868), a song with "(feat. x)" plays when the upload leaves the credit out (#2884), and a missing picture is a 404 so apps show their own (#2887).
+- **your own play counts**, the album's artist on every song and a real scan status.
 
-## sides, activity and the shell
+## thanks
 
-- **a side you don't use doesn't load at all (#2783).** when every profile hid a side and an admin paused it, none of its workers start, its rows leave every home and app, its routes answer turned off, and it can free up its space after a verified backup. turning it back on needs no restart.
-- **one activity view (#2769).** running jobs and recent history from every job system (games, automations, repair, downloads, scans, video jobs, overlays, backups) in a drawer from any page.
-- **chat moved to react**, all of it: rooms, dms, the arcade, the jukebox, watch together, shares and polls. chat.js went from 11,645 lines to 2,188.
-- **translations.** i18next with language packs you can drop in, a language picker in appearance, and russian to start. thanks @fenihx (#2386).
-
-- **the player's styles always load (#2817)**, sidebar counts are readable in every colour scheme (#2822), and requests that need you turn the badge amber with a band on the dashboard (#2821).
-
-## music and library
-
-- **a personal library on the shared pool (#2652).** a profile can see only its own music (what it asked for, liked, keeps in playlists or played lately) while the files stay one pool.
-- **play the best copy (#2679).** the same recording on two releases plays from the better file everywhere, off by default. files never change.
-- **server comparison (#2722, #2723).** tools shows soulsync's counts next to the media server's, with what's linked and what isn't, and can read every track the server has.
-- **fix automatically, per type (#2789).** every finding type says what its fix does (data, tags, files, downloads, decision or delete). fix all safe only takes what fixes itself, downloads and moves only when you switch them on, and a scheduled maintenance job can apply its safe fixes after its scan (#2761).
-- **misfiled songs.** a repair job finds a song filed as a single or on the wrong release and moves it into the album it belongs to, each one previewed and approved. thanks @waddlesmcsqueezy (#2562).
-- **artist ids stay with the right artist (#2762, #2784, #2786).** a cast's songs go to their singers, an album download's id stays with the album artist, and a new provider id check job finds the ones that drifted.
-- **split albums in navidrome.** a track whose musicbrainz release lookup hit a 503 was written with no release id, so navidrome split the album. after every album import the tracks missing an id take the tags their siblings agree on, and album tag consistency fills libraries already split. thanks jojo5568.
-- **collections show the server's poster (#2790, #2791, #2792)**, with an art source per collection and refresh artwork from server. nothing is written back to the server.
-- **sync asks before a flood.** an automatic sync that would wishlist more than 200 new songs stops and asks, a mirror made by identify stays out of sync all, and a playlist can take back everything its syncs put on your wishlist in one go.
-- **one interactive search (#2751)** wherever it opens, a pasted link's track first, and wishlist picks show the wanted length. a failed task retries inside its batch and quarantine plays stay out of stats. thanks @nick2000713 (#2704).
-- **music fixes.** a reorganize keeps an undated release's tagged year (#2676), zfs no longer resets repair findings (#2677), a deleted plex copy isn't mapped (#2678), settings section titles stand out (#2684), wishlist runs by release type (#2685, #2686), clear finished folders ignores @eaDir and friends (#2687), a big wishlist loads (#2689, #2690, #2705 to #2707), each scan kind keeps when it last finished (#2721), a refused upgrade steps aside (#2725), an empty playlist suggests from what you play (#2726), clean profiles hear clean previews (#2752), hearts on unowned songs show and undo (#2753, #2754), netease outside china is a miss (#2756), a performance name counts as the artist (#2757), spaced titles search (#2758), broken replaygain isn't kept (#2759), a missing artist photo shows what it would apply (#2760), "ost" in a title isn't a soundtrack (#2785), re-tag findings can use the file tags (#2794), youtube file search shows plain videos (#2795), the server playlist compare scroll stops fighting itself (#2806), and a batch window shows its own songs (#2782).
-
-- **files renamed outside soulsync.** a file whose name lost a separator is found again instead of marked dead, a dead record with one live twin folds into it with its plays and ratings, song analysis only rests when a library folder is gone, and re-tag and file tags differ can't undo each other.
-- **a music folder you removed on purpose (#2827)** can be written off after a preview, from settings or tools, and a drive that only went offline never is.
-- **the wishlist page loads (#2649).** 50 albums went from 8 MB and 11 s to 287 KB and 1.3 s, and the page draws its first page at once instead of waiting a minute.
-- **edition names and $media.** more edition patterns group together (#2809), and $media names the format per disc, gone on a single disc (#2810, thanks @DCFrost). listenbrainz takes plays again when an artist carried a wishlist stand-in id (#2818, thanks @fuzzcrash).
-
-## video and audiobooks
-
-- **each library its own view and scans (#2655)**, rename one library's files with a preview and move one copy of a movie (#2656, #2660), and the wishlist says which library a title goes to and why (#2657).
-- **packs.** a whole pack matched or placed at once (#2755), complete and integrale make a series pack (#2747, #2750), a pack ranks over single episodes (#2748), a pack grabbed after cancelling its episodes is listed (#2749), absolute numbers only for anime packs (#2763, #2764), and a torrent that can't be hardlinked says so.
-- **video fixes.** one file is one movie card (#2642, #2661), the plex recycle bin is never a show (#2643), a wish already at cutoff comes off (#2644), a deleted title is found again and a lumped anime season splits (#2645), a dead tmdb id is flagged (#2662), a moved copy stops counting (#2663), imports keep the file's own quality tag (#2658, #2659), the movie get panel says where it stands (#2720) and stays in sync with the wishlist (thanks @KumarPriyam123, #2724), i have this can locate a file in place (#2793), and daily shows search by date (#2797).
-- **audiobooks.** readmeabook requests say so, an approved book is searched right away, a cancel there is taken back here, and admins see every profile's wanted books (#2632 to #2637, #2640, #2641, #2648). an imported m4b carries its audible asin (#2647), and search has a language filter.
-
-- **video fixes (#2823 to #2826, #2828).** a [group] tag no longer joins an anime title, a torrent whose folder differs from its name imports, seeding torrents are removed at their goal even after clear finished or a client hiccup, and a movie named with its full title matches $title. movie editions survive scan and rename (#2811, thanks @musaaak).
-
-## native installs (proxmox and the like)
-
-- **all your data in one folder.** the video, audiobook and games databases, profile pictures, playlist covers and game saves now live next to the music database (DATABASE_PATH) instead of inside the app folder an update replaces. on start soulsync copies old files over, checks them and keeps the originals as .migrated, never overwrites a different copy, and refuses to start a side on an empty database when the real one is still where it was. docker keeps its volume layout. back up /opt/soulsync/database before updating from 3.7.3 or older.
-
-## contributors and big libraries
-
-- **@rogerr90** kept going on the 1.2 million file library: repair jobs, re-tag and the finding map, backup rotation and shorter write locks (#2638, #2639, #2680 to #2683, #2702, #2801, #2802), streaming downloads whose size was only an estimate finish (#2800), and a wishlist turn of only retries gives way to never-tried tracks (#2803).
-- **@DCFrost** fixed three naming bugs (#2798), **@FlorisWarmenhoven** made fix all run in the library it started in (#2796), **@kytmanov** got owned cyrillic titles into daily mix (#2787), and **@nick2000713** added wishlisted and enriched tracks to song search and acoustid multi-artist credits (#2788).
-- **the server stays up.** when request threads run low a new api call gets a 503 to retry, so pages and the healthcheck live through a stuck writer, and the watchdog stops counting the server's own requests.
+pull requests from **@rogerr90**, **@kytmanov**, **@fenihx**, **@nick2000713**, **@LightD31**, **@DCFrost**, **@yolo-wuyou**, **@crossingdawn007** and **@chaitanya-y20**, and a test fix from Tuhin Chakrabarty (#2931). reports from @PfannkuchenWolf, who filed more than anyone, @SeadogsBooty, @cremonies, @dotterian, @lozog, @Aroy-Art, @theudebart, @the-hang-man, @TaunGadd, @acarlson33, @mpaugam, @PapaBearDoes, @zimlokks, @gskinner, @Arcturuss and everyone on discord.

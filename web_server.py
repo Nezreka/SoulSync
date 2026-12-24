@@ -77,7 +77,7 @@ if _data_migration and (_data_migration["moved"] or _data_migration["conflicts"]
 
 # App version — single source of truth for backup metadata, system-info, update check, etc.
 # Semver: MAJOR.MINOR.PATCH. Bump at each dev→main release.
-_SOULSYNC_BASE_VERSION = "3.7.4"
+_SOULSYNC_BASE_VERSION = "3.7.5"
 
 def _build_version_string():
     """Append short commit hash to version when available (e.g. 2.35+abc1234)."""

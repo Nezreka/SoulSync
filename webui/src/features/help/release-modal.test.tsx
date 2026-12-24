@@ -18,8 +18,10 @@ import {
 import { RELEASES } from './release-notes';
 
 const release = RELEASES[0];
+const now = release.version;
+const before = release.earlier!.version;
 
-function show(options: Parameters<typeof openReleaseModal>[0] = { version: '3.7.4' }) {
+function show(options: Parameters<typeof openReleaseModal>[0] = { version: now }) {
   render(<ReleaseModal />);
   act(() => useReleaseModal.getState().show(options));
   return screen.getByRole('dialog');
@@ -88,12 +90,12 @@ describe('what it shows', () => {
 
   it('has no em or en dashes in its own copy', () => {
     const dialog = show({
-      version: '3.7.4',
+      version: now,
       update: {
         update_available: true,
         is_docker: true,
-        current_version: '3.7.3',
-        latest_version: '3.7.4',
+        current_version: before,
+        latest_version: now,
       },
     });
     expect(dialog.textContent).not.toMatch(/[–—]/);
@@ -103,21 +105,21 @@ describe('what it shows', () => {
 describe('an update the button was glowing for', () => {
   it('says which version is out, and the GitHub link goes to that release', () => {
     const dialog = show({
-      version: '3.7.3',
+      version: before,
       update: {
         update_available: true,
         severity: 'critical',
-        current_version: '3.7.3',
-        latest_version: '3.7.4',
-        release_url: 'https://github.com/Nezreka/SoulSync/releases/tag/v3.7.4',
+        current_version: before,
+        latest_version: now,
+        release_url: `https://github.com/Nezreka/SoulSync/releases/tag/v${now}`,
       },
     });
     const banner = within(dialog).getByRole('status');
     expect(banner).toHaveTextContent('Critical update available');
-    expect(banner).toHaveTextContent("You're on v3.7.3 and v3.7.4 is out.");
+    expect(banner).toHaveTextContent(`You're on v${before} and v${now} is out.`);
     expect(within(dialog).getByRole('link', { name: /Full notes on GitHub/ })).toHaveAttribute(
       'href',
-      'https://github.com/Nezreka/SoulSync/releases/tag/v3.7.4',
+      `https://github.com/Nezreka/SoulSync/releases/tag/v${now}`,
     );
   });
 
@@ -129,16 +131,19 @@ describe('an update the button was glowing for', () => {
 
 describe('Show me', () => {
   it('only on pages the profile can open, and it closes the modal first', () => {
-    window.SoulSyncWebShellBridge = { isPageAllowed: (id: string) => id !== 'settings' } as never;
+    const paged = release.items.filter((i) => i.page && !/^(video|games)-/.test(i.page));
+    const closed = paged[0]!.page;
+    window.SoulSyncWebShellBridge = { isPageAllowed: (id: string) => id !== closed } as never;
     const go = vi.fn();
     window.navigateToPage = go as never;
     const dialog = show();
-    for (const item of release.items.filter((i) => i.page === 'settings' && !i.anchor)) {
+    for (const item of paged.filter((i) => i.page === closed)) {
       expect(within(dialog).queryByRole('button', { name: `Show me: ${item.title}` })).toBeNull();
     }
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Show me: Fixes' }));
+    const open = paged.find((i) => i.page !== closed)!;
+    fireEvent.click(within(dialog).getByRole('button', { name: `Show me: ${open.title}` }));
     expect(useReleaseModal.getState().open).toBe(false);
-    expect(go).toHaveBeenCalledWith('library', undefined);
+    expect(go).toHaveBeenCalledWith(open.page, undefined);
   });
 });
 
@@ -164,7 +169,7 @@ describe('closing', () => {
 describe('the window bridge', () => {
   it('installReleaseModal lets the vanilla button open and close it', () => {
     installReleaseModal();
-    act(() => window.SoulSyncReleaseModal!.open({ version: '3.7.4' }));
+    act(() => window.SoulSyncReleaseModal!.open({ version: now }));
     expect(window.SoulSyncReleaseModal!.isOpen()).toBe(true);
     expect(document.getElementById('soulsync-release-modal-root')).not.toBeNull();
     act(() => closeReleaseModal());
@@ -172,8 +177,8 @@ describe('the window bridge', () => {
   });
 
   it('falls back to the page’s button for the version', () => {
-    document.body.innerHTML = '<button class="version-button">v3.7.4</button>';
+    document.body.innerHTML = `<button class="version-button">v${now}</button>`;
     act(() => openReleaseModal());
-    expect(useReleaseModal.getState().version).toBe('3.7.4');
+    expect(useReleaseModal.getState().version).toBe(now);
   });
 });

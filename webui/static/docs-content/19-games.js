@@ -144,6 +144,8 @@ A game waits at its first frame until you're watching, so nothing (the intro inc
 
 In the browser, **Fullscreen** puts the game on the whole screen. Move the mouse for **Pause**, **Save state**, **Stats** and **End game**; they go away by themselves, and the screen stays awake. A paused game says so and has **Resume** on it.
 
+Your keyboard plays as a controller. A game that came with a keyboard of its own (some Dreamcast ones) also shows **Type in the game**: turn it on and your keys type in the game. In the apps it's **Keyboard** in the in-game menu.
+
 If the connection drops, the game's last picture stays up while the player connects again by itself, for up to a minute and a half. A sign on the picture says when the connection is unsteady. If the same game is opened on another screen, this one stops and offers **Try again**.
 
 A game's own saves (memory cards, battery saves) are written to the server's disk while you play, a few seconds after the game writes them, not only when you end it. The Super Nintendo is the exception: its default emulator writes them when the game ends, so end the game before you switch the server off.

@@ -21,8 +21,10 @@ const PROPS: ViewProps = {
   page: 'dashboard',
 };
 const release = RELEASES[0];
+const now = release.version;
+const before = release.earlier!.version;
 
-function setBuild(version = '3.7.4') {
+function setBuild(version = now) {
   useHelpStore.setState({
     update: {
       update_available: false,
@@ -69,28 +71,28 @@ describe('the header and the list', () => {
 
   it('marks the version seen, and says so the next time', () => {
     const { unmount } = render(<WhatsNewView {...PROPS} />);
-    expect(localStorage.getItem(SEEN)).toBe('3.7.4');
+    expect(localStorage.getItem(SEEN)).toBe(now);
     unmount();
     render(<WhatsNewView {...PROPS} />);
-    expect(screen.getByText(/You have seen everything in 3\.7\.4/)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'In 3.7.4' })).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`You have seen everything in ${now}`))).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: `In ${now}` })).toBeInTheDocument();
     expect(document.querySelectorAll('li[data-new]')).toHaveLength(0);
   });
 
   it('reads "since you last looked" from when the app loaded, not after Home marked it', () => {
-    // the app loaded having seen 3.7.3; Home's tile then wrote 3.7.4 on the way in
-    resetSeenSnapshot('3.7.3');
-    localStorage.setItem(SEEN, '3.7.4');
+    // the app loaded having seen the one before; Home's tile then wrote this one on the way in
+    resetSeenSnapshot(before);
+    localStorage.setItem(SEEN, now);
     render(<WhatsNewView {...PROPS} />);
     expect(screen.getByRole('heading', { name: 'New for you' })).toBeInTheDocument();
   });
 
   it('falls back to the version button when the server version isn’t in yet', () => {
     useHelpStore.setState({ update: null });
-    document.body.innerHTML = '<button class="version-button">v3.7.4</button>';
+    document.body.innerHTML = `<button class="version-button">v${now}</button>`;
     render(<WhatsNewView {...PROPS} />);
     expect(screen.getByRole('heading', { name: release.headline })).toBeInTheDocument();
-    expect(localStorage.getItem(SEEN)).toBe('3.7.4');
+    expect(localStorage.getItem(SEEN)).toBe(now);
   });
 
   it('Full release notes closes the sheet and opens the version modal', () => {
@@ -112,19 +114,24 @@ describe('Show me', () => {
     window.navigateToPage = vi.fn() as never;
     useHelpStore.setState({ open: true });
     render(<WhatsNewView {...PROPS} />);
-    const item = screen.getByRole('heading', { name: 'Fixes' }).closest('li')!;
-    fireEvent.click(within(item).getByRole('button', { name: 'Show me: Fixes' }));
-    expect(window.navigateToPage).toHaveBeenCalledWith('library', undefined);
+    // a music page: a video or games one switches the side first
+    const item = release.items.find((i) => i.page && !/^(video|games)-/.test(i.page))!;
+    const row = screen.getByRole('heading', { name: item.title }).closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: `Show me: ${item.title}` }));
+    expect(window.navigateToPage).toHaveBeenCalledWith(item.page, undefined);
     expect(useHelpStore.getState().open).toBe(true);
   });
 
   it('is not offered for a page this profile can’t open, or an item with nowhere to go', () => {
-    window.SoulSyncWebShellBridge = { isPageAllowed: (id: string) => id !== 'settings' } as never;
+    const page = release.items.find((i) => i.page)!.page!;
+    window.SoulSyncWebShellBridge = { isPageAllowed: (id: string) => id !== page } as never;
     render(<WhatsNewView {...PROPS} />);
-    const settings = screen.getByRole('heading', { name: 'Sides that stay off' }).closest('li')!;
-    expect(within(settings).queryByRole('button', { name: /Show me/ })).toBeNull();
-    const year = screen.getByRole('heading', { name: 'Hero previews' }).closest('li')!;
-    expect(within(year).queryByRole('button', { name: /Show me/ })).toBeNull();
+    for (const item of release.items) {
+      const row = screen.getByRole('heading', { name: item.title }).closest('li')!;
+      const offered = within(row).queryByRole('button', { name: /Show me/ });
+      if (item.page === page) expect(offered, item.title).toBeNull();
+    }
+    expect(showMeAction({ title: 'Hero previews', desc: 'On the TV home.' })).toBeNull();
   });
 
   it('spotlights an anchor that is on screen (Server Activity), and not one that isn’t', () => {
