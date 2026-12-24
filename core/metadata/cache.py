@@ -862,8 +862,14 @@ class MetadataCache:
                 cursor.execute("SELECT COUNT(*) as cnt FROM metadata_cache_searches")
                 stats['searches'] = cursor.fetchone()['cnt']
 
-                # Oldest and newest
-                cursor.execute("SELECT MIN(created_at) as oldest, MAX(created_at) as newest FROM metadata_cache_entities")
+                # Oldest and newest: the first and the last row. an entry gets its id
+                # and its created_at together and storing it again makes a new row, so
+                # both run the same way. MIN and MAX read the whole table, raw_json
+                # and all: 23 s on 250k entries
+                cursor.execute("""
+                    SELECT (SELECT created_at FROM metadata_cache_entities ORDER BY id LIMIT 1) AS oldest,
+                           (SELECT created_at FROM metadata_cache_entities ORDER BY id DESC LIMIT 1) AS newest
+                """)
                 row = cursor.fetchone()
                 if row:
                     stats['oldest'] = row['oldest']
