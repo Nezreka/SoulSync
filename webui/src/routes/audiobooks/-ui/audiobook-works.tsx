@@ -1,5 +1,7 @@
 import { useCallback, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { AudiobookPersonProfile } from '../-audiobooks.types';
 
 import { AudiobookCard } from './audiobook-card';
@@ -33,6 +35,7 @@ function shelfId(title: string): string {
  * shape of a career is visible at once.
  */
 export function AudiobookWorks({ profile }: { profile: AudiobookPersonProfile }) {
+  const { t } = useTranslation();
   const [jumped, setJumped] = useState<string>('');
 
   const jumpTo = useCallback((title: string) => {
@@ -48,12 +51,23 @@ export function AudiobookWorks({ profile }: { profile: AudiobookPersonProfile })
   return (
     <section className={styles.works}>
       <header className={styles.worksHeader}>
-        <h2 className={styles.worksTitle}>Works</h2>
-        <span className={styles.worksCount}>{profile.total_books.toLocaleString()} titles</span>
+        <h2 className={styles.worksTitle}>
+          {t('audiobooks.works.title', { defaultValue: 'Works' })}
+        </h2>
+        <span className={styles.worksCount}>
+          {t('audiobooks.works.titleCount', {
+            count: profile.total_books,
+            formatted: profile.total_books.toLocaleString(),
+            defaultValue: '{{formatted}} titles',
+          })}
+        </span>
       </header>
 
       {profile.series.length > 1 && (
-        <nav className={styles.worksJump} aria-label="Jump to a series">
+        <nav
+          className={styles.worksJump}
+          aria-label={t('audiobooks.works.jumpToSeries', { defaultValue: 'Jump to a series' })}
+        >
           {profile.series.map((group) => (
             <button
               key={group.title}
@@ -80,7 +94,7 @@ export function AudiobookWorks({ profile }: { profile: AudiobookPersonProfile })
                   ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }}
             >
-              Standalone
+              {t('audiobooks.works.standalone', { defaultValue: 'Standalone' })}
               <span className={styles.worksJumpCount}>{profile.standalone.length}</span>
             </button>
           )}
@@ -92,7 +106,10 @@ export function AudiobookWorks({ profile }: { profile: AudiobookPersonProfile })
           key={group.title}
           id={shelfId(group.title)}
           title={group.title}
-          subtitle={`${group.books.length} books · reading order`}
+          subtitle={t('audiobooks.works.seriesSubtitle', {
+            count: group.books.length,
+            defaultValue: '{{count}} books · reading order',
+          })}
           books={group.books}
           seriesTitle={group.title}
         />
@@ -102,10 +119,22 @@ export function AudiobookWorks({ profile }: { profile: AudiobookPersonProfile })
         <section className={styles.resultsSection} id="series-standalone">
           <header className={styles.railHeader}>
             <div>
-              <h2 className={styles.railTitle}>{hasSeries ? 'Standalone' : 'All titles'}</h2>
+              <h2 className={styles.railTitle}>
+                {hasSeries
+                  ? t('audiobooks.works.standalone', { defaultValue: 'Standalone' })
+                  : t('audiobooks.works.allTitles', { defaultValue: 'All titles' })}
+              </h2>
               <p className={styles.railSubtitle}>
-                {profile.standalone.length} title{profile.standalone.length === 1 ? '' : 's'}
-                {hasSeries ? ' outside a series' : ''}
+                {t('audiobooks.works.standaloneCount', {
+                  count: profile.standalone.length,
+                  defaultValue_one: '{{count}} title',
+                  defaultValue_other: '{{count}} titles',
+                })}
+                {hasSeries
+                  ? ` ${t('audiobooks.works.outsideASeries', {
+                      defaultValue: 'outside a series',
+                    })}`
+                  : ''}
               </p>
             </div>
           </header>

@@ -44,6 +44,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import requests
 
+from core.i18n import tr
 from utils.logging_config import get_logger
 
 logger = get_logger("audiobook_client")
@@ -214,6 +215,10 @@ def format_runtime(minutes: Optional[int]) -> str:
     every card, so the formatting lives here rather than being re-derived in
     each component.
 
+    The unit words come from the catalog in the request's language, so a
+    Russian page reads "24 ч 39 мин". Outside a request (a cache fill, a test)
+    it answers English, the source language.
+
     Returns "" for None, non-numeric, zero or negative input — an unknown
     runtime renders as nothing, never as "0 mins".
     """
@@ -226,9 +231,15 @@ def format_runtime(minutes: Optional[int]) -> str:
     hours, mins = divmod(total, 60)
     parts: List[str] = []
     if hours:
-        parts.append(f"{hours} hr" + ("s" if hours != 1 else ""))
+        parts.append(tr(
+            "audiobooks.runtime.hoursOne" if hours == 1 else "audiobooks.runtime.hoursOther",
+            count=hours,
+        ))
     if mins:
-        parts.append(f"{mins} min" + ("s" if mins != 1 else ""))
+        parts.append(tr(
+            "audiobooks.runtime.minutesOne" if mins == 1 else "audiobooks.runtime.minutesOther",
+            count=mins,
+        ))
     return " ".join(parts)
 
 

@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { AudiobookItem } from '../-audiobooks.types';
 
 import { AudiobookCard } from './audiobook-card';
@@ -33,6 +35,7 @@ export function AudiobookRail({
   seriesTitle,
   id,
 }: AudiobookRailProps) {
+  const { t } = useTranslation();
   const { ref, canScrollLeft, canScrollRight, sync, scrollByPage, onWheel } =
     useEdgeScroll<HTMLDivElement>(books.length);
 
@@ -48,7 +51,7 @@ export function AudiobookRail({
         <div className={styles.railControls}>
           {onSeeAll && (
             <button type="button" className={styles.railSeeAll} onClick={onSeeAll}>
-              See all
+              {t('audiobooks.rail.seeAll', { defaultValue: 'See all' })}
             </button>
           )}
           <button
@@ -56,7 +59,10 @@ export function AudiobookRail({
             className={styles.railArrow}
             onClick={() => scrollByPage(-1)}
             disabled={!canScrollLeft}
-            aria-label={`Scroll ${title} left`}
+            aria-label={t('audiobooks.rail.scrollLeft', {
+              title,
+              defaultValue: 'Scroll {{title}} left',
+            })}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -73,7 +79,10 @@ export function AudiobookRail({
             className={styles.railArrow}
             onClick={() => scrollByPage(1)}
             disabled={!canScrollRight}
-            aria-label={`Scroll ${title} right`}
+            aria-label={t('audiobooks.rail.scrollRight', {
+              title,
+              defaultValue: 'Scroll {{title}} right',
+            })}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path

@@ -7,6 +7,7 @@
  * listener's own ui language; anything else falls back to the server's label.
  */
 
+import { getLanguage } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 
 const STORAGE_KEY = 'soulsync.audiobooks.searchLanguage.v1';
@@ -14,17 +15,20 @@ const STORAGE_KEY = 'soulsync.audiobooks.searchLanguage.v1';
 const CODE = /^[a-z]{2,3}(-[a-z]{2,4})?$/;
 
 let names: Intl.DisplayNames | null | undefined;
+let namesLocale: string | undefined;
 
 function displayNames(): Intl.DisplayNames | null {
-  if (names === undefined) {
+  const locale = getLanguage();
+  if (names === undefined || namesLocale !== locale) {
     try {
       names =
         typeof Intl !== 'undefined' && 'DisplayNames' in Intl
-          ? new Intl.DisplayNames(undefined, { type: 'language' })
+          ? new Intl.DisplayNames([locale], { type: 'language' })
           : null;
     } catch {
       names = null;
     }
+    namesLocale = locale;
   }
   return names;
 }
