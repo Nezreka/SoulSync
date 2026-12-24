@@ -99,6 +99,7 @@ data/
 logs/*.jsonl
 logs/*.jsonl.*
 logs/db-lock-*.txt
+logs/*.note
 storage/games_art/
 config/cores/
 config/games_dats/
