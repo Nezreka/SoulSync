@@ -36,12 +36,12 @@ import {
   fetchGamesWorkers,
   type GamesWorkerState,
   runGamesWorkerAction,
-  startGameSession,
 } from '../-games.api';
 import { completenessPct, formatBytes } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleLogo, ConsoleWordmark } from './console-logos';
 import styles from './games-dashboard.module.css';
 import { RemotePlayShelf } from './remote-play-shelf';
+import { useStartGame } from './use-start-game';
 
 function resolveArt(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -749,22 +749,7 @@ export function GamesDashboardPage() {
   });
   const data = dashboard.data;
 
-  const resumeMut = useMutation({
-    mutationFn: (gameId: number) =>
-      startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true }),
-    onSuccess: (res) => {
-      if (res.toast) window.showToast?.(res.toast, 'info');
-      void navigate({ to: '/games/play/$sessionId', params: { sessionId: res.session.id } });
-    },
-    onError: (err) => {
-      window.showToast?.(
-        err instanceof Error
-          ? err.message
-          : 'Could not resume game — check Cores and BIOS in Settings.',
-        'error',
-      );
-    },
-  });
+  const { play, starting, label } = useStartGame();
 
   const greeting = greetingForHour(new Date().getHours());
   const today = new Date().toLocaleDateString('en-US', {
@@ -945,10 +930,10 @@ export function GamesDashboardPage() {
                       type="button"
                       className={styles.pillBtn}
                       style={{ alignSelf: 'flex-start', marginTop: 6 }}
-                      disabled={resumeMut.isPending}
-                      onClick={() => resumeMut.mutate(entry.game_id)}
+                      disabled={starting}
+                      onClick={() => play(entry.game_id)}
                     >
-                      Continue
+                      {label('Continue', entry.game_id)}
                     </button>
                   </span>
                 </div>

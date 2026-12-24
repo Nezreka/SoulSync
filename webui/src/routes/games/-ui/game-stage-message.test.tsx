@@ -109,6 +109,14 @@ describe('a start that takes a while', () => {
     act(() => void vi.advanceTimersByTime(8_000));
     expect(screen.getByText(/Still on it\. A zipped game is unpacked first/)).toBeTruthy();
   });
+
+  it('and says so when it waits for the server instead', () => {
+    vi.useFakeTimers();
+    render(<GameStartingMessage away />);
+    act(() => void vi.advanceTimersByTime(8_000));
+    expect(screen.getByText('Waiting for SoulSync to come back…')).toBeTruthy();
+    expect(screen.queryByText(/Still on it/)).toBeNull();
+  });
 });
 
 describe('the offer route’s 503 is an answer, not a crash', () => {

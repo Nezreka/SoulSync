@@ -945,13 +945,18 @@ export interface GameStartError {
   code?: string;
   coreId?: string;
   sessions?: RunningGameSession[];
+  /** nobody was there to refuse it */
+  away?: boolean;
 }
+
+class ServerAwayError extends Error {}
 
 export function gameStartError(
   err: unknown,
   fallback = 'Could not launch game session.',
 ): GameStartError {
   const message = err instanceof Error && err.message ? err.message : fallback;
+  if (err instanceof ServerAwayError) return { message, away: true };
   if (!(err instanceof HTTPError) || !err.data || typeof err.data !== 'object') return { message };
   const data = err.data as { code?: unknown; core_id?: unknown; sessions?: unknown };
   return {
@@ -974,24 +979,73 @@ function cutShort(err: unknown): boolean {
   return err instanceof HTTPError && [504, 524].includes(err.response.status);
 }
 
-const SERVER_BACK_TRIES = 30;
-const SERVER_BACK_EVERY_MS = 2000;
+/** the browser and a proxy say it for developers. a server that's still starting
+ *  says so itself */
+function inPlainWords(err: unknown): unknown {
+  const itsOwn = err instanceof HTTPError && !!err.data && typeof err.data === 'object';
+  if (itsOwn || !serverIsAway(err)) return err;
+  if (cutShort(err)) return new Error('The game takes too long to start.');
+  return new ServerAwayError(UNREACHABLE);
+}
+
+/** asked on its own: a start takes minutes when all is well, and one to a
+ *  computer that's off just as long */
+async function serverState(): Promise<'up' | 'starting' | 'gone'> {
+  try {
+    const answer = await apiClient.get('startup-status', {
+      timeout: 5_000,
+      throwHttpErrors: false,
+    });
+    if (answer.status >= 500) return 'gone';
+    // one that has nothing to say about it answers too, so it's up
+    const said = await answer.json<{ status?: string } | null>().catch(() => null);
+    return said?.status === 'starting' ? 'starting' : 'up';
+  } catch {
+    return 'gone';
+  }
+}
+
+const UNREACHABLE = "Can't reach SoulSync.";
+/** a server that restarts is back sooner */
+const SERVER_BACK_MS = 60_000;
+/** as long as the apps wait for a start */
+const START_MS = 10 * 60_000;
+const ASK_EVERY_MS = 2_000;
 
 /** `again`: the game stopped, maybe because the server did. it's back in a
- *  moment, so a press that comes too early counts too. and a proxy that lost
- *  patience isn't the end of a start: asking again joins it */
+ *  moment, so a press that comes too early counts too (`onAway`: it's waiting
+ *  for that). and a proxy that lost patience isn't the end of a start: asking
+ *  again joins it */
 export async function startGameSession(
   body: { game_id: number; client_kind?: string; instant_resume?: boolean },
-  { again = false } = {},
+  { again = false, onAway }: { again?: boolean; onAway?: (away: boolean) => void } = {},
 ): Promise<GamesSessionStartResponse> {
-  for (let left = SERVER_BACK_TRIES; ; left--) {
+  const pressed = Date.now();
+  const within = (ms: number) => Date.now() - pressed < ms;
+  const pause = () => new Promise((resolve) => window.setTimeout(resolve, ASK_EVERY_MS));
+  for (let ask = again; ; ask = true) {
+    while (ask) {
+      const state = await serverState();
+      if (state === 'up') break;
+      if (!within(SERVER_BACK_MS)) {
+        throw new ServerAwayError(
+          state === 'starting' ? 'SoulSync is still starting.' : UNREACHABLE,
+        );
+      }
+      onAway?.(true);
+      await pause();
+    }
+    onAway?.(false);
     try {
       // a zipped disc is unpacked first, and a PS3 game gets three minutes
       return await readJson(apiClient.post('games/sessions/start', { json: body, timeout: false }));
     } catch (err) {
-      if (left <= 0 || !(again ? serverIsAway(err) : cutShort(err))) throw err;
-      await new Promise((resolve) => window.setTimeout(resolve, SERVER_BACK_EVERY_MS));
+      const goesOn = cutShort(err)
+        ? within(START_MS)
+        : again && serverIsAway(err) && within(SERVER_BACK_MS);
+      if (!goesOn) throw inPlainWords(err);
     }
+    await pause();
   }
 }
 
@@ -1089,10 +1143,15 @@ export async function resumeGameSession(sessionId: string): Promise<{ session: G
   );
 }
 
-export async function parkGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+/** `leftEarly`: its player was gone before it was up. the server keeps it for
+ *  somebody who came to it meanwhile, or who pressed Play a second time */
+export async function parkGameSession(
+  sessionId: string,
+  { leftEarly = false } = {},
+): Promise<{ session: GamesSession }> {
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/park`, {
-      json: {},
+      json: leftEarly ? { left_early: true } : {},
       timeout: LONG,
     }),
   );

@@ -321,6 +321,9 @@ class GamesSessionManager:
         # left it or were removed
         self._left_seats: dict[str, dict[tuple[int, str | None], dict | None]] = {}
         self._died_lock = threading.Lock()
+        # sessions a later press of Play came to: another screen, or a second try
+        # by whoever backed out of a slow start
+        self._joined: set[str] = set()
         # (profile, game) -> how often in a row it crashed right after going on
         # from its Instant Resume: twice, and the next start goes without
         self._resume_crashes: dict[tuple[int, int], int] = {}
@@ -509,6 +512,7 @@ class GamesSessionManager:
         """everything kept in memory for a session that's over"""
         with self._lock:
             self._hosts.pop(session_id, None)
+        self._joined.discard(session_id)
         for kept in (self._stats_samples, self._last_host_stats, self._stats_logged,
                      self._slow_reported, self._processes, self._left_seats):
             kept.pop(session_id, None)
@@ -751,6 +755,7 @@ class GamesSessionManager:
                     if host is not None and host.paused:
                         self.resume_session(running)
                     self._hosted_from(running, screen)
+                    self._joined.add(running)
                     logger.info("game %s already running for profile %s: joining session %s",
                                 game_id, host_profile_id, running[:8])
                     return self._start_answer(running, host, resumed_from="running", toast=None)
@@ -1415,14 +1420,18 @@ class GamesSessionManager:
         self._forget(sess["id"])
         return place
 
-    def pause_or_park(self, session_id: str, *, park: bool = False) -> dict[str, Any]:
+    def pause_or_park(self, session_id: str, *, park: bool = False, left_early: bool = False) -> dict[str, Any]:
+        """left_early: whoever pressed Play was gone before the game was up. it
+        stays for somebody who came to it meanwhile"""
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
         with self._game_lock(sess["game_id"], sess["host_profile_id"]):
             sess = self.get_session(session_id) or sess
-            if sess["state"] == "ended":
-                return sess  # somebody ended it while this waited
+            if sess["state"] not in ("playing", "paused"):
+                return sess  # it was ended or put away while this waited: it stays that way
+            if left_early and session_id in self._joined:
+                return sess
             host = self.get_host(session_id)
             if host is not None:
                 # stopped first: a big console's state takes seconds to write, and

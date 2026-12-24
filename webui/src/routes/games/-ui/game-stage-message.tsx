@@ -25,8 +25,8 @@ const LINKS: Record<Exclude<GameHostUnavailable, 'host_failed'>, string> = {
 
 /** over a start that was refused, by the server's code */
 export function gameStartTitle(code: string | undefined): string {
-  if (code === 'host_failed') return "The game couldn't start";
-  return TITLES[code as GameHostUnavailable] ?? 'Could not start game session';
+  const missing = code === 'host_failed' ? null : TITLES[code as GameHostUnavailable];
+  return missing ?? "The game couldn't start";
 }
 
 export function gameStageTitle(
@@ -72,7 +72,7 @@ export function GameStageMessage({
 }
 
 /** from the click until the server has the game up: most take a second or two */
-export function GameStartingMessage() {
+export function GameStartingMessage({ away = false }: { away?: boolean }) {
   const [long, setLong] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(() => setLong(true), 8_000);
@@ -81,7 +81,9 @@ export function GameStartingMessage() {
   return (
     <>
       <strong role="status">{gameStageTitle('connecting', null)}</strong>
-      {long ? (
+      {away ? (
+        <span>Waiting for SoulSync to come back…</span>
+      ) : long ? (
         <span>
           Still on it. A zipped game is unpacked first, and a PS3 game&apos;s first start can take a
           few minutes.

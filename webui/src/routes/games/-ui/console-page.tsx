@@ -35,7 +35,6 @@ import {
   gameGetMessage,
   installGamesCore,
   searchGamesCatalog,
-  startGameSession,
   wishlistGameTitle,
 } from '../-games.api';
 import { ownedLabel, initialsFor } from '../-games.format';
@@ -43,6 +42,7 @@ import { CONSOLE_BRAND_RGB, ConsoleWordmark } from './console-logos';
 import styles from './console-page.module.css';
 import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
+import { useStartGame } from './use-start-game';
 
 type SortKey = 'rating' | 'newest' | 'oldest' | 'title';
 
@@ -407,22 +407,7 @@ export function GameConsolePage({ system }: { system: string }) {
     },
   });
 
-  const playMut = useMutation({
-    mutationFn: (gameId: number) =>
-      startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true }),
-    onSuccess: (res) => {
-      void navigate({
-        to: '/games/play/$sessionId',
-        params: { sessionId: res.session.id },
-      });
-    },
-    onError: (err) => {
-      window.showToast?.(
-        err instanceof Error ? err.message : 'Could not start play session.',
-        'error',
-      );
-    },
-  });
+  const { play, starting, label } = useStartGame();
 
   const installCoreMut = useMutation({
     mutationFn: (coreId: string) => {
@@ -761,10 +746,10 @@ export function GameConsolePage({ system }: { system: string }) {
                         <div className={styles.ownedActions}>
                           <Button
                             variant="primary"
-                            disabled={playMut.isPending}
-                            onClick={() => playMut.mutate(item.id)}
+                            disabled={starting}
+                            onClick={() => play(item.id)}
                           >
-                            ▶ Play
+                            {label('▶ Play', item.id)}
                           </Button>
                         </div>
                       </div>

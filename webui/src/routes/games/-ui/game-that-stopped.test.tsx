@@ -117,7 +117,7 @@ describe('a game that stopped by itself', () => {
     await waitFor(() => expect(history.location.pathname).toBe('/games/play/again'));
     expect(start).toHaveBeenCalledWith(
       { game_id: 5, client_kind: 'desktop', instant_resume: true },
-      { again: true },
+      expect.objectContaining({ again: true }),
     );
     await waitFor(() => expect(screen.queryByText('The game stopped')).toBeNull());
   });
@@ -141,11 +141,33 @@ describe('a game that stopped by itself', () => {
     expect(start).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Start it again' }));
     await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
-    expect(start.mock.lastCall?.[1]).toEqual({ again: true });
+    expect(start.mock.lastCall?.[1]).toMatchObject({ again: true });
     await waitFor(() => expect(screen.queryByText('The game stopped')).toBeNull());
     expect(await screen.findByRole('button', { name: 'Save #1' })).toBeVisible();
     // reloading the page doesn't open the one that's over
     expect(history.location.search).toBe('');
+  });
+
+  it('a press before the server is back says it is waiting for it', async () => {
+    mockGames().mockImplementation((_body, more) => {
+      more?.onAway?.(true);
+      return new Promise(() => undefined);
+    });
+    open('/player/games/play/5?session=old');
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start it again' }, { timeout: 5000 }),
+    );
+    expect(await screen.findByText('Waiting for SoulSync to come back…')).toBeVisible();
+  });
+
+  it('with nobody there it says so, and offers no settings to open', async () => {
+    mockGames().mockRestore();
+    server.use(http.post('*/api/games/sessions/start', () => HttpResponse.error()));
+    open('/player/games/play/5');
+    expect(await screen.findByText("Can't reach SoulSync.", {}, { timeout: 5000 })).toBeVisible();
+    expect(screen.getByText("The game couldn't start")).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: /BIOS Settings/ })).toBeNull();
   });
 
   it("a game that didn't start says why and can be tried again", async () => {
@@ -164,6 +186,7 @@ describe('a game that stopped by itself', () => {
     open('/player/games/play/5');
     expect(await screen.findByText("The game couldn't start", {}, { timeout: 5000 })).toBeVisible();
     expect(screen.getByText(/didn't start within 60 s/)).toBeVisible();
+    expect(screen.getByRole('link', { name: /BIOS Settings/ })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('heading', { name: 'Star Fox (USA)' })).toBeVisible();
     expect(tries).toBe(2);

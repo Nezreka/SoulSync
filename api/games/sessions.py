@@ -392,17 +392,21 @@ def register_routes(bp):
     @device_playback
     @signed_in
     def games_session_park(session_id: str):
-        from . import get_games_library, setup_gate
+        from . import get_games_library, json_object_body, setup_gate
 
         lib = get_games_library()
         gate = setup_gate(lib)
         if gate is not None:
             return gate
+        body, err = json_object_body()
+        if err is not None:
+            return err
         denied = _control_denied(lib, session_id)
         if denied is not None:
             return denied
         try:
-            return jsonify({"session": public_session(lib.sessions.pause_or_park(session_id, park=True))})
+            return jsonify({"session": public_session(lib.sessions.pause_or_park(
+                session_id, park=True, left_early=body.get("left_early") is True))})
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
 
