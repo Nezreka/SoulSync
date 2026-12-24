@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from contextlib import closing
 from types import SimpleNamespace
@@ -400,6 +401,45 @@ def test_a_lock_on_something_else_does_not_stop_it(lib):
 def test_a_file_that_just_changed_is_left_alone(lib):
     os.utime(lib.path, None)
     _left_alone(lib, 'in_progress')
+
+
+def test_navidrome_finds_a_file_that_just_moved_before_it_is_filled(lib, monkeypatch):
+    """#2978: asked before the file's lock is taken, and planned again after a wait"""
+    from core.library import server_look
+    from core.metadata.common import get_file_lock
+    observe(lib)
+    asked, plans = [], []
+    plan_file = tag_fill.plan_file
+    monkeypatch.setattr(tag_fill, 'plan_file', lambda *a, **k: plans.append(1) or plan_file(*a, **k))
+
+    def before_tags(paths, **_how):
+        free = []
+
+        def somebody_else():
+            lock = get_file_lock(str(paths[0]))
+            free.append(lock.acquire(blocking=False))
+            if free[0]:
+                lock.release()
+        thread = threading.Thread(target=somebody_else)
+        thread.start()
+        thread.join(5)
+        asked.append(free[0])
+        return True if len(asked) == 1 else None
+
+    monkeypatch.setattr(server_look, 'before_tags', before_tags)
+    done = tag_fill.fill_file(lib.db, 1, mode='fill', config=lib.config)
+    assert done.get('written'), done
+    assert asked[0] is True and len(plans) == 2
+
+
+def test_an_import_fills_its_own_files_without_asking_navidrome(lib, monkeypatch):
+    """#2978: they are new to it, and a download must not wait for a scan"""
+    from core.library import server_look
+    from core.library2.validation import fill_known_blanks
+    asked = []
+    monkeypatch.setattr(server_look, 'before_tags', lambda paths, **_how: asked.append(paths))
+    assert fill_known_blanks(lib.db, [1], config=lib.config) == 1
+    assert asked == []
 
 
 def test_a_file_another_writer_holds_is_left_alone(lib):

@@ -356,8 +356,9 @@ def save_audio_file(audio_file: Any, symbols: Any) -> bool:
     if path and _locked_against_tag_writes(path):
         return False
     if path:
-        # the folder watcher leaves a file SoulSync is retagging alone
-        from core.library import own_writes
+        # the folder watcher leaves a file SoulSync is retagging alone, and
+        # Navidrome gets to see its new tags before it moves (#2978)
+        from core.library import own_writes, server_look
         own_writes.note(path)
     if not path or not os.path.isfile(path):
         _raw_audio_save(audio_file, symbols)
@@ -398,6 +399,7 @@ def save_audio_file(audio_file: Any, symbols: Any) -> bool:
             raise _AudioIntegrityError("audio stream changed")
 
         os.replace(tmp, path)                 # atomic swap — original safe until here
+        server_look.tagged(path)
         return True
     except _AudioIntegrityError as bad:
         # The write produced a corrupt file. Abort — original untouched, no
@@ -448,6 +450,7 @@ def save_audio_file(audio_file: Any, symbols: Any) -> bool:
             hint = permission_hint(path)
             logger.error("[Atomic Save] cannot write %s: %s", path, hint)
             raise PermissionError(denied.errno or 13, f"Permission denied. {hint}", path) from denied
+        server_look.tagged(path)
         return True
 
 

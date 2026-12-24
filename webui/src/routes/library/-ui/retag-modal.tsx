@@ -345,7 +345,9 @@ export function RetagModal({
           await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
           return;
         }
-        setMessage(`Writing tags… ${state.current}/${state.total}`);
+        setMessage(
+          state.waiting ? `${state.waiting}…` : `Writing tags… ${state.current}/${state.total}`,
+        );
         await new Promise((res) => setTimeout(res, 1000));
       }
       throw new Error('Timed out waiting for the tag writer');

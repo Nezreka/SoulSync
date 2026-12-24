@@ -1730,6 +1730,7 @@ export function FindingsSurface({
     <div className="repair-findings-bulk running" id="repair-findings-bulk">
       <span className="repair-bulk-count" id="repair-bulk-count">
         Fixing {bulkRun.done} / {bulkRun.total}&hellip;
+        {bulkRun.waiting ? ` ${bulkRun.waiting}.` : ''}
       </span>
       <button
         className="btn btn--sm btn--secondary"

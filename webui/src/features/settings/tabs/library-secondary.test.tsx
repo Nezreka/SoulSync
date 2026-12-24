@@ -8,7 +8,12 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createSettingsStore, type SettingsPayload, type SettingsStore } from '../settings-store';
-import { SecondaryLibrary, secondaryValues, withSecondaryFolder } from './library-secondary';
+import {
+  moveAlbums,
+  SecondaryLibrary,
+  secondaryValues,
+  withSecondaryFolder,
+} from './library-secondary';
 
 type Shell = Window & Record<string, unknown>;
 const shell = window as unknown as Shell;
@@ -195,6 +200,32 @@ describe('the card', () => {
       { apply: false },
       { apply: true, album_ids: [1] },
       undefined,
+    ]);
+  });
+
+  it('says what a move waits for before the first album (#2978)', async () => {
+    const jobs = [
+      {
+        state: 'running',
+        done: 0,
+        total: 3,
+        waiting: 'Waiting for Navidrome to read the new tags',
+      },
+      { state: 'running', done: 1, total: 3, waiting: null },
+      { state: 'done', result: { moved: 3 } },
+    ];
+    stubFetch({
+      '/api/secondary-library/move': (body: unknown) => ({
+        success: true,
+        job: body === undefined ? jobs.shift() : { state: 'running', done: 0, total: 3 },
+      }),
+    });
+    const said: string[] = [];
+    await moveAlbums({ album_ids: [1, 2, 3] }, (say) => said.push(say));
+    expect(said).toEqual([
+      'Moving: 0 of 3 done.',
+      'Waiting for Navidrome to read the new tags…',
+      'Moving: 1 of 3 done.',
     ]);
   });
 

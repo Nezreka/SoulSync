@@ -543,6 +543,12 @@ class ReorganizeQueue:
                     self._persist(item)
                 continue
 
+            if summary.get('status') == 'stopped':
+                # the server goes down while files of this album still waited to
+                # move (#2978). its saved row stays, so the next start does them
+                logger.info(f"[Queue] '{item.album_title}' waits for the next start")
+                break
+
             with self._cond:
                 item.moved = int(summary.get('moved', 0))
                 item.skipped = int(summary.get('skipped', 0))

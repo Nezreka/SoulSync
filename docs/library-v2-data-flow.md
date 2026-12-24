@@ -233,6 +233,7 @@ search for the kernel. The ones that exist:
 | does this file's stored snapshot differ from the catalogue? | `core/library2/retag.stored_differences` |
 | what do a file's tags say, without opening it? | `core/library2/tag_cache.stored_snapshot` |
 | where does the release place this track? | `core/repair_jobs/track_number_repair.release_numbering` |
+| may this file move, or get new tags, right now? | `core/library/server_look` (`before_move`, `before_tags`, asked once for all files of a job). Navidrome follows one change between two scans, so the second one waits for a scan (#2978). Whoever writes or moves a file says so (`tagged`, `moved`) |
 
 A kernel takes what the caller knows as arguments (evidence, names the context
 vouches for, lookups) and returns a decision with the step that made it. Each
@@ -416,6 +417,9 @@ ones nobody has yet.
       for an approved finding, `RepairWorker.request_projection` for a live
       run) and finds its cases in the catalogue and the stored tag snapshots,
       not by opening every file.
+- [ ] Does it move files, or write tags into files that may just have moved? It
+      asks `server_look` first, for all of them at once and before it takes a
+      file's lock, and plans again after a wait.
 - [ ] A new job: is it in every manifest of `core/repair_jobs/__init__.py`
       (data basis, effects, lock scope), with the effects it really has?
 - [ ] Is the projection optional, scoped, lock-aware and retryable?

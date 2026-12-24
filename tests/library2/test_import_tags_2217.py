@@ -130,6 +130,22 @@ def test_a_source_credit_for_the_other_spelling_is_not_added(tmp_path):
 
 # --- (a) (b) the import fills what the library knows --------------------------
 
+def test_an_import_never_waits_for_the_media_server(library, monkeypatch):
+    """#2978: a file that just moved lets Navidrome look before it gets new
+    tags. one that was just imported isn't known there, so nothing is asked;
+    the same write asked for later does ask"""
+    from core.library import server_look
+    from core.library2.retag import write_tags
+    from core.library2.validation import fill_known_blanks
+    db, path, config = library
+    asked = []
+    monkeypatch.setattr(server_look, "before_tags", lambda paths, **k: asked.append(list(paths)))
+    assert fill_known_blanks(db, [1], config) == 1
+    assert asked == []
+    write_tags(db, [1], embed_cover=False, options={'mode': 'overwrite', 'cover_art': 'skip', 'lyrics': 'skip'})
+    assert asked == [[str(path)]]
+
+
 def test_the_import_fills_the_blank_genre_and_disc_total(library):
     from core.library2.validation import fill_known_blanks
     db, path, config = library

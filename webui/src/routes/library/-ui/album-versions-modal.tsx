@@ -435,7 +435,9 @@ export function AlbumVersionsModal({
         <div className={styles.matchResults} aria-live="polite">
           {!jobDone ? (
             <div className={styles.inlineLoading}>
-              Writing tags… {job.data ? `${job.data.current} of ${job.data.total}` : ''}
+              {job.data?.waiting
+                ? `${job.data.waiting}…`
+                : `Writing tags… ${job.data ? `${job.data.current} of ${job.data.total}` : ''}`}
             </div>
           ) : null}
           {jobDone && job.data?.error ? (

@@ -8885,6 +8885,22 @@ class RepairWorker:
             return {'result': stale_reply}
         return {'src_root': src_root, 'dst_root': dst_root}
 
+    def _fix_run_stops(self) -> bool:
+        """the bulk run this fix belongs to was stopped. a fix on its own has no run"""
+        return (threading.current_thread() is self._bulk_fix_thread
+                and (self._bulk_fix_stop_event.is_set() or bool(self.should_stop)))
+
+    def _fix_run_says(self, words: Optional[str]) -> None:
+        """what the bulk run this fix belongs to waits for. None: nothing any more"""
+        if threading.current_thread() is self._bulk_fix_thread:
+            self._bulk_fix_state['waiting'] = words
+
+    def _files_move_last(self, ids: List[int], types: Optional[Dict[int, str]] = None) -> List[int]:
+        """#2978: a run that writes tags and moves files writes all the tags first.
+        so Navidrome looks once in between, not again for every file"""
+        types = self._types_for_findings(ids) if types is None else types
+        return sorted(ids, key=lambda fid: types.get(fid) == 'path_mismatch')
+
     def _fix_path_mismatch(self, entity_type, entity_id, file_path, details):
         """Move a file from its current location to the expected template path."""
         # A `path_mismatch` names a catalogue row, so it earns the same
@@ -8932,6 +8948,21 @@ class RepairWorker:
         checked = self._path_mismatch_check(entity_id, details, src, dst)
         if checked.get('result') is not None:
             return checked['result']
+        # #2978: a file whose tags just changed and that moves too is a new song
+        # to Navidrome, without its plays: it gets to see the tags first
+        from core.library import path_moves, server_look
+        looked = server_look.before_move([src], say=self._fix_run_says, stop=self._fix_run_stops)
+        if looked is not None:
+            self._fix_run_says(None)
+            if not looked and (server_look.in_a_request() or self._fix_run_stops()):
+                return {'success': False, 'skipped_by_design': True, 'error': (
+                    "Navidrome is still reading this file's new tags. Moved now, the song would "
+                    'lose its plays and stars there. Try again in a minute.')}
+            # minutes may have passed, so today's plan is looked up again
+            path_moves.forget_plans()
+            checked = self._path_mismatch_check(entity_id, details, src, dst)
+            if checked.get('result') is not None:
+                return checked['result']
         src_root, dst_root = checked.get('src_root'), checked.get('dst_root')
 
         logger.info("Path mismatch fix: src=%s dst=%s", src, dst)
@@ -8952,6 +8983,7 @@ class RepairWorker:
                 shutil.move(tmp, dst)
             else:
                 shutil.move(src, dst)
+            server_look.moved(dst)
 
             # Move sidecar files (.lrc, cover art, etc.)
             src_dir = os.path.dirname(src)
@@ -9454,7 +9486,7 @@ class RepairWorker:
             other_artist_skipped = 0
             needs_you: Dict[str, int] = {}
             errors = []
-            for fid in ids_to_fix:
+            for fid in self._files_move_last(ids_to_fix):
                 try:
                     result = self.fix_finding(fid, fix_action=fix_action)
                 except Exception as e:  # noqa: BLE001
@@ -9597,6 +9629,8 @@ class RepairWorker:
                 'per_type': {},
                 # the journal batch this run's file moves went into (#2829)
                 'move_batch': None,
+                # what it waits for right now, shown beside the count (#2978)
+                'waiting': None,
             }
             # the library the ids were picked from: a thread starts without it
             # and would look for every file in the shared one
@@ -9706,6 +9740,7 @@ class RepairWorker:
     def _run_bulk_fix(self, ids: List[int], fix_action: str = None):
         state = self._bulk_fix_state
         types = self._types_for_findings(ids)
+        ids = self._files_move_last(ids, types)
         # LRCLib circuit breaker (#1879): the Lyrics Filler scan stops
         # after 5 consecutive transient unknowns; a Fix All over
         # thousands of lyrics findings must do the same instead of

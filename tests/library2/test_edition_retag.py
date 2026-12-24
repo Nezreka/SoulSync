@@ -216,6 +216,25 @@ def test_the_write_puts_the_new_edition_in_every_format_and_leaves_the_unmatched
     assert out['track_ids'] == [1, 2, 3]
 
 
+def test_navidrome_finds_files_that_just_moved_before_they_change(lib, monkeypatch):
+    """#2978: asked once, for every file, while the old tags are still in them"""
+    from core.library import server_look
+    asked, said = [], []
+
+    def before_tags(paths, say, stop):
+        say('Waiting')
+        asked.append((sorted(str(p) for p in paths), tag(lib.paths[1], 'MUSICBRAINZ_RELEASE_ID'), stop()))
+
+    monkeypatch.setattr(server_look, 'before_tags', before_tags)
+    result = preview(lib)
+    edition_retag.apply(lib.db, 1, release_token_=result['release_token'],
+                        tokens=[f['token'] for f in result['files']], config=lib.config,
+                        fetch=lib.fetch, should_stop=lambda: False, say=said.append)
+    assert asked == [(sorted(str(lib.paths[t]) for t in (1, 2, 3)), ['mb-old'], False)]
+    assert said == ['Waiting']
+    assert tag(lib.paths[1], 'MUSICBRAINZ_RELEASE_ID') == ['mb-new']
+
+
 def test_the_database_follows_so_the_tag_check_agrees(lib):
     write(lib, preview(lib))
     with closing(lib.db._get_connection()) as conn:

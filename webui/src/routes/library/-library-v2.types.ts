@@ -848,6 +848,8 @@ export interface LibraryV2JobState {
   kind: string | null;
   current: number;
   total: number;
+  /** what it waits for right now, null while it works */
+  waiting?: string | null;
   result: Record<string, number | string | null> | null;
   error: string | null;
   started_at: number | null;

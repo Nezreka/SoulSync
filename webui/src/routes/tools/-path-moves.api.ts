@@ -45,6 +45,8 @@ export interface PathMoveJob {
   action: 'undo' | 'restore' | null;
   checked: number;
   total: number;
+  /** what it waits for before the first file moves, null while it moves */
+  waiting?: string | null;
   result: Record<string, unknown> | null;
   error: string | null;
 }
