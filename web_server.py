@@ -3945,6 +3945,11 @@ def _shutdown_runtime_components():
 
     IS_SHUTTING_DOWN = True
     _download_monitor_module.IS_SHUTTING_DOWN = True
+
+    # first, whatever else takes long: the games being played keep their place
+    from core import restart_games
+    restart_games.keep()
+
     _cancel_batch_healing_timer()
 
     cleanup_monitor()
@@ -28868,6 +28873,10 @@ def start_runtime_services():
         from core.screensaver import roku_pack
         threading.Thread(target=roku_pack.refresh_until_ready, daemon=True,
                          name='city-pack-refresh').start()
+
+        # dev.py says when it's about to restart this server (Windows)
+        from core import restart_games
+        restart_games.listen()
 
         # what a profile plays, on this computer's own Discord. asleep until
         # somebody turns it on (core/playback/discord_status.py)

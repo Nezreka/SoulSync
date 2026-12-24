@@ -114,6 +114,34 @@ def streaming_session_count() -> int:
     return sum(m.streaming_count() for m in list(_MANAGERS))
 
 
+def keep_places(within: float = 7.0) -> int:
+    """the server is about to stop: every game being played keeps its place,
+    all at once (a big console's takes seconds), and its host is put away. the
+    sessions stay as they are in the database: the next server ends them and
+    says why, and their players go on from there. how many were kept; a second
+    caller waits for the first"""
+    with _keeping:
+        until = time.monotonic() + within
+        kept: list[str] = []
+        running = [(manager, sid) for manager in list(_MANAGERS) for sid in manager.stop_starting()]
+        started = []
+        for manager, sid in running:
+            t = threading.Thread(target=manager.keep_and_stop, args=(sid, kept), name=f"games-keep-{sid[:8]}", daemon=True)
+            try:
+                t.start()
+                started.append(t)
+            except RuntimeError:  # python starts no threads any more while it exits: one after the other
+                manager.keep_and_stop(sid, kept)
+        for t in started:
+            t.join(max(0.0, until - time.monotonic()))
+        if running:
+            logger.info("the server is stopping: %s of %s running games kept their place", len(kept), len(running))
+        return len(kept)
+
+
+_keeping = threading.Lock()
+
+
 def _tell_governor_slow(session_id: str, emu_fps: float, target_fps: float) -> None:
     try:
         from core.background_work.governor import get_governor
@@ -124,6 +152,10 @@ def _tell_governor_slow(session_id: str, emu_fps: float, target_fps: float) -> N
     logger.info("game session %s: emulating %s of %s fps, background work held off",
                 session_id[:8], emu_fps, target_fps)
 
+
+# why a session is over whose server went away under it
+RESTARTED = "SoulSync was restarted while you were playing."
+RESTARTING = "SoulSync is restarting. Try again in a moment."
 
 CRASHED_ON_RESUME_TOAST = (
     "This game crashed twice going on from where you left off, so it started from its own save. "
@@ -291,7 +323,10 @@ class GamesSessionManager:
         # (profile, game) -> how often in a row it crashed right after going on
         # from its Instant Resume: twice, and the next start goes without
         self._resume_crashes: dict[tuple[int, int], int] = {}
+        self._stopping = False
         _MANAGERS.add(self)
+        # still marked as played from before: that server is gone
+        self._end_orphans(RESTARTED)
 
     def streaming_count(self) -> int:
         """this manager's sessions with a running, unpaused emulator"""
@@ -498,10 +533,35 @@ class GamesSessionManager:
         except Exception:  # noqa: BLE001 - the save itself is on disk either way
             logger.warning("game session %s: its battery save wasn't recorded", session_id[:8], exc_info=True)
 
-    def _end_orphans(self) -> list[str]:
+    def stop_starting(self) -> list[str]:
+        """no game starts any more; the sessions that have a host"""
+        self._stopping = True
+        with self._lock:
+            return list(self._hosts)
+
+    def keep_and_stop(self, session_id: str, kept: list[str]) -> None:
+        """one game put away for keep_places: into ``kept`` when its place is"""
+        try:
+            sess, host = self.get_session(session_id), self.get_host(session_id)
+            if sess is None or host is None:
+                return
+            if self._stop_game(sess, host, "Instant Resume") is not None:
+                kept.append(session_id)
+            self._remember_why(session_id, RESTARTED)
+        except Exception:
+            logger.exception("game session %s: its place wasn't kept", session_id[:8])
+
+    def _remember_why(self, session_id: str, why: str) -> None:
+        self._died[session_id] = why
+        for old in list(self._died)[:-20]:
+            self._died.pop(old, None)
+
+    def _end_orphans(self, why: str | None = None) -> list[str]:
         """sessions marked playing or paused with no host behind them (the
         server restarted, or the host is gone) aren't running: they end, so
         they stop counting against the concurrent-session cap"""
+        if self._stopping:
+            return []  # keep_places leaves its own for the next server
         with self.db.connect() as conn:
             rows = conn.execute(
                 "SELECT id FROM game_sessions WHERE state IN ('playing', 'paused')"
@@ -517,6 +577,8 @@ class GamesSessionManager:
             if orphans:
                 conn.commit()
         for sid in orphans:
+            if why:
+                self._remember_why(sid, why)
             self._forget(sid)
             logger.info("game session %s had no host behind it (server restart?): ended", sid[:8])
         return orphans
@@ -533,9 +595,7 @@ class GamesSessionManager:
                 game = (int(sess["host_profile_id"]), int(sess["game_id"]))
                 soon = time.monotonic() - host.resumed_at < CRASHED_ON_RESUME_S
                 self._resume_crashes[game] = self._resume_crashes.get(game, 0) + 1 if soon else 0
-            self._died[sid] = host.why_unavailable()
-            for old in list(self._died)[:-20]:
-                self._died.pop(old, None)
+            self._remember_why(sid, host.why_unavailable())
             self._note_sram(sid)
             self._forget(sid)
             host.stop()  # its folder of picture segments
@@ -670,6 +730,8 @@ class GamesSessionManager:
         already has running returns that session (a double click, a page that
         mounted twice, or a second tab), instead of a second emulator taking
         the other concurrent-session slot."""
+        if self._stopping:
+            raise GameDidNotStartError(RESTARTING)
         self._unpack_first(int(game_id), int(host_profile_id))
         with self._game_locks.setdefault(int(game_id), threading.RLock()):
             self._end_orphans()
@@ -1317,6 +1379,15 @@ class GamesSessionManager:
         self._resume_crashes.pop((profile_id, game_id), None)
         return int(state["id"])
 
+    def _stop_game(self, sess: dict[str, Any], host: EmuHostHandle, label: str) -> int | None:
+        """the game stops, its place and its save kept first: that place's id"""
+        host.pause()
+        place = self._keep_place(sess, host, label)
+        host.stop()
+        self._note_sram(sess["id"], place)
+        self._forget(sess["id"])
+        return place
+
     def pause_or_park(self, session_id: str, *, park: bool = False) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
@@ -1353,14 +1424,7 @@ class GamesSessionManager:
         if sess is None:
             raise ValueError("session not found")
         host = self.get_host(session_id)
-        place = None
-        if host is not None:
-            host.pause()
-            place = self._keep_place(sess, host, "Session End Resume")
-            host.stop()
-            self._note_sram(session_id, place)
-            self._forget(session_id)
-
+        place = self._stop_game(sess, host, "Session End Resume") if host is not None else None
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP, "

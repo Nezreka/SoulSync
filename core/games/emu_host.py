@@ -839,6 +839,9 @@ def spawn_emu_host(
                     cwd=str(work_dir),
                     # no console window flashing up on a Windows server
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    # Ctrl+C in the server's terminal is the server's: it puts
+                    # its games away itself (sessions.keep_places)
+                    start_new_session=os.name != "nt",
                 )
             except OSError as exc:
                 logger.warning("Could not spawn native emu-host (%s); using control handle", exc)

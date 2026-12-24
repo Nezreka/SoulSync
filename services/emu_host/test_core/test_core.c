@@ -13,6 +13,7 @@
 #include <windows.h>
 #else
 #include <pthread.h>
+#include <unistd.h>
 #include <time.h>
 #endif
 
@@ -207,7 +208,16 @@ bool retro_load_game(const struct retro_game_info *game) {
     return true;
 }
 
-void retro_unload_game(void) {}
+void retro_unload_game(void) {
+    /* a core whose threads don't stop never gets out of here (Dolphin) */
+    while (getenv("SOULSYNC_TEST_CORE_NEVER_UNLOADS")) {
+#ifdef _WIN32
+        Sleep(1000);
+#else
+        sleep(1);
+#endif
+    }
+}
 
 void retro_get_system_av_info(struct retro_system_av_info *info) {
     info->geometry.base_width   = FB_W;
