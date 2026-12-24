@@ -56,7 +56,10 @@ def record_filed_release(conn, album_id: Any, context: Any) -> None:
     catalogue alone cannot reproduce that -- it keeps one ``album_type`` and
     neither the source nor the lock -- so a reorganize would re-judge the
     release and move it. Secondary types (Live, Soundtrack, ...) fill an empty
-    ``secondary_types`` so ``$atypes`` keeps its labels. Never raises.
+    ``secondary_types`` so ``$atypes`` keeps its labels. Its date and artists
+    are for the next song of it while the source is down
+    (``release_credit.known_release``): a song that names neither leaves them.
+    Never raises.
     """
     filed = context.get(FILED_RELEASE_KEY) if isinstance(context, dict) else None
     if not album_id or not isinstance(filed, dict) or not filed.get("type"):
@@ -69,6 +72,11 @@ def record_filed_release(conn, album_id: Any, context: Any) -> None:
             "locked": bool(filed.get("locked")),
             "disambiguation": str(filed.get("disambiguation") or "").strip(),
         }
+        before = conn.execute("SELECT CASE WHEN json_valid(filed_release) THEN filed_release END"
+                              " FROM lib2_albums WHERE id=?", (int(album_id),)).fetchone()
+        before = json.loads(before[0] or "{}") if before else {}
+        payload.update({key: said for key in ("release_date", "artists")
+                        if (said := filed.get(key) or before.get(key))})
         conn.execute("UPDATE lib2_albums SET filed_release=? WHERE id=?",
                      (json.dumps(payload), int(album_id)))
         secondary = [str(v) for v in (filed.get("secondary_types") or []) if v]

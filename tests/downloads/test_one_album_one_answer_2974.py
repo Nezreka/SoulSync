@@ -30,6 +30,7 @@ from core.imports.context import (
     normalize_import_context,
 )
 from core.library2 import release_credit
+from core.library2.reorganize_plan import record_filed_release
 from core.metadata import source as tags
 from core.runtime_state import download_batches, download_tasks, matched_downloads_context
 from core.wishlist.payloads import ensure_wishlist_track_format
@@ -37,6 +38,7 @@ from tests.credit_knowledge_fakes import knowledge
 from tests.downloads import test_downloads_candidates as transfer
 from tests.downloads import test_downloads_master as batch
 from tests.downloads import test_downloads_staging as local_files
+from tests.lib2_seed import track as lib2_track
 from tests.support.catalogue_seed import seed_library_track
 
 ALBUM_ID, DELUXE_ID = "121100152", "121100999"
@@ -144,9 +146,14 @@ class _Config:
 
 def _filed(monkeypatch, tmp_path, context, mode="first"):
     """(folder and file, album artist tag, every album artist, album tag)"""
-    context = normalize_import_context(copy.deepcopy(context))
+    return _file(monkeypatch, tmp_path, normalize_import_context(copy.deepcopy(context)), mode)
+
+
+def _file(monkeypatch, tmp_path, context, mode="first", knows=None):
+    """the same with the caller's own context: the import works on one from
+    the folder to the library, and each step leaves something on it"""
     config = _Config(tmp_path, mode)
-    knows = knowledge(is_artist=lambda n: False, is_act=lambda n: False)
+    knows = knows or knowledge(is_artist=lambda n: False, is_act=lambda n: False)
     monkeypatch.setattr(import_paths, "_get_config_manager", lambda: config)
     monkeypatch.setattr(import_paths, "_get_album_tracks_for_source", lambda *a: None)
     monkeypatch.setattr(import_paths, "credit_knowledge", knows)
@@ -159,10 +166,10 @@ def _filed(monkeypatch, tmp_path, context, mode="first"):
     album = {"is_album": True, "album_name": get_import_context_album(context)["name"],
              "track_number": 1, "disc_number": 1}
     path, _ = import_paths.build_final_path_for_track(
-        copy.deepcopy(context), artist, dict(album), ".flac", create_dirs=False)
+        context, artist, dict(album), ".flac", create_dirs=False)
     with patch.object(tags, "get_config_manager", return_value=config), \
             patch.object(tags, "credit_knowledge", knows):
-        written = tags.extract_source_metadata(copy.deepcopy(context), artist, dict(album))
+        written = tags.extract_source_metadata(context, artist, dict(album))
     return (os.path.relpath(path, tmp_path), written["album_artist"],
             written["_album_artists_list"], written["album"])
 
@@ -337,6 +344,36 @@ def test_nobody_knows_the_album_and_the_singer_stands_in(monkeypatch, tmp_path, 
 def test_only_this_very_release_answers(monkeypatch, tmp_path, no_answer, library, held):
     _holds(library, **held)
     assert _down(monkeypatch, tmp_path, library, _album(None))[1] == SINGER
+
+
+@pytest.mark.parametrize("listed, answer", [
+    ([(FIRST, SONG, SINGER)], FIRST),
+    ([(FIRST, "The River Song", SINGER)], SINGER),
+    ([(FIRST, SONG, "Aurora")], SINGER),
+    ([(FIRST, SONG, SINGER), ("Reel Karaoke Crew", SONG, SINGER)], SINGER),
+], ids=["its song", "another song", "another singer", "two it could be"])
+def test_an_album_from_another_service_is_known_by_its_song(
+        monkeypatch, tmp_path, no_answer, library, listed, answer):
+    _holds(library, provider="spotify", release_id="4GqzRMuPrvYLTlfuTn3G5I", credit=None)
+    with library._get_connection() as conn:
+        for artist, song, singer in listed:
+            lib2_track(conn, artist, TITLE, song, owned=False, credit=singer)
+        conn.commit()
+    assert _down(monkeypatch, tmp_path, library, _album(None))[1] == answer
+
+
+@pytest.mark.parametrize("artist, everyone", [(FIRST, [FIRST, SECOND]), ("Idina Menzel", ["Idina Menzel"])])
+def test_the_last_download_of_it_says_the_rest(library, artist, everyone):
+    """until the album moves to somebody else"""
+    album = _holds(library, artist=artist, credit=[], release_date=None, expected_track_count=None)
+    with library._get_connection() as conn:
+        filed = {"type": "album", "total_tracks": 11}
+        record_filed_release(conn, album, {"_filed_release": {
+            **filed, "release_date": "2019-11-15", "artists": [FIRST, SECOND]}})
+        record_filed_release(conn, album, {"_filed_release": {**filed, "release_date": "", "artists": []}})
+        known = release_credit.known_release(conn, "deezer", ALBUM_ID, TITLE)
+    assert [a["name"] for a in known["artists"]] == everyone
+    assert (known["release_date"], known["total_tracks"]) == ("2019-11-15", 11)
 
 
 def test_an_id_a_search_left_on_a_row_proves_nothing(monkeypatch, tmp_path, no_answer, library):
