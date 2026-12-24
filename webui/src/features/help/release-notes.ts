@@ -101,20 +101,23 @@ export const RELEASES: Release[] = [
       "Every download is checked for damage in any format, a longer file AcoustID can't confirm tries the next one (#2870), and songs AcoustID has never heard of can skip Review (#2963, off by default).",
       'Force download really replaces the file, an upgrade has to be a real one (#2957), your own torrents are left alone, and WavPack and DSD are found and imported. An album downloads as one ZIP.',
       'Jackett beside Prowlarr (#2860), indexers ranked the way Prowlarr ranks them (#2858), yt-dlp that can keep itself up to date, and better Soulseek searches (#2885, #2958, #2971).',
-      'The converter reads facts instead of guessing: burned-in subtitles, HDR to SDR, Dolby Vision, surround and bitrate limits (#2851, #2863, #2873).',
+      'The converter reads facts instead of guessing: burned-in subtitles, HDR to SDR, Dolby Vision, surround and bitrate limits (#2851, #2863, #2873). HEVC stays HEVC to the end of a film.',
+      'Volume from 0 to 150% on a TV, a phone and a Roku, its own for video and for music. Dolby and DTS stay untouched at 100%. And with two copies of a film, you see the languages and subtitles of the one that plays.',
       "Season packs in another TMDB order (#2861), pack names and extras (#2857, #2862), files converted in place (#2864), and an episode whose import fails isn't downloaded again every hour (#2838).",
       "Collection Studio has groups, a list view, filters and the server's own order (#2912, #2913, #2942), shows progress while adopting (#2939) and reviews a Kometa setup from its config.yml (#2910, #2943).",
       'Make channels from exactly the shows, seasons, films and YouTube channels you pick, and holiday channels come and go by themselves.',
       'Remote play: pair a PC with Sunshine or Apollo, a PS5 or a PS4 and play it from the Games page, a TV or a phone (#2892 to #2894, #2909 to #2918).',
+      'A PC streams in up to 4K with HDR and surround sound, a PS5 in HDR, both start quicker (#2995), and a PlayStation controller can be one on a PC, with its touchpad, motion and light (#2999). Update the bridge in Settings > Library > Emulation & BIOS.',
       "Every game keeps its own save and memory card (#2977, #2986), backups hold the games and everyone's saves (#2983), and a restart or a shutdown keeps every player's place (#2984, #2985, #2988, #2989).",
       'Several versions of an emulator side by side with settings per game, co-op on one profile (#2981), and the whole games side reviewed: Super Nintendo games start again, PlayStation sticks and rumble work, and lists load faster (#2970, #2976).',
       'Music only is one switch in Customize, or SOULSYNC_MUSIC_ONLY=1: nothing of movies, audiobooks, podcasts and games runs or shows (#2973).',
       'A shorter menu with one place for each job and Undo on many of them, thanks to @LightD31 (#2933). Setup keeps passwords when you go back a step (#2859, #2872), and the library upgrade shows its progress in the bell.',
       'Admins by OIDC group when they sign in, thanks to @crossingdawn007 (#2903), and more pages in Russian thanks to @fenihx (#2919, #2920, #2934, #2967, #2969, #2990, #2992).',
       'Memory goes back to the system: 575 MB kept by a busy server became 51 (#2936), ext.to searches share one browser, and what a killed server left running is ended (#2980).',
+      'Search stays quick while the library updates (76 s became 1.5 next to a busy server), and the video side keeps its database open, so clicking around takes about half as long (#2998).',
       'Big libraries: big reads next to busy threads went from 239 s to 0.8 s (#2816, #2649), a quality profile saves without locking the database (#2937), the duplicate review needs a fifth of the memory, thanks to @DCFrost (#2987), and @rogerr90 kept going on repairs, the Wishlist and MusicBrainz (#2895 to #2902, #2904 to #2908, #2926 to #2928, #2968).',
       "Music apps: songs start in every app again, thanks to @akshaytheflash (#2996), radio, links and search pages for artists you don't own (#2866, #2867, #2883, #2889), hearts under the artist's real name (#2868), missing pictures (#2887) and your own play counts.",
-      'Fixes across #2838 to #2997: Wrong song no longer blocks the right copy (#2865), one wish no longer brings the whole album (#2782), Full cleanup leaves quarantine alone (#2848), Seerr declines take the wish back (#2922), New Release Found says which release (#2932), and Telegram sends the cover (#2941).',
+      'Fixes across #2838 to #2999: Wrong song no longer blocks the right copy (#2865), one wish no longer brings the whole album (#2782), Full cleanup leaves quarantine alone (#2848), Seerr declines take the wish back (#2922), New Release Found says which release (#2932), and Telegram sends the cover (#2941).',
     ],
     items: [
       {
@@ -174,7 +177,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Your PC and PS5 on any screen',
         icon: 'play',
-        desc: 'Pair a PC, a PS5 or a PS4 and play it from the Games page, a TV or a phone.',
+        desc: 'Pair a PC, a PS5 or a PS4 and play it from the Games page, a TV or a phone, a PC in up to 4K with HDR (#2995).',
         page: 'games-dashboard',
       },
       {
@@ -210,7 +213,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'Thanks to @rogerr90, @kytmanov, @fenihx, @nick2000713, @LightD31, @DCFrost, @yolo-wuyou, @crossingdawn007, @chaitanya-y20 and @akshaytheflash, and to everyone who reported (#2838 to #2997).',
+        desc: 'Thanks to @rogerr90, @kytmanov, @fenihx, @nick2000713, @LightD31, @DCFrost, @yolo-wuyou, @crossingdawn007, @chaitanya-y20 and @akshaytheflash, and to everyone who reported (#2838 to #2999).',
         page: 'tools',
       },
     ],

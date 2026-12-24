@@ -232,6 +232,20 @@ Opus files get their gain as R128 tags (RFC 7845), which Opus players read; olde
 
 **The sidebar player levels too.** **Volume levelling** in its settings plays every song at the gain your library measured, with the target you set above. **Compression** beside it is a different thing: it evens out the quiet and loud parts inside a song, handy late at night, and it's off until you turn it on.
 
+## Volume on a TV, a phone and a Roku
+
+The volume goes from 0 to **150%**, for the quiet film at night and the loud room at noon. Video and music each keep their own, on that device.
+
+- **The app on a TV**: **Audio & Subs** while a video plays, **More**, **Volume** while music does. Left and right change it, OK mutes and brings the sound back.
+- **The app on a phone**: **Audio & Subs** while a video plays, **EQ** while music does.
+- **Roku**: **Audio** while something plays. It's the first row.
+
+100% is the file's own sound. Above it, loud moments are eased off before they'd distort. Dolby and DTS go to your receiver or soundbar as they are at 100%, and no app can turn them up or down on the way. So at any other volume your server sends the sound converted and leaves the picture alone, and back at 100% it's the original again. A change like that takes a few seconds.
+
+A Roku lets an app mute, and nothing else. There your server makes the sound at the volume you pick: about three seconds for a film, under a second for a song. Live TV from a tuner and podcasts can only be muted on a Roku.
+
+A mute ends when you close the player. While it lasts, the small player says **Muted**.
+
 ## Headphones or speakers
 
 **The headphones button** by the volume in \`/player\`, and **Output** in the sidebar player's settings, pick what this browser plays through. One choice counts for both and is kept for your next visit. Unplug the headphones and the default plays, plug them in again and it goes back. The equalizer in \`/player\` remembers which profile each one was last heard with. It needs https (or localhost) and a browser that can do it, else it isn't shown; Chrome may ask for the microphone first, that's how it names your outputs.

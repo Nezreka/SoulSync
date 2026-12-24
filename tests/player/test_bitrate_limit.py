@@ -72,6 +72,17 @@ def test_a_file_over_the_limit_plays_converted_under_it(play):
     assert (p.copy_video, p.cap, p.height) == (False, "8M", 1080)
 
 
+def test_a_copy_that_has_to_be_converted_partway_stays_under_the_limit_too(play, monkeypatch):
+    monkeypatch.setattr(PS, "_hevc_encoder", lambda: (True, True, "nvenc"))
+    play.state["source"] = _file(play.tmp, 5, video_codec="hevc")
+    play.state["limit"] = 8000
+    device = "?vout=hevc&containers=ts&codecs=h264,hevc&acodecs=aac"
+    p = play.plan(query=device)
+    assert p.copy_video and (p.instead.out_codec, p.instead.cap) == ("hevc", "8000k")
+    at_home = play.plan(HOME, query=device)
+    assert at_home.copy_video and at_home.instead.cap == "20M", "HEVC's own ceiling"
+
+
 def test_at_home_and_under_the_limit_the_file_plays_as_it_is(play):
     play.state["limit"] = 8000
     assert play(env=HOME)["url"] == "/api/player/stream/movie/5"

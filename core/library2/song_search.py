@@ -11,9 +11,16 @@ it on indexes with stored ``*_norm`` columns; this is the catalogue's version:
   ASCII, ``normalize_for_comparison`` otherwise) and kept in its own column, so
   the index answers the same rows the query did.
 - SQL-only triggers mark a track dirty when its title, credit, album or
-  album artist changes. A search answers dirty tracks live through
-  ``_fold_sql``, so it is exact before the index catches up and never writes.
-- The index is filled once in the background and caught up after searches.
+  album artist really changes: a library update writes the same values again,
+  ninety songs a second, and marking those left 30,000 tracks to fold live in
+  every search. A search answers dirty tracks live, so it is exact before the
+  index catches up and never writes.
+- The index is filled once in the background and caught up after searches and
+  library updates.
+- Nothing here calls python once per row, or hands rows over one by one: each
+  of those waits for python's lock, up to 5 ms when another thread is busy,
+  and a search during a library update took 41 s that way (dec 24 2026).
+  Names go over in one piece (``_in_one``) and are folded in python.
   Until it is filled, or for a query it cannot serve exactly (under three
   characters, or holding a LIKE wildcard), ``matching_ids`` returns None and
   the caller runs its original query.
@@ -24,8 +31,10 @@ song count can be cached exactly.
 
 from __future__ import annotations
 
+import json
 import threading
-from typing import Any, List, Optional
+import time
+from typing import Any, Dict, List, Optional, Sequence
 
 from utils.logging_config import get_logger
 
@@ -35,7 +44,14 @@ TABLE = "lib2_song_search"
 _COLUMNS = ("title", "track_artist", "artist")
 _DIRTY = "lib2_song_search_dirty"
 _STATE = "lib2_song_search_state"
-_BATCH = 2000
+# a batch is one hold of the write lock; the pause lets other writers in between
+_BATCH = 1000
+_PAUSE_SECONDS = 0.05
+
+
+def _changed(*cols: str) -> str:
+    return " OR ".join(f"NEW.{c} IS NOT OLD.{c}" for c in cols)
+
 
 _DIRTY_TRIGGERS = (
     f"""CREATE TRIGGER IF NOT EXISTS trg_lib2_song_search_track_insert
@@ -43,28 +59,45 @@ _DIRTY_TRIGGERS = (
         BEGIN INSERT OR IGNORE INTO {_DIRTY}(track_id) VALUES (NEW.id); END""",
     f"""CREATE TRIGGER IF NOT EXISTS trg_lib2_song_search_track_update
         AFTER UPDATE OF title, track_artist, album_id ON lib2_tracks
+        WHEN {_changed('title', 'track_artist', 'album_id')}
         BEGIN INSERT OR IGNORE INTO {_DIRTY}(track_id) VALUES (NEW.id); END""",
     f"""CREATE TRIGGER IF NOT EXISTS trg_lib2_song_search_track_delete
         AFTER DELETE ON lib2_tracks
         BEGIN INSERT OR IGNORE INTO {_DIRTY}(track_id) VALUES (OLD.id); END""",
     f"""CREATE TRIGGER IF NOT EXISTS trg_lib2_song_search_album_artist
         AFTER UPDATE OF primary_artist_id ON lib2_albums
+        WHEN {_changed('primary_artist_id')}
         BEGIN INSERT OR IGNORE INTO {_DIRTY}(track_id)
               SELECT id FROM lib2_tracks WHERE album_id = NEW.id; END""",
     f"""CREATE TRIGGER IF NOT EXISTS trg_lib2_song_search_artist_name
         AFTER UPDATE OF name ON lib2_artists
+        WHEN {_changed('name')}
         BEGIN INSERT OR IGNORE INTO {_DIRTY}(track_id)
               SELECT t.id FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id
                WHERE al.primary_artist_id = NEW.id; END""",
 )
 
+_COUNT_COLUMNS = ("path", "file_state", "owner_profile_id", "track_id")
 _COUNT_TRIGGERS = tuple(
     f"""CREATE TRIGGER IF NOT EXISTS trg_lib2_song_count_{name}
-        AFTER {event} ON lib2_track_files
+        AFTER {event} ON lib2_track_files{when}
         BEGIN UPDATE {_STATE} SET files_version = files_version + 1 WHERE id = 1; END"""
-    for name, event in (("insert", "INSERT"), ("update", "UPDATE OF path, file_state, owner_profile_id, track_id"),
-                        ("delete", "DELETE"))
+    for name, event, when in (("insert", "INSERT", ""),
+                              ("update", f"UPDATE OF {', '.join(_COUNT_COLUMNS)}",
+                               f" WHEN {_changed(*_COUNT_COLUMNS)}"),
+                              ("delete", "DELETE", ""))
 )
+
+
+def _ensure_trigger(cursor: Any, sql: str) -> None:
+    """the trigger as it is written here: one kept from an older version is
+    replaced, IF NOT EXISTS alone would leave it"""
+    name = sql.split("IF NOT EXISTS ", 1)[1].split()[0]
+    kept = cursor.execute("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+                          (name,)).fetchone()
+    if kept and " ".join(str(kept[0]).split()) != " ".join(sql.replace("IF NOT EXISTS ", "", 1).split()):
+        cursor.execute(f"DROP TRIGGER IF EXISTS {name}")
+    cursor.execute(sql)
 
 
 def ensure_schema(cursor: Any) -> None:
@@ -85,7 +118,7 @@ def ensure_schema(cursor: Any) -> None:
                        "files_version INTEGER NOT NULL DEFAULT 0)")
         cursor.execute(f"INSERT OR IGNORE INTO {_STATE}(id) VALUES (1)")
         for sql in _COUNT_TRIGGERS:
-            cursor.execute(sql)
+            _ensure_trigger(cursor, sql)
         cursor.execute(f"CREATE TABLE IF NOT EXISTS {_DIRTY} (track_id INTEGER PRIMARY KEY)")
         # derived data: a table of another shape (an older layout) is dropped
         # and rebuilt rather than failing every build
@@ -96,7 +129,7 @@ def ensure_schema(cursor: Any) -> None:
         cursor.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS {TABLE} USING fts5("
                        f"{', '.join(_COLUMNS)}, tokenize='trigram', detail='none')")
         for sql in _DIRTY_TRIGGERS:
-            cursor.execute(sql)
+            _ensure_trigger(cursor, sql)
     except Exception as exc:  # noqa: BLE001
         logger.warning("songs search index unavailable, searches scan the catalogue: %s", exc)
 
@@ -106,10 +139,26 @@ def fold(value: Optional[str]) -> str:
     of printable ASCII, ``normalize_for_comparison`` for anything else."""
     if not value:
         return ""
-    if all(" " <= ch <= "~" for ch in value):
+    if value.isascii() and value.isprintable():
         return value.lower()
     from core.text.normalize import normalize_for_comparison
     return normalize_for_comparison(value) or ""
+
+
+def _in_one(conn, columns: str, rest: str, params: Any = ()) -> List[List[Any]]:
+    """``SELECT columns rest`` as a list of rows, read as one value: one step of
+    sqlite instead of one per row"""
+    row = conn.execute(f"SELECT json_group_array(json_array({columns})) {rest}", params).fetchone()
+    return json.loads(row[0]) if row and row[0] else []
+
+
+def folded_names(conn, table: str, column: str, among: Optional[Sequence[int]] = None) -> Dict[int, str]:
+    """``{id: folded}`` of every ``column`` that holds more than printable
+    ascii: the ones SQLite's own LOWER can't fold. ``among``: these ids only."""
+    some = "" if among is None else "id IN (SELECT value FROM json_each(?)) AND "
+    return {int(i): fold(v) for i, v in _in_one(
+        conn, f"id, {column}", f"FROM {table} WHERE {some}{column} GLOB '*[^ -~]*'",
+        () if among is None else (json.dumps(list(among)),))}
 
 
 def _ready(conn) -> bool:
@@ -136,49 +185,39 @@ def matching_ids(conn, folded_query: str) -> Optional[List[int]]:
         return None
     if not _ready(conn):
         return None
-    from core.library2.queries import _fold_sql
-    from core.text.normalize import normalize_for_comparison
-
-    # the dirty-track branch folds live through _fold_sql's norm_text
-    conn.create_function("norm_text", 1, lambda x: normalize_for_comparison(x) if x else "",
-                         deterministic=True)
     tokens = [t for t in folded_query.split() if t]
-    if len(tokens) > 1:
-        fts_clauses = []
-        dirty_clauses = []
-        params: dict = {}
-        for idx, tok in enumerate(tokens):
-            k = f"tok_{idx}"
-            params[k] = f"%{tok}%"
-            fts_clauses.append(f"(title LIKE :{k} OR track_artist LIKE :{k} OR artist LIKE :{k})")
-            dirty_clauses.append(
-                f"({_fold_sql('t.title')} LIKE :{k} OR {_fold_sql('t.track_artist')} LIKE :{k} OR {_fold_sql('ar.name')} LIKE :{k})"
-            )
-        fts_where = " AND ".join(fts_clauses)
-        dirty_where = " AND ".join(dirty_clauses)
-    else:
-        params = {"like": f"%{folded_query}%"}
-        fts_where = "(title LIKE :like OR track_artist LIKE :like OR artist LIKE :like)"
-        dirty_where = (
-            f"({_fold_sql('t.title')} LIKE :like OR {_fold_sql('t.track_artist')} LIKE :like"
-            f" OR {_fold_sql('ar.name')} LIKE :like)"
-        )
+    if len(tokens) < 2:
+        tokens = [folded_query]
+    params = {f"tok_{i}": f"%{tok}%" for i, tok in enumerate(tokens)}
+    where = " AND ".join(f"(title LIKE :{k} OR track_artist LIKE :{k} OR artist LIKE :{k})" for k in params)
     try:
-        rows = conn.execute(
-            f"""SELECT rowid FROM {TABLE}
-                 WHERE {fts_where}
-                   AND rowid NOT IN (SELECT track_id FROM {_DIRTY})
-                UNION
-                SELECT t.id FROM {_DIRTY} d
-                  JOIN lib2_tracks t ON t.id = d.track_id
-                  JOIN lib2_albums al ON al.id = t.album_id
-                  LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
-                 WHERE {dirty_where}""",
-            params).fetchall()
+        # the waiting tracks first: one that is caught up between the two reads
+        # is then found twice, never missed
+        waiting = _dirty_ids(conn, tokens)
+        hits = [r[0] for r in _in_one(
+            conn, "rowid", f"FROM {TABLE} WHERE {where} AND rowid NOT IN (SELECT track_id FROM {_DIRTY})", params)]
     except Exception as exc:  # noqa: BLE001 - fall back, never fail a search
         logger.debug("songs search index read failed: %s", exc)
         return None
-    return [int(r[0]) for r in rows]
+    return sorted({int(i) for i in hits}.union(waiting))
+
+
+def _dirty_ids(conn, needles: Sequence[str]) -> List[int]:
+    """Dirty tracks (index row stale or missing) that hold every one of the
+    folded ``needles`` in their title, credit or album artist, folded as they
+    are now. Read from the dirty table outward: joined the other way round
+    sqlite walked every album to find them."""
+    out = []
+    for track_id, *texts in _in_one(
+            conn, "t.id, t.title, t.track_artist, ar.name",
+            f"""FROM {_DIRTY} d
+              CROSS JOIN lib2_tracks t ON t.id = d.track_id
+              CROSS JOIN lib2_albums al ON al.id = t.album_id
+              LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id"""):
+        held = [fold(x) for x in texts]
+        if all(any(n in h for h in held) for n in needles):
+            out.append(int(track_id))
+    return out
 
 
 # fts5 keeps its own copy of every row in this table (id, then c0..c2 in the
@@ -220,23 +259,10 @@ def indexed_match_sql(id_expr: str) -> str:
             f" AND ({_match_columns('s')})))")
 
 
-def dirty_matches(conn, like: str) -> List[int]:
-    """Dirty tracks (index row stale or missing) that hold ``like``, folded
-    live through ``_fold_sql``. Read from the dirty table outward: joined the
-    other way round sqlite walked every album to find them."""
-    from core.library2.queries import _fold_sql
-
-    register_fold(conn)
-    rows = conn.execute(
-        f"""SELECT t.id FROM {_DIRTY} d
-              CROSS JOIN lib2_tracks t ON t.id = d.track_id
-              CROSS JOIN lib2_albums al ON al.id = t.album_id
-              LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
-             WHERE {_fold_sql('t.title')} LIKE :like ESCAPE '\\'
-                OR {_fold_sql('t.track_artist')} LIKE :like ESCAPE '\\'
-                OR {_fold_sql('ar.name')} LIKE :like ESCAPE '\\'""",
-        {"like": like}).fetchall()
-    return [int(r[0]) for r in rows]
+def dirty_matches(conn, folded_query: str) -> List[int]:
+    """Dirty tracks that hold the whole folded query: what ``indexed_ids``
+    leaves out."""
+    return _dirty_ids(conn, [folded_query])
 
 
 def indexed_ids(conn, folded_query: str, limit: Optional[int] = None) -> Optional[List[int]]:
@@ -252,46 +278,47 @@ def indexed_ids(conn, folded_query: str, limit: Optional[int] = None) -> Optiona
     cap = f" LIMIT {int(limit)}" if limit is not None else ""
     try:
         if len(folded_query) >= 3 and "%" not in folded_query and "_" not in folded_query:
-            rows = conn.execute(
-                f"""SELECT rowid FROM {TABLE}
+            rows = _in_one(
+                conn, "id", f"""FROM (SELECT rowid AS id FROM {TABLE}
                      WHERE (title LIKE :like OR track_artist LIKE :like OR artist LIKE :like)
-                       AND rowid NOT IN (SELECT track_id FROM {_DIRTY}){cap}""",
-                {"like": f"%{folded_query}%"}).fetchall()
+                       AND rowid NOT IN (SELECT track_id FROM {_DIRTY}){cap})""",
+                {"like": f"%{folded_query}%"})
         else:
-            rows = conn.execute(
-                f"""SELECT s.id FROM {_CONTENT} s
+            rows = _in_one(
+                conn, "id", f"""FROM (SELECT s.id FROM {_CONTENT} s
                      WHERE ({_match_columns('s')})
-                       AND s.id NOT IN (SELECT track_id FROM {_DIRTY}){cap}""",
-                {"like": like_pattern(folded_query)}).fetchall()
+                       AND s.id NOT IN (SELECT track_id FROM {_DIRTY}){cap})""",
+                {"like": like_pattern(folded_query)})
     except Exception as exc:  # noqa: BLE001 - fall back, never fail a search
         logger.debug("songs search index read failed: %s", exc)
         return None
     return [int(r[0]) for r in rows]
 
 
-def _rows_for(conn, track_ids: Optional[List[int]]):
-    sql = ("SELECT t.id, t.title, t.track_artist, ar.name FROM lib2_tracks t "
-           "JOIN lib2_albums al ON al.id = t.album_id "
-           "LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id")
-    if track_ids is None:
-        return conn.execute(sql).fetchall()
-    import json
-    return conn.execute(sql + " WHERE t.id IN (SELECT value FROM json_each(?))",
-                        (json.dumps(track_ids),)).fetchall()
+_ROW = "t.id, t.title, t.track_artist, ar.name"
+_ROW_FROM = ("FROM lib2_tracks t "
+             "JOIN lib2_albums al ON al.id = t.album_id "
+             "LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id")
+
+
+def _rows_for(conn, track_ids: List[int]) -> List[List[Any]]:
+    return _in_one(conn, _ROW, f"{_ROW_FROM} WHERE t.id IN (SELECT value FROM json_each(?))",
+                   (json.dumps(track_ids),))
 
 
 def _write(conn, rows) -> None:
-    conn.executemany(
-        f"INSERT INTO {TABLE}(rowid, title, track_artist, artist) VALUES (?,?,?,?)",
-        [(int(r[0]), fold(r[1]), fold(r[2]), fold(r[3])) for r in rows])
+    folded: Dict[str, List[str]] = {str(int(r[0])): [fold(x) for x in r[1:4]] for r in rows}
+    conn.execute(
+        f"INSERT INTO {TABLE}(rowid, title, track_artist, artist) "
+        "SELECT CAST(key AS INTEGER), json_extract(value, '$[0]'), json_extract(value, '$[1]'), "
+        "json_extract(value, '$[2]') FROM json_each(?)",
+        (json.dumps(folded),))
 
 
-def _rows_after(conn, last_id: int):
-    return conn.execute(
-        "SELECT t.id, t.title, t.track_artist, ar.name FROM lib2_tracks t "
-        "JOIN lib2_albums al ON al.id = t.album_id "
-        "LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
-        f"WHERE t.id > ? ORDER BY t.id LIMIT {_BATCH}", (int(last_id),)).fetchall()
+def _rows_after(conn, last_id: int) -> List[List[Any]]:
+    return _in_one(conn, "id, title, credit, artist",
+                   "FROM (SELECT t.id, t.title, t.track_artist AS credit, ar.name AS artist "
+                   f"{_ROW_FROM} WHERE t.id > ? ORDER BY t.id LIMIT {_BATCH})", (int(last_id),))
 
 
 def rebuild(database) -> bool:
@@ -319,7 +346,8 @@ def rebuild(database) -> bool:
                 return True
             _write(conn, rows)
             conn.commit()
-            last_id = int(rows[-1][0])
+            last_id = max(int(r[0]) for r in rows)
+            time.sleep(_PAUSE_SECONDS)
     except Exception as exc:  # noqa: BLE001
         if conn.in_transaction:
             conn.rollback()
@@ -338,18 +366,19 @@ def flush(database) -> int:
         conn = database._get_connection()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            ids = [int(r[0]) for r in conn.execute(
-                f"SELECT track_id FROM {_DIRTY} LIMIT {_BATCH}")]
+            ids = [int(r[0]) for r in _in_one(
+                conn, "track_id", f"FROM (SELECT track_id FROM {_DIRTY} LIMIT {_BATCH})")]
             if not ids:
                 conn.rollback()
                 return done
-            import json
             marks = json.dumps(ids)
             conn.execute(f"DELETE FROM {TABLE} WHERE rowid IN (SELECT value FROM json_each(?))", (marks,))
             _write(conn, _rows_for(conn, ids))
             conn.execute(f"DELETE FROM {_DIRTY} WHERE track_id IN (SELECT value FROM json_each(?))", (marks,))
             conn.commit()
             done += len(ids)
+            if len(ids) < _BATCH:
+                return done
         except Exception as exc:  # noqa: BLE001
             if conn.in_transaction:
                 conn.rollback()
@@ -357,6 +386,7 @@ def flush(database) -> int:
             return done
         finally:
             conn.close()
+        time.sleep(_PAUSE_SECONDS)
 
 
 _worker_lock = threading.Lock()

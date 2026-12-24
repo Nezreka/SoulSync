@@ -201,6 +201,31 @@ def test_a_long_keyframe_gap_found_later_converts_the_rest(fake_ffmpeg, monkeypa
     H.close_all()
 
 
+@pytest.mark.parametrize("gap_at", ["start", "later"])
+def test_a_copied_hevc_picture_goes_on_as_hevc_after_a_long_keyframe_gap(fake_ffmpeg, monkeypatch, gap_at):
+    ok = [gap_at == "later"]
+    monkeypatch.setattr(H, "copy_ok", lambda ff, src, seg, t0=0.0: (0.0, 0.0) if ok[0] else None)
+
+    def run(cmd, out_dir):
+        (out_dir / "seg_0.ts").write_bytes(b"copy0" if "copy" in cmd else b"conv")
+        (out_dir / "seg_1.ts").write_bytes(b"copy1" if "copy" in cmd else b"conv")
+        (out_dir / "list.csv").write_text("seg_0.ts,0,6.0\nseg_1.ts,26.0,32.0\n" if "copy" in cmd
+                                          else "seg_0.ts,0,6.0\nseg_1.ts,6.0,12.0\n")
+        return Proc(0)
+
+    fake_ffmpeg["fn"] = run
+    from dataclasses import replace
+    asked = dict(quality="original", height=1080, hevc=True, copyable=ROKU, codec_facts={"codec": "hevc"})
+    plan = replace(T.plan("hevc", "dts", **asked), instead=T.plan("hevc", "dts", **asked, recode=True))
+    nvenc = hwaccel.make("nvenc")
+    first = H.get_segment_bytes("cast:9", 0, "ffmpeg", "in.mkv", plan, enc=nvenc)
+    assert first == (b"copy0" if gap_at == "later" else b"conv")
+    assert H.get_segment_bytes("cast:9", 1, "ffmpeg", "in.mkv", plan, enc=nvenc) == b"conv"
+    last = fake_ffmpeg["runs"][-1]
+    assert "hevc_nvenc" in last and "h264_nvenc" not in last
+    H.close_all()
+
+
 def test_a_gpu_that_fails_before_the_first_segment_hands_the_cast_to_the_cpu(fake_ffmpeg, monkeypatch):
     marked = []
     monkeypatch.setattr(hwaccel, "mark_failed", lambda ff, enc, dec, reason, tester=None: marked.append(

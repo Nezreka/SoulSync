@@ -341,11 +341,11 @@ def _truthy(value) -> bool:
 
 def _requested_out():
     """what a converted picture becomes for this request: ('hevc', shows
-    hdr) or None (H.264). playable decides it from what the device says it
-    decodes (its hardware ``codecs``) and puts it in the converter's address
-    as ``vout=hevc`` (and ``hdr=1``), so the converter and its HLS segments
-    make what playable promised. an address without vout is H.264, as it
-    always was"""
+    hdr, takes 4K) or None (H.264). playable decides it from what the device
+    says it decodes (its hardware ``codecs``, ``dec_h``) and puts it in the
+    converter's address as ``vout=hevc`` (and ``hdr=1``, ``vh=1080``), so the
+    converter and its HLS segments make what playable promised. an address
+    without vout is H.264, as it always was"""
     from flask import has_request_context
     if not has_request_context():
         return None
@@ -355,7 +355,7 @@ def _requested_out():
     if said is not None:
         return said if said[0] == "hevc" else None
     if request.args.get("vout") == "hevc":
-        return ("hevc", _truthy(request.args.get("hdr")))
+        return ("hevc", _truthy(request.args.get("hdr")), request.args.get("vh") != "1080")
     return None
 
 
@@ -363,16 +363,19 @@ def _playable_out():
     """playable's own decision: HEVC for a device whose decoders take it"""
     from core.player import auto_quality as AQ
     caps = AQ.Caps.from_args(request.args)
-    return ("hevc", caps.hdr) if "hevc" in caps.codecs else ("h264", False)
+    # a device that stops at 1080p isn't sent the 4K a conversion could make
+    tall = not caps.decode_height or caps.decode_height > 1080 + 40
+    return ("hevc", caps.hdr, tall) if "hevc" in caps.codecs else ("h264", False, False)
 
 
 def _out_query(p) -> str:
     """the converter address's share of the plan: HEVC asked for (and HDR
     shown), so the converter makes what this answer promised"""
-    if p is None or getattr(p, "out_codec", "h264") != "hevc":
+    made = getattr(p, "instead", None) or p
+    if made is None or getattr(made, "out_codec", "h264") != "hevc":
         return ""
     out = _requested_out()
-    return "&vout=hevc" + ("&hdr=1" if out and out[1] else "")
+    return "&vout=hevc" + ("&hdr=1" if out and out[1] else "") + ("" if not out or out[2] else "&vh=1080")
 
 
 def _pace_key(enc_key, codec, hdr, height):
@@ -391,14 +394,21 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
     from dataclasses import replace
 
     from core.player import auto_quality as AQ
-    from core.player import hwaccel
     if p.copy_video:
         if not _over_limit(source, cap):
-            return p
+            return p if p.instead is None else replace(p, instead=_held_to(p.instead, cap))
         # the file itself is over: converted at the tallest size that fits
         rung = next((q for q, _h, k in AQ.ladder(p.out_codec == "hevc") if k <= cap), "480p")
         p = _plan_uncapped(source, rung, audio, burn, delay_ms, copyable, recode=True)
         p = replace(p, reasons=[*p.reasons, f"kept under {_mbps_text(cap)} Mbps away from home"])
+    return _held_to(p, cap)
+
+
+def _held_to(p, cap: int):
+    """a conversion's own bitrate ceiling, lowered to this limit"""
+    from dataclasses import replace
+
+    from core.player import hwaccel
     made = hwaccel._cap_bits(p.cap) if p.cap else 0
     if not made or made > cap * 1000:
         # height goes with it: a plan's own ceiling only counts beside its own height
@@ -491,7 +501,7 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
         if hevc:
             from core.player import pace
             key = _pace_key(enc_key, vcodec, info.get("dynamic_range"), info.get("height"))
-            uhd = not pace.too_slow(key)
+            uhd = out[2] and not pace.too_slow(key)
     # the tone map gate, asked once here so the plan's tonemap means the
     # mapping will really run (has_filter keeps the answer per ffmpeg).
     # no ffmpeg at all: nothing converts anyway, so the plan keeps the
@@ -499,15 +509,18 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
     ffmpeg = T.ffmpeg_path()
     eff_plays = plays if plays is not None else (_declared_plays() if has_request_context() else None)
     max_ch = _requested_max_audio_channels(eff_plays)
-    p = T.plan(vcodec, audio_codec, quality=quality,
-               hdr=info.get("dynamic_range"), height=info.get("height"), audio=audio, burn=burn,
-               delay_ms=delay_ms, gain=_requested_gain(), codec_facts=facts, copyable=copyable,
-               hevc=hevc, ten_bit=ten, show_hdr=bool(out and out[1]), uhd=uhd, pace_key=key,
-               can_tonemap=T.can_tonemap(ffmpeg) if ffmpeg else True,
-               can_tonemap_dv5=T.can_tonemap_dv5(ffmpeg) if ffmpeg else True,
-               audio_channels=audio_channels, max_audio_channels=max_ch, recode=recode)
+    asked = {"quality": quality, "hdr": info.get("dynamic_range"), "height": info.get("height"),
+             "audio": audio, "burn": burn, "delay_ms": delay_ms, "gain": _requested_gain(),
+             "codec_facts": facts, "copyable": copyable, "hevc": hevc, "ten_bit": ten,
+             "show_hdr": bool(out and out[1]), "uhd": uhd, "pace_key": key,
+             "can_tonemap": T.can_tonemap(ffmpeg) if ffmpeg else True,
+             "can_tonemap_dv5": T.can_tonemap_dv5(ffmpeg) if ffmpeg else True,
+             "audio_channels": audio_channels, "max_audio_channels": max_ch}
+    from dataclasses import replace
+    p = T.plan(vcodec, audio_codec, **asked, recode=recode)
+    if hevc and p.copy_video and p.src_codec in _VIDEO_ALIASES["hevc"]:
+        p = replace(p, instead=T.plan(vcodec, audio_codec, **asked, recode=True))
     if burn_dropped:
-        from dataclasses import replace
         p = replace(p, reasons=[*p.reasons,
                                 "subtitle burn ignored: not an embedded picture subtitle"])
     return p
@@ -891,7 +904,10 @@ def _auto_choice(item_type, item_id, part):
         return choice, None
     if rule == "ask" and not choice.loses_quality:
         return choice, None
-    can_try = AQ._norm(choice.version.get("video_codec")) in caps.codecs
+    # Dolby Vision with nothing else in it is converted whatever was picked
+    # (its colors are wrong otherwise), so there's no original to try
+    dolby_only = AQ.is_dv_only(choice.version.get("dynamic_range")) and not (caps.codecs & {"dv", "dovi"})
+    can_try = AQ._norm(choice.version.get("video_codec")) in caps.codecs and not dolby_only
     if said == "original" and can_try:
         return AQ.Choice(choice.version, "original", False, "played as it is, as asked"), None
     options = [] if rule == "never" else ["convert"]
@@ -1414,7 +1430,7 @@ def _cast_plan(source, *, audio: int = 0, burn=None, delay_ms: int = 0, cast_dec
         ch = max(2, min(6, int(eff_decl.get("ch") or 6)))
         prev_vout = getattr(g, "video_out", None) if has_request_context() else None
         if has_request_context() and "hevc" in vids:
-            g.video_out = ("hevc", bool(eff_decl.get("h")))
+            g.video_out = ("hevc", bool(eff_decl.get("h")), True)
         try:
             return _plan_for(replace(source, private=private), "original",
                              audio=audio, burn=burn, delay_ms=delay_ms,

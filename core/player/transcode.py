@@ -144,6 +144,11 @@ class Plan:
     # output audio channels when converting (2 stereo default, up to 6 / 5.1
     # for declaring TV-class clients)
     out_channels: int = 2
+    # a copied HEVC picture: what's made of it if copying has to stop in the
+    # middle (hls_cast: keyframes too far apart). it stays HEVC, and HDR stays
+    # HDR: a roku's picture stood still for eight seconds when the stream
+    # changed to H.264 under it
+    instead: Optional["Plan"] = None
 
     @property
     def needed(self) -> bool:
@@ -179,6 +184,8 @@ class Plan:
     def stepped_down(self) -> "Plan":
         """the same conversion at 1080p: a 4K one that couldn't keep up"""
         from dataclasses import replace
+        if self.copy_video and self.instead is not None:
+            return replace(self, instead=self.instead.stepped_down())
         if self.copy_video or self.height <= 1080:
             return self
         return replace(self, out_h=1080, out_cap=QUALITIES["1080p"][1], pace=None,

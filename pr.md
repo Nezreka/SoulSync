@@ -1,6 +1,6 @@
 # soulsync 3.7.5: `dev` → `main`
 
-**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #2997, with android app 1.0.24 and roku 0.3.25.
+**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #2999, with android app 1.0.25 and roku 0.3.26.
 
 ## before you update
 
@@ -30,6 +30,7 @@
 - **play when it's ready.** a song on its way plays the moment it's in.
 - **skipping in a flac on an iphone lands where you tapped.** safari guesses the spot from the file's size. it gets the same audio wrapped in an mp4 now, not encoded again.
 - **a paired tv or phone counts.** songs played there never reached your history, stats and scrobbles. they do now, and last.fm and listenbrainz get "now playing" from every player.
+- **you might also like** under an album has its covers again, and isn't the same dozen albums under every one of a genre.
 - **who's in the band and who made the record**, on artist and album pages.
 - **the screensaver.** soul city got its motion back on the desktop, android tv and roku: moving water, haze, lanterns, an aurora, lit windows with people behind them, and snow all the way through the railway at christmas (#2924, #2929, #2938). toybox '98 is new, a toy-high ride along the shelves of a bedroom, and sea and voyage are gone (#2945).
 
@@ -84,9 +85,13 @@
 ## video and live tv
 
 - **the converter reads facts instead of guessing (#2851, #2863, #2873).** burned-in subtitles, hdr to sdr, dolby vision profiles 5, 7 and 8, surround, bitrate limits and odd files each get the plan that fits, and a device over its limit gets a converted picture instead of an error.
+- **hevc stays hevc.** a film passed on as it is turned into h.264 when that had to stop partway, and the picture stood still for seconds. a device that stops at 1080p isn't sent a 4k conversion anymore, and dolby vision with nothing else in it isn't offered as "play the original" where it can't be.
 - **packs.** a season pack numbered by a dvd or another country's order is read onto tmdb's (#2861), "s01 - 03" and "07 - title" count as episodes (#2862), extras in a pack are found (#2857), and a library scan follows a file that was converted in place (#2864).
 - **collection studio.** groups, a list view, filters, range select and the server's own order (#2912, #2913, #2942), progress while many are adopted (#2939), and a kometa review that starts from your config.yml and reads templates the way kometa does (#2839, #2910, #2943).
 - **make channels.** hand-pick exactly what's on: shows, single seasons, films and youtube channels in any mix, how often each airs and when, with a preview of the next hours. a your channels button edits or deletes them, and a paused program plays on from where it was.
+- **turn it down to 0 or up to 150% on a tv, a phone and a roku**, in the sound menu, video and music each on their own. at 100% dolby and dts still reach your receiver untouched, at any other volume only the sound is converted. a roku can only mute, so there your server makes the sound at the volume you pick.
+- **the languages of the copy that plays.** with a 1080p and a 4k copy of one film, auto could play the one and show the languages, subtitles, chapters and skip markers of the other. fixed in the web player, the app and the roku.
+- **roku plays hevc as it is.** it was asked for its codecs in words it doesn't know, so every hevc film was converted for nothing. playing on after a pause no longer starts a film over, a converted one goes on where you left off within seconds, and holding left or right winds faster.
 - **holiday channels** come and go by themselves: every christmas movie and episode you own, plus halloween, thanksgiving, hanukkah, new year's, valentine's, st. patrick's, easter and the fourth of july.
 - **notifications.** new release found says which release (#2932), telegram sends the cover as a photo and says what kind of release it is (#2941), and declining a seerr request takes its wish back off (#2922).
 - **fixes.** an episode whose import fails isn't downloaded again every hour until the disk is full (#2838), continue watching really forgets a title you remove (#2841, #2844), saving video settings says so when it failed (#2847), shows with the same name aren't mixed up (#2856), and a show that was listed twice is one (#2855).
@@ -94,11 +99,14 @@
 ## games
 
 - **your pc and playstation on any screen.** pair a pc with sunshine or apollo, or a ps5 or ps4, and play it from the games page, a tv or a phone, with rumble, real triggers, keyboard and mouse, wake on lan and up to four controllers on a pc. pair a console once per psn account and pick who plays as whom. (#2892 to #2894, #2909 to #2918)
+- **the picture and sound your pc and ps5 really make (#2995).** a pc comes in at up to 4k with hdr and 5.1 or 7.1 sound, as large as the screen that asks, and a ps5 at 1080p60 with hdr. a stream starts quicker (the ps5's first picture after 1.9 s, was 3.2) and says what it waits for, the sound no longer stays behind after a quiet moment, and a picture too big for the network gets smaller by itself instead of standing still. a ps4 or ps5 goes into rest mode from the game menu, and a paired pc or ps5 is on the games page without a single rom. three settings under settings > quality > games.
+- **a playstation controller can be one on a pc (#2999).** pick it in the game menu, and games that know it show its own buttons and use its touchpad, motion and light. xbox stays the default. motion, fingers and light need chrome or edge, or a dualsense on a cable in the android app. both of these come with a new bridge: update it under settings > library > emulation & bios, the old one keeps working without them.
 - **every game keeps its own save.** each playstation, ps2 and dreamcast game has its own memory card and each sega cd game its own memory, per profile, so games don't fill up or overwrite each other's (#2977, #2986). the one-file backup holds the games database and everyone's in-game saves, and finds them again on a new server (#2983).
 - **nobody loses their place.** when soulsync stops, updates or the pc shuts down, every running game saves first and the page offers start it again. a slow start is waited for, a crash says why, and a newer in-game save is never overwritten by an older one (#2984, #2985, #2988, #2989).
 - **play together on one profile (#2981).** four kids on one profile are four players, a second controller is player 2, and end really ends the game.
 - **several versions of an emulator side by side.** hold a game to the one it likes, with settings per emulator and per game.
 - **the whole side was reviewed line by line (#2970).** super nintendo games start again and aren't black (#2976), playstation games get sticks and rumble, load works in the app, a restored save is what you play next, a connection that suddenly gets slower freezes the picture for 1 second instead of 9, and a wishlist of 300 loads in about a second instead of 5.
+- **select reaches the game on a shield (app #26).** the shield turns it into back, so no game ever got one. a tap is the game's now, holding it for half a second opens the menu.
 - **the rest.** games that take a keyboard get one, each region its own bios, zipped discs play, streaming works through docker's bridge network (#2840, #2852), watching starts when there's a picture to watch and the sound no longer stutters (#2834 to #2837, #2842), a lost key or click is said again on a bad connection, and only libretro's own cores can be installed.
 
 ## settings, setup and the rest of the app
@@ -119,6 +127,8 @@
 - **a killed server leaves nothing behind (#2980).** frozen converters and song analyses of the last run are ended at the next start, song analysis waits for 500 mb of room, and when linux runs out of memory it takes the analysis first and not the server.
 - **a busy server answers.** big reads next to busy threads went from 239 s to 0.8 s and the sign-in check from 25 s to 1 s (#2816, #2649). without docker, a page you left counted as still loading, and after about forty of them every request was turned away. saving a quality profile no longer locks the database for minutes (#2937).
 - **pairing a phone** no longer fails now and then because the phone before it hung up, and one silent client can't block the port for everybody.
+- **search stays quick while the library updates.** an update wrote every name back, changed or not, and search then had tens of thousands of them to read one by one: 41 s for one word on my library. only what really changed is read again now, and next to a busy server the same search went from 76 s to 1.5.
+- **the video side and the pictures keep their database open (#2998).** saving a place in a film went from 25 ms to 0.2, eight people clicking around get nearly twice the pages, and the metadata cache page opens in 1.5 s instead of 45. in docker, recently added songs went from 1.5 s to 2 ms.
 - **the duplicate review reads in chunks (#2987, thanks @DCFrost).** 13.2 gb down to 2.5 on just under 400,000 files.
 - **@rogerr90** kept going on the 1.2 million file library: long repair jobs take turns and go on where they stopped, mismatch checks ask about 100 recordings at once, finished downloads come before background jobs, a wishlist run favours new songs over retries, streaming downloads renew their session and skip 30 second samples, and expensive answers survive a restart (#2895 to #2902, #2904 to #2908, #2926 to #2928, #2968).
 

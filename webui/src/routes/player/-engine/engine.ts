@@ -458,6 +458,9 @@ export class PlayerEngine {
   private fourK: { for: string; answer: 'convert' | 'original'; canConvert: boolean } | null = null;
   /** the item the tracks above were read for */
   private tracksFor: string | null = null;
+  /** the copy they belong to: what the server picked can be another file of the
+   *  title, or another library's item, with its own languages and subtitles */
+  private copy: PlayItem | null = null;
 
   constructor(private readonly deps: EngineDeps) {
     this.state = {
@@ -1114,15 +1117,16 @@ export class PlayerEngine {
   private async loadCues(id: string) {
     const item = this.state.item;
     if (!item) return;
+    const copy = this.copy ?? item;
+    const current = () => this.state.item === item && (this.copy ?? item) === copy;
     this.set({ subtitleLoading: true });
     try {
-      const cues = parseVtt(await this.deps.subtitle(item, id));
-      if (this.state.item === item && this.state.subtitle === id) this.set({ cues });
+      const cues = parseVtt(await this.deps.subtitle(copy, id));
+      if (current() && this.state.subtitle === id) this.set({ cues });
     } catch {
-      if (this.state.item === item && this.state.subtitle === id)
-        this.set({ subtitle: null, cues: [] });
+      if (current() && this.state.subtitle === id) this.set({ subtitle: null, cues: [] });
     } finally {
-      if (this.state.item === item) this.set({ subtitleLoading: false });
+      if (current()) this.set({ subtitleLoading: false });
     }
   }
 
@@ -1143,10 +1147,11 @@ export class PlayerEngine {
     if (sub && this.deps.saveSubtitleDelay) {
       if (this.delaySave) clearTimeout(this.delaySave);
       const save = this.deps.saveSubtitleDelay;
+      const copy = this.copy ?? item;
       // a run of nudges is one save
       this.delaySave = setTimeout(() => {
         this.delaySave = null;
-        void save(item, sub, delay).catch(() => undefined);
+        void save(copy, sub, delay).catch(() => undefined);
       }, 600);
     }
   }
@@ -1168,13 +1173,33 @@ export class PlayerEngine {
   async refreshTracks(language?: string) {
     const item = this.state.item;
     if (!item || this.state.kind !== 'video') return;
-    const tracks = await this.deps.tracks(item).catch(() => null);
-    if (!tracks || this.state.item !== item) return;
+    const copy = this.copy ?? item;
+    const tracks = await this.deps.tracks(copy).catch(() => null);
+    if (!tracks || this.state.item !== item || (this.copy ?? item) !== copy) return;
     this.set({ tracks });
     if (language) {
       const fresh = tracks.subtitles.filter((t) => t.external && t.language === language).at(-1);
       if (fresh) this.setSubtitle(fresh.id);
     }
+  }
+
+  /** these are the tracks of what plays: the saved languages pick among them */
+  private takeTracks(tracks: Tracks, copy: PlayItem) {
+    this.copy = copy;
+    const prefs = this.prefs();
+    const audio = pickAudio(tracks.audio, prefs);
+    const audioLang = tracks.audio.find((t) => t.index === audio)?.language ?? null;
+    const subtitle = pickSubtitle(tracks.subtitles, prefs, audioLang);
+    const sub = tracks.subtitles.find((t) => t.id === subtitle);
+    this.pick = {
+      ...this.pick,
+      audio,
+      burn: sub?.kind === 'image' && !sub.external ? Number(sub.id.slice(1)) : null,
+    };
+    this.set({ tracks, audioTrack: audio, subtitle, cues: [] });
+    const saved = this.delayFor(subtitle);
+    if (saved !== null) this.set({ subtitleDelay: saved });
+    if (sub?.kind === 'text') void this.loadCues(sub.id);
   }
 
   /** the pick, with auto's stall cap while it lasts (10 minutes) */
@@ -1382,6 +1407,7 @@ export class PlayerEngine {
       const saved = Number(this.deps.store.get(audioDelayKey(item, null))) || 0;
       this.pick = { audio: 0, burn: null, delay: kind === 'video' ? saved : 0 };
       this.tracksFor = null;
+      this.copy = null;
       this.set({
         audioDelay: this.pick.delay ?? 0,
         subtitleDelay: Number(this.deps.store.get(`subdelay:${item.type}:${item.id}`)) || 0,
@@ -1392,22 +1418,7 @@ export class PlayerEngine {
       const tracks = await this.deps.tracks(item).catch(() => null);
       if (token !== this.loadToken) return;
       this.tracksFor = key;
-      if (tracks) {
-        const prefs = this.prefs();
-        const audio = pickAudio(tracks.audio, prefs);
-        const audioLang = tracks.audio.find((t) => t.index === audio)?.language ?? null;
-        const subtitle = pickSubtitle(tracks.subtitles, prefs, audioLang);
-        const sub = tracks.subtitles.find((t) => t.id === subtitle);
-        this.pick = {
-          ...this.pick,
-          audio,
-          burn: sub?.kind === 'image' && !sub.external ? Number(sub.id.slice(1)) : null,
-        };
-        this.set({ tracks, audioTrack: audio, subtitle });
-        const saved = this.delayFor(subtitle);
-        if (saved !== null) this.set({ subtitleDelay: saved });
-        if (sub?.kind === 'text') void this.loadCues(sub.id);
-      }
+      if (tracks) this.takeTracks(tracks, item);
     }
     let playable: Playable;
     let saved: SavedPosition | null = null;
@@ -1434,14 +1445,37 @@ export class PlayerEngine {
       return;
     }
     if (token !== this.loadToken) return;
-    // the server picked the copy: if that file has its own audio sync, ask again with it
+    // the server picked the copy: its own languages and subtitles, and its own
+    // audio sync. ask again when that changes what was asked for
     if (kind === 'video' && playable.file_id != null && !item.part) {
+      const asked = this.pick;
+      const copy: PlayItem = {
+        ...item,
+        id: String(playable.auto?.item_id ?? item.id),
+        part: String(playable.file_id),
+      };
+      const read = this.state.tracks?.file_id;
+      if (read != null && read !== playable.file_id) {
+        const tracks = await this.deps.tracks(copy).catch(() => null);
+        if (token !== this.loadToken) return;
+        if (tracks) this.takeTracks(tracks, copy);
+      }
       const own = Number(this.deps.store.get(audioDelayKey(item, playable.file_id))) || 0;
       if (own !== (this.pick.delay ?? 0)) {
         this.pick = { ...this.pick, delay: own };
         this.set({ audioDelay: own });
+      }
+      if (
+        own !== (asked.delay ?? 0) ||
+        this.pick.audio !== asked.audio ||
+        this.pick.burn !== asked.burn
+      ) {
         try {
-          playable = await this.deps.playable(item, this.state.quality, this.pick);
+          playable = await this.deps.playable(item, this.state.quality, {
+            ...this.capped(),
+            pin: { item: copy.id, part: String(playable.file_id) },
+            ...(playable.fourK ? { confirm4k: playable.fourK.answer } : {}),
+          });
         } catch (error) {
           if (token !== this.loadToken) return;
           this.set({

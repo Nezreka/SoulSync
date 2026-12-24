@@ -213,7 +213,9 @@ def tracks(item_type, item_id):
     found_markers = _markers(item_type, source, out.get("chapters") or [])
     if out.get("chapters"):
         out["chapters"] = _with_thumbs(item_type, item_id, source, out["chapters"])
-    return jsonify({"success": True, **out, "markers": found_markers})
+    # which file these are from: a player that got another copy asks for that one's
+    return jsonify({"success": True, **out, "markers": found_markers,
+                    "file_id": source.extra.get("file_id")})
 
 
 @bp.route("/api/player/subtitle-delay/<item_type>/<path:item_id>", methods=["PUT"])
