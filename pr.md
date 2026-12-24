@@ -1,6 +1,6 @@
 # soulsync 3.7.5: `dev` → `main`
 
-**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #2999, with android app 1.0.25 and roku 0.3.26.
+**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #3000, with android app 1.0.25 and roku 0.3.26.
 
 ## before you update
 
@@ -106,6 +106,7 @@
 - **play together on one profile (#2981).** four kids on one profile are four players, a second controller is player 2, and end really ends the game.
 - **several versions of an emulator side by side.** hold a game to the one it likes, with settings per emulator and per game.
 - **the whole side was reviewed line by line (#2970).** super nintendo games start again and aren't black (#2976), playstation games get sticks and rumble, load works in the app, a restored save is what you play next, a connection that suddenly gets slower freezes the picture for 1 second instead of 9, and a wishlist of 300 loads in about a second instead of 5.
+- **a dualsense rumbles in every game (#3000).** chrome on windows can't shake one by itself, so most games had none. press connect dualsense for rumble once, and every game after that does it alone.
 - **select reaches the game on a shield (app #26).** the shield turns it into back, so no game ever got one. a tap is the game's now, holding it for half a second opens the menu.
 - **the rest.** games that take a keyboard get one, each region its own bios, zipped discs play, streaming works through docker's bridge network (#2840, #2852), watching starts when there's a picture to watch and the sound no longer stutters (#2834 to #2837, #2842), a lost key or click is said again on a bad connection, and only libretro's own cores can be installed.
 

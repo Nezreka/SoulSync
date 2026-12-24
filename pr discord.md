@@ -14,6 +14,6 @@
 
 **Lighter.** Music only is one switch (#2973), memory goes back to the system (#2936), and the menu is shorter thanks to @LightD31 (#2933).
 
-**Fixes.** #2838 to #2999. Thanks @rogerr90, @kytmanov, @fenihx, @nick2000713, @DCFrost, @yolo-wuyou, @crossingdawn007, @chaitanya-y20 and @akshaytheflash for PRs, and everyone who reported.
+**Fixes.** #2838 to #3000. Thanks @rogerr90, @kytmanov, @fenihx, @nick2000713, @DCFrost, @yolo-wuyou, @crossingdawn007, @chaitanya-y20 and @akshaytheflash for PRs, and everyone who reported.
 
 Full notes on GitHub.
