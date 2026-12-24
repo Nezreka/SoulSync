@@ -60,6 +60,20 @@ def test_only_a_read_over_the_limit_is_refused(library, monkeypatch):
     assert len(active_file_subjects(library.db, CONFIG)) == 2
 
 
+def test_a_run_for_files_that_are_gone_reads_nothing(library, monkeypatch):
+    """It read the whole library to find none of them, and was refused on a
+    large one."""
+    monkeypatch.setattr(maintenance_subjects, "MAX_WHOLE_READ_FILES", 0)
+    planned = []
+    chunks = active_file_subject_chunks(library.db, CONFIG, on_plan=planned.append,
+                                        allowed_paths={str(library.root / "gone.flac")})
+    assert list(chunks) == [] and planned == [0]
+    # a library without files still gets the single read
+    library.conn.execute("DELETE FROM lib2_track_files")
+    library.conn.commit()
+    assert list(active_file_subject_chunks(library.db, CONFIG, allowed_paths={"/gone.flac"})) == [[]]
+
+
 def test_indexed_files_are_still_known_on_a_large_library(library, monkeypatch):
     """The disk walk falls back to "nothing is indexed" when it can't read the
     library: a refused read must not turn every owned file into a loose one."""

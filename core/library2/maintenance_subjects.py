@@ -347,9 +347,10 @@ def _album_file_chunks(database: Any, *, include_missing: bool, allowed_paths=No
         current.extend(file_ids)
     if current:
         chunks.append(current)
-    if not chunks and changes is not None and albums:
-        # nothing changed since the last run: nothing to read (None would
-        # mean the single read of everything)
+    if not chunks and albums and (changes is not None or allowed_paths):
+        # nothing changed since the last run, or none of the run's files is
+        # in the library any more: nothing to read (None would mean the
+        # single read of everything)
         return []
     return chunks or None
 
