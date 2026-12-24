@@ -709,6 +709,9 @@ class DatabaseTrackWithMetadata:
     # credit, compilation/soundtrack evidence was invisible to the artist
     # scorer and legitimate cached matches failed validation.
     track_artist: Optional[str] = None
+    # the album's artist by itself: artist_name is the track's own credit
+    # wherever it has one
+    album_artist: Optional[str] = None
     # only get_tracks_by_spotify_id fills these two. None means the row
     # didn't come from an id lookup, never "the id matched" (#1885).
     # file_path lets the plex stale key rescue prefer the exact file.
@@ -13006,7 +13009,7 @@ class MusicDatabase:
         from core.library2.media_mappings import resolve_mapping
         from core.library2.media_server_sync import (
             adopt_scanned_file, follow_played_file, recognize_track_artists, resolve_album, resolve_artist,
-            server_track_names, upsert_track,
+            seen_names, server_track_names, upsert_track,
         )
         max_retries = 3
         retry_count = 0
@@ -13204,6 +13207,7 @@ class MusicDatabase:
                     musicbrainz_id=getattr(track_obj, 'musicBrainzId', None) or None,
                     file_path=file_path,
                     server_path=server_path,
+                    server_names=seen_names(track_obj),
                     file_size=file_size,
                     bitrate=bitrate,
                 )
@@ -13370,6 +13374,21 @@ class MusicDatabase:
                 return found
         return None
 
+    def get_seen_track_names(self, track_id, server_source: str) -> Optional[str]:
+        """What the server called this track when it was last read
+        (``media_server_sync.seen_names``); None before the first read. Of the
+        library this scan reads: another one's scan keeps its own."""
+        from core.library2.media_server_sync import scan_library_id
+        conn = self._get_connection()
+        try:
+            row = conn.execute(
+                "SELECT server_names FROM lib2_media_server_mappings WHERE server_source=? "
+                "AND entity_type='track' AND server_id=? AND server_library_id=?",
+                (server_source, str(track_id), scan_library_id())).fetchone()
+            return row[0] if row else None
+        finally:
+            conn.close()
+
     def _get_track_with_metadata(self, where, params, id_column, id_params=()):
         try:
             conn = self._get_connection()
@@ -13380,7 +13399,7 @@ class MusicDatabase:
                        t.track_number, t.duration, t.added_at AS created_at,
                        t.updated_at, t.track_artist,
                        COALESCE(t.track_artist, a.name) as artist_name,
-                       al.title as album_title
+                       a.name AS album_artist, al.title as album_title
                 FROM lib2_tracks t
                 JOIN lib2_albums al ON al.id = t.album_id
                 JOIN lib2_artists a ON a.id = al.primary_artist_id
@@ -13400,7 +13419,8 @@ class MusicDatabase:
                     duration=row['duration'],
                     created_at=row['created_at'],
                     updated_at=row['updated_at'],
-                    track_artist=row['track_artist'] if 'track_artist' in row.keys() else None
+                    track_artist=row['track_artist'] if 'track_artist' in row.keys() else None,
+                    album_artist=row['album_artist'],
                 )
             return None
             
