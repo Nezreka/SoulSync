@@ -701,6 +701,15 @@ def get_queue() -> ReorganizeQueue:
         return _singleton
 
 
+def has_work() -> bool:
+    """an album is being organized or waits for it. Never makes the queue."""
+    queue = _singleton
+    if queue is None:
+        return False
+    totals = queue.snapshot()['totals']
+    return bool(totals['running'] or totals['queued'])
+
+
 def reset_queue_for_tests() -> None:
     """Test-only: drop the singleton so the next get_queue() returns
     a fresh instance. Production code never calls this.

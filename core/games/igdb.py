@@ -581,6 +581,12 @@ class IGDBClient:
     def enabled(self) -> bool:
         return bool(self.client_id and self.client_secret)
 
+    def check(self) -> None:
+        """one small request with the saved keys. raises what's wrong with them"""
+        if not self.enabled:
+            raise NotConfiguredError("IGDB credentials are not configured")
+        self._igdb_post(API_URL, "fields id; limit 1;")
+
     # ── transport ───────────────────────────────────────────────────────
     def _throttle(self) -> None:
         wait = self._min_interval - (self._clock() - self._last_call_at)

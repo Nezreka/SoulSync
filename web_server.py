@@ -28,6 +28,10 @@ from core.idle_executor import IdleThreadPool
 # windows (utils/localhost_connect.py)
 from utils.localhost_connect import install as _install_localhost_connect
 _install_localhost_connect()
+# a temp file in a write-protected folder fails instead of trying two billion
+# names (utils/windows_tempfile.py). before anything writes one
+from utils.windows_tempfile import install as _cap_tempfile_tries
+_cap_tempfile_tries()
 from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay, swap_in_staged as _swap_in_ytdlp
 _swap_in_ytdlp()
 _activate_ytdlp_overlay()
@@ -6153,6 +6157,14 @@ def setup_complete_endpoint():
         _sides.changed()
     return jsonify({"success": True})
 
+def _tested_service_name(service) -> str:
+    """how the app writes a service it tested, for the activity line"""
+    from core.api_call_tracker import SERVICE_LABELS
+    if _media_specs.is_known(service):
+        return _media_specs.display_name(service)
+    return SERVICE_LABELS.get(service) or str(service or 'Service').replace('_', ' ').title()
+
+
 @app.route('/api/test-connection', methods=['POST'])
 @admin_only
 def test_connection_endpoint():
@@ -6201,9 +6213,11 @@ def test_connection_endpoint():
     if success:
         add_activity_item("", "Connection Test", message, "Now")
     else:
-        add_activity_item("", "Connection Test", f"{service.title()} connection failed", "Now")
+        # "Failed" in the title is what makes it a problem in the notifications
+        add_activity_item("", "Connection Test Failed", _tested_service_name(service), "Now")
 
-    return jsonify({"success": success, "error": "" if success else message, "message": message if success else ""})
+    return jsonify({"success": success, "error": "" if success else message, "message": message if success else "",
+                    "name": _tested_service_name(service)})
 
 
 @app.route('/api/settings/config-status', methods=['GET'])
@@ -6440,9 +6454,10 @@ def test_dashboard_connection_endpoint():
     if success:
         add_activity_item("", "Dashboard Test", message, "Now")
     else:
-        add_activity_item("", "Dashboard Test", f"{service.title()} service check failed", "Now")
+        add_activity_item("", "Connection Test Failed", _tested_service_name(service), "Now")
 
-    return jsonify({"success": success, "error": "" if success else message, "message": message if success else ""})
+    return jsonify({"success": success, "error": "" if success else message, "message": message if success else "",
+                    "name": _tested_service_name(service)})
 
 @app.route('/api/detect-media-server', methods=['POST'])
 @admin_only
@@ -19952,8 +19967,9 @@ def get_server_playlists():
             logger.warning(f"[ServerPlaylists] Server '{active_server}' not connected")
             from core.i18n import tr
 
-            return jsonify({"success": False,
-                            "error": tr("sync.server.notConnected", server=active_server)}), 400
+            return jsonify({"success": False, "not_connected": True,
+                            "error": tr("sync.server.notConnected",
+                                        server=_media_specs.display_name(active_server))}), 400
 
         from core.sync.server_playlist_access import admin_split, visible_playlists
         scope = _server_playlist_scope(active_server)

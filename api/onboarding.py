@@ -1,8 +1,10 @@
-"""setup flow endpoints. read-only apart from the checklist ticks.
+"""setup flow endpoints. read-only apart from the checklist ticks and the
+folders the last step makes.
 
 GET  /api/onboarding/environment   docker or not, and the folders that fit (?pretend=docker|bare)
 POST /api/onboarding/discover      {services} -> {found: {service: url}}
-POST /api/onboarding/check-paths   {paths: {key: path}} -> per-path state
+POST /api/onboarding/check-paths   {paths: {key: path}, create?} -> per-path state,
+                                   create makes the folders that are only missing
 POST /api/onboarding/probe         {service, config} -> {ok, message, detail}
 POST /api/onboarding/libraries     {server, config} -> music/movies/tv libraries
 POST /api/onboarding/top-artists   {server, config, library_id} -> {artists}
@@ -83,7 +85,8 @@ def onboarding_check_paths():
     if not isinstance(requested, dict):
         return jsonify({"error": "paths must be an object"}), 400
     clean = {str(k): str(v or '') for k, v in requested.items()}
-    return jsonify({"results": paths.check_paths(clean, docker=environment.is_docker())})
+    return jsonify({"results": paths.check_paths(clean, docker=environment.is_docker(),
+                                                 create=_body().get('create') is True)})
 
 
 @bp.route('/api/onboarding/probe', methods=['POST'])

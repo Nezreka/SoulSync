@@ -343,7 +343,7 @@ def _move_file(src: str, dst: str) -> None:
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.move(src, dst)
     own_writes.note(src, dst)
-    server_look.moved(dst)
+    server_look.moved(dst, src)
 
 
 def put_back(db, src: str, dst: str, *, track_id: Optional[int], roots: List[Root],

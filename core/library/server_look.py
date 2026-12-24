@@ -277,8 +277,14 @@ def tagged(path: Any) -> None:
     _quietly(_look.tagged, path)
 
 
-def moved(path: Any) -> None:
+def moved(path: Any, src: Any = None) -> None:
+    """``src`` is where the file was: with it the media server, whichever it is,
+    is asked to scan once the moves are over. Whoever asks for a scan of their
+    own leaves it out"""
     _quietly(_look.moved, path)
+    if src:
+        from core.library import after_moves
+        after_moves.moved(src, path)
 
 
 def before_move(paths: Iterable[Any], **how: Any) -> Optional[bool]:

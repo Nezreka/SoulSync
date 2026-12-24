@@ -8983,7 +8983,7 @@ class RepairWorker:
                 shutil.move(tmp, dst)
             else:
                 shutil.move(src, dst)
-            server_look.moved(dst)
+            server_look.moved(dst, src)
 
             # Move sidecar files (.lrc, cover art, etc.)
             src_dir = os.path.dirname(src)

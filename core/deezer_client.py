@@ -3,7 +3,7 @@ import requests
 import threading
 import time
 from contextlib import contextmanager
-from typing import Dict, List, Optional, Any
+from typing import Any, Callable, Dict, List, Optional
 from functools import wraps
 from dataclasses import dataclass
 from requests.adapters import HTTPAdapter
@@ -1701,7 +1701,8 @@ class DeezerClient:
             return None
         return data.get('data', []) or []
 
-    def search_album(self, artist_name: str, album_title: str) -> Optional[Dict[str, Any]]:
+    def search_album(self, artist_name: str, album_title: str,
+                     pick: Optional[Callable[[List[Dict[str, Any]]], Any]] = None) -> Optional[Dict[str, Any]]:
         """
         Search for an album by artist name and album title (enrichment interface).
 
@@ -1714,6 +1715,8 @@ class DeezerClient:
         Args:
             artist_name: Name of the artist (may be empty)
             album_title: Title of the album (may be empty)
+            pick: chooses among the answers, None when it wants none of them.
+                Without it the plain query's first one is as good as any
 
         Returns:
             Album dict from Deezer or None if not found
@@ -1723,16 +1726,15 @@ class DeezerClient:
             if album_title and album_title.strip():
                 try:
                     results = self._album_search_request(
-                        self._build_advanced_query(album=album_title), limit=50)
-                    result = self._pick_album_by_title(results or [], artist_name, album_title)
+                        self._build_advanced_query(album=album_title), limit=50) or []
+                    result = pick(results) if pick else self._pick_album_by_title(results, artist_name, album_title)
                 except Exception as e:
                     logger.debug("album:\"title\" search failed, using plain query: %s", e)
 
             if result is None:
                 query = f"{artist_name} {album_title}"
-                results = self._album_search_request(query)
-                if results:
-                    result = results[0]
+                results = self._album_search_request(query) or []
+                result = pick(results) if pick else next(iter(results), None)
 
             if result:
                 try:
@@ -1750,7 +1752,8 @@ class DeezerClient:
             logger.error(f"Error searching for album '{artist_name} - {album_title}': {e}")
             return None
 
-    def search_track(self, artist_name: str, track_title: str) -> Optional[Dict[str, Any]]:
+    def search_track(self, artist_name: str, track_title: str,
+                     pick: Optional[Callable[[List[Dict[str, Any]]], Any]] = None) -> Optional[Dict[str, Any]]:
         """
         Search for a track by artist name and track title (enrichment interface).
 
@@ -1763,20 +1766,24 @@ class DeezerClient:
         Args:
             artist_name: Name of the artist
             track_title: Title of the track
+            pick: chooses among the answers itself, None when it wants none
 
         Returns:
             Track dict from Deezer or None if not found
         """
+        def choose(results):
+            return pick(results) if pick else self._pick_track_by_artist(results, artist_name, track_title)
+
         try:
             query = self._build_advanced_query(track=track_title, artist=artist_name)
-            result = self._pick_track_by_artist(self._search_track_raw(query), artist_name, track_title)
+            result = choose(self._search_track_raw(query))
 
             # the exact-title phrase can miss a title deezer spells a bit
             # differently, so one plain search before calling it not found
             if result is None:
                 fallback = ' '.join(p for p in (artist_name, track_title) if p)
                 if fallback and fallback != query:
-                    result = self._pick_track_by_artist(self._search_track_raw(fallback), artist_name, track_title)
+                    result = choose(self._search_track_raw(fallback))
 
             if result is not None:
                 # Cache the track entity
@@ -1830,29 +1837,6 @@ class DeezerClient:
         data = self._api_get(f'album/{album_id}/tracks', {'limit': 500}, use_token=False)
         items = data.get('data') if isinstance(data, dict) else None
         return list(items or [])
-
-    @staticmethod
-    def pick_track_from_list(tracks: List[Dict[str, Any]], track_title: str,
-                             track_number: Optional[int] = None) -> Optional[Dict[str, Any]]:
-        """The song called ``track_title`` among one album's tracks.
-
-        Exact title first, then the same song with harmless extras
-        ("Remastered 2022"). A live/remix/other-song title never counts. When
-        several tie (a disc 2 repeat), the one at ``track_number`` wins."""
-        if not tracks or not track_title:
-            return None
-        ranked = [(_title_rank(track_title, t.get('title') or ''), i, t)
-                  for i, t in enumerate(tracks)]
-        ranked = [r for r in ranked if r[0] in (_EXACT_TITLE, _SAME_SONG)]
-        if not ranked:
-            return None
-        best_rank = min(r[0] for r in ranked)
-        best = [r for r in ranked if r[0] == best_rank]
-        if track_number and len(best) > 1:
-            for _, _, t in best:
-                if t.get('track_position') == track_number:
-                    return t
-        return best[0][2]
 
     @rate_limited
     def _search_track_raw(self, query: str) -> List[Dict[str, Any]]:

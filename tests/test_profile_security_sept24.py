@@ -340,6 +340,49 @@ def test_single_profile_wrong_pin_does_not_open_the_launch_lock(admin_pin, monke
         assert s.get('launch_pin_verified') is True
 
 
+def test_the_pin_counts_the_first_time_after_a_sign_out_everywhere(admin_pin, monkeypatch):
+    """a browser that was signed out from elsewhere typed the right pin, and the
+    next request dropped it with the old sign-in: the lock came right back."""
+    _config(monkeypatch, **{'security.require_pin_on_launch': True, 'security.require_login': False})
+    db = web_server.get_database()
+    admin = db.get_profile(1)
+    monkeypatch.setattr(type(db), 'get_all_profiles', lambda self: [admin])
+    c = _client_as(1, profile_epoch=-1)     # signed in before "sign out everywhere"
+    r = c.post('/api/profiles/verify-launch-pin', json={'pin': admin_pin})
+    assert r.status_code == 200 and r.get_json()['profile_required'] is True
+    me = c.get('/api/profiles/current').get_json()
+    assert me['success'] is False and me['error'] == 'No profile selected'
+    # what the page does next: its one profile, and no second pin
+    assert c.post('/api/profiles/select', json={'profile_id': 1}).status_code == 200
+    me = c.get('/api/profiles/current').get_json()
+    assert me['success'] is True and me['launch_pin_required'] is False
+
+
+def test_the_pin_drops_a_profile_whose_device_was_signed_out(admin_pin, member, monkeypatch):
+    _config(monkeypatch, **{'security.require_pin_on_launch': True, 'security.require_login': False})
+    db = web_server.get_database()
+    monkeypatch.setattr(type(db), 'get_profile_device', lambda self, d: {'revoked_at': '2026-12-23'})
+    c = _client_as(member, device_id=f'gone-{uuid4().hex}', device_owner=member)
+    assert c.post('/api/profiles/verify-launch-pin', json={'pin': admin_pin}).get_json()['profile_required'] is True
+    with c.session_transaction() as s:
+        assert s.get('launch_pin_verified') is True
+        assert 'profile_id' not in s and 'device_id' not in s
+
+
+def test_the_pin_keeps_a_profile_that_is_still_signed_in(admin_pin, member, monkeypatch):
+    _config(monkeypatch, **{'security.require_pin_on_launch': True, 'security.require_login': False})
+    c = _client_as(member)
+    r = c.post('/api/profiles/verify-launch-pin', json={'pin': 'wrong'})
+    assert r.status_code == 401
+    with c.session_transaction() as s:
+        assert not s.get('launch_pin_verified') and s['profile_id'] == member
+    r = c.post('/api/profiles/verify-launch-pin', json={'pin': admin_pin})
+    assert r.get_json() == {'success': True, 'profile_required': False}
+    me = c.get('/api/profiles/current').get_json()
+    assert me['success'] is True and me['profile']['id'] == member
+    assert me['launch_pin_required'] is False
+
+
 def test_profile_pin_guessing_is_rate_limited(member):
     from werkzeug.security import generate_password_hash
     db = web_server.get_database()

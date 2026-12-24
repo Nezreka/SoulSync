@@ -342,7 +342,7 @@ SoulSync ships with built-in **system automations** that handle routine maintena
 | Auto-Scan Audiobook Authors | Every 24 hours |
 | Auto-Scan Audiobook Library | Every 24 hours |
 | Empty Audiobook Recycle Bin | Every 24 hours |
-| Auto-Scan After Downloads | On batch complete |
+| Auto-Scan After Downloads | On batch complete, and once after files were moved |
 | Auto-Update Database After Scan | On library scan completed |
 | Auto-Update Database (Hourly) | Every hour |
 | Refresh Beatport Cache | Every 24 hours |

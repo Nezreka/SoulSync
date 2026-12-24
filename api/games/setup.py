@@ -6,6 +6,10 @@
                               world: credential configured-booleans and
                               the folder values.
   POST /api/games/settings -> write any subset of the settings fields.
+  GET  /api/games/service-status      -> what the sidebar's Service Status
+                              shows: read from what's saved and on disk.
+  POST /api/games/service-status/test -> its test button: really asks IGDB
+                              and ScreenScraper, once each.
 
 Credentials are WRITE-ONLY over this API: a POST accepts values, and
 every response reports only whether each field is configured. A stored
@@ -80,3 +84,21 @@ def register_routes(bp):
         written = library.settings.update(body)
         logger.info("Games settings updated: %s", ", ".join(written) or "nothing")
         return jsonify(_setup_payload(library))
+
+    @bp.route("/service-status", methods=["GET"])
+    @admin_only
+    def games_service_status():
+        from core.games import service_status
+
+        from . import get_games_library
+
+        return jsonify(service_status.snapshot(get_games_library().settings))
+
+    @bp.route("/service-status/test", methods=["POST"])
+    @admin_only
+    def games_service_status_test():
+        from core.games import service_status
+
+        from . import get_games_library
+
+        return jsonify(service_status.check(get_games_library().enrichment))

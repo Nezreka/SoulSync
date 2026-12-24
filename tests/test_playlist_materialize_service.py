@@ -292,6 +292,20 @@ def test_rebuild_from_db_only_organized_and_owned(tmp_path: Path):
     assert not (tmp_path / "Playlists" / "Off").exists()
 
 
+def test_a_song_the_sync_found_by_its_length_is_in_the_folder_too(tmp_path: Path, monkeypatch):
+    """"Sandstorm" on the playlist, "Sandstorm (Radio Edit)" in the library"""
+    song = _mk(tmp_path, "Sandstorm (Radio Edit).mp3")[0]
+    monkeypatch.setattr("core.library2.same_cut.find_same_cut", lambda _db, title, artist, ms: (
+        (_Track(song), 0.9) if (title, artist, ms) == ("Sandstorm", "Darude", 225_000) else (None, 0.0)))
+    db = _RebuildDB({})
+    db.get_mirrored_playlist_tracks = lambda pid: [
+        {"track_name": "Sandstorm", "artist_name": "Darude", "duration_ms": 225_000},
+        {"track_name": "Gone", "artist_name": "y", "duration_ms": 1}]
+    ((name, s),) = rebuild_organized_playlists_from_db(db, _Cfg(str(tmp_path / "Playlists")), profile_id=1)
+    assert name == "Mix" and s.linked + s.copied == 1
+    assert (Path(s.playlist_dir) / "Sandstorm (Radio Edit).mp3").exists()
+
+
 def test_playlist_item_template_renames_entries(tmp_path: Path):
     """The custom-naming opt-in: a configured playlist_item template renames the
     files INSIDE the playlist folder (real library file untouched), with $position

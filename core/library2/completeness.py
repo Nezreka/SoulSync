@@ -942,11 +942,26 @@ def resolve_tracklist(config_manager, conn, album_id: int, *,
                                     if result.provider == pinned_source
                                     and str(result.provider_entity_id) == pinned_id), None)
     else:
+        # an id may have come from a title search, as somebody else's release
+        # of this name (#2974): its songs would become the album's
+        from core.library2.hand_back import OTHER, hand_back_album, whose_list
+        strangers = []
+
+        def whose(result):
+            said = whose_list(conn, album_id, result.provider, result.track_payloads())
+            if said == OTHER and result.provider in source_ids:
+                strangers.append(result.provider)
+            return said
+
         provider_result = provider_result or fetch_album_tracklist(
             al["title"], artist_name, source_album_ids=source_ids,
             release_date=reference["release_date"],
-            expected_track_count=reference["track_count"],
+            expected_track_count=reference["track_count"], whose=whose,
         )
+        if strangers:
+            logger.info("Album %s was matched to somebody else's release on %s", album_id, ", ".join(strangers))
+            hand_back_album(conn, album_id, strangers)
+            conn.commit()
     if provider_result:
         tracks = provider_result.track_payloads()
         try:

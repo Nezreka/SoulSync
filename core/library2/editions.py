@@ -687,6 +687,47 @@ def _fill_missing_hard_id(cursor: Any, recording_id: int, column: str,
     return int(cursor.rowcount or 0)
 
 
+def follow_track_isrc(cursor: Any, track_id: int, old: Any) -> None:
+    """The track's isrc was ``old``, a stranger's (#2974): its recording has it
+    from there. A recording no other track vouches for takes the new one. The
+    track moves when a recording has the new one already, or when the old one
+    is right for others who share nothing else with it. Does not commit."""
+    cursor = cursor if hasattr(cursor, "lastrowid") else cursor.cursor()
+    if not _sqlite_object(cursor, "table", "lib2_release_tracks"):
+        return
+    track = cursor.execute("SELECT title, duration, isrc, musicbrainz_id, spotify_id FROM lib2_tracks WHERE id=?",
+                           (int(track_id),)).fetchone()
+    title, duration, isrc, musicbrainz_id, spotify_id = tuple(track)
+    for (recording_id,) in cursor.execute(
+            "SELECT DISTINCT rec.id FROM lib2_release_tracks rt JOIN lib2_recordings rec ON rec.id=rt.recording_id"
+            " WHERE rt.track_id=? AND rec.isrc=?", (int(track_id), old)).fetchall():
+        target = _find_recording_by_hard_ids(cursor, isrc, None, None)
+        others = [tuple(row) for row in cursor.execute(
+            "SELECT t.musicbrainz_id, t.spotify_id FROM lib2_release_tracks rt JOIN lib2_tracks t ON t.id=rt.track_id"
+            " WHERE rt.recording_id=? AND t.id<>? AND t.isrc=?", (recording_id, int(track_id), old))]
+        if any(musicbrainz_id and other[0] == musicbrainz_id or spotify_id and other[1] == spotify_id
+               for other in others):
+            continue  # one recording with two isrcs
+        if target is None and not others:
+            cursor.execute("UPDATE lib2_recordings SET isrc=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                           (isrc or None, recording_id))
+            continue
+        # what it has of this track's goes along
+        cursor.execute(
+            "UPDATE lib2_recordings SET musicbrainz_id=NULLIF(musicbrainz_id, ?), spotify_id=NULLIF(spotify_id, ?)"
+            " WHERE id=?", (musicbrainz_id, spotify_id, recording_id))
+        if target is None:
+            cursor.execute("INSERT INTO lib2_recordings(title, duration, isrc) VALUES(?,?,?)",
+                           (title, duration, isrc or None))
+            target = int(cursor.lastrowid)
+        cursor.execute("UPDATE lib2_release_tracks SET recording_id=? WHERE recording_id=? AND track_id=?",
+                       (target, recording_id, int(track_id)))
+        cursor.execute("DELETE FROM lib2_recordings WHERE id=? AND NOT EXISTS"
+                       " (SELECT 1 FROM lib2_release_tracks WHERE recording_id=?)", (recording_id, recording_id))
+        for column, value in (("musicbrainz_id", musicbrainz_id), ("spotify_id", spotify_id)):
+            _fill_missing_hard_id(cursor, target, column, value)
+
+
 _IDENTITY_SELECT = """SELECT rt.id AS release_track_id, rt.recording_id, t.id AS track_id,
                   t.isrc, t.musicbrainz_id, t.spotify_id
              FROM lib2_release_tracks rt

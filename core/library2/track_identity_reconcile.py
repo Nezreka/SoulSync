@@ -149,7 +149,14 @@ def reconcile_album_track_provider_ids(
     source_ids = _album_source_ids(conn, int(album_id))
     if provider_results is None:
         provider_results = fetch_matched_album_tracklists(source_ids)
+    # a release that is somebody else's has no ids for these songs (#2974)
+    from core.library2.hand_back import OTHER, hand_back_album, whose_list
     results = tuple(provider_results)
+    strangers = [result.provider for result in results
+                 if whose_list(conn, int(album_id), result.provider, result.track_payloads()) == OTHER]
+    if strangers:
+        hand_back_album(conn, int(album_id), strangers)
+        results = tuple(result for result in results if result.provider not in strangers)
     stats["providers"] = len(results)
     if not results:
         return stats

@@ -467,7 +467,8 @@ Bring a playlist in from anywhere, keep a mirror of it, and keep your media serv
 - **Sync modes**: *Replace*, *Reconcile* (edit in place, keep the server playlist's image and description) or *Append*.
 - **Schedules**: per playlist, from hourly to weekly, or on a drag-and-drop **Auto-Sync board** with a live pipeline monitor and run history. A scheduled pipeline does refresh → discover → sync → download missing, unattended.
 - **Server playlists**: a side-by-side **compare editor** for Plex / Jellyfin / Navidrome (matched, missing, extra). Swap versions, find and add, unmatch a wrong pairing while keeping the track, reorder to match the source, export M3U.
-- **Renamed files stay on your playlists**: Jellyfin takes a renamed or moved file for a new song. SoulSync looks up its new id before it writes a playlist, and in every library update. Tried on Jellyfin 10.8 to 12.
+- **Renamed files stay on your playlists**: Jellyfin takes a renamed or moved file for a new song. SoulSync looks up its new id before it writes a playlist, and in every library update. Tried on Jellyfin 10.8 to 12. After Organize, an undo or a fixed file path moved files, any media server is asked for one scan, so it finds them again right away.
+- **One song under two names of its cut**: "Sandstorm" on a playlist is your "Sandstorm (Radio Edit)" when both are as long as each other, so it syncs instead of being downloaded again. Live versions, remixes and extended mixes stay songs of their own.
 - **Export** any playlist to Spotify, Deezer, ListenBrainz or a JSPF file.
 
 <details>

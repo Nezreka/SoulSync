@@ -375,6 +375,14 @@ def match_track_in_library(db, track_data, *, album_tracks_map, album_context,
         )
         if db_track and track_confidence >= 0.7:
             return True, track_confidence, db_track
+    # nobody has it by its title: the same cut under another name of it counts,
+    # as it does for the sync ("Sandstorm" and "Sandstorm (Radio Edit)")
+    from core.library2.same_cut import find_same_cut
+    for artist in artists if track_data.get('duration_ms') else ():
+        db_track, track_confidence = find_same_cut(
+            db, track_name, _artist_name_of(artist), track_data['duration_ms'], server_source=server_source)
+        if db_track:
+            return True, track_confidence, db_track
     return False, 0.0, None
 
 

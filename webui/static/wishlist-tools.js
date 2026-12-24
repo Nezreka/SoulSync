@@ -4990,12 +4990,12 @@ const TOOL_HELP_CONTENT = {
             <ol>
                 <li>A <strong>60 second debounce</strong> groups rapid requests — if multiple downloads finish close together, only one scan is triggered</li>
                 <li>After the debounce, your media server is told to scan</li>
-                <li>SoulSync waits <strong>~5 minutes</strong> (your media server doesn't report when it's finished, so this is an assumed completion time)</li>
+                <li>SoulSync waits until your media server is finished. Navidrome says so itself, Plex and Jellyfin are asked after <strong>5 minutes</strong></li>
                 <li>The <strong>Library Scan Done</strong> event fires, which can trigger follow-up actions like a database update</li>
             </ol>
 
             <h4>Default use</h4>
-            <p>The system automation <strong>Auto-Scan After Downloads</strong> uses this action to automatically scan your library when a batch download completes. You can disable that automation if you prefer to scan manually.</p>
+            <p>The system automation <strong>Auto-Scan After Downloads</strong> uses this action to automatically scan your library when a batch download completes. While it is on, SoulSync also asks for one scan after Organize, an undo or a fixed file path moved files. You can disable that automation if you prefer to scan manually.</p>
 
             <h4>Note</h4>
             <p>Jellyfin and Navidrome often detect new files automatically, but the scan ensures nothing is missed.</p>

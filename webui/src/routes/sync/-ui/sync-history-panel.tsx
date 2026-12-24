@@ -210,6 +210,8 @@ function SyncHistoryRow({
   const name = entry.playlist_name || t('sync.history.unknown', { defaultValue: 'Unknown' });
   const meta = syncHistoryMeta(entry);
   const running = resync?.progress.phase === 'running';
+  // the service's address for the picture, once it didn't load
+  const [failedThumb, setFailedThumb] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [trackResults, setTrackResults] = useState<SyncHistoryTrackResult[] | null>(null);
@@ -286,8 +288,14 @@ function SyncHistoryRow({
   return (
     <div className={`sync-history-entry-wrapper${resync ? ' syncing' : ''}`}>
       <div className="sync-history-entry">
-        {entry.thumb_url ? (
-          <img src={entry.thumb_url} className="sync-history-thumb" loading="lazy" alt="" />
+        {entry.thumb_url && entry.thumb_url !== failedThumb ? (
+          <img
+            src={entry.thumb_url}
+            className="sync-history-thumb"
+            loading="lazy"
+            alt=""
+            onError={() => setFailedThumb(entry.thumb_url ?? null)}
+          />
         ) : (
           <div className="sync-history-thumb-placeholder">
             {syncHistorySourceIcon(entry.source)}

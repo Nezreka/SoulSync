@@ -1522,7 +1522,7 @@ def add_album_track_to_wishlist(
                 _match = find_owned_match(
                     _db, track.get('name', ''), [artist], album.get('name', ''),
                     runtime.active_server,
-                    strict_identity=True, require_album=True,
+                    strict_identity=True, require_album=True, duration_ms=track.get('duration_ms'),
                     log=runtime.logger, log_prefix='[Wishlist Add]')
                 if _match:
                     runtime.logger.info(

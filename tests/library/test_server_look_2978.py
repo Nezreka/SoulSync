@@ -649,13 +649,16 @@ def test_the_fix_of_a_finding_waits_too(worker, library, navidrome):
     assert server_look._look._server() is navidrome
 
 
-def test_the_fix_notes_the_move(worker, library, navidrome):
+def test_the_fix_notes_the_move(worker, library, navidrome, monkeypatch):
+    told = []
+    monkeypatch.setattr("core.library.after_moves.moved", lambda *pair: told.append(pair))
     path, dst = _song(library / "old", server=navidrome), library / "new" / "01 - Song.flac"
     _seen(navidrome)
     navidrome.now += 1
     _fix(worker, path, dst)
     assert worker.plans == [1]                              # nothing to wait for
     assert server_look.before_tags([dst]) is True
+    assert told == [(str(path), str(dst))]                  # any server scans for it
 
 
 def test_a_plan_that_changed_during_the_wait_moves_nothing(worker, library, navidrome, monkeypatch):

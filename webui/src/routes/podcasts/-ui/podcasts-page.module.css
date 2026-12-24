@@ -130,16 +130,6 @@
 
 /* ── Category Pills ─────────────────────────────────────────────────────── */
 
-.categoryPills {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.categoryPills::-webkit-scrollbar {
-  display: none;
-}
-
 .categoryPill {
   flex-shrink: 0;
 }

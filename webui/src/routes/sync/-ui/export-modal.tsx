@@ -16,6 +16,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { useModalA11y } from '@/components/dialog/use-modal-a11y';
 import { useTranslation } from '@/i18n';
 
 import type { ExportMode, ExportStatusLine } from '../-sync.export';
@@ -101,10 +102,26 @@ const DIALOG: React.CSSProperties = {
   boxShadow: '0 18px 50px rgba(0,0,0,0.55)',
 };
 
+const CLOSE: React.CSSProperties = {
+  float: 'right',
+  width: 32,
+  height: 32,
+  margin: '-6px -6px 0 8px',
+  border: 'none',
+  borderRadius: 'var(--radius-control)',
+  background: 'none',
+  color: 'var(--white-a55)',
+  fontSize: 22,
+  lineHeight: 1,
+  cursor: 'pointer',
+};
+
 export function ExportModal({ name, onClose, onChoose, onGated }: ExportModalProps) {
   const { t } = useTranslation();
   const [connected, setConnected] = useState<string[] | null>(null);
   const [backfill, setBackfill] = useState(false);
+  // Escape closes this window and not the playlist behind it
+  const dialogRef = useModalA11y<HTMLDivElement>(onClose);
 
   useEffect(() => {
     let current = true;
@@ -125,7 +142,23 @@ export function ExportModal({ name, onClose, onChoose, onGated }: ExportModalPro
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div style={DIALOG}>
+      <div
+        ref={dialogRef}
+        style={DIALOG}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('sync.export.modalTitle', { defaultValue: 'Export playlist' })}
+        tabIndex={-1}
+      >
+        <button
+          type="button"
+          aria-label={t('sync.export.close', { defaultValue: 'Close' })}
+          title={t('sync.export.close', { defaultValue: 'Close' })}
+          style={CLOSE}
+          onClick={onClose}
+        >
+          ×
+        </button>
         <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-1)', marginBottom: 4 }}>
           {t('sync.export.modalTitle', { defaultValue: 'Export playlist' })}
         </div>

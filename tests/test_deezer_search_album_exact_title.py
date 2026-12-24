@@ -69,6 +69,26 @@ def test_no_exact_title_falls_back_to_first(client):
     assert _call(client, 'Various Artists', 'Nothing Like This')['id'] == 1
 
 
+def test_the_caller_can_choose_and_may_want_none(client):
+    """a worker holds every answer to the library (core.library2.ours): the plain
+    query's first one is no last resort then (#2974)"""
+    seen = []
+
+    def pick(found):
+        seen.append(len(found))
+        return next((one for one in found if one['id'] == 3410931), None)
+
+    assert client.search_album('Alex North', 'Brave (Original Soundtrack)', pick=pick)['id'] == 3410931
+    assert seen == [19] and len(client.calls) == 1
+    assert client.search_album('Alex North', 'Brave (Original Soundtrack)', pick=lambda found: None) is None
+    assert [call['q'][:6] for call in client.calls[1:]] == ['album:', 'Alex N']
+
+
+def test_a_song_is_chosen_the_same_way(client):
+    assert client.search_track('Alex North', 'Hits 3', pick=lambda found: found[2])['id'] == 3
+    assert client.search_track('Alex North', 'Hits 3', pick=lambda found: None) is None
+
+
 def test_empty_title_uses_plain_query(client):
     _call(client, 'Some Artist', '')
     assert all(not c['q'].startswith('album:') for c in client.calls)

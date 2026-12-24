@@ -118,22 +118,26 @@ export async function testConnection(service: string, store: SettingsStore = set
     w.landPendingSettingsSave?.();
     if (w._settingsAutosaveOff !== true && store.hasPending()) await store.flush();
     w.showLoadingOverlay?.(`Testing ${service} connection...`);
-    const result = await json<{ success?: boolean; message?: string; error?: string }>(
-      '/api/test-connection',
-      post({ service }),
-    );
+    const result = await json<{
+      success?: boolean;
+      message?: string;
+      error?: string;
+      name?: string;
+    }>('/api/test-connection', post({ service }));
+    // "server" and "lastfm" are what the code calls them
+    const name = result.name || service;
     if (result.success) {
       const warned = String(result.message || '')
         .trim()
         .startsWith('⚠');
-      toast(result.message || `${service} connection successful`, warned ? 'warning' : 'success');
+      toast(result.message || `${name} connection successful`, warned ? 'warning' : 'success');
       testResults.set(service, {
         tone: warned ? 'warn' : 'ok',
         text: String(result.message || 'Connected').replace(/^⚠\s*/, ''),
       });
       for (const reload of reloads) reload(service);
     } else {
-      toast(`${service} connection failed: ${result.error}`, 'error', 'gs-connecting');
+      toast(`${name} connection failed: ${result.error}`, 'error', 'gs-connecting');
       testResults.set(service, { tone: 'bad', text: result.error || 'Connection failed' });
     }
   } catch (error) {
@@ -169,7 +173,8 @@ export function serverState(
   frame: { media_server?: { connected?: boolean; type?: string | null } | null } | null,
   tested: TestResult | undefined,
 ): { tone: Tone; text: string } {
-  if (server === 'soulsync') return { tone: 'ok', text: 'Standalone: no media server' };
+  // (shown after the name, "Standalone: ...")
+  if (server === 'soulsync') return { tone: 'ok', text: 'no media server' };
   if (tested) return { tone: tested.tone, text: tested.text };
   const polled = frame?.media_server;
   if (polled && polled.type === server)

@@ -478,7 +478,7 @@ def test_the_act_is_not_linked_or_cut_again(conn):
 
 def test_a_start_does_it_once_and_hands_the_albums_on(tmp_path):
     database = MusicDatabase(str(tmp_path / "music.db"))
-    marks = ("musicbrainz_strangers_v1", "cut_acts_together_v1")
+    marks = ("musicbrainz_strangers_v2", "cut_acts_together_v2")
     with closing(database._get_connection()) as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS lib2_upgrade_repairs "
                      "(name TEXT PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
@@ -510,7 +510,7 @@ def test_a_start_does_it_once_and_hands_the_albums_on(tmp_path):
 def test_one_cut_short_halfway_goes_on_at_the_next_start(tmp_path, monkeypatch, cut_short):
     """the server is stopped while it works: what it did stays, and it isn't called done"""
     database = MusicDatabase(str(tmp_path / "music.db"))
-    mark = {"take_strangers_off": "musicbrainz_strangers_v1", "put_acts_together": "cut_acts_together_v1"}
+    mark = {"take_strangers_off": "musicbrainz_strangers_v2", "put_acts_together": "cut_acts_together_v2"}
     real = getattr(R, cut_short)
     with closing(database._get_connection()) as conn:
         conn.execute("DELETE FROM lib2_upgrade_repairs WHERE name = ?", (mark[cut_short],))

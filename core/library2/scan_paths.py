@@ -15,6 +15,7 @@ None, and the caller falls back to the whole-library scan.
 
 from __future__ import annotations
 
+import os
 import re
 from collections import Counter
 from typing import Iterable, List, Optional, Sequence, Tuple
@@ -70,6 +71,10 @@ def learn_roots(pairs: Iterable[Tuple[str, str]], min_votes: int = MIN_VOTES
         k = 0
         while k < min(len(lp), len(sp)) and lp[-1 - k].casefold() == sp[-1 - k].casefold():
             k += 1
+        # "H:\Music" is the server's "/music": two names for one root, and a
+        # linux server has no "/Music" to scan
+        while k and lp[-k] != sp[-k]:
+            k -= 1
         # the tail covers at least the album folder and the file. it may cover
         # all of the local path: a local "/music" next to a server share named
         # "music", or a server that sees SoulSync's own paths (both roots empty)
@@ -136,14 +141,28 @@ def server_pairs(conn, server_source: str, limit: int = 2000) -> List[Tuple[str,
         " ORDER BY m.id DESC LIMIT ?", (server_source, int(limit)))]
 
 
+def _still_there(folder: str) -> str:
+    """the folder, or the nearest one above it that is still on disk: a server
+    sees that an album folder is gone by scanning the artist's"""
+    while folder and not os.path.isdir(folder):
+        above = os.path.dirname(folder)
+        if above == folder:
+            break
+        folder = above
+    return folder
+
+
 def plan_folder_scan(conn, server_source: str, since_utc: str,
-                     locations: Sequence[str], roots=None) -> Optional[List[str]]:
+                     locations: Sequence[str], roots=None,
+                     also: Iterable[str] = ()) -> Optional[List[str]]:
     """The server folders to scan for what changed since ``since_utc``, or None
     when a whole-library scan is the safe answer: nothing changed, too much
     changed, a folder no learned root covers, or one outside every library
     folder the server has. Never a partial list: a folder left out would be a
-    new album that never shows up."""
+    new album that never shows up. ``also`` are changed folders the catalogue
+    doesn't name any more, like the one a file moved away from."""
     folders = changed_folders(conn, since_utc)
+    folders += [folder for folder in dict.fromkeys(_still_there(f) for f in also) if folder not in folders]
     if not folders or len(folders) > MAX_FOLDERS:
         return None
     # nothing learned (a new install, or the server sees SoulSync's own paths):
@@ -160,7 +179,8 @@ def plan_folder_scan(conn, server_source: str, since_utc: str,
             return None
         if server_folder not in out:
             out.append(server_folder)
-    return out
+    # an album inside an artist folder that is scanned anyway isn't scanned twice
+    return [folder for folder in out if not location_for(folder, out)]
 
 
 __all__ = ["MAX_FOLDERS", "learn_roots", "to_server_folder", "location_for",

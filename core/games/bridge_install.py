@@ -182,11 +182,16 @@ def _ask(exe: Path, key: str) -> None:
 
 
 def status() -> dict[str, Any]:
+    """``in_place``, and what the bridge itself says it can stream"""
+    return {**in_place(), "caps": probe_caps()}
+
+
+def in_place() -> dict[str, Any]:
+    """the bridge that's here and whether it's this server's, read from disk"""
     binary = resolve_bridge_binary()
     fp = source_fingerprint()
     stamp = install_dir() / "FINGERPRINT"
     installed_fp = stamp.read_text(encoding="utf-8").strip() if stamp.is_file() else None
-    caps = probe_caps(binary) if binary is not None else dict(NOTHING)
     return {
         "installed": binary is not None,
         "path": str(binary) if binary else None,
@@ -195,7 +200,6 @@ def status() -> dict[str, Any]:
         "outdated": binary is not None and installed_fp is not None and installed_fp != fp,
         "can_install": supported(),
         "platform": platform_slug(),
-        "caps": caps,
         "download_url": asset_urls(fp)[0],
     }
 

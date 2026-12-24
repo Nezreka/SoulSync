@@ -1765,11 +1765,23 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
     logger.debug("Library schema ensured")
 
 
-def repair_object_labels(cursor: Any) -> int:
-    """labels stored as a provider's object, qobuz's ``{'name': ..., 'id': ...}``
-    written as text: back to the name. scoped by the broken shape, so a healthy
-    library finds nothing"""
+def object_text_name(raw: Any) -> Any:
+    """qobuz's ``{'name': ..., 'id': ...}`` stored as text: the name in it, or
+    None. anything else comes back as it is"""
     import ast
+    if not (isinstance(raw, str) and raw.startswith("{'name':")):
+        return raw
+    try:
+        parsed = ast.literal_eval(raw)
+    except (ValueError, SyntaxError):
+        return raw
+    name = parsed.get("name") if isinstance(parsed, dict) else None
+    return (name.strip() if isinstance(name, str) else "") or None
+
+
+def repair_object_labels(cursor: Any) -> int:
+    """labels stored as a provider's object: back to the name. scoped by the
+    broken shape, so a healthy library finds nothing"""
     fixed = 0
     for table in ("lib2_albums", "lib2_artists"):
         try:
@@ -1778,14 +1790,10 @@ def repair_object_labels(cursor: Any) -> int:
         except Exception:  # noqa: BLE001 - a table from before the column
             continue
         for row in rows:
-            row_id, raw = row[0], row[1]
-            try:
-                parsed = ast.literal_eval(raw)
-            except (ValueError, SyntaxError):
+            row_id, name = row[0], object_text_name(row[1])
+            if name == row[1]:
                 continue
-            name = parsed.get("name") if isinstance(parsed, dict) else None
-            name = name.strip() if isinstance(name, str) else ""
-            cursor.execute(f"UPDATE {table} SET label = ? WHERE id = ?", (name or None, row_id))  # noqa: S608
+            cursor.execute(f"UPDATE {table} SET label = ? WHERE id = ?", (name, row_id))  # noqa: S608
             fixed += 1
     return fixed
 
@@ -1960,12 +1968,17 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
     if not _stopped():
         # #2974: the MusicBrainz search gave artists the id of somebody else
         # ("Lucky White" the one of Barry White), and an old split made two
-        # artists of "Tyler, The Creator". once, from what is stored, no
-        # network. both can move an album to another artist: the release
-        # repair looks at those again
-        from core.library2 import artist_identity_repair as identity_repair
-        for name, repair in (("musicbrainz_strangers_v1", identity_repair.take_strangers_off),
-                             ("cut_acts_together_v1", identity_repair.put_acts_together)):
+        # artists of "Tyler, The Creator". albums and songs were matched by
+        # their title, one in three to another artist's. once, from what is
+        # stored, no network, and in this order: whose a release is depends on
+        # who the artist is. an album can end up at another artist: the
+        # release repair looks at those again. v2: the first ones passed over
+        # every row somebody else wrote beside, 161 artists on one library
+        from core.library2 import artist_identity_repair as identity_repair, match_repair
+        for name, repair in (("musicbrainz_strangers_v2", identity_repair.take_strangers_off),
+                             ("cut_acts_together_v2", identity_repair.put_acts_together),
+                             ("strangers_releases_v2", match_repair.hand_back_releases),
+                             ("isrcs_from_files_v2", match_repair.take_isrcs_from_files)):
             try:
                 if _stopped() or _done_once(cursor, name):
                     continue
@@ -1977,7 +1990,7 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
                     _mark_done(cursor, name)
                 _commit()
             except Exception as e:  # noqa: BLE001
-                logger.error("Artist identity repair %s failed (will retry next start): %s", name, e)
+                logger.error("Identity repair %s failed (will retry next start): %s", name, e)
 
     if not _stopped():
         # A provider's 0 ("no BPM", "no length") was stored as a value: the
@@ -2065,13 +2078,14 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
 
     if not _stopped():
         # the legacy plex updater's "-updatedAt<date>" marker was imported as
-        # the biography of every artist it touched (core/library2/summary_markers.py)
+        # the biography of every artist it touched, and genius' and qobuz' as
+        # the object they came in (core/library2/summary_markers.py)
         try:
             from core.library2.summary_markers import repair_artist_summaries
             fixed = repair_artist_summaries(cursor)
             stats["artist_summary_markers"] = fixed
             if fixed["cleared"] or fixed["cleaned"]:
-                logger.info("Removed SoulSync's update markers from %d artist biographies",
+                logger.info("Cleaned what isn't a biography out of %d artist biographies",
                             fixed["cleared"] + fixed["cleaned"])
             _commit()
         except Exception as e:  # noqa: BLE001

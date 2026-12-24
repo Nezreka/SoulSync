@@ -237,7 +237,7 @@ def cleanup_wishlist_after_db_update(config_manager) -> None:
             match = find_owned_match(
                 db, track_name, artists, track_album, active_server,
                 strict_identity=True, require_album=wishlist_row_requires_album(track),
-                log=logger, log_prefix="[Auto Cleanup]")
+                duration_ms=track.get('duration_ms'), log=logger, log_prefix="[Auto Cleanup]")
 
             # If found in database, remove from wishlist
             if match:

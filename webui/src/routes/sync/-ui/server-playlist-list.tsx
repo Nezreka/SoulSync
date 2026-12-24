@@ -16,6 +16,8 @@ import type { CSSProperties, ReactElement } from 'react';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { t as i18nT, useTranslation } from '@/i18n';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
+import { appURL } from '@/platform/url-base';
 
 import type {
   MirroredMatch,
@@ -35,6 +37,8 @@ import {
   splitServerPlaylists,
 } from '../-sync.server';
 import { PlaylistSearch, noMatchText, playlistNameMatches } from './playlist-search';
+
+const SERVER_SETTINGS = '/settings?tab=connections&view=services';
 
 /** The three server icons, verbatim from 86-90. */
 const SERVER_ICONS: Readonly<Record<string, ReactElement>> = {
@@ -398,6 +402,8 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
     serverType?: string;
   } | null>(null);
   const [placeholder, setPlaceholder] = useState<string | null>(null);
+  const [notConnected, setNotConnected] = useState(false);
+  const { isAdmin } = useMyPermissions();
   /** Held in a ref so `openCompare` stays stable across loads. */
   const serverTypeRef = useRef<string | undefined>(undefined);
   const [refreshing, setRefreshing] = useState(false);
@@ -429,6 +435,7 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
   const load = useCallback(async () => {
     setState(null);
     setPlaceholder(null);
+    setNotConnected(false);
     setRefreshing(true);
     try {
       const { data, mirroredNames, historyNames } = await fetchServerPlaylistData();
@@ -439,6 +446,7 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
               defaultValue: 'Could not load server playlists',
             }),
         );
+        setNotConnected(Boolean(data.not_connected));
         return;
       }
       const { synced, unsynced } = splitServerPlaylists(
@@ -546,7 +554,17 @@ export function ServerPlaylistList({ onOpenCompare }: ServerPlaylistListProps) {
         {refreshing && !state ? (
           <SkeletonGrid />
         ) : placeholder ? (
-          <div className="playlist-placeholder">{placeholder}</div>
+          <div className="playlist-placeholder">
+            {placeholder}
+            {notConnected && isAdmin ? (
+              <>
+                {' '}
+                <a href={appURL(SERVER_SETTINGS)}>
+                  {t('sync.server.openServerSettings', { defaultValue: 'Media server settings' })}
+                </a>
+              </>
+            ) : null}
+          </div>
         ) : shown ? (
           <>
             {query.trim() && serverListEmpty(shown) && (

@@ -1995,14 +1995,10 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             "using the normal template destination instead.",
             source_info["original_file_path"])
 
-    year = ""
-    if album_context and album_context.get("release_date"):
-        year = _extract_year_from_release_date(album_context["release_date"])
-    if _path_distrusted:
-        # R4F3: the stranger's year (e.g. 2001) must not date the folder —
-        # use the track's own provider album year, or no year at all.
-        _own_release_date = _path_own_album.get("release_date") or ""
-        year = _extract_year_from_release_date(_own_release_date) if _own_release_date else ""
+    # R4F3: a stranger's year (e.g. 2001) must not date the folder — then it is
+    # the track's own provider album year, or no year at all.
+    release_date = ((_path_own_album if _path_distrusted else album_context) or {}).get("release_date") or ""
+    year = _extract_year_from_release_date(release_date)
 
     raw_album_type = ""
     if not _path_distrusted:
@@ -2083,6 +2079,12 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             # #1299: the release's disambiguation the folder was built with, so
             # a reorganize keeps "Album (baby punk version)" apart from "Album"
             "disambiguation": str((album_context or {}).get("disambiguation") or "").strip(),
+            # the date behind the folder's year and the album's artists: the
+            # release's next song gets the same when its source is down (#2974)
+            "release_date": str(release_date) if year else "",
+            "artists": [] if _path_distrusted else [
+                str(name) for artist in (album_context or {}).get("artists") or ()
+                if (name := artist.get("name") if isinstance(artist, dict) else artist)],
         }
 
     # $atypes: every qualifier the release actually carries, bracketed, and

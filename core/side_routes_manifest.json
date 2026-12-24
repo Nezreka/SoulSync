@@ -2908,6 +2908,36 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_service_status",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/service-status",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_service_status_test",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/service-status/test",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_sessions_list",
    "marks": {
     "_soulsync_access": [

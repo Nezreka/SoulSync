@@ -26,9 +26,9 @@ from utils.logging_config import get_logger
 logger = get_logger("downloads.album_context")
 
 
-def _singer_of(track: Any) -> str:
-    artists = getattr(track, 'artists', None)
-    return str(artists[0] or '').strip() if artists else ''
+def _singer(artists: Any) -> str:
+    first = artists[0] if isinstance(artists, (list, tuple)) and artists else ''
+    return str((first.get('name') if isinstance(first, dict) else first) or '').strip()
 
 
 def _image_of(album: Dict[str, Any]) -> Optional[str]:
@@ -52,7 +52,7 @@ def download_contexts(
     wish that names its album). ``placeholder`` stands in for ids nobody knows.
     """
     info = track_info if isinstance(track_info, dict) else {}
-    singer = stand_in = _singer_of(track)
+    singer = stand_in = _singer(getattr(track, 'artists', None))
     explicit = bool(info.get('_is_explicit_album_download', False))
     if explicit:
         album = info.get('_explicit_album_context')
@@ -133,7 +133,7 @@ def complete_album_context(
             album_context, primary, get_album_for_source, album_source=source)
     except Exception as exc:  # noqa: BLE001 - never let backfill break a download
         logger.debug("[Context] album backfill skipped: %s", exc)
-    _fill_from_library(album_context, source, primary, get_database)
+    _fill_from_library(album_context, track_info, source, primary, get_database)
     if not album_context.get('album_type'):
         album_context['_album_type_known'] = False
         album_context['album_type'] = 'album'
@@ -145,7 +145,7 @@ def complete_album_context(
             album_context['artists'] = [{'name': name}]
 
 
-def _fill_from_library(album_context: Dict[str, Any], source: Any, primary: Any,
+def _fill_from_library(album_context: Dict[str, Any], track_info: Dict[str, Any], source: Any, primary: Any,
                        get_database: Optional[Callable[[], Any]]) -> None:
     """the library's word for a release it holds, when nobody else gave one"""
     from core.context_sentinels import provider_id
@@ -161,7 +161,8 @@ def _fill_from_library(album_context: Dict[str, Any], source: Any, primary: Any,
         if get_database is None:
             from database.music_database import get_database
         with closing(get_database()._get_connection()) as conn:
-            known = known_release(conn, provider, release_id, album_context['name'])
+            known = known_release(conn, provider, release_id, album_context['name'],
+                                  song=track_info.get('name'), singer=_singer(track_info.get('artists')))
     except Exception as exc:  # noqa: BLE001 - a library that can't be read says nothing
         logger.debug("[Context] the library couldn't be asked about the album: %s", exc)
         return

@@ -92,6 +92,24 @@ describe('ExportModal — export destinations', () => {
   });
 });
 
+describe('ExportModal for the keyboard', () => {
+  it('Escape and the X close it, and Escape stays in this window', async () => {
+    stubFetch();
+    const behind = vi.fn();
+    document.addEventListener('keydown', behind);
+    const { onClose } = await open();
+    const dialog = screen.getByRole('dialog', { name: 'Export playlist' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // the playlist window behind it listens on the document
+    expect(behind).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    document.removeEventListener('keydown', behind);
+  });
+});
+
 describe('ExportModal — the connection probe (715-723)', () => {
   it('greys out a disconnected service and nudges instead of exporting', async () => {
     const urls = stubFetch();

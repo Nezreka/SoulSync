@@ -33,6 +33,7 @@ import re
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 
+from core.library2.sql_util import is_lock_error, one_change
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.artist_id_names")
@@ -661,19 +662,18 @@ def heal_misnamed_artist_ids(conn, *, fetch_name: Optional[Callable[[str, str], 
     for (holder_id, provider), (holder_name, provider_id, whose) in pending.items():
         if _locked(conn, holder_id):
             continue
-        conn.execute("SAVEPOINT misnamed_artist_id")
         try:
-            _strip_id(conn, holder_id, provider)
-            got, left, albums = [], 0, 0
-            if is_ensemble_credit(whose):
-                # only a group credit's id says whose the tracks are; two rows
-                # sharing an id say nothing about any one track
-                got, left = _relink_tracks(conn, holder_id, holder_name, provider, provider_id, whose)
-                albums = _relink_albums(conn, holder_id, holder_name, provider, provider_id, whose)
-            conn.execute("RELEASE SAVEPOINT misnamed_artist_id")
+            with one_change(conn):
+                _strip_id(conn, holder_id, provider)
+                got, left, albums = [], 0, 0
+                if is_ensemble_credit(whose):
+                    # only a group credit's id says whose the tracks are; two rows
+                    # sharing an id say nothing about any one track
+                    got, left = _relink_tracks(conn, holder_id, holder_name, provider, provider_id, whose)
+                    albums = _relink_albums(conn, holder_id, holder_name, provider, provider_id, whose)
         except Exception as exc:  # noqa: BLE001 - this one stays as it was, the rest go on
-            conn.execute("ROLLBACK TO SAVEPOINT misnamed_artist_id")
-            conn.execute("RELEASE SAVEPOINT misnamed_artist_id")
+            if is_lock_error(exc):
+                raise   # nothing is wrong with this one: the whole check goes again
             logger.warning("[Artist Id] %s id %s on #%s left as it was: %s",
                            provider, provider_id, holder_id, exc)
             continue

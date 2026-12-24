@@ -94,6 +94,44 @@ describe('libraryCardView — the five states', () => {
     expect(view.message).toEqual({ kind: 'disconnected', serverName: 'Jellyfin' });
   });
 
+  it('no media server was picked and the folder is gone: it is about the folder', () => {
+    const view = libraryCardView(
+      stats,
+      { media_server: { connected: false }, active_media_server: 'soulsync' },
+      false,
+      NOW,
+    );
+    // it said "Soulsync — Disconnected, cannot reach your media server"
+    expect(view.title).toBe('Music folder not found');
+    expect(view.subtitle).toBe('SoulSync keeps your library, without a media server');
+    expect(view.message!.kind).toBe('no-folder');
+  });
+
+  it('no media server and nothing in the library yet', () => {
+    const view = libraryCardView(
+      { tracks: 0 },
+      { media_server: { connected: true }, active_media_server: 'soulsync' },
+      false,
+      NOW,
+    );
+    expect(view.title).toBe('Your library is empty');
+    expect(view.scanLabel).toBe('Scan Now');
+    expect(view.message!.kind).toBe('own-empty');
+  });
+
+  it('servers are called by their names', () => {
+    const named = (server: string) =>
+      libraryCardView(
+        stats,
+        { media_server: { connected: true }, active_media_server: server },
+        false,
+        NOW,
+      ).title;
+    expect(named('soulsync')).toBe('SoulSync Library');
+    expect(named('music_assistant')).toBe('Music Assistant Library');
+    expect(named('navidrome')).toBe('Navidrome Library');
+  });
+
   it('connected but empty library', () => {
     const view = libraryCardView({ tracks: 0 }, connected, false, NOW);
     expect(view.cardClass).toBe('library-status-card empty-library');

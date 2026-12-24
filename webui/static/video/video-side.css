@@ -300,6 +300,10 @@ body[data-side="games"] [data-video-only],
 body[data-side="games"] [data-music-only] {
     display: none !important;
 }
+/* and the games side's own Service Status, on the other two */
+body:not([data-side="games"]) [data-games-only] {
+    display: none;
+}
 
 /* ── Page visibility per side ──────────────────────────────────────────── */
 /* Music pages hidden on the video side; video pages hidden on the music side.
@@ -4087,6 +4091,8 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
 .vdsc-empty-ic { font-size: 54px; margin-bottom: 18px; opacity: 0.8; }
 .vdsc-empty-title { font-size: 1.4rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 10px; }
 .vdsc-empty-sub { font-size: 0.95rem; color: var(--fg-a60); max-width: 460px; margin: 0 auto; line-height: 1.6; }
+.vdsc-empty-go { margin-top: 20px; }
+.vdsc-empty-go.hidden { display: none; }
 
 /* ── Phone ──────────────────────────────────────────────────────────────── */
 @media (max-width: 860px) {
@@ -5256,13 +5262,6 @@ img.vdh-poster--none { font-size: 0; }
     transition: all var(--dur-fast) ease; }
 .vdh-more:hover { color: var(--text-1); background: var(--elev-a10); }
 @media (max-width: 620px) { .vdh-detail { grid-template-columns: 1fr; padding-left: 16px; } }
-.tools-page--video .tool-card-controls select {
-    flex: 1 1 140px;          /* two selects share the top row, each ≥140px */
-    min-width: 0;
-}
-.tools-page--video .tool-card-controls button {
-    flex: 1 1 100%;           /* action button takes its own full-width row */
-}
 
 /* ── Global (music) search must NEVER appear on the video side ──
    The bottom-of-page global search bar, its results dropdown, and its aura
@@ -8106,8 +8105,21 @@ a.vd-rt:hover { transform: translateY(-1px); border-color: var(--line-a35); }
     padding: 0 var(--vdp-gutter) 44px var(--vdp-gutter);
     align-items: end;
 }
-.vd-page .vd-copy { max-width: 620px; display: flex; flex-direction: column; align-items: flex-start; }
+.vd-page .vd-copy { position: relative; max-width: 620px; display: flex; flex-direction: column; align-items: flex-start; }
 .vd-page .vd-copy > * { margin: 0; }
+/* the words bring their own shade. the scrim above is as wide and as tall as
+   the picture, not as the text: on a bright one the ends of the lines were
+   lost, and on a phone the tagline, the year and the genres */
+.vd-page .vd-copy::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -90px -220px -120px -100vw;
+    pointer-events: none;
+    background: linear-gradient(90deg, rgba(var(--vdp-deep-rgb), 0.58) calc(100% - 260px), rgba(var(--vdp-deep-rgb), 0));
+    -webkit-mask-image: linear-gradient(180deg, transparent, black 130px);
+    mask-image: linear-gradient(180deg, transparent, black 130px);
+}
 
 .vd-page .vd-cover {
     border-radius: 12px;

@@ -955,7 +955,9 @@ async function startAudioPlayback(isCurrent = () => true, signal, handoff = null
             userMessage = 'Playback was interrupted';
         }
 
-        showToast(userMessage, 'error');
+        // a queue (the only caller with a signal) says it itself, with "Skipping
+        // track" in front: said here too, every skipped song was announced twice
+        if (!signal) showToast(userMessage, 'error');
         // Only clear track if not in queue playback mode — queue handles its own error recovery
         if (npQueue.length === 0) {
             clearTrack();

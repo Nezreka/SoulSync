@@ -10,12 +10,16 @@ merge refused: "deezer differs".
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
+from contextlib import closing
 
 import pytest
 
 import core.imports.library_names as names_mod
 from core.imports.library_names import library_artist_name, library_names
+from core.library2 import artist_id_names
 from core.library2 import autolink as A
 from core.library2.artist_id_names import (
     heal_misnamed_artist_ids,
@@ -261,6 +265,26 @@ def test_the_heal_takes_the_casts_id_off_and_the_twins_merge(db):
     rows = conn.execute("SELECT external_ids FROM lib2_artists WHERE name='Lea Salonga'").fetchall()
     conn.close()
     assert [json.loads(r[0])["deezer"] for r in rows] == [LEA]
+
+
+def test_whoever_writes_beside_the_heal_does_not_cost_it_the_row(db, monkeypatch):
+    conn = _conn(db)
+    _cached_artist(conn, "Mulan - Cast", CAST)
+    conn.commit()
+    real = artist_id_names._strip_id
+
+    def beside(c, holder_id, provider):
+        assert _ids(c, holder_id)                   # it reads before it writes
+        with closing(sqlite3.connect(str(db.database_path), timeout=0.05)) as other:
+            with contextlib.suppress(sqlite3.OperationalError):
+                other.execute("UPDATE lib2_artists SET name='mgk' WHERE id=1")
+                other.commit()
+        return real(c, holder_id, provider)
+
+    monkeypatch.setattr(artist_id_names, "_strip_id", beside)
+    assert heal_misnamed_artist_ids(conn)["artist_ids"] == [2]
+    assert _ids(conn, 2) == {}
+    conn.close()
 
 
 def test_the_heal_reads_the_providers_cached_record(db):

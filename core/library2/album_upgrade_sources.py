@@ -309,23 +309,29 @@ def streaming_tracklist(source: str, meta, album_id: str) -> List[Dict[str, Any]
     return [t for t in out if t.get("id") is not None]
 
 
-def _find_album_id(source: str, meta, unit) -> tuple:
+def _find_album_id(source: str, meta, unit, database) -> tuple:
     """(album id, label, why not) on the service: the id the library holds,
-    else a search whose title has to be the album's."""
+    else a search for an album of this title that is this artist's."""
     known = str((unit.provider_ids or {}).get(source) or "").strip()
     if known:
         return known, f"{source} album {known}", ""
+    from core.acquisition.bundle_matching import normalize_title, title_similarity
+    from core.library2.ours import Ours, read
+
+    def pick(found):
+        ours = Ours.album(database, unit.album_id, source,
+                          songs=lambda album_id: streaming_tracklist(source, meta, album_id))
+        return ours.pick(unit.title, found, lambda title: title_similarity(
+            normalize_title(title), normalize_title(unit.title)) >= 0.85)
+
     try:
-        found = meta.search_album(unit.artist, unit.title)
+        found = (meta.search_album(unit.artist, unit.title, pick=pick) if source == "deezer"
+                 else pick(meta.find_albums(unit.artist, unit.title)))
     except Exception as exc:  # noqa: BLE001
         return None, source, f"the album search failed ({exc})"
     if not found:
         return None, source, "the album was not found"
-    title = str(found.get("title") or "")
-    from core.acquisition.bundle_matching import normalize_title, title_similarity
-    if title_similarity(normalize_title(title), normalize_title(unit.title)) < 0.85:
-        return None, f"{source}: {title}", f"the closest album there is {title!r}"
-    return str(found.get("id")), f"{source}: {title}", ""
+    return str(found.get("id")), f"{source}: {read(found).title}", ""
 
 
 def streaming_candidates(ctx: FetchContext, source: str) -> Iterator[Candidate]:
@@ -342,7 +348,7 @@ def streaming_candidates(ctx: FetchContext, source: str) -> Iterator[Candidate]:
     if meta is None:
         yield Candidate(source, rejected=f"{source} album lookup is not available")
         return
-    album_id, label, why = _find_album_id(source, meta, unit)
+    album_id, label, why = _find_album_id(source, meta, unit, ctx.database)
     if not album_id:
         yield Candidate(label, rejected=why)
         return

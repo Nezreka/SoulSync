@@ -24,6 +24,7 @@ reads.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from contextlib import closing
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional
@@ -255,17 +256,37 @@ def album_of_release(conn: Any, provider: Optional[str], release_id: Any, title:
     return None
 
 
-def known_release(conn: Any, provider: Optional[str], release_id: Any, title: Any) -> Optional[Dict[str, Any]]:
+def _album_listing(conn: Any, title: Any, song: Any, singer: Any) -> Optional[int]:
+    """the library's one album of that title with this song by this singer on
+    its list: a release it knows from another provider"""
+    from core.library2.importer import dedup_title_key
+    found = {int(row["id"]) for row in conn.execute(
+        "SELECT al.id, t.title, t.track_artist, ar.name FROM lib2_albums al JOIN lib2_tracks t ON t.album_id=al.id"
+        " LEFT JOIN lib2_track_artists ta ON ta.track_id=t.id LEFT JOIN lib2_artists ar ON ar.id=ta.artist_id"
+        " WHERE LOWER(al.title)=LOWER(?)", (str(title or ""),))
+        if dedup_title_key(row["title"]) == dedup_title_key(song)
+        and credited_to(str(singer or ""), (), filter(None, (row["name"], row["track_artist"])))}
+    return found.pop() if len(found) == 1 else None
+
+
+def known_release(conn: Any, provider: Optional[str], release_id: Any, title: Any,
+                  song: Any = None, singer: Any = None) -> Optional[Dict[str, Any]]:
     """what the library knows of a release it holds, in a download's words:
-    ``artists`` (a person's word, else the provider's stored one, else whose
-    the album is filed as), ``release_date``, ``total_tracks`` and
-    ``album_type``. for the times the provider doesn't answer. None when the
-    release isn't here"""
+    ``artists`` (a person's word, else the provider's stored one, else those
+    the last download filed it under, else whose the album is), ``release_date``,
+    ``total_tracks`` and ``album_type``. for the times the provider doesn't
+    answer: an album that just came in has the rest only from that download.
+    ``song`` and ``singer``: the song it is asked for. None when the release
+    isn't here"""
+    from core.library2.artist_merges import _same_name
     album_id = album_of_release(conn, provider, release_id, title)
+    if album_id is None and song and singer:
+        album_id = _album_listing(conn, title, song, singer)
     if album_id is None:
         return None
     album = conn.execute(
         "SELECT al.title, al.release_date, al.year, al.expected_track_count, al.album_type, al.album_type_known,"
+        " CASE WHEN json_valid(al.filed_release) THEN al.filed_release END AS filed,"
         " ar.name AS artist_name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
         " WHERE al.id=?", (album_id,)).fetchone()
     said = _stored(conn, album_id, PERSON, PERSON)
@@ -275,10 +296,13 @@ def known_release(conn: Any, provider: Optional[str], release_id: Any, title: An
             said = None
     artists = [{"name": a["name"], **({"id": a["id"]} if a.get("id") else {})}
                for a in (said or {}).get("artists") or ()]
+    filed = json.loads(album["filed"] or "{}")
+    if not artists and any(_same_name(name, album["artist_name"], ()) for name in filed.get("artists") or ()):
+        artists = [{"name": name} for name in filed["artists"]]
     return {
         "artists": artists or [{"name": album["artist_name"]}],
-        "release_date": str(album["release_date"] or album["year"] or ""),
-        "total_tracks": int(album["expected_track_count"] or 0),
+        "release_date": str(album["release_date"] or album["year"] or filed.get("release_date") or ""),
+        "total_tracks": int(album["expected_track_count"] or filed.get("total_tracks") or 0),
         "album_type": album["album_type"] if album["album_type_known"] else None,
     }
 

@@ -460,6 +460,8 @@
   position: relative;
   display: block;
   overflow: hidden;
+  /* the letter standing in for a missing poster had the link's underline */
+  text-decoration: none;
   aspect-ratio: 2 / 3;
   border-radius: var(--radius-lg);
   background: var(--elev-a05);

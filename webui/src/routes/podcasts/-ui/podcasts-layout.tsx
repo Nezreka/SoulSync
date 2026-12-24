@@ -3,6 +3,7 @@ import { Outlet } from '@tanstack/react-router';
 import { MediaPlayerBar } from '@/components/media-player-bar/media-player-bar';
 import { NotPartOfProfile } from '@/components/not-part-of-profile/not-part-of-profile';
 import { SideTurnedOff } from '@/components/not-part-of-profile/side-turned-off';
+import { useTranslation } from '@/i18n';
 import { useSideOff } from '@/platform/features';
 import { useHasAccess } from '@/platform/shell/my-permissions';
 import { useReactPageShell } from '@/platform/shell/route-controllers';
@@ -18,6 +19,7 @@ import styles from './podcasts-page.module.css';
  * The provider itself lives in route.tsx so it can wrap this component.
  */
 export function PodcastsLayout() {
+  const { t } = useTranslation();
   useReactPageShell('podcasts');
   const { activePlayback, handleTogglePlay, closePlayer, updateProgress } = usePodcastContext();
   const podcastsOn = useHasAccess('podcasts');
@@ -38,7 +40,7 @@ export function PodcastsLayout() {
           isPlaying={activePlayback.isPlaying}
           durationHint={activePlayback.episode.duration_seconds}
           fallbackIcon="🎙️"
-          ariaLabel="Podcast Audio Player"
+          ariaLabel={t('podcasts.page.audioPlayer', { defaultValue: 'Podcast Audio Player' })}
           onTogglePlay={handleTogglePlay}
           onClose={closePlayer}
           onProgress={updateProgress}
