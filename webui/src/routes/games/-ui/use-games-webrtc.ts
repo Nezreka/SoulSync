@@ -40,6 +40,7 @@ import {
 import {
   DualSenseHidSession,
   type DualSenseTriggerEffects,
+  dualSenseOnBluetooth,
   isWebHidSupported,
   keepDualSense,
   wantsDualSense,
@@ -48,7 +49,7 @@ import {
 import { ExtraPads, type PadState, readPad, together } from './extra-pads';
 import { FrameDisplayLatencyMeter, InputLatencyMeter } from './input-latency';
 import { bindKeyRelease } from './key-release';
-import { isPlayStationPad, padKind } from './pad-kind';
+import { isDualSense, isPlayStationPad, padKind, rumblesOnlyDirectly } from './pad-kind';
 import { type InputMessage, pressLog, pressSender } from './pc-mouse-keyboard';
 import { buildTouchpadClickMessage } from './ps5-touchpad';
 import { RumbleController, type RumbleGamepad, RumbleHold } from './rumble-controller';
@@ -301,6 +302,8 @@ export function useGamesWebRtc({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [gamepadConnected, setGamepadConnected] = useState(false);
   const [playStationPad, setPlayStationPad] = useState(false);
+  // the game shook a DualSense, and this browser can't: only its own line does
+  const [rumbleMissed, setRumbleMissed] = useState(false);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetry | null>(null);
   const [linkQuality, setLinkQuality] = useState<LinkQuality>('good');
   // a PC's stream that came back smaller, for as long as that's worth a word
@@ -336,6 +339,8 @@ export function useGamesWebRtc({
   disableRetroKeyboardRef.current = disableRetroKeyboard;
   const asPlayStationRef = useRef(asPlayStation);
   asPlayStationRef.current = asPlayStation;
+  const wholeDualSenseRef = useRef(wholeDualSense);
+  wholeDualSenseRef.current = wholeDualSense;
   const keyMapRef = useRef<Record<string, number>>(KEY_TO_RETRO_BIT);
   keyMapRef.current = buildKeyMap(keyOverrides);
   const padMapRef = useRef<ReadonlyArray<readonly [number, number]>>(GAMEPAD_TO_RETRO_BIT);
@@ -382,9 +387,28 @@ export function useGamesWebRtc({
       (slot) => seatsRef.current.freeSeat?.(slot),
     );
     othersRef.current = others;
-    const allPads = () =>
-      typeof navigator.getGamepads === 'function' ? Array.from(navigator.getGamepads()) : [];
+    const allPads = (): Array<Gamepad | null> => {
+      const pads: Array<Gamepad | null> =
+        typeof navigator.getGamepads === 'function' ? Array.from(navigator.getGamepads()) : [];
+      const own = dualSenseRef.current?.connected ? dualSenseRef.current.pad : null;
+      if (own) {
+        // the browser's stands still or isn't there at all: this one takes its place
+        const there = pads.findIndex((p) => isDualSense(p));
+        const index = there < 0 ? pads.length : there;
+        const id = pads[index]?.id ?? 'DualSense Wireless Controller';
+        pads[index] = { ...own, index, id, connected: true, mapping: 'standard' } as Gamepad;
+      }
+      return pads;
+    };
     const resolveActiveGamepad = () => others.first(allPads(), padIndexRef.current);
+    // a DualSense only its own line can shake. false: any other, it goes the browser's way
+    const shakeDirectly = (pad: Gamepad | null, strong: number, weak: number): boolean => {
+      if (!rumblesOnlyDirectly(pad)) return false;
+      const line = dualSenseRef.current;
+      if (line?.connected) void line.setRumble(strong, weak);
+      else if (strong > 0 || weak > 0) setRumbleMissed(true);
+      return true;
+    };
 
     const rumble = new RumbleController({
       getGamepad: () =>
@@ -406,7 +430,12 @@ export function useGamesWebRtc({
           isEnabled: () => rumbleRef.current,
         });
         const hold = new RumbleHold(
-          (s, w) => pad.set(s, w),
+          (s, w) => {
+            const theirs = allPads()[others.padOf(slot) ?? -1] ?? null;
+            // there's one such line: with a DualSense each, it's player 1's
+            if (rumblesOnlyDirectly(resolveActiveGamepad()) || !shakeDirectly(theirs, s, w))
+              pad.set(s, w);
+          },
           () => pad.stop(),
           RUMBLE_HOLD_REFRESH_MS,
           RUMBLE_HOLD_MAX_MS,
@@ -567,13 +596,14 @@ export function useGamesWebRtc({
 
     const playRumble = (strong: number, weak: number) => {
       if (!rumbleRef.current) return;
-      // When Chrome WebHID owns a DualSense, send rumble directly via HID report
-      // 0x02/0x31 combined with adaptive triggers so the two never clobber each other.
-      if (dualSenseRef.current?.connected) {
+      const pad = resolveActiveGamepad();
+      // where the whole DualSense is in use, its rumble goes with its adaptive
+      // triggers in one HID report (0x02/0x31), so the two never clobber each other
+      if (dualSenseRef.current?.connected && (wholeDualSenseRef.current || !pad)) {
         void dualSenseRef.current.setRumble(strong, weak);
         return;
       }
-      rumble.set(strong, weak);
+      if (!shakeDirectly(pad, strong, weak)) rumble.set(strong, weak);
     };
     rumbleHold = new RumbleHold(
       playRumble,
@@ -986,6 +1016,7 @@ export function useGamesWebRtc({
       dualSenseRef.current = null;
       setDualSenseConnected(false);
       setDualSenseName(null);
+      setRumbleMissed(false);
       setLinkQuality('good');
       window.clearTimeout(easedTimer);
       setEased(null);
@@ -1003,6 +1034,7 @@ export function useGamesWebRtc({
     const mine = (dualSenseRef.current ??= new DualSenseHidSession(
       (motion) => sayTo(dcRef.current, motion),
       (touch) => pressRef.current?.(touch),
+      () => wholeDualSenseRef.current,
     ));
     const ok = again ? await mine.reconnect() : await mine.connect();
     if (dualSenseRef.current !== mine) {
@@ -1028,27 +1060,35 @@ export function useGamesWebRtc({
     setDualSenseName(null);
   };
 
-  // one that was connected here before is again, with the stream and with its cable
+  // one that was connected here before is again, with the stream and with its
+  // cable: at once where all of it is of use, else when a game first rumbles
+  const dualSenseUseful = wholeDualSense || rumbleMissed;
   useEffect(() => {
     const hid = webHid();
     if (!sessionId || !hid) return;
-    const again = () => {
-      if (!wholeDualSense || !wantsDualSense() || dualSenseRef.current?.connected) return;
-      openDualSense(true).catch(() => {}); // another program has it to itself: there's the button
+    let over = false;
+    const again = async () => {
+      if (!wantsDualSense() || dualSenseRef.current?.connected) return;
+      // over Bluetooth the browser may not hear its buttons any more: this does, in any game
+      if (!dualSenseUseful && !(await dualSenseOnBluetooth())) return;
+      if (!over) await openDualSense(true);
     };
+    // another program has it to itself: there's the button
+    const plugged = () => void again().catch(() => {});
     const gone = () => {
       if (dualSenseRef.current?.connected) return;
       setDualSenseConnected(false);
       setDualSenseName(null);
     };
-    again();
-    hid.addEventListener?.('connect', again);
+    plugged();
+    hid.addEventListener?.('connect', plugged);
     hid.addEventListener?.('disconnect', gone);
     return () => {
-      hid.removeEventListener?.('connect', again);
+      over = true;
+      hid.removeEventListener?.('connect', plugged);
       hid.removeEventListener?.('disconnect', gone);
     };
-  }, [sessionId, wholeDualSense, openDualSense]);
+  }, [sessionId, dualSenseUseful, openDualSense]);
 
   return {
     retry,
@@ -1060,6 +1100,7 @@ export function useGamesWebRtc({
     statusMessage,
     gamepadConnected,
     playStationPad,
+    rumbleMissed,
     liveTelemetry,
     linkQuality,
     eased,

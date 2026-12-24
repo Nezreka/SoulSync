@@ -42,7 +42,7 @@ import { type StageAction, StageOverlay } from './stage-overlay';
 import { useEndedElsewhere } from './use-ended-elsewhere';
 import { useExtraPlayers } from './use-extra-players';
 import { buildKeyMap, useGamesWebRtc } from './use-games-webrtc';
-import { stagePads, useAsPlayStation } from './use-stage-pads';
+import { useStagePads, useAsPlayStation } from './use-stage-pads';
 import { useStagePcTools } from './use-stage-pc-tools';
 import { useStagePs5Tools } from './use-stage-ps5-tools';
 import { useStageScreen } from './use-stage-screen';
@@ -162,6 +162,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     statusMessage,
     gamepadConnected,
     playStationPad,
+    rumbleMissed,
     liveTelemetry,
     linkQuality,
     eased,
@@ -189,11 +190,12 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     videoRef,
   });
 
-  const pads = stagePads({
+  const pads = useStagePads({
     isPlayStationRemote,
     isPcRemote,
     padKinds,
     playStationPad,
+    rumbleMissed,
     asPlayStation,
     toggleAsPlayStation,
     dualSense: {

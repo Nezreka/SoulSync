@@ -3,6 +3,15 @@
  * Shared across /player/games library, game detail, and the full-screen play stage.
  */
 
+import { useState } from 'react';
+
+import {
+  buzzDualSense,
+  dualSenseProblem,
+  isWebHidSupported,
+  keepDualSense,
+  wantsDualSense,
+} from '../../games/-ui/dualsense-webhid';
 import g from './games-player.module.css';
 import { styles as k } from './kit';
 import { StickCalibration } from './stick-calibration';
@@ -37,6 +46,46 @@ const KEYBOARD_BINDINGS: ReadonlyArray<readonly [string, string]> = [
   ['Start', 'Enter'],
   ['Select', 'Shift'],
 ];
+
+/**
+ * a DualSense where the browser can't shake it by itself (Chrome on Windows):
+ * over its own line, once somebody said yes to that. every game does it then
+ */
+function DirectRumble() {
+  const [ready, setReady] = useState(wantsDualSense);
+  const [note, setNote] = useState<string | null>(null);
+  const press = () => {
+    buzzDualSense()
+      .then((buzz) => {
+        if (buzz === 'nobody') return;
+        keepDualSense(true);
+        setReady(true);
+        setNote(buzz === 'later' ? "Connected. Over Bluetooth you'll feel it in a game." : null);
+      })
+      .catch((err: unknown) => setNote(dualSenseProblem(err)));
+  };
+  return (
+    <>
+      {note ? (
+        <span
+          role="status"
+          style={{ fontSize: 'calc(var(--u) * 0.78)', color: 'var(--pl-text-3)' }}
+        >
+          {note}
+        </span>
+      ) : null}
+      <button
+        type="button"
+        className={k.btn}
+        title="This browser can't shake a DualSense by itself. Connected directly it can, in every game from then on"
+        onClick={press}
+        data-nav
+      >
+        {ready ? 'Test rumble' : 'Connect for rumble'}
+      </button>
+    </>
+  );
+}
 
 export function ControllerModal({ onClose }: { onClose: () => void }) {
   const { controllers, activeController, setSelectedIndex, liveInput, testRumble } =
@@ -92,7 +141,7 @@ export function ControllerModal({ onClose }: { onClose: () => void }) {
                         {pad.transport === 'bluetooth'
                           ? 'Bluetooth'
                           : pad.transport === 'wireless'
-                            ? 'Bluetooth / Wireless'
+                            ? 'USB or Bluetooth'
                             : 'USB Wired'}{' '}
                         · {pad.mapping} mapping · {pad.buttonsCount} buttons · {pad.axesCount} axes
                       </div>
@@ -117,6 +166,8 @@ export function ControllerModal({ onClose }: { onClose: () => void }) {
                         >
                           Test rumble
                         </button>
+                      ) : pad.name.startsWith('DualSense') && isWebHidSupported() ? (
+                        <DirectRumble />
                       ) : null}
                     </div>
                   </div>

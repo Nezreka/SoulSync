@@ -1,7 +1,8 @@
 /**
  * What WebHID adds to a DualSense besides motion and triggers
  * (dualsense-webhid.ts): the fingers on its touchpad, the color of its light,
- * and that one connected here before needs no click the next time.
+ * its buttons where the browser can't hear them, and that one connected here
+ * before needs no click the next time.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +13,7 @@ import {
   TouchpadFingers,
   keepDualSense,
   parseDualSenseFingers,
+  parseDualSensePad,
   wantsDualSense,
 } from './dualsense-webhid';
 
@@ -158,5 +160,68 @@ describe('the next time', () => {
     expect(wantsDualSense()).toBe(true);
     keepDualSense(false);
     expect(wantsDualSense()).toBe(false);
+  });
+});
+
+describe('its buttons and sticks', () => {
+  // from a real one lying on a desk, over USB
+  const REAL =
+    '868187 7e 0000 ca 080000 00 56b612e6 cfffc0ff1c00 ac09aa18ec0c e687b9f9 17 8125a70a 80000000 29190900'
+      .replaceAll(' ', '')
+      .match(/../g)!
+      .map((h) => parseInt(h, 16));
+  const pressed = (reportId: number, bytes: number[]) =>
+    parseDualSensePad(reportId, new DataView(new Uint8Array(bytes).buffer))!
+      .buttons.map((b, i) => (b.pressed ? i : -1))
+      .filter((i) => i >= 0);
+
+  it('reads a real report, with nothing held and the sticks about in the middle', () => {
+    const pad = parseDualSensePad(1, new DataView(new Uint8Array(REAL).buffer))!;
+    expect(pressed(1, REAL)).toEqual([]);
+    expect(pad.buttons).toHaveLength(18);
+    expect(pad.axes.map((a) => Math.round(a * 100))).toEqual([5, 1, 6, -2]);
+  });
+
+  it.each([
+    [1, 0],
+    [0x31, 1], // over Bluetooth it's the same, one byte on
+  ])('has them in the order of a standard gamepad (report %i)', (reportId, header) => {
+    const held = (at: number, bits: number) => {
+      const bytes = [...Array<number>(header).fill(0), ...REAL];
+      bytes[header + at] = at === 7 ? (bits > 8 ? bits | 8 : bits) : bits;
+      return pressed(reportId, bytes);
+    };
+    // cross, circle, square, triangle
+    expect([0x20, 0x40, 0x10, 0x80].map((bit) => held(7, bit))).toEqual([[0], [1], [2], [3]]);
+    // up, then around the clock
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map((way) => held(7, way))).toEqual([
+      [12],
+      [12, 15],
+      [15],
+      [13, 15],
+      [13],
+      [13, 14],
+      [14],
+      [12, 14],
+    ]);
+    // L1 R1 L2 R2 Create Options L3 R3
+    expect([1, 2, 4, 8, 16, 32, 64, 128].map((bit) => held(8, bit))).toEqual(
+      [4, 5, 6, 7, 8, 9, 10, 11].map((i) => [i]),
+    );
+    // PS, the touchpad, and mute, which no game has
+    expect([1, 2, 4].map((bit) => held(9, bit))).toEqual([[16], [17], []]);
+  });
+
+  it('says how far the triggers and the sticks are pushed', () => {
+    const bytes = [...REAL];
+    bytes.splice(0, 6, 0, 255, 128, 64, 51, 255);
+    const pad = parseDualSensePad(1, new DataView(new Uint8Array(bytes).buffer))!;
+    expect(pad.axes).toEqual([-1, 1, 0, -64 / 127]);
+    expect([pad.buttons[6].value, pad.buttons[7].value]).toEqual([0.2, 1]);
+  });
+
+  it('leaves the short report of a DualSense on Bluetooth to the browser', () => {
+    expect(parseDualSensePad(1, new DataView(new Uint8Array(9).buffer))).toBeNull();
+    expect(parseDualSensePad(2, new DataView(new Uint8Array(63).buffer))).toBeNull();
   });
 });

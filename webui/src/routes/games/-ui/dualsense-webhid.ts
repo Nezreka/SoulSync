@@ -1,5 +1,6 @@
 /**
- * Opt-in DualSense WebHID support for a PlayStation's or a PC's stream:
+ * Opt-in DualSense WebHID support. In every game it brings the rumble Chrome on
+ * Windows can't do by itself, and at a PlayStation's or a PC's stream more:
  *  - Reads gyroscope + accelerometer from USB (0x01) or Bluetooth (0x31) HID
  *    input reports and integrates orientation quaternion for ChiakiControllerState.
  *  - Reads the fingers on its touchpad from the same reports.
@@ -41,6 +42,7 @@ const OWN_LIGHT: DualSenseLight = [0, 0, 64];
 
 /** whether somebody connected theirs here before, so the next stream does it by itself */
 const KEPT = 'soulsync_dualsense_hid';
+const TOLD = 'soulsync_dualsense_told';
 
 export type DualSenseLight = readonly [red: number, green: number, blue: number];
 
@@ -115,6 +117,24 @@ export function keepDualSense(on: boolean): void {
   }
 }
 
+/** true once in each browser: somebody should hear what its button is for */
+export function tellOfRumble(): boolean {
+  try {
+    if (localStorage.getItem(TOLD) === '1') return false;
+    localStorage.setItem(TOLD, '1');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** why it didn't open, for whoever pressed the button */
+export function dualSenseProblem(err: unknown): string {
+  if (err instanceof Error && err.name === 'SecurityError')
+    return 'Press that with the mouse or a finger. The browser asks which controller it may use, and only after a real click.';
+  return err instanceof Error ? err.message : 'Could not open DualSense over WebHID.';
+}
+
 export function isWebHidSupported(
   nav: { hid?: NavigatorHidLike } | undefined = typeof navigator !== 'undefined'
     ? (navigator as unknown as { hid?: NavigatorHidLike })
@@ -155,6 +175,44 @@ export function parseDualSenseInputReport(
   return {
     gyro: [gx, gy, gz],
     accel: [ax, ay, az],
+  };
+}
+
+export type DualSensePad = Pick<Gamepad, 'axes' | 'buttons'>;
+
+/** its buttons and sticks, in the order of a standard gamepad; null for a report without them */
+export function parseDualSensePad(reportId: number, data: DataView): DualSensePad | null {
+  const base =
+    reportId === DUALSENSE_USB_INPUT_REPORT_ID
+      ? 0
+      : reportId === DUALSENSE_BT_INPUT_REPORT_ID
+        ? 1
+        : -1;
+  if (base < 0 || data.byteLength < base + 10) return null;
+  const at = (i: number) => data.getUint8(base + i);
+  const held = at(7) | (at(8) << 8) | (at(9) << 16);
+  const hat = held & 0x0f; // 0 is up, then clockwise; 8: nothing
+  const is = (pressed: boolean, value = pressed ? 1 : 0) => ({
+    pressed,
+    touched: value > 0,
+    value,
+  });
+  const on = (bit: number) => is((held & bit) !== 0);
+  return {
+    axes: [0, 1, 2, 3].map((i) => Math.max(-1, (at(i) - 128) / 127)),
+    buttons: [
+      ...[0x20, 0x40, 0x10, 0x80, 0x100, 0x200].map(on), // cross, circle, square, triangle, L1, R1
+      is((held & 0x400) !== 0, at(4) / 255), // L2 and R2, as far as they're pulled
+      is((held & 0x800) !== 0, at(5) / 255),
+      ...[0x1000, 0x2000, 0x4000, 0x8000].map(on), // Create, Options, L3, R3
+      ...[
+        [7, 0, 1],
+        [3, 4, 5],
+        [5, 6, 7],
+        [1, 2, 3],
+      ].map((ways) => is(ways.includes(hat))), // up, down, left, right
+      ...[0x10000, 0x20000].map(on), // PS, the touchpad's press
+    ],
   };
 }
 
@@ -421,7 +479,64 @@ export function detectDualSenseBluetooth(device: HidDeviceLike): boolean {
   return false;
 }
 
+async function askForDualSense(hid: NavigatorHidLike): Promise<HidDeviceLike | undefined> {
+  const picked = await hid.requestDevice({
+    filters: DUALSENSE_PRODUCT_IDS.map((productId) => ({ vendorId: SONY_VENDOR_ID, productId })),
+  });
+  return picked[0];
+}
+
+/** the one somebody said yes to before, without asking again. of two, nobody knows whose it is */
+async function knownDualSense(hid?: NavigatorHidLike): Promise<HidDeviceLike | undefined> {
+  const known = ((await hid?.getDevices?.()) ?? []).filter(
+    (d) =>
+      d.vendorId === SONY_VENDOR_ID &&
+      (DUALSENSE_PRODUCT_IDS as readonly number[]).includes(d.productId),
+  );
+  return known.length === 1 ? known[0] : undefined;
+}
+
+/**
+ * a short buzz outside a game, over a DualSense's own line: the one somebody
+ * said yes to, else the browser asks for one. a game that has it open keeps it.
+ * 'later': it's on Bluetooth, and only a game hears its buttons once it's been
+ * told anything there ({@link DualSenseHidSession.pad}), so it's left alone here
+ */
+export async function buzzDualSense(hid = webHid()): Promise<'felt' | 'later' | 'nobody'> {
+  if (!hid) return 'nobody';
+  const device = (await knownDualSense(hid)) ?? (await askForDualSense(hid));
+  if (!device) return 'nobody';
+  if (detectDualSenseBluetooth(device)) return 'later';
+  const inUse = device.opened;
+  if (!inUse) await device.open();
+  const shake = (left: number, right: number) => {
+    const { reportId, data } = buildDualSenseOutputReport({ rumble: { left, right } }, false);
+    return device.sendReport(reportId, data);
+  };
+  try {
+    await shake(166, 115);
+    await new Promise((done) => setTimeout(done, 220));
+    await shake(0, 0);
+  } finally {
+    if (!inUse) await device.close();
+  }
+  return 'felt';
+}
+
+/** the one somebody said yes to is here over Bluetooth */
+export async function dualSenseOnBluetooth(): Promise<boolean> {
+  const known = await knownDualSense(webHid());
+  return Boolean(known && detectDualSenseBluetooth(known));
+}
+
 export class DualSenseHidSession {
+  /**
+   * its buttons and sticks, where only this line still hears them. over Bluetooth
+   * the first thing it's told (rumble, a color) makes it speak in full reports,
+   * and Chrome on Windows can't read those: the gamepad it shows stands still
+   * from then on, and a held button stays held. null: the browser hears it
+   */
+  pad: DualSensePad | null = null;
   private device: HidDeviceLike | null = null;
   private isBluetooth = false;
   private readonly orient = new DualSenseOrientationFilter();
@@ -447,12 +562,21 @@ export class DualSenseHidSession {
       orient: [number, number, number, number];
     }) => void,
     onTouch: (msg: TouchpadEventPayload) => void = () => {},
+    /** whether the game has a use for more than its rumble */
+    whole: () => boolean = () => true,
   ) {
     this.onMotion = onMotion;
     this.fingers = new TouchpadFingers(onTouch);
     this.inputHandler = (ev) => {
-      if (ev.reportId === DUALSENSE_BT_INPUT_REPORT_ID) this.isBluetooth = true;
+      if (ev.reportId === DUALSENSE_BT_INPUT_REPORT_ID) {
+        this.isBluetooth = true;
+        this.pad = parseDualSensePad(ev.reportId, ev.data);
+      }
       const now = performance.now();
+      if (!whole()) {
+        this.fingers.read([], now);
+        return;
+      }
       const on = parseDualSenseFingers(ev.reportId, ev.data);
       if (on) this.fingers.read(on, now);
       const sample = parseDualSenseInputReport(ev.reportId, ev.data);
@@ -480,23 +604,13 @@ export class DualSenseHidSession {
 
   async connect(nav: { hid?: NavigatorHidLike } = { hid: webHid() }): Promise<boolean> {
     if (!isWebHidSupported(nav)) return false;
-    const devices = await nav.hid!.requestDevice({
-      filters: DUALSENSE_PRODUCT_IDS.map((productId) => ({
-        vendorId: SONY_VENDOR_ID,
-        productId,
-      })),
-    });
-    return devices[0] ? this.open(devices[0]) : false;
+    const picked = await askForDualSense(nav.hid!);
+    return picked ? this.open(picked) : false;
   }
 
-  /** the one somebody said yes to before, without asking again. of two, nobody knows whose it is */
   async reconnect(nav: { hid?: NavigatorHidLike } = { hid: webHid() }): Promise<boolean> {
-    const known = ((await nav.hid?.getDevices?.()) ?? []).filter(
-      (d) =>
-        d.vendorId === SONY_VENDOR_ID &&
-        (DUALSENSE_PRODUCT_IDS as readonly number[]).includes(d.productId),
-    );
-    return known.length === 1 ? this.open(known[0]) : false;
+    const known = await knownDualSense(nav.hid);
+    return known ? this.open(known) : false;
   }
 
   private async open(picked: HidDeviceLike): Promise<boolean> {
@@ -574,6 +688,7 @@ export class DualSenseHidSession {
     const dev = this.device;
     const light = this.lastLight && OWN_LIGHT;
     this.device = null;
+    this.pad = null;
     this.lastTriggers = null;
     this.lastRumble = { left: 0, right: 0 };
     this.lastLight = null;
