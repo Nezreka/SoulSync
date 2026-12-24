@@ -11,7 +11,9 @@ call site.
 from __future__ import annotations
 
 import re
-from typing import Optional, Any, Dict, Iterable, Set
+import sqlite3
+from contextlib import contextmanager
+from typing import Optional, Any, Dict, Iterable, Iterator, Set
 
 # Well under SQLite's oldest documented SQLITE_MAX_VARIABLE_NUMBER (999), so a
 # single chunk's placeholder count is safe on every SQLite build we run on.
@@ -29,6 +31,31 @@ _VALID_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 def pick(row: Any, *keys: str) -> Dict[str, Any]:
     """``{key: row[key]}`` for each key, in order (sqlite3.Row or dict)."""
     return {key: row[key] for key in keys}
+
+
+@contextmanager
+def one_change(conn: Any) -> Iterator[None]:
+    """What runs inside is written whole or not at all.
+
+    Inside the caller's transaction it is a savepoint. With none open it takes
+    the write turn first and commits at the end: a transaction that starts with
+    a read is refused at its first write, without waiting, once anyone else
+    wrote in between ("database is locked")."""
+    own = not conn.in_transaction
+    conn.execute("BEGIN IMMEDIATE" if own else "SAVEPOINT one_change")
+    try:
+        yield
+    except BaseException:
+        conn.execute("ROLLBACK" if own else "ROLLBACK TO one_change")
+        if not own:
+            conn.execute("RELEASE one_change")
+        raise
+    conn.execute("COMMIT" if own else "RELEASE one_change")
+
+
+def is_lock_error(exc: BaseException) -> bool:
+    """somebody else was writing: nothing is wrong with the row, ask again"""
+    return isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower()
 
 
 def select_existing_ids(
@@ -612,6 +639,6 @@ def _secondary_prefixes() -> list:
         return []
 
 
-__all__ = ["ANY_OWNER", "in_library_sql", "library_index_artist_ids_sql", "owned_in_library_sql", "intent_profile_id", "library_artist_sql", "library_member_sql", "monitored_sql", "on_server_sql", "owned_sql",
+__all__ = ["ANY_OWNER", "in_library_sql", "is_lock_error", "library_index_artist_ids_sql", "one_change", "owned_in_library_sql", "intent_profile_id", "library_artist_sql", "library_member_sql", "monitored_sql", "on_server_sql", "owned_sql",
            "owner_clause", "STANDALONE_SERVER", "scoped_primary_file_join",
            "scope_visibility_sql", "scoped_monitored", "select_existing_ids"]

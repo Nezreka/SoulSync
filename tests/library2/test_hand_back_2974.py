@@ -8,6 +8,7 @@ second artist, and the isrc of their song."""
 from __future__ import annotations
 
 import json
+import sqlite3
 from contextlib import closing
 
 import pytest
@@ -615,7 +616,7 @@ def test_the_isrc_is_that_of_the_file_it_plays(conn, plays, isrc):
     assert row(conn, "track", mine)["isrc"] == isrc
 
 
-MARKS = ("strangers_releases_v1", "isrcs_from_files_v1")
+MARKS = ("strangers_releases_v2", "isrcs_from_files_v2")
 
 
 @pytest.fixture
@@ -650,6 +651,25 @@ def test_a_start_does_it_once(older):
     older.commit()
     S.run_library_v2_backfills(older, commit=True)
     assert len(songs(older, later)) == 4
+
+
+def test_one_that_never_got_to_write_runs_again_at_the_next_start(older, tmp_path, monkeypatch):
+    album_id, _mine = strange(older)
+    older.commit()
+    real = M.hand_back_releases
+
+    def while_somebody_writes(conn, **kwargs):
+        with closing(sqlite3.connect(str(tmp_path / "music.db"))) as other:
+            other.execute("BEGIN IMMEDIATE")
+            conn.execute("PRAGMA busy_timeout=20")
+            return real(conn, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(M, "hand_back_releases", while_somebody_writes)
+        S.run_library_v2_backfills(older, commit=True)
+    assert done(older) == {"isrcs_from_files_v2"} and len(songs(older, album_id)) == 4
+    S.run_library_v2_backfills(older, commit=True)
+    assert done(older) == set(MARKS) and songs(older, album_id) == ["1998"]
 
 
 @pytest.mark.parametrize("repair, what", [(M.hand_back_releases, "releases"), (M.take_isrcs_from_files, "isrcs")])

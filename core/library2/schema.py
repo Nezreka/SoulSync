@@ -1972,12 +1972,13 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
         # their title, one in three to another artist's. once, from what is
         # stored, no network, and in this order: whose a release is depends on
         # who the artist is. an album can end up at another artist: the
-        # release repair looks at those again
+        # release repair looks at those again. v2: the first ones passed over
+        # every row somebody else wrote beside, 161 artists on one library
         from core.library2 import artist_identity_repair as identity_repair, match_repair
-        for name, repair in (("musicbrainz_strangers_v1", identity_repair.take_strangers_off),
-                             ("cut_acts_together_v1", identity_repair.put_acts_together),
-                             ("strangers_releases_v1", match_repair.hand_back_releases),
-                             ("isrcs_from_files_v1", match_repair.take_isrcs_from_files)):
+        for name, repair in (("musicbrainz_strangers_v2", identity_repair.take_strangers_off),
+                             ("cut_acts_together_v2", identity_repair.put_acts_together),
+                             ("strangers_releases_v2", match_repair.hand_back_releases),
+                             ("isrcs_from_files_v2", match_repair.take_isrcs_from_files)):
             try:
                 if _stopped() or _done_once(cursor, name):
                     continue

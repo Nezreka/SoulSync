@@ -24,6 +24,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from core.library2 import musicbrainz_identity as identity
 from core.library2.artist_id_names import _fold, names_agree, stored_id_names
+from core.library2.sql_util import is_lock_error, one_change
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.artist_identity_repair")
@@ -55,17 +56,17 @@ def _chunks(values: Iterable[Any], size: int = 400) -> Iterable[List[Any]]:
 
 
 def _each(conn: Any, what: str, work: Callable[[], Any]) -> Any:
-    """one artist, whole or not at all: a failure leaves this one as it was"""
-    conn.execute("SAVEPOINT artist_identity")
+    """one artist, whole or not at all: a failure leaves this one as it was. A
+    lock that doesn't open is no failure of this one: it ends the repair, which
+    goes on at the next start"""
     try:
-        done = work()
+        with one_change(conn):
+            return work()
     except Exception as exc:  # noqa: BLE001 - the rest go on
-        conn.execute("ROLLBACK TO SAVEPOINT artist_identity")
-        conn.execute("RELEASE SAVEPOINT artist_identity")
+        if is_lock_error(exc):
+            raise
         logger.warning("%s left as it was: %s", what, exc)
         return None
-    conn.execute("RELEASE SAVEPOINT artist_identity")
-    return done
 
 
 # --- ids that are somebody else's --------------------------------------------
