@@ -274,6 +274,8 @@ A PS5 game can use everything on a DualSense: rumble, adaptive triggers, motion,
 - **In the app**, plug it in with a **USB cable**. The TV or phone asks once whether SoulSync may use it. Over Bluetooth, Android passes on little more than the buttons and sticks.
 - **In Chrome and Edge**, press **Connect DualSense for full features** above the picture and pick it. After that it connects by itself whenever a stream starts, until you press the button again.
 
+Any other controller plays a PlayStation too. In the app its **Select** presses the touchpad, and **Create** is in the in-game menu.
+
 ## Who can play
 
 The cog on a paired console, on the Games page or in Settings, says who may play it. Admins always can. Switch on anyone else and it shows up for them everywhere, TVs and phones included. They can only play: pairing, sharing and removing stay with admins. On a PC, whoever plays has the whole PC, so share that one with care.
