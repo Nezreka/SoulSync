@@ -175,6 +175,61 @@ def test_album_more_playlists_profile_scoped_and_sonic_similar(tmp_path, monkeyp
     assert body["similar_albums"][0]["title"] == "Cross"
 
 
+def test_under_an_album_come_other_albums_of_its_genre_with_covers_that_open(tmp_path, monkeypatch):
+    """until its songs are analyzed, an album gets others of its genre. each one
+    got the first twelve of the library, and their covers were the media
+    server's own paths, which only the media server can open"""
+    db = MusicDatabase(str(tmp_path / "wave4_genre.db"))
+    monkeypatch.setattr(sonic, "similar_tracks", lambda _db, tid, limit=25: [])
+    with db._get_connection() as conn:
+        for artist in range(1, 41):
+            conn.execute("INSERT INTO lib2_artists (id, name, sort_name) VALUES (?, ?, ?)",
+                         (artist, f"Artist {artist}", f"Artist {artist}"))
+            for n in range(3):
+                album = artist * 10 + n
+                conn.execute(
+                    "INSERT INTO lib2_albums (id, title, primary_artist_id, year, genres, image_url) "
+                    "VALUES (?, ?, ?, 2001, '[\"Electronic\"]', ?)",
+                    (album, f"Album {album}", artist, f"/library/metadata/{album}/thumb/1"))
+                conn.execute("INSERT INTO lib2_tracks (id, album_id, title, disc_number, track_number, duration) "
+                             "VALUES (?, ?, 'Song', 1, 1, 220000)", (album, album))
+                # the third one of each is only wished for
+                if n < 2:
+                    conn.execute("INSERT INTO lib2_track_files (track_id, path, format, import_status) "
+                                 "VALUES (?, ?, 'flac', 'imported')", (album, f"/music/{album}.flac"))
+        conn.commit()
+
+    def under(album):
+        return album_more.similar_albums_for_album(db, album, limit=12)
+
+    picks = {album: [a["id"] for a in under(album)] for album in (10, 120, 251, 400)}
+    for album, ids in picks.items():
+        assert len(ids) == 12 and album not in ids
+        assert all(i % 10 < 2 for i in ids), "an album without a single file"
+        assert len({i // 10 for i in ids}) == 12, "an artist twice, with 40 to choose from"
+        assert ids == [a["id"] for a in under(album)], "another choice at every look"
+    assert len({tuple(ids) for ids in picks.values()}) == 4
+    assert all(a["image_url"] == f"/api/library/v2/artwork/album/{a['id']}?size=thumb" for a in under(10))
+
+
+def test_a_small_genre_gives_all_it_has(tmp_path, monkeypatch):
+    db = MusicDatabase(str(tmp_path / "wave4_small.db"))
+    monkeypatch.setattr(sonic, "similar_tracks", lambda _db, tid, limit=25: [])
+    with db._get_connection() as conn:
+        conn.execute("INSERT INTO lib2_artists (id, name, sort_name) VALUES (1, 'Solo', 'Solo')")
+        for album, genre in ((1, "Polka"), (2, "Polka"), (3, "Polka"), (900, "Polka"), (5, "Jazz")):
+            conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id, year, genres) VALUES (?, ?, 1, 2001, ?)",
+                         (album, f"Album {album}", genre))
+            conn.execute("INSERT INTO lib2_tracks (id, album_id, title, disc_number, track_number, duration) "
+                         "VALUES (?, ?, 'Song', 1, 1, 220000)", (album, album))
+            conn.execute("INSERT INTO lib2_track_files (track_id, path, format, import_status) "
+                         "VALUES (?, ?, 'flac', 'imported')", (album, f"/music/{album}.flac"))
+        conn.commit()
+    for album in (1, 2, 3, 900):
+        got = {a["id"] for a in album_more.similar_albums_for_album(db, album)}
+        assert got == {1, 2, 3, 900} - {album}
+
+
 def test_album_more_leaves_out_request_lists_and_reads_playlists_in_one_query(tmp_path):
     """a request list is a download tool, not a playlist to open (the player's
     shelf leaves them out, so tapping one 404'd); and every playlist's songs

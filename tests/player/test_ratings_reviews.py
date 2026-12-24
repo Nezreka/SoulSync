@@ -534,9 +534,22 @@ def test_your_ratings_page(client, db):
     first, second = got["ratings"]
     assert first["title"] == "Things We Lost" and first["subtitle"] == "Low" and first["review"]["body"] == "lovely"
     assert first["href"] == "/player/music/album/10"
+    # by its id, never what's saved with the album: that's often the media
+    # server's own path, which nothing here can open
+    assert first["artwork"] == "/api/library/v2/artwork/album/10?size=thumb"
     assert second["title"] == "Episode one" and second["artwork"] is None and second["href"] == "/player/podcasts/5"
     assert client.get("/api/player/ratings?kind=album").json["total"] == 1
     assert client.get("/api/player/ratings?sort=worst").status_code == 400
+
+
+def test_a_rated_song_has_its_albums_cover(client, mdb):
+    with mdb._get_connection() as conn:
+        song, album = conn.execute("SELECT id, album_id FROM lib2_tracks LIMIT 1").fetchone()
+        conn.execute("UPDATE lib2_albums SET image_url = '/library/metadata/5/thumb/1' WHERE id = ?", (album,))
+        conn.commit()
+    got = reviews_api.describe("track", str(song))
+    assert got["artwork"] == f"/api/library/v2/artwork/album/{album}?size=thumb"
+    assert got["href"] == f"/player/music/album/{album}?track={song}"
 
 
 def test_explicit_music_follows_the_profile(mdb, monkeypatch):
