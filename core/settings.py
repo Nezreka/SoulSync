@@ -1153,7 +1153,7 @@ class ConfigManager:
                 # as "<name> Backup" playlists most people never asked for
                 "create_backup": False,
                 # How a re-sync writes to the server playlist:
-                #   replace   — delete + recreate (default; today's behavior)
+                #   replace   — exactly the source's songs, in its order (default)
                 #   reconcile — edit in place (add/remove delta), preserving the
                 #               playlist's custom image, description, and identity (#792)
                 #   append    — only add new tracks, never remove

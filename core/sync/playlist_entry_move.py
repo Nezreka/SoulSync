@@ -4,11 +4,12 @@ Keep Best can remove a duplicate whose copy sits in a playlist the kept copy
 is not in. Before that file goes, its entry in each such playlist is pointed
 at the kept copy, in the same place in the playlist.
 
-Every write adds the kept copy first and takes the old entry out last, so a
-failure part way leaves the song in the playlist twice, never not at all.
-Smart and read-only playlists are never written: they are reported, and the
-copy in them stays. The sync editor's replace-track endpoint does a
-rebuild; this keeps the playlist's id, cover and description.
+On Plex every write adds the kept copy first and takes the old entry out last,
+so a failure part way leaves the song in the playlist twice, never not at all.
+Navidrome and Jellyfin get the whole list, and Jellyfin's client puts the old
+one back when the new one doesn't take. Smart and read-only playlists are never
+written: they are reported, and the copy in them stays. The playlist keeps its
+id, cover and description.
 """
 
 from __future__ import annotations
@@ -57,32 +58,12 @@ def _navidrome(client: Any, playlist: Any, ids: List[str], old_id: str, new_id: 
     return bool(client.create_playlist(playlist.title, tracks, playlist_id=str(playlist.id)))
 
 
-def _jellyfin(client: Any, playlist: Any, old_id: str, new_id: str) -> bool:
-    import requests
-    from core.jellyfin_client import jellyfin_auth_headers
-    entries = client._playlist_entries(playlist.id)
-    if entries is None:
-        return False
-    hdr = jellyfin_auth_headers(client.api_key)
-    items_url = f"{client.base_url}/Playlists/{playlist.id}/Items"
-    for index, (tid, entry_id) in enumerate(list(entries)):
-        if tid != old_id:
-            continue
-        # in first, at the end
-        r = requests.post(items_url, params={"Ids": new_id, "UserId": client.user_id},
-                          headers=hdr, timeout=30)
-        if r.status_code not in (200, 204):
-            return False
-        fresh = client._playlist_entries(playlist.id) or []
-        added = next((eid for t, eid in reversed(fresh) if t == new_id), None)
-        if added:
-            # then where the old one was
-            requests.post(f"{items_url}/{added}/Move/{index}", headers=hdr, timeout=30)
-        # out last
-        r = requests.delete(items_url, params={"EntryIds": entry_id}, headers=hdr, timeout=30)
-        if r.status_code not in (200, 204):
-            return False
-    return True
+def _jellyfin(client: Any, playlist: Any, ids: List[str], old_id: str, new_id: str) -> bool:
+    # jellyfin moves an entry only for a signed in user: with an api key the
+    # kept copy went to the end of the playlist, and on 10.9 and 10.10 the old
+    # one never came off
+    new_ids = [new_id if tid == old_id else tid for tid in ids]
+    return bool(client.write_playlist(playlist.title, new_ids, playlist_id=str(playlist.id)))
 
 
 def _plex(client: Any, playlist: Any, old_id: str, new_id: str) -> bool:
@@ -147,7 +128,7 @@ def move_entries(server: str, client: Any, titles: Iterable[str], old_id: str, n
                 if server == "navidrome":
                     wrote = _navidrome(client, playlist, ids, old_id, new_id)
                 elif server == "jellyfin":
-                    wrote = _jellyfin(client, playlist, old_id, new_id)
+                    wrote = _jellyfin(client, playlist, ids, old_id, new_id)
                 else:
                     wrote = _plex(client, playlist, old_id, new_id)
             except Exception as exc:  # noqa: BLE001 - this playlist fails, the copy stays

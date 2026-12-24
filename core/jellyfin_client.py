@@ -1,7 +1,9 @@
+import os
+import re
 import requests
 import time
 from typing import List, Optional, Dict, Any, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from utils.logging_config import get_logger
 from core.settings import config_manager
@@ -125,7 +127,8 @@ from core.media_server.base import MediaServerBase
 from core.media_server.contract import Capability
 
 
-def playlist_create_body(name: str, user_id, *, is_public: bool = False) -> Dict[str, Any]:
+def playlist_create_body(name: str, user_id, *, is_public: bool = False,
+                         shared_with=()) -> Dict[str, Any]:
     """the body for POST /Playlists.
 
     jellyfin 10.9+ makes a playlist public unless the body says otherwise
@@ -133,12 +136,15 @@ def playlist_create_body(name: str, user_id, *, is_public: bool = False) -> Dict
     made for one person showed up for every user (#2148). older jellyfin and
     emby don't know the field and ignore it. no 'Ids': emby can't take an
     empty array, the tracks go in after."""
-    return {
+    body = {
         'Name': name,
         'UserId': user_id,
         'MediaType': 'Audio',
         'IsPublic': bool(is_public),
     }
+    if shared_with:
+        body['Users'] = [{'UserId': user, 'CanEdit': False} for user in shared_with]
+    return body
 
 
 class JellyfinClient(MediaServerBase):
@@ -1177,7 +1183,8 @@ class JellyfinClient(MediaServerBase):
                 'ParentId': self.music_library_id,
                 'IncludeItemTypes': 'MusicAlbum', 
                 'Recursive': True,
-                'SortBy': 'DateLastMediaAdded',
+                # DateLastMediaAdded is no sort jellyfin knows
+                'SortBy': 'DateLastContentAdded',
                 'SortOrder': 'Descending',
                 'Limit': max_results
             }
@@ -1228,36 +1235,97 @@ class JellyfinClient(MediaServerBase):
             logger.error(f"Error getting recently added tracks: {e}")
             return []
     
-    def get_recently_updated_tracks(self, max_results: int = 5000) -> List[JellyfinTrack]:
-        """Get recently updated tracks directly - much faster for incremental updates"""
+    # what a song needs so the library can recognise it
+    _SONG_FIELDS = 'AlbumId,ArtistItems,Path,MediaSources'
+    # one page of the ids-only song listing
+    _ID_PAGE_SIZE = 2000
+
+    def get_track_ids_saved_since(self, since: Optional[datetime] = None, *,
+                                  on_page=None) -> Optional[List[str]]:
+        """the ids of the songs jellyfin saved after ``since`` (utc), of every
+        song in the library without one. None when it gave no whole answer.
+
+        jellyfin makes a song's id from the path of its file. a file that was
+        renamed or moved comes back as a new item with a new id, and it keeps
+        the date it was added on, so the recently added list never shows it.
+        the date it was last saved does. there is a filter for that date but
+        no sort: SortBy=DateLastSaved isn't one jellyfin knows, the "recently
+        updated" list this replaces was the library in no useful order.
+
+        asked as MinDateLastSavedForUser, which is the same date. up to 10.10
+        jellyfin compares MinDateLastSaved with a value it never fills in:
+        10.8 answers no songs at all, 10.9 and 10.10 answer HTTP 500.
+
+        only ids come back, so asking for a whole library stays cheap; the
+        caller fetches the ones it doesn't know. ``on_page(count)`` runs after
+        every page and ends the listing when it answers False."""
         if not self.ensure_connection() or not self.music_library_id:
-            return []
-        
-        try:
-            params = {
-                'ParentId': self.music_library_id,
-                'IncludeItemTypes': 'Audio',
-                'Recursive': True,
-                'SortBy': 'DateLastSaved',  # When track metadata was last saved
-                'SortOrder': 'Descending',
-                'Fields': 'AlbumId,ArtistItems,Path,MediaSources',
-                'Limit': max_results
-            }
-            
-            response = self._make_request(f'/Users/{self.user_id}/Items', params)
-            if not response:
-                return []
-            
-            tracks = []
-            for item in response.get('Items', []):
-                tracks.append(JellyfinTrack(item, self))
-            
-            logger.info(f"Retrieved {len(tracks)} recently updated tracks from Jellyfin")
-            return tracks
-            
-        except Exception as e:
-            logger.error(f"Error getting recently updated tracks: {e}")
-            return []
+            return None
+        params = {
+            'ParentId': self.music_library_id,
+            'IncludeItemTypes': 'Audio',
+            'Recursive': True,
+            'Fields': '',
+            'EnableImages': False,
+            'EnableUserData': False,
+            'EnableTotalRecordCount': False,
+            'SortBy': 'SortName',
+            'SortOrder': 'Ascending',
+            'Limit': self._ID_PAGE_SIZE,
+        }
+        asked = None
+        if since is not None:
+            asked = since.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            params['MinDateLastSaved' if self._is_emby_id(self.music_library_id)
+                   else 'MinDateLastSavedForUser'] = asked
+        ids: List[str] = []
+        while True:
+            response = self._make_request(f'/Users/{self.user_id}/Items', {**params, 'StartIndex': len(ids)})
+            if response is None:
+                return None
+            page = response.get('Items') or []
+            ids.extend(str(item.get('Id') or '') for item in page)
+            if on_page is not None and on_page(len(ids)) is False:
+                return None
+            if len(page) < self._ID_PAGE_SIZE:
+                break
+        found = [i for i in dict.fromkeys(ids) if i]
+        logger.info("Jellyfin has %d songs%s", len(found), f" saved since {asked}" if asked else "")
+        return found
+
+    def get_tracks_by_ids(self, ids, *, on_page=None) -> Optional[List[JellyfinTrack]]:
+        """the songs behind these ids. None when jellyfin gave no answer."""
+        wanted = [i for i in dict.fromkeys(str(i or '') for i in ids) if i]
+        tracks: List[JellyfinTrack] = []
+        for start in range(0, len(wanted), 100):
+            response = self._make_request('/Items', {
+                'Ids': ','.join(wanted[start:start + 100]),
+                'UserId': self.user_id,
+                'Fields': self._SONG_FIELDS,
+            })
+            if response is None:
+                return None
+            tracks.extend(JellyfinTrack(item, self) for item in response.get('Items') or [])
+            if on_page is not None and on_page(len(tracks)) is False:
+                return None
+        return tracks
+
+    def find_song_files(self, title: str, limit: int = 200) -> Optional[List[JellyfinTrack]]:
+        """the songs whose name holds this title, with the file each one is.
+        None when jellyfin gave no answer."""
+        if not str(title or '').strip() or not self.ensure_connection() or not self.music_library_id:
+            return None
+        response = self._make_request(f'/Users/{self.user_id}/Items', {
+            'ParentId': self.music_library_id,
+            'IncludeItemTypes': 'Audio',
+            'Recursive': True,
+            'SearchTerm': str(title).strip(),
+            'Fields': self._SONG_FIELDS,
+            'Limit': limit,
+        })
+        if response is None:
+            return None
+        return [JellyfinTrack(item, self) for item in response.get('Items') or []]
     
     def get_library_stats(self) -> Dict[str, int]:
         """Get library statistics - matches Plex interface"""
@@ -1497,19 +1565,24 @@ class JellyfinClient(MediaServerBase):
     
     def get_all_playlists(self) -> List[PlaylistInfo]:
         """Get all playlists from Jellyfin server"""
+        return self._read_playlists() or []
+
+    def _read_playlists(self) -> Optional[List[PlaylistInfo]]:
+        """every playlist on the server, None when it gave no answer"""
         if not self.ensure_connection():
-            return []
-        
+            return None
+
         try:
             params = {
                 'IncludeItemTypes': 'Playlist',
-                'Recursive': True
+                'Recursive': True,
+                'Fields': 'Path',
             }
             
             response = self._make_request(f'/Users/{self.user_id}/Items', params)
-            if not response:
-                return []
-            
+            if response is None:
+                return None
+
             playlists = []
             for item in response.get('Items', []):
                 playlist_info = PlaylistInfo(
@@ -1518,7 +1591,8 @@ class JellyfinClient(MediaServerBase):
                     description=item.get('Overview'),
                     duration=item.get('RunTimeTicks', 0) // 10000,
                     leaf_count=item.get('ChildCount', 0),
-                    tracks=[]  # Will be populated when needed
+                    tracks=[],  # Will be populated when needed
+                    readonly=self._made_from_a_file(item),
                 )
                 playlists.append(playlist_info)
             
@@ -1527,28 +1601,37 @@ class JellyfinClient(MediaServerBase):
             
         except Exception as e:
             logger.error(f"Error getting playlists from Jellyfin: {e}")
-            return []
+            return None
     
+    @staticmethod
+    def _made_from_a_file(item: Dict[str, Any]) -> bool:
+        """jellyfin shows every .m3u and .pls in a music folder as a playlist,
+        soulsync's own exports too. such a one belongs to nobody: 10.9 and up
+        let no one write it, the next scan reads the file again, and deleting
+        it deletes the file."""
+        return str(item.get('Path') or '').lower().endswith(('.m3u', '.m3u8', '.pls', '.wpl', '.zpl'))
+
     def get_playlist_by_name(self, name: str) -> Optional[PlaylistInfo]:
-        """Get a specific playlist by name"""
-        playlists = self.get_all_playlists()
-        for playlist in playlists:
-            if playlist.title.lower() == name.lower():
-                return playlist
-        return None
+        """the playlist with this name, one made from a file aside"""
+        return self._with_name(name, self.get_all_playlists())
+
+    @staticmethod
+    def _with_name(name: str, playlists: List[PlaylistInfo]) -> Optional[PlaylistInfo]:
+        return next((p for p in playlists if p.title.lower() == name.lower() and not p.readonly), None)
 
     def get_playlists_by_name(self, name: str) -> List[PlaylistInfo]:
-        """every playlist with this name, any casing. jellyfin allows several
-        with one name, and a sync that only ever saw the first left the others
-        stale beside it (#2098)."""
+        """every playlist with this name, any casing, those made from a file
+        aside. jellyfin allows several with one name, and a sync that only ever
+        saw the first left the others stale beside it (#2098)."""
         wanted = str(name or '').strip().lower()
         return [p for p in self.get_all_playlists()
-                if str(p.title or '').strip().lower() == wanted]
+                if str(p.title or '').strip().lower() == wanted and not p.readonly]
 
     def get_playlist_by_id(self, playlist_id) -> Optional[PlaylistInfo]:
         """one playlist by its server id, None when the server no longer has
         it. what lets a mirror follow its own playlist instead of whichever
-        one has its name today (#2098). never raises."""
+        one has its name today (#2098). one made from a file is None too: a
+        mirror linked to it by name could never write it. never raises."""
         if not playlist_id or not self.ensure_connection():
             return None
         try:
@@ -1557,6 +1640,8 @@ class JellyfinClient(MediaServerBase):
             logger.debug(f"Jellyfin playlist {playlist_id} could not be read: {e}")
             return None
         if not isinstance(item, dict) or not item.get('Id') or item.get('Type') != 'Playlist':
+            return None
+        if self._made_from_a_file(item):
             return None
         return PlaylistInfo(
             id=str(item.get('Id')),
@@ -1569,14 +1654,20 @@ class JellyfinClient(MediaServerBase):
 
     def _target_playlist(self, playlist_name: str, playlist_id=None) -> Optional[PlaylistInfo]:
         """the playlist a write goes to: the one with this id while the server
-        still has it (a rename there is followed), else the one with the name"""
+        still has it (a rename there is followed), else the one with the name.
+        raises when jellyfin can't say which playlists it has: read as "there
+        is none", a second one with the name was made beside the first"""
         if playlist_id:
             followed = self.get_playlist_by_id(playlist_id)
             if followed is not None:
                 return followed
             logger.info(f"Jellyfin playlist id {playlist_id} for '{playlist_name}' is gone, "
                         f"looking it up by name")
-        return self.get_playlist_by_name(playlist_name)
+        playlists = self._read_playlists()
+        if playlists is None:
+            self._refuse_write(playlist_name, "jellyfin doesn't say which playlists it has")
+            raise LookupError("jellyfin gave no list of its playlists")
+        return self._with_name(playlist_name, playlists)
 
     def _playlist_entries(self, playlist_id) -> Optional[list]:
         """[(track id, entry id)] in playlist order, None when it can't be read"""
@@ -1598,96 +1689,69 @@ class JellyfinClient(MediaServerBase):
                 ids.append(tid)
         return ids
 
-    # what _replace_in_place says when it kept the old tracks on purpose.
-    # not False: False lets update_playlist delete the playlist and make it
-    # again, and that is how a playlist ended up empty (#2334)
+    # what a write says when it left the playlist as it was on purpose. it is
+    # truthy: compare with ``is True``
     KEPT = 'kept'
+    # the pauses before each go at something the server has to take
+    _TRY_AGAIN = (0, 1, 4)
     # why the last playlist write kept the playlist as it was, None when it didn't
     last_playlist_write_refusal: Optional[str] = None
 
-    def _refuse_write(self, playlist_name: str, reason: str) -> None:
+    def _refuse_write(self, playlist_name: str, reason: str) -> str:
         """a write that kept the playlist as it was. the reason is what the
         sync shows instead of a bare "write failed" (#2334)"""
         self.last_playlist_write_refusal = reason
         logger.error(f"Jellyfin playlist '{playlist_name}' kept as it was: {reason}")
+        return self.KEPT
 
-    def _post_entries(self, items_url: str, ids, hdr) -> Optional[int]:
+    def _headers(self) -> Dict[str, str]:
+        return {'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()}
+
+    def _items_url(self, playlist_id) -> str:
+        return f"{self.base_url}/Playlists/{playlist_id}/Items"
+
+    def _post_entries(self, playlist_id, ids) -> Optional[int]:
         """add ids in batches of 100. None when all went in, else the http
-        status of the batch the server refused"""
+        status of the batch the server refused, 0 when it didn't answer"""
         import requests
+        ids = list(ids)
         for i in range(0, len(ids), 100):
-            r = requests.post(items_url, params={'Ids': ','.join(ids[i:i + 100]), 'UserId': self.user_id},
-                              headers=hdr, timeout=30)
+            try:
+                r = requests.post(self._items_url(playlist_id),
+                                  params={'Ids': ','.join(ids[i:i + 100]), 'UserId': self.user_id},
+                                  headers=self._headers(), timeout=30)
+            except requests.exceptions.RequestException as e:
+                logger.debug(f"Jellyfin gave no answer to an add: {e}")
+                return 0
             if r.status_code not in (200, 204):
                 return r.status_code
         return None
 
-    def _delete_entries(self, items_url: str, entry_ids, hdr) -> Optional[int]:
-        """remove entries in batches of 100. None when done, else the status"""
+    def _delete_entries(self, playlist_id, entries) -> Optional[int]:
+        """take these entries off, in batches of 100. None when done, else as
+        ``_post_entries`` says it"""
         import requests
+        entry_ids = list(dict.fromkeys(eid or tid for tid, eid in entries))
         for i in range(0, len(entry_ids), 100):
-            r = requests.delete(items_url, params={'EntryIds': ','.join(entry_ids[i:i + 100])},
-                                headers=hdr, timeout=30)
+            try:
+                r = requests.delete(self._items_url(playlist_id),
+                                    params={'EntryIds': ','.join(entry_ids[i:i + 100])},
+                                    headers=self._headers(), timeout=30)
+            except requests.exceptions.RequestException as e:
+                logger.debug(f"Jellyfin gave no answer to a remove: {e}")
+                return 0
             if r.status_code not in (200, 204):
                 return r.status_code
         return None
-
-    def _add_then_check(self, playlist_id, playlist_name: str, add_ids, before, desired):
-        """add first, then read the playlist back before anything comes out.
-
-        jellyfin answers 204 to an add of an id it doesn't know and drops it
-        without a word (#2235). clearing first and adding after emptied a
-        playlist whenever soulsync's ids for its tracks had gone stale (the
-        server rescanned or moved them): every add was dropped, nothing was
-        left (#2334). so: add, read back, and when most of the wanted tracks
-        didn't land on a playlist that holds tracks, take the adds back out
-        and keep it as it was.
-
-        returns (ok, after) where after is the entries read back, None when
-        the playlist couldn't be read (then the caller carries on as before)."""
-        hdr = {'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()}
-        items_url = f"{self.base_url}/Playlists/{playlist_id}/Items"
-        before_eids = {eid for _tid, eid in before if eid}
-        refused = self._post_entries(items_url, list(add_ids), hdr) if add_ids else None
-        after = self._playlist_entries(playlist_id)
-        added = [eid for _tid, eid in (after or []) if eid and eid not in before_eids]
-        if refused is not None:
-            if added:
-                self._delete_entries(items_url, added, hdr)
-            self._refuse_write(playlist_name, f"jellyfin refused adding tracks (HTTP {refused})")
-            return False, after
-        if after is None:
-            return True, None
-        on_server = {tid for tid, _eid in after}
-        wanted = list(dict.fromkeys(desired))
-        missing = [tid for tid in wanted if tid not in on_server]
-        if before and wanted and len(missing) * 2 > len(wanted):
-            if added:
-                self._delete_entries(items_url, added, hdr)
-            self._refuse_write(
-                playlist_name,
-                f"jellyfin doesn't know {len(missing)} of the {len(wanted)} tracks under the ids "
-                f"soulsync has for them, so it would have dropped most of the playlist. its "
-                f"{len(before)} tracks were kept. run a library scan on jellyfin and then a "
-                f"database update in soulsync, then sync again")
-            return False, after
-        return True, after
 
     @staticmethod
-    def _entries_removable_one_by_one(entries) -> bool:
-        """can one entry come out without taking its twins with it.
+    def _said(status: Optional[int]) -> str:
+        if not status:
+            return "no answer"
+        return {204: "it said yes and took none", 403: "HTTP 403, it belongs to another user"}.get(
+            status, f"HTTP {status}")
 
-        jellyfin 12.1 hands back the track's own id as PlaylistItemId (#2400).
-        a delete by that id takes every entry of the track, so re-adding the
-        tracks and then deleting the old entries emptied the playlist: the new
-        entries went out with the old ones. older servers give each entry its
-        own id, and then add first, remove after is the safe way round."""
-        eids = [eid for _tid, eid in entries]
-        if not all(eids) or len(set(eids)) != len(eids):
-            return False
-        return not any(eid == tid for tid, eid in entries)
-
-    def _known_track_ids(self, ids) -> Optional[set]:
+    def _known_ids(self, ids) -> Optional[set]:
         """the ids jellyfin has an item for, None when it couldn't say"""
         known: set = set()
         wanted = list(dict.fromkeys(ids))
@@ -1699,85 +1763,342 @@ class JellyfinClient(MediaServerBase):
             known.update(str(item.get('Id') or '') for item in resp.get('Items', []))
         return known
 
-    def _put_back(self, playlist_id, entries, hdr) -> None:
-        """the playlist as it was before a clear that didn't take: whatever is
-        on it now out, the old tracks back in their old order"""
-        items_url = f"{self.base_url}/Playlists/{playlist_id}/Items"
-        now = self._playlist_entries(playlist_id) or []
-        if now:
-            self._delete_entries(items_url, list(dict.fromkeys(eid or tid for tid, eid in now)), hdr)
-        old = [tid for tid, _eid in entries]
-        if old:
-            self._post_entries(items_url, old, hdr)
+    def is_gone(self, item_id) -> bool:
+        """jellyfin says it has no such item. no answer doesn't say that"""
+        return self._known_ids([str(item_id)]) == set()
 
-    def _rewrite_by_clearing(self, playlist_id, playlist_name: str, entries, desired):
-        """make the playlist hold exactly ``desired`` on a server whose entries
-        can't be removed one at a time (#2400): clear it, add in order, read
-        it back. jellyfin is asked first whether it knows the tracks, so stale
-        ids never empty it (#2334), and a write that doesn't land puts the old
-        tracks back. True when done, KEPT when it was left as it was."""
-        known = self._known_track_ids(desired)
+    def _write_exactly(self, playlist_id, playlist_name: str, entries, desired):
+        """make the playlist hold exactly ``desired``, in this order, and leave
+        everything else about it alone. ``entries`` is what is on it now.
+        True when it is done, KEPT when it was left as it was.
+
+        jellyfin is asked first which of the tracks it knows: it answers 204
+        to an add of an id it has no item for and drops it (#2235), and that
+        is how stale ids once emptied a playlist (#2334).
+
+        then no two versions take a write the same way (read off jellyfin's
+        source and tried on real servers):
+
+        - up to 10.11 a song that is on the playlist already is left out of an
+          add, again with a 204. adding the whole list and taking the old
+          entries out after lost every song that stayed;
+        - 10.9 and 10.10 take nothing off a playlist for an api key (400), so
+          there it is made again;
+        - from 10.10 on an entry goes by the song's own id, so the old entry
+          of a song can't come out without the new one (#2400).
+
+        so as little as possible is touched, and what is on it afterwards is
+        read back instead of believed."""
+        desired = list(desired)
+        known = self._known_ids(desired) if desired else set()
         if known is None:
-            self._refuse_write(playlist_name, "jellyfin couldn't be asked whether it knows these tracks")
-            return self.KEPT
+            return self._refuse_write(playlist_name, "jellyfin couldn't be asked whether it knows these tracks")
         wanted = [tid for tid in desired if tid in known]
-        missing = len(set(desired) - known)
-        if not wanted or missing * 2 > len(set(desired)):
-            self._refuse_write(
+        total, missing = len(set(desired)), len(set(desired) - known)
+        if total and (not wanted or (entries != [] and missing * 2 > total)):
+            return self._refuse_write(
                 playlist_name,
-                f"jellyfin doesn't know {missing} of the {len(set(desired))} tracks under the ids "
-                f"soulsync has for them, so it would have dropped most of the playlist. its "
-                f"{len(entries)} tracks were kept. run a library scan on jellyfin and then a "
-                f"database update in soulsync, then sync again")
-            return self.KEPT
-        hdr = {'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()}
-        items_url = f"{self.base_url}/Playlists/{playlist_id}/Items"
-        cleared = self._delete_entries(items_url, list(dict.fromkeys(eid or tid for tid, eid in entries)), hdr)
-        refused = None if cleared is not None else self._post_entries(items_url, wanted, hdr)
-        after = self._playlist_entries(playlist_id) if cleared is None and refused is None else None
-        on_server = {tid for tid, _eid in (after or [])}
-        if cleared is not None or refused is not None or len(set(wanted) & on_server) * 2 < len(set(wanted)):
-            self._put_back(playlist_id, entries, hdr)
-            status = cleared if cleared is not None else refused
-            self._refuse_write(playlist_name, f"jellyfin refused rewriting the playlist (HTTP {status})"
-                               if status is not None else
-                               "the tracks didn't land on the jellyfin playlist, so its old tracks were put back")
-            return self.KEPT
-        logger.info(f"Rewrote Jellyfin playlist '{playlist_name}' in place ({len(wanted)} tracks)")
+                f"jellyfin doesn't know {missing} of the {total} tracks under the ids "
+                f"soulsync has for them, so it would have dropped most of the playlist. "
+                f"{f'its {len(entries)} tracks were kept. ' if entries else ''}run a library scan on "
+                f"jellyfin and then a database update in soulsync, then sync again")
+        if entries is None:
+            entries = self._playlist_entries(playlist_id)
+        if entries is None:
+            # it is there, jellyfin answers, and twice now not what is on it
+            return self._make_again(playlist_id, playlist_name, wanted)
+        # a playlist holds a song once up to 10.11
+        right = (wanted, list(dict.fromkeys(wanted)))
+        now = entries
+        for _go in range(2):
+            status, removing = self._change(playlist_id, now, wanted)
+            if status is not None and removing and 400 <= status < 500 and not self._is_emby_id(playlist_id):
+                return self._make_again(playlist_id, playlist_name, wanted, status)
+            if status is not None:
+                self._put_back(playlist_id, entries)
+                return self._refuse_write(
+                    playlist_name, f"jellyfin refused {'removing' if removing else 'adding'} tracks "
+                                   f"({self._said(status)})")
+            now = self._playlist_entries(playlist_id)
+            if now is None or [tid for tid, _eid in now] in right:
+                break
+        on_it = {tid for tid, _eid in now or []}
+        if now is not None and len(on_it & set(wanted)) * 2 < len(set(wanted)):
+            self._put_back(playlist_id, entries)
+            return self._refuse_write(
+                playlist_name, "the tracks didn't land on the jellyfin playlist, so its old tracks were put back")
+        if on_it - set(wanted):
+            return self._refuse_write(
+                playlist_name, f"{len(on_it - set(wanted))} of its tracks were taken off and jellyfin still has them on it")
+        if now is not None and [tid for tid, _eid in now] not in right:
+            logger.warning(f"Jellyfin playlist '{playlist_name}' has its tracks in another order than it was given")
+        logger.info(f"Jellyfin playlist '{playlist_name}' now holds its {len(right[1])} tracks ({len(entries)} before)")
         return True
+
+    def _change(self, playlist_id, entries, wanted) -> Tuple[Optional[int], bool]:
+        """one go at making ``entries`` into ``wanted``: (the status the server
+        refused with, None when it took everything; was that about removing).
+        nothing comes off before new songs are seen on it: a server that says
+        yes and takes none keeps its playlist"""
+        have = [tid for tid, _eid in entries]
+        stays = set(wanted)
+        left = [tid for tid in have if tid in stays]
+        if left == wanted[:len(left)]:
+            # new songs at the end and old ones out, nothing else moves
+            new, out = wanted[len(left):], [e for e in entries if e[0] not in stays]
+            status = self._post_entries(playlist_id, new)
+            if status is None and new and out:
+                status = self._took(playlist_id, new)
+            if status is not None:
+                return status, False
+            return self._delete_entries(playlist_id, out), True
+        if self._is_emby_id(wanted[0]):
+            # emby takes a song twice and gives every entry an id of its own:
+            # the whole list goes in again and then the old entries come out
+            status = self._post_entries(playlist_id, wanted)
+            if status is None:
+                status = self._took(playlist_id, wanted, {eid for _tid, eid in entries})
+            if status is not None:
+                return status, False
+            return self._delete_entries(playlist_id, entries), True
+        # another order: everything from the first difference on comes off and
+        # goes in again. one song goes in first, to see that it takes any
+        keep = self._same_start(have, wanted)
+        first = next((tid for tid in wanted if tid not in have), wanted[keep])
+        status = self._post_entries(playlist_id, [first])
+        if status is not None:
+            return status, False
+        now = self._playlist_entries(playlist_id)
+        if now is None or first not in {tid for tid, _eid in now}:
+            return 0 if now is None else 204, False
+        status = self._delete_entries(playlist_id, now[keep:])
+        if status is not None:
+            return status, True
+        return self._post_entries(playlist_id, wanted[keep:]), False
+
+    def _took(self, playlist_id, new, old_entries=frozenset()) -> Optional[int]:
+        """None when most of the songs just added are on the playlist, 204 when
+        the server said yes and they aren't, 0 when it can't be read"""
+        now = self._playlist_entries(playlist_id)
+        if now is None:
+            return 0
+        on_it = {tid for tid, eid in now if eid not in old_entries}
+        return None if len(on_it & set(new)) * 2 >= len(set(new)) else 204
+
+    @staticmethod
+    def _is_emby_id(item_id) -> bool:
+        """emby counts its items, a jellyfin id is 32 hex letters"""
+        return str(item_id or '').isdigit() and len(str(item_id)) < 32
+
+    @staticmethod
+    def _same_start(have, wanted) -> int:
+        """how many tracks from the start are right already. 0 when a song is
+        on the playlist twice: a remove by the song's id would take the copy
+        at the start too"""
+        if len(set(have)) != len(have):
+            return 0
+        same = 0
+        while same < min(len(have), len(wanted)) and have[same] == wanted[same]:
+            same += 1
+        return same
+
+    def _put_back(self, playlist_id, entries) -> None:
+        """the playlist as it was before a write that didn't take. what the
+        write added comes out, and only when old tracks are gone is it cleared
+        and filled again. tried more than once, because a server that is just
+        coming back up refuses the first."""
+        old, old_entries = [tid for tid, _eid in entries], {eid for _tid, eid in entries}
+        for wait in self._TRY_AGAIN:
+            time.sleep(wait)
+            now = self._playlist_entries(playlist_id)
+            if now is None:
+                continue
+            if [tid for tid, eid in now if eid in old_entries] == old:
+                if self._delete_entries(playlist_id, [e for e in now if e[1] not in old_entries]) is None:
+                    return
+            elif self._delete_entries(playlist_id, now) is None and self._post_entries(playlist_id, old) is None:
+                return
+        logger.error(f"Jellyfin playlist {playlist_id} couldn't be put back to its {len(old)} old tracks")
+
+    def _make_again(self, playlist_id, playlist_name: str, wanted, status: Optional[int] = None):
+        """the same playlist, made again. for jellyfin 10.9 and 10.10: they
+        take nothing off a playlist for an api key, and there is no other call
+        that would. True or KEPT.
+
+        jellyfin builds an id from the folder and the folder from the name, so
+        made under its folder's name the playlist has the id it had, also when
+        it was renamed since. its name, who sees it, its cover, its description
+        and its heart are carried over. who may edit it isn't: jellyfin tells
+        an api key only who sees it."""
+        import requests
+        item = self._make_request(f'/Users/{self.user_id}/Items/{playlist_id}')
+        if not isinstance(item, dict) or not item.get('Id'):
+            return self._refuse_write(playlist_name, "jellyfin couldn't be asked about the playlist")
+        if self._made_from_a_file(item):
+            return self._refuse_write(playlist_name, self._from_a_file(item))
+        name = str(item.get('Name') or playlist_name)
+        folder = re.split(r'[\\/]', str(item.get('Path') or '').rstrip('\\/'))[-1] or name
+        if self._is_emby_id(playlist_id):
+            folder = name                       # emby counts, the folder says nothing
+        public, shared_with = self._who_sees(playlist_id)
+        cover = self._own_cover(playlist_id)
+        try:
+            gone = requests.delete(f"{self.base_url}/Items/{playlist_id}", headers=self._headers(),
+                                   timeout=30).status_code
+        except requests.exceptions.RequestException as e:
+            logger.debug(f"Jellyfin gave no answer to a delete: {e}")
+            gone = 204 if self.is_gone(playlist_id) else 0       # it can be done all the same
+        if gone not in (200, 204):
+            # making one anyway is what left two playlists with one name (#2098)
+            return self._refuse_write(
+                playlist_name, "jellyfin lets soulsync neither take tracks off this playlist"
+                               f"{f' ({self._said(status)})' if status is not None else ''}"
+                               f" nor make it again ({self._said(gone)})")
+        new_id, refused = None, None
+        for wait in self._TRY_AGAIN:
+            time.sleep(wait)
+            new_id = new_id or self._make_empty_playlist(folder, is_public=public, shared_with=shared_with)
+            if new_id:
+                on_it = {tid for tid, _eid in self._playlist_entries(new_id) or []}
+                refused = self._post_entries(new_id, [tid for tid in wanted if tid not in on_it])
+                if refused is None:
+                    break
+        if not new_id or refused is not None:
+            return self._refuse_write(
+                playlist_name, "jellyfin took the playlist away to have it made again and then refused the "
+                               f"new one ({self._said(refused)}). the next sync makes it")
+        self._put_back_looks(new_id, {**item, 'Name': name}, cover)
+        if new_id != str(playlist_id):
+            logger.warning(f"Jellyfin playlist '{name}' has a new id: {new_id}, it was {playlist_id}")
+        logger.info(f"Made Jellyfin playlist '{name}' again with {len(wanted)} tracks"
+                    + (f": this jellyfin takes nothing off a playlist for an api key ({self._said(status)})"
+                       if status is not None else ""))
+        return True
+
+    @staticmethod
+    def _from_a_file(item: Dict[str, Any]) -> str:
+        """why such a playlist is left alone"""
+        name = re.split(r'[\\/]', str(item.get('Path') or ''))[-1]
+        return f"jellyfin made this playlist from a file ({name}), so it can only be changed there"
+
+    def _who_sees(self, playlist_id) -> Tuple[bool, List[str]]:
+        """(everybody, else the others who do). jellyfin doesn't tell an api
+        key about a playlist's shares, so every other user is asked for it.
+        with one other user "everybody" can't be told from "shared with them",
+        and then it is shared: nobody new may see it without being asked for."""
+        import requests
+        said = self._playlist_is_public(playlist_id)
+        if said is not None:
+            return said, []
+        others = [str(u.get('Id')) for u in self._make_request('/Users') or []
+                  if isinstance(u, dict) and u.get('Id') and str(u.get('Id')) != str(self.user_id)]
+        see: List[str] = []
+        for user in others[:100]:
+            try:
+                r = requests.get(f"{self.base_url}/Users/{user}/Items/{playlist_id}",
+                                 headers=self._headers(), timeout=10)
+                if r.status_code == 200:
+                    see.append(user)
+            except requests.exceptions.RequestException as e:
+                logger.debug(f"Could not ask jellyfin who sees playlist {playlist_id}: {e}")
+        if len(see) > 1 and len(see) == len(others):
+            return True, []
+        return False, see
+
+    def _own_cover(self, playlist_id) -> Optional[Tuple[bytes, str]]:
+        """the picture somebody gave the playlist. None when it has none, or
+        only the collage jellyfin makes of its songs' covers and makes again by
+        itself. that one lies in the playlist's folder under metadata/library,
+        which is how jellyfin tells the two apart as well."""
+        import requests
+        pid = str(playlist_id).replace('-', '').lower()
+        pictures = self._make_request(f'/Items/{playlist_id}/Images')
+        paths = [str(i.get('Path') or '').replace('\\', '/').lower() for i in pictures or []
+                 if isinstance(i, dict) and i.get('ImageType') == 'Primary']
+        if not paths or f'/library/{pid[:2]}/{pid}/' in paths[0]:
+            return None
+        try:
+            r = requests.get(f"{self.base_url}/Items/{playlist_id}/Images/Primary",
+                             headers=self._headers(), timeout=20)
+            if r.status_code == 200 and r.content:
+                return r.content, r.headers.get('Content-Type') or 'image/jpeg'
+        except requests.exceptions.RequestException as e:
+            logger.debug(f"Could not read the cover of jellyfin playlist {playlist_id}: {e}")
+        return None
+
+    def _upload_image(self, item_id, content: bytes, content_type: Optional[str] = None,
+                      image: str = 'Primary/0') -> None:
+        """give an item a picture. jellyfin and emby take it as base64 text:
+        sent as it is, every album and playlist cover was refused. raises when
+        the server refuses."""
+        import requests
+        from base64 import b64encode
+        from core.metadata.cover_art import sniff_image_mime
+        said = (content_type or '').split(';')[0].strip()
+        kind = sniff_image_mime(content) or (said if said.startswith('image/') else 'image/jpeg')
+        r = requests.post(f"{self.base_url}/Items/{item_id}/Images/{image}",
+                          headers={**self._headers(), 'Content-Type': kind},
+                          data=b64encode(content), timeout=30)
+        r.raise_for_status()
+
+    def _put_back_looks(self, playlist_id, before: Dict[str, Any], cover) -> None:
+        """name, cover, description and heart of a playlist that was made
+        again. its tracks are on it, so what can't be put back is only logged"""
+        import requests
+        try:
+            item = self._make_request(f'/Users/{self.user_id}/Items/{playlist_id}') or {}
+            words = {k: before[k] for k in ('Name', 'Overview', 'Tags')
+                     if before.get(k) and before[k] != item.get(k)}
+            if item and words:
+                requests.post(f"{self.base_url}/Items/{playlist_id}", json={**item, **words},
+                              headers=self._headers(), timeout=30).raise_for_status()
+            if (before.get('UserData') or {}).get('IsFavorite') and not (item.get('UserData') or {}).get('IsFavorite'):
+                requests.post(f"{self.base_url}/Users/{self.user_id}/FavoriteItems/{playlist_id}",
+                              headers=self._headers(), timeout=30).raise_for_status()
+            if cover:
+                self._upload_image(playlist_id, *cover)
+        except Exception as e:  # noqa: BLE001 - the tracks are on it
+            logger.warning(f"Could not put the looks of jellyfin playlist {playlist_id} back: {e}")
 
     def _replace_in_place(self, playlist_id, playlist_name: str, tracks):
-        """make an existing playlist hold exactly these tracks, in this order,
-        without deleting it. the playlist keeps its id, so the mirror that
-        syncs to it keeps finding it, and its cover and description stay
-        (#2098). True when done, KEPT when the old tracks were kept on
-        purpose (#2334), False = nothing usable happened, the caller
-        recreates it."""
+        """make an existing playlist hold exactly these tracks, in this order.
+        it keeps its id, so the mirror that syncs to it keeps finding it, and
+        its cover and description stay (#2098). True when done, KEPT when the
+        old tracks were kept on purpose (#2334)."""
         desired = self._valid_track_ids(tracks)
         if not desired:
-            return False
+            return self._refuse_write(playlist_name, "none of the matched tracks has a jellyfin id")
         entries = self._playlist_entries(playlist_id)
-        if entries is None:
-            return False
-        if [tid for tid, _eid in entries] == desired:
+        if entries is not None and [tid for tid, _eid in entries] == desired:
             logger.info(f"Jellyfin playlist '{playlist_name}' already holds these {len(desired)} tracks")
             return True
-        if entries and not self._entries_removable_one_by_one(entries):
-            return self._rewrite_by_clearing(playlist_id, playlist_name, entries, desired)
-        # in first, then the old entries out: a refused or dropped add never
-        # leaves the playlist emptied (#2334)
-        ok, _after = self._add_then_check(playlist_id, playlist_name, desired, entries, desired)
-        if not ok:
-            return self.KEPT
-        hdr = {'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()}
-        old = [eid for _tid, eid in entries if eid]
-        status = self._delete_entries(f"{self.base_url}/Playlists/{playlist_id}/Items", old, hdr)
-        if status is not None:
-            # the new tracks are in, the old ones are still beside them
-            self._refuse_write(playlist_name, f"jellyfin refused removing the old tracks (HTTP {status})")
-            return self.KEPT
-        logger.info(f"Replaced the tracks of Jellyfin playlist '{playlist_name}' in place ({len(desired)} tracks)")
-        return True
+        return self._write_exactly(playlist_id, playlist_name, entries, desired)
+
+    def write_playlist(self, playlist_name: str, track_ids, *, playlist_id) -> Optional[str]:
+        """the playlist holds exactly these tracks afterwards, none at all too.
+        for the playlist editor: one click on one playlist, so no backup copy
+        and no looking for another one with its name. answers the id it has
+        now, None when it was left as it was."""
+        self.last_playlist_write_refusal = None
+        if not self.ensure_connection():
+            return None
+        try:
+            item = self._make_request(f'/Users/{self.user_id}/Items/{playlist_id}')
+            entries = self._playlist_entries(playlist_id)
+            if not isinstance(item, dict) or entries is None:
+                self._refuse_write(playlist_name, "the playlist can't be read on jellyfin")
+                return None
+            if self._made_from_a_file(item):
+                self._refuse_write(playlist_name, self._from_a_file(item))
+                return None
+            wanted = [str(tid) for tid in track_ids if self._is_valid_guid(str(tid or ''))]
+            if self._write_exactly(playlist_id, playlist_name, entries, wanted) is not True:
+                return None
+            now = self.get_playlist_by_id(playlist_id) or self.get_playlist_by_name(str(item.get('Name') or playlist_name))
+            return str(now.id) if now else str(playlist_id)
+        except Exception as e:
+            logger.error(f"Error writing Jellyfin playlist '{playlist_name}': {e}")
+            return None
 
     def delete_playlist(self, playlist_id: str) -> bool:
         """Delete a playlist by id. Same DELETE /Items/{id} call update_playlist
@@ -1803,41 +2124,23 @@ class JellyfinClient(MediaServerBase):
             return False
         
         try:
-            # Convert tracks to Jellyfin/Emby track IDs
-            track_ids = []
-            invalid_tracks = []
-
-            for track in tracks:
-                track_id = None
-                if hasattr(track, 'ratingKey'):
-                    track_id = str(track.ratingKey)
-                elif hasattr(track, 'id'):
-                    track_id = str(track.id)
-
-                # Validate that track_id is a properly formatted GUID
-                if track_id and self._is_valid_guid(track_id):
-                    track_ids.append(track_id.strip())
-                else:
-                    invalid_tracks.append(track)
-                    if track_id:
-                        logger.debug(f"Rejected invalid GUID format: '{track_id}'")
-
-            if invalid_tracks:
-                logger.warning(f"Found {len(invalid_tracks)} tracks with invalid/empty IDs - these will be skipped")
+            track_ids = self._valid_track_ids(tracks)
+            if len(track_ids) < len(tracks):
+                logger.warning(f"Found {len(tracks) - len(track_ids)} tracks with invalid/empty IDs - these will be skipped")
 
             if not track_ids:
                 logger.warning(f"No valid tracks provided for playlist '{name}'")
                 return False
 
-            logger.info(f"Creating Jellyfin/Emby playlist '{name}' with {len(track_ids)} valid track IDs (filtered {len(invalid_tracks)} invalid)")
-            
+            logger.info(f"Creating Jellyfin/Emby playlist '{name}' with {len(track_ids)} valid track IDs")
+
             # create it empty, then add the tracks in batches
             return self._create_large_playlist(name, track_ids, is_public=is_public)
 
         except Exception as e:
             logger.error(f"Error creating Jellyfin playlist '{name}': {e}")
             return False
-    
+
     def _is_valid_guid(self, guid: str) -> bool:
         """Validate that a string is a properly formatted item ID for Emby/Jellyfin.
         Jellyfin uses 32-char hex GUIDs, Emby uses integer IDs — both are valid."""
@@ -1863,36 +2166,37 @@ class JellyfinClient(MediaServerBase):
         except ValueError:
             return False
 
+    def _make_empty_playlist(self, name: str, *, is_public: bool = False, shared_with=()) -> Optional[str]:
+        """a playlist without tracks, its id, or None when the server made none"""
+        import requests
+        body = playlist_create_body(name, self.user_id, is_public=is_public, shared_with=shared_with)
+        try:
+            response = requests.post(f"{self.base_url}/Playlists", json=body,
+                                     headers={**self._headers(), 'Content-Type': 'application/json'}, timeout=30)
+            if response.status_code >= 400:
+                logger.error(f"Failed to create empty playlist: HTTP {response.status_code}")
+                logger.error(f"Response body: {response.text}")
+            response.raise_for_status()
+            playlist_id = (response.json() or {}).get('Id')
+        except (requests.exceptions.RequestException, ValueError) as e:
+            logger.error(f"Failed to create empty Jellyfin playlist '{name}': {e}")
+            return None
+        if not playlist_id:
+            logger.error(f"Failed to create empty Jellyfin playlist '{name}'")
+            return None
+        logger.info(f"Created empty Jellyfin playlist '{name}' (ID: {playlist_id})")
+        return str(playlist_id)
+
     def _create_large_playlist(self, name: str, track_ids: List[str], *, is_public: bool = False) -> bool:
         """Create a large playlist by first creating empty playlist, then adding tracks in batches"""
         try:
             import requests
-            
+
             # Step 1: Create empty playlist
-            url = f"{self.base_url}/Playlists"
-            headers = {
-                'X-Emby-Token': self.api_key, 'Authorization': self._auth_header(),
-                'Content-Type': 'application/json'
-            }
-            data = playlist_create_body(name, self.user_id, is_public=is_public)
-
-            logger.debug(f"Creating empty playlist with data: {data}")
-            response = requests.post(url, json=data, headers=headers, timeout=10)
-
-            if response.status_code >= 400:
-                logger.error(f"Failed to create empty playlist: HTTP {response.status_code}")
-                logger.error(f"Response body: {response.text}")
-
-            response.raise_for_status()
-            
-            result = response.json()
-            if not result or 'Id' not in result:
-                logger.error(f"Failed to create empty Jellyfin playlist '{name}'")
+            playlist_id = self._make_empty_playlist(name, is_public=is_public)
+            if not playlist_id:
                 return False
-                
-            playlist_id = result['Id']
-            logger.info(f"Created empty Jellyfin playlist '{name}' (ID: {playlist_id})")
-            
+
             # Step 2: Add tracks in batches of 100
             batch_size = 100
             total_batches = (len(track_ids) + batch_size - 1) // batch_size
@@ -1946,59 +2250,35 @@ class JellyfinClient(MediaServerBase):
             return False
     
     def copy_playlist(self, source_name: str, target_name: str) -> bool:
-        """Copy a playlist to create a backup"""
+        """Copy a playlist to create a backup, over the last one"""
         if not self.ensure_connection():
             return False
-        
         try:
-            # Get the source playlist
-            source_playlist = self.get_playlist_by_name(source_name)
-            if not source_playlist:
+            source = self.get_playlist_by_name(source_name)
+            if not source:
                 logger.error(f"Source playlist '{source_name}' not found")
                 return False
-            
-            # Get tracks from source playlist
-            source_tracks = self.get_playlist_tracks(source_playlist.id)
-            logger.debug(f"Retrieved {len(source_tracks) if source_tracks else 0} tracks from source playlist")
-            
-            # Validate tracks
-            if not source_tracks:
+            ids = self.get_playlist_track_ids(source.id)
+            if not ids:
                 logger.warning(f"Source playlist '{source_name}' has no tracks to copy")
                 return False
-                
-            # Delete target playlist if it exists (for overwriting backup)
-            try:
-                target_playlist = self.get_playlist_by_name(target_name)
-                if target_playlist:
-                    import requests
-                    url = f"{self.base_url}/Items/{target_playlist.id}"
-                    headers = {'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()}
-                    
-                    response = requests.delete(url, headers=headers, timeout=10)
-                    if response.status_code in [200, 204]:
-                        logger.info(f"Deleted existing backup playlist '{target_name}'")
-            except Exception as e:
-                logger.debug("backup playlist precheck: %s", e)
-            
-            # Create new playlist with copied tracks
-            try:
-                success = self.create_playlist(target_name, source_tracks)
-                if success:
-                    logger.info(f"Created backup playlist '{target_name}' with {len(source_tracks)} tracks")
-                    return True
-                else:
-                    logger.error(f"Failed to create backup playlist '{target_name}'")
-                    return False
-            except Exception as create_error:
-                logger.error(f"Failed to create backup playlist: {create_error}")
-                return False
-                
+            target = self.get_playlist_by_name(target_name)
+            tracks = [{'Id': tid} for tid in ids]
+            done = (self._replace_in_place(target.id, target_name, tracks) is True if target
+                    else self.create_playlist(target_name, tracks))
+            if done:
+                logger.info(f"Backed up playlist '{source_name}' as '{target_name}' ({len(ids)} tracks)")
+            else:
+                logger.error(f"Failed to create backup playlist '{target_name}'")
+            return bool(done)
         except Exception as e:
             logger.error(f"Error copying playlist '{source_name}' to '{target_name}': {e}")
             return False
 
     def get_playlist_tracks(self, playlist_id: str) -> List:
-        """Get all tracks from a specific playlist"""
+        """the playlist's tracks, in the order they are played. asked as
+        "everything below this item" they came back by name, and the editor
+        and the backup copy wrote that order over the playlist's own"""
         if not self.ensure_connection():
             return []
 
@@ -2009,23 +2289,21 @@ class JellyfinClient(MediaServerBase):
 
             while True:
                 params = {
-                    'ParentId': playlist_id,
-                    'IncludeItemTypes': 'Audio',
-                    'Recursive': True,
+                    'UserId': self.user_id,
                     'Fields': 'AlbumId,ArtistItems,Path,MediaSources',
-                    'SortBy': 'SortName',
-                    'SortOrder': 'Ascending',
                     'StartIndex': start_index,
                     'Limit': limit,
                 }
 
-                response = self._make_request(f'/Users/{self.user_id}/Items', params)
+                response = self._make_request(f'/Playlists/{playlist_id}/Items', params)
                 if not response:
                     break
 
                 batch = response.get('Items', [])
                 for item in batch:
-                    tracks.append(JellyfinTrack(item, self))
+                    # a playlist can hold videos too
+                    if item.get('Type', 'Audio') == 'Audio':
+                        tracks.append(JellyfinTrack(item, self))
 
                 if len(batch) < limit:
                     break  # Last page
@@ -2038,35 +2316,31 @@ class JellyfinClient(MediaServerBase):
             logger.error(f"Error getting tracks for playlist {playlist_id}: {e}")
             return []
 
-    def set_playlist_image(self, playlist_name: str, image_url: str) -> bool:
-        """Set the poster image for a playlist by downloading from a URL."""
-        if not self.ensure_connection() or not image_url:
+    def set_playlist_image(self, playlist_name: str, image_url: str, local_path: Optional[str] = None) -> bool:
+        """Set the poster image for a playlist, from a URL or, for a cover
+        SoulSync holds itself, from its file."""
+        if not self.ensure_connection() or not (image_url or local_path):
             return False
         try:
             playlist = self.get_playlist_by_name(playlist_name)
-            if not playlist:
+            if not playlist or not playlist.id:
                 return False
-            playlist_id = playlist.get('Id') or playlist.get('id')
-            if not playlist_id:
-                return False
-            import requests as _req
-            img_resp = _req.get(image_url, timeout=15)
-            if img_resp.ok and img_resp.content:
-                content_type = img_resp.headers.get('Content-Type', 'image/jpeg')
-                upload_url = f"{self.base_url}/Items/{playlist_id}/Images/Primary"
-                upload_resp = _req.post(
-                    upload_url,
-                    headers={'X-Emby-Token': self.api_key, 'Authorization': self._auth_header(), 'Content-Type': content_type},
-                    data=img_resp.content,
-                    timeout=15
-                )
-                if upload_resp.ok:
-                    logger.info(f"Set playlist poster for '{playlist_name}'")
-                    return True
-                else:
-                    logger.debug(f"Playlist image upload returned {upload_resp.status_code}")
+            said = None
+            if local_path and os.path.isfile(local_path):
+                with open(local_path, 'rb') as f:
+                    content = f.read()
+            else:
+                import requests as _req
+                img_resp = _req.get(image_url, timeout=15)
+                if not (img_resp.ok and img_resp.content):
+                    logger.debug(f"Could not fetch the cover of playlist '{playlist_name}'")
+                    return False
+                content, said = img_resp.content, img_resp.headers.get('Content-Type')
+            self._upload_image(playlist.id, content, said)
+            logger.info(f"Set playlist poster for '{playlist_name}'")
+            return True
         except Exception as e:
-            logger.debug(f"Could not set playlist poster for '{playlist_name}': {e}")
+            logger.warning(f"Could not set playlist poster for '{playlist_name}': {e}")
         return False
 
     def append_to_playlist(self, playlist_name: str, tracks, *, playlist_id=None) -> bool:
@@ -2077,6 +2351,7 @@ class JellyfinClient(MediaServerBase):
         'append' so user-added tracks on the server playlist survive
         re-syncing the source. Dedupe-by-Id ensures we don't re-add
         tracks the playlist already contains."""
+        self.last_playlist_write_refusal = None
         if not self.ensure_connection():
             return False
 
@@ -2089,72 +2364,28 @@ class JellyfinClient(MediaServerBase):
                 )
                 return self.create_playlist(playlist_name, tracks)
 
-            playlist_id = existing_playlist.id
-            # #823 round 2: the old dedupe read `t.id` off get_playlist_tracks()
-            # results — but JellyfinTrack only defines `ratingKey`, so the
-            # existing-ids set was ALWAYS empty and every sync re-appended the
-            # whole matched list ("added 22 ... skipped 0" on a playlist that
-            # already had them, every track N times). Fetch the playlist's items
-            # from the canonical /Playlists/{id}/Items endpoint (the same one
-            # reconcile uses — works on Jellyfin GUIDs and Emby numeric ids) and
-            # dedupe on the raw item Id; fall back to ratingKey if that fails.
-            existing_ids = set()
-            items_resp = self._make_request(
-                f'/Playlists/{playlist_id}/Items', {'UserId': self.user_id})
-            if items_resp:
-                for item in items_resp.get('Items', []):
-                    iid = str(item.get('Id') or '')
-                    if iid:
-                        existing_ids.add(iid)
-            else:
-                existing_ids = {
-                    str(getattr(t, 'ratingKey', '') or '')
-                    for t in self.get_playlist_tracks(playlist_id)
-                } - {''}
-
-            desired_ids = []
-            for t in tracks:
-                tid = None
-                if hasattr(t, 'id'):
-                    tid = str(t.id) if t.id else None
-                elif isinstance(t, dict):
-                    tid = str(t.get('Id') or t.get('id') or '')
-                if tid and self._is_valid_guid(tid):
-                    desired_ids.append(tid)
-
+            # what is on it now, by jellyfin's own item ids (#823 round 2: read
+            # off the wrong field this was always empty, and every sync added
+            # the whole matched list again)
+            entries = self._playlist_entries(existing_playlist.id)
+            if entries is None:
+                self._refuse_write(playlist_name, "the playlist can't be read on jellyfin")
+                return False
             from core.sync.playlist_edit import plan_playlist_append
-            new_track_ids = plan_playlist_append(existing_ids, desired_ids)
-
+            new_track_ids = plan_playlist_append({tid for tid, _eid in entries}, self._valid_track_ids(tracks))
             if not new_track_ids:
                 logger.info(
                     f"Jellyfin append: no new tracks to add to '{playlist_name}' "
                     f"(all matched tracks already present)"
                 )
                 return True
-
-            import requests
-            batch_size = 100
-            total_added = 0
-            for i in range(0, len(new_track_ids), batch_size):
-                batch = new_track_ids[i:i + batch_size]
-                add_url = f"{self.base_url}/Playlists/{playlist_id}/Items"
-                add_params = {'Ids': ','.join(batch), 'UserId': self.user_id}
-                resp = requests.post(
-                    add_url, params=add_params,
-                    headers={'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()}, timeout=30,
-                )
-                if resp.status_code in (200, 204):
-                    total_added += len(batch)
-                else:
-                    logger.error(
-                        f"Jellyfin append batch failed: HTTP {resp.status_code} - "
-                        f"{resp.text[:200]}"
-                    )
-                    return False
-
+            status = self._post_entries(existing_playlist.id, new_track_ids)
+            if status is not None:
+                self._refuse_write(playlist_name, f"jellyfin refused adding tracks ({self._said(status)})")
+                return False
             logger.info(
-                f"Jellyfin append: added {total_added} new tracks to '{playlist_name}' "
-                f"(skipped {len(tracks) - total_added} already present or invalid)"
+                f"Jellyfin append: added {len(new_track_ids)} new tracks to '{playlist_name}' "
+                f"(skipped {len(tracks) - len(new_track_ids)} already present or invalid)"
             )
             return True
         except Exception as e:
@@ -2167,60 +2398,35 @@ class JellyfinClient(MediaServerBase):
         survive — no delete/recreate. Removal needs each entry's PlaylistItemId,
         which we fetch from /Playlists/{id}/Items. Creates the playlist if
         missing. Returns False so the caller can fall back to replace."""
+        self.last_playlist_write_refusal = None
         if not self.ensure_connection():
             return False
         try:
             from core.sync.playlist_edit import plan_playlist_reconcile
-            self.last_playlist_write_refusal = None
             existing = self._target_playlist(playlist_name, playlist_id)
             if not existing:
                 logger.info(f"Jellyfin reconcile: '{playlist_name}' doesn't exist — creating")
                 return self.create_playlist(playlist_name, tracks)
 
             playlist_id = existing.id
-            # Entries carry both the track Id and the PlaylistItemId (entry id);
-            # removal is by EntryIds, not track Ids.
-            entries = []  # list of (track_id, entry_id) in playlist order
-            resp = self._make_request(f'/Playlists/{playlist_id}/Items', {'UserId': self.user_id})
-            if resp:
-                for item in resp.get('Items', []):
-                    tid = str(item.get('Id') or '')
-                    eid = str(item.get('PlaylistItemId') or '')
-                    if tid:
-                        entries.append((tid, eid))
-
+            entries = self._playlist_entries(playlist_id)
+            if entries is None:
+                # read as empty it would have been given every track again
+                self._refuse_write(playlist_name, "the playlist can't be read on jellyfin")
+                return False
             current_ids = [tid for tid, _ in entries]
-            desired_ids = []
-            for t in tracks:
-                tid = (str(t.id) if hasattr(t, 'id') and t.id
-                       else str(t.get('Id') or t.get('id') or '') if isinstance(t, dict) else '')
-                if tid and self._is_valid_guid(tid):
-                    desired_ids.append(tid)
-
+            desired_ids = self._valid_track_ids(tracks)
             plan = plan_playlist_reconcile(current_ids, desired_ids)
             if not desired_ids and entries:
                 # removing everything because nothing resolved is how a
                 # playlist ends at 0 (#2334)
                 self._refuse_write(playlist_name, "none of the matched tracks has a jellyfin id")
                 return False
-            hdr = {'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()}
-            items_url = f"{self.base_url}/Playlists/{playlist_id}/Items"
-
-            if plan['add']:
-                # read back before removing anything: an add jellyfin drops
-                # quietly must not turn into a playlist with most of it gone
-                ok, _after = self._add_then_check(
-                    playlist_id, playlist_name, plan['add'], entries, desired_ids)
-                if not ok:
-                    return False
-
-            if plan['remove']:
-                remove_set = set(plan['remove'])
-                entry_ids = [eid for tid, eid in entries if tid in remove_set and eid]
-                status = self._delete_entries(items_url, entry_ids, hdr)
-                if status is not None:
-                    logger.error(f"Jellyfin reconcile remove failed: HTTP {status}")
-                    return False
+            gone = set(plan['remove'])
+            holds = [tid for tid in current_ids if tid not in gone] + list(plan['add'])
+            if holds != current_ids and self._write_exactly(
+                    playlist_id, playlist_name, entries, holds) is not True:
+                return False
 
             logger.info(
                 f"Jellyfin reconcile '{playlist_name}': +{len(plan['add'])} / "
@@ -2260,23 +2466,16 @@ class JellyfinClient(MediaServerBase):
             return []
 
     def reorder_playlist(self, playlist_id, playlist_name: str, ordered_ids) -> bool:
-        """In-place reorder a playlist to an exact ordered track-id list ('Align
-        playlists'). Operates on the existing playlist object so its poster, name
-        and Id survive — no delete/recreate of the playlist itself.
+        """put a playlist in an exact order ('Align playlists'). it stays the
+        same playlist, so its poster, name and id survive.
 
-        Does NOT use Jellyfin's per-item Move endpoint (Items/{entryId}/Move/{i}):
-        that endpoint is user-scoped and — unlike the add/remove item endpoints,
-        which take an explicit ``UserId`` — has no way to resolve a user from a
-        server API key, so it returns HTTP 400 for every playlist (Ashh, Docker).
-        Instead we re-add the desired ids IN ORDER via the same UserId-scoped
-        ``POST /Items`` the sync uses (append order is preserved), THEN remove the
-        original entries. Add-before-remove means a mid-operation failure never
-        leaves the playlist emptied — worst case is transient duplicates that the
-        next reconcile collapses."""
+        not with jellyfin's per-item move (Items/{entryId}/Move/{i}): that one
+        wants a user behind the request, so an api key gets HTTP 400 for every
+        playlist (Ashh, Docker)."""
+        self.last_playlist_write_refusal = None
         if not self.ensure_connection():
             return False
         try:
-            import requests
             # plan_align_rewrite already guarantees ordered ⊆ current, but filter to
             # valid GUIDs anyway — an invalid id makes Jellyfin 400 the whole add.
             ordered = [str(i) for i in (ordered_ids or [])
@@ -2284,57 +2483,12 @@ class JellyfinClient(MediaServerBase):
             if not ordered:
                 logger.error(f"Jellyfin reorder: no valid ids for playlist {playlist_id}")
                 return False
-
-            # Current entries (track_id, entry_id) in current order. The entry id
-            # (PlaylistItemId) is what removal operates on.
-            entries = []
-            resp = self._make_request(f'/Playlists/{playlist_id}/Items', {'UserId': self.user_id})
-            if resp:
-                for item in resp.get('Items', []):
-                    tid = str(item.get('Id') or '')
-                    eid = str(item.get('PlaylistItemId') or '')
-                    if tid:
-                        entries.append((tid, eid))
+            entries = self._playlist_entries(playlist_id)
             if not entries:
                 logger.error(f"Jellyfin reorder: no entries for playlist {playlist_id}")
                 return False
-
-            if not self._entries_removable_one_by_one(entries):
-                # jellyfin 12.1: an entry id is the track id, so the re-add
-                # below would go out with the old entries (#2400)
-                done = self._rewrite_by_clearing(playlist_id, playlist_name, entries, ordered)
-                if done is True:
-                    logger.info(f"Aligned Jellyfin playlist '{playlist_name}' order ({len(ordered)} tracks)")
-                return done is True
-
-            old_eids = [eid for _tid, eid in entries if eid]
-            hdr = {'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()}
-
-            # 1) Append the desired ids in order (new entries; existing copies stay
-            #    for now — Jellyfin playlists allow duplicates).
-            for i in range(0, len(ordered), 100):
-                batch = ordered[i:i + 100]
-                r = requests.post(
-                    f"{self.base_url}/Playlists/{playlist_id}/Items",
-                    params={'Ids': ','.join(batch), 'UserId': self.user_id},
-                    headers=hdr, timeout=30,
-                )
-                if r.status_code not in (200, 204):
-                    logger.warning(f"Jellyfin reorder re-add failed: HTTP {r.status_code}")
-                    return False
-
-            # 2) Remove the ORIGINAL entries, leaving exactly the freshly-added
-            #    ones in `ordered` order.
-            for i in range(0, len(old_eids), 100):
-                batch = old_eids[i:i + 100]
-                r = requests.delete(
-                    f"{self.base_url}/Playlists/{playlist_id}/Items",
-                    params={'EntryIds': ','.join(batch)}, headers=hdr, timeout=30,
-                )
-                if r.status_code not in (200, 204):
-                    logger.warning(f"Jellyfin reorder cleanup-remove failed: HTTP {r.status_code}")
-                    return False
-
+            if self._write_exactly(playlist_id, playlist_name, entries, ordered) is not True:
+                return False
             logger.info(f"Aligned Jellyfin playlist '{playlist_name}' order ({len(ordered)} tracks)")
             return True
         except Exception as e:
@@ -2343,10 +2497,13 @@ class JellyfinClient(MediaServerBase):
 
     def _playlist_is_public(self, playlist_id) -> Optional[bool]:
         """the playlist's own public flag (jellyfin 10.9+ ``OpenAccess``), or
-        None when the server doesn't say (emby, older jellyfin)."""
+        None when the server doesn't say: emby, older jellyfin, and every
+        jellyfin asked with an api key. that is no error, so none is logged."""
+        import requests
         try:
-            data = self._make_request(f'/Playlists/{playlist_id}')
-        except Exception as e:  # noqa: BLE001 - unknown means private
+            r = requests.get(f"{self.base_url}/Playlists/{playlist_id}", headers=self._headers(), timeout=10)
+            data = r.json() if r.status_code == 200 else None
+        except (requests.exceptions.RequestException, ValueError) as e:
             logger.debug(f"Could not read visibility of playlist {playlist_id}: {e}")
             return None
         if isinstance(data, dict) and isinstance(data.get('OpenAccess'), bool):
@@ -2361,9 +2518,10 @@ class JellyfinClient(MediaServerBase):
         it, and a delete the server refused left the old one beside a new one
         with the same name (#2098). ``playlist_id`` is the playlist a mirror
         is linked to; without one, or once it is gone, the name finds it."""
+        self.last_playlist_write_refusal = None
         if not self.ensure_connection():
             return False
-        
+
         try:
             existing_playlist = self._target_playlist(playlist_name, playlist_id)
             
@@ -2381,41 +2539,12 @@ class JellyfinClient(MediaServerBase):
                 else:
                     logger.warning("Failed to create backup, continuing with sync")
             
-            self.last_playlist_write_refusal = None
+            self.last_playlist_write_refusal = None          # the backup's isn't this one's
             if existing_playlist:
-                if not self._valid_track_ids(tracks):
-                    # nothing jellyfin can take: deleting it to make it again
-                    # would end with no playlist at all (#2334)
-                    self._refuse_write(playlist_name, "none of the matched tracks has a jellyfin id")
-                    return False
-                replaced = self._replace_in_place(existing_playlist.id, playlist_name, tracks)
-                if replaced == self.KEPT:
-                    return False
-                if replaced:
-                    return True
+                return self._replace_in_place(existing_playlist.id, playlist_name, tracks) is True
 
-            is_public = False
-            if existing_playlist:
-                # in place did not work: delete it and make it again, shared
-                # or private the way it was (#2148)
-                is_public = bool(self._playlist_is_public(existing_playlist.id))
-                import requests
-                url = f"{self.base_url}/Items/{existing_playlist.id}"
-                headers = {
-                    'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()
-                }
-                
-                response = requests.delete(url, headers=headers, timeout=10)
-                if response.status_code in [200, 204]:
-                    logger.info(f"Deleted existing Jellyfin playlist '{playlist_name}'")
-                else:
-                    # creating anyway is what left two playlists with one name
-                    logger.error(f"Could not delete Jellyfin playlist '{playlist_name}' "
-                                 f"(status: {response.status_code}); not making a second one")
-                    return False
-            
             # Create new playlist with tracks
-            return self.create_playlist(playlist_name, tracks, is_public=is_public)
+            return self.create_playlist(playlist_name, tracks)
             
         except Exception as e:
             logger.error(f"Error updating Jellyfin playlist '{playlist_name}': {e}")
@@ -2540,23 +2669,17 @@ class JellyfinClient(MediaServerBase):
     def update_artist_background(self, artist, image_data: bytes):
         """Set the artist's backdrop, the wide picture behind the artist page
         (#1957). Same upload as the primary image, another image type."""
+        return self._set_picture(artist, image_data, "backdrop", 'Backdrop/0')
+
+    def _set_picture(self, item, image_data: bytes, what: str, image: str = 'Primary/0') -> bool:
         try:
-            artist_id = artist.ratingKey
-            if not artist_id:
+            if not item.ratingKey:
                 return False
-            import requests
-            from base64 import b64encode
-            url = f"{self.base_url}/Items/{artist_id}/Images/Backdrop/0"
-            headers = {
-                'X-Emby-Token': self.api_key, 'Authorization': self._auth_header(),
-                'Content-Type': 'image/jpeg'
-            }
-            response = requests.post(url, data=b64encode(image_data), headers=headers, timeout=30)
-            response.raise_for_status()
-            logger.info(f"Updated backdrop for {artist.title}")
+            self._upload_image(item.ratingKey, image_data, image=image)
+            logger.info(f"Updated {what} for {item.title}")
             return True
         except Exception as e:
-            logger.error(f"Error updating backdrop for {getattr(artist, 'title', '?')}: {e}")
+            logger.error(f"Error updating {what} for {getattr(item, 'title', '?')}: {e}")
             return False
 
     @staticmethod
@@ -2570,102 +2693,12 @@ class JellyfinClient(MediaServerBase):
 
     def update_artist_poster(self, artist, image_data: bytes):
         """Update artist poster image using Jellyfin API"""
-        try:
-            artist_id = artist.ratingKey
-            if not artist_id:
-                return False
-            
-            import requests
-            
-            url = f"{self.base_url}/Items/{artist_id}/Images/Primary"
+        return self._set_picture(artist, image_data, "poster")
 
-            # Use the working approach from successful Jellyfin implementation
-            from base64 import b64encode
-
-            # Base64 encode the image data (key difference!)
-            encoded_data = b64encode(image_data)
-
-            # Add /0 to URL for image index
-            url = f"{self.base_url}/Items/{artist_id}/Images/Primary/0"
-
-            headers = {
-                'X-Emby-Token': self.api_key, 'Authorization': self._auth_header(),
-                'Content-Type': 'image/jpeg'
-            }
-
-            try:
-                logger.debug(f"Uploading {len(image_data)} bytes (base64 encoded) for {artist.title}")
-
-                response = requests.post(url, data=encoded_data, headers=headers, timeout=30)
-                response.raise_for_status()
-                logger.info(f"Updated poster for {artist.title} - HTTP {response.status_code}")
-                return True
-
-            except Exception as e:
-                logger.error(f"Failed to upload poster for {artist.title}: {e}")
-                return False
-
-        except Exception as e:
-            logger.error(f"Error updating poster for {artist.title}: {e}")
-            return False
-    
     def update_album_poster(self, album, image_data: bytes):
         """Update album poster image using Jellyfin API"""
-        try:
-            album_id = album.ratingKey
-            if not album_id:
-                return False
-            
-            import requests
-            
-            url = f"{self.base_url}/Items/{album_id}/Images/Primary"
-            headers = {
-                'X-Emby-Token': self.api_key, 'Authorization': self._auth_header()
-            }
-            
-            # Try multiple approaches to find what works with Jellyfin
-            
-            # Method 1: Try with different field names that Jellyfin might expect
-            method1_files = {'data': ('poster.jpg', image_data, 'image/jpeg')}
-            try:
-                response = requests.post(url, files=method1_files, headers=headers, timeout=30)
-                response.raise_for_status()
-                logger.info(f"Updated poster for album '{album.title}' (method 1)")
-                return True
-            except Exception as e1:
-                logger.debug(f"Method 1 failed for album '{album.title}': {e1}")
-            
-            # Method 2: Try with raw data and proper content-type
-            try:
-                headers_raw = {
-                    'X-Emby-Token': self.api_key, 'Authorization': self._auth_header(),
-                    'Content-Type': 'image/jpeg'
-                }
-                response = requests.post(url, data=image_data, headers=headers_raw, timeout=30)
-                response.raise_for_status()
-                logger.info(f"Updated poster for album '{album.title}' (method 2)")
-                return True
-            except Exception as e2:
-                logger.debug(f"Method 2 failed for album '{album.title}': {e2}")
-            
-            # Method 3: Try with different endpoint structure
-            try:
-                alt_url = f"{self.base_url}/Items/{album_id}/Images/Primary/0"
-                response = requests.post(alt_url, data=image_data, headers=headers_raw, timeout=30)
-                response.raise_for_status()
-                logger.info(f"Updated poster for album '{album.title}' (method 3)")
-                return True
-            except Exception as e3:
-                logger.debug(f"Method 3 failed for album '{album.title}': {e3}")
-            
-            # All methods failed
-            logger.error(f"All image upload methods failed for album '{album.title}'")
-            return False
-            
-        except Exception as e:
-            logger.error(f"Error updating poster for album '{album.title}': {e}")
-            return False
-    
+        return self._set_picture(album, image_data, "album poster")
+
     def update_artist_biography(self, artist) -> bool:
         """Update artist overview/biography - not implemented for Jellyfin"""
         # Biography updates not supported via Jellyfin API - silently skip

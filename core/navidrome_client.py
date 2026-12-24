@@ -1,5 +1,6 @@
 from core.library.navidrome_identity import validated_playlist_write
 import http.cookiejar
+import os
 import threading
 
 import requests
@@ -1557,8 +1558,10 @@ class NavidromeClient(MediaServerBase):
             return True
         return False
 
-    def set_playlist_image(self, playlist_name: str, image_url: str) -> bool:
-        """Upload a cover image to a Navidrome playlist from a URL.
+    def set_playlist_image(self, playlist_name: str, image_url: str, local_path: Optional[str] = None) -> bool:
+        """Upload a cover image to a Navidrome playlist from a URL or, for a
+        cover SoulSync holds itself, from its file: with a login or a PIN on,
+        SoulSync's own address answered this server 401.
 
         Subsonic (the API the rest of this client uses) has no playlist-cover
         field, so the mirrored Spotify/Tidal/Deezer cover can't be pushed via
@@ -1598,16 +1601,23 @@ class NavidromeClient(MediaServerBase):
                 logger.debug("Navidrome native login returned no token")
                 return False
 
-            img_resp = requests.get(image_url, timeout=15)
-            if not (img_resp.ok and img_resp.content):
-                logger.debug(f"Could not fetch playlist cover for '{playlist_name}'")
-                return False
-            content_type = img_resp.headers.get('Content-Type', 'image/jpeg')
+            if local_path and os.path.isfile(local_path):
+                from core.metadata.cover_art import sniff_image_mime
+                with open(local_path, 'rb') as f:
+                    content = f.read()
+                content_type = sniff_image_mime(content) or 'image/jpeg'
+            else:
+                img_resp = requests.get(image_url, timeout=15)
+                if not (img_resp.ok and img_resp.content):
+                    logger.debug(f"Could not fetch playlist cover for '{playlist_name}'")
+                    return False
+                content = img_resp.content
+                content_type = img_resp.headers.get('Content-Type', 'image/jpeg')
 
             upload_resp = requests.post(
                 f"{self.base_url}/api/playlist/{playlist_id}/image",
                 headers={'x-nd-authorization': f'Bearer {token}'},
-                files={'image': ('cover.jpg', img_resp.content, content_type)},
+                files={'image': ('cover.jpg', content, content_type)},
                 timeout=15,
             )
             if upload_resp.ok:
@@ -2304,6 +2314,19 @@ class NavidromeClient(MediaServerBase):
         # scans (their IDs aren't in it yet), and only a restart rebuilt it.
         self._folder_album_ids = None
         logger.info("Navidrome client cache cleared")
+
+    def find_song_files(self, title: str, limit: int = 200) -> Optional[List[NavidromeTrack]]:
+        """the songs a search for this title answers with, with the file each
+        one is. None when navidrome gave no answer."""
+        if not str(title or '').strip() or not self.ensure_connection():
+            return None
+        params = {'query': str(title).strip(), 'songCount': limit, 'artistCount': 0, 'albumCount': 0}
+        if self.music_folder_id:
+            params['musicFolderId'] = self.music_folder_id
+        result = (self._make_request('search3', params) or {}).get('searchResult3')
+        if not isinstance(result, dict):
+            return None
+        return [NavidromeTrack(song, self) for song in result.get('song') or []]
 
     def search_tracks(self, title: str, artist: str, limit: int = 15) -> List[TrackInfo]:
         """Search for tracks using Navidrome search API"""

@@ -1579,6 +1579,16 @@ _JF_SHOW_FIELDS = ("Overview,ProductionYear,OfficialRating,ProviderIds,Genres,Ta
                    "PremiereDate,EndDate,UserData,RecursiveItemCount")
 
 
+def _jf_saved_since(view_id, since) -> dict:
+    """the filter for what was saved after ``since``. jellyfin up to 10.10
+    compares MinDateLastSaved with a value it never fills in: 10.8 answers
+    nothing, 10.9 and 10.10 answer HTTP 500, so a show edited on the server was
+    only seen by a deep scan. MinDateLastSavedForUser is the same date there.
+    emby, which counts its items, knows the first one."""
+    name = "MinDateLastSaved" if str(view_id).isdigit() else "MinDateLastSavedForUser"
+    return {name: since.isoformat()}
+
+
 def _union_jf_episode_delta_series(req, uid, view_id, since, series_items, show_fields):
     """Jellyfin twin of ``_union_episode_delta_shows``: union into ``series_items`` the parent
     series of any EPISODE saved since ``since``. Jellyfin doesn't bump a Series' DateLastSaved
@@ -1591,7 +1601,7 @@ def _union_jf_episode_delta_series(req, uid, view_id, since, series_items, show_
         seen = {str(s.get("Id")) for s in series_items if s.get("Id")}
         ep_resp = req(f"/Users/{uid}/Items", {
             "ParentId": view_id, "IncludeItemTypes": "Episode", "Recursive": "true",
-            "MinDateLastSaved": since.isoformat(), "Fields": "SeriesId", "Limit": "1000"}) or {}
+            **_jf_saved_since(view_id, since), "Fields": "SeriesId", "Limit": "1000"}) or {}
         ep_items = list(ep_resp.get("Items", []))
         try:
             # WATCH delta: playback updates an episode's USER DATA, not its DateLastSaved,
@@ -2238,7 +2248,7 @@ class JellyfinVideoSource:
                 # Delta: DateLastSaved bumps when metadata is (re-)saved — a re-match or
                 # edit on an EXISTING movie — so MinDateLastSaved catches changes, not
                 # just new adds (the Jellyfin twin of Plex's updatedAt delta).
-                params.update({"MinDateLastSaved": since.isoformat()})
+                params.update(_jf_saved_since(view["Id"], since))
                 items = (self._req(path, params) or {}).get("Items", [])
                 try:
                     # WATCH delta: playback updates USER DATA, not DateLastSaved — union in
@@ -2339,7 +2349,7 @@ class JellyfinVideoSource:
                       "Fields": _JF_SHOW_FIELDS}
             if incremental and since is not None:
                 # Delta: metadata (re-)saved since the last scan — catches re-matches + edits.
-                params.update({"MinDateLastSaved": since.isoformat()})
+                params.update(_jf_saved_since(view["Id"], since))
                 items = (self._req(path, params) or {}).get("Items", [])
                 # A Series' DateLastSaved does NOT bump when it gains an episode, so union in
                 # the parent series of episodes saved since the baseline (the reliable new-

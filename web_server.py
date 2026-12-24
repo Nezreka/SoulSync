@@ -20381,7 +20381,7 @@ def server_playlist_align(playlist_id):
 
         ok = write_server_order(active_server, client, playlist_id, playlist_name, ordered)
         if not ok:
-            return jsonify({"success": False, "error": "Failed to reorder playlist"}), 500
+            return jsonify({"success": False, "error": _write_refusal(client) or "Failed to reorder playlist"}), 500
         return jsonify({"success": True, "track_count": len(ordered),
                         "kept_extras": keep_extras})
     except Exception as e:
@@ -20389,24 +20389,25 @@ def server_playlist_align(playlist_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-def _jellyfin_playlist_tracks_fresh(jf, playlist_id, playlist_name):
-    """Playlist tracks by id, falling back to a by-name re-resolve — and which
-    id actually worked.
+def _write_refusal(client):
+    """why the media server's client left a playlist as it was, None when it
+    doesn't say"""
+    why = getattr(client, 'last_playlist_write_refusal', None)
+    return f"The playlist was not changed: {why}" if isinstance(why, str) and why else None
 
-    Jellyfin edits are delete-and-recreate (update_playlist), so the id a page
-    loaded goes stale the moment ANYTHING edits the playlist — a sync run, or
-    the previous click in this same editor. A fetch against the dead id comes
-    back empty, remove_one_occurrence removes nothing, and the endpoint 404s:
-    "Remove from playlist" looked like it did nothing at all (#1159, AfonsoG6,
-    on Jellyfin). The Plex branches have done ID-first-name-fallback since the
-    beginning, for the same delete-recreate reason — Jellyfin's never did.
 
-    An empty-but-alive playlist resolves to the same id again, which is
-    harmless: there is nothing to remove or replace in it either way.
+def _jellyfin_playlist_ids_fresh(jf, playlist_id, playlist_name):
+    """everything on the playlist, in its order, and the id it was read by.
+
+    the id a page loaded can be dead: a playlist deleted and made again on the
+    server is another one. a read by the dead id comes back empty, nothing was
+    found to remove, and "Remove from playlist" looked like it did nothing at
+    all (#1159, AfonsoG6). so an empty answer is asked again by name, as the
+    Plex branches do. an empty playlist that is alive finds itself again.
     """
-    tracks = jf.get_playlist_tracks(playlist_id) or []
-    if tracks:
-        return tracks, playlist_id
+    ids = jf.get_playlist_track_ids(playlist_id) or []
+    if ids:
+        return ids, playlist_id
     try:
         fresh = jf.get_playlist_by_name(playlist_name) if playlist_name else None
     except Exception as e:
@@ -20416,23 +20417,8 @@ def _jellyfin_playlist_tracks_fresh(jf, playlist_id, playlist_name):
     if fresh_id and fresh_id != str(playlist_id):
         logger.info("[ServerPlaylist] Stale Jellyfin playlist id %s — re-resolved '%s' to %s",
                     playlist_id, playlist_name, fresh_id)
-        return (jf.get_playlist_tracks(fresh_id) or []), fresh_id
-    return tracks, playlist_id
-
-
-def _jellyfin_recreated_playlist_id(playlist_name):
-    """The id a Jellyfin playlist got when update_playlist recreated it.
-
-    Best-effort: the edit already succeeded, so failing to learn the new id
-    must not fail the request — the client just keeps the old one and the
-    fallback above rescues the next edit.
-    """
-    try:
-        fresh = media_server_engine.client('jellyfin').get_playlist_by_name(playlist_name)
-        return str(fresh.id) if fresh else None
-    except Exception as e:
-        logger.debug("jellyfin post-edit id re-resolve failed: %s", e)
-        return None
+        return (jf.get_playlist_track_ids(fresh_id) or []), fresh_id
+    return ids, playlist_id
 
 
 def _not_on_server_refusal(active_server, track_id):
@@ -20492,8 +20478,10 @@ def server_playlist_replace_track(playlist_id):
             active_server, playlist_id, playlist_name)
         if _sp_refusal is not None:
             return _sp_refusal
+        from core.library.live_ids import live_id
         _unknown = _not_on_server_refusal(active_server, new_track_id)
-        if _unknown is not None:
+        new_track_id = live_id(_sp_client, active_server, new_track_id, library_row=_unknown is not None)
+        if new_track_id is None:
             return _unknown
 
         # Persist the correction, exactly as Find & Add does. This endpoint
@@ -20564,27 +20552,18 @@ def server_playlist_replace_track(playlist_id):
                 return jsonify({"success": False, "error": "Old track not found in playlist"}), 404
 
         elif active_server == 'jellyfin' and _sp_client:
-            _jf = _sp_client
-            current_tracks, _effective_id = _jellyfin_playlist_tracks_fresh(_jf, playlist_id, playlist_name)
-            new_track_ids = []
-            replaced = False
-            for t in (current_tracks or []):
-                tid = str(t.ratingKey)
-                if tid == str(old_track_id) and not replaced:
-                    new_track_ids.append(new_track_id)
-                    replaced = True
-                else:
-                    new_track_ids.append(tid)
-
-            if replaced:
-                new_track_objs = [type('T', (), {'ratingKey': tid, 'title': ''})() for tid in new_track_ids]
-                _jf.update_playlist(playlist_name, new_track_objs)
-                _persist_replacement()
-                # update_playlist deletes + recreates, so the caller's id just
-                # died — hand back the new one (both editors already apply it).
-                return jsonify({"success": True, "message": "Track replaced",
-                                "new_playlist_id": _jellyfin_recreated_playlist_id(playlist_name)})
-            return jsonify({"success": False, "error": "Old track not found"}), 404
+            current_ids, live_playlist_id = _jellyfin_playlist_ids_fresh(_sp_client, playlist_id, playlist_name)
+            if str(old_track_id) not in current_ids:
+                return jsonify({"success": False, "error": "Old track not found"}), 404
+            at = current_ids.index(str(old_track_id))
+            written_id = _sp_client.write_playlist(
+                playlist_name, [*current_ids[:at], str(new_track_id), *current_ids[at + 1:]],
+                playlist_id=live_playlist_id)
+            if not written_id:
+                return jsonify({"success": False, "error": _write_refusal(_sp_client)
+                                or "Jellyfin did not take the change"}), 502
+            _persist_replacement()
+            return jsonify({"success": True, "message": "Track replaced", "new_playlist_id": written_id})
 
         elif active_server == 'navidrome' and _sp_client:
             current_tracks = _sp_client.get_playlist_tracks(playlist_id)
@@ -20726,6 +20705,7 @@ def server_playlist_add_track(playlist_id):
         # Plex fetchItem() would resolve to an unrelated item -- so it is
         # translated, and refused when the track is not on this server.
         catalogue_track_id = data.get('catalogue_track_id')
+        _unknown = None  # the answer for a song this server has no id for
         if catalogue_track_id not in (None, ''):
             server_id = None
             try:
@@ -20733,15 +20713,13 @@ def server_playlist_add_track(playlist_id):
             except Exception as e:
                 logger.debug(f"add-track catalogue id translation failed: {e}")
             if not server_id:
-                return jsonify({
+                _unknown = jsonify({
                     "success": False,
                     "error": f"Track is not on the active {active_server} server"
                 }), 400
-            track_id = str(server_id)
+            track_id = str(server_id or catalogue_track_id)
         else:
             _unknown = _not_on_server_refusal(active_server, track_id)
-            if _unknown is not None:
-                return _unknown
         # #1289 item 7 + item 6: the frontend sends playlist_id=0 and a name.
         # If this name matches a mirrored playlist with a stored server link,
         # follow the stored server ID (survives server-side renames) instead
@@ -20778,6 +20756,12 @@ def server_playlist_add_track(playlist_id):
             active_server, playlist_id, playlist_name)
         if _sp_refusal is not None:
             return _sp_refusal
+        # a renamed file has a new id on the server, and one the last library
+        # update didn't reach has none here yet: ask for the file itself
+        from core.library.live_ids import live_id
+        track_id = live_id(_sp_client, active_server, track_id, library_row=_unknown is not None)
+        if track_id is None:
+            return _unknown
 
         if active_server == 'plex' and _sp_client:
             # ID-first, name-fallback — Plex deletes + recreates playlists
@@ -20841,23 +20825,20 @@ def server_playlist_add_track(playlist_id):
         elif active_server == 'jellyfin' and _sp_client:
             from core.sync.playlist_edit import plan_playlist_add
             jf = _sp_client
-            current_tracks = jf.get_playlist_tracks(playlist_id) or []
-            track_ids = [str(t.ratingKey) for t in current_tracks]
+            track_ids, live_playlist_id = _jellyfin_playlist_ids_fresh(jf, playlist_id, playlist_name)
             # Matching an unmatched source to a track already in the playlist
             # is a LINK, not a second copy — don't duplicate it (#768).
             plan = plan_playlist_add(track_ids, track_id, is_link=bool(source_track_id), position=position)
             if plan['should_insert']:
-                # #837: append the ONE found track IN PLACE. The old path called
-                # update_playlist(full track list), which on Jellyfin/Emby deletes
-                # and recreates the playlist — wiping its description + cover image.
-                # append_to_playlist adds in place (dedupe-safe), the same
-                # non-destructive op the 'append' sync mode already uses. It reads
-                # `.id` (not ratingKey) off each track, so set both.
+                # #837: append the ONE found track IN PLACE, nothing else on the
+                # playlist is touched. the same op the 'append' sync mode uses
                 new_track_obj = type('T', (), {
                     'id': str(track_id), 'ratingKey': str(track_id),
                     'title': server_track_title or '',
                 })()
-                jf.append_to_playlist(playlist_name, [new_track_obj])
+                if not jf.append_to_playlist(playlist_name, [new_track_obj], playlist_id=live_playlist_id):
+                    return jsonify({"success": False, "error": _write_refusal(jf)
+                                    or "Jellyfin did not take the change"}), 502
             _persist_find_and_add_match(source_track_id, active_server, track_id, server_track_title, source_title, source_artist, source_provider)
             return jsonify({"success": True, "message": "Track linked" if not plan['should_insert'] else "Track added"})
 
@@ -20977,19 +20958,17 @@ def server_playlist_remove_track(playlist_id):
 
         elif active_server == 'jellyfin' and _sp_client:
             from core.sync.playlist_edit import remove_one_occurrence
-            _jf = _sp_client
-            current_tracks, _effective_id = _jellyfin_playlist_tracks_fresh(_jf, playlist_id, playlist_name)
-            track_ids = [str(t.ratingKey) for t in current_tracks]
+            track_ids, live_playlist_id = _jellyfin_playlist_ids_fresh(_sp_client, playlist_id, playlist_name)
             # Remove ONE occurrence, not every copy — duplicates are the same
             # track, so deleting one must not wipe them all (#768).
             new_ids, removed = remove_one_occurrence(track_ids, remove_track_id)
             if not removed:
                 return jsonify({"success": False, "error": "Track not found in playlist"}), 404
-            new_track_objs = [type('T', (), {'ratingKey': tid, 'title': ''})() for tid in new_ids]
-            _jf.update_playlist(playlist_name, new_track_objs)
-            # Same delete-recreate as replace: report the fresh id.
-            return jsonify({"success": True, "message": "Track removed",
-                            "new_playlist_id": _jellyfin_recreated_playlist_id(playlist_name)})
+            written_id = _sp_client.write_playlist(playlist_name, new_ids, playlist_id=live_playlist_id)
+            if not written_id:
+                return jsonify({"success": False, "error": _write_refusal(_sp_client)
+                                or "Jellyfin did not take the change"}), 502
+            return jsonify({"success": True, "message": "Track removed", "new_playlist_id": written_id})
 
         elif active_server == 'navidrome' and _sp_client:
             from core.sync.playlist_edit import remove_one_occurrence
@@ -21016,9 +20995,10 @@ def server_playlist_delete(playlist_id):
     """Delete a server playlist outright — SoulSync-made or not.
 
     Same id-first, name-fallback shape as every other edit in this family:
-    Plex and Jellyfin delete-recreate on edit, so the id the page loaded may
-    already be dead (#1159 taught the Jellyfin lesson). A delete against a
-    stale id must not strand the LIVE playlist under its new id."""
+    Plex deletes and makes a playlist again on edit, so the id the page loaded
+    may already be dead, and on Jellyfin somebody else may have done it
+    (#1159). A delete against a stale id must not strand the LIVE playlist
+    under its new id."""
     try:
         data = request.get_json() or {}
         playlist_name = data.get('playlist_name', '')
@@ -21056,7 +21036,11 @@ def server_playlist_delete(playlist_id):
             if _jf.delete_playlist(playlist_id):
                 logger.info(f"[ServerPlaylist] Deleted Jellyfin playlist '{playlist_name}' ({playlist_id})")
                 return jsonify({"success": True, "message": "Playlist deleted"})
-            # stale id — the recreate gave the live playlist a new one
+            if not _jf.is_gone(playlist_id):
+                # it is there and jellyfin keeps it: another one with its name
+                # isn't what was clicked
+                return jsonify({"success": False, "error": "Jellyfin did not delete the playlist"}), 502
+            # a dead id: deleted and made again on the server, it has a new one
             try:
                 fresh = _jf.get_playlist_by_name(playlist_name)
             except Exception as e:

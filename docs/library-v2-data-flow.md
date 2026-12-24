@@ -234,6 +234,7 @@ search for the kernel. The ones that exist:
 | what do a file's tags say, without opening it? | `core/library2/tag_cache.stored_snapshot` |
 | where does the release place this track? | `core/repair_jobs/track_number_repair.release_numbering` |
 | may this file move, or get new tags, right now? | `core/library/server_look` (`before_move`, `before_tags`, asked once for all files of a job). Navidrome follows one change between two scans, so the second one waits for a scan (#2978). Whoever writes or moves a file says so (`tagged`, `moved`) |
+| which id does the media server have for this song right now? | `core/library/live_ids` (`find_live_ids` for a playlist about to be written, `live_id` for one picked song). Jellyfin makes the id from the file's path, so a rename is a new song there. Only the same file counts, never a title |
 
 A kernel takes what the caller knows as arguments (evidence, names the context
 vouches for, lookups) and returns a decision with the step that made it. Each

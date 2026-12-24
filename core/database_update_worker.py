@@ -4,7 +4,7 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional, List, Callable, Dict
-from datetime import datetime
+from datetime import datetime, timezone
 import time
 
 from database import get_database, MusicDatabase
@@ -20,6 +20,13 @@ heartbeat_sink = None
 
 # the Navidrome album census (_navidrome_census_artists) at most this often
 CENSUS_INTERVAL_SECONDS = 24 * 3600
+
+# Jellyfin songs saved since the last quick update (_ChangedSongs): how many
+# unknown ones one update reads, the next ones carry on with a bigger change
+CHANGED_SONGS_PER_RUN = 5000
+# and how far each update looks back before the one before it: an import that
+# was still running then, a server whose clock is a little behind
+CHANGED_SONGS_OVERLAP = 2 * 3600
 
 
 # the hold api/database_admin takes for an update (core/background_pause)
@@ -158,6 +165,65 @@ class _StuckAlbums:
                 {"queued": queued, "stuck": self.stuck}))
         except Exception as exc:  # noqa: BLE001
             logger.debug("stuck albums not saved: %s", exc)
+
+
+class _ChangedSongs:
+    """How far the quick updates have followed what Jellyfin changed.
+
+    A Jellyfin song's id is made from the path of its file, so a file that was
+    renamed or moved is a new item with a new id there. It keeps the date it
+    was added on, so it is not among the recently added songs, and nothing but
+    a full scan saw it: until then every playlist was sent the old id, which
+    Jellyfin drops without a word.
+
+    So every quick update asks for the ids of the songs saved since the one
+    before it and reads those the library doesn't know. The first one asks for
+    all of them, which finds what was renamed before this existed. A change
+    bigger than one update takes (a whole library renamed) is finished by the
+    next ones. Kept in metadata per library; ``save`` only after the songs
+    were worked through, so a stopped or failed update looks again."""
+
+    def __init__(self, database, server_type, library_id, owner_profile_id=None):
+        self.database = database
+        self.key = f"{server_type}_changed_songs" + (f":{owner_profile_id}" if owner_profile_id else "")
+        self.library = str(library_id or "")
+        self.now = time.time()
+        self.since: Optional[float] = None   # None: every song of the library
+        self.after = ""                      # the last id of an unfinished pass
+        self.started = self.now
+        self.next: Optional[dict] = None
+        try:
+            state = json.loads(database.get_metadata(self.key) or "{}")
+            # another library, or another server: nothing of it was looked at
+            if state and str(state.get("library") or "") == self.library:
+                self.since = float(state["since"]) if state.get("since") else None
+                self.after = str(state.get("after") or "")
+                if self.after:
+                    self.started = float(state.get("started") or self.now)
+        except Exception as exc:  # noqa: BLE001 - look at everything again
+            logger.debug("changed songs state not read: %s", exc)
+            self.since, self.after, self.started = None, "", self.now
+
+    def since_date(self) -> Optional[datetime]:
+        return datetime.fromtimestamp(self.since, timezone.utc) if self.since else None
+
+    def take(self, unknown) -> list:
+        """the unknown ids this update reads, in id order"""
+        left = sorted(i for i in unknown if i > self.after)
+        batch, rest = left[:CHANGED_SONGS_PER_RUN], left[CHANGED_SONGS_PER_RUN:]
+        if rest:
+            logger.info("Jellyfin has %d more songs the library doesn't know; "
+                        "the next updates read them", len(rest))
+            self.next = {"since": self.since, "after": batch[-1], "started": self.started}
+        else:
+            self.next = {"since": self.started - CHANGED_SONGS_OVERLAP, "after": "", "started": 0}
+        return batch
+
+    def save(self) -> None:
+        if self.next is None:
+            return
+        self.database.set_metadata(self.key, json.dumps({"library": self.library, **self.next}))
+
 
 class DatabaseUpdateWorker:
     """Map media-server identities onto imported Library-v2 rows."""
@@ -1485,22 +1551,10 @@ class DatabaseUpdateWorker:
         try:
             logger.info("FAST Jellyfin incremental: getting recent tracks directly...")
             
-            # Get recent tracks directly from Jellyfin (FAST - 2 API calls)
-            recent_added_tracks = self.media_client.get_recently_added_tracks(5000)
-            recent_updated_tracks = self.media_client.get_recently_updated_tracks(5000)
-            
-            # Combine and deduplicate
-            all_recent_tracks = recent_added_tracks[:]
-            added_ids = {track.ratingKey for track in recent_added_tracks}
-            unique_updated = [track for track in recent_updated_tracks if track.ratingKey not in added_ids]
-            all_recent_tracks.extend(unique_updated)
-            
-            logger.info(f"Found {len(recent_added_tracks)} recent + {len(unique_updated)} updated = {len(all_recent_tracks)} tracks to check")
-            
-            if not all_recent_tracks:
-                logger.info("No recent tracks found")
-                return []
-            
+            # Get recent tracks directly from Jellyfin
+            all_recent_tracks = self.media_client.get_recently_added_tracks(5000)
+            logger.info(f"Found {len(all_recent_tracks)} recently added tracks to check")
+
             # Check which tracks are actually new (FAST - database lookups only)
             new_tracks = []
             consecutive_existing_tracks = 0
@@ -1534,9 +1588,15 @@ class DatabaseUpdateWorker:
                     continue
             
             logger.info(f"Found {len(new_tracks)} genuinely new tracks (early stopped after {consecutive_existing_tracks} consecutive existing)")
+
+            # what was renamed or moved keeps its old date and is never among
+            # the recently added ones. no early stop here: these come in no
+            # order, so a hundred known songs say nothing about the next one
+            new_tracks.extend(self._changed_jellyfin_tracks({str(t.ratingKey) for t in new_tracks}))
             
             if not new_tracks:
                 logger.info("All recent tracks already exist - database is up to date")
+                self._changed_songs_done()
                 return []
             
             # Store new tracks for direct processing (avoid slow artist->album->track lookups)
@@ -1566,6 +1626,53 @@ class DatabaseUpdateWorker:
             logger.error(f"Error in fast Jellyfin incremental update: {e}")
             return []
     
+    def _changed_jellyfin_tracks(self, already) -> List:
+        """the songs Jellyfin saved since the last quick update whose id the
+        library doesn't know (see _ChangedSongs)"""
+        self._changed_songs = None
+        listing = getattr(self.media_client, 'get_track_ids_saved_since', None)
+        if not callable(listing):
+            return []
+
+        def _page(count):
+            self._beat()
+            return not self.should_stop
+
+        try:
+            state = _ChangedSongs(self.database, self.server_type,
+                                  getattr(self.media_client, 'music_library_id', None),
+                                  self.owner_profile_id)
+            if state.since is None and not state.after:
+                self._emit_signal('phase_changed', "Looking for songs Jellyfin has under a new id (the whole library, this once)...")
+            ids = listing(state.since_date(), on_page=_page)
+            if ids is None:
+                logger.info("Jellyfin gave no list of changed songs, the next update asks again")
+                return []
+            batch = state.take(self.database.server_track_ids_not_held(ids, self.server_type))
+            tracks = self.media_client.get_tracks_by_ids(
+                [i for i in batch if i not in already], on_page=_page) if batch else []
+            if tracks is None:
+                logger.info("Jellyfin didn't hand over the changed songs, the next update asks again")
+                return []
+            self._changed_songs = state
+            if tracks:
+                logger.info(f"Found {len(tracks)} changed songs the library doesn't know under their id")
+            return tracks
+        except Exception as e:
+            logger.warning(f"Could not follow Jellyfin's changed songs: {e}")
+            return []
+
+    def _changed_songs_done(self) -> None:
+        """the changed songs were worked through: the next update starts there"""
+        state = getattr(self, '_changed_songs', None)
+        self._changed_songs = None
+        if state is None or self.should_stop:
+            return
+        try:
+            state.save()
+        except Exception as e:
+            logger.debug("changed songs state not saved: %s", e)
+
     def _process_jellyfin_new_tracks_directly(self, artists_to_process):
         """Process new Jellyfin tracks directly without slow artist->album->track lookups"""
         try:
@@ -1602,7 +1709,10 @@ class DatabaseUpdateWorker:
             total_processed_tracks = 0
             total_processed_albums = 0
             total_processed_artists = 0
-            
+            # an album comes up once for every artist on it. a song that was
+            # recognised under one of them is not asked about again
+            recognised = set()
+
             # Process each artist
             for artist in artists_to_process:
                 if self.should_stop:
@@ -1641,6 +1751,8 @@ class DatabaseUpdateWorker:
                                         self._beat()
                                         if self.should_stop:
                                             break
+                                        if str(track.ratingKey) in recognised:
+                                            continue
                                         if self._is_trashed(track):
                                             self._trashed_skipped += 1
                                             continue
@@ -1649,6 +1761,7 @@ class DatabaseUpdateWorker:
                                             self._seen_track_ids.add(str(track.ratingKey))
                                             track_success = self.database.insert_or_update_media_track(track, album_id, artist_id, server_source=self.server_type)
                                             if track_success:
+                                                recognised.add(str(track.ratingKey))
                                                 total_processed_tracks += 1
                                                 # Newly MAPPED, not newly created: the row the
                                                 # library just connected to the server. The
@@ -1678,6 +1791,7 @@ class DatabaseUpdateWorker:
                 self.successful_operations += total_processed_artists  # Count successful artists
                 
             logger.info(f"FAST PROCESSING COMPLETE: {total_processed_artists} artists, {total_processed_albums} albums, {total_processed_tracks} tracks")
+            self._changed_songs_done()
             
             # Clean up
             delattr(self, '_jellyfin_new_tracks')

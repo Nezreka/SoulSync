@@ -117,26 +117,30 @@ class _FakePlex:
 class _FakeJellyfin:
     def __init__(self, existing=()):
         self.image_calls = []
+        self.local_paths = []
         self._existing = {n.lower() for n in existing}
 
     def get_playlist_by_name(self, name):
         return object() if name.lower() in self._existing else None
 
-    def set_playlist_image(self, name, url):
+    def set_playlist_image(self, name, url, local_path=None):
         self.image_calls.append((name, url))
+        self.local_paths.append(local_path)
         return True
 
 
 class _FakeNavidrome:
     def __init__(self, existing=()):
         self.image_calls = []
+        self.local_paths = []
         self._existing = {n.lower() for n in existing}
 
     def get_playlist_by_name(self, name):
         return object() if name.lower() in self._existing else None
 
-    def set_playlist_image(self, name, url):
+    def set_playlist_image(self, name, url, local_path=None):
         self.image_calls.append((name, url))
+        self.local_paths.append(local_path)
         return True
 
 
@@ -1204,6 +1208,26 @@ def test_plex_gets_local_filepath_for_uploaded_cover(monkeypatch, patched_db, tm
 
     assert plex.image_calls == [('Mine', 'http://127.0.0.1:8008/api/user-playlists/7/cover')]
     assert plex.local_paths == [str(cover)]
+
+
+@pytest.mark.parametrize("server, fake", [("jellyfin", _FakeJellyfin), ("navidrome", _FakeNavidrome)])
+def test_the_others_get_the_file_too(monkeypatch, patched_db, tmp_path, server, fake):
+    """soulsync fetched the cover from its own address: with a login or a PIN
+    on it isn't signed in there, and the playlist stayed without one"""
+    _user_playlist_db(monkeypatch)
+    monkeypatch.setenv('SOULSYNC_PLAYLIST_COVER_DIR', str(tmp_path))
+    cover = tmp_path / 'user-7.webp'
+    cover.write_bytes(b'fake-webp')
+    client = fake()
+    svc = _FakeSyncService(media_client=_FakeMediaClient(), sync_result=_FakeSyncResult(synced_tracks=4))
+    deps = _build_deps(sync_service=svc, config=_FakeConfig(server=server), **{server: client})
+
+    ds.run_sync_task('7', 'Mine', [_track()],
+                     playlist_image_url='/api/user-playlists/7/cover?v=1', deps=deps,
+                     sync_mode='replace')
+
+    assert client.image_calls == [('Mine', 'http://127.0.0.1:8008/api/user-playlists/7/cover')]
+    assert client.local_paths == [str(cover)]
 
 
 def test_generated_cover_pushes_through_the_pipeline_despite_existing_playlist(
