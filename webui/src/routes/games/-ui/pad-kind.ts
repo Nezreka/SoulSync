@@ -7,6 +7,7 @@
 
 import { classifyController } from '@/routes/player/-ui/use-game-controllers';
 
+import { wantsDualSense, webHid } from './dualsense-webhid';
 export const PAD_XBOX = 0;
 export const PAD_PLAYSTATION = 1;
 /** it says how it's turned and held as well */
@@ -50,9 +51,13 @@ export function keepPlayStation(on: boolean): void {
   }
 }
 
-/** the controller somebody holds as they start a PC's stream, so the PC has the right one from its first game on */
+/**
+ * the controller somebody holds as they start a PC's stream, so the PC has the
+ * right one from its first game on: with its motion when this browser connects
+ * to that by itself, or the PC's would be out and in again right after the start
+ */
 export function padKindNow(): number {
   if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return 0;
   const pad = Array.from(navigator.getGamepads()).find((p) => p?.connected);
-  return padKind(pad, wantsPlayStation());
+  return padKind(pad, wantsPlayStation(), wantsDualSense() && Boolean(webHid()));
 }

@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { keepDualSense } from './dualsense-webhid';
 import { isPlayStationPad, padKind, padKindNow } from './pad-kind';
 import { streamAsk } from './stream-ask';
 import { encodeBinaryInputPacketV2 } from './use-games-webrtc';
@@ -17,6 +18,7 @@ const connected = (...ids: string[]) =>
   vi.stubGlobal('navigator', {
     userAgent: 'test',
     getGamepads: () => ids.map((id, index) => ({ id, index, connected: true })),
+    hid: {},
   });
 
 beforeEach(() => localStorage.clear());
@@ -109,6 +111,9 @@ describe('the choice', () => {
     expect(buttons()[0]).toBe('Controller: PlayStation');
     expect(streamAsk({ hevc: true, pc: true }).pad_kind).toBe(1);
     expect(streamAsk({ hevc: true, pc: false }).pad_kind).toBeUndefined();
+    // one this browser connects to by itself has its motion from the start
+    keepDualSense(true);
+    expect(streamAsk({ hevc: true, pc: true }).pad_kind).toBe(3);
     connected(XBOX);
     expect(padKindNow()).toBe(0);
     connected();
