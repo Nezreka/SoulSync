@@ -944,7 +944,9 @@ def _run_sync_task(
             _push_image_url = f"http://127.0.0.1:{_port}{_push_image_url.split('?')[0]}"
             # a SoulSync-local cover also exists as a file: Plex fetches URLs
             # itself, so 127.0.0.1 breaks when it runs in another container —
-            # hand Plex the file instead (mkdir=False: this is a probe).
+            # hand Plex the file instead (mkdir=False: this is a probe). the
+            # others get it too: with a login or a PIN on, this server asking
+            # its own address isn't signed in and gets a 401.
             if playlist_image_url.startswith('/api/user-playlists/'):
                 try:
                     from core.playlists import user_playlists as _up
@@ -983,7 +985,8 @@ def _run_sync_task(
                 elif active_server in ('jellyfin', 'emby') and _engine and _engine.client('jellyfin'):
                     from services.sync_service import jellyfin_client_for_profile
                     _jf = jellyfin_client_for_profile(profile_id, _engine.client('jellyfin'))
-                    ok = _jf.set_playlist_image(playlist_name, _push_image_url)
+                    ok = _jf.set_playlist_image(playlist_name, _push_image_url,
+                                                local_path=_cover_local_path)
                     logger.info(f"[PLAYLIST IMAGE] Jellyfin upload result: {ok}")
                 elif active_server == 'navidrome' and _engine and _engine.client('navidrome'):
                     # Subsonic has no playlist-cover field, but Navidrome's native
@@ -991,7 +994,8 @@ def _run_sync_task(
                     # NavidromeClient.set_playlist_image.
                     from services.sync_service import navidrome_client_for_profile
                     _nd = navidrome_client_for_profile(profile_id, _engine.client('navidrome'))
-                    ok = _nd.set_playlist_image(playlist_name, _push_image_url)
+                    ok = _nd.set_playlist_image(playlist_name, _push_image_url,
+                                                local_path=_cover_local_path)
                     logger.info(f"[PLAYLIST IMAGE] Navidrome upload result: {ok}")
             except Exception as img_err:
                 logger.error(f"[PLAYLIST IMAGE] Exception: {img_err}")

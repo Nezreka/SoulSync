@@ -117,20 +117,16 @@ def test_a_jellyfin_replace_persists_the_pairing(monkeypatch):
     import web_server
     from types import SimpleNamespace
 
-    class _Track:
-        def __init__(self, rk):
-            self.ratingKey = rk
-
     class _Jf:
         def __init__(self):
             self.updated = []
 
-        def get_playlist_tracks(self, playlist_id):
-            return [_Track('heyjude'), _Track('other')]
+        def get_playlist_track_ids(self, playlist_id):
+            return ['heyjude', 'other']
 
-        def update_playlist(self, name, tracks):
-            self.updated.append((name, [t.ratingKey for t in tracks]))
-            return True
+        def write_playlist(self, name, track_ids, *, playlist_id):
+            self.updated.append((name, track_ids))
+            return playlist_id
 
     jf = _Jf()
     monkeypatch.setattr(web_server, 'media_server_engine',
@@ -169,16 +165,12 @@ def test_a_replace_without_source_info_edits_but_does_not_persist(monkeypatch):
     import web_server
     from types import SimpleNamespace
 
-    class _Track:
-        def __init__(self, rk):
-            self.ratingKey = rk
-
     class _Jf:
-        def get_playlist_tracks(self, playlist_id):
-            return [_Track('heyjude')]
+        def get_playlist_track_ids(self, playlist_id):
+            return ['heyjude']
 
-        def update_playlist(self, name, tracks):
-            return True
+        def write_playlist(self, name, track_ids, *, playlist_id):
+            return playlist_id
 
     monkeypatch.setattr(web_server, 'media_server_engine',
                         SimpleNamespace(client=lambda name: _Jf() if name == 'jellyfin' else None))

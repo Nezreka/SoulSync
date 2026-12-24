@@ -239,6 +239,8 @@ On Plex, an admin also gets **Tag in Plex**: it adds a mood (the playlist's name
 - **Adopt into My Playlists**: a playlist made on the server instead of in SoulSync offers to be adopted. It becomes one of your playlists under the same name, each track stays paired with the server track it came from (so a sync never drops one it can't match), and syncing it updates that same server playlist
 - Smart playlists, and any playlist the server won't let you edit, are never offered for adoption. The server builds those, so they stay as they are
 - On Jellyfin, a playlist SoulSync makes is private to the account it syncs as. To share one with everyone, open it in Jellyfin and turn on public there: later syncs update it in place and leave that alone. Playlists older versions made are public; change them the same way if you want them private
+- Jellyfin 10.9 and 10.10 let no app take songs off a playlist. There SoulSync makes the playlist again whenever songs leave it or move: same name, cover, description and favorite, seen by the same people, and it stays the same playlist to Jellyfin and to SoulSync. Only who else may **edit** it has to be set again in Jellyfin. From 10.11 on (and on 10.8) nothing has to be made again
+- Jellyfin shows every \`.m3u\` and \`.pls\` file in a music folder as a playlist, the ones SoulSync exports too. SoulSync never writes to one of those: a sync with the same name gets a playlist of its own beside it
 
 ## Shared playlists
 

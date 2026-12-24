@@ -1,5 +1,6 @@
 from core.library.navidrome_identity import validated_playlist_write
 import http.cookiejar
+import os
 import threading
 
 import requests
@@ -1557,8 +1558,10 @@ class NavidromeClient(MediaServerBase):
             return True
         return False
 
-    def set_playlist_image(self, playlist_name: str, image_url: str) -> bool:
-        """Upload a cover image to a Navidrome playlist from a URL.
+    def set_playlist_image(self, playlist_name: str, image_url: str, local_path: Optional[str] = None) -> bool:
+        """Upload a cover image to a Navidrome playlist from a URL or, for a
+        cover SoulSync holds itself, from its file: with a login or a PIN on,
+        SoulSync's own address answered this server 401.
 
         Subsonic (the API the rest of this client uses) has no playlist-cover
         field, so the mirrored Spotify/Tidal/Deezer cover can't be pushed via
@@ -1598,16 +1601,23 @@ class NavidromeClient(MediaServerBase):
                 logger.debug("Navidrome native login returned no token")
                 return False
 
-            img_resp = requests.get(image_url, timeout=15)
-            if not (img_resp.ok and img_resp.content):
-                logger.debug(f"Could not fetch playlist cover for '{playlist_name}'")
-                return False
-            content_type = img_resp.headers.get('Content-Type', 'image/jpeg')
+            if local_path and os.path.isfile(local_path):
+                from core.metadata.cover_art import sniff_image_mime
+                with open(local_path, 'rb') as f:
+                    content = f.read()
+                content_type = sniff_image_mime(content) or 'image/jpeg'
+            else:
+                img_resp = requests.get(image_url, timeout=15)
+                if not (img_resp.ok and img_resp.content):
+                    logger.debug(f"Could not fetch playlist cover for '{playlist_name}'")
+                    return False
+                content = img_resp.content
+                content_type = img_resp.headers.get('Content-Type', 'image/jpeg')
 
             upload_resp = requests.post(
                 f"{self.base_url}/api/playlist/{playlist_id}/image",
                 headers={'x-nd-authorization': f'Bearer {token}'},
-                files={'image': ('cover.jpg', img_resp.content, content_type)},
+                files={'image': ('cover.jpg', content, content_type)},
                 timeout=15,
             )
             if upload_resp.ok:

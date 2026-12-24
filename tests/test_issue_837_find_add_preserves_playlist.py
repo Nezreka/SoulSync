@@ -33,16 +33,20 @@ class _FakeJellyfin:
         self.append_calls = []
         self.update_calls = []
 
-    def get_playlist_tracks(self, pid):
-        return [SimpleNamespace(ratingKey=str(r)) for r in self.existing]
+    def get_playlist_track_ids(self, pid):
+        return [str(r) for r in self.existing]
 
-    def append_to_playlist(self, name, tracks):
+    def get_playlist_by_name(self, name):
+        return SimpleNamespace(id='PL1', title=name)
+
+    def append_to_playlist(self, name, tracks, *, playlist_id=None):
+        assert playlist_id == 'PL1', 'the playlist on the page, not one with its name'
         self.append_calls.append((name, [getattr(t, 'id', None) for t in tracks]))
         return True
 
-    def update_playlist(self, name, tracks):  # the destructive recreate path
-        self.update_calls.append((name, tracks))
-        return True
+    def write_playlist(self, name, track_ids, *, playlist_id):  # a rewrite of the whole list
+        self.update_calls.append((name, track_ids))
+        return playlist_id
 
 
 class _FakeEngine:

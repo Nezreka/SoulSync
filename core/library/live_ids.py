@@ -162,7 +162,7 @@ def _keep(db: Any, server: str, song: _Song, live: Any) -> None:
 
 def _unknown(client: Any, ids: List[str]) -> List[str]:
     """the ids the server has no song for. none when it can't say"""
-    asked = getattr(client, "_known_track_ids", None)
+    asked = getattr(client, "_known_ids", None)
     if not ids or not callable(asked):
         return []
     known = asked(ids)

@@ -981,8 +981,8 @@ export async function removeServerTrack(
 
 /**
  * Delete the whole server playlist — SoulSync-made or not. The name rides
- * along because the id the page holds can be stale (Plex and Jellyfin
- * delete-recreate on edit); the backend re-resolves by name when it is.
+ * along because the id the page holds can be stale (Plex deletes and makes a
+ * playlist again on edit); the backend re-resolves by name when it is.
  */
 export async function deleteServerPlaylist(
   playlistId: string,

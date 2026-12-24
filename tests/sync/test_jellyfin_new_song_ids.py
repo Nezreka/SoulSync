@@ -57,6 +57,7 @@ class Library:
             conn.commit()
         self.server.scan(self.files, OLD)
         self.client = self.server.client(monkeypatch)
+        self.server.add_playlist("Mix")
 
     def rename(self, title, folder="Renamed"):
         """what an Organize does: the file and the library row move, and the
@@ -98,6 +99,13 @@ class Library:
         return found
 
 
+def _since(asked):
+    """the date a listing was asked from. never as MinDateLastSaved, that one
+    is broken up to 10.10"""
+    assert "MinDateLastSaved" not in asked
+    return asked.get("MinDateLastSavedForUser")
+
+
 @pytest.fixture()
 def library(tmp_path, monkeypatch):
     return Library(tmp_path, monkeypatch)
@@ -124,10 +132,10 @@ def test_the_quick_update_gives_a_renamed_song_its_new_id(library):
 def test_the_first_update_asks_for_every_song_the_next_one_for_the_changed_ones(library):
     library.update()
     first, = library.listings()
-    assert "MinDateLastSaved" not in first
+    assert not _since(first)
     library.update()
     second, = library.listings()
-    assert second["MinDateLastSaved"].endswith("Z") and second["MinDateLastSaved"] > NEW
+    assert _since(second).endswith("Z") and _since(second) > NEW
     # a song renamed later is saved later, whatever its date added says
     _old, new = library.rename("Song 005")
     library.server.songs[new]["_saved"] = "2999-01-01T00:00:00Z"
@@ -148,7 +156,7 @@ def test_no_answer_from_the_server_leaves_the_songs_for_the_next_update(library)
     library.listings()
     library.update()
     asked, = library.listings()
-    assert "MinDateLastSaved" not in asked      # still the first look
+    assert not _since(asked)      # still the first look
     assert library.held("Song 007") == new
 
 
@@ -214,7 +222,7 @@ def test_another_jellyfin_library_starts_from_the_beginning(library):
     library.client.music_library_id = "other"
     library.update()
     asked, = library.listings()
-    assert "MinDateLastSaved" not in asked
+    assert not _since(asked)
 
 
 def test_an_own_library_keeps_its_own_place(library):
@@ -273,7 +281,7 @@ def test_a_renamed_song_reaches_the_playlist_before_any_update(syncing, mode):
 
     result, steps = _sync(syncing, matches, mode)
 
-    assert set(syncing.server.playlists["PL"]) == {syncing.held("Song 001"), new, syncing.held("Song 002")}
+    assert set(syncing.server.tracks("Mix")) == {syncing.held("Song 001"), new, syncing.held("Song 002")}
     assert result.synced_tracks == 3 and result.unplaced_tracks == 0
     assert [d["server_placement"] for d in result.match_details] == ["on_playlist"] * 3
     assert result.match_details[1]["matched_track"]["id"] == new
@@ -294,7 +302,7 @@ def test_a_song_the_library_has_no_server_id_for_is_found_by_its_file(syncing):
 
     result, _steps = _sync(syncing, [_match(syncing, "Song 001"), ghost])
 
-    assert live in syncing.server.playlists["PL"]
+    assert live in syncing.server.tracks("Mix")
     assert result.unplaced_tracks == 0
     assert syncing.held("Song 009") == live
 
@@ -307,7 +315,7 @@ def test_a_song_the_server_really_lost_stays_reported(syncing):
 
     result, _steps = _sync(syncing, [_match(syncing, "Song 001"), _match(syncing, "Song 007")])
 
-    assert syncing.server.playlists["PL"] == [syncing.held("Song 001")]
+    assert syncing.server.tracks("Mix") == [syncing.held("Song 001")]
     assert result.unplaced_tracks == 1
     assert syncing.held("Song 007") == old
 
@@ -328,7 +336,7 @@ def test_a_better_copy_counts_as_on_the_playlist(syncing, monkeypatch):
     monkeypatch.setattr(ss, "_prefer_better_copies",
                         lambda tracks, server, client: [better if t.title == "Song 001" else t for t in tracks])
     result, _steps = _sync(syncing, [_match(syncing, "Song 001"), _match(syncing, "Song 003")])
-    assert syncing.server.playlists["PL"][0] == better.ratingKey
+    assert syncing.server.tracks("Mix")[0] == better.ratingKey
     assert result.unplaced_tracks == 0
 
 
@@ -398,7 +406,7 @@ def test_a_server_that_cannot_answer_changes_nothing(syncing):
     # it can't say which ids it knows: that isn't "none of them", and no song
     # of the playlist is searched for
     syncing.client.find_song_files = Mock(return_value=[])
-    syncing.client._known_track_ids = lambda ids: None
+    syncing.client._known_ids = lambda ids: None
     assert live_ids.find_live_ids(syncing.client, "jellyfin", [_match(syncing, "Song 007", old)]) == {}
     assert not syncing.client.find_song_files.called
     # one that answers with nonsense, and one that can't be asked at all: then
@@ -459,7 +467,7 @@ def editor(syncing, monkeypatch):
         while hasattr(view, "__wrapped__"):
             view = view.__wrapped__
         with web_server.app.test_request_context(json={"playlist_name": "Mix", **body}):
-            answer = view("PL")
+            answer = view(syncing.server.playlist("Mix").id)
         return answer if isinstance(answer, tuple) else (answer, 200)
     syncing.call = call
     return syncing
@@ -469,7 +477,7 @@ def test_a_renamed_song_can_be_added_by_hand(editor):
     old, new = editor.rename("Song 007")
     answer, status = editor.call("add", track_id=old, source_track_id="sp7", source_title="Song 007")
     assert (status, answer.get_json()) == (200, {"success": True, "message": "Track added"})
-    assert editor.server.playlists["PL"] == [new]
+    assert editor.server.tracks("Mix") == [new]
     assert new in editor.saved[0]
 
 
@@ -481,7 +489,7 @@ def test_a_song_without_a_server_id_can_be_added_by_hand(editor):
         conn.commit()
     answer, status = editor.call("add", track_id=str(row))
     assert status == 200 and answer.get_json()["success"]
-    assert editor.server.playlists["PL"] == [live]
+    assert editor.server.tracks("Mix") == [live]
 
 
 def test_a_song_the_server_does_not_have_is_still_refused(editor):
@@ -498,17 +506,13 @@ def test_a_song_the_server_does_not_have_is_still_refused(editor):
         assert status == 400 and "not on" in answer.get_json()["error"]
     answer, status = editor.call("replace", old_track_id="x", new_track_id=str(row))
     assert status == 400 and "not on Jellyfin yet" in answer.get_json()["error"]
-    assert editor.server.playlists["PL"] == []
+    assert editor.server.tracks("Mix") == []
 
 
-def test_a_song_replaced_by_a_renamed_one(editor, monkeypatch):
-    import web_server
+def test_a_song_replaced_by_a_renamed_one(editor):
     old, new = editor.rename("Song 007")
     wrong, other = editor.held("Song 001"), editor.held("Song 002")
-    editor.server.playlists["PL"] = [wrong, other]
-    monkeypatch.setattr(web_server, "_jellyfin_playlist_tracks_fresh",
-                        lambda jf, pid, name: ([_live("", key=i) for i in editor.server.playlists["PL"]], pid))
-    monkeypatch.setattr(web_server, "_jellyfin_recreated_playlist_id", lambda name: "PL")
+    editor.server._put_on(editor.server.playlist("Mix"), [wrong, other])
     answer, status = editor.call("replace", old_track_id=wrong, new_track_id=old)
     assert status == 200 and answer.get_json()["success"]
-    assert editor.server.playlists["PL"] == [new, other]
+    assert editor.server.tracks("Mix") == [new, other]
