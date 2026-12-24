@@ -77,6 +77,7 @@ def _query_track(row: Dict[str, Any], extra: Dict[str, Any], db: Any = None) -> 
                 "artists": artists,
                 "id": md.get("id"),
                 "source_track_id": row.get("source_track_id"),
+                "duration_ms": md.get("duration_ms") or row.get("duration_ms"),
             }
     name = (row.get("track_name") or "").strip()
     artist = (row.get("artist_name") or "").strip()
@@ -87,6 +88,7 @@ def _query_track(row: Dict[str, Any], extra: Dict[str, Any], db: Any = None) -> 
         "artists": _credit_artists(db, artist),
         "id": row.get("source_track_id"),
         "source_track_id": row.get("source_track_id"),
+        "duration_ms": row.get("duration_ms"),
     }
 
 

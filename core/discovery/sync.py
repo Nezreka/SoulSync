@@ -357,8 +357,14 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
             logger.info(f"No id match for exact upload '{original_title}'; skipping the name matcher")
             return None, 0.0
 
-        # Try each artist, then the playlist's own names for them (#2222)
-        for artist in (sync_artist_names(spotify_track) or spotify_track.artists):
+        # Try each artist, then the playlist's own names for them (#2222). a
+        # song nobody has by its title gets a second round by its length, same
+        # as the media matcher
+        from core.library2.same_cut import find_same_cut
+        _names = list(sync_artist_names(spotify_track) or spotify_track.artists)
+        _length = getattr(spotify_track, 'duration_ms', None)
+        for artist, by_length in ([(name, False) for name in _names]
+                                  + [(name, True) for name in _names if _length]):
             if isinstance(artist, str):
                 artist_name = artist
             elif isinstance(artist, dict) and 'name' in artist:
@@ -369,12 +375,14 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
             # #2331: the copy on the playlist's album wins
             from core.discovery.album_pref import album_name as _album_name
             _sync_album = _album_name(getattr(spotify_track, 'album', None)) or None
-            db_track, confidence = db.check_track_exists(
-                original_title, artist_name,
-                confidence_threshold=0.80,
-                server_source=active_server,
-                prefer_album=_sync_album,
-            )
+
+            def _look(title, name, by_length=by_length, album=_sync_album):
+                if by_length:
+                    return find_same_cut(db, title, name, _length, server_source=active_server, album=album)
+                return db.check_track_exists(
+                    title, name, confidence_threshold=0.80, server_source=active_server, prefer_album=album)
+
+            db_track, confidence = _look(original_title, artist_name)
 
             if not (db_track and confidence >= 0.80):
                 # #785: file/CSV playlists keep raw "Artist - Title" titles (unlike
@@ -384,10 +392,7 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
                     from core.text.source_title import canonical_source_track
                     _canon_title, _canon_artist = canonical_source_track(original_title, artist_name)
                     if (_canon_title, _canon_artist) != (original_title, artist_name):
-                        _alt_track, _alt_conf = db.check_track_exists(
-                            _canon_title, _canon_artist,
-                            confidence_threshold=0.80, server_source=active_server,
-                            prefer_album=_sync_album)
+                        _alt_track, _alt_conf = _look(_canon_title, _canon_artist)
                         if _alt_track and _alt_conf > confidence:
                             db_track, confidence = _alt_track, _alt_conf
                 except Exception as _canon_err:

@@ -211,10 +211,14 @@ def _strict_identity_matches(db_track: Any, track_name: str, artist_name: str,
 def find_owned_match(music_database, track_name: str, artists: Any, album: Optional[str],
                      active_server: str, *, confidence_threshold: float = 0.7,
                      strict_identity: bool = False, require_album: Any = False,
+                     duration_ms: Any = None,
                      log=None, log_prefix: str = "[Wishlist]"
                      ) -> Optional[Tuple[Any, float, str]]:
     """``(db_track, confidence, matched_artist)`` for a track the library owns.
     ``require_album`` is what ``wishlist_row_requires_album`` says of the wish.
+    With ``duration_ms`` a copy whose title only names the cut differently
+    ("Sandstorm (Radio Edit)") counts when it is equally long, as it does for
+    the sync.
 
     None when nothing matched, or when the only match is a staged file that the
     media server cannot see.
@@ -334,6 +338,19 @@ def find_owned_match(music_database, track_name: str, artists: Any, album: Optio
                             return candidate, 1.0, artist_name
         except Exception as exc:  # noqa: BLE001 - cleanup must leave the wish intact on lookup failure
             log.warning(f"{log_prefix} Album-scoped ownership lookup failed for '{track_name}': {exc}")
+
+    from core.library2.same_cut import find_same_cut
+    for artist_name in names if duration_ms else ():
+        candidate, confidence = find_same_cut(music_database, track_name, artist_name, duration_ms, album=album)
+        path = getattr(candidate, 'file_path', None) or ''
+        if (candidate is None or contains_staging_segment(path)
+                # not on the media server yet: the file itself has to be there
+                or getattr(candidate, 'id_kind', None) != 'server' and not (path and os.path.isfile(path))
+                or require_album and not _same_album(
+                    album or '', getattr(candidate, 'album_title', None) or '', require_album)):
+            continue
+        log.info(f"{log_prefix} Already owns '{track_name}' by {artist_name} as '{candidate.title}'")
+        return candidate, confidence, artist_name
 
     return None
 

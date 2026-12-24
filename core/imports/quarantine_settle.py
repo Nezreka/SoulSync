@@ -58,7 +58,7 @@ def settle_deleted(track_infos: Iterable[Optional[Dict[str, Any]]], *,
             match = find_owned_match(
                 database, ti["name"], ti["artists"], album_name, active_server,
                 strict_identity=True, require_album=wishlist_row_requires_album(ti),
-                log=logger, log_prefix="[Quarantine]")
+                duration_ms=ti.get("duration_ms"), log=logger, log_prefix="[Quarantine]")
         except Exception as exc:  # noqa: BLE001 - one track can't stop the rest
             logger.warning("[Quarantine] owned check failed for %r: %s", ti.get("name"), exc)
             continue

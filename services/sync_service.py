@@ -1584,7 +1584,7 @@ class PlaylistSyncService:
                     owned = find_owned_match(
                         getattr(wishlist_service, 'database', None), spotify_track.name, spotify_track.artists,
                         getattr(spotify_track, 'album', None), config_manager.get_active_media_server(),
-                        strict_identity=True,
+                        strict_identity=True, duration_ms=getattr(spotify_track, 'duration_ms', None),
                     )
                 if owned:
                     match_result.owned_in_library = True
@@ -2004,8 +2004,14 @@ class PlaylistSyncService:
 
             # Try each artist (same as modal logic), then the playlist's own
             # names for them (#2222). the library's other names for each are
-            # check_track_exists' own alias retry
-            for artist in (sync_artist_names(spotify_track) or spotify_track.artists):
+            # check_track_exists' own alias retry. a song nobody has by its
+            # title gets a second round by its length: "Sandstorm" is the
+            # library's "Sandstorm (Radio Edit)" when both run 3:45
+            from core.library2.same_cut import find_same_cut
+            _names = list(sync_artist_names(spotify_track) or spotify_track.artists)
+            _length = getattr(spotify_track, 'duration_ms', None)
+            for artist, by_length in ([(name, False) for name in _names]
+                                      + [(name, True) for name in _names if _length]):
                 if self._cancelled:
                     return None, 0.0
 
@@ -2035,6 +2041,13 @@ class PlaylistSyncService:
                         artist_candidates = self._get_or_fetch_artist_candidates(
                             candidate_pool, db, _try_artist, active_server,
                         )
+                        if by_length:
+                            _cand_track, _cand_conf = find_same_cut(
+                                db, _try_title, _try_artist, _length, server_source=active_server,
+                                album=_sync_album, candidates=artist_candidates)
+                            if _cand_conf > confidence:
+                                db_track, confidence = _cand_track, _cand_conf
+                            continue
                         _cand_track, _cand_conf = db.check_track_exists(
                             _try_title, _try_artist,
                             confidence_threshold=0.7, server_source=active_server,
@@ -2056,7 +2069,7 @@ class PlaylistSyncService:
                     # pool, finds it at 1.0 and calls it owned, so the song was
                     # neither on the playlist nor downloaded. ask the same way
                     # here before calling it missing, so the two always agree.
-                    if confidence < 0.7:
+                    if confidence < 0.7 and not by_length:
                         for _try_title, _try_artist in _attempts:
                             _cand_track, _cand_conf = db.check_track_exists(
                                 _try_title, _try_artist,
