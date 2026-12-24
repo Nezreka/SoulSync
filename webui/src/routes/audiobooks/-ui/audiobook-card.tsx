@@ -1,5 +1,7 @@
 import { Link } from '@tanstack/react-router';
 
+import { useTranslation } from '@/i18n';
+
 import type { AudiobookItem } from '../-audiobooks.types';
 
 import { useAudiobookContext } from './audiobook-context';
@@ -27,6 +29,7 @@ interface AudiobookCardProps {
 }
 
 export function AudiobookCard({ book, sequence }: AudiobookCardProps) {
+  const { t } = useTranslation();
   const { playSample, isPlaying, isLoaded } = useAudiobookContext();
   const playing = isPlaying(book.asin);
   const loaded = isLoaded(book.asin);
@@ -47,7 +50,12 @@ export function AudiobookCard({ book, sequence }: AudiobookCardProps) {
         )}
         {sequence && <span className={styles.cardSequence}>{sequence}</span>}
         {book.owned && (
-          <span className={styles.cardOwned} title="Already in your library">
+          <span
+            className={styles.cardOwned}
+            title={t('audiobooks.common.alreadyInLibrary', {
+              defaultValue: 'Already in your library',
+            })}
+          >
             <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
               <path
                 d="M2 8.5 6 12.5 14 4"
@@ -58,7 +66,7 @@ export function AudiobookCard({ book, sequence }: AudiobookCardProps) {
                 strokeLinejoin="round"
               />
             </svg>
-            Owned
+            {t('audiobooks.common.owned', { defaultValue: 'Owned' })}
           </span>
         )}
         {book.runtime_formatted && (
@@ -73,7 +81,17 @@ export function AudiobookCard({ book, sequence }: AudiobookCardProps) {
           type="button"
           className={`${styles.cardPlay} ${playing ? styles.cardPlayActive : ''}`}
           onClick={() => playSample(book)}
-          aria-label={playing ? `Pause sample of ${book.title}` : `Play sample of ${book.title}`}
+          aria-label={
+            playing
+              ? t('audiobooks.card.pauseSampleOf', {
+                  title: book.title,
+                  defaultValue: 'Pause sample of {{title}}',
+                })
+              : t('audiobooks.card.playSampleOf', {
+                  title: book.title,
+                  defaultValue: 'Play sample of {{title}}',
+                })
+          }
         >
           {playing ? (
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -99,14 +117,19 @@ export function AudiobookCard({ book, sequence }: AudiobookCardProps) {
         )}
         {book.narrators.length > 0 && (
           <div className={styles.cardNarrator}>
-            Narrated by <AudiobookPersonLinks people={book.narrators} role="narrator" max={1} />
+            {t('audiobooks.common.narratedBy', { defaultValue: 'Narrated by' })}{' '}
+            <AudiobookPersonLinks people={book.narrators} role="narrator" max={1} />
           </div>
         )}
         <div className={styles.cardFooter}>
           <AudiobookRatingInline rating={book.rating} />
           {!sequence && seriesEntry?.sequence && (
             <span className={styles.cardSeries}>
-              Book {seriesEntry.sequence} · {seriesEntry.title}
+              {t('audiobooks.card.seriesPosition', {
+                sequence: seriesEntry.sequence,
+                title: seriesEntry.title,
+                defaultValue: 'Book {{sequence}} · {{title}}',
+              })}
             </span>
           )}
         </div>

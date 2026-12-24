@@ -1,6 +1,8 @@
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { AudiobookItem } from '../-audiobooks.types';
 
 import { fetchFollowedAuthors, followWatchlist, unfollowAuthor } from '../-audiobooks.api';
@@ -64,6 +66,7 @@ export function AudiobookSeriesStrip({
   books,
   currentAsin,
 }: AudiobookSeriesStripProps) {
+  const { t } = useTranslation();
   const seriesAsin = seriesAsinFor(books, seriesTitle);
   const [watching, setWatching] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -96,14 +99,24 @@ export function AudiobookSeriesStrip({
     });
     setBusy(false);
     if (!result.ok) {
-      setNote('Could not follow this series.');
+      setNote(
+        i18nT('audiobooks.series.couldNotFollow', {
+          defaultValue: 'Could not follow this series.',
+        }),
+      );
       return;
     }
     setWatching(true);
     if (backfill) {
       const n = result.wishlisted ?? 0;
       setNote(
-        n > 0 ? `${n} ${n === 1 ? 'book' : 'books'} added to the wishlist.` : 'Nothing missing.',
+        n > 0
+          ? i18nT('audiobooks.series.addedToWishlist', {
+              count: n,
+              defaultValue_one: '{{count}} book added to the wishlist.',
+              defaultValue_other: '{{count}} books added to the wishlist.',
+            })
+          : i18nT('audiobooks.series.nothingMissing', { defaultValue: 'Nothing missing.' }),
       );
     }
   };
@@ -128,8 +141,17 @@ export function AudiobookSeriesStrip({
         <div>
           <h2 className={styles.railTitle}>{seriesTitle}</h2>
           <p className={styles.railSubtitle}>
-            {books.length} book{books.length === 1 ? '' : 's'} in reading order
-            {ownedCount > 0 ? ` · ${ownedCount} in your library` : ''}
+            {t('audiobooks.series.booksInReadingOrder', {
+              count: books.length,
+              defaultValue_one: '{{count}} book in reading order',
+              defaultValue_other: '{{count}} books in reading order',
+            })}
+            {ownedCount > 0
+              ? ` · ${t('audiobooks.series.ownedInLibrary', {
+                  count: ownedCount,
+                  defaultValue: '{{count}} in your library',
+                })}`
+              : ''}
           </p>
         </div>
         <div>
@@ -139,10 +161,16 @@ export function AudiobookSeriesStrip({
               className={`library-artist-watchlist-btn watching`}
               disabled={busy}
               onClick={() => void unfollow()}
-              title="Stop following this series"
+              title={t('audiobooks.series.stopFollowing', {
+                defaultValue: 'Stop following this series',
+              })}
             >
               <span className="watchlist-icon">👁️</span>
-              <span className="watchlist-text">{busy ? 'Updating…' : 'Following series'}</span>
+              <span className="watchlist-text">
+                {busy
+                  ? t('audiobooks.series.updating', { defaultValue: 'Updating…' })
+                  : t('audiobooks.series.followingSeries', { defaultValue: 'Following series' })}
+              </span>
             </button>
           ) : (
             <>
@@ -154,10 +182,17 @@ export function AudiobookSeriesStrip({
                 data-books-action
                 disabled={busy}
                 onClick={() => void follow(true)}
-                title="Wishlist every book you are missing, and pick up new ones automatically"
+                title={t('audiobooks.series.followSeriesTitle', {
+                  defaultValue:
+                    'Wishlist every book you are missing, and pick up new ones automatically',
+                })}
               >
                 <span className="watchlist-icon">👁️</span>
-                <span className="watchlist-text">{busy ? 'Updating…' : 'Follow series'}</span>
+                <span className="watchlist-text">
+                  {busy
+                    ? t('audiobooks.series.updating', { defaultValue: 'Updating…' })
+                    : t('audiobooks.series.followSeries', { defaultValue: 'Follow series' })}
+                </span>
               </button>{' '}
               <button
                 type="button"
@@ -165,9 +200,13 @@ export function AudiobookSeriesStrip({
                 data-books-action
                 disabled={busy}
                 onClick={() => void follow(false)}
-                title="Only books published from today on"
+                title={t('audiobooks.series.onlyNewBooksTitle', {
+                  defaultValue: 'Only books published from today on',
+                })}
               >
-                <span className="watchlist-text">New books only</span>
+                <span className="watchlist-text">
+                  {t('audiobooks.series.newBooksOnly', { defaultValue: 'New books only' })}
+                </span>
               </button>
             </>
           )}
@@ -206,7 +245,12 @@ export function AudiobookSeriesStrip({
                   )}
                 </span>
                 {own === 'owned' ? (
-                  <span className={styles.seriesOwned} title="Already in your library">
+                  <span
+                    className={styles.seriesOwned}
+                    title={t('audiobooks.common.alreadyInLibrary', {
+                      defaultValue: 'Already in your library',
+                    })}
+                  >
                     <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
                       <path
                         d="M2 8.5 6 12.5 14 4"
@@ -217,17 +261,23 @@ export function AudiobookSeriesStrip({
                         strokeLinejoin="round"
                       />
                     </svg>
-                    Owned
+                    {t('audiobooks.common.owned', { defaultValue: 'Owned' })}
                   </span>
                 ) : own === 'edition' ? (
                   <span
                     className={styles.seriesEdition}
-                    title="You have another edition of this book"
+                    title={t('audiobooks.series.otherEditionTitle', {
+                      defaultValue: 'You have another edition of this book',
+                    })}
                   >
-                    Other edition
+                    {t('audiobooks.series.otherEdition', { defaultValue: 'Other edition' })}
                   </span>
                 ) : null}
-                {current && <span className={styles.seriesCurrentTag}>You’re here</span>}
+                {current && (
+                  <span className={styles.seriesCurrentTag}>
+                    {t('audiobooks.series.youreHere', { defaultValue: 'You’re here' })}
+                  </span>
+                )}
               </Link>
             </li>
           );

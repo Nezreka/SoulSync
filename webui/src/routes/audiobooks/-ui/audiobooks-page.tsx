@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { PageHeader } from '@/components/page-header';
 import { EmptyState, Skeleton } from '@/components/primitives';
+import { useTranslation } from '@/i18n';
 import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
 
 import type {
@@ -52,6 +53,7 @@ interface GenreView {
  * Back would then have to walk through.
  */
 export function AudiobooksBrowsePage() {
+  const { t } = useTranslation();
   const { wishlistCounts } = useAudiobookContext();
   const search = useSearch({ from: '/audiobooks/' });
   const navigate = useNavigate({ from: '/audiobooks/' });
@@ -220,8 +222,10 @@ export function AudiobooksBrowsePage() {
     <div className={styles.browsePage}>
       <div className={styles.browseHead}>
         <PageHeader
-          title="Audiobooks"
-          subtitle="Browse and search the audiobook catalogue"
+          title={t('audiobooks.browse.title', { defaultValue: 'Audiobooks' })}
+          subtitle={t('audiobooks.browse.subtitle', {
+            defaultValue: 'Browse and search the audiobook catalogue',
+          })}
           actions={
             <>
               <Link to="/wishlist" search={{ media: 'audiobooks' }} className="pgf-btn">
@@ -233,7 +237,7 @@ export function AudiobooksBrowsePage() {
                     strokeWidth="1.8"
                   />
                 </svg>
-                Wishlist
+                {t('audiobooks.browse.wishlist', { defaultValue: 'Wishlist' })}
                 {wishlistCounts.total > 0 && (
                   <span className="pgf-pill-count">{wishlistCounts.total}</span>
                 )}
@@ -243,7 +247,9 @@ export function AudiobooksBrowsePage() {
               <Link
                 to="/audiobooks/library"
                 className="pgf-btn"
-                title="Audiobooks in your library folder"
+                title={t('audiobooks.browse.libraryTitle', {
+                  defaultValue: 'Audiobooks in your library folder',
+                })}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -254,7 +260,7 @@ export function AudiobooksBrowsePage() {
                     strokeLinecap="round"
                   />
                 </svg>
-                Library
+                {t('audiobooks.browse.library', { defaultValue: 'Library' })}
               </Link>
 
               {/* Beside the wishlist because they are two halves of the same idea:
@@ -264,7 +270,10 @@ export function AudiobooksBrowsePage() {
                   type="button"
                   className="pgf-btn"
                   onClick={() => setShowBlocklist(true)}
-                  title="Deleted books you can still restore, and releases that will never be grabbed"
+                  title={t('audiobooks.browse.binTitle', {
+                    defaultValue:
+                      'Deleted books you can still restore, and releases that will never be grabbed',
+                  })}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <circle
@@ -277,7 +286,7 @@ export function AudiobooksBrowsePage() {
                     />
                     <path d="M5.6 5.6l12.8 12.8" stroke="currentColor" strokeWidth="1.8" />
                   </svg>
-                  Bin
+                  {t('audiobooks.browse.bin', { defaultValue: 'Bin' })}
                 </button>
               )}
             </>
@@ -300,20 +309,40 @@ export function AudiobooksBrowsePage() {
 
       <AudiobookGenreNav categories={categories} active={activeGenre} onSelect={selectGenre} />
 
-      {mode !== 'home' && <AudiobookBackButton onBack={backToBrowse} label="Back to browse" />}
+      {mode !== 'home' && (
+        <AudiobookBackButton
+          onBack={backToBrowse}
+          label={t('audiobooks.browse.backToBrowse', { defaultValue: 'Back to browse' })}
+        />
+      )}
 
       {mode === 'search' && (
         <section className={styles.resultsSection}>
           <header className={styles.resultsHeader}>
             <h2 className={styles.railTitle}>
-              {searching ? 'Searching…' : `${shown.length} result${shown.length === 1 ? '' : 's'}`}
-              <span className={styles.resultsQuery}> for “{activeQuery}”</span>
+              {searching
+                ? t('audiobooks.common.searching', { defaultValue: 'Searching…' })
+                : t('audiobooks.browse.resultCount', {
+                    count: shown.length,
+                    defaultValue_one: '{{count}} result',
+                    defaultValue_other: '{{count}} results',
+                  })}
+              <span className={styles.resultsQuery}>
+                {' '}
+                {t('audiobooks.browse.forQuery', {
+                  query: activeQuery,
+                  defaultValue: 'for “{{query}}”',
+                })}
+              </span>
             </h2>
             {resultSource === 'apple' && !searching && shown.length > 0 && (
               // Apple has no narrator, series or runtime. Saying so is better
               // than showing cards that look broken next to Audible ones.
               <span className={styles.sourceNote}>
-                Audible had no match — showing Apple results, which carry less detail.
+                {t('audiobooks.browse.appleFallbackNote', {
+                  defaultValue:
+                    'Audible had no match — showing Apple results, which carry less detail.',
+                })}
               </span>
             )}
           </header>
@@ -348,33 +377,51 @@ export function AudiobooksBrowsePage() {
           ) : shown.length === 0 && !complete ? (
             <EmptyState
               className={styles.emptyState}
-              title="Couldn’t read the whole catalogue"
-              description="Audible didn’t answer every page of this search, so there may be books it couldn’t show. Try again in a minute."
+              title={t('audiobooks.browse.partialTitle', {
+                defaultValue: 'Couldn’t read the whole catalogue',
+              })}
+              description={t('audiobooks.browse.partialBody', {
+                defaultValue:
+                  'Audible didn’t answer every page of this search, so there may be books it couldn’t show. Try again in a minute.',
+              })}
             >
               {language && (
                 <button type="button" className="pgf-btn" onClick={() => changeLanguage('')}>
-                  Show every language
+                  {t('audiobooks.browse.showEveryLanguage', {
+                    defaultValue: 'Show every language',
+                  })}
                 </button>
               )}
             </EmptyState>
           ) : shown.length === 0 && language && languageApplies ? (
             <EmptyState
               className={styles.emptyState}
-              title="Nothing in this language"
-              description="None of these results are in the language you picked."
+              title={t('audiobooks.browse.noLanguageTitle', {
+                defaultValue: 'Nothing in this language',
+              })}
+              description={t('audiobooks.browse.noLanguageBody', {
+                defaultValue: 'None of these results are in the language you picked.',
+              })}
             >
               <button type="button" className="pgf-btn" onClick={() => changeLanguage('')}>
-                Show every language
+                {t('audiobooks.browse.showEveryLanguage', {
+                  defaultValue: 'Show every language',
+                })}
               </button>
             </EmptyState>
           ) : shown.length === 0 ? (
             <EmptyState
               className={styles.emptyState}
-              title="Nothing matched"
+              title={t('audiobooks.browse.nothingMatched', { defaultValue: 'Nothing matched' })}
               description={
                 searchType === 'narrator'
-                  ? 'Narrator search only covers the Audible catalogue. Try the narrator’s full name.'
-                  : 'Try a different spelling, or switch the search mode above.'
+                  ? t('audiobooks.browse.narratorHint', {
+                      defaultValue:
+                        'Narrator search only covers the Audible catalogue. Try the narrator’s full name.',
+                    })
+                  : t('audiobooks.browse.noMatchHint', {
+                      defaultValue: 'Try a different spelling, or switch the search mode above.',
+                    })
               }
             />
           ) : (
@@ -389,19 +436,31 @@ export function AudiobooksBrowsePage() {
 
       {mode === 'genre' && (
         <>
-          <h2 className={styles.genreHeading}>{activeGenre || 'Browse'}</h2>
+          <h2 className={styles.genreHeading}>
+            {activeGenre || t('audiobooks.browse.browse', { defaultValue: 'Browse' })}
+          </h2>
           {genreLoading || !genre ? (
             <SkeletonGrid />
           ) : genre.bestsellers.length === 0 && genre.newest.length === 0 ? (
             <EmptyState
               className={styles.emptyState}
-              title="This shelf is empty"
-              description="Audible returned nothing for this genre right now."
+              title={t('audiobooks.browse.emptyShelfTitle', {
+                defaultValue: 'This shelf is empty',
+              })}
+              description={t('audiobooks.browse.emptyShelfBody', {
+                defaultValue: 'Audible returned nothing for this genre right now.',
+              })}
             />
           ) : (
             <>
-              <AudiobookRail title="Top sellers" books={genre.bestsellers} />
-              <AudiobookRail title="New releases" books={genre.newest} />
+              <AudiobookRail
+                title={t('audiobooks.browse.topSellers', { defaultValue: 'Top sellers' })}
+                books={genre.bestsellers}
+              />
+              <AudiobookRail
+                title={t('audiobooks.browse.newReleases', { defaultValue: 'New releases' })}
+                books={genre.newest}
+              />
             </>
           )}
         </>
@@ -428,8 +487,13 @@ export function AudiobooksBrowsePage() {
               {!home.hero && home.shelves.every((shelf) => shelf.results.length === 0) && (
                 <EmptyState
                   className={styles.emptyState}
-                  title="Couldn’t reach the catalogue"
-                  description="The Audible catalogue didn’t answer. Check the server’s network access and reload."
+                  title={t('audiobooks.browse.unreachableTitle', {
+                    defaultValue: 'Couldn’t reach the catalogue',
+                  })}
+                  description={t('audiobooks.browse.unreachableBody', {
+                    defaultValue:
+                      'The Audible catalogue didn’t answer. Check the server’s network access and reload.',
+                  })}
                 />
               )}
             </>

@@ -1,6 +1,7 @@
 import type { Automation } from '@/routes/automations/-automations.types';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 import { runAutomation } from '@/routes/automations/-automations.api';
 
@@ -354,12 +355,38 @@ export interface HouseholdBook {
 
 /** what a book page says about it, and where that leads */
 export function householdWords(h: HouseholdBook): { label: string; to: string } {
-  const who = h.name || 'someone';
-  if (h.state === 'pending') return { label: `Requested by ${who}`, to: '/requests' };
+  const who = h.name || i18nT('audiobooks.api.someone', { defaultValue: 'someone' });
+  if (h.state === 'pending')
+    return {
+      label: i18nT('audiobooks.api.requestedBy', {
+        defaultValue: 'Requested by {{who}}',
+        who,
+      }),
+      to: '/requests',
+    };
   if (h.state === 'awaiting_selection')
-    return { label: `Approved for ${who}, waiting for a release pick`, to: '/requests' };
-  if (h.state === 'grabbed') return { label: `Downloading for ${who}`, to: '/wishlist' };
-  return { label: `On ${who}'s wishlist`, to: '/wishlist' };
+    return {
+      label: i18nT('audiobooks.api.approvedFor', {
+        defaultValue: 'Approved for {{who}}, waiting for a release pick',
+        who,
+      }),
+      to: '/requests',
+    };
+  if (h.state === 'grabbed')
+    return {
+      label: i18nT('audiobooks.api.downloadingFor', {
+        defaultValue: 'Downloading for {{who}}',
+        who,
+      }),
+      to: '/wishlist',
+    };
+  return {
+    label: i18nT('audiobooks.api.onWishlist', {
+      defaultValue: "On {{who}}'s wishlist",
+      who,
+    }),
+    to: '/wishlist',
+  };
 }
 
 /** ?profile_id= for acting on another profile's wish (an admin, #2640) */
@@ -532,7 +559,11 @@ export async function searchWishlistBook(
   asin: string,
   profileId?: number,
 ): Promise<{ success: boolean; outcome?: any; error?: string }> {
-  if (!asin) return { success: false, error: 'No ASIN provided' };
+  if (!asin)
+    return {
+      success: false,
+      error: i18nT('audiobooks.api.noAsin', { defaultValue: 'No ASIN provided' }),
+    };
   try {
     const data = await readJson<{ success?: boolean; outcome?: any; error?: string }>(
       // Searches every enabled source, often several queries each (Soulseek
@@ -547,7 +578,11 @@ export async function searchWishlistBook(
     return { success: Boolean(data?.success), outcome: data?.outcome, error: data?.error };
   } catch (err: any) {
     console.error(`Failed to search wishlist book ${asin}:`, err);
-    return { success: false, error: err?.message || 'Search failed' };
+    return {
+      success: false,
+      error:
+        err?.message || i18nT('audiobooks.api.searchFailed', { defaultValue: 'Search failed' }),
+    };
   }
 }
 
@@ -725,7 +760,12 @@ export async function fetchLibrary(): Promise<AudiobookLibrary> {
     error?: string;
   }>(audiobookClient.get('audiobooks/library'));
   if (!data.success || !Array.isArray(data.books)) {
-    throw new Error(data.error || 'Could not read your audiobook library.');
+    throw new Error(
+      data.error ||
+        i18nT('audiobooks.api.readLibraryFailed', {
+          defaultValue: 'Could not read your audiobook library.',
+        }),
+    );
   }
   return {
     books: data.books,
@@ -741,11 +781,20 @@ export async function scanLibrary(): Promise<void> {
     apiClient.get('automations'),
   );
   if (!Array.isArray(automations))
-    throw new Error(automations.error || 'Could not load automations.');
+    throw new Error(
+      automations.error ||
+        i18nT('audiobooks.api.loadAutomationsFailed', {
+          defaultValue: 'Could not load automations.',
+        }),
+    );
   const candidates = automations.filter((a) => a.action_type === 'audiobook_scan_library');
   const automation = candidates.find((a) => a.is_system) || candidates[0];
   if (!automation)
-    throw new Error('Add Scan Audiobook Library on the Automations page, then try again.');
+    throw new Error(
+      i18nT('audiobooks.api.scanAutomationMissing', {
+        defaultValue: 'Add Scan Audiobook Library on the Automations page, then try again.',
+      }),
+    );
   await runAutomation(automation.id);
 }
 
@@ -772,7 +821,10 @@ export async function deleteLibraryBook(
     return {
       ok: false,
       recycled: false,
-      error: err instanceof Error ? err.message : 'Request failed',
+      error:
+        err instanceof Error
+          ? err.message
+          : i18nT('audiobooks.api.requestFailed', { defaultValue: 'Request failed' }),
     };
   }
 }
@@ -810,7 +862,13 @@ export async function restoreRecycledBook(name: string): Promise<{ ok: boolean; 
     return { ok: Boolean(data?.success), error: data?.error || '' };
   } catch (err) {
     console.error('Failed to restore the book:', err);
-    return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : i18nT('audiobooks.api.requestFailed', { defaultValue: 'Request failed' }),
+    };
   }
 }
 
@@ -925,7 +983,10 @@ export async function grabRelease(
     // download client refused, disk full). "Request failed" hid all of them.
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Request failed',
+      error:
+        err instanceof Error
+          ? err.message
+          : i18nT('audiobooks.api.requestFailed', { defaultValue: 'Request failed' }),
       ref: '',
       adopted: false,
     };
@@ -1090,7 +1151,13 @@ export async function fetchLibraryMatches(id: string, query = ''): Promise<Audio
       searchParams: { q: query },
     }),
   );
-  if (!data.success) throw new Error(data.error || 'Could not search for matches.');
+  if (!data.success)
+    throw new Error(
+      data.error ||
+        i18nT('audiobooks.api.searchMatchesFailed', {
+          defaultValue: 'Could not search for matches.',
+        }),
+    );
   return data;
 }
 
@@ -1105,5 +1172,11 @@ export async function saveLibraryMatch(
       json: { ...snapshot, action, catalog_asin: catalogAsin },
     }),
   );
-  if (!data.success) throw new Error(data.error || 'Could not save the match.');
+  if (!data.success)
+    throw new Error(
+      data.error ||
+        i18nT('audiobooks.common.couldNotSaveMatch', {
+          defaultValue: 'Could not save the match.',
+        }),
+    );
 }

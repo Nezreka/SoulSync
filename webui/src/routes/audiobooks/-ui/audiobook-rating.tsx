@@ -1,3 +1,5 @@
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { AudiobookRating } from '../-audiobooks.types';
 
 import styles from './audiobooks-page.module.css';
@@ -5,7 +7,12 @@ import styles from './audiobooks-page.module.css';
 const STAR_LEVELS = ['5', '4', '3', '2', '1'] as const;
 
 function formatCount(count: number): string {
-  if (count >= 1000) return `${(count / 1000).toFixed(count >= 10000 ? 0 : 1)}k`;
+  if (count >= 1000) {
+    return i18nT('audiobooks.rating.countThousands', {
+      formatted: (count / 1000).toFixed(count >= 10000 ? 0 : 1),
+      defaultValue: '{{formatted}}k',
+    });
+  }
   return String(count);
 }
 
@@ -22,6 +29,7 @@ export function AudiobookStars({
   rating?: AudiobookRating | null;
   size?: number;
 }) {
+  const { t } = useTranslation();
   if (!rating || rating.average == null) return null;
   const average = rating.average;
 
@@ -29,7 +37,10 @@ export function AudiobookStars({
     <span
       className={styles.stars}
       style={{ ['--star-size' as string]: `${size}px` }}
-      aria-label={`${average} out of 5`}
+      aria-label={t('audiobooks.rating.averageOutOfFive', {
+        average,
+        defaultValue: '{{average}} out of 5',
+      })}
     >
       {[0, 1, 2, 3, 4].map((index) => {
         const fill = Math.min(1, Math.max(0, average - index));
@@ -79,6 +90,7 @@ export function AudiobookRatingInline({ rating }: { rating?: AudiobookRating | n
  * only place a listener can see the difference.
  */
 export function AudiobookRatingBreakdown({ rating }: { rating?: AudiobookRating | null }) {
+  const { t } = useTranslation();
   if (!rating || !rating.count) return null;
   const max = Math.max(...STAR_LEVELS.map((level) => rating.distribution[level] || 0), 1);
 
@@ -87,7 +99,13 @@ export function AudiobookRatingBreakdown({ rating }: { rating?: AudiobookRating 
       <div className={styles.ratingSummary}>
         <span className={styles.ratingBig}>{rating.average?.toFixed(1) ?? '—'}</span>
         <AudiobookStars rating={rating} size={16} />
-        <span className={styles.ratingTotal}>{rating.count.toLocaleString()} ratings</span>
+        <span className={styles.ratingTotal}>
+          {t('audiobooks.rating.count', {
+            count: rating.count,
+            formatted: rating.count.toLocaleString(),
+            defaultValue: '{{formatted}} ratings',
+          })}
+        </span>
       </div>
       <div className={styles.ratingBars}>
         {STAR_LEVELS.map((level) => {
