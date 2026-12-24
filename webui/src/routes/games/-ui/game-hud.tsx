@@ -81,6 +81,9 @@ export function GameHudLines({
       {remote ? (
         <span data-hud="remote">
           {(remote.video_codec || 'h264').toUpperCase()}
+          {remote.width && remote.height ? ` · ${remote.width}×${remote.height}` : ''}
+          {remote.hdr ? ' HDR' : ''}
+          {remote.channels && remote.channels > 2 ? ` · ${remote.channels - 1}.1 sound` : ''}
           {remote.upstream_rtt_ms != null ? ` · server to it ${ms(remote.upstream_rtt_ms)}` : ''}
           {remote.host_latency_ms != null ? ` · it encodes in ${ms(remote.host_latency_ms)}` : ''}
           {remote.sent_kbps ? ` · ${(remote.sent_kbps / 1000).toFixed(1)} Mbps` : ''}

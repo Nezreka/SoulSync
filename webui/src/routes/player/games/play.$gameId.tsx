@@ -54,6 +54,7 @@ import { useGamesWebRtc } from '@/routes/games/-ui/use-games-webrtc';
 import { useStagePcTools } from '@/routes/games/-ui/use-stage-pc-tools';
 import { useStagePs5Tools } from '@/routes/games/-ui/use-stage-ps5-tools';
 import { useStageScreen } from '@/routes/games/-ui/use-stage-screen';
+import { useTwice } from '@/routes/games/-ui/use-twice';
 
 import { profilesQuery } from '../-player.api';
 import { ControllerModal } from '../-ui/controller-modal';
@@ -338,12 +339,14 @@ function PlayerGamePlayPage() {
   });
 
   const endMut = useMutation({
-    mutationFn: () => endGameSession(sessionId!),
+    mutationFn: (rest: boolean) => endGameSession(sessionId!, rest),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['player', 'games'] });
       void navigate({ to: '/player/games' });
     },
   });
+  // a PlayStation, to sleep on the way out
+  const rest = useTwice(() => endMut.mutate(true));
 
   // it crashed under us: the page stays, says why, and starts it again
   const crashed = sess?.stopped ?? null;
@@ -582,7 +585,12 @@ function PlayerGamePlayPage() {
     { id: 'window', label: 'Exit fullscreen', onPress: toggleFullscreen },
     ...(remote
       ? []
-      : [{ id: 'end', label: 'End game', onPress: () => endMut.mutate(), danger: true }]),
+      : [
+          ...(sess?.remote_can_rest
+            ? [{ id: 'rest', label: rest.armed ? 'Press again' : 'Rest mode', onPress: rest.press }]
+            : []),
+          { id: 'end', label: 'End game', onPress: () => endMut.mutate(false), danger: true },
+        ]),
   ];
   // in fullscreen the sidebar isn't on screen, open or not
   const recentToasts = !drawerOpen || fullscreen ? messages.slice(-3) : [];
@@ -766,10 +774,22 @@ function PlayerGamePlayPage() {
                   </button>
                 </>
               )}
+              {sess?.remote_can_rest ? (
+                <button
+                  type="button"
+                  className={k.btn}
+                  data-remote-rest
+                  title="Stop streaming and put the console to sleep"
+                  onClick={rest.press}
+                  data-nav
+                >
+                  {rest.armed ? 'Press again to put it to sleep' : 'Rest mode'}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className={k.btnPrimary}
-                onClick={() => endMut.mutate()}
+                onClick={() => endMut.mutate(false)}
                 data-nav
               >
                 End

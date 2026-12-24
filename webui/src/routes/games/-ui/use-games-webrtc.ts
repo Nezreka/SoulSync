@@ -810,7 +810,7 @@ export function useGamesWebRtc({
           }
         };
 
-        const sdp = await setStereoOffer(link);
+        const sdp = await setStereoOffer(link, cfg.sound);
         if (stale() || !sdp) return;
 
         const answer = await sendGameWebRtcOffer(sessionId, sdp, 'offer', true);

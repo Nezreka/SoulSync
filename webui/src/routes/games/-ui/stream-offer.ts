@@ -22,11 +22,57 @@ export function stereoOffer(sdp: string): string {
   return out;
 }
 
+/** how a PC's surround sound is packed. a player says it in its offer in the same words */
+export interface SurroundSound {
+  channels: number;
+  streams: number;
+  coupled: number;
+  mapping: number[];
+}
+
+/**
+ * A PC's surround sound first among what the sound may come as. WebRTC unpacks
+ * it the way its own offer says, not the answer. Two channels stay in the
+ * offer, for a bridge that has nothing else.
+ */
+export function surroundOffer(sdp: string, sound: SurroundSound): string {
+  const taken = new Set([...sdp.matchAll(/^a=rtpmap:(\d+) /gm)].map((m) => Number(m[1])));
+  // a number nothing else has, the picture's formats either: they share the connection
+  let pt = 96;
+  while (taken.has(pt)) pt = pt === 127 ? 35 : pt + 1;
+  const end = sdp.includes('\r\n') ? '\r\n' : '\n';
+  const lines = sdp.split(end);
+  const media = lines.findIndex((l) => l.startsWith('m=audio '));
+  const first = lines.findIndex((l, i) => i > media && l.startsWith('a=rtpmap:'));
+  if (media < 0 || first < 0) return sdp;
+  lines.splice(
+    first,
+    0,
+    `a=rtpmap:${pt} multiopus/48000/${sound.channels}`,
+    `a=fmtp:${pt} channel_mapping=${sound.mapping.join(',')};coupled_streams=${sound.coupled};` +
+      `minptime=5;num_streams=${sound.streams};useinbandfec=1`,
+  );
+  lines[media] = lines[media].replace(/^(m=audio \S+ \S+)/, `$1 ${pt}`);
+  return lines.join(end);
+}
+
 /** make the offer and set it on the connection; the SDP to send */
-export async function setStereoOffer(pc: RTCPeerConnection): Promise<string> {
+export async function setStereoOffer(
+  pc: RTCPeerConnection,
+  sound?: SurroundSound | null,
+): Promise<string> {
   const offer = await pc.createOffer();
   const sdp = offer.sdp ?? '';
   const stereo = stereoOffer(sdp);
+  if (sound && stereo) {
+    const all = surroundOffer(stereo, sound);
+    try {
+      await pc.setLocalDescription({ type: 'offer', sdp: all });
+      return all;
+    } catch {
+      // not in this browser: two channels, as ever
+    }
+  }
   try {
     await pc.setLocalDescription(stereo ? { type: 'offer', sdp: stereo } : offer);
     return stereo;

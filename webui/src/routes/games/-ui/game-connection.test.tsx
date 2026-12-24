@@ -259,6 +259,27 @@ it.each([
   expect([new Uint8Array(packet)[1], packet.byteLength]).toEqual([kind, size]);
 });
 
+it('asks for a PC’s surround sound in the words the server gives for it', async () => {
+  vi.stubGlobal(
+    'RTCPeerConnection',
+    class extends Peer {
+      override createOffer = async () => ({
+        type: 'offer',
+        sdp: 'm=audio 9 X 111\r\na=rtpmap:111 opus/48000/2\r\n',
+      });
+    },
+  );
+  api.config.mockResolvedValue({
+    native_host: true,
+    ice_servers: [],
+    sound: { channels: 6, streams: 4, coupled: 2, mapping: [0, 1, 4, 5, 2, 3] },
+    webrtc: { data_channel: { label: 'input' } },
+  });
+  render(<Page id="remote-1" />);
+  await pass(1);
+  expect(api.offer.mock.calls.at(-1)?.[1]).toContain('multiopus/48000/6');
+});
+
 it.each([
   ['a bridge that knows players', 2, [1, 2]],
   ['one from before', undefined, [1]], // it took them all for the first, and they fought

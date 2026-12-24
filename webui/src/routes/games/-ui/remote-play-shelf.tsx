@@ -12,11 +12,13 @@ import clsx from 'clsx';
 import { Suspense, lazy, useState } from 'react';
 
 import {
+  type HostStarting,
   type HostState,
   type PlayHost,
   type RemoteApp,
   appArtURL,
   endRemoteSession,
+  fetchHostStarting,
   fetchHostStates,
   fetchPlayHosts,
   fetchRemoteHostApps,
@@ -27,21 +29,21 @@ import { HostPhoto } from '@/features/settings/tabs/remote-host-photo';
 import { CONSOLE_BRAND_RGB } from './console-logos';
 import styles from './remote-play-shelf.module.css';
 import { screenRate } from './screen-rate';
+import { streamAsk } from './stream-ask';
 
 const AccessDialog = lazy(() => import('@/features/settings/tabs/remote-access-dialog'));
 
-function browserSupportsWebRtcHevc(): boolean {
-  try {
-    const caps = RTCRtpReceiver.getCapabilities?.('video');
-    return Boolean(
-      caps?.codecs?.some((c) => {
-        const mime = (c.mimeType || '').toLowerCase();
-        return mime === 'video/h265' || mime === 'video/hevc';
-      }),
-    );
-  } catch {
-    return false;
-  }
+/** what a start that takes a while is waiting for */
+export function startingLine(host: PlayHost, now?: HostStarting): string {
+  if (now?.stage === 'waking')
+    return host.model === 'PC' ? 'Waking it. Can take a minute' : 'Waking it. Can take 30 seconds';
+  if (now?.stage === 'letting_go') return 'It’s still closing the last stream…';
+  // the first start after an update or a restart, on a drive that's busy
+  if (now?.stage === 'loading') return 'SoulSync is busy. Getting it ready…';
+  // Sunshine and Apollo try out every way to encode after a screen or driver changed
+  if (now?.stage === 'opening' && now.for_s >= 3)
+    return 'Testing its graphics card, just this once…';
+  return 'Connecting…';
 }
 
 function since(at: string): string {
@@ -81,6 +83,7 @@ function HostTile({
   host,
   state,
   busy,
+  starting,
   manage,
   pin,
   onLaunch,
@@ -91,6 +94,7 @@ function HostTile({
   host: PlayHost;
   state?: HostState;
   busy: boolean;
+  starting?: HostStarting;
   /** the cog and Stop: admins */
   manage: boolean;
   pin: { wrong: boolean; app?: RemoteApp } | null;
@@ -149,7 +153,7 @@ function HostTile({
           <span className={styles.model}>{pc ? 'PC' : host.model}</span>
           <span className={styles.title}>{host.name}</span>
           <span className={styles.status} data-tone={tone}>
-            {busy ? 'Waking and connecting…' : line}
+            {busy ? startingLine(host, starting) : line}
           </span>
           {host.account ? <span className={styles.account}>as {host.account}</span> : null}
         </span>
@@ -293,6 +297,14 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
     retry: false,
     refetchInterval: 20_000,
   });
+  const startingQuery = useQuery({
+    queryKey: ['games', 'remote', 'starting', launchingId],
+    queryFn: () => fetchHostStarting(launchingId!),
+    enabled: launchingId !== null,
+    retry: false,
+    refetchInterval: 700,
+    gcTime: 0,
+  });
   if (hosts.length === 0) return null;
   const manage = Boolean(hostsQuery.data?.can_manage);
   const refresh = () => void client.invalidateQueries({ queryKey: ['games', 'remote'] });
@@ -308,7 +320,7 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
         app_id: app?.id,
         app_title: app?.title,
         wake: true,
-        prefer_hevc: Boolean(hostsQuery.data?.hevc) && browserSupportsWebRtcHevc(),
+        ...streamAsk({ hevc: Boolean(hostsQuery.data?.hevc), pc: host.kind === 'moonlight' }),
         ...more,
       });
       const s = res.session;
@@ -361,6 +373,7 @@ export function RemotePlayShelf({ variant = 'dashboard' }: { variant?: 'dashboar
             host={host}
             state={statesQuery.data?.states[host.id]}
             busy={launchingId === host.id}
+            starting={startingQuery.data}
             manage={manage}
             pin={pinFor?.hostId === host.id ? pinFor : null}
             onLaunch={(...args) => void launch(host, ...args)}

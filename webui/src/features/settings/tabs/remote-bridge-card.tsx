@@ -278,7 +278,7 @@ export default function RemoteBridgeCard() {
               <HostCard
                 key={h.id}
                 host={h}
-                canStream={Boolean(bridge?.caps?.[h.kind]) || !bridge}
+                canStream={!bridge || Boolean(bridge.caps?.loading || bridge.caps?.[h.kind])}
                 onChanged={loadHosts}
                 onError={wrong}
               />
