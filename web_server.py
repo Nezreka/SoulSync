@@ -14296,8 +14296,10 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
         return response
     else:
         response = send_file(file_path, as_attachment=False, mimetype=mimetype)
-        response.headers.add('Accept-Ranges', 'bytes')
-        response.headers.add('Content-Length', str(file_size))
+        # send_file already sets Accept-Ranges and Content-Length; add() would
+        # send each header twice, which clients reject (issue #2996).
+        response.headers['Accept-Ranges'] = 'bytes'
+        response.headers['Content-Length'] = str(file_size)
         response.headers['Cache-Control'] = 'no-cache'
         return response
 

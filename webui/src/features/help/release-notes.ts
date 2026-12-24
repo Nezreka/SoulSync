@@ -113,8 +113,8 @@ export const RELEASES: Release[] = [
       'Admins by OIDC group when they sign in, thanks to @crossingdawn007 (#2903), and more pages in Russian thanks to @fenihx (#2919, #2920, #2934, #2967, #2969, #2990, #2992).',
       'Memory goes back to the system: 575 MB kept by a busy server became 51 (#2936), ext.to searches share one browser, and what a killed server left running is ended (#2980).',
       'Big libraries: big reads next to busy threads went from 239 s to 0.8 s (#2816, #2649), a quality profile saves without locking the database (#2937), the duplicate review needs a fifth of the memory, thanks to @DCFrost (#2987), and @rogerr90 kept going on repairs, the Wishlist and MusicBrainz (#2895 to #2902, #2904 to #2908, #2926 to #2928, #2968).',
-      "Music apps: radio, links and search pages for artists you don't own (#2866, #2867, #2883, #2889), hearts under the artist's real name (#2868), missing pictures (#2887) and your own play counts.",
-      'Fixes across #2838 to #2992: Wrong song no longer blocks the right copy (#2865), one wish no longer brings the whole album (#2782), Full cleanup leaves quarantine alone (#2848), Seerr declines take the wish back (#2922), New Release Found says which release (#2932), and Telegram sends the cover (#2941).',
+      "Music apps: songs start in every app again, thanks to @akshaytheflash (#2996), radio, links and search pages for artists you don't own (#2866, #2867, #2883, #2889), hearts under the artist's real name (#2868), missing pictures (#2887) and your own play counts.",
+      'Fixes across #2838 to #2997: Wrong song no longer blocks the right copy (#2865), one wish no longer brings the whole album (#2782), Full cleanup leaves quarantine alone (#2848), Seerr declines take the wish back (#2922), New Release Found says which release (#2932), and Telegram sends the cover (#2941).',
     ],
     items: [
       {
@@ -210,7 +210,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'Thanks to @rogerr90, @kytmanov, @fenihx, @nick2000713, @LightD31, @DCFrost, @yolo-wuyou, @crossingdawn007 and @chaitanya-y20, and to everyone who reported (#2838 to #2992).',
+        desc: 'Thanks to @rogerr90, @kytmanov, @fenihx, @nick2000713, @LightD31, @DCFrost, @yolo-wuyou, @crossingdawn007, @chaitanya-y20 and @akshaytheflash, and to everyone who reported (#2838 to #2997).',
         page: 'tools',
       },
     ],

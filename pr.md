@@ -1,6 +1,6 @@
 # soulsync 3.7.5: `dev` → `main`
 
-**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #2992, with android app 1.0.24 and roku 0.3.25.
+**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #2997, with android app 1.0.24 and roku 0.3.25.
 
 ## before you update
 
@@ -125,9 +125,10 @@
 ## music apps (subsonic)
 
 - **artists you don't own work.** radio, track numbers, playlist links, every artist of a collab as a link, and search pages past the first (#2866, #2867, #2883, #2889).
+- **songs start in every app.** a song asked for in one piece was sent with its length twice, and tempus on android tried a few times and gave up (#2996, #2997, thanks @akshaytheflash).
 - **a heart** files a song under the artist's real name and not the romanised one (#2868), a song with "(feat. x)" plays when the upload leaves the credit out (#2884), and a missing picture is a 404 so apps show their own (#2887).
 - **your own play counts**, the album's artist on every song and a real scan status.
 
 ## thanks
 
-pull requests from **@rogerr90**, **@kytmanov**, **@fenihx**, **@nick2000713**, **@LightD31**, **@DCFrost**, **@yolo-wuyou**, **@crossingdawn007** and **@chaitanya-y20**, and a test fix from Tuhin Chakrabarty (#2931). reports from @PfannkuchenWolf, who filed more than anyone, @SeadogsBooty, @cremonies, @dotterian, @lozog, @Aroy-Art, @theudebart, @the-hang-man, @TaunGadd, @acarlson33, @mpaugam, @PapaBearDoes, @zimlokks, @gskinner, @Arcturuss and everyone on discord.
+pull requests from **@rogerr90**, **@kytmanov**, **@fenihx**, **@nick2000713**, **@LightD31**, **@DCFrost**, **@yolo-wuyou**, **@crossingdawn007**, **@chaitanya-y20** and **@akshaytheflash**, and a test fix from Tuhin Chakrabarty (#2931). reports from @PfannkuchenWolf, who filed more than anyone, @SeadogsBooty, @cremonies, @dotterian, @lozog, @Aroy-Art, @theudebart, @the-hang-man, @TaunGadd, @acarlson33, @mpaugam, @PapaBearDoes, @zimlokks, @gskinner, @Arcturuss and everyone on discord.

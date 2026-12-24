@@ -724,11 +724,14 @@ def test_a_burn_naming_an_embedded_picture_subtitle_is_kept(monkeypatch):
     assert not any("burn ignored" in r for r in p.reasons)
 
 
-def test_the_hls_routes_only_convert_video(route, monkeypatch):
+def test_the_hls_routes_only_convert_what_the_player_plays(route, monkeypatch):
     client, state, _ = route
     _hls(monkeypatch, state)
-    assert client.get("/api/player/token-transcode/track/5/index.m3u8?ct=x").status_code == 400
-    assert client.get("/api/player/token-transcode/track/5/seg/0.ts?ct=x").status_code == 400
+    assert client.get("/api/player/token-transcode/podcast_episode/5/index.m3u8?ct=x").status_code == 400
+    assert client.get("/api/player/token-transcode/podcast_episode/5/seg/0.ts?ct=x").status_code == 400
+    # a song only has its sound made at another volume, never the converter's mp4
+    assert client.get("/api/player/token-transcode/track/5?ct=x").status_code == 400
+    assert client.get("/api/player/token-transcode/track/5/master.m3u8?ct=x").status_code == 400
 
 
 
