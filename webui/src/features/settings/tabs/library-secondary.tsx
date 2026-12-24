@@ -84,6 +84,8 @@ type MoveJob = {
   state?: string;
   done?: number;
   total?: number;
+  /** what it waits for before the first album, null while it moves */
+  waiting?: string | null;
   result?: MoveResult;
 };
 
@@ -103,7 +105,7 @@ export async function previewMove(body: { library?: string }): Promise<MoveResul
  *  this asks how far it got until it is done, and says each step */
 export async function moveAlbums(
   body: { album_ids: number[]; library?: string },
-  onStep: (done: number, total: number) => void,
+  onStep: (say: string) => void,
 ): Promise<MoveResult> {
   const response = await fetch('/api/secondary-library/move', {
     method: 'POST',
@@ -114,7 +116,7 @@ export async function moveAlbums(
   if (!data.success) throw new Error(data.error || 'failed');
   let job: MoveJob = data.job || {};
   while (job.state === 'running') {
-    onStep(job.done || 0, job.total || 0);
+    onStep(job.waiting ? `${job.waiting}…` : `Moving: ${job.done || 0} of ${job.total || 0} done.`);
     await new Promise((resolve) => setTimeout(resolve, MOVE_POLL_MS));
     const polled = (await (await fetch('/api/secondary-library/move')).json()) as {
       job?: MoveJob;
@@ -205,9 +207,7 @@ export function SecondaryLibrary({
       if (apply) {
         // only what the preview showed; the server refuses the rest
         const ids = (plan.items || []).filter((i) => i.action === 'move').map((i) => i.album_id);
-        data = await moveAlbums({ album_ids: ids }, (done, total) =>
-          setPlan((p) => ({ ...p, say: `Moving: ${done} of ${total} done.` })),
-        );
+        data = await moveAlbums({ album_ids: ids }, (say) => setPlan((p) => ({ ...p, say })));
       } else {
         // the rules on screen are the rules previewed
         await store.flush();

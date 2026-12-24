@@ -904,7 +904,7 @@ def _move_one_track_file(
     """
     made: List[str] = []
     # a reorganize records its own moves: the folder watcher leaves them alone
-    from core.library import own_writes
+    from core.library import own_writes, server_look
     own_writes.note(current_abs, new_abs, os.path.dirname(current_abs), os.path.dirname(new_abs),
                     *sibling_paths)
     try:
@@ -920,6 +920,7 @@ def _move_one_track_file(
             final = _case_rename(current_abs, new_abs, sibling_paths)
             if moved_paths is not None:
                 moved_paths.update(final)
+            server_look.moved(new_abs)
             return True, None
         if same:
             return True, None
@@ -940,6 +941,7 @@ def _move_one_track_file(
                 shutil.move(current_abs, new_abs)  # crosses a filesystem boundary
             else:
                 raise
+        server_look.moved(new_abs)
         if moved_paths is not None:
             moved_paths[current_abs] = new_abs
         # Carry sibling-format audio to the same destination with the renamed stem,
@@ -972,6 +974,13 @@ def _move_one_track_file(
         return False, str(e)
 
 
+def _will_move(track: dict) -> bool:
+    """a real move, not a file that already sits right, collides, or isn't there"""
+    return bool(track.get('matched') and not track.get('unchanged')
+                and not track.get('collision') and track.get('new_path_abs')
+                and track.get('current_path_abs'))
+
+
 def reorganize_album_rename_only(
     *,
     album_id: str,
@@ -984,6 +993,7 @@ def reorganize_album_rename_only(
     on_progress: Optional[Callable[[dict], None]] = None,
     stop_check: Optional[Callable[[], bool]] = None,
     preview_fn: Optional[Callable] = None,
+    before_moves: Optional[Callable[[List[str], Callable[[str], None]], Optional[bool]]] = None,
 ) -> dict:
     """RENAME-ONLY reorganize (#875): move each track's file to the path the current
     naming scheme dictates, and nothing else — no copy-to-staging, no re-tag, no
@@ -995,6 +1005,12 @@ def reorganize_album_rename_only(
     saw, and ONLY files whose path actually changes are touched — files marked
     ``unchanged`` are skipped, which is what keeps a rename from rewriting the whole
     album (the #875 complaint). Tags and audio are left byte-for-byte alone.
+
+    ``before_moves(paths, say)`` is asked once before the first file moves, with
+    the files that will (``core.library.server_look``). Anything but ``None``
+    says it waited, and the album is planned again, because minutes may have
+    passed. ``status`` is ``stopped`` when the server went down during that
+    wait: nothing has moved yet, and the queue keeps the album.
 
     Returns ``{status, source, total, moved, skipped, failed, errors}``.
     """
@@ -1013,11 +1029,23 @@ def reorganize_album_rename_only(
         except Exception as e:
             logger.debug("[Reorganize/rename] progress emit failed: %s", e)
 
-    preview = preview_fn(
-        album_id=album_id, db=db, transfer_dir=transfer_dir,
-        resolve_file_path_fn=resolve_file_path_fn,
-        build_final_path_fn=build_final_path_fn,
-    )
+    def _plan() -> dict:
+        return preview_fn(
+            album_id=album_id, db=db, transfer_dir=transfer_dir,
+            resolve_file_path_fn=resolve_file_path_fn,
+            build_final_path_fn=build_final_path_fn,
+        )
+
+    preview = _plan()
+    if before_moves is not None and preview.get('success'):
+        going = [f['current_path_abs'] for t in preview.get('tracks', []) if _will_move(t)
+                 for f in (t, *t.get('sibling_files', []))]
+        if going and before_moves(going, lambda words: _emit(current_track=words)) is not None:
+            if stop_check and stop_check():
+                summary['status'] = 'stopped'
+                return summary
+            _emit(current_track=None)
+            preview = _plan()
     summary['source'] = preview.get('source')
     if not preview.get('success'):
         summary['status'] = preview.get('status', 'error')
@@ -1042,9 +1070,7 @@ def reorganize_album_rename_only(
         # to the mover fails on os.rename — but only AFTER os.makedirs has built the
         # destination tree, so an unresolvable track used to litter the library with
         # empty folders, which is exactly what the preview avoids with create_dirs=False.
-        if (not t.get('matched') or t.get('unchanged')
-                or t.get('collision') or not t.get('new_path_abs')
-                or not t.get('current_path_abs')):
+        if not _will_move(t):
             summary['skipped'] += 1
             _emit(skipped=summary['skipped'])
             continue

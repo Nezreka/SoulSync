@@ -139,7 +139,7 @@ def fill_known_blanks(database, file_ids, config=None) -> int:
             return 0
         from core.library2.retag import write_tags
         stats = write_tags(database, tracks, embed_cover=False, protect_hand_tagged=True,
-                           file_ids=list(file_ids),
+                           file_ids=list(file_ids), new_files=True,
                            options={'mode': 'fill_missing', 'cover_art': 'skip', 'lyrics': 'skip',
                                     'fields': list(IMPORT_FILL_FIELDS)})
         if stats.get('failed'):

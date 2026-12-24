@@ -3637,10 +3637,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             db = get_database()
             try:
                 def _progress(current, total):
-                    _job_registry.update(job_id, current=current, total=total)
+                    _job_registry.update(job_id, current=current, total=total, waiting=None)
                 with locks.user_action(), locks.doing("Edition retag"):
-                    result = edition_retag.apply(db, album_id, release_token_=release_token,
-                                                 tokens=tokens, progress=_progress)
+                    result = edition_retag.apply(
+                        db, album_id, release_token_=release_token, tokens=tokens, progress=_progress,
+                        say=lambda words: _job_registry.update(job_id, waiting=words))
                 if sync_to_server and result.get("track_ids"):
                     from core.library2.server_tag_sync import sync_tracks_to_server
                     result["server_sync"] = sync_tracks_to_server(db, result["track_ids"])
@@ -4235,8 +4236,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     def _run():
                         db = get_database()
                         try:
-                            def _progress(_stage, current, total):
-                                _job_registry.update(job_id, current=current, total=total)
+                            def _progress(stage, current, total):
+                                _job_registry.update(job_id, current=current, total=total,
+                                                     waiting=None if stage == "retag" else stage)
                             # the cover only: without options this took the
                             # Write Tags path and rewrote every text tag of
                             # every track for a cover pick
@@ -7562,8 +7564,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         def _run():
             db = get_database()
             try:
-                def _progress(_stage, current, total):
-                    _job_registry.update(job_id, current=current, total=total)
+                def _progress(stage, current, total):
+                    _job_registry.update(job_id, current=current, total=total,
+                                         waiting=None if stage == "retag" else stage)
                 stats = retag.write_tags(db, track_ids,
                                          embed_cover=embed_cover,
                                          overwrite_manual=overwrite_manual,

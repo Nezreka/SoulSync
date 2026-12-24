@@ -274,6 +274,7 @@ def build_runner(
                 'total': 0, 'moved': 0, 'skipped': 0, 'failed': 0,
                 'errors': [{'error': 'Reorganize unavailable (no path builder)'}],
             }
+        from core.library import server_look
         from core.library2.reorganize_bridge import catalogue_preview_fn
 
         return reorganize_album_rename_only(
@@ -290,6 +291,10 @@ def build_runner(
             # call, no source-id requirement, and the filename matches what the
             # Library page shows because both read the same override layer.
             preview_fn=_only_tracks(catalogue_preview_fn, getattr(item, 'track_ids', None)),
+            # #2978: a file whose tags just changed and that moves too is a new
+            # song to Navidrome: it gets to see the tags first
+            before_moves=lambda paths, say: server_look.before_move(
+                paths, say=say, stop=is_shutting_down_fn),
         )
 
     return runner

@@ -2037,6 +2037,25 @@ describe('the background bulk run', () => {
     );
   });
 
+  it('says what a running fix waits for (#2978)', async () => {
+    routes({
+      [GROUPS]: { groups: [group()] },
+      [TYPES]: { types: [typeInfo()] },
+      '/api/repair/bulk-fix/status': {
+        running: true,
+        done: 4,
+        total: 9,
+        waiting: 'Waiting for Navidrome to read the new tags',
+      },
+    });
+    renderSurface();
+    await waitFor(() =>
+      expect(document.getElementById('repair-bulk-count')?.textContent).toBe(
+        'Fixing 4 / 9… Waiting for Navidrome to read the new tags.',
+      ),
+    );
+  });
+
   it('shows the run bar with no group open — a run is surface-level', async () => {
     routes({
       [GROUPS]: { groups: [group()] },

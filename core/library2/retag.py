@@ -1063,8 +1063,9 @@ def _change_record(file, diff, written, before, after, cover):
 def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                        protect_hand_tagged=False, overwrite_manual=None,
                        progress=None, lyrics_value=None, legacy=False, record_changes=False,
-                       file_is_the_track=False):
+                       file_is_the_track=False, new_files=False):
     """Policy adapter around effective metadata, diff and the partial writer."""
+    from core.library import server_look
     from core.library2.paths import resolve_lib2_path
     from core.library2.tag_cache import read_tag_snapshot
     from core.metadata.common import get_file_lock
@@ -1133,6 +1134,11 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             # counted apart, like a lock: a caller can say why
                             stats['hand_tagged'] = stats.get('hand_tagged', 0) + 1
                             continue
+                    # #2978: a file that just moved: Navidrome finds it at its
+                    # new place first, then it follows the new tags as well
+                    if not new_files:
+                        server_look.before_tags([path], say=progress and (
+                            lambda words, at=i: progress(words, at, len(rows))))
                     # Reorganize's mover holds the same lock: a move of this
                     # file finishes first, or waits until the write is done
                     with get_file_lock(path):
@@ -1310,7 +1316,7 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                force_cover: bool = False, overwrite_manual: Any = None,
                progress=None, file_ids=None, protect_hand_tagged: bool = True,
                options=None, lyrics_value=None, record_changes: bool = False,
-               file_is_the_track: bool = False) -> Dict[str, Any]:
+               file_is_the_track: bool = False, new_files: bool = False) -> Dict[str, Any]:
     """Write lib2 DB metadata into the files' tags.
 
     ``overwrite_manual`` releases fields a person set by hand back to the
@@ -1329,6 +1335,10 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
     cover gets (re-)embedded even when no text field changed — ``build_tag_diff``
     only compares text fields (docs §"A1"), so a cover-only change would
     otherwise be silently skipped forever.
+
+    ``new_files``: an import just brought these, no media server knows them
+    yet. ``progress(stage, current, total)`` says ``retag`` for a file being
+    written, and what it waits for otherwise.
     """
     from core.metadata.common import get_config_manager
     policy = retag_options(options)
@@ -1341,7 +1351,7 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                               overwrite_manual=overwrite_manual, progress=progress,
                               lyrics_value=lyrics_value, legacy=options is None,
                               record_changes=record_changes,
-                              file_is_the_track=file_is_the_track)
+                              file_is_the_track=file_is_the_track, new_files=new_files)
 
 
 def write_approved(database, track_ids: List[int], fields: List[str], *,

@@ -185,6 +185,9 @@ export interface BulkFixStatus {
   /** the one type the run was scoped to, when it was */
   finding_type?: string | null;
   stopped?: boolean;
+  /** what it waits for right now ("Waiting for Navidrome to read the new
+   *  tags"), null while it works */
+  waiting?: string | null;
   error?: string | null;
   note?: string | null;
   errors?: Array<{ error: string }> | null;
