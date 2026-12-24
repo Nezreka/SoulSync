@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import { ALL_PODCAST_CATEGORIES } from './podcast-categories';
 import styles from './podcasts-page.module.css';
@@ -16,9 +17,10 @@ export function PodcastCategoryModal({
   onSelectCategory,
   onClose,
 }: PodcastCategoryModalProps) {
+  const { t, i18n } = useTranslation();
   const [filterQuery, setFilterQuery] = useState('');
 
-  // Filter categories by query
+  // Filter categories by query (and by the language the labels are in)
   const filteredCategories = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
     if (!q) return ALL_PODCAST_CATEGORIES;
@@ -28,7 +30,7 @@ export function PodcastCategoryModal({
         c.description.toLowerCase().includes(q) ||
         c.id.toLowerCase().includes(q),
     );
-  }, [filterQuery]);
+  }, [filterQuery, i18n.language]);
 
   return (
     <DialogFrame
@@ -38,22 +40,28 @@ export function PodcastCategoryModal({
       }}
       viewportClassName={styles.categoryModalOverlay}
       className={styles.categoryModalDialog}
-      aria-label="Explore All Categories"
+      aria-label={t('podcasts.categoryModal.title', { defaultValue: 'Explore All Categories' })}
     >
       {/* Header */}
       <div className={styles.categoryModalHeader}>
         <div className={styles.categoryModalTitleRow}>
           <div>
-            <h2 className={styles.categoryModalTitle}>Explore All Categories</h2>
+            <h2 className={styles.categoryModalTitle}>
+              {t('podcasts.categoryModal.title', { defaultValue: 'Explore All Categories' })}
+            </h2>
             <p className={styles.categoryModalSubtitle}>
-              Discover curated podcasts, top charts, and featured shows by genre
+              {t('podcasts.categoryModal.subtitle', {
+                defaultValue: 'Discover curated podcasts, top charts, and featured shows by genre',
+              })}
             </p>
           </div>
           <button
             type="button"
             className={styles.showNotesCloseBtn}
             onClick={onClose}
-            aria-label="Close categories explorer"
+            aria-label={t('podcasts.categoryModal.close', {
+              defaultValue: 'Close categories explorer',
+            })}
           >
             ✕
           </button>
@@ -78,7 +86,9 @@ export function PodcastCategoryModal({
           <input
             type="text"
             className={styles.categorySearchInput}
-            placeholder="Search 20 categories (e.g. sports, health, gaming, film)..."
+            placeholder={t('podcasts.categoryModal.placeholder', {
+              defaultValue: 'Search 20 categories (e.g. sports, health, gaming, film)...',
+            })}
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
             autoFocus
@@ -88,7 +98,7 @@ export function PodcastCategoryModal({
               type="button"
               className={styles.categorySearchClear}
               onClick={() => setFilterQuery('')}
-              aria-label="Clear filter"
+              aria-label={t('podcasts.categoryModal.clearFilter', { defaultValue: 'Clear filter' })}
             >
               ✕
             </button>
@@ -126,7 +136,11 @@ export function PodcastCategoryModal({
                 />
                 <div className={styles.categoryCardTop}>
                   <span className={styles.categoryCardIcon}>{cat.icon}</span>
-                  {isSelected && <span className={styles.categorySelectedTag}>Active</span>}
+                  {isSelected && (
+                    <span className={styles.categorySelectedTag}>
+                      {t('podcasts.categoryModal.active', { defaultValue: 'Active' })}
+                    </span>
+                  )}
                 </div>
                 <h3 className={styles.categoryCardName}>{cat.label}</h3>
                 <p className={styles.categoryCardDesc}>{cat.description}</p>
@@ -137,7 +151,12 @@ export function PodcastCategoryModal({
 
         {filteredCategories.length === 0 && (
           <div className={styles.emptyContainer} style={{ padding: '40px 0' }}>
-            <p>No categories match "{filterQuery}".</p>
+            <p>
+              {t('podcasts.categoryModal.noMatch', {
+                query: filterQuery,
+                defaultValue: 'No categories match "{{query}}".',
+              })}
+            </p>
           </div>
         )}
       </div>

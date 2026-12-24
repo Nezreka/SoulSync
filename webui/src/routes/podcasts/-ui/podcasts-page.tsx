@@ -1,9 +1,12 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { PodcastShowSummary } from '../-podcasts.types';
 
 import { fetchFeaturedPodcasts, searchPodcasts } from '../-podcasts.api';
+import { findPodcastCategory } from './podcast-categories';
 import { PodcastCategoryModal } from './podcast-category-modal';
 import { PodcastCategoryPills } from './podcast-category-pills';
 import { usePodcastContext } from './podcast-context';
@@ -21,6 +24,7 @@ import { PodcastSpotlight } from './podcast-spotlight';
  */
 export function PodcastsBrowsePage() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const { downloadsCount, refreshWatchlist } = usePodcastContext();
 
   // Search & Category state
@@ -34,6 +38,13 @@ export function PodcastsBrowsePage() {
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [isRssModalOpen, setIsRssModalOpen] = useState(false);
   const [isOpmlModalOpen, setIsOpmlModalOpen] = useState(false);
+
+  const selectedCategoryTitle =
+    findPodcastCategory(selectedCategory)?.title ??
+    t('podcasts.grid.categoryTitle', {
+      category: selectedCategory,
+      defaultValue: '{{category}} Podcasts',
+    });
 
   // Debounce search input
   useEffect(() => {
@@ -146,14 +157,14 @@ export function PodcastsBrowsePage() {
 
       {debouncedQuery ? (
         <PodcastGrid
-          title={`Search Results for "${debouncedQuery}"`}
+          searchQuery={debouncedQuery}
           shows={searchResults}
           isLoading={isSearching}
           onSelectShow={handleSelectShow}
         />
       ) : (
         <PodcastGrid
-          title={`${selectedCategory} Podcasts`}
+          title={selectedCategoryTitle}
           shows={featuredShows}
           isLoading={isLoadingFeatured}
           onSelectShow={handleSelectShow}

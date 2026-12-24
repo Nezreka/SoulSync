@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import { ALL_PODCAST_CATEGORIES, POPULAR_PILL_CATEGORIES } from './podcast-categories';
 import styles from './podcasts-page.module.css';
 
@@ -12,6 +14,10 @@ export function PodcastCategoryPills({
   onSelectCategory,
   onOpenCategoryModal,
 }: PodcastCategoryPillsProps) {
+  const { t } = useTranslation();
+  const allCategoriesLabel = t('podcasts.pills.allCategories', {
+    defaultValue: 'All Categories (20)',
+  });
   // Check if active category is outside the standard popular pills
   const isInPopular = POPULAR_PILL_CATEGORIES.some(
     (c) => c.id.toLowerCase() === selectedCategory.toLowerCase(),
@@ -24,7 +30,7 @@ export function PodcastCategoryPills({
     <div
       className={`pgf-pills ${styles.categoryPills}`}
       role="tablist"
-      aria-label="Podcast categories"
+      aria-label={t('podcasts.pills.aria', { defaultValue: 'Podcast categories' })}
     >
       {POPULAR_PILL_CATEGORIES.map((cat) => {
         const isActive = selectedCategory.toLowerCase() === cat.id.toLowerCase();
@@ -62,11 +68,13 @@ export function PodcastCategoryPills({
         type="button"
         className={`pgf-pill ${styles.categoryPill}`}
         onClick={onOpenCategoryModal}
-        title="Explore all 20 podcast categories"
-        aria-label="All Categories (20)"
+        title={t('podcasts.pills.exploreAll', {
+          defaultValue: 'Explore all 20 podcast categories',
+        })}
+        aria-label={allCategoriesLabel}
       >
         <span style={{ marginRight: 4 }}>🗂️</span>
-        <span>All Categories (20)</span>
+        <span>{allCategoriesLabel}</span>
       </button>
     </div>
   );
