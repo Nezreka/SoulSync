@@ -341,11 +341,11 @@ def _truthy(value) -> bool:
 
 def _requested_out():
     """what a converted picture becomes for this request: ('hevc', shows
-    hdr) or None (H.264). playable decides it from what the device says it
-    decodes (its hardware ``codecs``) and puts it in the converter's address
-    as ``vout=hevc`` (and ``hdr=1``), so the converter and its HLS segments
-    make what playable promised. an address without vout is H.264, as it
-    always was"""
+    hdr, takes 4K) or None (H.264). playable decides it from what the device
+    says it decodes (its hardware ``codecs``, ``dec_h``) and puts it in the
+    converter's address as ``vout=hevc`` (and ``hdr=1``, ``vh=1080``), so the
+    converter and its HLS segments make what playable promised. an address
+    without vout is H.264, as it always was"""
     from flask import has_request_context
     if not has_request_context():
         return None
@@ -355,7 +355,7 @@ def _requested_out():
     if said is not None:
         return said if said[0] == "hevc" else None
     if request.args.get("vout") == "hevc":
-        return ("hevc", _truthy(request.args.get("hdr")))
+        return ("hevc", _truthy(request.args.get("hdr")), request.args.get("vh") != "1080")
     return None
 
 
@@ -363,7 +363,9 @@ def _playable_out():
     """playable's own decision: HEVC for a device whose decoders take it"""
     from core.player import auto_quality as AQ
     caps = AQ.Caps.from_args(request.args)
-    return ("hevc", caps.hdr) if "hevc" in caps.codecs else ("h264", False)
+    # a device that stops at 1080p isn't sent the 4K a conversion could make
+    tall = not caps.decode_height or caps.decode_height > 1080 + 40
+    return ("hevc", caps.hdr, tall) if "hevc" in caps.codecs else ("h264", False, False)
 
 
 def _out_query(p) -> str:
@@ -373,7 +375,7 @@ def _out_query(p) -> str:
     if made is None or getattr(made, "out_codec", "h264") != "hevc":
         return ""
     out = _requested_out()
-    return "&vout=hevc" + ("&hdr=1" if out and out[1] else "")
+    return "&vout=hevc" + ("&hdr=1" if out and out[1] else "") + ("" if not out or out[2] else "&vh=1080")
 
 
 def _pace_key(enc_key, codec, hdr, height):
@@ -499,7 +501,7 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
         if hevc:
             from core.player import pace
             key = _pace_key(enc_key, vcodec, info.get("dynamic_range"), info.get("height"))
-            uhd = not pace.too_slow(key)
+            uhd = out[2] and not pace.too_slow(key)
     # the tone map gate, asked once here so the plan's tonemap means the
     # mapping will really run (has_filter keeps the answer per ffmpeg).
     # no ffmpeg at all: nothing converts anyway, so the plan keeps the
@@ -902,7 +904,10 @@ def _auto_choice(item_type, item_id, part):
         return choice, None
     if rule == "ask" and not choice.loses_quality:
         return choice, None
-    can_try = AQ._norm(choice.version.get("video_codec")) in caps.codecs
+    # Dolby Vision with nothing else in it is converted whatever was picked
+    # (its colors are wrong otherwise), so there's no original to try
+    dolby_only = AQ.is_dv_only(choice.version.get("dynamic_range")) and not (caps.codecs & {"dv", "dovi"})
+    can_try = AQ._norm(choice.version.get("video_codec")) in caps.codecs and not dolby_only
     if said == "original" and can_try:
         return AQ.Choice(choice.version, "original", False, "played as it is, as asked"), None
     options = [] if rule == "never" else ["convert"]
@@ -1425,7 +1430,7 @@ def _cast_plan(source, *, audio: int = 0, burn=None, delay_ms: int = 0, cast_dec
         ch = max(2, min(6, int(eff_decl.get("ch") or 6)))
         prev_vout = getattr(g, "video_out", None) if has_request_context() else None
         if has_request_context() and "hevc" in vids:
-            g.video_out = ("hevc", bool(eff_decl.get("h")))
+            g.video_out = ("hevc", bool(eff_decl.get("h")), True)
         try:
             return _plan_for(replace(source, private=private), "original",
                              audio=audio, burn=burn, delay_ms=delay_ms,

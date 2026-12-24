@@ -403,6 +403,26 @@ def test_the_converter_makes_hevc_only_when_its_address_says_so(hevc_server):
         assert PS._plan_for(_source(), "original").out_codec == "h264"
 
 
+def test_a_device_that_stops_at_1080p_gets_no_4k_conversion(hevc_server):
+    from flask import Flask
+    PS = hevc_server
+    app = Flask(__name__)
+    with app.test_request_context("/x?q=original&max_h=1080&dec_h=1080&hdr=0" + DECLARED):
+        PS.g.video_out = PS._playable_out()
+        p = PS._plan_for(_source(hdr="DV"), "original")
+        assert (p.out_codec, p.height) == ("hevc", 1080)
+        said = PS._out_query(p)
+        assert said == "&vout=hevc&vh=1080", "the converter's address carries it"
+    with app.test_request_context("/x?q=original" + said + DECLARED):
+        assert PS._plan_for(_source(hdr="DV"), "original").height == 1080, "and the converter keeps to it"
+    # one that takes 4k, or doesn't say, gets it as before
+    for more in ("&dec_h=2160", ""):
+        with app.test_request_context("/x?q=original&max_h=1080" + more + DECLARED):
+            PS.g.video_out = PS._playable_out()
+            p = PS._plan_for(_source(hdr="DV"), "original")
+            assert p.height == 2160 and "vh=" not in PS._out_query(p)
+
+
 def test_a_copied_hevc_picture_stays_hevc_where_copying_stops(hevc_server):
     """the stream changed to H.264 in the middle and a roku's picture stood
     still for eight seconds; an HDR one also lost its HDR there"""
