@@ -17,6 +17,7 @@ from tests.games.test_games_profiles_and_onboarding import _make_games_app
 
 
 def _session(lib, game_id: int, sid: str, host: int, driver: int | None = None) -> None:
+    assert lib.sessions  # this server's own: one from before it started is over
     with lib.db.connect() as conn:
         conn.execute(
             "INSERT INTO game_sessions (id, game_id, system_code, core_id, core_version_hash, "

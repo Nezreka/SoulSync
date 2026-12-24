@@ -54,6 +54,65 @@ describe('a refused game start keeps the server’s reasons', () => {
   });
 });
 
+describe('a game that stopped because the server did', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const starting = () =>
+    HttpResponse.json(
+      { error: 'SoulSync is starting' },
+      { status: 503, headers: { 'Retry-After': '2' } },
+    );
+  const answers = (...all: Array<() => Response>) => {
+    vi.useFakeTimers();
+    const fetches = vi.fn(async () => (all.length > 1 ? all.shift()! : all[0])());
+    vi.stubGlobal('fetch', fetches);
+    return fetches;
+  };
+  const gone = () => {
+    throw new TypeError('Failed to fetch');
+  };
+
+  const proxy = (status: number) => () => new Response('<html>Bad Gateway</html>', { status });
+  const started = () => HttpResponse.json({ session: { id: 'b' } });
+
+  it('starts again once the server is back, with one press', async () => {
+    const fetches = answers(gone, proxy(502), starting, started);
+    const got = startGameSession({ game_id: 1 }, { again: true });
+    await vi.advanceTimersByTimeAsync(6100);
+    expect((await got).session.id).toBe('b');
+    expect(fetches).toHaveBeenCalledTimes(4);
+  });
+
+  it("a proxy that doesn't wait as long as the start takes isn't its end", async () => {
+    answers(proxy(504), started);
+    const got = startGameSession({ game_id: 1 });
+    await vi.advanceTimersByTimeAsync(2100);
+    expect((await got).session.id).toBe('b');
+  });
+
+  it('a server that never comes back, or says no, is no server to wait for', async () => {
+    const failed = vi.fn();
+    answers(gone);
+    void startGameSession({ game_id: 1 }, { again: true }).catch(failed);
+    await vi.advanceTimersByTimeAsync(55_000);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(failed).toHaveBeenCalledTimes(1);
+
+    const refused = answers(() =>
+      HttpResponse.json({ error: 'no', code: 'host_failed' }, { status: 503 }),
+    );
+    await expect(startGameSession({ game_id: 1 }, { again: true })).rejects.toThrow('no');
+    // and a first start says so at once
+    answers(gone);
+    await expect(startGameSession({ game_id: 1 })).rejects.toThrow();
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('a game call gets the time the server takes', () => {
   afterEach(() => {
     vi.useRealTimers();

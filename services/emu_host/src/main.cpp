@@ -4506,6 +4506,24 @@ static std::vector<std::string> utf8_args(int argc, char **argv) {
     return {argv, argv + argc};
 }
 
+// a core that never finishes unloading (Dolphin: its threads don't stop) kept
+// the host alive for good. the game's save is written before the unload, so
+// past 8 s the host just ends
+static void end_in_8s() {
+    std::thread([]() {
+        std::this_thread::sleep_for(std::chrono::seconds(8));
+        std::cerr << "[emu-host] the core didn't finish unloading in 8 s: ending" << std::endl;
+        std::cout << json({{"ok", true}, {"stopped", true}, {"forced", true}}).dump() << std::endl;
+        std::cout.flush();
+#ifdef _WIN32
+        // not _Exit: on Windows that runs every DLL's detach, and
+        // Dolphin's hangs there too
+        TerminateProcess(GetCurrentProcess(), 0);
+#endif
+        std::_Exit(0);
+    }).detach();
+}
+
 int main(int raw_argc, char **raw_argv) {
     const std::vector<std::string> argv = utf8_args(raw_argc, raw_argv);
     const int argc = static_cast<int>(argv.size());
@@ -4609,6 +4627,7 @@ int main(int raw_argc, char **raw_argv) {
 
     // NDJSON-RPC control loop over stdin/stdout (control plane only; frames stay in-process).
     std::string line;
+    bool stopped = false;
     while (std::getline(std::cin, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
@@ -4624,22 +4643,9 @@ int main(int raw_argc, char **raw_argv) {
         try {
         std::string cmd = req.value("cmd", "");
         if (cmd == "stop") {
-            // a core that never finishes unloading (Dolphin: its threads don't
-            // stop) kept the host alive for good. the game's save is written
-            // before the unload, so past 8 s the host just ends
-            std::thread([]() {
-                std::this_thread::sleep_for(std::chrono::seconds(8));
-                std::cerr << "[emu-host] the core didn't finish unloading in 8 s: ending" << std::endl;
-                std::cout << json({{"ok", true}, {"stopped", true}, {"forced", true}}).dump() << std::endl;
-                std::cout.flush();
-#ifdef _WIN32
-                // not _Exit: on Windows that runs every DLL's detach, and
-                // Dolphin's hangs there too
-                TerminateProcess(GetCurrentProcess(), 0);
-#endif
-                std::_Exit(0);
-            }).detach();
+            end_in_8s();
             session.stop();
+            stopped = true;
             std::cout << json({{"ok", true}, {"stopped", true}}).dump() << std::endl;
             break;
         } else if (cmd == "stats") {
@@ -4720,6 +4726,8 @@ int main(int raw_argc, char **raw_argv) {
             std::cout << json({{"ok", false}, {"error", std::string("bad request: ") + ex.what()}}).dump() << std::endl;
         }
     }
+    // told to stop, or the server is gone (stdin ended)
+    if (!stopped) end_in_8s();
     session.stop();
     return 0;
 }

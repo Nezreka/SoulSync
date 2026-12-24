@@ -64,12 +64,15 @@ class Peer {
 }
 const shown: Array<(now: number, meta: object) => void> = [];
 
+const hungUp = vi.fn(async () => true);
+
 function Page({ id = 'one' }: { id?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const s = useGamesWebRtc({
     sessionId: id,
     handoffEpoch: 1,
     videoRef,
+    onHungUp: hungUp,
     takeSeat: async () => 2,
   });
   return (
@@ -211,6 +214,8 @@ it("believes a server that says the game is over, or someone else's", async () =
 it("doesn't fight another screen for the game", async () => {
   await playing();
   act(() => last().channel.onclose?.());
+  // a server that's restarting is only there for a moment to say so
+  expect(hungUp).toHaveBeenCalledTimes(1);
   await pass(5000);
   expect(says()).toMatch(/^error\|This stream was closed/);
   await pass(60_000);
@@ -218,6 +223,22 @@ it("doesn't fight another screen for the game", async () => {
   act(() => screen.getByRole('button', { name: 'Try again' }).click());
   await pass(1);
   expect(Peer.all).toHaveLength(2);
+});
+
+it('waits for a server that went away, and hears why', async () => {
+  // "The game may be open on another screen.", while SoulSync was restarting
+  await playing();
+  hungUp.mockResolvedValueOnce(false);
+  api.config.mockRejectedValue(new TypeError('Failed to fetch'));
+  act(() => last().channel.onclose?.());
+  await pass(20_000);
+  expect(says()).toBe('reconnecting|');
+  api.config.mockResolvedValue({
+    native_host: false,
+    unavailable_reason: 'SoulSync was restarted while you were playing.',
+  });
+  await pass(15_000);
+  expect(says()).toBe('simulator|SoulSync was restarted while you were playing.');
 });
 
 it.each([

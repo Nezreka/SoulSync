@@ -101,6 +101,7 @@ class GamesLibrary:
         self._cores: GamesCoreManager | None = None
         self._saves: GamesSaveManager | None = None
         self._sessions: GamesSessionManager | None = None
+        self._making_sessions = threading.Lock()
         self._remote_hosts = None
         self._file_candidate_cache: dict[str, dict] = {}
         self._download_meta_attempted: set[int] = set()
@@ -1850,9 +1851,12 @@ class GamesLibrary:
 
     @property
     def sessions(self) -> GamesSessionManager:
-        if self._sessions is None:
-            self._sessions = GamesSessionManager(self.db, self.settings, self.cores, self.saves)
-        return self._sessions
+        # one for all: with two, a game started on the one that's let go had a
+        # host nobody could find any more
+        with self._making_sessions:
+            if self._sessions is None:
+                self._sessions = GamesSessionManager(self.db, self.settings, self.cores, self.saves)
+            return self._sessions
 
     def bios_checklist(self) -> dict:
         return full_bios_checklist(self.settings)

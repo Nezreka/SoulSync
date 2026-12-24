@@ -140,7 +140,10 @@ function PlayerGamePlayPage() {
     startedForGame.current = gameId;
     setStarting(true);
     setStartError(null);
-    void startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true })
+    void startGameSession(
+      { game_id: gameId, client_kind: 'desktop', instant_resume: true },
+      { again: launchNonce > 0 },
+    )
       .then((res) => {
         setSessionId(res.session.id);
         if (res.toast) setBannerMsg(res.toast);
@@ -220,6 +223,7 @@ function PlayerGamePlayPage() {
     gamepadIndex: selectedIndex,
     disableRetroKeyboard: typeInGame || (isPcRemote && pcKeyboardOn),
     onInputPress: () => latencyFlashRef.current(),
+    onHungUp: async () => !(await sessionQ.refetch()).isError,
     takeSeat,
     freeSeat,
     videoRef,
@@ -810,15 +814,6 @@ function PlayerGamePlayPage() {
           <LatencyTestMarker active={latencyTestOn} flashing={flashing} flashCount={flashCount} />
           {!picture ? (
             <div className={st.viewportPlaceholder}>
-              {crashed && !remote ? (
-                <button type="button" className={k.btnPrimary} onClick={startAgain} data-nav>
-                  Start it again
-                </button>
-              ) : retry ? (
-                <button type="button" className={k.btnPrimary} onClick={retry.run} data-nav>
-                  {retry.label}
-                </button>
-              ) : null}
               <GameStageMessage
                 state={crashed ? 'simulator' : streamState}
                 unavailable={crashed ? 'host_failed' : unavailable}
@@ -830,6 +825,15 @@ function PlayerGamePlayPage() {
                 }
                 settingsHref={appURL('/settings?media=games&tab=library&view=emulation')}
               />
+              {crashed && !remote ? (
+                <button type="button" className={k.btnPrimary} onClick={startAgain} data-nav>
+                  Start it again
+                </button>
+              ) : retry ? (
+                <button type="button" className={k.btnPrimary} onClick={retry.run} data-nav>
+                  {retry.label}
+                </button>
+              ) : null}
             </div>
           ) : null}
 
@@ -869,7 +873,7 @@ function PlayerGamePlayPage() {
             shown={controlsShown}
             atTop={isPcRemote}
             reconnecting={streamState === 'reconnecting'}
-            linkQuality={streamState === 'live' ? linkQuality : 'good'}
+            linkQuality={picture && streamState === 'live' ? linkQuality : 'good'}
             paused={paused && picture}
             onResume={remote ? undefined : () => resumeMut.mutate()}
             resuming={resumeMut.isPending}
@@ -914,7 +918,7 @@ function PlayerGamePlayPage() {
               placeholder="Reply to watchers…"
             />
 
-            {!remote && !remotePlay && (
+            {!remote && !remotePlay && !crashed && (
               <section className={st.drawerCard} aria-label="Quick save states">
                 <div className={st.drawerTitle}>
                   <span>Quick save states</span>
@@ -980,7 +984,7 @@ function PlayerGamePlayPage() {
               </section>
             )}
 
-            {!remote && !remotePlay && sess ? (
+            {!remote && !remotePlay && !crashed && sess ? (
               <section className={st.drawerCard} aria-label="Handoff and co-op">
                 <div className={st.drawerTitle}>
                   <span>Handoff &amp; Co-op</span>

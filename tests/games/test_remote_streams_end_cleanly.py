@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import threading
 import time
 
 import pytest
 
+from core import child_processes
 from core.games import bridge_install as BI
 from core.games import moonlight_protocol as ML
 from core.games import remote_hosts as RH
@@ -94,6 +96,8 @@ def test_the_streams_keys_are_never_on_the_command_line(pc):
     assert "--secrets-stdin" not in argv and argv[argv.index("--rikey") + 1] == "aa" * 16
     assert argv[argv.index("--rikeyid") + 1] == "77" and "--rtsp-url" in argv
     assert started[-1].stdin.getvalue() == "" and started[-1].kw["encoding"] == "utf-8"
+    # one that hangs when its server is killed ends with the next (#2980)
+    assert started[-1].kw["env"][child_processes.SERVER] == str(os.getpid())
 
 
 def test_a_stream_that_ended_by_itself_isnt_listed_and_says_why(pc, monkeypatch):

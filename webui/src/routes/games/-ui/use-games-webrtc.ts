@@ -240,6 +240,7 @@ export function useGamesWebRtc({
   gamepadOverrides,
   disableRetroKeyboard = false,
   onInputPress,
+  onHungUp,
   takeSeat,
   freeSeat,
   videoRef,
@@ -258,6 +259,8 @@ export function useGamesWebRtc({
   disableRetroKeyboard?: boolean;
   /** Fired synchronously on any button rising edge (used by 240 fps Latency Test flash marker). */
   onInputPress?: () => void;
+  /** The server closed the stream: the page asks what happened. False when nobody answered. */
+  onHungUp?: () => Promise<boolean>;
   /** Another controller here pressed something: its player slot, or null to share player 1's. */
   takeSeat?: (taken: number[]) => Promise<number | null>;
   /** The controller of that slot is gone. */
@@ -279,6 +282,8 @@ export function useGamesWebRtc({
 
   const dcRef = useRef<RTCDataChannel | null>(null);
   const dualSenseRef = useRef<DualSenseHidSession | null>(null);
+  const onHungUpRef = useRef(onHungUp);
+  onHungUpRef.current = onHungUp;
   const onInputPressRef = useRef(onInputPress);
   onInputPressRef.current = onInputPress;
   const seatsRef = useRef({ takeSeat, freeSeat });
@@ -725,13 +730,18 @@ export function useGamesWebRtc({
           if (stale()) return;
           stopAllRumble();
           // closed by the server, not lost: the game was opened on another
-          // screen, or it ended (the page hears that by itself). taking it
-          // back unasked would have the two screens fight over it
+          // screen, or it ended. taking it back unasked would have the two
+          // screens fight over it
           window.clearTimeout(linkTimer);
           linkTimer = window.setTimeout(
             () => giveUp('This stream was closed. The game may be open on another screen.'),
             CLOSED_FOR_MS,
           );
+          // the page asks at once: a server that's restarting can only say so
+          // for a moment, or not at all. then it says it once it's back
+          void onHungUpRef.current?.().then((answered) => {
+            if (!answered && !stale()) lost();
+          });
         };
         channel.onmessage = (ev) => {
           if (typeof ev.data !== 'string' || stale()) return;

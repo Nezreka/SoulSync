@@ -55,9 +55,11 @@ def test_they_go_from_a_library_that_was_cleaned_before(tmp_path):
         for file in (left, tmp_path / "gone.state", small, away):
             _state(conn, gid, file)
         conn.execute("ALTER TABLE game_save_states DROP COLUMN save_sha256")
+        conn.execute("ALTER TABLE game_sessions DROP COLUMN stopped")
         conn.execute("PRAGMA user_version = 24")
         conn.commit()
     games_database._initialized_paths.discard(str(path.resolve()))
     with GamesDatabase(str(path)).connect() as conn:
         kept = [tuple(r) for r in conn.execute("SELECT state_path, save_sha256 FROM game_save_states ORDER BY id")]
+        conn.execute("SELECT stopped FROM game_sessions")
     assert kept == [(str(small), None), (str(away), None)] and not left.exists() and small.exists()
