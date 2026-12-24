@@ -137,7 +137,10 @@ A new build of an emulator now and then breaks a game the one before played fine
 
 - **Stream quality:** 720p, 1080p (the default) or 1440p. The bandwidth follows: 8, 15 or 25 Mbps.
 - **Enhanced 3D graphics:** 3D games draw sharper than the console did, matched to the stream (a PS2 game at twice its resolution for 1080p), and PlayStation polygons stop wobbling. Off draws them at the console's own resolution.
+- **PC streaming picture:** the largest picture a gaming PC sends. Automatic matches the screen you play on, up to 4K at home and 1080p over the internet. Pick a smaller one for an older graphics card or slow Wi-Fi.
 - **PC streaming frame rate:** 60 a second, or up to 90 or 120 for a gaming PC on a fast screen. A screen that shows fewer gets fewer.
+- **HDR in PC and PS5 streaming:** on to begin with, for screens that show HDR and games that have it. Any other screen gets the normal picture.
+- **Surround sound from a PC:** 5.1 or 7.1 where you play through a receiver or a soundbar, stereo everywhere else.
 - **Console start-up intro:** the PlayStation logo or the PS2 towers play before the game, as on the real console. The first time a PS2 starts it asks for a language once, like a new console. Off goes straight to the game.
 
 A game waits at its first frame until you're watching, so nothing (the intro included) plays before your screen is ready.
@@ -226,12 +229,22 @@ Each game you play is a **session** on the server.
 ## Setting it up
 
 ::: steps
-1. In **Settings → Games → Remote play**, install the remote bridge.
+1. In **Settings → Library → Emulation & BIOS**, under **Remote play**, install the remote bridge.
 2. Turn on Remote Play on the PlayStation, or run Sunshine or Apollo on the PC. Then press **Find consoles and PCs** and add yours.
 3. Press **Pair** and follow the steps on the card. A PlayStation shows 8 digits and needs your PSN account ID (a long number, not your name). A PC takes a 4 digit PIN you make up and enter on its own page too.
 :::
 
-It then shows on the Games page and in the apps, with what it's doing now: ready, in rest mode, or who's playing. **Play** wakes it first when it's asleep. A PC lists its games with their covers.
+It then shows on the Games page and in the apps, with what it's doing now: ready, in rest mode, or who's playing. **Play** wakes it first when it's asleep. A PC lists its games with their covers. A PC you paired a while ago may have to be played on once while it's on: SoulSync learns then how to wake it.
+
+## Picture and sound
+
+A **PC** streams in what your screen can show, up to 4K with HDR, and in 5.1 or 7.1 if you play through a receiver or a soundbar. A **PS5** streams in 1080p at 60 frames a second, with HDR and in stereo. The picture isn't converted on the way. While a PC streams in HDR, its own monitor is in HDR too.
+
+On a TV or phone, the in-game menu has **Picture**, **HDR** and **Speakers**, each where there's something to choose. The stream starts again with your pick when you go back to the game, and that device remembers it.
+
+**When the network is too slow** for a PC's picture, it would stand still. After a few seconds of that, SoulSync has the PC send a smaller one. The game keeps running, the picture stops for a moment more, and a line on it says what it was lowered to. For the next two hours that device starts with what fit. In the app, press **Picture** in the in-game menu to try the full one again at once.
+
+**Rest mode**, in the app's in-game menu and beside **End game** in the browser, ends the stream and puts a PS5 or PS4 to sleep. Press it twice.
 
 ## A PC from the app
 

@@ -47,7 +47,7 @@ import { type InputMessage, pressLog, pressSender } from './pc-mouse-keyboard';
 import { buildTouchpadClickMessage } from './ps5-touchpad';
 import { RumbleController, type RumbleGamepad, RumbleHold } from './rumble-controller';
 import { setStereoOffer } from './stream-offer';
-import { type LinkQuality, LinkQualityMeter, StreamStats } from './stream-stats';
+import { type EasedStream, type LinkQuality, LinkQualityMeter, StreamStats } from './stream-stats';
 import { videoStart } from './video-start';
 
 export type WebRtcStreamState = 'connecting' | 'live' | 'reconnecting' | 'simulator' | 'error';
@@ -93,6 +93,8 @@ const RECONNECT_WAITS_MS = [0, 1000, 2000, 4000, 5000];
 const RECONNECT_FOR_MS = 90_000;
 // a stream the server closed: the page gets this long to hear the game ended
 const CLOSED_FOR_MS = 3500;
+// how long it says that a PC's picture got smaller
+const EASED_SHOWN_MS = 7000;
 
 /** one message on the input channel, which loses what it can't send */
 function sayTo(channel: RTCDataChannel | null, msg: object): void {
@@ -237,7 +239,7 @@ interface DualRumbleActuator {
 /** the stream's network path never came up: the server's own fix when it has one */
 export const NETWORK_FAILED = (hint: string | null) =>
   hint ??
-  "The stream couldn't connect over the network. If SoulSync runs in Docker, publish a UDP port range and set it in Settings > Games > Stream UDP ports, or use host networking.";
+  "The stream couldn't connect over the network. If SoulSync runs in Docker, publish a UDP port range and set it in Settings > Connections > Games > Stream UDP ports, or use host networking.";
 
 export function useGamesWebRtc({
   sessionId,
@@ -286,6 +288,8 @@ export function useGamesWebRtc({
   const [gamepadConnected, setGamepadConnected] = useState(false);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetry | null>(null);
   const [linkQuality, setLinkQuality] = useState<LinkQuality>('good');
+  // a PC's stream that came back smaller, for as long as that's worth a word
+  const [eased, setEased] = useState<EasedStream | null>(null);
   const [dualSenseConnected, setDualSenseConnected] = useState(false);
   const [dualSenseName, setDualSenseName] = useState<string | null>(null);
   const dualSenseSupported = isWebHidSupported();
@@ -551,6 +555,8 @@ export function useGamesWebRtc({
     let tries = 0; // since the picture was last on screen
     let lostAt = 0;
     let linkTimer: number | undefined; // the next try, or this one's time running out
+    let easedN = 0; // how often the PC's stream came back smaller, the last we heard
+    let easedTimer: number | undefined;
     const quality = new LinkQualityMeter();
 
     const dropLink = (keepPicture: boolean) => {
@@ -774,8 +780,18 @@ export function useGamesWebRtc({
               type_right?: number;
               left?: number[];
               right?: number[];
+              n?: number;
+              was?: number;
+              height?: number;
             };
-            if (parsed.type === 'frame') {
+            if (parsed.type === 'eased') {
+              // said a few times over: one of them may get lost
+              if (parsed.n == null || parsed.n === easedN) return;
+              easedN = parsed.n;
+              setEased({ was: parsed.was ?? 0, height: parsed.height ?? 0 });
+              window.clearTimeout(easedTimer);
+              easedTimer = window.setTimeout(() => setEased(null), EASED_SHOWN_MS);
+            } else if (parsed.type === 'frame') {
               if (parsed.slot === slotRef.current && parsed.seq != null && parsed.rtp != null) {
                 latency.noteAck(parsed.seq, parsed.rtp);
               }
@@ -930,6 +946,8 @@ export function useGamesWebRtc({
       setDualSenseConnected(false);
       setDualSenseName(null);
       setLinkQuality('good');
+      window.clearTimeout(easedTimer);
+      setEased(null);
     };
   }, [sessionId, videoRef]);
 
@@ -968,6 +986,7 @@ export function useGamesWebRtc({
     gamepadConnected,
     liveTelemetry,
     linkQuality,
+    eased,
     unavailable,
     sendTouchpad: sendInput,
     sendTouchpadClick,

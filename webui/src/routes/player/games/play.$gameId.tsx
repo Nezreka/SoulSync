@@ -208,6 +208,7 @@ function PlayerGamePlayPage() {
     statusMessage,
     liveTelemetry,
     linkQuality,
+    eased,
     unavailable,
     sendTouchpad,
     sendTouchpadClick,
@@ -895,6 +896,7 @@ function PlayerGamePlayPage() {
             atTop={isPcRemote}
             reconnecting={streamState === 'reconnecting'}
             linkQuality={picture && streamState === 'live' ? linkQuality : 'good'}
+            eased={picture ? eased : null}
             paused={paused && picture}
             onResume={remote ? undefined : () => resumeMut.mutate()}
             resuming={resumeMut.isPending}

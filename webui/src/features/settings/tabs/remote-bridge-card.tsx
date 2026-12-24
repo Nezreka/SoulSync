@@ -1,5 +1,5 @@
 /**
- * Settings > Games: remote play. Install the bridge, pair PlayStations and PCs,
+ * Settings > Library > Emulation & BIOS: remote play. Install the bridge, pair PlayStations and PCs,
  * and choose who plays each (the cog). Playing happens on the Games page.
  * Lazy-loaded; admins only.
  */

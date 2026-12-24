@@ -160,6 +160,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     gamepadConnected,
     liveTelemetry,
     linkQuality,
+    eased,
     unavailable,
     sendTouchpad,
     sendTouchpadClick,
@@ -623,6 +624,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
               atTop={isPcRemote}
               reconnecting={streamState === 'reconnecting'}
               linkQuality={picture && streamState === 'live' ? linkQuality : 'good'}
+              eased={picture ? eased : null}
               paused={paused && picture}
               onResume={() => resumeMut.mutate()}
               resuming={resumeMut.isPending}
