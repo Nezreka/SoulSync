@@ -70,6 +70,56 @@ def test_accents_fold_both_ways(conn):
     assert [s["title"] for s in quick_search(conn, "army")["songs"]] == ["Army of Me"]
 
 
+def _folds_in_sql(conn, monkeypatch):
+    """how often sqlite calls back into python while a search runs: each call
+    waits for python's lock, up to 5 ms when another thread is busy"""
+    from core.library2 import quick_search as module
+    calls = []
+
+    def counting(c):
+        c.create_function("norm_text", 1, lambda x: calls.append(x) or (x or "").lower(), deterministic=True)
+    monkeypatch.setattr(module, "register_fold", counting)
+    return calls
+
+
+@pytest.mark.parametrize("query", ["bjork", "army", "bj", "ö", "100%", "bjork army"])
+def test_a_search_never_calls_python_per_name(conn, monkeypatch, query):
+    """dec 24 2026: "labyrinth" took 41 s during a library update. 7,500 names
+    with an accent and 27,000 waiting songs were each folded in a call of
+    their own"""
+    for n in range(40):
+        lib2_seed.track(conn, f"Björk {n}", f"Ágætis {n}", f"Ármý {n}")
+    conn.commit()
+    assert rebuild(_Db(conn))
+    lib2_seed.track(conn, "Sigur Rós", "Takk", "Björk Army 100% ö")      # waits for the index
+    conn.commit()
+    calls = _folds_in_sql(conn, monkeypatch)
+    out = quick_search(conn, query)
+    assert out["songs"] and calls == []
+
+
+def test_one_or_two_letters_answer_the_same_before_and_after_the_index(conn):
+    before = {q: [s["id"] for s in quick_search(conn, q)["songs"]] for q in ("ar", "cr", "%", "_")}
+    assert rebuild(_Db(conn))
+    after = {q: [s["id"] for s in quick_search(conn, q)["songs"]] for q in before}
+    assert before == after and before["cr"] and not before["%"]
+
+
+def test_names_with_an_accent_rank_like_the_others(conn):
+    for artist, album in (("Beyoncé", "Lemonade"), ("Beyoncé Tribute", "Beyoncé"), ("The Beyoncé Band", "Café Beyoncé")):
+        lib2_seed.track(conn, artist, album, f"Song by {artist}")
+    lib2_seed.track(conn, "Zed", "Zed", "Beyoncé")
+    lib2_seed.track(conn, "Zed", "Zed", "Beyoncé Forever")
+    conn.commit()
+    out = quick_search(conn, "beyonce")
+    assert [a["name"] for a in out["artists"]] == ["Beyoncé", "Beyoncé Tribute", "The Beyoncé Band"]
+    assert [a["title"] for a in out["albums"]] == ["Beyoncé", "Café Beyoncé", "Lemonade"]
+    assert [s["title"] for s in out["songs"]][:2] == ["Beyoncé", "Beyoncé Forever"]
+    # named inside a longer query
+    assert rebuild(_Db(conn))
+    assert quick_search(conn, "zed beyonce")["songs"][0]["title"] == "Beyoncé"
+
+
 def test_an_artist_and_a_title_together_find_both(conn):
     """the artist holds one word of it and the title the others"""
     assert [a["title"] for a in quick_search(conn, "radiohead ok computer")["albums"]] == ["OK Computer"]

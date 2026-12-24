@@ -459,6 +459,14 @@ class DatabaseUpdateWorker:
                     db.refresh_planner_stats()
             except Exception as e:
                 logger.warning(f"planner stats after scan failed (non-fatal): {e}")
+            # what the scan changed is folded live in every search until the
+            # index has it. it used to wait for somebody to search
+            try:
+                if getattr(self, 'database', None) is not None:
+                    from core.library2.song_search import refresh_in_background
+                    refresh_in_background(self.database)
+            except Exception as e:
+                logger.warning(f"songs search index after scan failed (non-fatal): {e}")
         finally:
             ticking.set()
             if released:
