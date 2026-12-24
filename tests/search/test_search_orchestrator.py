@@ -697,6 +697,27 @@ def test_db_artists_leave_out_a_row_the_library_does_not_hold(tmp_path):
     assert [a['name'] for a in result['db_artists']] == ['Gunnar Watched']
 
 
+def test_the_name_is_checked_before_what_an_artist_has(tmp_path, monkeypatch):
+    """from 3.51 (docker has 3.54) sqlite makes a join of a one-table EXISTS, and
+    asked for every artist what they have in the library before it looked at the
+    name: 0.8 s per search instead of 0.13. a LIMIT inside keeps it an EXISTS. a
+    small library doesn't show it, so this checks the text"""
+    db = _Lib2DB(tmp_path / 'one_by_one.sqlite')
+    db.artist('Tiësto')
+    seen = []
+    real = db._get_connection
+
+    def traced():
+        conn = real()
+        conn.set_trace_callback(seen.append)
+        return conn
+
+    monkeypatch.setattr(db, '_get_connection', traced)
+    orchestrator.run_enhanced_search('tiesto', '', _build_deps(database=db))
+    query = next(s for s in seen if 'lib2_artists member' in s)
+    assert "unidecode_lower(member.name) LIKE '%tiesto%' LIMIT 1)" in query, query[:600]
+
+
 def test_fanout_db_artists_get_image_url_fixed(tmp_path):
     db = _Lib2DB(tmp_path / 'fanout.sqlite')
     db.artist('Pink Floyd', image_url='/library/a.jpg')

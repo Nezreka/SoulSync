@@ -163,6 +163,10 @@ def _build_db_artists(query: str, deps: SearchDeps) -> list[dict]:
         f"   AND {visible})" if visible else "")
     out: list[dict] = []
     typed = normalize_for_comparison(query)
+    # the LIMIT 1 inside the name check keeps it first. from 3.51 (docker has
+    # 3.54) sqlite makes a join of a one-table EXISTS without one, and asks for
+    # every artist what they have in the library before it looks at the name:
+    # 0.8 s per search instead of 0.13
     conn = None
     try:
         conn = deps.database._get_connection()
@@ -175,7 +179,7 @@ def _build_db_artists(query: str, deps: SearchDeps) -> list[dict]:
                        WHERE (member.canonical_artist_id = a.id
                               OR (member.canonical_artist_id IS NULL
                                   AND member.id = a.id))
-                         AND unidecode_lower(member.name) LIKE :needle)
+                         AND unidecode_lower(member.name) LIKE :needle LIMIT 1)
                   AND {library_member_sql('a')}
                   {in_scope}
                 ORDER BY (
