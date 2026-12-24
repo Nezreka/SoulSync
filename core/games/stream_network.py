@@ -43,13 +43,13 @@ _DOCKER_POOLS = (ipaddress.ip_network("172.16.0.0/12"),)
 NETWORK_HINT = (
     "The stream couldn't reach your device. SoulSync looks to be running in Docker's bridge network, "
     "so the game host only offers its container address. Publish a UDP port range on the container "
-    "(for example -p 50000-50019:50000-50019/udp), then set Settings > Games > Stream UDP ports to "
-    "50000-50019. Or run the container with network_mode: host."
+    "(for example -p 50000-50019:50000-50019/udp), then set Settings > Connections > Games > Stream UDP "
+    "ports to 50000-50019. Or run the container with network_mode: host."
 )
 
 CLOUDFLARE_GAME_HINT = (
     "Cloudflare Tunnel only carries HTTP/TCP and cannot relay WebRTC game media (UDP). "
-    "To stream games remotely, connect over Tailscale, configure a TURN server in Settings > Games, "
+    "To stream games remotely, connect over Tailscale, configure a TURN server in Settings > Connections > Games, "
     "or forward your Stream UDP ports directly on your router."
 )
 

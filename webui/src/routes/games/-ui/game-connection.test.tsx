@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { easedWords } from './stream-stats';
 import { useGamesWebRtc } from './use-games-webrtc';
 
 const api = vi.hoisted(() => ({ config: vi.fn(), offer: vi.fn(), telemetry: vi.fn() }));
@@ -81,6 +82,7 @@ function Page({ id = 'one' }: { id?: string }) {
     <>
       <video ref={videoRef} />
       <output>{`${s.streamState}|${s.statusMessage ?? ''}`}</output>
+      <p data-testid="eased">{s.eased ? easedWords(s.eased) : ''}</p>
       {s.retry ? <button onClick={s.retry.run}>{s.retry.label}</button> : null}
       <button onClick={() => s.sendKey({ type: 'key', vk: 87, down: true, mods: 0 })}>W</button>
     </>
@@ -257,6 +259,48 @@ it.each([
   await pass(100);
   const packet = last().channel.sent.at(-1)!;
   expect([new Uint8Array(packet)[1], packet.byteLength]).toEqual([kind, size]);
+});
+
+it('says for a moment that a PC’s picture got smaller, and says it once', async () => {
+  await playing('remote-pc');
+  const told = () => screen.getByTestId('eased').textContent;
+  const hear = (msg: object) =>
+    act(() => last().channel.onmessage?.({ data: JSON.stringify({ type: 'eased', ...msg }) }));
+  hear({ n: 1, was: 2160, height: 1080, kbps: 12000 });
+  expect(told()).toBe('Slow network: picture lowered to 1080p');
+  // the picture stood still meanwhile: that's no reason to connect again
+  expect(says()).toBe('live|');
+  expect(Peer.all).toHaveLength(1);
+  await pass(5000);
+  hear({ n: 1, was: 2160, height: 1080, kbps: 12000 });
+  await pass(2500);
+  expect(told()).toBe('');
+  hear({ n: 1, was: 2160, height: 1080, kbps: 12000 });
+  expect(told()).toBe('');
+  // the next one is news, also where only its bitrate went down
+  hear({ n: 2, was: 1080, height: 1080, kbps: 8000 });
+  expect(told()).toBe('Slow network: picture quality lowered');
+});
+
+it('asks for a PC’s surround sound in the words the server gives for it', async () => {
+  vi.stubGlobal(
+    'RTCPeerConnection',
+    class extends Peer {
+      override createOffer = async () => ({
+        type: 'offer',
+        sdp: 'm=audio 9 X 111\r\na=rtpmap:111 opus/48000/2\r\n',
+      });
+    },
+  );
+  api.config.mockResolvedValue({
+    native_host: true,
+    ice_servers: [],
+    sound: { channels: 6, streams: 4, coupled: 2, mapping: [0, 1, 4, 5, 2, 3] },
+    webrtc: { data_channel: { label: 'input' } },
+  });
+  render(<Page id="remote-1" />);
+  await pass(1);
+  expect(api.offer.mock.calls.at(-1)?.[1]).toContain('multiopus/48000/6');
 });
 
 it.each([

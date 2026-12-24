@@ -3,6 +3,7 @@
 //   make test   (no streaming library needed)
 #include "../src/bridge_core.hpp"
 #include "../src/opus_red.hpp"
+#include "../src/stereo_mix.hpp"
 
 #include <cstdio>
 
@@ -105,7 +106,92 @@ static void frames() {
     CHECK(c.has_vcl && !c.is_idr && !c.has_param_sets);
     const uint8_t hevc[] = {0, 0, 0, 1, 0x40, 1, 0, 0, 0, 1, 0x26, 1, 2, 3, 4};  // VPS, then IDR_W_RADL
     const auto d = scan_annexb(hevc, sizeof hevc, true);
-    CHECK(d.has_param_sets && d.is_idr);
+    CHECK(d.has_param_sets && d.is_idr && !d.has_hdr_info);
+    CHECK(d.vcl_at == 6);
+}
+
+// what HDR10 needs a decoder to know, byte for byte as the standard has it
+static void hdr_metadata_goes_into_the_stream() {
+    HdrInfo h;
+    CHECK(!h.known());
+    h.rgb = {34000, 16000, 13250, 34500, 7500, 3000};  // P3: red, green, blue
+    h.white = {15635, 16450};
+    h.max_nits = 1000;
+    h.min_nits_10000 = 50;
+    h.max_content = 1000;
+    h.max_average = 400;
+    CHECK(h.known());
+    const std::vector<uint8_t> want{
+        0, 0, 0, 1, 0x4E, 0x01, 137, 24,
+        0x33, 0xC2, 0x86, 0xC4,              // green first,
+        0x1D, 0x4C, 0x0B, 0xB8,              // blue,
+        0x84, 0xD0, 0x3E, 0x80,              // then red
+        0x3D, 0x13, 0x40, 0x42,              // white
+        0x00, 0x98, 0x96, 0x80,              // 1000 nits
+        0x00, 0x00, 0x03, 0x00, 0x32,        // 0.005: its zeros aren't a start code
+        144, 4, 0x03, 0xE8, 0x01, 0x90, 0x80};
+    CHECK(hdr_info_nal(h) == want);
+    // it goes between the headers and the picture, and is found there again
+    std::vector<uint8_t> frame{0, 0, 0, 1, 0x40, 1, 7, 0, 0, 0, 1, 0x28, 1, 9, 9, 9};
+    const auto before = scan_annexb(frame.data(), frame.size(), true);
+    CHECK(before.vcl_at == 7 && before.is_idr && !before.has_hdr_info);
+    frame.insert(frame.begin() + static_cast<std::ptrdiff_t>(before.vcl_at), want.begin(), want.end());
+    const auto after = scan_annexb(frame.data(), frame.size(), true);
+    CHECK(after.has_hdr_info && after.is_idr && after.has_param_sets && after.vcl_at == 7 + want.size());
+}
+
+static void who_joins_starts_with_the_last_whole_picture() {
+    JoinBuffer j;
+    j.keep_for(1000);
+    const uint8_t a[] = {1, 2, 3}, b[] = {4};
+    CHECK(j.add(b, 1, 10, false, 0) == 1);
+    CHECK(j.since_whole(0).empty());  // it leads nowhere without the one before
+    CHECK(j.add(a, 3, 20, true, 100) == 2);
+    CHECK(j.add(b, 1, 30, false, 200) == 3);
+    auto got = j.since_whole(300);
+    CHECK(got.size() == 2 && got[0]->number == 2 && got[0]->pts == 20 && got[0]->data == std::vector<uint8_t>({1, 2, 3}));
+    CHECK(got[1]->number == 3 && got[1]->pts == 30);
+    // a new whole one: from there
+    CHECK(j.add(a, 3, 40, true, 400) == 4);
+    got = j.since_whole(1400);
+    CHECK(got.size() == 1 && got[0]->number == 4);
+    // too long ago: better a new one than a second of catching up
+    CHECK(j.since_whole(1401).empty());
+    CHECK(j.add(b, 1, 50, false, 1401) == 5);
+    CHECK(j.add(b, 1, 60, false, 1402) == 6);
+    CHECK(j.since_whole(1402).empty());
+    // nor more than a player could swallow
+    CHECK(j.add(a, 3, 70, true, 2000) == 7);
+    const std::vector<uint8_t> big(JoinBuffer::kMaxBytes, 0);
+    j.add(big.data(), big.size(), 80, false, 2001);
+    CHECK(j.since_whole(2001).empty());
+}
+
+static void an_offers_words() {
+    CHECK(sdp_value("level-id=153;profile-id=2;tx-mode=SRST", "profile-id", "1") == "2");
+    CHECK(sdp_value("profile-id=1", "profile-id", "") == "1");
+    CHECK(sdp_value("a=1; profile-id=2", "profile-id", "1") == "2");
+    CHECK(sdp_value("x-profile-id=2;level-id=93", "profile-id", "1") == "1");
+    CHECK(sdp_value("", "profile-id", "1") == "1");
+    SoundLayout s;
+    CHECK(!s.surround() && s.mapped() == std::vector<int>({0, 1}));
+    s.channels = 6;
+    s.mapping = {0, 1, 4, 5, 2, 3, 9, 9};
+    CHECK(s.surround() && s.mapped() == std::vector<int>({0, 1, 4, 5, 2, 3}));
+}
+
+static void surround_mixed_to_stereo_keeps_the_voices() {
+    //                 left  right centre bass  back  back
+    const float in[] = {0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                        0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f,
+                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f,
+                        1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f};
+    float out[8];
+    mix_to_stereo(in, 4, 6, out);
+    CHECK(out[0] > 0.2f && out[1] == 0.0f);
+    CHECK(out[2] > 0.1f && out[2] == out[3]);
+    CHECK(out[4] == 0.0f && out[5] > 0.1f);
+    CHECK(out[6] == 1.0f && out[7] > 0.3f && out[7] < 0.5f);
 }
 
 static void sound_packets_carry_the_one_before() {
@@ -125,12 +211,119 @@ static void sound_packets_carry_the_one_before() {
     CHECK(red.pack(two, 2, 960 + 48480, 111).size() == 3);
 }
 
+static void sound_knows_what_time_it_is() {
+    SoundClock clock;
+    CHECK(clock.packet(240, 1000) == 0);
+    CHECK(clock.packet(240, 1005) == 240);
+    // late ones all come at once, and one that got lost has its place
+    CHECK(clock.packet(240, 1100) == 480);
+    clock.lost(240);
+    CHECK(clock.packet(240, 1100) == 960);
+    // nothing played for three seconds, or a fifth of one: that much later
+    CHECK(clock.packet(240, 4100) == 960 + 3 * 48000);
+    CHECK(clock.packet(240, 4105) == 960 + 3 * 48000 + 240);
+    CHECK(clock.packet(240, 4305) == 960 + 3200 * 48 + 240);
+    // half a second in which all of it got lost isn't counted twice
+    for (int i = 0; i < 100; ++i) clock.lost(240);
+    CHECK(clock.packet(240, 4810) == 960 + 3200 * 48 + 240 + 505 * 48);
+}
+
+static void a_stream_that_starts_over_goes_on_in_time() {
+    PictureClock clock;
+    CHECK(clock.at(5000, 1000) == 5000);
+    CHECK(clock.at(6500, 1017) == 6500);
+    // the PC counts from anywhere again, a second and a half later
+    clock.start_over();
+    CHECK(clock.at(90, 2517) == 6500 + 1500 * 90);
+    CHECK(clock.at(90 + 1500, 2534) == 6500 + 1500 * 90 + 1500);
+    // and once more, also backwards and over the end of the count
+    clock.start_over();
+    const uint32_t before = 6500 + 1500 * 90 + 1500;
+    CHECK(clock.at(0xFFFFFFF0u, 2535) == before + 90);
+    CHECK(clock.at(0xFFFFFFF0u + 1500u, 2551) == before + 90 + 1500);
+}
+
+static void a_network_too_small_is_noticed() {
+    using S = NetworkWatch::Second;
+    const S fine{0, 72000, 72000, 0, 0};
+    const S gone{70, 37000, 72000, 5, 0};     // measured: 72 Mbps into 40
+    const S rough{4, 30000, 31000, 0, 0};
+    const S far{0, 20000, 20000, 0, 20};      // the PC's own wi-fi
+    const auto after = [](NetworkWatch &w, const S &s) {
+        for (int i = 1; i <= 30; ++i)
+            if (w.note(s).too_much) return i;
+        return 0;
+    };
+    NetworkWatch w;
+    CHECK(after(w, fine) == 0);
+    // nothing to see: three seconds. what got through comes with it
+    CHECK(!w.note(gone).too_much);
+    CHECK(!w.note(gone).too_much);
+    const auto v = w.note(gone);
+    CHECK(v.too_much && v.got_kbps == 37000 && v.sent_kbps == 72000);
+    // it starts over: the first two seconds of the new one don't count
+    CHECK(after(w, gone) == 5);
+    // losses that only disturb: five seconds
+    NetworkWatch r;
+    CHECK(after(r, fine) == 0);
+    CHECK(after(r, rough) == 5);
+    NetworkWatch f;
+    CHECK(after(f, fine) == 0);
+    CHECK(after(f, far) == 3);
+    // a bad moment now and then is no reason
+    NetworkWatch m;
+    for (int i = 0; i < 60; ++i) CHECK(!m.note(i % 4 == 0 ? gone : fine).too_much);
+    // the good seconds don't water down what it got in the bad ones
+    NetworkWatch b;
+    CHECK(after(b, fine) == 0);
+    b.note(gone);
+    b.note(fine);
+    b.note(gone);
+    const auto got = b.note(gone);
+    CHECK(got.too_much && got.got_kbps == 37000);
+    // the first bad second is half a good one, and says too much for a small
+    // network: the one in the middle counts
+    NetworkWatch n;
+    CHECK(after(n, fine) == 0);
+    n.note({25, 55000, 72000, 0, 0});
+    n.note({78, 15000, 72000, 4, 0});
+    CHECK(n.note({78, 16000, 72000, 4, 0}).got_kbps == 16000);
+    // and where nearly nothing came for a second, that one doesn't
+    NetworkWatch d;
+    CHECK(after(d, fine) == 0);
+    d.note({40, 40000, 72000, 1, 0});
+    d.note({97, 2000, 72000, 1, 0});
+    CHECK(d.note({80, 15000, 72000, 1, 0}).got_kbps == 15000);
+    // a player that asks for whole pictures while nothing gets lost has another
+    // trouble: a smaller stream wouldn't help it
+    const S asks{0, 72000, 72000, 1, 0};
+    NetworkWatch p;
+    CHECK(after(p, asks) == 0);
+    // with losses it's the network, also where they're few and a second older
+    NetworkWatch q;
+    CHECK(after(q, fine) == 0);
+    CHECK(after(q, S{0.5, 71000, 72000, 1, 0}) == 5);
+    NetworkWatch o;
+    CHECK(after(o, fine) == 0);
+    int bad = 0;
+    for (int i = 0; i < 20 && !bad; ++i)
+        if (o.note(i % 2 == 0 ? S{1, 71000, 72000, 0, 0} : asks).too_much) bad = i + 1;
+    CHECK(bad == 0);  // four of the last eight: not enough
+}
+
 int main() {
+    sound_knows_what_time_it_is();
+    a_stream_that_starts_over_goes_on_in_time();
+    a_network_too_small_is_noticed();
     packets();
     newest_first();
     a_player_who_drops_out_lets_go();
     a_whole_picture_is_asked_for_and_not_forgotten();
     frames();
+    hdr_metadata_goes_into_the_stream();
+    who_joins_starts_with_the_last_whole_picture();
+    an_offers_words();
+    surround_mixed_to_stereo_keeps_the_voices();
     sound_packets_carry_the_one_before();
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

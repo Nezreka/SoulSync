@@ -85,6 +85,18 @@ export class StreamStats {
   }
 }
 
+/** a PC's stream that was too much for the network, and came back with fewer
+ * lines or only with less in each */
+export interface EasedStream {
+  was: number;
+  height: number;
+}
+
+export const easedWords = ({ was, height }: EasedStream) =>
+  height && height < was
+    ? `Slow network: picture lowered to ${height}p`
+    : 'Slow network: picture quality lowered';
+
 export type LinkQuality = 'good' | 'fair' | 'poor';
 
 /**

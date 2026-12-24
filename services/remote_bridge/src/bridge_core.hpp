@@ -12,8 +12,11 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace soulsync_bridge {
@@ -89,6 +92,8 @@ struct AnnexBScan {
     bool has_param_sets = false;
     bool has_vcl = false;
     bool is_idr = false;
+    bool has_hdr_info = false;  // HEVC: the picture brings its own HDR10 metadata
+    size_t vcl_at = 0;          // where the picture itself starts (its start code)
 };
 
 inline AnnexBScan scan_annexb(const uint8_t *buf, size_t size, bool is_hevc) {
@@ -109,8 +114,11 @@ inline AnnexBScan scan_annexb(const uint8_t *buf, size_t size, bool is_hevc) {
         if (is_hevc) {
             const uint8_t ntype = (buf[nal_pos] >> 1) & 0x3Fu;
             if (ntype == 32 || ntype == 33 || ntype == 34) out.has_param_sets = true;
-            else if (ntype <= 31) {
+            else if (ntype == 39 && nal_pos + 2 < size && (buf[nal_pos + 2] == 137 || buf[nal_pos + 2] == 144)) {
+                out.has_hdr_info = true;
+            } else if (ntype <= 31) {
                 out.has_vcl = true;
+                out.vcl_at = i;
                 if (ntype >= 16 && ntype <= 21) out.is_idr = true;
             }
         } else {
@@ -118,6 +126,7 @@ inline AnnexBScan scan_annexb(const uint8_t *buf, size_t size, bool is_hevc) {
             if (ntype == 7 || ntype == 8) out.has_param_sets = true;
             else if (ntype >= 1 && ntype <= 5) {
                 out.has_vcl = true;
+                out.vcl_at = i;
                 if (ntype == 5) out.is_idr = true;
             }
         }
@@ -128,6 +137,145 @@ inline AnnexBScan scan_annexb(const uint8_t *buf, size_t size, bool is_hevc) {
     }
     return out;
 }
+
+// The colours and brightness an HDR picture was made for (HDR10's static
+// metadata). A PC says them next to the stream; put into the stream they reach
+// every decoder there is, a TV's as well as a browser's.
+struct HdrInfo {
+    std::array<uint16_t, 6> rgb{};   // red, green and blue, x and y of each in 1/50000
+    std::array<uint16_t, 2> white{};
+    uint32_t max_nits = 0;
+    uint32_t min_nits_10000 = 0;     // in 1/10000 of a nit
+    uint16_t max_content = 0;        // the brightest spot, in nits (0: not known)
+    uint16_t max_average = 0;        // the brightest picture as a whole
+    bool known() const { return max_nits > 0 && white[0] > 0 && white[1] > 0; }
+};
+
+// ... as a HEVC message of its own (SEI 137 and 144), start code included
+inline std::vector<uint8_t> hdr_info_nal(const HdrInfo &h) {
+    std::vector<uint8_t> body;
+    const auto u16 = [&](uint32_t v) {
+        body.push_back(static_cast<uint8_t>(v >> 8));
+        body.push_back(static_cast<uint8_t>(v));
+    };
+    const auto u32 = [&](uint32_t v) { u16(v >> 16); u16(v & 0xFFFFu); };
+    body.push_back(137);
+    body.push_back(24);
+    for (const size_t c : {2u, 4u, 0u}) {  // green, blue, red
+        u16(h.rgb[c]);
+        u16(h.rgb[c + 1]);
+    }
+    u16(h.white[0]);
+    u16(h.white[1]);
+    u32(h.max_nits * 10000u);
+    u32(h.min_nits_10000);
+    body.push_back(144);
+    body.push_back(4);
+    u16(h.max_content);
+    u16(h.max_average);
+    body.push_back(0x80);
+    std::vector<uint8_t> out{0, 0, 0, 1, 39u << 1, 1};
+    int zeros = 0;
+    for (const uint8_t b : body) {
+        // three bytes that would read as a start code are kept apart
+        if (zeros == 2 && b <= 3) {
+            out.push_back(3);
+            zeros = 0;
+        }
+        out.push_back(b);
+        zeros = b == 0 ? zeros + 1 : 0;
+    }
+    return out;
+}
+
+// How a surround stream's channels are packed (Opus' own words for it). A
+// player has to know before it asks for the stream.
+struct SoundLayout {
+    int channels = 2;
+    int streams = 1;
+    int coupled = 1;
+    std::array<uint8_t, 8> mapping{0, 1};
+    bool surround() const { return channels > 2; }
+    std::vector<int> mapped() const {
+        const auto n = static_cast<size_t>(std::clamp(channels, 0, 8));
+        return std::vector<int>(mapping.begin(), mapping.begin() + static_cast<std::ptrdiff_t>(n));
+    }
+};
+
+// "a=b" out of "x=1;a=b;y=2", or `fallback`
+inline std::string sdp_value(const std::string &line, const std::string &key, const std::string &fallback) {
+    size_t at = 0;
+    while (at < line.size()) {
+        size_t end = line.find(';', at);
+        if (end == std::string::npos) end = line.size();
+        while (at < end && line[at] == ' ') ++at;
+        if (end - at > key.size() && line.compare(at, key.size(), key) == 0 && line[at + key.size()] == '=')
+            return line.substr(at + key.size() + 1, end - at - key.size() - 1);
+        at = end + 1;
+    }
+    return fallback;
+}
+
+// The last whole picture and all that came after it, for a player who joins
+// just then. The start of a stream was there before the player was, and a PS5
+// takes a second to send another whole picture: the screen stayed black for
+// that long. Copies are only kept for a moment after a whole picture.
+struct Picture {
+    uint64_t number = 0;
+    uint32_t pts = 0;
+    std::vector<uint8_t> data;
+};
+
+class JoinBuffer {
+public:
+    static constexpr size_t kMaxBytes = 12u << 20;
+
+    void keep_for(int64_t ms) {
+        std::lock_guard<std::mutex> lk(mu_);
+        keep_ms_ = ms;
+    }
+
+    // the number of this picture (from 1)
+    uint64_t add(const uint8_t *data, size_t size, uint32_t pts, bool whole, int64_t now_ms) {
+        std::lock_guard<std::mutex> lk(mu_);
+        ++number_;
+        if (whole) {
+            kept_.clear();
+            bytes_ = 0;
+            since_ms_ = now_ms;
+            open_ = true;
+        }
+        if (!open_) return number_;
+        bytes_ += size;
+        if (now_ms - since_ms_ > keep_ms_ || bytes_ > kMaxBytes) {
+            kept_.clear();
+            open_ = false;
+            return number_;
+        }
+        auto p = std::make_shared<Picture>();
+        p->number = number_;
+        p->pts = pts;
+        p->data.assign(data, data + size);
+        kept_.push_back(std::move(p));
+        return number_;
+    }
+
+    // from the whole picture on, oldest first; empty when that's too long ago
+    std::vector<std::shared_ptr<const Picture>> since_whole(int64_t now_ms) const {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!open_ || now_ms - since_ms_ > keep_ms_) return {};
+        return kept_;
+    }
+
+private:
+    mutable std::mutex mu_;
+    int64_t keep_ms_ = 1200;
+    int64_t since_ms_ = 0;
+    uint64_t number_ = 0;
+    size_t bytes_ = 0;
+    bool open_ = false;
+    std::vector<std::shared_ptr<const Picture>> kept_;
+};
 
 // RFC 6716 §3.1: compute exact 48 kHz sample count of an Opus packet from its
 // TOC byte so 5 ms (240), 10 ms (480), 20 ms (960) and multi-frame packets
@@ -157,6 +305,132 @@ inline uint32_t opus_packet_samples_48k(const uint8_t *data, size_t len, uint32_
     }
     return frame_samples * frames;
 }
+
+// where on the 48 kHz clock each packet of sound belongs: right behind the last
+// one, or later when nothing came for a while. a PC sends no sound while nothing
+// plays on it. a packet after such a pause that says it follows the last one
+// looks late to its player, which from then on keeps as much sound in line as
+// the pause was long: a second of silence, and all of it came 0.75 s late
+class SoundClock {
+public:
+    // a packet with this many samples, just now
+    uint32_t packet(uint32_t samples, int64_t now_ms) {
+        if (came_ms_ >= 0 && now_ms - came_ms_ >= kPauseMs) {
+            const uint32_t here = last_ + static_cast<uint32_t>((now_ms - came_ms_) * 48);
+            if (static_cast<int32_t>(here - next_) > 0) next_ = here;
+        }
+        came_ms_ = now_ms;
+        last_ = next_;
+        next_ += samples;
+        return last_;
+    }
+
+    // one that got lost on the way: its place stays empty
+    void lost(uint32_t samples) { next_ += samples; }
+
+private:
+    // less is a network that wobbles, and the player deals with that (the
+    // emulator host's clock has the same limit)
+    static constexpr int64_t kPauseMs = 125;
+    int64_t came_ms_ = -1;
+    uint32_t last_ = 0;
+    uint32_t next_ = 0;
+};
+
+// The pictures' clock. A PC that starts its stream over counts from the start
+// again; for whoever plays it, time only ever goes on.
+class PictureClock {
+public:
+    uint32_t at(uint32_t ts, int64_t now_ms) {
+        if (over_ && last_ms_ >= 0) {
+            const int64_t since = std::max<int64_t>(1, now_ms - last_ms_);
+            ahead_ = last_ + static_cast<uint32_t>(since * 90) - ts;
+        }
+        over_ = false;
+        last_ = ts + ahead_;
+        last_ms_ = now_ms;
+        return last_;
+    }
+
+    // the next one is the first of a new stream
+    void start_over() { over_ = true; }
+
+private:
+    bool over_ = false;
+    int64_t last_ms_ = -1;
+    uint32_t last_ = 0;
+    uint32_t ahead_ = 0;
+};
+
+// Whether the network carries the stream. A PC sends what it was asked for, come
+// what may: over a network that's too small for it most of it gets lost, and the
+// picture stands still for as long as that lasts (72 Mbps into 40: not one
+// picture shown). The player says every second what got through. Too many bad
+// seconds in a row, and the stream has to come smaller.
+class NetworkWatch {
+public:
+    struct Second {
+        double lost_pct = 0;  // of the packets on the way to the player
+        int got_kbps = 0;     // what got there
+        int sent_kbps = 0;    // what left here
+        int asked = 0;        // whole pictures the player had to ask for
+        int missing = 0;      // pictures of the PC that never got here
+    };
+    // what got through and what was sent in the middle one of the bad seconds:
+    // the first is half a good one, and in one of them next to nothing may
+    // have got there
+    struct Verdict {
+        bool too_much = false;
+        int got_kbps = 0;
+        int sent_kbps = 0;
+    };
+
+    Verdict note(const Second &s) {
+        if (skip_ > 0) {
+            --skip_;
+            return {};
+        }
+        // a whole picture asked for where nothing got lost is the player's own
+        // business (a decoder that starts over), and no smaller stream helps
+        const bool losing = s.lost_pct > 0 || lost_before_;
+        lost_before_ = s.lost_pct > 0;
+        int bad = 0;
+        if (s.lost_pct >= 3 || (s.asked > 0 && losing) || s.missing >= 3) bad = 1;
+        if (s.lost_pct >= 20 || s.missing >= 15) bad = 2;  // nothing to see at all: that's quicker
+        last_.push_back({s, bad});
+        if (last_.size() > kLook) last_.pop_front();
+        int sum = 0;
+        std::vector<int> got;
+        std::vector<int> sent;
+        for (const auto &[second, points] : last_) {
+            if (points == 0) continue;
+            sum += points;
+            got.push_back(second.got_kbps);
+            sent.push_back(second.sent_kbps);
+        }
+        if (sum < kTooMuch) return {};
+        start_over();
+        return {true, middle(got), middle(sent)};
+    }
+
+    // a new stream: its first moments are one big picture, and say nothing
+    void start_over() {
+        last_.clear();
+        lost_before_ = false;
+        skip_ = 2;
+    }
+
+private:
+    static int middle(std::vector<int> &v) {
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    }
+    static constexpr size_t kLook = 8;
+    static constexpr int kTooMuch = 5;
+    std::deque<std::pair<Second, int>> last_;
+    bool lost_before_ = false;
+    int skip_ = 2;
+};
 
 // Matches compact binary input packets from use-games-webrtc.ts:
 //   v1 (24 bytes): [0x53, 0x01, slot, 0, buttons:u32, axes[4]:i16, seq:u32, epoch:u32]

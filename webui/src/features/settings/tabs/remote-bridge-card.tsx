@@ -1,5 +1,5 @@
 /**
- * Settings > Games: remote play. Install the bridge, pair PlayStations and PCs,
+ * Settings > Library > Emulation & BIOS: remote play. Install the bridge, pair PlayStations and PCs,
  * and choose who plays each (the cog). Playing happens on the Games page.
  * Lazy-loaded; admins only.
  */
@@ -278,7 +278,7 @@ export default function RemoteBridgeCard() {
               <HostCard
                 key={h.id}
                 host={h}
-                canStream={Boolean(bridge?.caps?.[h.kind]) || !bridge}
+                canStream={!bridge || Boolean(bridge.caps?.loading || bridge.caps?.[h.kind])}
                 onChanged={loadHosts}
                 onError={wrong}
               />

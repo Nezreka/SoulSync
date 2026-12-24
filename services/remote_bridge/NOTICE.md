@@ -24,3 +24,7 @@ The rest of SoulSync (the Python server and WebUI) remains MIT-licensed (see `li
   - Upstream: https://github.com/paullouisageneau/libdatachannel
   - Pinned release: `v0.22.6`
   - License: MPL-2.0
+- **libopus** — Opus audio codec, for a surround stream that somebody hears in stereo
+  - Upstream: https://opus-codec.org
+  - From the build platform's own packages (MSYS2 `opus`, Debian `libopus0`)
+  - License: BSD-3-Clause

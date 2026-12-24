@@ -49,6 +49,7 @@ import type {
   GamesWishlistItem,
   GamesWishlistResponse,
 } from './-games.types';
+import type { SurroundSound } from './-ui/stream-offer';
 
 // what the server answers when it's done, not in the client's usual 10
 // seconds: it said "failed" while the server carried on. a running game has 45
@@ -1089,7 +1090,16 @@ function remoteAsGame(r: RemotePlaySession): GameSessionAnswer {
       remote_quit_reason: r.upstream_connected
         ? null
         : (r.quit_reason ?? r.unavailable_reason ?? null),
-      remote_stream: r.stream ?? null,
+      remote_stream: r.stream
+        ? {
+            ...r.stream,
+            width: r.width,
+            height: r.height,
+            hdr: r.hdr,
+            channels: r.sound?.channels,
+          }
+        : null,
+      remote_can_rest: Boolean(r.can_rest && r.native_bridge),
     } as unknown as GamesSession,
     quick_actions: [],
   };
@@ -1157,11 +1167,15 @@ export async function parkGameSession(
   );
 }
 
-export async function endGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+/** [rest]: a PlayStation goes to rest mode with it */
+export async function endGameSession(
+  sessionId: string,
+  rest = false,
+): Promise<{ session: GamesSession }> {
   if (isRemoteGameSession(sessionId)) {
     return readJson(
       apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/end`, {
-        json: {},
+        json: rest ? { rest: true } : {},
         timeout: LONG,
       }),
     );
@@ -1411,6 +1425,8 @@ export function fetchGameWebRtcConfig(sessionId: string): Promise<{
   reason?: GameHostUnavailable;
   ice_servers: RTCIceServer[];
   encode: Record<string, unknown> | null;
+  /** a PC's surround sound: the offer has to ask for it in these words */
+  sound?: SurroundSound | null;
   webrtc: {
     signaling_mode: string;
     playout_delay_hint_s: number;

@@ -2583,6 +2583,22 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_remote_starting",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/remote/hosts/<host_id>/starting",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_remote_host_wake",
    "marks": {
     "_soulsync_access": [

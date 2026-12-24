@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as remoteApi from '@/features/settings/tabs/remote-bridge.api';
 import { createTestQueryClient } from '@/test/query-client';
 
-import { RemotePlayShelf } from './remote-play-shelf';
+import { RemotePlayShelf, startingLine } from './remote-play-shelf';
 
 const mockNavigate = vi.fn();
 vi.mock('@tanstack/react-router', () => ({
@@ -60,6 +60,7 @@ function serve(
     hevc: true,
   });
   vi.spyOn(remoteApi, 'fetchHostStates').mockResolvedValue({ states });
+  vi.spyOn(remoteApi, 'fetchHostStarting').mockResolvedValue({ stage: '', for_s: 0 });
   vi.spyOn(remoteApi, 'fetchRemoteHostApps').mockResolvedValue({
     apps: [
       { id: '101', title: 'Steam Big Picture' },
@@ -192,6 +193,28 @@ describe('RemotePlayShelf', () => {
     fireEvent.submit(again.closest('form')!);
     await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
     expect(startSpy.mock.calls.map((c) => c[1]?.login_pin)).toEqual([undefined, '1234', '4321']);
+  });
+
+  it('says what a start is waiting for', async () => {
+    serve([PS5]);
+    const now = vi
+      .spyOn(remoteApi, 'fetchHostStarting')
+      .mockResolvedValue({ stage: 'letting_go', for_s: 1 });
+    vi.spyOn(remoteApi, 'startRemoteSession').mockReturnValue(new Promise(() => {}));
+    renderShelf();
+    const play = await screen.findByRole('button', { name: 'Play PS5-672' });
+    expect(now).not.toHaveBeenCalled(); // nothing's starting
+    fireEvent.click(play);
+    expect(await screen.findByText(/still closing the last stream/)).toBeInTheDocument();
+    expect(now).toHaveBeenCalledWith('ps5-1');
+
+    expect(startingLine(PS5)).toBe('Connecting…');
+    expect(startingLine(PS5, { stage: 'waking', for_s: 1 })).toContain('30 seconds');
+    expect(startingLine(PC, { stage: 'waking', for_s: 1 })).toContain('a minute');
+    // a PC's encoder test is only mentioned when it takes one
+    expect(startingLine(PC, { stage: 'loading', for_s: 6 })).toContain('busy');
+    expect(startingLine(PC, { stage: 'opening', for_s: 1.1 })).toBe('Connecting…');
+    expect(startingLine(PC, { stage: 'opening', for_s: 4 })).toContain('graphics card');
   });
 
   it('every button in the player can be reached with a remote or a gamepad', async () => {
