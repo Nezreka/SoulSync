@@ -1,5 +1,6 @@
 """SoulSync stops or restarts while games are being played: a docker update,
-Ctrl+C, a dev reload. The hosts end with the server, and everybody was back
+Ctrl+C, a dev reload, its window closed or the PC shut down. The hosts end
+with the server, and everybody was back
 where they had last left the game. Each game keeps its place first, and its
 session says why it's over once the server is back."""
 
@@ -9,6 +10,7 @@ import atexit
 import os
 import runpy
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -195,6 +197,57 @@ def test_dev_py_asks_before_it_ends_the_server(tmp_path, monkeypatch):
     Backend.ended = None
     monkeypatch.setattr(dev, "GAMES_GRACE_SECONDS", 1)
     assert 0.9 < asked() < 5
+
+
+# a server in a console of its own, and what Windows tells it. it only ever
+# talks to the window its own thread made and to a console the tests aren't in
+ENDED_BY_WINDOWS = """
+import ctypes, sys, threading, time
+from pathlib import Path
+from core import restart_games
+
+how, kept, tests = sys.argv[1], Path(sys.argv[2]), int(sys.argv[3])
+restart_games.keep = lambda: (time.sleep(0.5), kept.write_text("kept"))
+restart_games.listen()
+kernel32, user32 = ctypes.windll.kernel32, ctypes.windll.user32
+kernel32.GetConsoleWindow.restype = handle = ctypes.c_void_p
+ears = next(t for t in threading.enumerate() if t.name == "games-windows")
+windows = []
+
+@ctypes.WINFUNCTYPE(ctypes.c_int, handle, handle)
+def look(window, _):
+    name = ctypes.create_unicode_buffer(64)
+    user32.GetWindowTextW(handle(window), name, 64)
+    if name.value == restart_games.WINDOW:
+        windows.append(handle(window))
+    return 1
+
+while not windows:
+    time.sleep(0.02)
+    user32.EnumThreadWindows(ears.native_id, look, 0)
+if how == "closed":
+    ours = (ctypes.c_uint32 * 64)()
+    if tests in ours[:kernel32.GetConsoleProcessList(ours, 64)] or not kernel32.GetConsoleWindow():
+        sys.exit("this console isn't its own")
+    user32.PostMessageW(handle(kernel32.GetConsoleWindow()), 0x0010, 0, 0)
+    time.sleep(20)
+else:
+    user32.SendMessageW(windows[0], 0x0010, 0, 0)
+    assert user32.SendMessageW(windows[0], 0x0011, 0, 0) == 1  # it never holds a shutdown up
+    user32.SendMessageW(windows[0], 0x0016, how == "shutdown", 0)
+"""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows ends a program like this")
+@pytest.mark.parametrize("how, keeps", [("closed", True), ("shutdown", True), ("shutdown called off", False)])
+def test_windows_ends_the_server(how, keeps, tmp_path):
+    kept = tmp_path / "kept"
+    nobody_sees_it = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE)
+    server = subprocess.run(
+        [sys.executable, "-c", ENDED_BY_WINDOWS, how, str(kept), str(os.getpid())], cwd=ROOT, timeout=30,
+        creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=nobody_sees_it, capture_output=True, text=True)
+    assert kept.exists() is keeps, server.stderr
+    assert (server.returncode != 0) is (how == "closed"), server.stderr
 
 
 def test_a_game_host_belongs_to_its_server(monkeypatch, tmp_path):
