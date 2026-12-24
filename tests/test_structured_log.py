@@ -124,8 +124,10 @@ def test_the_console_colour_never_reaches_the_files(tmp_path):
             hd.flush()
         text = (tmp_path / "app.log").read_text(encoding="utf-8")
         assert " - ERROR - " in text and "\x1b[" not in text
-        last = _entries(tmp_path / "app.jsonl")[-1]
-        assert last["level"] == "ERROR" and last["msg"] == "coloured?"
+        # by its logger: another test's thread may log a line after it
+        mine = [(e["level"], e["msg"]) for e in _entries(tmp_path / "app.jsonl")
+                if e["logger"] == f"{LOGGER_NAMESPACE}.sstest"]
+        assert mine == [("ERROR", "coloured?")]
     finally:
         for hd in list(root.handlers):
             root.removeHandler(hd)
