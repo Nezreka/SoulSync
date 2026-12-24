@@ -369,7 +369,8 @@ def _playable_out():
 def _out_query(p) -> str:
     """the converter address's share of the plan: HEVC asked for (and HDR
     shown), so the converter makes what this answer promised"""
-    if p is None or getattr(p, "out_codec", "h264") != "hevc":
+    made = getattr(p, "instead", None) or p
+    if made is None or getattr(made, "out_codec", "h264") != "hevc":
         return ""
     out = _requested_out()
     return "&vout=hevc" + ("&hdr=1" if out and out[1] else "")
@@ -391,14 +392,21 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
     from dataclasses import replace
 
     from core.player import auto_quality as AQ
-    from core.player import hwaccel
     if p.copy_video:
         if not _over_limit(source, cap):
-            return p
+            return p if p.instead is None else replace(p, instead=_held_to(p.instead, cap))
         # the file itself is over: converted at the tallest size that fits
         rung = next((q for q, _h, k in AQ.ladder(p.out_codec == "hevc") if k <= cap), "480p")
         p = _plan_uncapped(source, rung, audio, burn, delay_ms, copyable, recode=True)
         p = replace(p, reasons=[*p.reasons, f"kept under {_mbps_text(cap)} Mbps away from home"])
+    return _held_to(p, cap)
+
+
+def _held_to(p, cap: int):
+    """a conversion's own bitrate ceiling, lowered to this limit"""
+    from dataclasses import replace
+
+    from core.player import hwaccel
     made = hwaccel._cap_bits(p.cap) if p.cap else 0
     if not made or made > cap * 1000:
         # height goes with it: a plan's own ceiling only counts beside its own height
@@ -499,15 +507,18 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
     ffmpeg = T.ffmpeg_path()
     eff_plays = plays if plays is not None else (_declared_plays() if has_request_context() else None)
     max_ch = _requested_max_audio_channels(eff_plays)
-    p = T.plan(vcodec, audio_codec, quality=quality,
-               hdr=info.get("dynamic_range"), height=info.get("height"), audio=audio, burn=burn,
-               delay_ms=delay_ms, gain=_requested_gain(), codec_facts=facts, copyable=copyable,
-               hevc=hevc, ten_bit=ten, show_hdr=bool(out and out[1]), uhd=uhd, pace_key=key,
-               can_tonemap=T.can_tonemap(ffmpeg) if ffmpeg else True,
-               can_tonemap_dv5=T.can_tonemap_dv5(ffmpeg) if ffmpeg else True,
-               audio_channels=audio_channels, max_audio_channels=max_ch, recode=recode)
+    asked = {"quality": quality, "hdr": info.get("dynamic_range"), "height": info.get("height"),
+             "audio": audio, "burn": burn, "delay_ms": delay_ms, "gain": _requested_gain(),
+             "codec_facts": facts, "copyable": copyable, "hevc": hevc, "ten_bit": ten,
+             "show_hdr": bool(out and out[1]), "uhd": uhd, "pace_key": key,
+             "can_tonemap": T.can_tonemap(ffmpeg) if ffmpeg else True,
+             "can_tonemap_dv5": T.can_tonemap_dv5(ffmpeg) if ffmpeg else True,
+             "audio_channels": audio_channels, "max_audio_channels": max_ch}
+    from dataclasses import replace
+    p = T.plan(vcodec, audio_codec, **asked, recode=recode)
+    if hevc and p.copy_video and p.src_codec in _VIDEO_ALIASES["hevc"]:
+        p = replace(p, instead=T.plan(vcodec, audio_codec, **asked, recode=True))
     if burn_dropped:
-        from dataclasses import replace
         p = replace(p, reasons=[*p.reasons,
                                 "subtitle burn ignored: not an embedded picture subtitle"])
     return p

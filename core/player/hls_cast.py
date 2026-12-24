@@ -872,27 +872,32 @@ def _codec(plan) -> str:
     return _norm(getattr(plan, "src_codec", None) or "")
 
 
+def _made_after_all(p, can_tonemap: bool, why: str):
+    """the plan for a picture that can't be copied from here on: an HEVC one
+    stays what it is (Plan.instead), anything else becomes H.264"""
+    from dataclasses import replace
+    if p.instead is not None:
+        return replace(p.instead, reasons=[*p.instead.reasons, why])
+    return replace(p, copy_video=False,
+                   tonemap=bool(p.src_hdr) and not p.keep_hdr and can_tonemap,
+                   reasons=[*p.reasons, why])
+
+
 def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
            can_tonemap: bool, t0: float, preview_end_seg: Optional[int] = None) -> _HlsSession:
     """a new ffmpeg from ``seg_idx`` (keyframes probed outside the main lock)"""
-    from dataclasses import replace
-
     from core.player import hwaccel
     from core.player import transcode as T
     p = plan
     seek = None
     copies = p.copy_video and p.picture
     if copies and _codec(p) not in _ANNEXB:
-        p = replace(p, copy_video=False,
-                    tonemap=bool(p.src_hdr) and not p.keep_hdr and can_tonemap,
-                    reasons=list(p.reasons) + [f"{(_codec(p) or 'this').upper()} video can't go in HLS segments"])
+        p = _made_after_all(p, can_tonemap, f"{(_codec(p) or 'this').upper()} video can't go in HLS segments")
     elif copies:
         if session_key not in _no_copy:
             seek = copy_ok(T.ffprobe_for(ffmpeg), source, seg_idx, t0)
         if seek is None:
-            p = replace(p, copy_video=False,
-                        tonemap=bool(p.src_hdr) and not p.keep_hdr and can_tonemap,
-                        reasons=list(p.reasons) + ["keyframes too far apart to copy"])
+            p = _made_after_all(p, can_tonemap, "keyframes too far apart to copy")
     if session_key in _cpu_only:
         enc = hwaccel.CPU
     elif session_key in _cpu_decode:
@@ -1092,6 +1097,9 @@ def plan_signature(
         # the volume, for one that isn't the file's own: everything stored
         # before there was one keeps its name
         *((("gain", plan.gain),) if getattr(plan, "gain", volume.FULL) != volume.FULL else ()),
+        # a copied HEVC picture that stays HEVC where copying stops
+        *((("then", plan.instead.out_codec, plan.instead.keep_hdr, plan.instead.height, plan.instead.cap),)
+          if getattr(plan, "instead", None) is not None else ()),
         *(() if getattr(plan, "picture", True) else ("sound", segment_seconds(plan))),
     ))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
