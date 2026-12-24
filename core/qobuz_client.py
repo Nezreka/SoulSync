@@ -660,39 +660,24 @@ class QobuzClient(DownloadSourcePlugin):
             logger.error(f"Error searching Qobuz artist: {e}")
             return None
 
-    def search_album(self, artist: str, title: str):
-        """Search for an album by artist + title. Returns first result as raw dict or None."""
-        try:
-            query = f"{artist} {title}" if artist else title
-            data = self._api_request('album/search', {
-                'query': query,
-                'limit': 1,
-            })
-            if data and 'albums' in data:
-                items = data['albums'].get('items', [])
-                if items:
-                    return items[0]
-            return None
-        except Exception as e:
-            logger.error(f"Error searching Qobuz album: {e}")
-            return None
+    def find_albums(self, artist: str, title: str) -> List[Dict[str, Any]]:
+        """the albums Qobuz finds, its best first, as raw dicts"""
+        return self._find('album', artist, title)
 
-    def search_track(self, artist: str, title: str):
-        """Search for a track by artist + title. Returns first result as raw dict or None."""
-        try:
-            query = f"{artist} {title}" if artist else title
-            data = self._api_request('track/search', {
-                'query': query,
-                'limit': 1,
-            })
-            if data and 'tracks' in data:
-                items = data['tracks'].get('items', [])
-                if items:
-                    return items[0]
-            return None
-        except Exception as e:
-            logger.error(f"Error searching Qobuz track: {e}")
-            return None
+    def find_tracks(self, artist: str, title: str) -> List[Dict[str, Any]]:
+        """the songs Qobuz finds, its best first, as raw dicts"""
+        return self._find('track', artist, title)
+
+    def _find(self, kind: str, artist: str, title: str) -> List[Dict[str, Any]]:
+        """Its first hit alone was another artist's one time in four (#2974):
+        the caller looks through ten. Raises when Qobuz doesn't answer, that
+        isn't "nothing found"."""
+        data = self._api_request(f'{kind}/search', {
+            'query': f"{artist} {title}" if artist else title, 'limit': 10})
+        if data is None:
+            raise http_requests.RequestException(f"Qobuz did not answer a search for {kind}s"
+                                                 + (": rate limit" if _qobuz_is_rate_limited() else ""))
+        return [hit for hit in (data.get(f'{kind}s') or {}).get('items') or [] if isinstance(hit, dict)]
 
     def get_artist(self, artist_id):
         """Get full artist details by Qobuz ID."""

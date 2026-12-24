@@ -208,24 +208,37 @@ def plausible_isrc(value: Any) -> Optional[str]:
 
 
 def adopt_track_isrc(conn, track_id: int, value: Any) -> bool:
-    """the library takes a track's isrc from its file when it has none (#1921).
+    """the library takes a track's isrc from its file (#1921).
 
-    the standalone full refresh and simple downloads identify a file from its
-    own tags, and its isrc was the one tag left behind. only ever fills an
-    empty isrc, so a provider's or a hand-set one is never replaced."""
+    the file's says which recording it is, and it wins: the row's came from
+    whatever a provider matched by title, for one song in three somebody
+    else's (#2974), and that match goes with it. one set by hand is written
+    into the file, so it wins too."""
     isrc = plausible_isrc(value)
     if isrc is None:
         return False
-    held = conn.execute("SELECT NULLIF(TRIM(isrc), '') FROM lib2_tracks WHERE id=?",
-                        (int(track_id),)).fetchone()
-    if held is None or held[0] is not None:
+    held = conn.execute("SELECT isrc FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
+    if held is None or plausible_isrc(held[0]) == isrc:
         return False  # read first: a no-op update still takes the write lock
-    cur = conn.execute(
-        "UPDATE lib2_tracks SET isrc=?, updated_at=CURRENT_TIMESTAMP"
-        " WHERE id=? AND NULLIF(TRIM(isrc), '') IS NULL",
-        (isrc, int(track_id)),
-    )
-    return cur.rowcount > 0
+    conn.execute("UPDATE lib2_tracks SET isrc=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (isrc, int(track_id)))
+    from core.library2.editions import follow_track_isrc
+    follow_track_isrc(conn, int(track_id), held[0])
+    if held[0]:
+        from core.library2.hand_back import another_songs_isrc
+        another_songs_isrc(conn, int(track_id))
+    return True
+
+
+def file_isrc(conn, track_id: int) -> Optional[str]:
+    """the isrc of the file a track plays, None without one"""
+    row = conn.execute(
+        "SELECT tags_json FROM lib2_track_files WHERE track_id=? AND COALESCE(file_state,'active')='active'"
+        " ORDER BY COALESCE(is_primary,0) DESC, id LIMIT 1", (int(track_id),)).fetchone()
+    try:
+        tags = json.loads(row[0]) if row and row[0] else {}
+    except (TypeError, ValueError):
+        tags = {}
+    return plausible_isrc(tags.get("isrc")) if isinstance(tags, dict) else None
 
 
 def adopt_file_isrc(conn, file_id: int, value: Any) -> bool:

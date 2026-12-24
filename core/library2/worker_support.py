@@ -291,10 +291,33 @@ def _record_unavailable(db, entity_type: str, entity_id: Any, service: str,
                      entity_type, entity_id, exc)
 
 
+def is_a_strangers(db, entity: str, entity_id: Any, service: str, ours: Any, data: Any = None) -> bool:
+    """is the release or song the row is matched to somebody else's
+    (``core.library2.ours``)? One chosen by hand is never doubted"""
+    from core.library2.hand_back import chosen_by_hand
+    with closing(db._get_connection()) as conn:
+        if chosen_by_hand(conn, entity, entity_id, service):
+            return False
+    return ours.refuses(data if data is not None else {})
+
+
+def song_on_its_album(db, ours: Any, title: str, fits: Callable[[str], bool]) -> Any:
+    """the song on the release its album is matched to (``ours.on_its_album``).
+    When it isn't on it the release is doubted too: somebody else's is handed
+    back, and the queue asks for the album again before the rest of its songs"""
+    song = ours.on_its_album(title, fits)
+    if song is None:
+        album_id, release = ours.its_album()
+        if release is not None and is_a_strangers(db, "album", album_id, ours.service, release):
+            from core.library2.hand_back import hand_back
+            hand_back(db, "album", album_id, ours.service)
+    return song
+
+
 def honor_stored_match(db, *, entity_type: str, entity_id: Any, service: str,
                        fetch: Callable[[str], Any],
                        on_match: Callable[[Any, str, Any], None],
-                       log_prefix: str = "") -> str:
+                       log_prefix: str = "", ours: Any = None) -> str:
     """Refresh from an id already stored, instead of searching by name.
 
     Issue #501: without this, every enrichment pass ran a fuzzy name search and
@@ -319,6 +342,11 @@ def honor_stored_match(db, *, entity_type: str, entity_id: Any, service: str,
         explicit re-match, never by a timeout.
     ``NO_STORED_ID`` (falsy) — nothing stored; the caller searches as before.
 
+    ``ours`` (``core.library2.ours``) says whether the stored release or song is
+    the library's at all. One a title search put there can be another artist's
+    of the same name (#2974): it is taken off again with what it brought along,
+    and the caller searches. A match somebody made by hand is never doubted.
+
     A fetch error is caught (transient rate limits are normal); an ``on_match``
     error is not — a failed write is something the worker has to hear about
     rather than report as a match that never landed.
@@ -340,11 +368,18 @@ def honor_stored_match(db, *, entity_type: str, entity_id: Any, service: str,
 
     try:
         data = fetch(stored)
+        foreign = bool(data) and ours is not None and is_a_strangers(
+            db, entity, entity_id, service, ours, data)
     except Exception as exc:
         return _unavailable(str(exc))
 
     if not data:
         return _unavailable("the provider returned nothing")
+
+    if foreign:
+        from core.library2.hand_back import hand_back
+        hand_back(db, entity, entity_id, service, data)
+        return NO_STORED_ID
 
     on_match(entity_id, stored, data)
     logger.info("[%s] Honored stored match: %s #%s → %s=%s",

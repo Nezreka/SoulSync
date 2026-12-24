@@ -321,6 +321,7 @@ class TestTheGates:
         spotify.client = SimpleNamespace(
             get_album=lambda sid: {
                 'id': sid, 'name': 'Tohu Bohu', 'album_type': 'album',
+                'artists': [{'id': 'sp-ar', 'name': 'Rone'}],
                 'images': [{'url': 'http://refreshed'}], 'total_tracks': 11},
             search_albums=_no_search)
 

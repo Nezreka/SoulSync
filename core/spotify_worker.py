@@ -21,9 +21,12 @@ from core.worker_utils import (
     pick_artist_by_catalog,
     release_titles,
 )
+from core.library2.hand_back import hand_back
+from core.library2.ours import Ours
 from core.library2.worker_support import (
     MATCHED,
     honor_stored_match,
+    is_a_strangers,
     owned_album_titles,
     provider_id_conflict,
 )
@@ -616,6 +619,12 @@ class SpotifyWorker:
             self.stats['errors'] += 1
             return
 
+        if is_a_strangers(self.db, 'album', album_id, 'spotify',
+                          Ours.album(self.db, album_id, 'spotify', songs=lambda _id: spotify_tracks)):
+            # the album is looked for again, its songs after it
+            hand_back(self.db, 'album', album_id, 'spotify')
+            return
+
         # Load all unmatched DB tracks for this album
         db_tracks = self._get_unmatched_tracks_for_album(album_id)
         if not db_tracks:
@@ -697,6 +706,7 @@ class SpotifyWorker:
         album_name = item['name']
         artist_name = item.get('artist', '')
 
+        ours = Ours.album(self.db, album_id, 'spotify', songs=self._tracklist)
         # Issue #501: honor manual matches. If the user has already
         # set spotify_album_id on this album row (via match-chip UI),
         # refresh metadata via that ID and skip search-by-name — which
@@ -707,6 +717,7 @@ class SpotifyWorker:
             fetch=self.client.get_album,
             on_match=self._refresh_album_via_stored_id,
             log_prefix='Spotify',
+            ours=ours,
         )
         if _stored:
             # L2-005: a stored ID the source could not confirm right now is
@@ -730,15 +741,8 @@ class SpotifyWorker:
             logger.debug(f"No Spotify results for album '{album_name}'")
             return
 
-        best_obj = None
-        best_score = 0
-        for album_obj in results:
-            score = self._name_similarity(album_name, album_obj.name)
-            if score >= self.name_similarity_threshold and score > best_score:
-                best_obj = album_obj
-                best_score = score
-
-        if best_obj:
+        best_obj = ours.pick(album_name, results, lambda title: self._name_matches(album_name, title))
+        if best_obj is not None:
             if not self._is_spotify_id(best_obj.id):
                 logger.warning(f"Rejecting non-Spotify ID '{best_obj.id}' for album '{album_name}'")
                 self._mark_status('album', album_id, 'error')
@@ -746,24 +750,29 @@ class SpotifyWorker:
                 return
             self._update_album(album_id, best_obj)
             self.stats['matched'] += 1
-            logger.info(f"Matched album '{album_name}' -> Spotify ID: {best_obj.id} (score: {best_score:.2f})")
+            logger.info(f"Matched album '{album_name}' -> Spotify ID: {best_obj.id}")
             return
 
         self._mark_status('album', album_id, 'not_found')
         self.stats['not_found'] += 1
-        logger.debug(f"Name mismatch for album '{album_name}'")
+        logger.debug(f"None of the Spotify results is album '{album_name}'")
+
+    def _tracklist(self, spotify_album_id: Any) -> list:
+        return (self.client.get_album_tracks(spotify_album_id, allow_fallback=False) or {}).get('items') or []
 
     def _process_track_individual(self, item: Dict[str, Any]):
         track_id = item['id']
         track_name = item['name']
         artist_name = item.get('artist', '')
 
+        ours = Ours.song(self.db, track_id, 'spotify', songs=self._tracklist)
         # Issue #501: honor manual matches (see _process_album_individual).
         _stored = honor_stored_match(
             self.db, entity_type='track', entity_id=track_id, service='spotify',
             fetch=self.client.get_track_details,
             on_match=self._refresh_track_via_stored_id,
             log_prefix='Spotify',
+            ours=ours,
         )
         if _stored:
             # L2-005: a stored ID the source could not confirm right now is
@@ -783,15 +792,8 @@ class SpotifyWorker:
             logger.debug(f"No Spotify results for track '{track_name}'")
             return
 
-        best_obj = None
-        best_score = 0
-        for track_obj in results:
-            score = self._name_similarity(track_name, track_obj.name)
-            if score >= self.name_similarity_threshold and score > best_score:
-                best_obj = track_obj
-                best_score = score
-
-        if best_obj:
+        best_obj = ours.pick(track_name, results, lambda title: self._name_matches(track_name, title))
+        if best_obj is not None:
             if not self._is_spotify_id(best_obj.id):
                 logger.warning(f"Rejecting non-Spotify ID '{best_obj.id}' for track '{track_name}'")
                 self._mark_status('track', track_id, 'error')
@@ -799,12 +801,12 @@ class SpotifyWorker:
                 return
             self._update_track_from_search(track_id, best_obj)
             self.stats['matched'] += 1
-            logger.info(f"Matched track '{track_name}' -> Spotify ID: {best_obj.id} (score: {best_score:.2f})")
+            logger.info(f"Matched track '{track_name}' -> Spotify ID: {best_obj.id}")
             return
 
         self._mark_status('track', track_id, 'not_found')
         self.stats['not_found'] += 1
-        logger.debug(f"Name mismatch for track '{track_name}'")
+        logger.debug(f"None of the Spotify results is track '{track_name}'")
 
     # ── DB update methods ──────────────────────────────────────────────
 

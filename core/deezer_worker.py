@@ -19,6 +19,7 @@ from core.worker_utils import (
     pick_artist_by_catalog,
     release_titles,
 )
+from core.library2.ours import Ours
 from core.library2.worker_support import (
     MATCHED,
     accept_artist_match,
@@ -26,6 +27,7 @@ from core.library2.worker_support import (
     owned_album_titles,
     parent_artist_id,
     provider_id_conflict,
+    song_on_its_album,
 )
 
 logger = get_logger("deezer_worker")
@@ -435,7 +437,8 @@ class DeezerWorker:
         self._update_track(track_id, full_track_dict, full_track_dict)
 
     def _process_album(self, album_id: int, album_name: str, artist_name: str, item: Dict[str, Any]):
-        """Process an album: search Deezer, verify, fetch full details, store metadata"""
+        """Process an album: search Deezer, keep the one that is ours, store its metadata"""
+        ours = Ours.album(self.db, album_id, 'deezer', songs=self.client.get_album_tracks_raw)
         # Issue #501: honor manual matches. Pre-fix this method just
         # SKIPPED when a stored ID was present (preserved the ID but
         # never refreshed metadata). Now it goes through the full
@@ -447,6 +450,7 @@ class DeezerWorker:
             fetch=self.client.get_album_raw,
             on_match=self._refresh_album_via_stored_id,
             log_prefix='Deezer',
+            ours=ours,
         )
         if _stored:
             # L2-005: a stored ID the source could not confirm right now is
@@ -457,7 +461,8 @@ class DeezerWorker:
                 self.stats['matched'] += 1
             return
 
-        result = self.client.search_album(artist_name, album_name)
+        result = self.client.search_album(artist_name, album_name, pick=lambda found: ours.pick(
+            album_name, found, lambda title: self._name_matches(album_name, title)))
         if result:
             result_name = result.get('title', '')
             if self._name_matches(album_name, result_name):
@@ -496,36 +501,9 @@ class DeezerWorker:
             self.stats['not_found'] += 1
             logger.debug(f"No match for album '{album_name}'")
 
-    def _track_from_matched_album(self, track_id: int, track_name: str) -> Optional[Dict[str, Any]]:
-        """The track's entry in its album's Deezer tracklist, or None when the
-        album has no Deezer match or the title isn't on it."""
-        conn = None
-        try:
-            conn = self.db._get_connection()
-            cursor = conn.cursor()
-            # Library v2: the album's Deezer id lives in external_ids.
-            cursor.execute(
-                "SELECT json_extract(al.external_ids, '$.deezer'), t.track_number "
-                "FROM lib2_tracks t JOIN lib2_albums al ON t.album_id = al.id "
-                "WHERE t.id = ?", (track_id,))
-            row = cursor.fetchone()
-        except Exception as e:
-            logger.debug("album lookup for track %s failed: %s", track_id, e)
-            return None
-        finally:
-            if conn:
-                conn.close()
-        if not row or not row[0]:
-            return None
-        try:
-            tracks = self.client.get_album_tracks_raw(row[0])
-            return self.client.pick_track_from_list(tracks, track_name, row[1])
-        except Exception as e:
-            logger.debug("album tracklist match for '%s' failed: %s", track_name, e)
-            return None
-
     def _process_track(self, track_id: int, track_name: str, artist_name: str, item: Dict[str, Any]):
-        """Process a track: search Deezer, verify, fetch full details for BPM, store metadata"""
+        """Process a track: find the one that is ours, fetch full details for BPM, store metadata"""
+        ours = Ours.song(self.db, track_id, 'deezer', songs=self.client.get_album_tracks_raw)
         # Issue #501: honor manual matches (see _process_album).
         _stored = honor_stored_match(
             self.db, entity_type='track', entity_id=track_id,
@@ -533,6 +511,7 @@ class DeezerWorker:
             fetch=self.client.get_track_raw,
             on_match=self._refresh_track_via_stored_id,
             log_prefix='Deezer',
+            ours=ours,
         )
         if _stored:
             # L2-005: a stored ID the source could not confirm right now is
@@ -543,13 +522,17 @@ class DeezerWorker:
                 self.stats['matched'] += 1
             return
 
+        def fits(title: str) -> bool:
+            return self._name_matches(track_name, title)
+
         # the album is matched before its tracks (artists, albums, then tracks),
         # so look the song up in that album's own tracklist first. an artist
         # search fails when the library credits the album to "Various Artists"
         # or a label, and Deezer's search index leaves some songs out entirely.
-        result = self._track_from_matched_album(track_id, track_name)
+        result = song_on_its_album(self.db, ours, track_name, fits)
         if result is None:
-            result = self.client.search_track(artist_name, track_name)
+            result = self.client.search_track(
+                artist_name, track_name, pick=lambda found: ours.pick(track_name, found, fits))
         if result:
             result_name = result.get('title', '')
             if self._name_matches(track_name, result_name):

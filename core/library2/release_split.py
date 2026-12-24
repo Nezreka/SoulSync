@@ -432,11 +432,16 @@ def split_same_named_after_scan(database: Any, album_ids: Optional[Iterable[int]
 # --- keeping a provider from putting one release on two of them --------------
 
 
-def own_years(conn, album_id: int) -> set:
-    """The years this album's files are tagged with (the row's own year when
-    no file names one)."""
+def file_years(conn, album_id: int) -> set:
+    """The years this album's files are tagged with."""
     years = {tag_year(_tags(row["tags_json"]).get("year")) for row in _album_files(conn, album_id)}
     years.discard(None)
+    return years
+
+
+def own_years(conn, album_id: int) -> set:
+    """``file_years``, or the row's own year when no file names one."""
+    years = file_years(conn, album_id)
     if not years:
         held = conn.execute("SELECT year FROM lib2_albums WHERE id=?", (int(album_id),)).fetchone()
         found = tag_year(held[0]) if held else None

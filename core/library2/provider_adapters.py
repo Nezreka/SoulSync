@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from dataclasses import asdict, is_dataclass
 from inspect import Parameter, signature
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -960,6 +960,7 @@ def fetch_album_tracklist(
     source_album_ids: Optional[Mapping[str, str]] = None,
     release_date: Optional[str] = None,
     expected_track_count: Optional[int] = None,
+    whose: Optional[Callable[[TracklistProviderResult], str]] = None,
 ) -> Optional[TracklistProviderResult]:
     """Resolve a canonical tracklist from every explicitly matched provider.
 
@@ -967,7 +968,12 @@ def fetch_album_tracklist(
     returned track IDs keep the provider that actually supplied the list; no
     numeric/string ID is ever re-labelled as Spotify.  A conservative Deezer
     name search remains the last fallback for older rows without release IDs.
+
+    ``whose`` says whose release a list is (``core.library2.whose``): somebody
+    else's is left out and the next provider asked, and one found by its name
+    has to be the library's.
     """
+    from core.library2.whose import NAMED, OTHER
     from core.metadata.registry import get_deezer_client
 
     source_ids = _normalized_source_ids(source_album_ids)
@@ -977,7 +983,7 @@ def fetch_album_tracklist(
         if not provider_id or provider in {"upc", "barcode", "isrc"}:
             continue
         result = _fetch_direct_album_tracklist(provider, provider_id)
-        if result is not None:
+        if result is not None and (whose is None or whose(result) != OTHER):
             return result
 
     if artist_name and album_title:
@@ -1012,8 +1018,9 @@ def fetch_album_tracklist(
                 if deezer_id:
                     tracks = _normalize_tracklist(
                         client.get_album_tracks(deezer_id), "deezer")
-                    if tracks:
-                        return TracklistProviderResult("deezer", deezer_id, tracks)
+                    result = TracklistProviderResult("deezer", deezer_id, tracks) if tracks else None
+                    if result and (whose is None or whose(result) not in (OTHER, NAMED)):
+                        return result
         except Exception as exc:  # noqa: BLE001
             logger.debug("deezer tracklist lookup failed (%s): %s", album_title, exc)
     return None

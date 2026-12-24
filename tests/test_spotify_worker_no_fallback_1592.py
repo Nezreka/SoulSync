@@ -14,8 +14,10 @@ from unittest.mock import patch
 import pytest
 
 import core.spotify_free_metadata as _sfm
+from core.library2.schema import ensure_library_v2_schema
 from core.spotify_client import SpotifyClient
 from core.spotify_free_metadata import SpotifyFreeMetadataClient
+from tests import lib2_seed
 
 
 # ── the worker asks for spotify only ──────────────────────────────────────────
@@ -37,11 +39,18 @@ class _Client:
         return lambda *a, **k: None
 
 
-def _worker(monkeypatch):
+@pytest.fixture
+def worker(monkeypatch, tmp_path):
     import core.spotify_worker as sw
+    path = str(tmp_path / 'm.db')
+    conn = lib2_seed.row_conn(path)
+    ensure_library_v2_schema(conn)
+    lib2_seed.track(conn, 'Rone', 'Creatures', 'Bye Bye Macadam', owned=True)
+    conn.commit()
+    conn.close()
     monkeypatch.setattr(sw, 'honor_stored_match', lambda *a, **k: None)  # ours: db is positional
     w = object.__new__(sw.SpotifyWorker)
-    w.db = None
+    w.db = lib2_seed.RowDb(path)
     w.stats = {'matched': 0, 'not_found': 0, 'errors': 0}
     w.client = _Client()
     w._get_existing_id = lambda *a: None
@@ -49,24 +58,21 @@ def _worker(monkeypatch):
     return w
 
 
-def test_artist_search_never_falls_back(monkeypatch):
-    w = _worker(monkeypatch)
-    w._process_artist({'id': 1, 'name': 'Rone'})
-    assert w.client.calls == [('search_artists', {'limit': 5, 'allow_fallback': False})]
-    assert w.stats['not_found'] == 1
+def test_artist_search_never_falls_back(worker):
+    worker._process_artist({'id': 1, 'name': 'Rone'})
+    assert worker.client.calls == [('search_artists', {'limit': 5, 'allow_fallback': False})]
+    assert worker.stats['not_found'] == 1
 
 
-def test_album_search_never_falls_back(monkeypatch):
-    w = _worker(monkeypatch)
-    w._process_album_individual({'id': 1, 'name': 'Creatures', 'artist': 'Rone'})
-    (name, kwargs), = w.client.calls
+def test_album_search_never_falls_back(worker):
+    worker._process_album_individual({'id': 1, 'name': 'Creatures', 'artist': 'Rone'})
+    (name, kwargs), = worker.client.calls
     assert name == 'search_albums' and kwargs['allow_fallback'] is False
 
 
-def test_track_search_never_falls_back(monkeypatch):
-    w = _worker(monkeypatch)
-    w._process_track_individual({'id': 1, 'name': 'Bye Bye Macadam', 'artist': 'Rone'})
-    assert w.client.calls == [('search_tracks', {'limit': 5, 'allow_fallback': False})]
+def test_track_search_never_falls_back(worker):
+    worker._process_track_individual({'id': 1, 'name': 'Bye Bye Macadam', 'artist': 'Rone'})
+    assert worker.client.calls == [('search_tracks', {'limit': 5, 'allow_fallback': False})]
 
 
 # ── the client: free still serves, deezer is never asked ─────────────────────
