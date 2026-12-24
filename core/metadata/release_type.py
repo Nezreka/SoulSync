@@ -45,6 +45,10 @@ from typing import Any, List, Optional
 # results) — see musicbrainz_client.browse_artist_release_groups docs.
 _AUDIO_OTHER_PRIMARY_TYPES = frozenset({'other', 'broadcast'})
 
+# what deezer and itunes say about a song calls its release an "album", a
+# single's too. only what they say about the release itself is an answer
+SONGS_SAY_ALBUM = ('deezer', 'itunes')
+
 
 def map_release_group_type(primary_type: Optional[str],
                            secondary_types: Optional[List[str]] = None) -> str:

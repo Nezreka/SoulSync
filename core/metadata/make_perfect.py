@@ -322,7 +322,8 @@ def _select_target_tracks(
             {col('t', t_cols, 'album_id')},
             {col('ar', ar_cols, 'id')},
             tf.id,
-            {col('tf', tf_cols, 'tags_json')}
+            {col('tf', tf_cols, 'tags_json')},
+            {col('a', a_cols, 'musicbrainz_release_group_id')}
         FROM lib2_tracks t
         JOIN lib2_track_files tf ON tf.track_id = t.id
         LEFT JOIN lib2_albums a ON a.id = t.album_id
@@ -356,6 +357,7 @@ def _select_target_tracks(
             "artist_id": int(r[19]) if r[19] is not None else None,
             "file_id": int(r[20]) if r[20] is not None else None,
             "tags_json": r[21],
+            "musicbrainz_release_group_id": r[22],
         })
     return out
 
@@ -443,6 +445,23 @@ def _keep_file_version_title(conn: Any, row: Dict[str, Any], fields: Dict[str, A
         fields.pop("title", None)
 
 
+def _settle_release_group(conn: Any, row: Dict[str, Any], fields: Dict[str, Any],
+                          file_path: Optional[str]) -> None:
+    """re-tag's #2979 rule: the album's release group goes into a file without
+    one, or in with the release that replaces the file's own."""
+    if not row.get("musicbrainz_release_group_id") or not row.get("file_id"):
+        return
+    from core.library2.tag_cache import stored_snapshot
+    from core.metadata.musicbrainz_tags import RELEASE_GROUP_TAG, group_goes_in
+    from core.metadata.source import known_source_id_tags
+    fields.pop(RELEASE_GROUP_TAG.lower(), None)
+    held = stored_snapshot(conn, row["file_id"], file_path, row.get("tags_json"), need="source_ids")
+    wanted = known_source_id_tags({key: row.get(key) for key in (
+        "musicbrainz_release_id", "musicbrainz_release_group_id")})
+    if group_goes_in(held.get("source_ids") or {}, wanted, row.get("musicbrainz_release_id")):
+        fields[RELEASE_GROUP_TAG.lower()] = wanted[RELEASE_GROUP_TAG]
+
+
 def _build_track_desired_fields(conn: Any, row: Dict[str, Any],
                                 file_path: Optional[str] = None) -> Dict[str, Any]:
     """Assemble the complete desired tag dict for one track from catalogue + analysis
@@ -469,6 +488,7 @@ def _build_track_desired_fields(conn: Any, row: Dict[str, Any],
     # User overrides (Edit dialogs and 'Use file tags') always outrank raw provider columns.
     _overlay_metadata_overrides(conn, row, fields)
     _keep_file_version_title(conn, row, fields, file_path)
+    _settle_release_group(conn, row, fields, file_path)
 
     # Phase 9: enrich genuine classical tracks with grouping and safe composer sort.
     from core.metadata.classical import apply_classical_tags

@@ -217,6 +217,28 @@ RELEASE_TAGS = (
 )
 
 
+RELEASE_ID_TAG, RELEASE_GROUP_TAG = "MUSICBRAINZ_RELEASE_ID", "MUSICBRAINZ_RELEASEGROUPID"
+
+
+def group_goes_in(held, wanted, release=None):
+    """does the library's release group go into a file that holds ``held``?
+    (both ``{tag: value}``; ``release``: the library's release id)
+
+    every edition of an album has the same group, so it's what a media server
+    can keep them together by (#2979). a blank is filled, a value that is
+    there stays. a file of another release than the library's gets the group
+    of the library's together with that release, and never without it: the
+    group goes with its release, as in the library itself."""
+    def same(a, b):
+        return str(a or "").strip().lower() == str(b or "").strip().lower()
+    group, own = wanted.get(RELEASE_GROUP_TAG), held.get(RELEASE_ID_TAG)
+    if not group or same(group, held.get(RELEASE_GROUP_TAG)):
+        return False
+    if own and not same(own, release):
+        return bool(wanted.get(RELEASE_ID_TAG))
+    return not held.get(RELEASE_GROUP_TAG)
+
+
 # the tags with a frame or atom of their own (core/metadata/tagfields.py).
 # every other tag is an id or a custom value: its address comes from the id
 # maps in core/metadata/source.py, and failing that it is a freeform tag of

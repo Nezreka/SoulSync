@@ -2383,6 +2383,13 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
                 if album_context and album_context.get("total_tracks"):
                     _expected_tracks = _coerce_int(album_context.get("total_tracks"), 0) or None
                 from core.metadata.musicbrainz_tags import selected_release_id
+                from core.metadata.release_type import SONGS_SAY_ALBUM
+                # an "album" of a few songs that came with a deezer song is
+                # nobody's word on it. an EP the library knows as one got a
+                # second folder for it (#2974)
+                _nobody_said = (raw_album_type == "album" and not _type_locked
+                                and not (album_context or {}).get("_album_type_known")
+                                and _type_source in SONGS_SAY_ALBUM and (_expected_tracks or 0) <= 6)
                 reuse_folder = resolve_existing_album_folder(
                     db=get_database(),
                     transfer_dir=transfer_dir,
@@ -2396,7 +2403,7 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
                     disambiguation=template_context.get("disambiguation", ""),
                     # A single/EP sharing the album's title is a different
                     # release — never let it reuse the album's folder.
-                    incoming_album_type=raw_album_type,
+                    incoming_album_type="" if _nobody_said else raw_album_type,
                     # #2023: a layout with an artist folder never reuses an
                     # album folder that sits at the library root. no template
                     # (None) means the Artist/Artist - Album fallback below

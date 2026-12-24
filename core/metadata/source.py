@@ -3501,7 +3501,8 @@ def known_source_id_tags(metadata: dict, cfg=None) -> dict:
     tags = _collect_source_ids(metadata, cfg)
     if cfg.get('musicbrainz.embed_tags', True) is not False:
         for key, tag in [('musicbrainz_recording_id', 'MUSICBRAINZ_RECORDING_ID'),
-                         ('musicbrainz_release_id', 'MUSICBRAINZ_RELEASE_ID')]:
+                         ('musicbrainz_release_id', 'MUSICBRAINZ_RELEASE_ID'),
+                         ('musicbrainz_release_group_id', 'MUSICBRAINZ_RELEASEGROUPID')]:
             if metadata.get(key):
                 tags[tag] = metadata[key]
     return {tag: value for tag, value in tags.items()
@@ -3514,7 +3515,8 @@ def embed_known_source_ids(audio_file, metadata: dict) -> list:
     For the library re-tag / "Write Tags" paths: ``metadata`` carries flat id
     keys already stored in the DB (``spotify_track_id``, ``spotify_album_id``,
     ``itunes_track_id``, ``itunes_album_id``, ``musicbrainz_recording_id``,
-    ``musicbrainz_release_id``, …). Reuses the SAME canonical, format-specific,
+    ``musicbrainz_release_id``, ``musicbrainz_release_group_id``, …). Reuses
+    the SAME canonical, format-specific,
     Picard-compatible frame writer as the import post-process
     (``_write_embedded_metadata``) so the frames never diverge — it just skips
     the heavy multi-source re-search that ``embed_source_ids`` does.
@@ -3528,6 +3530,13 @@ def embed_known_source_ids(audio_file, metadata: dict) -> list:
         return []
     try:
         id_tags = known_source_id_tags(metadata, cfg)
+        from core.metadata.musicbrainz_tags import (RELEASE_GROUP_TAG, RELEASE_ID_TAG,
+                                                    group_goes_in, read_tag)
+        if RELEASE_GROUP_TAG in id_tags:
+            # the one id that never replaces the file's own (#2979)
+            held = {tag: read_tag(audio_file, tag, symbols) for tag in (RELEASE_ID_TAG, RELEASE_GROUP_TAG)}
+            if not group_goes_in(held, id_tags, metadata.get('musicbrainz_release_id')):
+                id_tags.pop(RELEASE_GROUP_TAG)
         if not id_tags:
             return []
         pp = _blank_post_process_state()
@@ -3553,6 +3562,46 @@ def _blank_post_process_state() -> dict:
         "lastfm_url": None, "genius_url": None, "release_year": None,
         "bandcamp_url": None, "bandcamp_tags": [], "bandcamp_label": None, "beatport": None,
     }
+
+
+def source_release_type(context: Any, metadata: dict) -> str:
+    """"single", "ep", "album" or "compilation": what the source of a download
+    calls its release, for a file musicbrainz has no type for (#2982). "" when
+    the source didn't say.
+
+    an "album" alone isn't an answer, it's what stands there until somebody
+    looks. a folder has to be called something. a tag doesn't, so it's never
+    a guess."""
+    from core.imports.paths import get_album_type_display
+    from core.metadata.release_type import SONGS_SAY_ALBUM
+
+    context = context if isinstance(context, dict) else {}
+    if context.get("_batch_album_distrusted"):
+        return ""               # another song's album is in there (#1567)
+    album = get_import_context_album(context)
+    said = str(album.get("album_type") or "").strip().lower()
+    locked = bool(album.get("album_type_locked"))
+    source = str(metadata.get("source") or "").strip().lower()
+    release = metadata.get("source_album_id")
+    if not locked:
+        if not is_real_provider_album_id(release):
+            return ""
+        if said in ("", "album") and source in SONGS_SAY_ALBUM:
+            from core.metadata.registry import get_client_for_source
+            client = get_client_for_source(source)
+            own = (client.get_album(str(release), include_tracks=False) if client else None) or {}
+            if source == "deezer" and not (own.get("_raw_data") or {}).get("record_type"):
+                own = {}        # a search result's leftovers, they don't say
+            if own.get("album_type"):
+                said, locked = str(own["album_type"]).strip().lower(), True
+    try:
+        count = int(album.get("total_tracks") or 0)
+    except (TypeError, ValueError):
+        count = 0
+    if said not in ("single", "ep", "album", "compilation") or (said == "album" and not locked and count <= 6):
+        return ""
+    # spotify has no ep, it calls one a single: the number of songs tells
+    return get_album_type_display(said, count, source, locked).lower()
 
 
 def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=None, on_resolved=None):
@@ -3729,6 +3778,17 @@ def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=N
         drop_misfit_artist_id_tags(pp, metadata, context)
     except Exception as exc:  # noqa: BLE001 - a check that fails leaves the tags as they were
         logger.debug("artist id tag check failed: %s", exc)
+
+    try:
+        # musicbrainz's own wins, it knows more kinds (live, soundtrack). with its
+        # tags switched off, the settings say that none of them is written
+        if (not pp["id_tags"].get("RELEASETYPE") and cfg.get("musicbrainz.embed_tags", True) is not False
+                and _tag_enabled(cfg, SOURCE_TAG_CONFIG["RELEASETYPE"])):
+            kind = source_release_type(context, metadata)
+            if kind:
+                pp["id_tags"]["RELEASETYPE"] = kind
+    except Exception as exc:  # noqa: BLE001 - one tag less, never no tags
+        logger.debug("no release type from the source: %s", exc)
 
     try:
         # Skip the early return when the genre fallback is on — there may be

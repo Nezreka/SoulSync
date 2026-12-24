@@ -121,6 +121,7 @@ Good matches are the foundation of everything downstream — discovery, similar 
 
 Supports MP3, FLAC, OGG, Opus, M4A, and AIFF via Mutagen with Picard-compatible tags (release fields, TIPL/TMCL credits, explicit advisory, synced lyrics, and MusicBrainz/source IDs). After writing, optional server sync pushes metadata to Plex (per-track update), Jellyfin (library scan), or Navidrome (auto-detects changes).
 
+- **Editions of one album**: when MusicBrainz knows the album, its release group id is written too (\`MUSICBRAINZ_RELEASEGROUPID\`). It's the same for every edition, so a media server can show them as one album. A value the file already has stays. Files from before get it with **Write tags** or a Library Re-tag finding.
 - **Per-field locks and provenance**: open a track's **Tags** tab to see which sources agreed on each field and lock or unlock any individual tag. Locks follow the track across Reorganize and quality upgrades so automatic writers never overwrite a locked field.
 - **One-click tag undo**: recent Re-tag, Make it perfect, and write-through batches appear in the Re-tag modal with one-click **Undo**, restoring previous multi-value tags and embedded covers. Cover backups are deduplicated and pruned automatically.
 - **Whose cover and date** an album keeps: a refresh asks every connected source, but the cover follows your cover art order (the one downloads use) and the date your metadata source order. A source outside the order, and a Discogs or MusicBrainz pressing's date, only fill an album that has none.
