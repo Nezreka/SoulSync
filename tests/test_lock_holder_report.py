@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import closing
 
 from core import db_lock_watchdog
 from database import connection_pool
@@ -420,7 +421,7 @@ def test_a_transaction_begun_on_a_temp_table_is_not_named_the_holder(monkeypatch
         {"thread": "writer", "age_s": 9.0, "path": "db", "in_transaction": True,
          "began_with": "UPDATE lib2_tracks SET title=? WHERE id=?"},
     ]
-    monkeypatch.setattr(connection_pool, "open_transactions", lambda: holders)
+    monkeypatch.setattr(connection_pool, "open_transactions", lambda path=None: holders)
     line = db_lock_watchdog.summarize_holder()
     assert "most likely: writer (transaction open 9.0s)" in line
 
@@ -429,5 +430,50 @@ def test_only_temp_transactions_still_name_the_oldest(monkeypatch):
     from database import connection_pool
     holders = [{"thread": "progress", "age_s": 5.0, "path": "db", "in_transaction": True,
                 "began_with": "INSERT INTO temp.lib2_q_album SELECT 1"}]
-    monkeypatch.setattr(connection_pool, "open_transactions", lambda: holders)
+    monkeypatch.setattr(connection_pool, "open_transactions", lambda path=None: holders)
     assert "most likely: progress" in db_lock_watchdog.summarize_holder()
+
+
+def test_a_long_job_on_another_database_is_not_blamed(tmp_path):
+    """every file has a write lock of its own. the video database is pooled too
+    since the sqlite pass, and a scan there can write for minutes: it's older
+    than the music write everybody waits for, and has nothing to do with it"""
+    from types import SimpleNamespace
+    music, video = str(tmp_path / "music.db"), str(tmp_path / "video.db")
+    for path in (music, video):
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute("CREATE TABLE t (x)")
+    held = [threading.Event(), threading.Event()]
+    done = threading.Event()
+
+    def write(path, ready):
+        conn = connection_pool.acquire(path, _opener(path))
+        conn.execute("INSERT INTO t VALUES (1)")
+        ready.set()
+        done.wait(10)
+        conn.close()
+
+    threads = []
+    try:
+        for path, name, ready in ((video, "video-scan", held[0]), (music, "music-writer", held[1])):
+            threads.append(threading.Thread(target=write, args=(path, ready), name=name))
+            threads[-1].start()
+            assert ready.wait(5)
+        lines = []
+        db_lock_watchdog.report_blocked_writer(log=lines.append, db_path=music)
+        assert lines[-1].startswith("Write lock holder, most likely: music-writer")
+        assert "video-scan: open" not in lines[0] and "music-writer: open" in lines[0]
+        # and the watchdog says which database it watches
+        seen = []
+        real = db_lock_watchdog.report_blocked_writer
+        db_lock_watchdog.report_blocked_writer = lambda **kw: seen.append(kw)
+        try:
+            db_lock_watchdog.run_watchdog(SimpleNamespace(database_path=music), probe=lambda: False,
+                                          max_iterations=1)
+        finally:
+            db_lock_watchdog.report_blocked_writer = real
+        assert seen == [{"db_path": music}]
+    finally:
+        done.set()
+        for th in threads:
+            th.join(5)

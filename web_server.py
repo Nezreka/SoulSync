@@ -28964,10 +28964,13 @@ def start_runtime_services():
 
         # #2205: fold the wal back in every few minutes, so a busy install
         # can't sit on a multi-GB wal file (SOULSYNC_DB_CHECKPOINT_MINUTES=0
-        # turns it off)
+        # turns it off). the video database keeps its connections open too now,
+        # so its wal no longer goes away with the last one
         try:
+            from core.data_dir import video_db_path
             from core.db_housekeeping import start_checkpoint_thread
             start_checkpoint_thread(str(get_database().database_path))
+            start_checkpoint_thread(video_db_path())
         except Exception as _ckpt_err:
             logger.debug(f"could not start the wal checkpoint thread: {_ckpt_err}")
 
