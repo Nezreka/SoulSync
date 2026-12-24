@@ -26,6 +26,7 @@ from core.games.sessions import ConcurrencyLimitError
 from tests.games.test_games_session_control import _app
 from tests.games.test_games_session_liveness import two_games  # noqa: F401
 
+SHARED = Path("pcsx2", "memcards", "Mcd001.ps2")
 RAW_PAGE = 528
 ROOT_FOLDER = 82 * RAW_PAGE
 
@@ -46,7 +47,8 @@ def _put(path: Path, data: bytes, age: float = 0.0) -> Path:
 
 
 def _ps2(saves, game: int, *, pid: int = 1, rom: str = "Alpha Quest (USA).iso", shared: Path | None = None) -> Path:
-    return saves.ready_save(pid, game, system="ps2", core_id="lrps2", launch_path=rom, shared_card=shared)
+    console = shared.parents[2] if shared else None  # its folder, with the card all games shared
+    return saves.ready_save(pid, game, system="ps2", core_id="lrps2", launch_path=rom, system_dir=console)
 
 
 def _snes(saves, game: int, core: str, rom: str = "alpha.sfc") -> Path:
@@ -100,7 +102,7 @@ def test_a_ps2_game_starts_with_a_formatted_card_of_its_own(two_games):  # noqa:
 
 def test_a_game_played_on_the_shared_card_brings_it_along(two_games, tmp_path):  # noqa: F811
     library, alpha, beta = two_games
-    shared = _put(tmp_path / "Mcd001.ps2", _card(b"everybody's"), age=600)
+    shared = _put(tmp_path / SHARED, _card(b"everybody's"), age=600)
     library.sessions.end_session(library.sessions.start_session(alpha)["session"]["id"])
     card = _ps2(library.saves, alpha, shared=shared)
     assert card.read_bytes() == shared.read_bytes() == _card(b"everybody's")
@@ -116,7 +118,7 @@ def test_a_game_played_on_the_shared_card_brings_it_along(two_games, tmp_path): 
 def test_a_shared_card_nobody_saved_on_is_not_worth_copying(two_games, tmp_path):  # noqa: F811
     library, alpha, _ = two_games
     library.sessions.end_session(library.sessions.start_session(alpha)["session"]["id"])
-    shared = _put(tmp_path / "Mcd001.ps2", b"\xff" * len(blank_card()))
+    shared = _put(tmp_path / SHARED, b"\xff" * len(blank_card()))
     assert _ps2(library.saves, alpha, shared=shared).read_bytes().startswith(MAGIC)
 
 
@@ -439,11 +441,11 @@ def test_every_console_says_where_its_saves_are():
 
     systems = {code for spec in CORE_CATALOG for code in spec.system_codes}
     kinds = {code: save_kind(code)[0] for code in systems}
-    assert {c for c, k in kinds.items() if k == "card"} == {"psx", "ps2"}
+    assert {c for c, k in kinds.items() if k == "card"} == {"psx", "ps2", "dc"}
     shared = {c for c, k in kinds.items() if k == "console"}
-    assert shared == {"gc", "dc", "psp", "segacd", "ps3", "xbox", "xbox360"}
+    assert shared == {"gc", "psp", "ps3", "xbox", "xbox360"}
     # what it says about the backup is so: these keep theirs outside sram/
-    for code in shared & {"dc", "ps3", "xbox360", "xbox"}:
+    for code in shared & {"ps3", "xbox360", "xbox"}:
         backed_up = any(f"/{code}/" in place for place in _SAVE_PLACES)
         assert backed_up is ("doesn't have" not in save_kind(code)[1]), code
 

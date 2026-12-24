@@ -30,7 +30,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from core.games.ps2_card import blank_card, has_saves
+from core.games import console_memory
+from core.games.ps2_card import blank_card
 from core.games.settings import GamesSettings
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
@@ -55,7 +56,7 @@ CLOCK_SUFFIX = ".rtc"
 _SRAM_NAME_RE = re.compile(r"^game_(\d+)\.srm$")
 #: the cores that write a game's save themselves instead of handing it to the
 #: game host, in a file named after the game's own: that file's ending
-OWN_SAVE_ENDINGS = {"bsnes": ".srm", "lrps2": ".ps2", "melonds": ".sav"}
+OWN_SAVE_ENDINGS = {"bsnes": ".srm", "lrps2": ".ps2", "melonds": ".sav", "flycast": ".A1.bin"}
 #: a save this large is zipped in its backups: a PS2 card is 8 MB, most of it empty
 ZIP_BACKUPS_FROM = 1024 * 1024
 
@@ -63,9 +64,8 @@ _SAVES_NOTE = "In-game saves work on every version of the emulator, save states 
 #: the consoles that keep all their games' saves in one place, as the real ones
 #: do: there's no file of one game to show or to back up by itself
 _CONSOLE_SAVES_NOTE = {
-    **dict.fromkeys(("gc", "dc"), "Kept on the console's memory card, with its other games'. The app's backup has it."),
+    "gc": "Kept on the console's memory card, with its other games'. The app's backup has it.",
     "psp": "Kept on the console's memory stick, with its other games'. The app's backup has it.",
-    "segacd": "Kept in the console's own memory, with its other games'. The app's backup has it.",
     **dict.fromkeys(("ps3", "xbox360"), "Kept on the console's own disk, with its other games'. The app's backup has them."),
     "xbox": "Kept on the console's own disk, with its other games'. The app's backup doesn't have that disk.",
 }
@@ -77,7 +77,13 @@ def save_kind(system: str) -> tuple[str, str]:
     with all its games' ones"""
     if system in _CONSOLE_SAVES_NOTE:
         return "console", _CONSOLE_SAVES_NOTE[system]
-    return "card" if system in ("psx", "ps2") else "battery", _SAVES_NOTE
+    return "card" if system in ("psx", "ps2", "dc") else "battery", _SAVES_NOTE
+
+
+def _own_ending(system: str, core_id: str) -> str | None:
+    """the ending of the file this core writes by itself, None when it hands
+    the save over (the Genesis core does a cartridge's, not a disc's)"""
+    return ".brm" if system == "segacd" else OWN_SAVE_ENDINGS.get(core_id)
 
 
 @dataclass
@@ -210,27 +216,29 @@ class GamesSaveManager:
         system: str,
         core_id: str,
         launch_path: str | Path,
-        shared_card: Path | None = None,
+        system_dir: Path | None = None,
     ) -> Path:
         """the file this core keeps the game's save in, with its newest save in it.
 
         most cores hand their save to the game host, which keeps game_<id>.srm.
-        bsnes and the PS2 core write a file of their own, named after the
+        some (OWN_SAVE_ENDINGS) write a file of their own, named after the
         game's: a game renamed since, or last played on the other Super
         Nintendo core, started without its save. an older save that's in the
         way is kept as a backup first. of two games whose files have the same
         name, the second gets a folder of its own to keep it in.
 
-        a PS2 game gets a memory card of its own, made here. one played while
-        all games and profiles shared a single card (``shared_card``) starts
-        with a copy of that, so nobody's save is missing"""
+        a PS2, Dreamcast or Sega CD game gets a memory of its own. one played
+        while all of the console's games shared a single one (it's in
+        ``system_dir``, the console's folder) starts with a copy of that, so
+        nobody's save is missing"""
+        ending = _own_ending(system, core_id)
         ours = self.sram_file(profile_id, game_id)
         ours.parent.mkdir(parents=True, exist_ok=True)
-        named = ours.with_name(Path(launch_path).stem + OWN_SAVE_ENDINGS.get(core_id, ".srm"))
+        named = ours.with_name(Path(launch_path).stem + (ending or ".srm"))
         folder = ours.with_suffix("")
         if folder.is_dir() or self._is_anothers(named, profile_id, game_id):
             named = folder / named.name
-        target = named if core_id in OWN_SAVE_ENDINGS else ours
+        target = named if ending else ours
         target.parent.mkdir(exist_ok=True)
         places = [target]
         if system == "snes":
@@ -240,14 +248,19 @@ class GamesSaveManager:
             places.append(last)
         written = {p: p.stat() for p in dict.fromkeys(places) if p.is_file()}
         newest = max((p for p, st in written.items() if st.st_size), key=lambda p: written[p].st_mtime, default=None)
+        if newest is None and system_dir is not None:
+            newest = self._shared_before(profile_id, game_id, system, core_id, system_dir)
         if newest is not None and newest != target:
             data = newest.read_bytes()
-            if target in written and target.read_bytes() != data:
+            if target in written and written[target].st_size and target.read_bytes() != data:
                 self._copy_to_backups(profile_id, game_id, target, reason="older save")
             write_whole(target, data)
+            for unit, was in zip(console_memory.other_units(target), console_memory.other_units(newest), strict=False):
+                if was.is_file() and not unit.exists():
+                    write_whole(unit, was.read_bytes())
             logger.info("game %s: its save was in %s, now also in %s", game_id, newest.name, target.name)
-        elif newest is None and target.suffix == ".ps2":
-            write_whole(target, self._first_card(profile_id, game_id, shared_card))
+        elif newest is None and ending == ".ps2":
+            write_whole(target, blank_card())  # the other cores make theirs, ready to save on
         return target
 
     def _is_anothers(self, file: Path, profile_id: int, game_id: int) -> bool:
@@ -262,13 +275,17 @@ class GamesSaveManager:
         same_name = (self._recorded_file(o) for o in others if str(o["sram_path"]).endswith(file.name))
         return any(other is not None and other.samefile(file) for other in same_name)
 
-    def _first_card(self, profile_id: int, game_id: int, shared_card: Path | None) -> bytes:
-        if shared_card is not None and shared_card.is_file() and self._played_before(profile_id, game_id):
-            card = shared_card.read_bytes()
-            if has_saves(card):
-                logger.info("game %s: its memory card starts as a copy of the shared one", game_id)
-                return card
-        return blank_card()
+    def _shared_before(
+        self, profile_id: int, game_id: int, system: str, core_id: str, system_dir: Path
+    ) -> Path | None:
+        """the memory all games of the console shared, when this profile played
+        the game on it and somebody saved there"""
+        region = str((self.db.get_game(int(game_id)) or {}).get("region") or "")
+        shared = console_memory.shared_by_all(
+            core_id, system, system_dir, self.sram_file(profile_id, game_id).parent, region)
+        if shared is None or not self._played_before(profile_id, game_id):
+            return None
+        return shared if console_memory.has_saves(shared, shared.read_bytes()) else None
 
     def _played_before(self, profile_id: int, game_id: int) -> bool:
         discs = [d["id"] for d in self.db.disc_set_games(int(game_id))] or [int(game_id)]
@@ -307,7 +324,7 @@ class GamesSaveManager:
             return known
         try:
             data = path.read_bytes()
-            if path.suffix == ".ps2" and not has_saves(data):
+            if not console_memory.has_saves(path, data):
                 return known  # a card nothing was saved on
             return self._record_sram(profile_id, game_id, path, data, updated_at=written)
         except (OSError, sqlite3.IntegrityError) as exc:  # unreadable now, or of a game since removed
@@ -542,6 +559,8 @@ class GamesSaveManager:
             ).fetchone()
         if row is None or row["save_sha256"] is None:
             return False
+        if not row["save_sha256"] and console_memory.is_one(save_file):
+            return False  # left while all games shared one: this copy of it is new, what's on it isn't
         return _contents(save_file) not in ("", None, row["save_sha256"])
 
     def state_in_slot(self, profile_id: int, game_id: int, slot: int) -> int | None:

@@ -142,6 +142,9 @@ class EmuHostHandle:
     unavailable_reason: str = ""
     # the file the game's own save is in while it runs (saves.ready_save)
     save_file: Path | None = None
+    # what tells whether somebody saved since this game was left: that file, or
+    # the memory all games share that a save state brings back with it
+    saved_in: Path | None = None
     # when its Instant Resume state went in (time.monotonic), None without one
     resumed_at: float | None = None
     _rpc_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)

@@ -63,8 +63,10 @@ def test_nothing_the_core_didnt_declare_is_sent():
     # nor a value it doesn't offer
     assert overrides_for("lrps2", {"pcsx2_renderer": ["Vulkan"]}, stream_height=1080, enhanced=True,
                          intro=True) == {}
-    # and no list at all is no settings
-    assert overrides_for("lrps2", None, stream_height=1080, enhanced=True, intro=True) == {}
+    # and no list at all is no settings, but for the one a game's saves need
+    assert overrides_for("swanstation", None, stream_height=1080, enhanced=True, intro=True) == {}
+    assert overrides_for("lrps2", None, stream_height=1080, enhanced=True, intro=True) == {
+        "pcsx2_shared_memory_cards": "disabled"}
 
 
 def test_a_value_spelled_with_its_size_is_matched_by_its_start():
