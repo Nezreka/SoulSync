@@ -104,7 +104,8 @@ def _parse_discovery_response(data: bytes, sender_ip: str, default_type: str) ->
 
 
 def discover_playstation_hosts(timeout: float = 1.5, *, target: str = "255.255.255.255") -> list[dict[str, Any]]:
-    """Broadcast PS5 (UDP 9302) and PS4 (UDP 987) discovery probes on the LAN."""
+    """Broadcast PS5 (UDP 9302) and PS4 (UDP 987) discovery probes on the LAN,
+    or ask one console (target): that one's answer is all there is to wait for"""
     probes = (
         (PS5_DISCOVERY_PORT, f"SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{PS5_DISCOVERY_VERSION}\n", "PS5"),
         (PS4_DISCOVERY_PORT, f"SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{PS4_DISCOVERY_VERSION}\n", "PS4"),
@@ -137,6 +138,8 @@ def discover_playstation_hosts(timeout: float = 1.5, *, target: str = "255.255.2
             if parsed:
                 key = parsed.get("host_id") or sender_ip
                 found[key] = parsed
+                if sender_ip == target:
+                    break
     finally:
         sock.close()
     return sorted(found.values(), key=lambda h: (h["host_type"], h["name"]))

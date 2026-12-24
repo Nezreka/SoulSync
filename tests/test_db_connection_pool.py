@@ -539,3 +539,33 @@ def test_a_connection_handed_to_a_live_worker_is_the_workers(db, tmp_path):
         u.join()
     assert box[0].execute("SELECT COUNT(*) FROM abandoned").fetchone()[0] == 1
     box[0].close()
+
+
+def test_a_kept_connection_does_not_wait_for_the_disk(tmp_path):
+    """use_wal: synchronous is per connection, and NORMAL is only safe with wal"""
+    conn = sqlite3.connect(tmp_path / "a.db")
+    try:
+        cp.use_wal(conn)
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+        assert conn.execute("PRAGMA journal_size_limit").fetchone()[0] == cp.WAL_LIMIT_BYTES
+    finally:
+        conn.close()
+
+
+def test_without_wal_a_commit_still_waits_for_the_disk():
+    """a network share can't do wal (memory can't either). without it NORMAL can
+    cost the whole file in a power cut, so it stays at FULL"""
+    conn = sqlite3.connect(":memory:")
+    try:
+        cp.use_wal(conn)
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "memory"
+        assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
+    finally:
+        conn.close()
+
+
+def test_there_is_room_for_every_database_the_app_keeps_open():
+    """music, video, games and the image index. with 16 for all of them they
+    pushed each other's out, and music reopened three times as often"""
+    assert cp.MAX_IDLE_TOTAL >= 4 * cp.MAX_IDLE

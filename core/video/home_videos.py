@@ -350,7 +350,7 @@ def apply_found(conn, source: str, root: str, found: List[Dict[str, Any]], label
         akey = album_key(root, folder)
         old = have.get(key)
         if old is None:
-            cur = conn.execute(
+            conn.execute(
                 f"INSERT INTO {TABLE} (source, source_key, root, folder, album_key, path, stream_key, "  # noqa: S608
                 "size_bytes, mtime, server_at, duration_s, width, height, video_codec, audio_codec, "
                 "work_state, added_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?) "
@@ -360,7 +360,9 @@ def apply_found(conn, source: str, root: str, found: List[Dict[str, Any]], label
                  item.get("size_bytes"), item.get("mtime"), item.get("server_date"), item.get("duration_s"),
                  item.get("width"), item.get("height"), item.get("video_codec"), item.get("audio_codec"),
                  now, now))
-            vid = cur.lastrowid or conn.execute(
+            # by its key, not lastrowid: one that moved here from another root is an
+            # update, and lastrowid is then the video inserted before it
+            vid = conn.execute(
                 f"SELECT id FROM {TABLE} WHERE source = ? AND source_key = ?", (source, key)).fetchone()[0]  # noqa: S608
             touched.append(int(vid))
             added += 1

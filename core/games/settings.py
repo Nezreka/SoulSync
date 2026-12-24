@@ -80,6 +80,9 @@ KEY_HIGH_QUALITY_STREAM = "high_quality_stream"
 KEY_STREAM_RESOLUTION = "stream_resolution"
 KEY_REMOTE_PLAY_QUALITY = "remote_play_quality"
 KEY_REMOTE_PLAY_FPS = "remote_play_fps"
+KEY_REMOTE_PLAY_RESOLUTION = "remote_play_resolution"
+KEY_REMOTE_PLAY_HDR = "remote_play_hdr"
+KEY_REMOTE_PLAY_SURROUND = "remote_play_surround"
 KEY_ENHANCED_GRAPHICS = "enhanced_graphics"
 KEY_CONSOLE_INTRO = "console_intro"
 KEY_REMOTE_PLAY_DEVICES = "remote_play_devices"
@@ -99,11 +102,51 @@ REMOTE_PLAY_QUALITY_KBPS = {
     "high": 30000,
     "max": 50000,
 }
+# each is for 1080 lines. a larger picture gets more, though not as much more
+# as it has pixels: they're each like the next one
+REMOTE_PLAY_LARGER = {1440: 1.5, 2160: 2.4}
+MOST_REMOTE_PLAY_KBPS = 150_000
+# what a picture with this many lines needs at 60 fps to still look like one.
+# with less it comes smaller: a sharp 1440p beats a smeared 4K
+REMOTE_PLAY_LEAST_KBPS = {2160: 35_000, 1440: 16_000, 1080: 8_000}
+LEAST_REMOTE_PLAY_KBPS = 4_000
 DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS = 10000
+# the lines a PC (720 and 1080: a PlayStation too) is asked for. 0: as many as
+# the screen it's played on has
+DEFAULT_REMOTE_PLAY_RESOLUTION = 0
+VALID_REMOTE_PLAY_RESOLUTIONS = (0, 720, 1080, 1440, 2160)
 # the most frames a second a PC is asked for (a PlayStation gives 60): a
 # screen that shows fewer is sent fewer
 DEFAULT_REMOTE_PLAY_FPS = 60
 VALID_REMOTE_PLAY_FPS = (60, 90, 120)
+
+
+def remote_play_lines_for(kbps: int, lines: int, fps: int = 60) -> int:
+    """the largest picture of up to ``lines`` that ``kbps`` is enough for"""
+    worth = (1 + min(fps, 120) / 60) / 2 if fps > 60 else 1.0
+    best = lines
+    for size, least in REMOTE_PLAY_LEAST_KBPS.items():
+        if best < size:
+            continue
+        if kbps >= least * worth:
+            return best
+        best = next((s for s in REMOTE_PLAY_LEAST_KBPS if s < size), 720)
+    return best
+
+
+def easier_remote_play(
+    lines: int, kbps: int, *, got_kbps: int = 0, sent_kbps: int = 0, fps: int = 60,
+) -> tuple[int, int] | None:
+    """(lines, kbps) for a PC's stream the network didn't carry, or None when it
+    is as small as it gets. where a good part of what was sent never arrived,
+    what did is how much fits through. otherwise something disturbs it, and
+    with less on the way less gets lost"""
+    full = 0 < got_kbps < sent_kbps * 0.85
+    less = min(got_kbps * 0.8 if full else kbps * 0.6, kbps * 0.8)
+    now = max(LEAST_REMOTE_PLAY_KBPS, int(less))
+    if now >= kbps * 0.95:
+        return None
+    return remote_play_lines_for(now, lines, fps), now
 
 
 def resolve_remote_play_bitrate_kbps(
@@ -114,28 +157,39 @@ def resolve_remote_play_bitrate_kbps(
     remote_cap_kbps: int | None = None,
     base_kbps: int | None = None,
     fps: int = 60,
+    height: int = 1080,
+    device_max_kbps: int | None = None,
 ) -> int:
     """Resolve target bitrate (kbps) for PS5/PS4/PC Remote Play.
 
     - Auto picks High (30 Mbps) on LAN when HEVC is negotiated, else Standard (15 Mbps).
-    - Standard / High / Max pick 15 / 30 / 50 Mbps on LAN.
+    - Standard / High / Max pick 15 / 30 / 50 Mbps on LAN, more above 1080 lines
+      (4K: 36 / 72 / 120).
     - Above 60 fps each is worth more (120 fps: half again): twice the pictures,
       each closer to the last.
+    - Never more than the device says it can take (its decoder, its Wi-Fi).
     - Remote (WAN) sessions NEVER exceed the configured remote cap (or 10 Mbps default).
     """
     mode = str(quality or DEFAULT_REMOTE_PLAY_QUALITY).strip().lower()
     if mode not in VALID_REMOTE_PLAY_QUALITIES:
         mode = DEFAULT_REMOTE_PLAY_QUALITY
+    larger = max((f for h, f in REMOTE_PLAY_LARGER.items() if height >= h), default=1.0)
     if mode == "auto":
         kbps = REMOTE_PLAY_QUALITY_KBPS["high"] if (client_is_lan and prefer_hevc) else REMOTE_PLAY_QUALITY_KBPS["standard"]
+        kbps = int(kbps * larger)
         # auto never goes below what the stream settings already give this
         # resolution (a 1440p pc stream is 25 Mbps, more with high quality on)
         if base_kbps:
             kbps = max(kbps, int(base_kbps))
     else:
-        kbps = REMOTE_PLAY_QUALITY_KBPS[mode]
+        kbps = int(REMOTE_PLAY_QUALITY_KBPS[mode] * larger)
     if fps > 60:
         kbps = int(kbps * (1 + min(fps, 120) / 60) / 2)
+    kbps = min(kbps, MOST_REMOTE_PLAY_KBPS)
+    if device_max_kbps:
+        # what it can't take is lost on the way, and a picture with holes is
+        # worse than a softer one
+        kbps = min(kbps, max(5000, int(device_max_kbps)))
     if not client_is_lan:
         cap = int(remote_cap_kbps) if (remote_cap_kbps is not None and int(remote_cap_kbps) > 0) else DEFAULT_REMOTE_PLAY_WAN_CAP_KBPS
         kbps = min(kbps, cap)
@@ -238,6 +292,9 @@ _API_FIELDS = {
     "stream_resolution": KEY_STREAM_RESOLUTION,
     "remote_play_quality": KEY_REMOTE_PLAY_QUALITY,
     "remote_play_fps": KEY_REMOTE_PLAY_FPS,
+    "remote_play_resolution": KEY_REMOTE_PLAY_RESOLUTION,
+    "remote_play_hdr": KEY_REMOTE_PLAY_HDR,
+    "remote_play_surround": KEY_REMOTE_PLAY_SURROUND,
     "high_quality_stream": KEY_HIGH_QUALITY_STREAM,
     "enhanced_graphics": KEY_ENHANCED_GRAPHICS,
     "console_intro": KEY_CONSOLE_INTRO,
@@ -405,6 +462,22 @@ class GamesSettings:
         return value if value in VALID_REMOTE_PLAY_FPS else DEFAULT_REMOTE_PLAY_FPS
 
     @property
+    def remote_play_resolution(self) -> int:
+        raw = (self._get(KEY_REMOTE_PLAY_RESOLUTION) or "").strip()
+        value = int(raw) if raw.isdigit() else DEFAULT_REMOTE_PLAY_RESOLUTION
+        return value if value in VALID_REMOTE_PLAY_RESOLUTIONS else DEFAULT_REMOTE_PLAY_RESOLUTION
+
+    @property
+    def remote_play_hdr(self) -> bool:
+        """an HDR picture for a screen that shows it"""
+        return self._flag(KEY_REMOTE_PLAY_HDR, True)
+
+    @property
+    def remote_play_surround(self) -> bool:
+        """a PC's surround sound for speakers that play it"""
+        return self._flag(KEY_REMOTE_PLAY_SURROUND, True)
+
+    @property
     def stream_bitrate_kbps(self) -> int:
         rates = HIGH_STREAM_KBPS if self.high_quality_stream else STREAM_BITRATE_KBPS
         return rates[self.stream_resolution]
@@ -499,6 +572,9 @@ class GamesSettings:
             "stream_resolution": self.stream_resolution,
             "remote_play_quality": self.remote_play_quality,
             "remote_play_fps": self.remote_play_fps,
+            "remote_play_resolution": self.remote_play_resolution,
+            "remote_play_hdr": self.remote_play_hdr,
+            "remote_play_surround": self.remote_play_surround,
             "high_quality_stream": self.high_quality_stream,
             "enhanced_graphics": self.enhanced_graphics,
             "console_intro": self.console_intro,
@@ -754,7 +830,7 @@ def _normalize_setting_value(field: str, raw) -> str:
         return "" if raw is None else str(raw)
     if field in ("seed_remove_data", "auto_clear_extracted_sets", "default_run_ahead_tier1",
                  "high_quality_stream", "enhanced_graphics", "console_intro",
-                 "remote_play_devices"):
+                 "remote_play_devices", "remote_play_hdr", "remote_play_surround"):
         if isinstance(raw, bool):
             return "true" if raw else "false"
         s = str(raw or "").strip().lower()
@@ -781,6 +857,9 @@ def _normalize_setting_value(field: str, raw) -> str:
     if field == "remote_play_fps":
         val = str(raw or "").strip()
         return val if val in {str(v) for v in VALID_REMOTE_PLAY_FPS} else str(DEFAULT_REMOTE_PLAY_FPS)
+    if field == "remote_play_resolution":
+        val = str(raw or "").strip()
+        return val if val in {str(v) for v in VALID_REMOTE_PLAY_RESOLUTIONS} else str(DEFAULT_REMOTE_PLAY_RESOLUTION)
     if field == "max_concurrent_sessions":
         try:
             return str(max(1, min(16, int(float(raw or DEFAULT_MAX_CONCURRENT_SESSIONS)))))

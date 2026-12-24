@@ -59,8 +59,8 @@ def _two_at_once(monkeypatch, path, error=None):
             return getattr(sqlite3, name)
 
         @staticmethod
-        def connect(p):
-            return real(p, factory=Connection)
+        def connect(p, **kw):
+            return real(p, factory=Connection, **kw)
 
     monkeypatch.setattr(lm, "sqlite3", Shim())
     return real

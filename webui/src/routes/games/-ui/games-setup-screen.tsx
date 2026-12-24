@@ -14,6 +14,7 @@ import { PageFrame, PageHeader } from '@/components/page-header';
 import type { GamesSetup } from '../-games.types';
 
 import styles from './games.module.css';
+import { RemotePlayShelf } from './remote-play-shelf';
 
 function CheckRow({ done, label, sub }: { done: boolean; label: string; sub: string }) {
   return (
@@ -96,6 +97,8 @@ export function GamesSetupScreen({ setup }: { setup: GamesSetup }) {
           }
         />
       </ul>
+      {/* a paired PC or PS5 can be played before any of this is done */}
+      <RemotePlayShelf />
     </PageFrame>
   );
 }

@@ -1,7 +1,7 @@
 /**
  * Step: Games. DAT catalogs ship with SoulSync; two free accounts (IGDB via
  * Twitch + ScreenScraper) unlock metadata enrichment and box art. Skippable —
- * anything left blank waits on the dashboard checklist and Settings > Games.
+ * anything left blank waits on the dashboard checklist and in Settings.
  */
 
 import { useOnboarding } from '../store';
@@ -91,8 +91,8 @@ export function GamesStep() {
         </section>
       </div>
       <p className={s.note}>
-        SoulSync never bundles ROMs, BIOS files or emulator cores. After setup, download cores in
-        Settings → Games → Downloads and check BIOS status in Tools.
+        SoulSync never bundles ROMs, BIOS files or emulator cores. After setup, download cores and
+        check your BIOS files in Settings → Library → Emulation &amp; BIOS.
       </p>
     </StepFrame>
   );

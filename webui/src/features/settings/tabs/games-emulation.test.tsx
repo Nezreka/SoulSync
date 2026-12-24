@@ -148,7 +148,7 @@ describe('Emulation & BIOS for the PS3 and both Xboxes', () => {
     expect(screen.queryByRole('button', { name: /MD5/ })).toBeNull();
   });
 
-  it('offers Remote Play LAN quality tiers capped at 1080p60 and saves selection', async () => {
+  it('offers the quality, picture, frame rate and HDR of PC and PS5 streams, and saves them', async () => {
     const fetchMock = vi.mocked(globalThis.fetch);
     render(<GamesQualityView open />);
     const select = (await screen.findByLabelText('Remote Play quality (LAN)')) as HTMLSelectElement;
@@ -158,13 +158,18 @@ describe('Emulation & BIOS for the PS3 and both Xboxes', () => {
     expect(optionLabels.some((l) => l.includes('15 Mbps'))).toBe(true);
     expect(optionLabels.some((l) => l.includes('30 Mbps'))).toBe(true);
     expect(optionLabels.some((l) => l.includes('50 Mbps'))).toBe(true);
-    // Never offers above 1080p60 (chiaki-ng ceiling)
+    // how much of the network it takes. how large the picture is has a setting of its own
     expect(optionLabels.some((l) => /1440p|2160p|4K/i.test(l))).toBe(false);
 
     fireEvent.change(select, { target: { value: 'high' } });
     fireEvent.change(screen.getByLabelText('PC streaming frame rate'), {
       target: { value: '120' },
     });
+    // a server from before these had them on, and the screen's own size
+    const size = screen.getByLabelText('PC streaming picture') as HTMLSelectElement;
+    expect(size.value).toBe('0');
+    fireEvent.change(size, { target: { value: '1440' } });
+    fireEvent.click(screen.getByLabelText('HDR in PC and PS5 streaming'));
     fireEvent.click(screen.getByRole('button', { name: 'Save Games quality settings' }));
     await waitFor(() => {
       const postCall = fetchMock.mock.calls.find(([input, init]) => {
@@ -180,6 +185,9 @@ describe('Emulation & BIOS for the PS3 and both Xboxes', () => {
       >;
       expect(body.remote_play_quality).toBe('high');
       expect(body.remote_play_fps).toBe(120);
+      expect(body.remote_play_resolution).toBe(1440);
+      expect(body.remote_play_hdr).toBe(false);
+      expect(body.remote_play_surround).toBe(true);
     });
   });
 });

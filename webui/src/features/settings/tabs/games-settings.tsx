@@ -936,6 +936,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
     'auto',
   );
   const [remotePlayFps, setRemotePlayFps] = useState('60');
+  const [remotePlayRes, setRemotePlayRes] = useState('0');
+  const [remotePlayHdr, setRemotePlayHdr] = useState(true);
+  const [remotePlaySurround, setRemotePlaySurround] = useState(true);
   const [highQuality, setHighQuality] = useState(false);
   const [enhanced, setEnhanced] = useState(true);
   const [intro, setIntro] = useState(true);
@@ -951,6 +954,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
       setStreamRes(String(play.stream_resolution ?? 1080));
       setRemotePlayQuality(play.remote_play_quality ?? 'auto');
       setRemotePlayFps(String(play.remote_play_fps ?? 60));
+      setRemotePlayRes(String(play.remote_play_resolution ?? 0));
+      setRemotePlayHdr(play.remote_play_hdr ?? true);
+      setRemotePlaySurround(play.remote_play_surround ?? true);
       setHighQuality(play.high_quality_stream ?? false);
       setEnhanced(play.enhanced_graphics ?? true);
       setIntro(play.console_intro ?? true);
@@ -963,6 +969,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
     play?.stream_resolution,
     play?.remote_play_quality,
     play?.remote_play_fps,
+    play?.remote_play_resolution,
+    play?.remote_play_hdr,
+    play?.remote_play_surround,
     play?.high_quality_stream,
     play?.enhanced_graphics,
     play?.console_intro,
@@ -1070,7 +1079,7 @@ export function GamesQualityView({ open }: { open: boolean }) {
         <Row
           label="Remote Play quality (LAN)"
           htmlFor="games-remote-play-quality"
-          help="Bitrate for PS5/PS4 and PC Remote Play on your local network (up to 1080p60 on PlayStation). Auto uses High (30 Mbps) when HEVC is negotiated and Standard (15 Mbps) otherwise. Remote (WAN) connections always stay within remote bandwidth caps."
+          help="Bitrate for PS5/PS4 and PC Remote Play on your local network, at 1080p. A 4K picture takes 2.4 times as much. Auto uses High (30 Mbps) when HEVC is negotiated and Standard (15 Mbps) otherwise. Remote (WAN) connections always stay within remote bandwidth caps."
           field
         >
           <Select
@@ -1084,6 +1093,25 @@ export function GamesQualityView({ open }: { open: boolean }) {
               { value: 'standard', label: 'Standard · 15 Mbps (1080p60)' },
               { value: 'high', label: 'High · 30 Mbps (1080p60)' },
               { value: 'max', label: 'Max · 50 Mbps (1080p60, wired LAN)' },
+            ]}
+          />
+        </Row>
+        <Row
+          label="PC streaming picture"
+          htmlFor="games-remote-play-res"
+          help="The largest picture a gaming PC sends. Automatic matches the screen that's playing, up to 4K at home and 1080p over the internet. Pick a smaller one for an older graphics card or slow Wi-Fi. A PlayStation sends up to 1080p."
+          field
+        >
+          <Select
+            id="games-remote-play-res"
+            value={remotePlayRes}
+            onChange={(e) => setRemotePlayRes(e.target.value)}
+            options={[
+              { value: '0', label: 'Automatic · matches the screen (recommended)' },
+              { value: '2160', label: 'Up to 4K' },
+              { value: '1440', label: 'Up to 1440p' },
+              { value: '1080', label: 'Up to 1080p' },
+              { value: '720', label: 'Up to 720p' },
             ]}
           />
         </Row>
@@ -1102,6 +1130,28 @@ export function GamesQualityView({ open }: { open: boolean }) {
               { value: '90', label: 'Up to 90' },
               { value: '120', label: 'Up to 120 (fast screen, wired PC)' },
             ]}
+          />
+        </Row>
+        <Row
+          label="HDR in PC and PS5 streaming"
+          htmlFor="games-remote-play-hdr"
+          help="Brighter lights and deeper colors in games that have HDR, on screens that show it. Any other screen gets the normal picture. While a PC streams in HDR, its own monitor switches to HDR too."
+        >
+          <Switch
+            id="games-remote-play-hdr"
+            checked={remotePlayHdr}
+            onChange={(e) => setRemotePlayHdr(e.target.checked)}
+          />
+        </Row>
+        <Row
+          label="Surround sound from a PC"
+          htmlFor="games-remote-play-surround"
+          help="5.1 or 7.1 sound where the player is connected to a receiver or a soundbar. Everywhere else it's stereo."
+        >
+          <Switch
+            id="games-remote-play-surround"
+            checked={remotePlaySurround}
+            onChange={(e) => setRemotePlaySurround(e.target.checked)}
           />
         </Row>
         <Row
@@ -1143,6 +1193,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
               stream_resolution: Number(streamRes) || 1080,
               remote_play_quality: remotePlayQuality,
               remote_play_fps: Number(remotePlayFps) || 60,
+              remote_play_resolution: Number(remotePlayRes) || 0,
+              remote_play_hdr: remotePlayHdr,
+              remote_play_surround: remotePlaySurround,
               high_quality_stream: highQuality,
               enhanced_graphics: enhanced,
               console_intro: intro,

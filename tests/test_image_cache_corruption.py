@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import pathlib
 import sqlite3
+from contextlib import closing
 
 import pytest
 
 from core.image_cache import ImageCache, ImageCacheError, _is_corruption
+from database import connection_pool
 
 from tests.test_image_cache import FakeResponse
 
@@ -39,7 +41,9 @@ def _corrupt(db_path):
 
     the wal and shm go too: with a wal beside it sqlite reads page 1 from
     the wal and never notices the main file is garbage, so the damage would
-    only show once the wal was checkpointed."""
+    only show once the wal was checkpointed. the kept connections go first for
+    the same reason: they'd go on with the pages they have."""
+    connection_pool.discard(db_path)
     with open(db_path, "wb") as handle:
         handle.write(b"not a sqlite file at all" * 200)
     for suffix in ("-wal", "-shm"):
@@ -247,6 +251,68 @@ def test_rebuild_waits_out_a_handle_that_is_about_to_close(tmp_path, monkeypatch
     assert list(tmp_path.glob("image_cache.sqlite3.corrupt-*"))
 
 
+def test_damage_under_a_kept_connection_heals_too(tmp_path, monkeypatch):
+    """the index stays open between uses now. the damage shows when a kept
+    connection reads the file again, and none of them may still hold it when it
+    is moved: windows refuses the rename of an open file"""
+    calls = []
+    cache = ImageCache(tmp_path, fetcher=_fetcher(calls))
+    first = cache.get_url(URL_A)
+    path = str(cache.db_path)
+    # two kept ones: the pool drops the one that hits the damage by itself
+    for conn in [cache._connect(), cache._connect()]:
+        conn.close()
+    assert len(connection_pool._idle[path]) == 2
+    # somebody else writes and folds the wal in, so a kept one has to read again.
+    # closed before the damage: on windows it would hold the file as well
+    with closing(sqlite3.connect(path)) as other:
+        other.execute("UPDATE image_cache SET last_accessed = last_accessed + 1")
+        other.commit()
+        assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+    with open(path, "r+b") as handle:
+        handle.write(b"not a sqlite file at all" * 200)
+
+    kept_while_moving = []
+    real = cache._move_aside
+
+    def moving(damaged, target):
+        kept_while_moving.append(len(connection_pool._idle.get(path, [])))
+        return real(damaged, target)
+    monkeypatch.setattr(cache, "_move_aside", moving)
+    served = cache.get_url(URL_A)
+
+    assert served.path == first.path and calls == [URL_A]
+    assert list(tmp_path.glob("image_cache.sqlite3.corrupt-*"))
+    assert kept_while_moving and not any(kept_while_moving)
+    assert cache.stats()["entries"] == 1
+
+
+def test_a_connection_given_back_during_the_wait_is_closed_too(tmp_path, monkeypatch):
+    """a reader that was busy when the move began gives its connection back to
+    the pool, where it still holds the file: the next try has to close it"""
+    cache = ImageCache(tmp_path, fetcher=_fetcher([]))
+    cache.get_url(URL_A)
+    reader = cache._connect()
+    real_replace = __import__("os").replace
+    kept = []
+
+    def replace(src, dst):
+        kept.append(len(connection_pool._idle.get(str(cache.db_path), [])))
+        if len(kept) == 1:
+            reader.close()
+            raise PermissionError(32, "in use")
+        return real_replace(src, dst)
+
+    def unlink(self, *a, **k):
+        raise PermissionError(32, "in use")
+
+    monkeypatch.setattr("core.image_cache.os.replace", replace)
+    monkeypatch.setattr("core.image_cache.Path.unlink", unlink)
+    monkeypatch.setattr(cache, "MOVE_ASIDE_WAIT_SECONDS", 0.0)
+    assert cache._move_aside(cache.db_path, tmp_path / "aside")
+    assert kept == [0, 0]
+
+
 def test_connections_are_closed_not_just_committed(tmp_path):
     cache = ImageCache(tmp_path, fetcher=_fetcher([]))
     with cache._db() as conn:
@@ -304,3 +370,21 @@ def test_a_healthy_index_passes_the_startup_check_untouched(tmp_path):
     again = ImageCache(tmp_path, fetcher=_fetcher([]))
     assert again._rebuilt_at == 0.0
     assert not list(tmp_path.glob("image_cache.sqlite3.corrupt-*"))
+
+
+def test_the_index_stays_open_between_uses(tmp_path, monkeypatch):
+    """each use opened it and closed it again. closing the last connection folds
+    the wal in and deletes it: 20 ms of waiting for the disk per write, 0.4 with
+    one kept open"""
+    calls = []
+    cache = ImageCache(tmp_path, fetcher=_fetcher(calls))
+    cache.get_url(URL_A)
+    opened = []
+    real = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: opened.append(a[0]) or real(*a, **kw))
+    for _ in range(10):
+        cache.get_url(URL_A)
+    assert opened == [] and calls == [URL_A]
+    with cache._db() as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1

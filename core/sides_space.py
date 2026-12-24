@@ -201,7 +201,7 @@ def _let_go(db_path: str) -> None:
 
     from database import connection_pool
     gc.collect()
-    connection_pool.discard(db_path)
+    connection_pool.discard(Path(db_path))   # the spelling the databases keep theirs under
 
 
 def _remove_db(db_path: str, *, away: Callable[[], ContextManager[None]] = nullcontext,
@@ -250,7 +250,8 @@ def _remove_db(db_path: str, *, away: Callable[[], ContextManager[None]] = nullc
 def _video_db_reset() -> None:
     """an empty video database in place of the removed one, so anything that
     reads it (counts on the dashboard, the apps' catalog) gets nothing, not
-    an error. its handles are fresh per call; the schema is made again."""
+    an error. a handle kept from the old file is never used on the new one
+    (connection_pool); the schema is made again."""
     from database import video_database
     path = _video_db_path()
     with video_database._init_lock:

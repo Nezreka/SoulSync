@@ -7,9 +7,8 @@
 
 import { type ReactNode, useEffect, useRef } from 'react';
 
-import type { LinkQuality } from './stream-stats';
-
 import styles from './stage-overlay.module.css';
+import { type EasedStream, easedWords, type LinkQuality } from './stream-stats';
 
 export interface StageAction {
   id: string;
@@ -34,6 +33,7 @@ export function StageOverlay({
   atTop,
   reconnecting,
   linkQuality,
+  eased,
   paused,
   onResume,
   resuming,
@@ -47,6 +47,8 @@ export function StageOverlay({
   atTop?: boolean;
   reconnecting: boolean;
   linkQuality: LinkQuality;
+  /** the picture just got smaller, because the network is slow */
+  eased?: EasedStream | null;
   paused: boolean;
   /** absent for someone who can't (a second player) */
   onResume?: () => void;
@@ -69,6 +71,10 @@ export function StageOverlay({
           <span className={styles.sign} data-tone="warn" data-stage-sign="reconnecting">
             <span className={styles.spin} aria-hidden="true" />
             Connection lost, reconnecting…
+          </span>
+        ) : eased ? (
+          <span className={styles.sign} data-tone="warn" data-stage-sign="eased">
+            {easedWords(eased)}
           </span>
         ) : linkQuality !== 'good' ? (
           <span

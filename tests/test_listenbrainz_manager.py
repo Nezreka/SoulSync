@@ -390,3 +390,73 @@ def test_sync_created_for_index_unauthenticated_makes_no_calls(tmp_db):
 
     assert mgr.sync_created_for_index()["success"] is False
     mgr.client.get_playlists_created_for_user.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# the covers come from the network: nobody waits for them at the database
+# ---------------------------------------------------------------------------
+
+
+def _tracks_of(db_path: str, mbid: str) -> list:
+    conn = sqlite3.connect(db_path)
+    try:
+        return conn.execute(
+            "SELECT t.recording_mbid, t.album_cover_url FROM listenbrainz_tracks t "
+            "JOIN listenbrainz_playlists p ON p.id = t.playlist_id WHERE p.playlist_mbid = ? "
+            "ORDER BY t.position", (mbid,)).fetchall()
+    finally:
+        conn.close()
+
+
+def test_the_database_is_free_while_covers_are_fetched(tmp_db, monkeypatch):
+    """the playlist was written first, its covers fetched after, and the commit
+    came last. until then nothing else could be saved to the music database"""
+    mgr = _build_manager(tmp_db)
+    asked = []
+
+    def covers(rows):
+        other = sqlite3.connect(tmp_db, timeout=0)      # it fails at once if it has to wait
+        try:
+            other.execute("CREATE TABLE IF NOT EXISTS somebody_else (x)")
+            other.execute("INSERT INTO somebody_else VALUES (1)")
+            other.commit()
+        finally:
+            other.close()
+        asked.append(len(rows))
+        for row in rows:
+            row["album_cover_url"] = f"https://covers/{row['recording_mbid']}"
+
+    monkeypatch.setattr(mgr, "_fetch_cover_art_parallel", covers)
+    mgr.client.get_playlist_details.return_value = _lb_playlist("mbid-1", "a", "b")
+    assert mgr.refresh_playlist("mbid-1")["result"] == "new"
+    assert _tracks_of(tmp_db, "mbid-1") == [("a", "https://covers/a"), ("b", "https://covers/b")]
+    mgr.client.get_playlist_details.return_value = _lb_playlist("mbid-1", "a", "c", "b")
+    assert mgr.refresh_playlist("mbid-1")["result"] == "updated"
+    assert [r[0] for r in _tracks_of(tmp_db, "mbid-1")] == ["a", "c", "b"]
+    assert asked == [2, 3]
+
+
+def test_a_playlist_stored_by_someone_else_meanwhile_is_updated(tmp_db, monkeypatch):
+    """two shelves asked for at once both find it new and both fetch it. the
+    second one updates what the first stored, it doesn't trip over it"""
+    mgr, other = _build_manager(tmp_db), _build_manager(tmp_db)
+    monkeypatch.setattr(other, "_fetch_cover_art_parallel", lambda rows: None)
+    other.client.get_playlist_details.return_value = _lb_playlist("mbid-1", "a")
+    first = []
+    monkeypatch.setattr(mgr, "_fetch_cover_art_parallel",
+                        lambda rows: first.append(other.refresh_playlist("mbid-1")["result"]))
+    mgr.client.get_playlist_details.return_value = _lb_playlist("mbid-1", "a", "b")
+    assert mgr.refresh_playlist("mbid-1")["result"] == "updated" and first == ["new"]
+    assert [r[0] for r in _tracks_of(tmp_db, "mbid-1")] == ["a", "b"]
+
+
+def test_it_waits_for_the_lock_as_long_as_the_rest_of_the_app(tmp_db, monkeypatch):
+    """sqlite3 gives up after 5 s on its own, everything else here waits 30"""
+    waits = []
+    real = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: waits.append(kw.get("timeout")) or real(*a, **kw))
+    mgr = _build_manager(tmp_db)
+    monkeypatch.setattr(mgr, "_fetch_cover_art_parallel", lambda rows: None)
+    mgr.client.get_playlist_details.return_value = _lb_playlist("mbid-1", "a")
+    mgr.refresh_playlist("mbid-1")
+    assert len(waits) > 2 and set(waits) == {30.0}

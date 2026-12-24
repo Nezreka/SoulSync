@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1664,7 +1663,7 @@ def watchlist_artist_config(artist_id):
         if request.method == 'GET':
             database.backfill_watchlist_musicbrainz_ids_from_library(profile_id=get_current_profile_id())
             # Get current config from database
-            conn = sqlite3.connect(str(database.database_path))
+            conn = database._get_connection()
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT include_albums, include_eps, include_singles,
@@ -1731,7 +1730,7 @@ def watchlist_artist_config(artist_id):
 
             # Enrich with library artist data (banner, bio, style, mood, label)
             try:
-                conn2 = sqlite3.connect(str(database.database_path))
+                conn2 = database._get_connection()
                 cur2 = conn2.cursor()
                 # The library `artists` table uses `deezer_id` / `discogs_id` for
                 # those columns; only the `watchlist_artists` table uses the
@@ -1908,8 +1907,7 @@ def watchlist_artist_config(artist_id):
             # release types, lookback, metadata source and auto-download (P2-03).
             # Absent now means "keep", so a partial request really is partial
             # while a full form request behaves exactly as before.
-            conn = sqlite3.connect(str(database.database_path))
-            conn.row_factory = sqlite3.Row
+            conn = database._get_connection()
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT include_albums, include_eps, include_singles, include_live,
@@ -2170,7 +2168,7 @@ def watchlist_artist_link_provider(artist_id):
         # Empty provider_id = clear the match for this source
         is_clear = not new_provider_id
 
-        conn = sqlite3.connect(str(database.database_path))
+        conn = database._get_connection()
         cursor = conn.cursor()
 
         # Find the watchlist artist row

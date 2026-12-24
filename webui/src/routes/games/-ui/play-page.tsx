@@ -46,6 +46,7 @@ import { useStagePcTools } from './use-stage-pc-tools';
 import { useStagePs5Tools } from './use-stage-ps5-tools';
 import { useStageScreen } from './use-stage-screen';
 import { useStartGame } from './use-start-game';
+import { useTwice } from './use-twice';
 
 const REBINDABLE_BUTTONS: ReadonlyArray<readonly [string, number]> = [
   ['B (South)', 0],
@@ -159,6 +160,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     gamepadConnected,
     liveTelemetry,
     linkQuality,
+    eased,
     unavailable,
     sendTouchpad,
     sendTouchpadClick,
@@ -269,13 +271,14 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     onError: failed("The game couldn't be parked."),
   });
   const endMut = useMutation({
-    mutationFn: () => endGameSession(sessionId),
-    onSuccess: () => {
+    mutationFn: (rest: boolean) => endGameSession(sessionId, rest),
+    onSuccess: (_res, rest) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.('Session ended.', 'info');
+      window.showToast?.(rest ? 'It’s going to rest mode.' : 'Session ended.', 'info');
       void navigate({ to: '/games' });
     },
   });
+  const rest = useTwice(() => endMut.mutate(true));
   // it crashed under us: the page stays, says why, and starts it again
   const crashed = sessionQuery.data?.session.stopped ?? null;
   const again = useStartGame({ again: true });
@@ -376,7 +379,10 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
       : []),
     { id: 'hud', label: 'Stats', onPress: () => setHudOpen((v) => !v), on: hudOpen },
     { id: 'window', label: 'Exit fullscreen', onPress: toggleFullscreen },
-    { id: 'end', label: 'End game', onPress: () => endMut.mutate(), danger: true },
+    ...(sess.remote_can_rest
+      ? [{ id: 'rest', label: rest.armed ? 'Press again' : 'Rest mode', onPress: rest.press }]
+      : []),
+    { id: 'end', label: 'End game', onPress: () => endMut.mutate(false), danger: true },
   ];
 
   const messages = chatQuery.data?.messages ?? [];
@@ -515,7 +521,18 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                 </button>
               </>
             )}
-            <button className={styles.button} type="button" onClick={() => endMut.mutate()}>
+            {sess.remote_can_rest ? (
+              <button
+                className={styles.buttonPlain}
+                type="button"
+                data-remote-rest
+                title="Stop streaming and put the console to sleep"
+                onClick={rest.press}
+              >
+                {rest.armed ? 'Press again to put it to sleep' : 'Rest mode'}
+              </button>
+            ) : null}
+            <button className={styles.button} type="button" onClick={() => endMut.mutate(false)}>
               End session
             </button>
           </div>
@@ -607,6 +624,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
               atTop={isPcRemote}
               reconnecting={streamState === 'reconnecting'}
               linkQuality={picture && streamState === 'live' ? linkQuality : 'good'}
+              eased={picture ? eased : null}
               paused={paused && picture}
               onResume={() => resumeMut.mutate()}
               resuming={resumeMut.isPending}
