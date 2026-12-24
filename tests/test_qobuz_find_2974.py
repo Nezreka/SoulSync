@@ -6,11 +6,13 @@ from __future__ import annotations
 import pytest
 import requests
 
-from core.qobuz_client import QobuzClient
+# the module itself: two older tests throw it out of sys.modules and load it
+# again, and a patch by name then lands on another copy
+from core import qobuz_client
 
 
 def _client(answer):
-    client = QobuzClient.__new__(QobuzClient)
+    client = qobuz_client.QobuzClient.__new__(qobuz_client.QobuzClient)
     client.asked = []
     client._api_request = lambda endpoint, params=None: client.asked.append((endpoint, params)) or answer
     return client
@@ -33,6 +35,6 @@ def test_no_answer_is_not_nothing_found(monkeypatch):
     """"nothing found" is remembered for a month, and the worker waits on a limit"""
     with pytest.raises(requests.RequestException):
         _client(None).find_tracks("iamalex", "1998")
-    monkeypatch.setattr("core.qobuz_client._qobuz_is_rate_limited", lambda: True)
+    monkeypatch.setattr(qobuz_client, "_qobuz_is_rate_limited", lambda: True)
     with pytest.raises(requests.RequestException, match="rate limit"):
         _client(None).find_albums("iamalex", "1998")
