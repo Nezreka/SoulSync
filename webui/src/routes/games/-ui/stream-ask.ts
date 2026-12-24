@@ -4,6 +4,7 @@
  * monitor gets 4K in HDR, a laptop gets what it shows.
  */
 
+import { padKindNow } from './pad-kind';
 export interface StreamAsk {
   /** the lines this screen has */
   screen_height?: number;
@@ -11,6 +12,8 @@ export interface StreamAsk {
   hdr?: boolean;
   /** 6 or 8: the sound goes out to a receiver */
   audio_channels?: number;
+  /** what a PC should take the controller for, when that's not an Xbox one (pad-kind.ts) */
+  pad_kind?: number;
 }
 
 interface Codec {
@@ -77,10 +80,12 @@ export function streamAsk({ hevc, pc }: { hevc: boolean; pc: boolean }): StreamA
   const plays = hevcHere();
   const lines = screenLines();
   const channels = pc ? speakers() : 2;
+  const pad = pc ? padKindNow() : 0;
   return {
     prefer_hevc: hevc && plays.plays,
     ...(lines ? { screen_height: lines } : {}),
     ...(hevc && plays.tenBit && hdrScreen() ? { hdr: true } : {}),
     ...(channels > 2 ? { audio_channels: channels } : {}),
+    ...(pad ? { pad_kind: pad } : {}),
   };
 }

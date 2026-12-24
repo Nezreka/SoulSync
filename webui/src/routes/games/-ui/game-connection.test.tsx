@@ -69,7 +69,15 @@ const shown: Array<(now: number, meta: object) => void> = [];
 
 const hungUp = vi.fn(async () => true);
 
-function Page({ id = 'one' }: { id?: string }) {
+function Page({
+  id = 'one',
+  asPlayStation,
+  wholeDualSense,
+}: {
+  id?: string;
+  asPlayStation?: boolean;
+  wholeDualSense?: boolean;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const s = useGamesWebRtc({
     sessionId: id,
@@ -77,11 +85,16 @@ function Page({ id = 'one' }: { id?: string }) {
     videoRef,
     onHungUp: hungUp,
     takeSeat: async () => 2,
+    asPlayStation,
+    wholeDualSense,
   });
   return (
     <>
       <video ref={videoRef} />
       <output>{`${s.streamState}|${s.statusMessage ?? ''}`}</output>
+      <p data-testid="dualsense">{s.dualSenseConnected ? s.dualSenseName : 'none'}</p>
+      <button onClick={() => void s.connectDualSense()}>connect</button>
+      <button onClick={() => void s.disconnectDualSense()}>disconnect</button>
       <p data-testid="eased">{s.eased ? easedWords(s.eased) : ''}</p>
       {s.retry ? <button onClick={s.retry.run}>{s.retry.label}</button> : null}
       <button onClick={() => s.sendKey({ type: 'key', vk: 87, down: true, mods: 0 })}>W</button>
@@ -317,7 +330,7 @@ it.each([
     buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
   });
   const pads = [pad(0), pad(1)];
-  vi.stubGlobal('navigator', { ...navigator, userAgent: '', getGamepads: () => pads });
+  vi.stubGlobal('navigator', { userAgent: '', getGamepads: () => pads });
   await playing('remote-1');
   for (const p of pads) {
     p.buttons[0] = { pressed: true, value: 1 };
@@ -326,6 +339,123 @@ it.each([
   await pass(200);
   const sent = last().channel.sent as ArrayBuffer[];
   expect([...new Set(sent.map((b) => new Uint8Array(b)[2]))].sort()).toEqual(slots);
+});
+
+it('tells a PC what each controller is, and one that left lets go as what it was', async () => {
+  const pad = (index: number, id: string) => ({
+    index,
+    id,
+    connected: true,
+    mapping: 'standard',
+    axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+  });
+  const pads: Array<ReturnType<typeof pad> | null> = [
+    pad(0, 'Xbox 360 Controller (XInput STANDARD GAMEPAD)'),
+    pad(1, 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)'),
+  ];
+  vi.stubGlobal('navigator', { userAgent: '', getGamepads: () => pads });
+  const page = render(<Page id="remote-1" />);
+  await pass(1);
+  act(() => last().show());
+  for (const p of pads) {
+    p!.buttons[0] = { pressed: true, value: 1 };
+    await pass(100);
+  }
+  await pass(200);
+  /** slot and kind of what was sent since the last look */
+  const told = () => [
+    ...new Set(
+      last()
+        .channel.sent.splice(0)
+        .map((b) => new Uint8Array(b))
+        .map((b) => `${b[2]}:${b[3]}`),
+    ),
+  ];
+  expect(told().toSorted()).toEqual(['1:0', '2:0']); // nobody asked for anything else
+  page.rerender(<Page id="remote-1" asPlayStation />);
+  await pass(20); // sooner than the next heartbeat: it's news
+  expect(told()).toEqual(['2:1']);
+  pads[1] = null;
+  await pass(200);
+  expect(told().toSorted()).toEqual(['1:0', '2:1']);
+});
+
+it('has the whole DualSense: fingers out, its light in, and again by itself the next time', async () => {
+  api.offer.mockResolvedValue({ ok: true, sdp: 'v=0', type: 'answer', input_version: 3 });
+  const wrote: number[][] = [];
+  let hear: ((ev: { reportId: number; data: DataView }) => void) | undefined;
+  const device = {
+    opened: false,
+    productName: 'DualSense',
+    vendorId: 0x054c,
+    productId: 0x0ce6,
+    open: async () => void (device.opened = true),
+    close: async () => void (device.opened = false),
+    sendReport: async (_: number, data: Uint8Array) => void wrote.push([...data]),
+    addEventListener: (_: string, fn: typeof hear) => void (hear = fn),
+    removeEventListener: () => {
+      hear = undefined;
+    },
+  };
+  const plug: Record<string, () => void> = {};
+  let there = true;
+  const hid = {
+    requestDevice: vi.fn(async () => [device]),
+    getDevices: async () => (there ? [device] : []),
+    addEventListener: (name: string, fn: () => void) => void (plug[name] = fn),
+    removeEventListener: (name: string) => void delete plug[name],
+  };
+  localStorage.clear();
+  vi.stubGlobal('navigator', { userAgent: '', hid });
+  const has = () => screen.getByTestId('dualsense').textContent;
+
+  const first = render(<Page id="remote-1" wholeDualSense />);
+  await pass(1);
+  act(() => last().show());
+  expect(has()).toBe('none'); // nobody connected it here before
+  fireEvent.click(screen.getByText('connect'));
+  await pass(1);
+  expect(has()).toBe('DualSense');
+
+  const bytes = new Uint8Array(63);
+  bytes.set([5, 10, 0, 0, 0x80], 32);
+  act(() => hear?.({ reportId: 1, data: new DataView(bytes.buffer) }));
+  const fingers = last().channel.said.filter((m) => m.type === 'presses');
+  expect(fingers.at(-1)?.log).toMatchObject([{ type: 'touchpad', action: 'down', x: 10, y: 0 }]);
+  act(() => last().channel.onmessage?.({ data: '{"type":"light","r":200,"g":30,"b":5}' }));
+  await pass(1);
+  expect(wrote.at(-1)?.slice(44)).toEqual([200, 30, 5]);
+  first.unmount();
+  await pass(1);
+  expect(device.opened).toBe(false);
+
+  // the next stream, one that has no use for it, and one that has
+  const second = render(<Page id="remote-1" />);
+  await pass(1);
+  expect(has()).toBe('none');
+  second.rerender(<Page id="remote-1" wholeDualSense />);
+  await pass(1);
+  expect(has()).toBe('DualSense');
+  // its cable is out, and in again
+  there = device.opened = false;
+  act(() => plug.disconnect());
+  expect(has()).toBe('none');
+  there = true;
+  act(() => plug.connect());
+  await pass(1);
+  expect(has()).toBe('DualSense');
+  // somebody says no: then it stays so
+  fireEvent.click(screen.getByText('disconnect'));
+  await pass(1);
+  act(() => plug.connect());
+  await pass(1);
+  expect(has()).toBe('none');
+  second.unmount();
+  render(<Page id="remote-1" wholeDualSense />);
+  await pass(1);
+  expect(has()).toBe('none');
+  expect(hid.requestDevice).toHaveBeenCalledTimes(1);
 });
 
 it.each([

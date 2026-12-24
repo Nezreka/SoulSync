@@ -180,6 +180,8 @@ def _ask(exe: Path, key: str) -> None:
                     # a PC's stream that's too much for the network comes back
                     # smaller while the player stays connected
                     "eases": bool(caps.get("eases")),
+                    # a PC can be told that a controller is a PlayStation one
+                    "pad_kinds": bool(caps.get("pad_kinds")),
                 }
                 _caps_cache = (key, out)
 

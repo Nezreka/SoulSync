@@ -1100,6 +1100,7 @@ function remoteAsGame(r: RemotePlaySession): GameSessionAnswer {
           }
         : null,
       remote_can_rest: Boolean(r.can_rest && r.native_bridge),
+      remote_pad_kinds: Boolean(r.pad_kinds && r.native_bridge),
     } as unknown as GamesSession,
     quick_actions: [],
   };

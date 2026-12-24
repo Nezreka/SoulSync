@@ -815,6 +815,8 @@ export interface GamesSession {
   remote_stream?: import('@/features/settings/tabs/remote-bridge.api').RemoteStreamStats | null;
   /** a PlayStation that can be put in rest mode when the stream ends */
   remote_can_rest?: boolean;
+  /** a PC that can be told a controller is a PlayStation one */
+  remote_pad_kinds?: boolean;
   telemetry: Record<string, number>;
   max_players: number;
   coop_available: boolean;

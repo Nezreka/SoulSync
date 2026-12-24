@@ -419,6 +419,9 @@ def register_routes(bp):
                 login_pin=str(body["login_pin"]) if body.get("login_pin") is not None else None,
                 viewer=_screen() or client_ip,
                 fresh=body.get("fresh") is True,
+                # what the player holds, for a PC: 1 a PlayStation controller, 3
+                # one that also says how it's moved, anything else an Xbox one
+                pad_kind=kind if (kind := _number(body, "pad_kind")) in (1, 3) else 0,
             )
         except HostInUse as exc:
             who = _profile_names().get(exc.profile_id, "Someone else")

@@ -124,6 +124,8 @@ class RemoteBridgeSession:
     hdr: bool = False
     sound: dict[str, Any] | None = None
     can_rest: bool = False
+    # a PC can be told what each controller is
+    pad_kinds: bool = False
     # smaller than asked for, because the network didn't carry more
     eased: bool = False
     created_at: str = field(default_factory=_utc_now)
@@ -371,6 +373,9 @@ class RemoteBridgeSession:
             "sound": self.sound,
             # a PlayStation this bridge can put in rest mode on the way out
             "can_rest": self.can_rest,
+            # a controller can be a PlayStation one on that PC (byte 3 of its
+            # input packets), and change while it plays
+            "pad_kinds": self.pad_kinds,
             "eased": self.eased,
             "native_bridge": self.running,
             "unavailable_reason": None if self.running else self.why_not,
@@ -1033,6 +1038,7 @@ class RemoteHostManager:
         prefer_hevc: bool = False,
         hdr: bool = False,
         audio_channels: int = 2,
+        pad_kind: int = 0,
         rp_key: str = "",
         regist_key: str = "",
         psn_account_id: str = "",
@@ -1091,6 +1097,8 @@ class RemoteHostManager:
                     argv.append("--hdr")
             if audio_channels > 2 and caps.get("surround"):
                 argv.extend(["--audio-channels", str(int(audio_channels))])
+            if pad_kind and caps.get("pad_kinds"):
+                argv.extend(["--pad-kind", str(int(pad_kind))])
         else:
             secret("rp_key", rp_key)
             secret("regist_key", regist_key)
@@ -1359,6 +1367,7 @@ class RemoteHostManager:
         login_pin: str | None = None,
         viewer: str = "",
         fresh: bool = False,
+        pad_kind: int = 0,
     ) -> dict[str, Any]:
         row = self._get_host_row(host_id)
         if row is None:
@@ -1553,6 +1562,7 @@ class RemoteHostManager:
                     prefer_hevc=prefer_hevc,
                     hdr=want_hdr,
                     audio_channels=want_channels,
+                    pad_kind=pad_kind,
                 )
                 self._learn_mac(row, creds, https_port)
 
@@ -1573,6 +1583,7 @@ class RemoteHostManager:
             native_bridge=proc is not None,
             unavailable_reason=unavail,
             can_rest=kind == "chiaki" and bool(caps.get("rest")),
+            pad_kinds=kind == "moonlight" and bool(caps.get("pad_kinds")),
             eased=carried is not None and out_br >= carried,
             proc=proc,
             _identity=creds.get("identity") if kind == "moonlight" else None,

@@ -149,6 +149,8 @@ In the browser, **Fullscreen** puts the game on the whole screen. Move the mouse
 
 Your keyboard plays as a controller. A game that came with a keyboard of its own (some Dreamcast ones) also shows **Type in the game**: turn it on and your keys type in the game. In the apps it's **Keyboard** in the in-game menu.
 
+In the app, a TV remote's **Back** opens the in-game menu. On a Shield a controller opens it too: hold its **Select** (View, Share or Create). A short press is the game's own Select. **Start** closes the menu again.
+
 If the connection drops, the game's last picture stays up while the player connects again by itself, for up to a minute and a half. A sign on the picture says when the connection is unsteady. If the same game is opened on another screen, this one stops and offers **Try again**.
 
 A game's own saves (memory cards, battery saves) are written to the server's disk while you play, a few seconds after the game writes them, not only when you end it. The Super Nintendo is the exception: its default emulator writes them when the game ends, so end the game before you switch the server off.
@@ -262,6 +264,19 @@ A real keyboard or mouse works too, over Bluetooth or USB: connect it to the TV 
 The mouse and keyboard are the PC's. **Mouse lock** is for games that turn the camera with the mouse: it uses the mouse's own movement, without this computer's pointer acceleration. In fullscreen, Chrome and Edge give the PC every key, Esc and Alt+Tab too: hold **Esc** to get out.
 
 Up to four controllers work on one PC, from the browser and the app. Each shows up on it as a controller of its own.
+
+## A PlayStation controller on a PC
+
+To the PC every controller is an Xbox one, because every PC game knows those. A DualSense or a DualShock can be a PlayStation one instead: pick it under **Controller type** in the app's in-game menu, or with **Controller** above the picture in the browser. Games that know PlayStation controllers then show the right buttons. Some games only know Xbox controllers: if one doesn't react, switch back. You can do that while you play, and each device remembers its own.
+
+## All of a DualSense
+
+A PS5 game can use everything on a DualSense: rumble, adaptive triggers, motion, both fingers on the touchpad and the color of its light. So can a PC game that knows the controller, except for the triggers, once **Controller type** says PlayStation.
+
+- **In the app**, plug it in with a **USB cable**. The TV or phone asks once whether SoulSync may use it. Over Bluetooth, Android passes on little more than the buttons and sticks.
+- **In Chrome and Edge**, press **Connect DualSense for full features** above the picture and pick it. After that it connects by itself whenever a stream starts, until you press the button again.
+
+Any other controller plays a PlayStation too. In the app its **Select** presses the touchpad, and **Create** is in the in-game menu.
 
 ## Who can play
 
