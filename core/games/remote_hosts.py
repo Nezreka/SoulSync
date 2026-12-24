@@ -905,8 +905,6 @@ class RemoteHostManager:
         gfe_version: str = "",
         rtsp_url: str = "",
         server_codec_support: int = 0,
-        packet_size: int = 1392,
-        is_remote: bool = False,
         prefer_hevc: bool = False,
         rp_key: str = "",
         regist_key: str = "",
@@ -954,7 +952,6 @@ class RemoteHostManager:
         if kind == "moonlight":
             secret("rikey", rikey)
             secret("rikeyid", int(rikeyid))
-            argv.extend(["--packet-size", str(int(packet_size))])
             if app_version:
                 argv.extend(["--app-version", app_version])
             if gfe_version:
@@ -963,8 +960,6 @@ class RemoteHostManager:
                 secret("rtsp_url", rtsp_url)
             if server_codec_support:
                 argv.extend(["--server-codec-support", str(int(server_codec_support))])
-            if is_remote:
-                argv.append("--remote")
             if prefer_hevc and caps.get("hevc"):
                 argv.append("--prefer-hevc")
         else:
@@ -1168,7 +1163,6 @@ class RemoteHostManager:
                 base_kbps=self._stream_base_kbps(out_h),
                 fps=out_fps,
             )
-        packet_size = 1392 if client_is_lan else 1024
 
         live_info: dict[str, Any] = {}
         ml_http_port = int(row["port"] or ML.DEFAULT_HTTP_PORT)
@@ -1289,8 +1283,6 @@ class RemoteHostManager:
                     gfe_version=gfe_version,
                     rtsp_url=str(launched.get("session_url") or ""),
                     server_codec_support=codec_support,
-                    packet_size=packet_size,
-                    is_remote=not client_is_lan,
                     prefer_hevc=prefer_hevc,
                 )
 

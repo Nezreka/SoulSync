@@ -6,6 +6,8 @@
  * `LiSendMouse*` / `LiSendHighResScrollEvent` / `LiSendKeyboardEvent2`).
  */
 
+import type { TouchpadEventPayload } from './ps5-touchpad';
+
 export type PcMousePayload =
   | { type: 'mouse_move'; dx: number; dy: number }
   | { type: 'mouse_pos'; x: number; y: number; ref_w: number; ref_h: number }
@@ -18,6 +20,8 @@ export interface PcKeyPayload {
   down: boolean;
   mods: number;
 }
+
+export type InputMessage = PcKeyPayload | PcMousePayload | TouchpadEventPayload;
 
 // Moonlight modifier bitflags (Limelight.h)
 export const ML_MOD_SHIFT = 0x01;
@@ -274,12 +278,13 @@ export function buildPcModifiers(
 /**
  * The input channel resends nothing and keeps no order: a release that's lost,
  * or beats its own press, leaves a key held down on the PC. So each release is
- * said twice more, unless the key is pressed again first.
+ * said twice more, unless the key is pressed again first. For a host or bridge
+ * that doesn't know numbered presses yet (pressLog).
  */
-export function pressSender(send: (msg: PcKeyPayload | PcMousePayload) => void) {
+export function pressSender(send: (msg: InputMessage) => void) {
   const latest = new Map<string, number>();
   let stamp = 0;
-  return (msg: PcKeyPayload | PcMousePayload) => {
+  return (msg: InputMessage) => {
     send(msg);
     if (msg.type !== 'key' && msg.type !== 'mouse_btn') return;
     const id = msg.type === 'key' ? `k${msg.vk}` : `b${msg.button}`;
@@ -290,6 +295,67 @@ export function pressSender(send: (msg: PcKeyPayload | PcMousePayload) => void) 
       setTimeout(() => {
         if (latest.get(id) === mine) send(msg);
       }, wait);
+  };
+}
+
+// how long a press is said again with the ones after it, how long the last word
+// on a key is (one that stays held down is the worst that can happen), and when
+const SAID_FOR_MS = 700;
+const LAST_WORD_FOR_MS = 4000;
+const AGAIN_AFTER_MS = [25, 85, 250, 600, 1500, 3000];
+const MOST_AT_ONCE = 12;
+
+/** a key, a button or a finger went down or up; null for a move or the wheel */
+function pressed(msg: InputMessage): { id: string; down: boolean } | null {
+  if (msg.type === 'key') return { id: `key ${msg.vk}`, down: msg.down };
+  if (msg.type === 'mouse_btn') return { id: `button ${msg.button}`, down: msg.down };
+  if (msg.type !== 'touchpad' || msg.action === 'move') return null;
+  if (msg.action === 'click') return { id: 'click', down: msg.pressed === true };
+  return { id: `finger ${msg.pointer_id}`, down: msg.action === 'down' };
+}
+
+/**
+ * The same for a host that reads `presses`, where a press that's lost isn't
+ * lost for good either: each goes out with a number, and again with the ones
+ * after it and a few times more. The host takes every number once, in order.
+ * One log for each connection: what one was told doesn't happen on the next.
+ */
+export function pressLog(send: (msg: object) => void) {
+  let log: { n: number; at: number; id: string; down: boolean; msg: object }[] = [];
+  let count = 0;
+  let where: object | null = null; // the pointer, unless the mouse only says how far
+  let timers: number[] = [];
+
+  const say = () => {
+    const now = performance.now();
+    const last = new Map(log.map((p) => [p.id, p.n]));
+    log = log
+      .filter((p) => now - p.at < (last.get(p.id) === p.n ? LAST_WORD_FOR_MS : SAID_FOR_MS))
+      .slice(-MOST_AT_ONCE);
+    if (log.length) send({ type: 'presses', log: log.map((p) => ({ n: p.n, ...p.msg })) });
+  };
+
+  return (msg: InputMessage) => {
+    if (msg.type === 'mouse_move') where = null;
+    if (msg.type === 'mouse_pos') {
+      const { x, y, ref_w, ref_h } = msg;
+      where = { x, y, ref_w, ref_h };
+    }
+    const press = pressed(msg);
+    if (!press) {
+      send(msg);
+      return;
+    }
+    // held, a key says the same over and over: the last of it is enough
+    const before = log.at(-1);
+    if (before?.id === press.id && before.down === press.down) log.pop();
+    // a click lands where it was made, even when the move there got lost
+    const said = msg.type === 'mouse_btn' ? { ...msg, ...where } : msg;
+    count += 1;
+    log.push({ n: count, at: performance.now(), ...press, msg: said });
+    say();
+    timers.forEach((timer) => window.clearTimeout(timer));
+    timers = AGAIN_AFTER_MS.map((wait) => window.setTimeout(say, wait));
   };
 }
 

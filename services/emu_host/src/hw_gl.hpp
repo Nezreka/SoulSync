@@ -281,6 +281,16 @@ public:
 #endif
     }
 
+    // Windows tells every window what goes on (a setting that changed), and
+    // some programs wait for each answer: with a 3D game running they waited
+    // for this one, for as long as it ran
+    void answer_windows() {
+#if defined(_WIN32)
+        MSG msg;
+        while (wnd_ && PeekMessageW(&msg, wnd_, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+#endif
+    }
+
 private:
     bool have_context() const {
 #if defined(_WIN32)
@@ -307,11 +317,16 @@ private:
     }
 
 #if defined(_WIN32)
+    // the game ends when the server says so, not with a window nobody sees
+    static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+        return msg == WM_CLOSE ? 0 : DefWindowProcW(w, msg, wp, lp);
+    }
+
     bool create_context() {
         HINSTANCE inst = GetModuleHandleW(nullptr);
         WNDCLASSW wc{};
         wc.style = CS_OWNDC;
-        wc.lpfnWndProc = DefWindowProcW;
+        wc.lpfnWndProc = window_proc;
         wc.hInstance = inst;
         wc.lpszClassName = L"SoulSyncEmuHostGL";
         RegisterClassW(&wc);  // already registered is fine

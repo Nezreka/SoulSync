@@ -29,7 +29,9 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -220,7 +222,60 @@ public:
             dc->onClosed([this, held]() { release(*held, true); });
             // newest first, for each controller of its own
             auto order = std::make_shared<std::array<InputOrder, 4>>();
-            dc->onMessage([this, order, held](auto data) {
+            auto last_press = std::make_shared<uint64_t>(0);
+            // the mouse, a key or the touchpad; false for anything else
+            const auto event = [this, held](const json &msg, const std::string &mtype) {
+                const auto cbs = callbacks();
+                if (mtype == "mouse_move" || mtype == "mouse_pos" || mtype == "mouse_btn" ||
+                    mtype == "mouse_wheel") {
+                    if (cbs->mouse) held->with([&](HeldInput &h) {
+                        const auto &mcb = cbs->mouse;
+                        stats_.mouse_events++;
+                        if (mtype == "mouse_move") {
+                            mcb(mtype, msg.value("dx", 0), msg.value("dy", 0), 0, 0, false);
+                        } else if (mtype == "mouse_pos") {
+                            mcb(mtype, msg.value("x", 0), msg.value("y", 0),
+                                msg.value("ref_w", 1920), msg.value("ref_h", 1080), false);
+                        } else if (mtype == "mouse_btn") {
+                            // a click lands where it was made, even when the move there got lost
+                            if (msg.contains("ref_w"))
+                                mcb("mouse_pos", msg.value("x", 0), msg.value("y", 0),
+                                    msg.value("ref_w", 1920), msg.value("ref_h", 1080), false);
+                            h.button(msg.value("button", 1), msg.value("down", false));
+                            mcb(mtype, msg.value("button", 1), 0, 0, 0, msg.value("down", false));
+                        } else {
+                            mcb(mtype, msg.value("dx", 0), msg.value("dy", 0), 0, 0, false);
+                        }
+                    });
+                    return true;
+                }
+                if (mtype == "key") {
+                    const int vk = msg.value("vk", 0);
+                    const bool down = msg.value("down", false);
+                    const int mods = msg.value("mods", 0);
+                    if (cbs->keyboard && vk > 0 && vk <= 0xFF) held->with([&](HeldInput &h) {
+                        stats_.keyboard_events++;
+                        h.key(static_cast<uint16_t>(vk), down);
+                        cbs->keyboard(static_cast<uint16_t>(vk), down, static_cast<uint8_t>(mods & 0x1F));
+                    });
+                    return true;
+                }
+                if (mtype == "touchpad") {
+                    const std::string action = msg.value("action", "");
+                    const int ptr_id = msg.value("pointer_id", 0);
+                    const uint16_t tx = static_cast<uint16_t>(std::clamp<int>(msg.value("x", 0), 0, 1920));
+                    const uint16_t ty = static_cast<uint16_t>(std::clamp<int>(msg.value("y", 0), 0, 942));
+                    const bool pressed = msg.value("pressed", false);
+                    if (cbs->touchpad) held->with([&](HeldInput &h) {
+                        stats_.touchpad_events++;
+                        h.touch(action, ptr_id, pressed);
+                        cbs->touchpad(action, ptr_id, tx, ty, pressed);
+                    });
+                    return true;
+                }
+                return false;
+            };
+            dc->onMessage([this, order, held, event, last_press](auto data) {
                 const auto cbs = callbacks();
                 int slot = 1;
                 uint32_t buttons = 0;
@@ -244,47 +299,16 @@ public:
                         json msg = json::parse(std::get<std::string>(data));
                         const std::string mtype = msg.value("type", "");
                         if (mtype == "net") return;
-                        if (mtype == "mouse_move" || mtype == "mouse_pos" || mtype == "mouse_btn" ||
-                            mtype == "mouse_wheel") {
-                            if (cbs->mouse) held->with([&](HeldInput &h) {
-                                const auto &mcb = cbs->mouse;
-                                stats_.mouse_events++;
-                                if (mtype == "mouse_move") {
-                                    mcb(mtype, msg.value("dx", 0), msg.value("dy", 0), 0, 0, false);
-                                } else if (mtype == "mouse_pos") {
-                                    mcb(mtype, msg.value("x", 0), msg.value("y", 0),
-                                        msg.value("ref_w", 1920), msg.value("ref_h", 1080), false);
-                                } else if (mtype == "mouse_btn") {
-                                    h.button(msg.value("button", 1), msg.value("down", false));
-                                    mcb(mtype, msg.value("button", 1), 0, 0, 0, msg.value("down", false));
-                                } else {
-                                    mcb(mtype, msg.value("dx", 0), msg.value("dy", 0), 0, 0, false);
-                                }
-                            });
-                            return;
-                        }
-                        if (mtype == "key") {
-                            const int vk = msg.value("vk", 0);
-                            const bool down = msg.value("down", false);
-                            const int mods = msg.value("mods", 0);
-                            if (cbs->keyboard && vk > 0 && vk <= 0xFF) held->with([&](HeldInput &h) {
-                                stats_.keyboard_events++;
-                                h.key(static_cast<uint16_t>(vk), down);
-                                cbs->keyboard(static_cast<uint16_t>(vk), down, static_cast<uint8_t>(mods & 0x1F));
-                            });
-                            return;
-                        }
-                        if (mtype == "touchpad") {
-                            const std::string action = msg.value("action", "");
-                            const int ptr_id = msg.value("pointer_id", 0);
-                            const uint16_t tx = static_cast<uint16_t>(std::clamp<int>(msg.value("x", 0), 0, 1920));
-                            const uint16_t ty = static_cast<uint16_t>(std::clamp<int>(msg.value("y", 0), 0, 942));
-                            const bool pressed = msg.value("pressed", false);
-                            if (cbs->touchpad) held->with([&](HeldInput &h) {
-                                stats_.touchpad_events++;
-                                h.touch(action, ptr_id, pressed);
-                                cbs->touchpad(action, ptr_id, tx, ty, pressed);
-                            });
+                        if (event(msg, mtype)) return;
+                        if (mtype == "presses") {
+                            // the last few, oldest first, numbered from 1: one that
+                            // was lost comes with the next, and none counts twice
+                            for (const json &p : msg.at("log")) {
+                                const uint64_t n = p.at("n").get<uint64_t>();
+                                if (n <= *last_press) continue;
+                                *last_press = n;
+                                event(p, p.value("type", ""));
+                            }
                             return;
                         }
                         if (mtype == "motion") {
@@ -479,9 +503,9 @@ public:
             {"sdp", local.generateSdp()},
             {"type", local.typeString()},
             {"video_codec", negotiated_hevc_.load() ? "hevc" : "h264"},
-            // the newest input packet this build reads (2: how far each
-            // trigger is pulled)
-            {"input_version", 2},
+            // the newest input this build reads (2: how far each trigger is
+            // pulled, 3: presses with a number)
+            {"input_version", 3},
         };
 #endif
     }
@@ -776,6 +800,15 @@ private:
 
 // ── Upstream bridge backend (Moonlight/Sunshine) ──────────────────────────
 
+// its library's own lines: they went to stdout, between the answers the
+// server reads there
+static void library_says(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    std::vfprintf(stderr, format, args);
+    va_end(args);
+}
+
 struct MoonlightOptions {
     std::string host;
     std::string rikey_hex;
@@ -788,8 +821,6 @@ struct MoonlightOptions {
     int height = 1080;
     int fps = 60;
     int bitrate_kbps = 15000;
-    int packet_size = 1392;
-    bool is_remote = false;
     bool prefer_hevc = false;
 };
 
@@ -898,6 +929,7 @@ public:
             quit_reason_code_.clear();
         }
 
+        LiSetLoggingCallback(library_says);
         SERVER_INFORMATION sinfo{};
         LiInitializeServerInformation(&sinfo);
         sinfo.address = host_buf_.c_str();
@@ -912,9 +944,11 @@ public:
         scfg.height = opt.height;
         scfg.fps = opt.fps;
         scfg.bitrate = opt.bitrate_kbps;
-        // LAN uses 1392-byte MTU-safe packets; remote/WAN caps at 1024 to avoid fragmentation.
-        scfg.packetSize = (opt.packet_size > 0) ? opt.packet_size : (opt.is_remote ? 1024 : 1392);
-        scfg.streamingRemotely = opt.is_remote ? STREAM_CFG_REMOTE : STREAM_CFG_LOCAL;
+        // the library makes the packets smaller for a PC that isn't in this
+        // network (over a VPN they'd be cut in two). where the player is says
+        // nothing about that way
+        scfg.packetSize = 1392;
+        scfg.streamingRemotely = STREAM_CFG_AUTO;
         scfg.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
         scfg.colorSpace = COLORSPACE_REC_709;
         scfg.supportedVideoFormats = opt.prefer_hevc
@@ -1855,8 +1889,6 @@ int main(int argc, char **argv) {
         else if (a == "--height") ml.height = std::stoi(next());
         else if (a == "--fps") ml.fps = std::stoi(next());
         else if (a == "--bitrate-kbps" || a == "--bitrate") ml.bitrate_kbps = std::stoi(next());
-        else if (a == "--packet-size") ml.packet_size = std::stoi(next());
-        else if (a == "--remote") ml.is_remote = true;
         else if (a == "--prefer-hevc") ml.prefer_hevc = true;
         else if (a == "--rp-key") ch.rp_key_hex = next();
         else if (a == "--regist-key") ch.regist_key = next();

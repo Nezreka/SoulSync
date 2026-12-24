@@ -1,33 +1,49 @@
 // what a player gets from a real host, in a real browser: stereo sound, both
 // rumble motors, the pull of a trigger, a picture from a paused game, input
-// that still counts after a reconnect, and whole sound over a lossy network.
+// that still counts after a reconnect, whole sound over a lossy network, and a
+// goodbye from a game that closes itself.
 //   node services/emu_host/tests/play-peer.cjs <host> <test core>
 const { chromium } = require('../../../webui/node_modules/playwright');
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 
-const proc = spawn(path.resolve(process.argv[2]), ['--core', path.resolve(process.argv[3]), '--rom', __filename], {
-  windowsHide: true,
-  env: {
-    ...process.env,
-    SOULSYNC_TEST_CORE_LEFT: '1',
-    SOULSYNC_TEST_CORE_PULLS: '1',
-    // bsnes makes its sound on a stack this small: encoding there ends the game
-    SOULSYNC_TEST_CORE_STACK_KB: '32',
-    SOULSYNC_EMU_HOST_TEST_HOOKS: '1',
-    PATH: path.resolve(__dirname, '../bin/windows-x86_64') + path.delimiter + process.env.PATH,
-  },
-});
-let said = '';
-proc.stderr.on('data', (d) => (said += d));
-const lines = require('node:readline').createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
-async function rpc(msg) {
-  if (msg) proc.stdin.write(JSON.stringify(msg) + '\n');
-  const value = JSON.parse((await lines.next()).value);
-  assert.equal(value.ok, true, value.error);
-  return value;
+function start(env, ...args) {
+  const proc = spawn(
+    path.resolve(process.argv[2]),
+    ['--core', path.resolve(process.argv[3]), '--rom', __filename, ...args],
+    {
+      windowsHide: true,
+      env: {
+        ...process.env,
+        ...env,
+        PATH: path.resolve(__dirname, '../bin/windows-x86_64') + path.delimiter + process.env.PATH,
+      },
+    },
+  );
+  const lines = require('node:readline').createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
+  const host = {
+    proc,
+    said: '',
+    rpc: async (msg) => {
+      if (msg) proc.stdin.write(JSON.stringify(msg) + '\n');
+      const value = JSON.parse((await lines.next()).value);
+      assert.equal(value.ok, true, value.error);
+      return value;
+    },
+  };
+  proc.stderr.on('data', (d) => (host.said += d));
+  return host;
 }
+const main = start({
+  SOULSYNC_TEST_CORE_LEFT: '1',
+  SOULSYNC_TEST_CORE_PULLS: '1',
+  // bsnes makes its sound on a stack this small: encoding there ends the game
+  SOULSYNC_TEST_CORE_STACK_KB: '32',
+  SOULSYNC_EMU_HOST_TEST_HOOKS: '1',
+});
+const { proc, rpc } = main;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (what, fn, ms = 8000) => {
   for (const end = Date.now() + ms; Date.now() < end; await wait(50)) if (await fn()) return;
@@ -56,7 +72,7 @@ async function check(name, fn) {
     const page = await browser.newPage();
     await page.goto('about:blank');
     // a connection as the player's page makes one; `stereo` says so in the offer
-    const connect = async (id, stereo, red = true) => {
+    const connect = async (id, stereo, red = true, ask = rpc) => {
       const sdp = await page.evaluate(
         async ([id, stereo, red]) => {
           const pc = (window[id] = new RTCPeerConnection());
@@ -86,8 +102,8 @@ async function check(name, fn) {
         },
         [id, stereo, red],
       );
-      const answer = await rpc({ cmd: 'webrtc_offer', peer_slot: 0, sdp });
-      assert.equal(answer.input_version ?? 1, 2, "it doesn't say it reads a trigger's pull");
+      const answer = await ask({ cmd: 'webrtc_offer', peer_slot: 0, sdp });
+      assert.ok(answer.input_version >= 2, "it doesn't say it reads a trigger's pull");
       await page.evaluate(([id, sdp]) => window[id].setRemoteDescription({ type: 'answer', sdp }), [id, answer.sdp]);
       await page.waitForFunction((id) => window[id].dc.readyState === 'open', id);
     };
@@ -146,11 +162,11 @@ async function check(name, fn) {
     });
     await check('a half-pulled trigger is half way', async () => {
       await pad('one', { seq: 1, l2: 128, r2: 0 });
-      await until('the pull', () => /test pulls 16\d\d\d 0/.test(said));
+      await until('the pull', () => /test pulls 16\d\d\d 0/.test(main.said));
       await pad('one', { seq: 2, buttons: 1 << 13, l2: 0, r2: 0 }); // R2, from a keyboard
-      await until('the button', () => /test pulls 0 32767/.test(said));
+      await until('the button', () => /test pulls 0 32767/.test(main.said));
       await pad('one', { seq: 3, buttons: 1 << 12 }); // an old client's packet
-      await until('the old packet', () => /test pulls 32767 0/.test(said));
+      await until('the old packet', () => /test pulls 32767 0/.test(main.said));
     });
     await check('rumble runs both motors at once, and stops', async () => {
       await pad('one', { seq: 4, buttons: 1 << 3 });
@@ -182,7 +198,7 @@ async function check(name, fn) {
     await check('input counts after a reconnect, paused or not', async () => {
       await rpc({ cmd: 'resume' });
       await pad('two', { seq: 1, l2: 255, r2: 255 });
-      await until('the pull', () => /test pulls 32767 32767/.test(said), 2000);
+      await until('the pull', () => /test pulls 32767 32767/.test(main.said), 2000);
     });
     await check('without it in the offer the ears are mixed', async () => {
       await page.evaluate(() => window.two.close());
@@ -219,6 +235,23 @@ async function check(name, fn) {
       const note = `made up: ${shares.twice} %, ${shares.once} % without the second copy`;
       assert.ok(shares.once > 3 && shares.twice < shares.once / 2.5, note);
       return note;
+    });
+    await check('a game that closes itself hangs up, and leaves its save and its words', async () => {
+      const save = path.join(require('node:os').tmpdir(), `closes-${process.pid}.srm`);
+      const quits = start({ SOULSYNC_TEST_CORE_CLOSES_AT: '250' }, '--sram-path', save);
+      try {
+        const gone = new Promise((done) => quits.proc.once('exit', done));
+        await quits.rpc();
+        await connect('quits', true, true, quits.rpc);
+        await page.evaluate(() => (window.quits.dc.onclose = () => (window.quits.over = true)));
+        assert.equal(await Promise.race([gone, wait(15000)]), 40, 'how it ended');
+        await until('the goodbye', () => page.evaluate(() => window.quits.over), 300);
+        assert.equal(fs.readFileSync(save)[0], 250, "the last frame's save");
+        assert.match(quits.said, /the game closed itself: Goodbye\.\s*$/);
+      } finally {
+        quits.proc.kill();
+        fs.rmSync(save, { force: true });
+      }
     });
   } finally {
     await browser?.close();

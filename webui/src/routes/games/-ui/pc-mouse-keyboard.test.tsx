@@ -5,7 +5,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ML_BUTTON_LEFT,
@@ -19,6 +19,8 @@ import {
   ML_MOD_SHIFT,
   MouseMoves,
   type PcKeyPayload,
+  type InputMessage,
+  pressLog,
   pressSender,
   type PcMousePayload,
   buildPcModifiers,
@@ -276,5 +278,141 @@ describe('pressSender', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('pressLog', () => {
+  type Said = { type: string; log?: { n: number; vk?: number; down?: boolean }[] };
+  const key = (vk: number, down: boolean): InputMessage => ({ type: 'key', vk, down, mods: 0 });
+  const short = (m: Said) => m.log?.map((p) => `${p.n}${p.down ? 'v' : '^'}${p.vk}`).join(' ');
+
+  function player(lost: (nth: number) => boolean = () => false) {
+    const sent: Said[] = [];
+    const heard: string[] = [];
+    let last = 0;
+    let nth = 0;
+    const press = pressLog((msg) => {
+      sent.push(msg as Said);
+      if (lost(nth++)) return;
+      // what a host does with it (services/emu_host, services/remote_bridge)
+      for (const p of (msg as Said).log ?? []) {
+        if (p.n <= last) continue;
+        last = p.n;
+        heard.push(`${p.down ? 'v' : '^'}${p.vk}`);
+      }
+    });
+    return { sent, heard, press };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('numbers each press and says it again with the next', () => {
+    const { sent, press } = player();
+    press(key(87, true));
+    press(key(87, false));
+    expect(sent.map(short)).toEqual(['1v87', '1v87 2^87']);
+    expect(sent[0]).toEqual({
+      type: 'presses',
+      log: [{ n: 1, type: 'key', vk: 87, down: true, mods: 0 }],
+    });
+  });
+
+  it('gets every press through when most of what it says is lost', () => {
+    const { heard, press } = player((nth) => nth % 4 !== 3);
+    for (const letter of 'HELLO') {
+      press(key(letter.charCodeAt(0), true));
+      vi.advanceTimersByTime(60);
+      press(key(letter.charCodeAt(0), false));
+      vi.advanceTimersByTime(60);
+    }
+    vi.advanceTimersByTime(1000);
+    expect(heard).toEqual(['v72', '^72', 'v69', '^69', 'v76', '^76', 'v76', '^76', 'v79', '^79']);
+  });
+
+  it('lets go of a key after a second and a half without a connection', () => {
+    let gone = false;
+    const { heard, press } = player(() => gone);
+    press(key(87, true));
+    vi.advanceTimersByTime(5000);
+    gone = true;
+    press(key(74, true)); // a jump from back then would only surprise
+    press(key(74, false));
+    press(key(87, false));
+    vi.advanceTimersByTime(1400);
+    gone = false;
+    vi.advanceTimersByTime(200);
+    expect(heard).toEqual(['v87', '^74', '^87']);
+  });
+
+  it('goes quiet, and never grows with a key that stays held', () => {
+    const { sent, press } = player();
+    for (let i = 0; i < 50; i++) {
+      press(key(87, true));
+      vi.advanceTimersByTime(33);
+    }
+    expect(short(sent.at(-1)!)).toBe('50v87');
+    vi.advanceTimersByTime(10_000);
+    const before = sent.length;
+    expect(before).toBeLessThan(110); // each once, once more in between, and a last few
+    vi.advanceTimersByTime(60_000);
+    expect(sent.length).toBe(before);
+  });
+
+  it('stays one packet, however fast the typing is', () => {
+    const { sent, heard, press } = player();
+    for (let vk = 65; vk < 91; vk++) {
+      press(key(vk, true));
+      press(key(vk, false));
+    }
+    expect(heard).toHaveLength(52);
+    expect(Math.max(...sent.map((m) => JSON.stringify(m).length))).toBeLessThan(1000);
+  });
+
+  it('puts a click where it was made, and moves and the wheel straight through', () => {
+    const { sent, press } = player();
+    press({ type: 'mouse_pos', x: 40, y: 50, ref_w: 1920, ref_h: 1080 });
+    press({ type: 'mouse_btn', button: 1, down: true });
+    press({ type: 'mouse_move', dx: 3, dy: 0 });
+    press({ type: 'mouse_btn', button: 1, down: false });
+    press({ type: 'mouse_wheel', dx: 0, dy: 120 });
+    expect(sent.map((m) => m.type)).toEqual([
+      'mouse_pos',
+      'presses',
+      'mouse_move',
+      'presses',
+      'mouse_wheel',
+    ]);
+    const at = { x: 40, y: 50, ref_w: 1920, ref_h: 1080 };
+    expect(sent[3].log).toEqual([
+      { n: 1, type: 'mouse_btn', button: 1, down: true, ...at },
+      { n: 2, type: 'mouse_btn', button: 1, down: false },
+    ]);
+  });
+
+  it("says a touchpad's fingers and clicks again too", () => {
+    const { sent, press } = player();
+    const touch = { type: 'touchpad' as const, pointer_id: 1, x: 5, y: 6 };
+    press({ ...touch, action: 'down' });
+    press({ ...touch, action: 'move', x: 9 });
+    press({ ...touch, action: 'click', pressed: true });
+    press({ ...touch, action: 'click', pressed: false });
+    press({ ...touch, action: 'up' });
+    expect(sent.map((m) => m.type)).toEqual([
+      'presses',
+      'touchpad',
+      'presses',
+      'presses',
+      'presses',
+    ]);
+    vi.advanceTimersByTime(1500); // only the last word on each now
+    expect(sent.at(-1)!.log).toEqual([
+      { n: 3, ...touch, action: 'click', pressed: false },
+      { n: 4, ...touch, action: 'up' },
+    ]);
   });
 });

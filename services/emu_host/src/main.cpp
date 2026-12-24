@@ -564,7 +564,8 @@ public:
                 mine = ++input_channels_;
                 input_live_.store(mine);
             }
-            dc->onMessage([this, mine, input, keys, net](auto data) {
+            auto last_press = std::make_shared<uint64_t>(0);
+            dc->onMessage([this, mine, input, keys, net, last_press](auto data) {
                 // a channel that was replaced, or whose peer is closed, has no say
                 if (input_live_.load(std::memory_order_acquire) != mine) return;
                 // Fast path: the compact binary input snapshot (no JSON parsing)
@@ -586,13 +587,25 @@ public:
                                 parsed.value("recv_kbps", 0.0), parsed.value("jitter_ms", 0.0));
                         return;
                     }
-                    if (kind == "key" || kind == "keyboard") {
+                    const auto press = [&](const json &p) {
                         if (!keys) return;
-                        if (kind == "keyboard") keys(0, parsed.value("open", true), 0);
-                        else if (const int vk = parsed.value("vk", 0); vk > 0)
-                            keys(vk, parsed.value("down", false), parsed.value("mods", 0));
+                        const std::string what = p.value("type", "");
+                        if (what == "keyboard") keys(0, p.value("open", true), 0);
+                        else if (const int vk = p.value("vk", 0); what == "key" && vk > 0)
+                            keys(vk, p.value("down", false), p.value("mods", 0));
+                    };
+                    if (kind == "presses") {
+                        // the last few, oldest first, numbered from 1: one that was
+                        // lost comes with the next, and none counts twice
+                        for (const json &p : parsed.at("log")) {
+                            const uint64_t n = p.at("n").get<uint64_t>();
+                            if (n <= *last_press) continue;
+                            *last_press = n;
+                            press(p);
+                        }
                         return;
                     }
+                    if (kind == "key" || kind == "keyboard") return press(parsed);
                     if (!kind.empty()) return;  // something newer than this host: not a controller at rest
                     PadInput pad;
                     pad.buttons = parsed.value("buttons_mask", parsed.value("buttons", 0u));
@@ -801,9 +814,10 @@ public:
             {"ok", true},
             {"sdp", local.generateSdp()},
             {"type", local.typeString()},
-            // the newest input packet this host reads (2: how far each trigger
-            // is pulled). a player's page sends the first kind without it
-            {"input_version", 2},
+            // the newest input this host reads (2: how far each trigger is
+            // pulled, 3: presses with a number). a player's page sends the
+            // first kind without it
+            {"input_version", 3},
         };
 #endif
     }
@@ -2901,6 +2915,28 @@ private:
     AudioClock audio_clock_;
 };
 
+/* ── Leaving ───────────────────────────────────────────────────────────── */
+
+[[noreturn]] static void end_now(int code) {
+#ifdef _WIN32
+    // not _Exit: on Windows that runs every DLL's detach, and Dolphin's hangs there
+    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(code));
+#endif
+    std::_Exit(code);
+}
+
+// a core that never finishes unloading (Dolphin: its threads don't stop) kept
+// the host alive for good. the game's save is written before the unload, so
+// past 8 s the host just ends
+static void end_in_8s(int code = 0) {
+    std::thread([code]() {
+        std::this_thread::sleep_for(std::chrono::seconds(8));
+        std::cerr << "[emu-host] the core didn't finish unloading in 8 s: ending" << std::endl;
+        if (!code) std::cout << json({{"ok", true}, {"stopped", true}, {"forced", true}}).dump() << std::endl;
+        end_now(code);
+    }).detach();
+}
+
 /* ── Main Emulation Session Host ───────────────────────────────────────── */
 
 class EmuHostSession {
@@ -3038,7 +3074,19 @@ public:
                 return;
             }
             emulation_loop();
-            unload();
+            const bool closed = closed_itself_ && !stopped_.load();
+            if (closed) end_in_8s(kClosedItself);
+            unload();  // its save is on the disk now
+            if (closed) {
+                webrtc_.close();
+#ifdef SOULSYNC_WITH_WEBRTC
+                rtc::Cleanup().wait_for(std::chrono::seconds(1));  // the players hear it's over, not nothing
+#endif
+                // the server reads why from here, and from how it ended
+                const bool said = core_said_[0] && std::chrono::steady_clock::now() - core_said_at_ < std::chrono::seconds(5);
+                std::cerr << "the game closed itself: " << (said ? core_said_ : "") << std::endl;
+                end_now(kClosedItself);
+            }
         });
         bool ok = ready.get();
         if (!ok || list_only) {
@@ -3656,6 +3704,7 @@ private:
 
         while (running_.load()) {
             run_tasks();
+            if (hw_active_ && !vulkan_) hw_.answer_windows();
             // the first viewer lets it go: the boot intro is theirs to see
             if (awaiting_viewer_.load() && webrtc_.connected()) awaiting_viewer_.store(false);
             bool holding = awaiting_viewer_.load() || paused_.load() || !emulate_;
@@ -3666,6 +3715,7 @@ private:
                 // the frame's own time, so the catch-up never jumps or clicks
                 media_.set_owed_seconds(std::chrono::duration<double>(clock::now() - next_tick).count());
                 step_one_frame();
+                if (closed_itself_) return;
                 send_rumble();
                 watch_save();
             } else if (!was_holding) {
@@ -3791,6 +3841,15 @@ private:
         frames_emulated_++;
         tick_force_zero_input_ = false;
         apply_pending_state();
+    }
+
+    // what a core tells the player ("GBA mode isn't supported"): some may
+    // call from a small stack of their own, so it's only copied here
+    void core_says(const char *words) {
+        if (!words) return;
+        std::fprintf(stderr, "core: %s\n", words);
+        std::snprintf(core_said_, sizeof(core_said_), "%s", words);
+        core_said_at_ = std::chrono::steady_clock::now();
     }
 
     // a state the core refused before its first frame (load_state_rpc):
@@ -4130,16 +4189,15 @@ private:
             case RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO:
                 return true;
             case RETRO_ENVIRONMENT_SET_MESSAGE:
-                if (data) {
-                    auto *m = reinterpret_cast<const struct retro_message *>(data);
-                    if (m->msg) std::fprintf(stderr, "core: %s\n", m->msg);
-                }
+                if (data) self->core_says(reinterpret_cast<const struct retro_message *>(data)->msg);
                 return true;
             case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:
-                if (data) {
-                    auto *m = reinterpret_cast<const struct retro_message_ext *>(data);
-                    if (m->msg) std::fprintf(stderr, "core: %s\n", m->msg);
-                }
+                if (data) self->core_says(reinterpret_cast<const struct retro_message_ext *>(data)->msg);
+                return true;
+            case RETRO_ENVIRONMENT_SHUTDOWN:
+                // a PSP game's "Quit", a DS that turns itself off: the picture
+                // stood still from here on, and the game went on running
+                self->closed_itself_ = true;
                 return true;
             default:
                 return false;
@@ -4470,6 +4528,11 @@ private:
     std::mutex samples_mu_;
     std::vector<int16_t> samples_;      // the core's sound, until its frame is done
     std::vector<int16_t> samples_out_;  // the same memory, taking turns
+    // the game was closed from inside, and what its core said last
+    static constexpr int kClosedItself = 40;  // CLOSED_ITSELF in core/games/emu_host.py
+    std::atomic<bool> closed_itself_{false};
+    char core_said_[200]{};
+    std::chrono::steady_clock::time_point core_said_at_{};
     std::array<SaveWatch, 2> save_watch_{};
     std::chrono::steady_clock::time_point save_checked_{};
     SaveWriter save_writer_;
@@ -4504,24 +4567,6 @@ static std::vector<std::string> utf8_args(int argc, char **argv) {
     }
 #endif
     return {argv, argv + argc};
-}
-
-// a core that never finishes unloading (Dolphin: its threads don't stop) kept
-// the host alive for good. the game's save is written before the unload, so
-// past 8 s the host just ends
-static void end_in_8s() {
-    std::thread([]() {
-        std::this_thread::sleep_for(std::chrono::seconds(8));
-        std::cerr << "[emu-host] the core didn't finish unloading in 8 s: ending" << std::endl;
-        std::cout << json({{"ok", true}, {"stopped", true}, {"forced", true}}).dump() << std::endl;
-        std::cout.flush();
-#ifdef _WIN32
-        // not _Exit: on Windows that runs every DLL's detach, and
-        // Dolphin's hangs there too
-        TerminateProcess(GetCurrentProcess(), 0);
-#endif
-        std::_Exit(0);
-    }).detach();
 }
 
 int main(int raw_argc, char **raw_argv) {
@@ -4643,7 +4688,7 @@ int main(int raw_argc, char **raw_argv) {
         try {
         std::string cmd = req.value("cmd", "");
         if (cmd == "stop") {
-            end_in_8s();
+            soulsync::end_in_8s();
             session.stop();
             stopped = true;
             std::cout << json({{"ok", true}, {"stopped", true}}).dump() << std::endl;
@@ -4727,7 +4772,7 @@ int main(int raw_argc, char **raw_argv) {
         }
     }
     // told to stop, or the server is gone (stdin ended)
-    if (!stopped) end_in_8s();
+    if (!stopped) soulsync::end_in_8s();
     session.stop();
     return 0;
 }
