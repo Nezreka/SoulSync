@@ -112,13 +112,13 @@ describe('a game that stopped by itself', () => {
     expect(await screen.findByText('The game stopped', {}, { timeout: 5000 })).toBeVisible();
     expect(screen.getByText(WHY)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ask for help' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Start it again' }));
     await waitFor(() => expect(history.location.pathname).toBe('/games/play/again'));
-    expect(start).toHaveBeenCalledWith({
-      game_id: 5,
-      client_kind: 'desktop',
-      instant_resume: true,
-    });
+    expect(start).toHaveBeenCalledWith(
+      { game_id: 5, client_kind: 'desktop', instant_resume: true },
+      { again: true },
+    );
     await waitFor(() => expect(screen.queryByText('The game stopped')).toBeNull());
   });
 
@@ -134,11 +134,16 @@ describe('a game that stopped by itself', () => {
     const history = open('/player/games/play/5?session=old');
     expect(await screen.findByText('The game stopped', {}, { timeout: 5000 })).toBeVisible();
     expect(screen.getByText(WHY)).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    // nothing for a game that isn't there
+    for (const name of ['Pause', 'Save #1', 'Ask for help (Handoff)']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
     expect(start).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Start it again' }));
     await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    expect(start.mock.lastCall?.[1]).toEqual({ again: true });
     await waitFor(() => expect(screen.queryByText('The game stopped')).toBeNull());
+    expect(await screen.findByRole('button', { name: 'Save #1' })).toBeVisible();
     // reloading the page doesn't open the one that's over
     expect(history.location.search).toBe('');
   });

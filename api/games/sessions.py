@@ -14,6 +14,7 @@ from core.games.sessions import (
     QUICK_ACTIONS,
     ConcurrencyLimitError,
     GameDidNotStartError,
+    ServerStoppingError,
     SessionNotRunningError,
     SessionPermissionError,
 )
@@ -294,6 +295,9 @@ def register_routes(bp):
             return jsonify({"error": str(exc), "code": "not_running"}), 409
         except GameDidNotStartError as exc:
             return jsonify({"error": str(exc), "code": exc.code}), 503
+        except ServerStoppingError as exc:
+            # like the server that's still starting: come back in a moment
+            return jsonify({"error": str(exc)}), 503, {"Retry-After": "2"}
         except CoreNotInstalledError as exc:
             return jsonify({
                 "error": str(exc),

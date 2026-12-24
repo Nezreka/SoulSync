@@ -175,6 +175,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     keyOverrides: customKeys,
     disableRetroKeyboard: typeInGame || (isPcRemote && pcKeyboardOn),
     onInputPress: () => latencyFlashRef.current(),
+    onHungUp: async () => !(await sessionQuery.refetch()).isError,
     takeSeat,
     freeSeat,
     videoRef,
@@ -279,11 +280,14 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   const crashed = sessionQuery.data?.session.stopped ?? null;
   const startAgainMut = useMutation({
     mutationFn: () =>
-      startGameSession({
-        game_id: sessionQuery.data!.session.game_id,
-        client_kind: 'desktop',
-        instant_resume: true,
-      }),
+      startGameSession(
+        {
+          game_id: sessionQuery.data!.session.game_id,
+          client_kind: 'desktop',
+          instant_resume: true,
+        },
+        { again: true },
+      ),
     onSuccess: (res) => {
       if (res.toast) window.showToast?.(res.toast, 'info');
       void navigate({
@@ -569,6 +573,17 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             <LatencyTestMarker active={latencyTestOn} flashing={flashing} flashCount={flashCount} />
             {!picture ? (
               <div className={styles.viewportPlaceholder}>
+                <GameStageMessage
+                  state={crashed ? 'simulator' : streamState}
+                  unavailable={crashed ? 'host_failed' : unavailable}
+                  message={remoteQuit ?? crashed ?? statusMessage}
+                  controller={
+                    gamepadConnected
+                      ? 'Controller connected'
+                      : 'Connect a controller, or use the keyboard (arrows + Z / X / Enter)'
+                  }
+                  settingsHref={appURL('/settings?media=games&tab=library&view=emulation')}
+                />
                 {crashed && sess.host_profile_id === sessionQuery.data?.current_profile_id ? (
                   <button
                     type="button"
@@ -583,17 +598,6 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                     {retry.label}
                   </button>
                 ) : null}
-                <GameStageMessage
-                  state={crashed ? 'simulator' : streamState}
-                  unavailable={crashed ? 'host_failed' : unavailable}
-                  message={remoteQuit ?? crashed ?? statusMessage}
-                  controller={
-                    gamepadConnected
-                      ? 'Controller connected'
-                      : 'Connect a controller, or use the keyboard (arrows + Z / X / Enter)'
-                  }
-                  settingsHref={appURL('/settings?media=games&tab=library&view=emulation')}
-                />
               </div>
             ) : null}
             {sess.driver_profile_id !== sess.host_profile_id ? (
@@ -621,7 +625,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
               shown={controlsShown}
               atTop={isPcRemote}
               reconnecting={streamState === 'reconnecting'}
-              linkQuality={streamState === 'live' ? linkQuality : 'good'}
+              linkQuality={picture && streamState === 'live' ? linkQuality : 'good'}
               paused={paused && picture}
               onResume={() => resumeMut.mutate()}
               resuming={resumeMut.isPending}
@@ -718,7 +722,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
               <button
                 className={styles.buttonPlain}
                 type="button"
-                disabled={sess.handoff_state !== 'HOST_DRIVING'}
+                disabled={!!crashed || sess.handoff_state !== 'HOST_DRIVING'}
                 onClick={() => helpMut.mutate()}
               >
                 Ask for help
@@ -771,7 +775,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                 ) : null}
               </div>
             ))}
-            {sess.coop_available ? (
+            {sess.coop_available && !crashed ? (
               <button
                 type="button"
                 className={styles.buttonPlain}

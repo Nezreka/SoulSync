@@ -16,13 +16,14 @@ from pathlib import Path
 
 import pytest
 
-from core import restart_games
+from core import child_processes, restart_games
 from core.games import emu_host
 from core.games import sessions as sessions_mod
 from core.games.emu_host import EmuHostHandle
 from core.games.service import GamesLibrary
-from core.games.sessions import RESTARTED, GameDidNotStartError, keep_places
-from tests.games.test_games_session_liveness import _state, two_games  # noqa: F401
+from core.games.sessions import RESTARTED, GamesSessionManager, ServerStoppingError, keep_places
+from tests.games.test_games_session_control import _app
+from tests.games.test_games_session_liveness import _in_background, two_games  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,25 +44,53 @@ def _next_server(library) -> GamesLibrary:
     return GamesLibrary(library.db.database_path, art_cache_dir=library._art_cache_dir)
 
 
-def test_a_restart_keeps_everybodys_place(two_games):  # noqa: F811
+def test_a_restart_keeps_everybodys_place(two_games, monkeypatch):  # noqa: F811
     library, alpha, beta = two_games
     first, second = _played(library, alpha, beta)
     hosts = [library.sessions.get_host(s) for s in (first, second)]
     hosts[0].save_file.write_bytes(b"level 7")
+    # an app asks what happened the moment its picture goes, this server too
+    told, stop = [], EmuHostHandle.stop
+    monkeypatch.setattr(EmuHostHandle, "stop", lambda h: (told.append(library.sessions.webrtc_config(h.session_id)), stop(h)))
     assert keep_places() == 2 and library.sessions.hosted_count() == 0
-    # nothing starts on a server that's leaving, and nobody is told the game just ended
-    with pytest.raises(GameDidNotStartError, match="restarting"):
+    assert [t["unavailable_reason"] for t in told] == [RESTARTED] * 2 and not any(t["native_host"] for t in told)
+    with pytest.raises(ServerStoppingError):  # nothing starts on one that's leaving
         library.sessions.start_session(alpha)
-    assert library.sessions.reap_idle()["ended"] == [] and _state(library, first) == "playing"
-    assert library.sessions.get_session(first)["stopped"] == RESTARTED
 
     after = _next_server(library)
-    for sid in (first, second):
-        got = after.sessions.get_session(sid)
-        assert got["state"] == "ended" and got["stopped"] == RESTARTED
-        assert after.sessions.webrtc_config(sid)["unavailable_reason"] == RESTARTED
+    for sessions in (library.sessions, after.sessions):
+        for sid in (first, second):
+            got = sessions.get_session(sid)
+            assert got["state"] == "ended" and got["stopped"] == RESTARTED
+            assert sessions.webrtc_config(sid)["unavailable_reason"] == RESTARTED
     for profile, game in ((1, alpha), (2, beta)):
         assert after.sessions.start_session(game, host_profile_id=profile)["resumed_from"] == "instant_resume"
+
+
+def test_a_start_that_comes_meanwhile_is_told_to_come_back(tmp_path, monkeypatch):
+    # the players' screens do that by themselves: the 503 of a server that's starting has it too
+    client, lib, games, _ = _app(tmp_path, monkeypatch)
+    lib.sessions.stop_starting()
+    got = client.post("/api/games/sessions/start", json={"game_id": games["Kirby Super Star (USA)"]})
+    assert got.status_code == 503 and got.headers["Retry-After"]
+    assert "restarting" in got.get_json()["error"] and "code" not in got.get_json()
+
+
+def test_a_game_that_is_still_starting_keeps_the_place_it_had(two_games, monkeypatch):  # noqa: F811
+    # all it shows yet is its boot screen, and nobody is told that they're playing
+    library, alpha, _ = two_games
+    (sid,) = _played(library, alpha)
+    library.sessions.end_session(sid)
+    up, go, go_on = threading.Event(), threading.Event(), GamesSessionManager._go_on
+    monkeypatch.setattr(GamesSessionManager, "_go_on", lambda *a, **k: (up.set(), go.wait(10), go_on(*a, **k))[2])
+    before = library.saves.list_states(1, alpha)
+    start = _in_background(library.sessions.start_session, alpha)
+    assert up.wait(10) and keep_places() == 0
+    go.set()
+    with pytest.raises(ServerStoppingError):
+        start.result(10)
+    assert before and library.saves.list_states(1, alpha) == before and library.sessions.hosted_count() == 0
+    assert _next_server(library).sessions.start_session(alpha)["resumed_from"] == "instant_resume"
 
 
 def test_a_server_that_was_killed_says_the_same(two_games):  # noqa: F811
@@ -70,6 +99,12 @@ def test_a_server_that_was_killed_says_the_same(two_games):  # noqa: F811
     after = _next_server(library)
     assert after.sessions.get_session(sid)["stopped"] == RESTARTED
     assert after.sessions.active_session_count() == 0
+    # one that was left as it should be never says that
+    sid = after.sessions.start_session(alpha)["session"]["id"]
+    after.sessions.end_session(sid)
+    got = _next_server(library).sessions
+    assert got.get_session(sid)["stopped"] is None
+    assert got.webrtc_config(sid)["unavailable_reason"] == "This game has ended."
 
 
 def test_one_that_hangs_holds_nobody_up(two_games, monkeypatch):  # noqa: F811
@@ -162,8 +197,7 @@ def test_dev_py_asks_before_it_ends_the_server(tmp_path, monkeypatch):
     assert 0.9 < asked() < 5
 
 
-def test_ctrl_c_in_the_servers_terminal_isnt_the_hosts(monkeypatch, tmp_path):
-    # it ended the host before the server could keep the game's place
+def test_a_game_host_belongs_to_its_server(monkeypatch, tmp_path):
     asked = {}
 
     def popen(*_args, **how):
@@ -177,4 +211,7 @@ def test_ctrl_c_in_the_servers_terminal_isnt_the_hosts(monkeypatch, tmp_path):
     emu_host.spawn_emu_host(
         session_id="s1", system_code="snes", core_id="bsnes", core_path=str(core), rom_launch_path="a.sfc",
         serialization_verified=True, requested_run_ahead=0)
+    # Ctrl+C in the server's terminal ended it before its place could be kept
     assert asked["start_new_session"] is (os.name != "nt")
+    # one that hangs when its server is killed ends with the next (#2980)
+    assert asked["env"][child_processes.SERVER] == str(os.getpid())

@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from core import child_processes
 from core.games import bridge_install
 from core.games import chiaki_protocol as CH
 from core.games import moonlight_protocol as ML
@@ -991,6 +992,7 @@ class RemoteHostManager:
                 errors="replace",
                 bufsize=1,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                env=child_processes.env(),
             )
             _ahead_of_the_library(getattr(proc, "pid", None))
         except OSError as exc:

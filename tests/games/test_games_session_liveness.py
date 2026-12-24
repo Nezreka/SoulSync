@@ -11,6 +11,8 @@ kept), a connected stream keeps it alive, and a host that died is cleaned up.
 from __future__ import annotations
 
 import io
+import threading
+import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -171,10 +173,10 @@ def test_a_game_that_crashed_says_so_and_starts_again_at_once(two_games):
     assert before["state"] == "ended" and "exit 139" in before["stopped"]
     said = sessions.webrtc_config(sid)
     assert said["reason"] == "host_failed" and said["unavailable_reason"] == before["stopped"]
-    # one the player ended has nothing to say
+    # one the player ended didn't stop by itself
     sessions.end_session(again["id"])
     assert sessions.get_session(again["id"])["stopped"] is None
-    assert "reason" not in sessions.webrtc_config(again["id"])
+    assert sessions.webrtc_config(again["id"])["unavailable_reason"] == "This game has ended."
 
 
 def _left_off(library, game) -> list[tuple[str, str]]:
@@ -296,8 +298,6 @@ def test_starting_a_running_game_again_joins_it(two_games):
 
 
 def test_two_starts_at_once_make_one_session(two_games):
-    import threading
-
     library, alpha, _ = two_games
     library.settings.update({"max_concurrent_sessions": 4})
     got: list[str] = []
@@ -316,8 +316,6 @@ def test_two_starts_at_once_make_one_session(two_games):
 @pytest.fixture
 def slow_host(monkeypatch):
     """the game host of the first game to start takes until it's let go"""
-    import threading
-
     from core.games import sessions as module
 
     real, taken = module.spawn_emu_host, threading.Lock()
@@ -380,6 +378,93 @@ def test_a_second_press_while_it_starts_joins_the_same_game(two_games, slow_host
     slow_host.go.set()
     assert first.result(30)["session"]["id"] == second.result(30)["session"]["id"]
     assert second.result()["resumed_from"] == "running"
+
+
+def _ways_to_leave(sessions):
+    return {"ended": sessions.end_session, "parked": lambda sid: sessions.pause_or_park(sid, park=True)}
+
+
+def test_one_crash_counts_once(two_games, monkeypatch):
+    # the liveness pass and somebody's start found the same dead host at once:
+    # two crashes, and the next start went without the Instant Resume
+    library, alpha, _ = two_games
+    sessions = library.sessions
+    sessions.pause_or_park(sessions.start_session(alpha)["session"]["id"], park=True)
+    sid = sessions.start_session(alpha)["session"]["id"]
+    sessions.get_host(sid).native_proc = _LiveProc(code=139)
+    note = sessions._note_sram
+    monkeypatch.setattr(sessions, "_note_sram", lambda *a: (time.sleep(0.3), note(*a)))
+    passes = [_in_background(sessions._end_died) for _ in range(2)]
+    assert sorted(p.result(10) for p in passes) == [[], [sid]]
+    assert _state(library, sid) == "ended"
+    assert sessions.start_session(alpha)["resumed_from"] == "instant_resume"
+
+
+def test_a_game_somebody_left_is_no_crash(two_games, monkeypatch):
+    # its host is gone a moment before its session is. a page that asked just
+    # then said the game had stopped, and a liveness pass counted a crash
+    library, alpha, _ = two_games
+    sessions = library.sessions
+    for state, leave in _ways_to_leave(sessions).items():
+        sid = sessions.start_session(alpha)["session"]["id"]
+        host = sessions.get_host(sid)
+        host.native_proc = proc = _LiveProc()
+        monkeypatch.setattr(host, "capture_state_bytes", lambda: b"the place")
+        monkeypatch.setattr(host, "send_rpc", lambda cmd, p=proc, **_: p.__dict__.update(code=0 if cmd == "stop" else p.code) or {"ok": True})
+        seen = []
+        with monkeypatch.context() as m:
+            def between(*args, m=m, sid=sid, proc=proc, seen=seen):
+                m.undo()
+                seen.append((proc.code, sessions.get_session(sid)["stopped"], sessions._end_died()))
+                sessions._note_sram(*args)
+
+            m.setattr(sessions, "_note_sram", between)
+            leave(sid)
+        assert seen == [(0, None, [])]
+        assert _state(library, sid) == state and sessions.get_session(sid)["stopped"] is None
+
+
+def test_play_while_the_game_is_ending_goes_on_from_there(two_games, monkeypatch):
+    # a big console takes seconds to end, and Play joined the game that was going away
+    from core.games.emu_host import EmuHostHandle
+
+    library, alpha, _ = two_games
+    sessions, stop = library.sessions, EmuHostHandle.stop
+    for leave in _ways_to_leave(sessions).values():
+        old = sessions.start_session(alpha)["session"]["id"]
+        ending, go = threading.Event(), threading.Event()
+        with monkeypatch.context() as m:
+            m.setattr(EmuHostHandle, "stop", lambda host, e=ending, g=go: (e.set(), g.wait(10), stop(host)))
+            left = _in_background(leave, old)
+            assert ending.wait(10)
+            again = _in_background(sessions.start_session, alpha)
+            time.sleep(0.2)
+            assert not again.done()
+            go.set()
+            left.result(10)
+            got = again.result(30)
+        assert got["session"]["id"] != old and got["resumed_from"] == "instant_resume"
+        sessions.end_session(got["session"]["id"])
+
+
+def test_somebody_elses_start_of_the_game_holds_up_no_pause(two_games, request):
+    library, alpha, _ = two_games
+    library.settings.update({"max_concurrent_sessions": 2})
+    mine = library.sessions.start_session(alpha)["session"]["id"]
+    slow = request.getfixturevalue("slow_host")
+    theirs = _in_background(library.sessions.start_session, alpha, host_profile_id=2)
+    assert slow.starting.wait(10)
+    assert _in_background(library.sessions.pause_or_park, mine).result(5)["state"] == "paused"
+    slow.go.set()
+    assert theirs.result(30)["session"]["state"] == "playing"
+
+
+def test_a_park_that_comes_after_the_end_leaves_it_ended(two_games):
+    library, alpha, _ = two_games
+    sid = library.sessions.start_session(alpha)["session"]["id"]
+    library.sessions.end_session(sid)
+    assert library.sessions.pause_or_park(sid, park=True)["state"] == "ended"
+    assert library.sessions.pause_or_park(sid)["state"] == "ended"
 
 
 def test_a_start_that_fails_gives_its_place_back(two_games, slow_host):

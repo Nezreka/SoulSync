@@ -88,7 +88,8 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #      its Instant Resume when its session was put away. and
 #      game_save_states.save_sha256 (which of the two is newer, the Instant
 #      Resume or the game's own save).
-SCHEMA_VERSION = 25
+# v26: game_sessions.stopped, why a game stopped by itself.
+SCHEMA_VERSION = 26
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -340,6 +341,8 @@ class GamesDatabase:
         state_cols = {r["name"] for r in conn.execute("PRAGMA table_info(game_save_states)").fetchall()}
         if "save_sha256" not in state_cols:
             conn.execute("ALTER TABLE game_save_states ADD COLUMN save_sha256 TEXT")
+        if "stopped" not in {r["name"] for r in conn.execute("PRAGMA table_info(game_sessions)")}:
+            conn.execute("ALTER TABLE game_sessions ADD COLUMN stopped TEXT")
         sys_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(game_systems)").fetchall()

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core import child_processes
 from core.games.xenia_profiles import Roster
 from utils.logging_config import get_logger
 
@@ -166,6 +167,8 @@ class EmuHostHandle:
     active_disc_index: int = 0
     last_rumble: dict[str, Any] | None = None
     _state_counter: int = 0
+    # stop() was called: its end is no crash
+    _ended_here: bool = False
 
     @property
     def is_native(self) -> bool:
@@ -173,13 +176,15 @@ class EmuHostHandle:
 
     @property
     def has_stopped(self) -> bool:
-        """there was a real host behind this session and it's gone"""
-        return self.native_proc is not None and self.native_proc.poll() is not None
+        """there was a real host behind this session, and it went down by itself"""
+        return self.native_proc is not None and not self._ended_here and self.native_proc.poll() is not None
 
     def why_unavailable(self) -> str:
         """why there's no game to stream, in words. a host that crashed under its
         session says that: it can go down between two requests, and the player
         read that the game host isn't installed"""
+        if self._ended_here:
+            return self.unavailable_reason or "This game has ended."
         if not self.unavailable_reason and self.has_stopped:
             self.unavailable_reason = _host_exit_reason(self.native_proc, self._stderr_tail)
             logger.warning("emu-host for %s stopped: %s", self.session_id[:8], self.unavailable_reason)
@@ -553,6 +558,7 @@ class EmuHostHandle:
         return candidate
 
     def stop(self) -> None:
+        self._ended_here = True
         # a host that isn't answering won't answer stop either: end it
         if self.hung_since is None:
             self.send_rpc("stop")
@@ -837,6 +843,8 @@ def spawn_emu_host(
                     errors="replace",
                     bufsize=1,
                     cwd=str(work_dir),
+                    # one that hangs when its server is killed ends with the next
+                    env=child_processes.env(),
                     # no console window flashing up on a Windows server
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     # Ctrl+C in the server's terminal is the server's: it puts

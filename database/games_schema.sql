@@ -409,7 +409,8 @@ CREATE TABLE IF NOT EXISTS game_sessions (
     telemetry_json       TEXT NOT NULL DEFAULT '{}',
     started_at           TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_activity_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    ended_at             TEXT
+    ended_at             TEXT,
+    stopped              TEXT -- why it stopped by itself (a crash, a restart of the server), else NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_sessions_state ON game_sessions (state);

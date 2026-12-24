@@ -5,7 +5,7 @@
  * the pages' useQuery queryFns (the podcasts pattern).
  */
 
-import { HTTPError } from 'ky';
+import { HTTPError, isNetworkError } from 'ky';
 
 import type { RemotePlaySession } from '@/features/settings/tabs/remote-bridge.api';
 
@@ -962,13 +962,37 @@ export function gameStartError(
   };
 }
 
-export async function startGameSession(body: {
-  game_id: number;
-  client_kind?: string;
-  instant_resume?: boolean;
-}): Promise<GamesSessionStartResponse> {
-  // a zipped disc is unpacked first, and a PS3 game gets three minutes
-  return readJson(apiClient.post('games/sessions/start', { json: body, timeout: false }));
+/** nobody there: no connection, a proxy that says so, or a server that's still
+ *  starting. what SoulSync itself says about a game has a code */
+function serverIsAway(err: unknown): boolean {
+  if (err instanceof HTTPError) return err.response.status >= 502 && !gameStartError(err).code;
+  return isNetworkError(err);
+}
+
+/** nginx and Cloudflare, when the server takes longer than they wait */
+function cutShort(err: unknown): boolean {
+  return err instanceof HTTPError && [504, 524].includes(err.response.status);
+}
+
+const SERVER_BACK_TRIES = 30;
+const SERVER_BACK_EVERY_MS = 2000;
+
+/** `again`: the game stopped, maybe because the server did. it's back in a
+ *  moment, so a press that comes too early counts too. and a proxy that lost
+ *  patience isn't the end of a start: asking again joins it */
+export async function startGameSession(
+  body: { game_id: number; client_kind?: string; instant_resume?: boolean },
+  { again = false } = {},
+): Promise<GamesSessionStartResponse> {
+  for (let left = SERVER_BACK_TRIES; ; left--) {
+    try {
+      // a zipped disc is unpacked first, and a PS3 game gets three minutes
+      return await readJson(apiClient.post('games/sessions/start', { json: body, timeout: false }));
+    } catch (err) {
+      if (left <= 0 || !(again ? serverIsAway(err) : cutShort(err))) throw err;
+      await new Promise((resolve) => window.setTimeout(resolve, SERVER_BACK_EVERY_MS));
+    }
+  }
 }
 
 export function isRemoteGameSession(sessionId: string): boolean {
