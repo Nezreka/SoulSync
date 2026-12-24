@@ -198,7 +198,7 @@ def _env_mb(name: str, default: int) -> int:
 # grew it to, forever, and every reader maps that index.
 DB_JOURNAL_SIZE_LIMIT_MB = _env_mb("SOULSYNC_DB_WAL_LIMIT_MB", 64)
 # page cache per connection. sqlite's default is 2 MB; a big library's indexes
-# don't fit. kept modest: the pool holds up to 16 idle connections on a NAS
+# don't fit. kept modest: the pool keeps up to 8 of these idle, on a NAS too
 DB_CACHE_MB = _env_mb("SOULSYNC_DB_CACHE_MB", 8)
 # memory-mapped reads, off unless asked: some docker/NAS volumes (network
 # shares, some fuse mounts) don't map safely
@@ -27800,7 +27800,7 @@ class MusicDatabase:
             if entity_type == "tracks":
                 from core.library2.sql_util import owned_sql, owner_clause
                 from core.library2.track_files import primary_order
-                owned = owned_sql('track', 'e')
+                owned = owned_sql('track', 'e', one_by_one=True)
                 # the newest ids first, then the projection for just those.
                 # ORDER BY COALESCE(added_at, updated_at) matched no index, so
                 # every owned track got its file subquery and was sorted: 6 s

@@ -136,3 +136,26 @@ def test_recent_tracks_walk_the_added_index_and_keep_the_order(tmp_path, monkeyp
     # same order as before; a tie on added_at now breaks newest id first
     assert [int(r["id"]) for r in rows] == [new, undated, tie_high, tie_low, old]
     assert rows[0]["file_path"] == "/m/new.flac" and rows[0]["album_title"] == "New"
+
+
+def test_recent_tracks_look_each_one_up_instead_of_reading_every_file(tmp_path, monkeypatch):
+    """from 3.51 sqlite makes a join of a one-table EXISTS and builds a bloom
+    filter over every file before it looks at the first track: 1.5 s for the
+    newest 50 of 300k songs, only with docker's sqlite. a LIMIT inside keeps it
+    an EXISTS. a small library doesn't show it, so this checks the text"""
+    from core.library2.queries import ensure_song_sort_indexes
+    from database.music_database import MusicDatabase
+    from tests.lib2_seed import track
+
+    db = MusicDatabase(str(tmp_path / "music.db"))
+    with db._get_connection() as conn:
+        for n in range(5):
+            track(conn, "A", "Album", f"t{n}", path=f"/m/{n}.flac", added_at=f"2026-01-0{n + 1} 00:00:00")
+        ensure_song_sort_indexes(conn)
+        conn.commit()
+    conn, seen = _traced(db)
+    monkeypatch.setattr(db, "_get_connection", lambda: conn)
+    assert len(db.api_get_recently_added("tracks", limit=3)) == 3
+    query = next(s for s in seen if "lib2_tracks e" in s)
+    inside = query[query.index("EXISTS (SELECT 1 FROM lib2_track_files owned_f"):]
+    assert "LIMIT 1)" in inside[:inside.index("ORDER BY")]

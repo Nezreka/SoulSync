@@ -169,7 +169,7 @@ def owner_clause(scope=_AMBIENT, column: str = "owned_f.owner_profile_id") -> st
 
 _OWNED = {
     "track": ("EXISTS (SELECT 1 FROM lib2_track_files owned_f"
-              "         WHERE owned_f.track_id = {alias}.id AND " + _LIVE_FILE + ")"),
+              "         WHERE owned_f.track_id = {alias}.id AND " + _LIVE_FILE + "{one_by_one})"),
     "album": ("EXISTS (SELECT 1 FROM lib2_tracks owned_t"
               "         JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
               "        WHERE owned_t.album_id = {alias}.id AND " + _LIVE_FILE + ")"),
@@ -481,13 +481,19 @@ def scoped_monitored(conn: Any, entity_type: str, ids: Iterable[Any], *,
     return out
 
 
-def owned_sql(entity_type: str, alias: str, *, scope=_AMBIENT) -> str:
+def owned_sql(entity_type: str, alias: str, *, scope=_AMBIENT, one_by_one: bool = False) -> str:
     """SQL predicate: ``alias`` is a row the caller actually owns.
 
     ``alias`` is an internal literal like ``t`` or ``e``; validated as an
     identifier because it is interpolated, same reasoning as above. ``scope``
     says whose library counts -- see ANY_OWNER above; pass it explicitly from
     anything that must see every library regardless of who is asking.
+
+    ``one_by_one`` is for a query that walks tracks in an index's order and
+    stops at a LIMIT: each one is looked up as the walk gets to it. From 3.51
+    (docker has 3.54) sqlite turns a one-table EXISTS into a join and reads
+    every file first to filter it, 1.5 s for the newest 50 of 300k songs. A
+    LIMIT inside keeps it an EXISTS. Everywhere else the join is the faster one.
     """
     if not _VALID_IDENTIFIER.match(alias):
         raise ValueError(f"Invalid alias: {alias!r}")
@@ -495,6 +501,7 @@ def owned_sql(entity_type: str, alias: str, *, scope=_AMBIENT) -> str:
     if key not in _OWNED:
         raise ValueError(f"Unknown entity type: {entity_type!r}")
     return _OWNED[key].format(alias=alias, owner=owner_clause(scope),
+                              one_by_one=" LIMIT 1" if one_by_one else "",
                               co_lead=co_lead_sql(f"{alias}.id", "owned_la", "owned"))
 
 

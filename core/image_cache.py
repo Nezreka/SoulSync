@@ -877,20 +877,47 @@ class ImageCache:
         return bool(parsed.hostname) or is_internal_image_host(url)
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout = 10000")
+        """a connection for one use; an idle one is reused when there is one
+        (database/connection_pool.py). closing the last one folds the wal in and
+        deletes it, with the disk waits that takes, and that was every write:
+        20 ms each, 0.4 with one kept open."""
+        from database import connection_pool
+        return connection_pool.acquire(self.db_path, self._open_connection)
+
+    def _open_connection(self, check_same_thread: bool = True) -> sqlite3.Connection:
+        from database import connection_pool
+        conn = sqlite3.connect(self.db_path, timeout=10.0, check_same_thread=check_same_thread)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 10000")
+            try:
+                connection_pool.use_wal(conn)
+            except sqlite3.OperationalError as e:
+                logger.debug("image cache wal setup skipped: %s", e)
+        except Exception:
+            # a damaged index fails right here: nothing may hold it when it
+            # is moved aside
+            conn.close()
+            raise
         return conn
+
+    def _let_go(self) -> None:
+        """nothing of ours that isn't in use has the index open: neither a kept
+        connection nor one that waits for the collector"""
+        from database import connection_pool
+        gc.collect()
+        connection_pool.discard(self.db_path)
 
     @contextmanager
     def _db(self):
-        """a connection that is CLOSED on the way out, not just committed.
+        """a connection that is given back on the way out, not just committed.
 
         sqlite3's own context manager commits or rolls back and leaves the
         handle open until the object is collected. on windows an open handle
         (and the mmap'd -shm behind it) is exactly what stops the corrupt
         index from being moved aside: WinError 32 on boulder's server,
-        sept 15 2026, one minute after the heal first fired.
+        sept 15 2026, one minute after the heal first fired. the kept ones are
+        closed before a move (_let_go).
         """
         conn = self._connect()
         try:
@@ -902,17 +929,13 @@ class ImageCache:
     def _init_db(self) -> None:
         with self._db_lock:
             with self._db() as conn:
-                # wal + synchronous=NORMAL: a hit used to cost a rollback-journal
-                # commit (an fsync) to bump last_accessed, serialized behind the
-                # process lock, so seventy-five cards on a page queued for
-                # ~1 s each on nothing but the timestamp. wal lets reads run
-                # alongside a write and drops the per-commit fsync; the cache
-                # is rebuilt from disk if a crash ever loses a timestamp.
-                try:
-                    conn.execute("PRAGMA journal_mode = WAL")
-                    conn.execute("PRAGMA synchronous = NORMAL")
-                except sqlite3.Error as e:
-                    logger.debug("image cache wal setup skipped: %s", e)
+                # wal + synchronous=NORMAL (_open_connection): a hit used to
+                # cost a rollback-journal commit (an fsync) to bump
+                # last_accessed, serialized behind the process lock, so
+                # seventy-five cards on a page queued for ~1 s each on nothing
+                # but the timestamp. wal lets reads run alongside a write and
+                # drops the per-commit fsync; the cache is rebuilt from disk if
+                # a crash ever loses a timestamp.
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS image_cache (
@@ -1039,9 +1062,10 @@ class ImageCache:
                          "rebuilding it from the files on disk", reason)
             stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
             # any handle still open on the index (a reader on another thread,
-            # a connection waiting on the collector) blocks the rename on
-            # windows. collect, then give in-flight readers a moment.
-            gc.collect()
+            # a kept connection, one waiting on the collector) blocks the
+            # rename on windows. let go of ours, then give in-flight readers
+            # a moment.
+            self._let_go()
             for suffix in ("", "-wal", "-shm"):
                 damaged = Path(f"{self.db_path}{suffix}")
                 if not damaged.exists():
@@ -1077,7 +1101,7 @@ class ImageCache:
                 last_exc = exc
             if attempt < self.MOVE_ASIDE_ATTEMPTS - 1:
                 time.sleep(self.MOVE_ASIDE_WAIT_SECONDS)
-                gc.collect()
+                self._let_go()
         logger.error("image cache could not move the corrupt index aside (%s); "
                      "serving what it can until the next try", last_exc)
         return False

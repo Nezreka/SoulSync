@@ -544,3 +544,28 @@ def test_a_restore_turned_on_mid_check_changes_nothing(games_side):
     assert not Path(f"{sides_space._games_db_path()}.restoring").exists()
     with closing(sqlite3.connect(str(games_side))) as conn, conn:
         assert conn.execute("SELECT COUNT(*) FROM game_settings WHERE key='saves_folder'").fetchone()[0] == 0
+
+
+def test_a_kept_connection_is_closed_before_the_video_database_goes(video_side, monkeypatch):
+    """it keeps its connections open, and windows doesn't delete an open file.
+    they're kept under the path as pathlib writes it, so a VIDEO_DATABASE_PATH
+    with a double slash in it has to find them too"""
+    from database import connection_pool
+    from database.video_database import VideoDatabase
+    path = str(video_side["db"])
+    spelled = f"{video_side['db'].parent}//{video_side['db'].name}"
+    monkeypatch.setenv("VIDEO_DATABASE_PATH", spelled)
+    VideoDatabase(spelled).connect().close()
+    assert connection_pool._idle.get(path)
+    kept = []
+    real = Path.unlink
+
+    def unlink(self, *a, **kw):
+        if self.name == "video_library.db":
+            kept.append(len(connection_pool._idle.get(path, [])))
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    r = sides_space.free_up("video", ["database"], side_is_off=lambda s: True)
+    assert r["errors"] == [] and r["removed"] == ["database"]
+    assert kept == [0]

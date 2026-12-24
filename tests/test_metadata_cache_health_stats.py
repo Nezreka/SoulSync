@@ -109,3 +109,42 @@ def test_health_stats_numbers_match_a_plain_count(cache_and_db):
         'avg_age_days', 'total_access_hits', 'by_source', 'by_type',
         'total_searches', 'total_musicbrainz', 'stale_mb_nulls',
     ]
+
+
+def test_oldest_and_newest_come_off_the_ends_of_the_table(cache_and_db, monkeypatch):
+    """MIN and MAX of created_at read every row, raw_json and all: 23 s on 250k
+    entries. the first and the last row say the same, as long as storing an entry
+    again makes it a new row"""
+    cache, db = cache_and_db
+    conn = db._get_connection()
+    try:
+        conn.execute("UPDATE metadata_cache_entities SET created_at = datetime('now', (id - 5000) || ' minutes')")
+        conn.commit()
+        oldest = conn.execute("SELECT created_at FROM metadata_cache_entities WHERE entity_id = '0'").fetchone()[0]
+        second = conn.execute("SELECT created_at FROM metadata_cache_entities WHERE entity_id = '1'").fetchone()[0]
+    finally:
+        conn.close()
+    assert cache.get_stats()["oldest"] == oldest
+    # the oldest one is stored again: now it is the newest
+    cache.store_entity("deezer", "album", "0", {"id": 0, "title": "again"})
+    seen = []
+    real = db._get_connection
+
+    def traced():
+        c = real()
+        c.set_trace_callback(seen.append)
+        return c
+
+    monkeypatch.setattr(db, "_get_connection", traced)
+    stats = cache.get_stats()
+    monkeypatch.setattr(db, "_get_connection", real)
+    conn = db._get_connection()
+    try:
+        ends = tuple(conn.execute("SELECT MIN(created_at), MAX(created_at) FROM metadata_cache_entities").fetchone())
+        assert (stats["oldest"], stats["newest"]) == ends and stats["oldest"] == second
+        steps = []
+        conn.set_progress_handler(lambda: steps.append(1), 100)
+        conn.execute(next(s for s in seen if "oldest" in s)).fetchall()
+        assert len(steps) < 3       # 3000 rows would be hundreds
+    finally:
+        conn.close()
