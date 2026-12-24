@@ -1,5 +1,7 @@
 import { Link, useCanGoBack, useRouter } from '@tanstack/react-router';
 
+import { useTranslation } from '@/i18n';
+
 import styles from './audiobooks-page.module.css';
 
 interface AudiobookBackButtonProps {
@@ -23,9 +25,11 @@ interface AudiobookBackButtonProps {
  * clearing that state, not walking the browser's history back through every
  * search the listener refined along the way.
  */
-export function AudiobookBackButton({ onBack, label = 'Back' }: AudiobookBackButtonProps) {
+export function AudiobookBackButton({ onBack, label }: AudiobookBackButtonProps) {
+  const { t } = useTranslation();
   const router = useRouter();
   const canGoBack = useCanGoBack();
+  const text = label ?? t('audiobooks.back.back', { defaultValue: 'Back' });
 
   const chevron = (
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -43,7 +47,7 @@ export function AudiobookBackButton({ onBack, label = 'Back' }: AudiobookBackBut
     return (
       <button type="button" className={styles.backBtn} onClick={onBack}>
         {chevron}
-        {label}
+        {text}
       </button>
     );
   }
@@ -52,7 +56,7 @@ export function AudiobookBackButton({ onBack, label = 'Back' }: AudiobookBackBut
     return (
       <Link to="/audiobooks" className={styles.backBtn}>
         {chevron}
-        {label}
+        {text}
       </Link>
     );
   }
@@ -60,7 +64,7 @@ export function AudiobookBackButton({ onBack, label = 'Back' }: AudiobookBackBut
   return (
     <button type="button" className={styles.backBtn} onClick={() => router.history.back()}>
       {chevron}
-      {label}
+      {text}
     </button>
   );
 }

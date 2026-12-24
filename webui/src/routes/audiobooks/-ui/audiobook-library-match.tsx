@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { AudiobookLibraryEntry, AudiobookMatchResults } from '../-audiobooks.types';
 
 import { fetchLibraryMatches, saveLibraryMatch } from '../-audiobooks.api';
@@ -14,6 +16,7 @@ export function AudiobookLibraryMatch({
   onBack: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<AudiobookMatchResults>({
     candidates: book.match_candidates || [],
@@ -40,7 +43,11 @@ export function AudiobookLibraryMatch({
       setResults(await fetchLibraryMatches(book.asin, query));
       setSearched(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not search the catalogue.');
+      setError(
+        e instanceof Error
+          ? e.message
+          : t('audiobooks.match.searchError', { defaultValue: 'Could not search the catalogue.' }),
+      );
     } finally {
       setLoading(false);
     }
@@ -52,7 +59,11 @@ export function AudiobookLibraryMatch({
       await saveLibraryMatch(book.asin, results, action, asin);
       onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save the match.');
+      setError(
+        e instanceof Error
+          ? e.message
+          : t('audiobooks.common.couldNotSaveMatch', { defaultValue: 'Could not save the match.' }),
+      );
     } finally {
       setSaving(false);
     }
@@ -61,27 +72,51 @@ export function AudiobookLibraryMatch({
   return (
     <div className={styles.matchPane}>
       <button type="button" className={styles.back} onClick={onBack}>
-        ← Back to library
+        {t('audiobooks.match.backToLibrary', { defaultValue: '← Back to library' })}
       </button>
-      <h3>Match this recording</h3>
+      <h3>{t('audiobooks.match.title', { defaultValue: 'Match this recording' })}</h3>
       <div className={styles.localEvidence}>
         <strong>{book.title}</strong>
         <p>
-          {book.author || 'Author unknown'} ·{' '}
-          {book.narrator ? `Narrated by ${book.narrator}` : 'Narrator unknown'} ·{' '}
-          {book.runtime_minutes ? `${book.runtime_minutes} minutes` : 'Runtime unknown'}
+          {book.author || t('audiobooks.match.authorUnknown', { defaultValue: 'Author unknown' })} ·{' '}
+          {book.narrator
+            ? t('audiobooks.match.narratedBy', {
+                name: book.narrator,
+                defaultValue: 'Narrated by {{name}}',
+              })
+            : t('audiobooks.match.narratorUnknown', { defaultValue: 'Narrator unknown' })}{' '}
+          ·{' '}
+          {book.runtime_minutes
+            ? t('audiobooks.match.runtimeMinutes', {
+                count: book.runtime_minutes,
+                defaultValue: '{{count}} minutes',
+              })
+            : t('audiobooks.match.runtimeUnknown', { defaultValue: 'Runtime unknown' })}
         </p>
         <p>
-          {book.file_count} files · {book.grouping || book.path}
+          {t('audiobooks.match.filesLine', {
+            count: book.file_count,
+            where: book.grouping || book.path,
+            defaultValue: '{{count}} files · {{where}}',
+          })}
         </p>
-        {book.catalog_asin && <p>Saved catalogue edition: {book.catalog_asin}</p>}
+        {book.catalog_asin && (
+          <p>
+            {t('audiobooks.match.savedEdition', {
+              asin: book.catalog_asin,
+              defaultValue: 'Saved catalogue edition: {{asin}}',
+            })}
+          </p>
+        )}
         {book.match_evidence?.map((line) => (
           <p key={line}>{line}</p>
         ))}
       </div>
       <p>
-        Compare the narrator, runtime and edition before confirming. Your choice changes the
-        catalogue link and ownership badges; it leaves your files and download origin intact.
+        {t('audiobooks.match.note', {
+          defaultValue:
+            'Compare the narrator, runtime and edition before confirming. Your choice changes the catalogue link and ownership badges; it leaves your files and download origin intact.',
+        })}
       </p>
       <form
         className={styles.matchSearch}
@@ -91,13 +126,20 @@ export function AudiobookLibraryMatch({
         }}
       >
         <input
-          aria-label="Search catalogue or enter ASIN"
+          aria-label={t('audiobooks.match.searchLabel', {
+            defaultValue: 'Search catalogue or enter ASIN',
+          })}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={`${book.title} — or paste an Audible ASIN`}
+          placeholder={t('audiobooks.match.placeholder', {
+            title: book.title,
+            defaultValue: '{{title}} — or paste an Audible ASIN',
+          })}
         />
         <button type="submit" className={styles.primary} disabled={loading || saving}>
-          {loading ? 'Searching…' : 'Find editions'}
+          {loading
+            ? t('audiobooks.common.searching', { defaultValue: 'Searching…' })
+            : t('audiobooks.match.findEditions', { defaultValue: 'Find editions' })}
         </button>
       </form>
       {error && (
@@ -105,9 +147,20 @@ export function AudiobookLibraryMatch({
           {error}
         </p>
       )}
-      {!searched && <p>Use Find editions to search, or keep this book unmatched.</p>}
+      {!searched && (
+        <p>
+          {t('audiobooks.match.hint', {
+            defaultValue: 'Use Find editions to search, or keep this book unmatched.',
+          })}
+        </p>
+      )}
       {searched && !loading && results.candidates.length === 0 && (
-        <p>No candidates found. Try a shorter title, the author’s name, or an ASIN.</p>
+        <p>
+          {t('audiobooks.match.noCandidates', {
+            defaultValue:
+              'No candidates found. Try a shorter title, the author’s name, or an ASIN.',
+          })}
+        </p>
       )}
       <ul className={styles.candidates}>
         {results.candidates.map((candidate) => (
@@ -117,15 +170,31 @@ export function AudiobookLibraryMatch({
             )}
             <div>
               <h4>{candidate.book.title}</h4>
-              <p>{candidate.book.author_names?.join(', ') || 'Author unavailable'}</p>
               <p>
-                {candidate.book.narrator_names?.join(', ') || 'Narrator unavailable'} ·{' '}
-                {candidate.book.runtime_minutes || '?'} min ·{' '}
-                {candidate.book.language || 'Language unknown'} ·{' '}
-                {candidate.book.format_type || 'Edition unknown'}
+                {candidate.book.author_names?.join(', ') ||
+                  t('audiobooks.match.authorUnavailable', {
+                    defaultValue: 'Author unavailable',
+                  })}
+              </p>
+              <p>
+                {candidate.book.narrator_names?.join(', ') ||
+                  t('audiobooks.match.narratorUnavailable', {
+                    defaultValue: 'Narrator unavailable',
+                  })}{' '}
+                · {candidate.book.runtime_minutes || '?'}{' '}
+                {t('audiobooks.match.minutesShort', { defaultValue: 'min' })} ·{' '}
+                {candidate.book.language ||
+                  t('audiobooks.match.languageUnknown', { defaultValue: 'Language unknown' })}{' '}
+                ·{' '}
+                {candidate.book.format_type ||
+                  t('audiobooks.match.editionUnknown', { defaultValue: 'Edition unknown' })}
               </p>
               <p className={styles.matchScore}>
-                Match score {candidate.score}/100 · {candidate.book.asin}
+                {t('audiobooks.match.matchScore', {
+                  score: candidate.score,
+                  asin: candidate.book.asin,
+                  defaultValue: 'Match score {{score}}/100 · {{asin}}',
+                })}
               </p>
               <ul>
                 {candidate.evidence.map((line) => (
@@ -142,21 +211,23 @@ export function AudiobookLibraryMatch({
               disabled={saving || loading}
               onClick={() => void save('confirm', candidate.book.asin)}
             >
-              Use this edition
+              {t('audiobooks.match.useEdition', { defaultValue: 'Use this edition' })}
             </button>
           </li>
         ))}
       </ul>
       <div className={styles.matchActions}>
         <button type="button" disabled={saving || loading} onClick={() => void save('ignore')}>
-          Keep unmatched
+          {t('audiobooks.match.keepUnmatched', { defaultValue: 'Keep unmatched' })}
         </button>
         <button type="button" disabled={saving || loading} onClick={() => void save('retry')}>
-          Queue automatic matching
+          {t('audiobooks.match.queueMatching', { defaultValue: 'Queue automatic matching' })}
         </button>
         <small>
-          Queued books are checked on the next scan. Keeping a book unmatched prevents automatic
-          matching until you change it.
+          {t('audiobooks.match.queueNote', {
+            defaultValue:
+              'Queued books are checked on the next scan. Keeping a book unmatched prevents automatic matching until you change it.',
+          })}
         </small>
       </div>
     </div>

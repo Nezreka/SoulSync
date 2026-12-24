@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { EmptyState, Skeleton } from '@/components/primitives';
+import { useTranslation } from '@/i18n';
 
 import type { AudiobookPersonProfile, AudiobookRole } from '../-audiobooks.types';
 
@@ -28,6 +29,7 @@ interface AudiobookPersonPageProps {
  * question and one click from here.
  */
 export function AudiobookPersonPage({ name, role }: AudiobookPersonPageProps) {
+  const { t } = useTranslation();
   const [profile, setProfile] = useState<AudiobookPersonProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [watching, setWatching] = useState(false);
@@ -64,10 +66,17 @@ export function AudiobookPersonPage({ name, role }: AudiobookPersonPageProps) {
         <AudiobookBackButton />
         <EmptyState
           className={styles.emptyState}
-          title="Nothing found"
+          title={t('audiobooks.common.nothingFound', { defaultValue: 'Nothing found' })}
           description={
             <>
-              The catalogue has no audiobooks credited to {name} as {role}.
+              {t('audiobooks.person.noAudiobooksFor', {
+                name,
+                role:
+                  role === 'author'
+                    ? t('audiobooks.person.roleAuthorLower', { defaultValue: 'author' })
+                    : t('audiobooks.person.roleNarratorLower', { defaultValue: 'narrator' }),
+                defaultValue: 'The catalogue has no audiobooks credited to {{name}} as {{role}}.',
+              })}
             </>
           }
         />
@@ -92,7 +101,10 @@ export function AudiobookPersonPage({ name, role }: AudiobookPersonPageProps) {
   };
 
   const collaboratorRole: AudiobookRole = role === 'author' ? 'narrator' : 'author';
-  const collaboratorLabel = role === 'author' ? 'Narrated by' : 'Writes with';
+  const collaboratorLabel =
+    role === 'author'
+      ? t('audiobooks.common.narratedBy', { defaultValue: 'Narrated by' })
+      : t('audiobooks.person.writesWith', { defaultValue: 'Writes with' });
   // Their best-rated covers stand in for a portrait: Audible's catalogue has no
   // author images, and their own work is a truer likeness than an initial.
   const fan = profile.highlights
@@ -128,22 +140,40 @@ export function AudiobookPersonPage({ name, role }: AudiobookPersonPageProps) {
           </div>
 
           <div className={styles.personMeta}>
-            <span className={styles.personRole}>{role === 'author' ? 'Author' : 'Narrator'}</span>
+            <span className={styles.personRole}>
+              {role === 'author'
+                ? t('audiobooks.common.author', { defaultValue: 'Author' })
+                : t('audiobooks.common.narrator', { defaultValue: 'Narrator' })}
+            </span>
             <h1 className={styles.personName}>{profile.name}</h1>
 
             <div className={styles.personFacts}>
               <span className={styles.personFact}>
                 <strong>{profile.total_books.toLocaleString()}</strong>{' '}
-                {profile.total_books === 1 ? 'title' : 'titles'}
+                {t('audiobooks.person.titleWord', {
+                  count: profile.total_books,
+                  defaultValue_one: 'title',
+                  defaultValue_other: 'titles',
+                })}
               </span>
               {profile.series.length > 0 && (
                 <span className={styles.personFact}>
-                  <strong>{profile.series.length}</strong> series
+                  <strong>{profile.series.length}</strong>{' '}
+                  {t('audiobooks.person.seriesWord', {
+                    count: profile.series.length,
+                    defaultValue_one: 'series',
+                    defaultValue_other: 'series',
+                  })}
                 </span>
               )}
               {listeningHours > 0 && (
                 <span className={styles.personFact}>
-                  <strong>{listeningHours.toLocaleString()}</strong> hours
+                  <strong>{listeningHours.toLocaleString()}</strong>{' '}
+                  {t('audiobooks.person.hoursWord', {
+                    count: listeningHours,
+                    defaultValue_one: 'hours',
+                    defaultValue_other: 'hours',
+                  })}
                 </span>
               )}
             </div>
@@ -162,13 +192,24 @@ export function AudiobookPersonPage({ name, role }: AudiobookPersonPageProps) {
                 onClick={() => void toggleFollow()}
                 title={
                   watching
-                    ? 'Remove from Watchlist'
-                    : 'Add to Watchlist — new releases are wishlisted automatically'
+                    ? t('audiobooks.person.removeFromWatchlist', {
+                        defaultValue: 'Remove from Watchlist',
+                      })
+                    : t('audiobooks.person.addToWatchlistTitle', {
+                        defaultValue:
+                          'Add to Watchlist — new releases are wishlisted automatically',
+                      })
                 }
               >
                 <span className="watchlist-icon">👁️</span>
                 <span className="watchlist-text">
-                  {followBusy ? 'Updating…' : watching ? 'Watching' : 'Add to Watchlist'}
+                  {followBusy
+                    ? t('audiobooks.person.updating', { defaultValue: 'Updating…' })
+                    : watching
+                      ? t('audiobooks.person.watching', { defaultValue: 'Watching' })
+                      : t('audiobooks.person.addToWatchlist', {
+                          defaultValue: 'Add to Watchlist',
+                        })}
                 </span>
               </button>
             )}
@@ -202,7 +243,10 @@ export function AudiobookPersonPage({ name, role }: AudiobookPersonPageProps) {
       <AudiobookWorks profile={profile} />
 
       {profile.highlights.length > 0 && (
-        <AudiobookRail title="Highest rated" books={profile.highlights} />
+        <AudiobookRail
+          title={t('audiobooks.person.highestRated', { defaultValue: 'Highest rated' })}
+          books={profile.highlights}
+        />
       )}
     </div>
   );

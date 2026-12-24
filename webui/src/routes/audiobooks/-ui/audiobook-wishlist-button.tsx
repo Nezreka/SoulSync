@@ -1,5 +1,6 @@
 import { useNavigate } from '@tanstack/react-router';
 
+import { useTranslation } from '@/i18n';
 import { usePermMode } from '@/platform/shell/my-permissions';
 
 import type { AudiobookItem } from '../-audiobooks.types';
@@ -38,6 +39,7 @@ export function AudiobookWishlistButton({ book, variant = 'icon' }: AudiobookWis
   const { isWishlisted, isWishlistBusy, isRequested, householdFor, toggleWishlist } =
     useAudiobookContext();
   const navigate = useNavigate();
+  const { t } = useTranslation();
   // Ask first for books (#2188): the heart asks an admin instead of wishing
   const asks = usePermMode('books') === 'ask';
 
@@ -56,19 +58,19 @@ export function AudiobookWishlistButton({ book, variant = 'icon' }: AudiobookWis
   // first keeps it (data-books-asks): for them it's a request
   const addHook = wanted ? undefined : '';
   const label = wanted
-    ? 'On your wishlist'
+    ? t('audiobooks.wishlistButton.onYourWishlist', { defaultValue: 'On your wishlist' })
     : requested
-      ? 'Requested'
+      ? t('audiobooks.wishlistButton.requested', { defaultValue: 'Requested' })
       : asks
-        ? 'Request this book'
-        : 'Add to wishlist';
+        ? t('audiobooks.wishlistButton.requestThisBook', { defaultValue: 'Request this book' })
+        : t('audiobooks.wishlistButton.addToWishlist', { defaultValue: 'Add to wishlist' });
   const fullLabel = wanted
-    ? 'Wishlisted'
+    ? t('audiobooks.wishlistButton.wishlisted', { defaultValue: 'Wishlisted' })
     : requested
-      ? 'Requested'
+      ? t('audiobooks.wishlistButton.requested', { defaultValue: 'Requested' })
       : asks
-        ? 'Request'
-        : 'Add to wishlist';
+        ? t('audiobooks.wishlistButton.request', { defaultValue: 'Request' })
+        : t('audiobooks.wishlistButton.addToWishlist', { defaultValue: 'Add to wishlist' });
 
   const icon =
     wanted || requested || elsewhere ? (

@@ -17,7 +17,7 @@ The Library page shows every artist in your collection as cards with images, alb
 
 - **Search bar** — find artists by name. When it matches songs, the best few show above the results, with a link into all of them
 - **Artists / Albums / Songs** — three views of the same library. **Songs** lists every song you can see, searchable by title or artist (the match is highlighted), sorted A–Z, by artist, by album, newest first or recently added
-  - **Click a song** to play it and the songs after it; the playing one shows moving bars. **Play all** / **Shuffle** queue up to 500 of what you're looking at
+  - **Click a song** to play it and the songs after it; the playing one shows moving bars. **Play all** queues up to 500 of what you're looking at, in order. **Shuffle** plays your whole library, or everything you filtered it to, each song once before any comes back
   - **♥** saves a song to Liked Songs; the playlist button files it; **⋯** plays it next, adds it to the queue, opens its album or artist
   - **Filters**: **Duplicates** (songs you have more than one copy of), **Lossless**, and **Could be better** (below their quality profile, from Library Maintenance)
   - **N copies** opens the copies side by side, best file first (lossless, then bitrate), each playable; admins can **Keep this one** and remove the rest, from the library or from disk

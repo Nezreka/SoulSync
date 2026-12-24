@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { AudiobookLanguageFacet } from '../-audiobooks.types';
 
 import { CATALOGUE_LANGUAGES, STOREFRONT_NAMES, languageName } from './audiobook-language';
@@ -35,6 +37,7 @@ export function AudiobookLanguageFilter({
   complete = true,
   onChange,
 }: AudiobookLanguageFilterProps) {
+  const { t } = useTranslation();
   const present = new Set(languages.map((facet) => facet.key));
   const others = CATALOGUE_LANGUAGES.filter((key) => !present.has(key));
   const selectedName = selected
@@ -53,7 +56,7 @@ export function AudiobookLanguageFilter({
     <div className={styles.languageFilter}>
       <div className={styles.languageRow}>
         <span className={styles.languageLabel} id="audiobook-language-label">
-          Language
+          {t('audiobooks.common.language', { defaultValue: 'Language' })}
         </span>
         <div className="pgf-pills" role="group" aria-labelledby="audiobook-language-label">
           <button
@@ -62,7 +65,7 @@ export function AudiobookLanguageFilter({
             aria-pressed={!selected}
             onClick={() => onChange('')}
           >
-            Any
+            {t('audiobooks.languageFilter.any', { defaultValue: 'Any' })}
           </button>
           {languages.map((facet) => (
             <button
@@ -80,13 +83,17 @@ export function AudiobookLanguageFilter({
         {others.length > 0 && (
           <select
             className={styles.languageMore}
-            aria-label="More languages"
+            aria-label={t('audiobooks.languageFilter.moreLanguagesLabel', {
+              defaultValue: 'More languages',
+            })}
             value=""
             onChange={(event) => {
               if (event.target.value) onChange(event.target.value);
             }}
           >
-            <option value="">More languages…</option>
+            <option value="">
+              {t('audiobooks.languageFilter.moreLanguages', { defaultValue: 'More languages…' })}
+            </option>
             {others.map((key) => (
               <option key={key} value={key}>
                 {languageName(key)}
@@ -98,18 +105,31 @@ export function AudiobookLanguageFilter({
 
       <p className={styles.languageNote}>
         {applies
-          ? 'Matches each book’s own language in the Audible catalogue. Release searches already look for the book’s language.'
-          : 'These results came from Apple, which reports no language, so the language filter is off for this search.'}
+          ? t('audiobooks.languageFilter.noteAudible', {
+              defaultValue:
+                'Matches each book’s own language in the Audible catalogue. Release searches already look for the book’s language.',
+            })
+          : t('audiobooks.languageFilter.noteApple', {
+              defaultValue:
+                'These results came from Apple, which reports no language, so the language filter is off for this search.',
+            })}
       </p>
       {applies && !complete && (
         <p className={styles.languageNote}>
-          Audible didn’t answer every page of this search, so the counts may be short.
+          {t('audiobooks.languageFilter.countsShort', {
+            defaultValue:
+              'Audible didn’t answer every page of this search, so the counts may be short.',
+          })}
         </p>
       )}
       {otherStore && (
         <p className={styles.languageNote}>
-          Most {selectedName} audiobooks are sold on {STOREFRONT_NAMES[otherStore] ?? otherStore}.
-          Switch the store in Settings, Downloads, Sources, Audible marketplace to search it.
+          {t('audiobooks.languageFilter.otherStore', {
+            defaultValue:
+              'Most {{language}} audiobooks are sold on {{store}}. Switch the store in Settings, Downloads, Sources, Audible marketplace to search it.',
+            language: selectedName,
+            store: STOREFRONT_NAMES[otherStore] ?? otherStore,
+          })}
         </p>
       )}
     </div>

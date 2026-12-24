@@ -77,7 +77,7 @@ if _data_migration and (_data_migration["moved"] or _data_migration["conflicts"]
 
 # App version — single source of truth for backup metadata, system-info, update check, etc.
 # Semver: MAJOR.MINOR.PATCH. Bump at each dev→main release.
-_SOULSYNC_BASE_VERSION = "3.7.4"
+_SOULSYNC_BASE_VERSION = "3.7.5"
 
 def _build_version_string():
     """Append short commit hash to version when available (e.g. 2.35+abc1234)."""
@@ -14296,8 +14296,10 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
         return response
     else:
         response = send_file(file_path, as_attachment=False, mimetype=mimetype)
-        response.headers.add('Accept-Ranges', 'bytes')
-        response.headers.add('Content-Length', str(file_size))
+        # send_file already sets Accept-Ranges and Content-Length; add() would
+        # send each header twice, which clients reject (issue #2996).
+        response.headers['Accept-Ranges'] = 'bytes'
+        response.headers['Content-Length'] = str(file_size)
         response.headers['Cache-Control'] = 'no-cache'
         return response
 

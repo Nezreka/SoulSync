@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { AudiobookSearchType } from '../-audiobooks.types';
 
 import styles from './audiobooks-page.module.css';
@@ -23,10 +25,42 @@ interface AudiobookSearchBarProps {
  * browse by that name more often than by anything else.
  */
 const MODES: { value: AudiobookSearchType; label: string; hint: string }[] = [
-  { value: 'keywords', label: 'All', hint: 'Search everything' },
-  { value: 'title', label: 'Title', hint: 'Match the book title' },
-  { value: 'author', label: 'Author', hint: 'Match the author' },
-  { value: 'narrator', label: 'Narrator', hint: 'Match the narrator' },
+  {
+    value: 'keywords',
+    get label() {
+      return i18nT('audiobooks.search.modeAll', { defaultValue: 'All' });
+    },
+    get hint() {
+      return i18nT('audiobooks.search.modeAllHint', { defaultValue: 'Search everything' });
+    },
+  },
+  {
+    value: 'title',
+    get label() {
+      return i18nT('audiobooks.search.modeTitle', { defaultValue: 'Title' });
+    },
+    get hint() {
+      return i18nT('audiobooks.search.modeTitleHint', { defaultValue: 'Match the book title' });
+    },
+  },
+  {
+    value: 'author',
+    get label() {
+      return i18nT('audiobooks.common.author', { defaultValue: 'Author' });
+    },
+    get hint() {
+      return i18nT('audiobooks.search.modeAuthorHint', { defaultValue: 'Match the author' });
+    },
+  },
+  {
+    value: 'narrator',
+    get label() {
+      return i18nT('audiobooks.common.narrator', { defaultValue: 'Narrator' });
+    },
+    get hint() {
+      return i18nT('audiobooks.search.modeNarratorHint', { defaultValue: 'Match the narrator' });
+    },
+  },
 ];
 
 export function AudiobookSearchBar({
@@ -38,6 +72,7 @@ export function AudiobookSearchBar({
   onSubmit,
   onClear,
 }: AudiobookSearchBarProps) {
+  const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [focused, setFocused] = useState(false);
 
@@ -72,18 +107,20 @@ export function AudiobookSearchBar({
           ref={inputRef}
           className={styles.searchInput}
           value={query}
-          placeholder="Search audiobooks, authors, narrators…"
+          placeholder={t('audiobooks.search.placeholder', {
+            defaultValue: 'Search audiobooks, authors, narrators…',
+          })}
           onChange={(event) => onQueryChange(event.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          aria-label="Search audiobooks"
+          aria-label={t('audiobooks.search.inputLabel', { defaultValue: 'Search audiobooks' })}
         />
         {query && (
           <button
             type="button"
             className={styles.searchClear}
             onClick={onClear}
-            aria-label="Clear search"
+            aria-label={t('audiobooks.search.clear', { defaultValue: 'Clear search' })}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -96,11 +133,17 @@ export function AudiobookSearchBar({
           </button>
         )}
         <button type="submit" className={styles.searchSubmit} disabled={busy || !query.trim()}>
-          {busy ? 'Searching…' : 'Search'}
+          {busy
+            ? t('audiobooks.common.searching', { defaultValue: 'Searching…' })
+            : t('audiobooks.common.search', { defaultValue: 'Search' })}
         </button>
       </form>
 
-      <div className={`pgf-pills ${styles.searchModes}`} role="group" aria-label="Search mode">
+      <div
+        className={`pgf-pills ${styles.searchModes}`}
+        role="group"
+        aria-label={t('audiobooks.search.modeGroup', { defaultValue: 'Search mode' })}
+      >
         {MODES.map((mode) => (
           <button
             key={mode.value}

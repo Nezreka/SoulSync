@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { EmptyState, Spinner } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { AudiobookReleaseContents } from '../-audiobooks.api';
 import type { AudiobookDownload } from '../-audiobooks.types';
@@ -35,20 +36,41 @@ interface AudiobookReleasesModalProps {
 
 /** Plain words for a download row's state. "staged" means nothing to anyone. */
 const STATUS_WORDS: Record<string, string> = {
-  queued: 'Queued',
-  downloading: 'Downloading',
-  importing: 'Importing',
-  staged: 'Held back',
-  completed: 'In your library',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
+  get queued() {
+    return i18nT('audiobooks.releases.statusQueued', { defaultValue: 'Queued' });
+  },
+  get downloading() {
+    return i18nT('audiobooks.releases.statusDownloading', { defaultValue: 'Downloading' });
+  },
+  get importing() {
+    return i18nT('audiobooks.releases.statusImporting', { defaultValue: 'Importing' });
+  },
+  get staged() {
+    return i18nT('audiobooks.releases.statusStaged', { defaultValue: 'Held back' });
+  },
+  get completed() {
+    return i18nT('audiobooks.common.inYourLibrary', { defaultValue: 'In your library' });
+  },
+  get failed() {
+    return i18nT('audiobooks.releases.statusFailed', { defaultValue: 'Failed' });
+  },
+  get cancelled() {
+    return i18nT('audiobooks.releases.statusCancelled', { defaultValue: 'Cancelled' });
+  },
 };
 
 function formatSize(bytes: number): string {
   if (!bytes) return '';
   const gb = bytes / (1024 * 1024 * 1024);
-  if (gb >= 1) return `${gb.toFixed(1)} GB`;
-  return `${Math.round(bytes / (1024 * 1024))} MB`;
+  if (gb >= 1)
+    return i18nT('audiobooks.releases.sizeGb', {
+      defaultValue: '{{size}} GB',
+      size: gb.toFixed(1),
+    });
+  return i18nT('audiobooks.releases.sizeMb', {
+    defaultValue: '{{size}} MB',
+    size: Math.round(bytes / (1024 * 1024)),
+  });
 }
 
 /**
@@ -77,6 +99,7 @@ export function AudiobookReleasesModal({
   onClose,
   onGrabbed,
 }: AudiobookReleasesModalProps) {
+  const { t } = useTranslation();
   const [releases, setReleases] = useState<AudiobookReleaseCandidate[]>([]);
   const [loading, setLoading] = useState(true);
   const [stage, setStage] = useState('');
@@ -111,14 +134,18 @@ export function AudiobookReleasesModal({
     setLoading(true);
     setReleases([]);
     setSearchError('');
-    setStage('Starting the search');
+    setStage(i18nT('audiobooks.releases.startingSearch', { defaultValue: 'Starting the search' }));
 
     void (async () => {
       const job = await startReleaseSearch(asin, query);
       if (cancelled) return;
       if (!job) {
         setLoading(false);
-        setSearchError('Could not start the search.');
+        setSearchError(
+          i18nT('audiobooks.releases.couldNotStart', {
+            defaultValue: 'Could not start the search.',
+          }),
+        );
         return;
       }
       jobRef.current = job.id;
@@ -195,10 +222,15 @@ export function AudiobookReleasesModal({
     if (result.ok) onGrabbed?.();
     setMessage(
       !result.ok
-        ? result.error || 'Grab failed.'
+        ? result.error || i18nT('audiobooks.releases.grabFailed', { defaultValue: 'Grab failed.' })
         : result.adopted
-          ? 'Already in your download client. Picking it up from there, and it imports once complete.'
-          : 'Sent to your download client.',
+          ? i18nT('audiobooks.releases.alreadyInClient', {
+              defaultValue:
+                'Already in your download client. Picking it up from there, and it imports once complete.',
+            })
+          : i18nT('audiobooks.releases.sentToClient', {
+              defaultValue: 'Sent to your download client.',
+            }),
     );
   };
 
@@ -323,20 +355,37 @@ export function AudiobookReleasesModal({
     setWishlisting(false);
     setMessage(
       ok
-        ? 'Added to your wishlist — it will keep looking on its own.'
-        : 'Could not add it to your wishlist.',
+        ? i18nT('audiobooks.releases.addedToWishlist', {
+            defaultValue: 'Added to your wishlist — it will keep looking on its own.',
+          })
+        : i18nT('audiobooks.releases.couldNotAddToWishlist', {
+            defaultValue: 'Could not add it to your wishlist.',
+          }),
     );
   };
 
   return (
-    <AudiobookOverlay onClose={onClose} label={`Releases for ${title}`}>
+    <AudiobookOverlay
+      onClose={onClose}
+      label={t('audiobooks.releases.overlayLabel', {
+        defaultValue: 'Releases for {{title}}',
+        title,
+      })}
+    >
       <div className={styles.modal}>
         <header className={styles.modalHeader}>
           <div>
-            <span className={styles.modalEyebrow}>Releases</span>
+            <span className={styles.modalEyebrow}>
+              {t('audiobooks.releases.eyebrow', { defaultValue: 'Releases' })}
+            </span>
             <h2 className={styles.modalTitle}>{title}</h2>
           </div>
-          <button type="button" className={styles.modalClose} onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className={styles.modalClose}
+            onClick={onClose}
+            aria-label={t('audiobooks.releases.close', { defaultValue: 'Close' })}
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path
                 d="M6 6l12 12M18 6L6 18"
@@ -357,23 +406,27 @@ export function AudiobookReleasesModal({
               draftTouched.current = true;
               setDraft(event.target.value);
             }}
-            aria-label="Search query"
-            placeholder="Search your indexers"
+            aria-label={t('audiobooks.releases.searchQuery', { defaultValue: 'Search query' })}
+            placeholder={t('audiobooks.releases.searchPlaceholder', {
+              defaultValue: 'Search your indexers',
+            })}
             maxLength={200}
           />
           <button type="submit" className={styles.queryButton}>
-            Search
+            {t('audiobooks.common.search', { defaultValue: 'Search' })}
           </button>
           {query && (
             <button type="button" className={styles.queryReset} onClick={resetQuery}>
-              Reset
+              {t('audiobooks.releases.reset', { defaultValue: 'Reset' })}
             </button>
           )}
         </form>
         {query && (
           <p className={styles.queryNote}>
-            Searching for exactly what you typed, so results are not checked against this
-            book&apos;s title. Make sure a release is the book before you download it.
+            {t('audiobooks.releases.queryNote', {
+              defaultValue:
+                "Searching for exactly what you typed, so results are not checked against this book's title. Make sure a release is the book before you download it.",
+            })}
           </p>
         )}
 
@@ -388,7 +441,7 @@ export function AudiobookReleasesModal({
                 className={styles.modalMessageLink}
                 onClick={onClose}
               >
-                View downloads
+                {t('audiobooks.releases.viewDownloads', { defaultValue: 'View downloads' })}
               </Link>
             )}
           </p>
@@ -405,19 +458,26 @@ export function AudiobookReleasesModal({
               aria-live="polite"
             >
               <Spinner size={18} />
-              {stage || 'Searching your indexers…'}
+              {stage ||
+                t('audiobooks.releases.searchingIndexers', {
+                  defaultValue: 'Searching your indexers…',
+                })}
             </div>
           )}
 
           {!loading && searchError && (
             <EmptyState
               className={styles.emptyState}
-              title="The search could not finish"
+              title={t('audiobooks.releases.searchFailedTitle', {
+                defaultValue: 'The search could not finish',
+              })}
               description={searchError}
             >
               <p>
-                That is a source failing, not proof the book is unavailable, so nothing has been
-                added to your wishlist.
+                {t('audiobooks.releases.searchFailedNote', {
+                  defaultValue:
+                    'That is a source failing, not proof the book is unavailable, so nothing has been added to your wishlist.',
+                })}
               </p>
             </EmptyState>
           )}
@@ -425,13 +485,22 @@ export function AudiobookReleasesModal({
           {!loading && !searchError && releases.length === 0 ? (
             <EmptyState
               className={styles.emptyState}
-              title="Nothing found"
+              title={t('audiobooks.common.nothingFound', { defaultValue: 'Nothing found' })}
               description={
                 query
-                  ? 'Nothing matched that search. Try fewer words, or reset to the automatic search.'
+                  ? t('audiobooks.releases.nothingMatched', {
+                      defaultValue:
+                        'Nothing matched that search. Try fewer words, or reset to the automatic search.',
+                    })
                   : onGrabbed
-                    ? 'No indexer has this one right now. Search again later, or let it download automatically.'
-                    : 'No indexer has this one right now. Add it to your wishlist and it will keep looking on its own.'
+                    ? t('audiobooks.releases.noIndexerLater', {
+                        defaultValue:
+                          'No indexer has this one right now. Search again later, or let it download automatically.',
+                      })
+                    : t('audiobooks.releases.noIndexerWishlist', {
+                        defaultValue:
+                          'No indexer has this one right now. Add it to your wishlist and it will keep looking on its own.',
+                      })
               }
             >
               {onGrabbed ? null : (
@@ -444,7 +513,9 @@ export function AudiobookReleasesModal({
                   onClick={() => void wishlist()}
                   disabled={wishlisting}
                 >
-                  {wishlisting ? 'Adding…' : 'Add to wishlist'}
+                  {wishlisting
+                    ? t('audiobooks.releases.adding', { defaultValue: 'Adding…' })
+                    : t('audiobooks.releases.addToWishlist', { defaultValue: 'Add to wishlist' })}
                 </button>
               )}
             </EmptyState>
@@ -468,7 +539,7 @@ export function AudiobookReleasesModal({
                         )}
                         {release.abridged && (
                           <span className={`${styles.releaseTag} ${styles.releaseTagWarn}`}>
-                            Abridged
+                            {t('audiobooks.releases.abridged', { defaultValue: 'Abridged' })}
                           </span>
                         )}
                         <span className={styles.releaseTag}>
@@ -486,7 +557,11 @@ export function AudiobookReleasesModal({
                         {release.soulseek && (
                           <span className={styles.releaseTag}>
                             {release.soulseek.file_count}{' '}
-                            {release.soulseek.file_count === 1 ? 'file' : 'files'}
+                            {t('audiobooks.releases.fileWord', {
+                              count: release.soulseek.file_count,
+                              defaultValue_one: 'file',
+                              defaultValue_other: 'files',
+                            })}
                           </span>
                         )}
                         {formatSize(release.size_bytes) && (
@@ -504,7 +579,11 @@ export function AudiobookReleasesModal({
                             }`}
                             title={
                               release.abridged
-                                ? `${release.quality_note} Treat this as rough: an abridged release is shorter than the runtime this is measured against.`
+                                ? t('audiobooks.releases.abridgedQualityNote', {
+                                    defaultValue:
+                                      '{{note}} Treat this as rough: an abridged release is shorter than the runtime this is measured against.',
+                                    note: release.quality_note,
+                                  })
                                 : release.quality_note
                             }
                           >
@@ -516,21 +595,30 @@ export function AudiobookReleasesModal({
                         {release.seeders != null && (
                           <span className={styles.releaseTag}>
                             {release.soulseek
-                              ? `${release.seeders} slots free`
-                              : `${release.seeders} seeders`}
+                              ? t('audiobooks.releases.slotsFree', {
+                                  defaultValue: '{{count}} slots free',
+                                  count: release.seeders,
+                                })
+                              : t('audiobooks.releases.seeders', {
+                                  defaultValue: '{{count}} seeders',
+                                  count: release.seeders,
+                                })}
                           </span>
                         )}
                       </div>
                       {best && (
                         <span
                           className={styles.bestMatch}
-                          title={
-                            `The best ${sourceOf(release)} has for this book: closest ` +
-                            'title match, then narrator, format and whether the size is ' +
-                            'plausible for the runtime. The reasons below show the arithmetic.'
-                          }
+                          title={t('audiobooks.releases.bestTitle', {
+                            defaultValue:
+                              'The best {{source}} has for this book: closest title match, then narrator, format and whether the size is plausible for the runtime. The reasons below show the arithmetic.',
+                            source: sourceOf(release),
+                          })}
                         >
-                          ★ Best from {sourceOf(release)}
+                          {t('audiobooks.releases.bestFrom', {
+                            defaultValue: '★ Best from {{source}}',
+                            source: sourceOf(release),
+                          })}
                         </span>
                       )}
 
@@ -552,7 +640,8 @@ export function AudiobookReleasesModal({
                           onClick={() => void toggleContents(release, key)}
                           aria-expanded={openRow === key}
                         >
-                          {openRow === key ? '▾' : '▸'} What's inside
+                          {openRow === key ? '▾' : '▸'}{' '}
+                          {t('audiobooks.releases.whatsInside', { defaultValue: "What's inside" })}
                         </button>
 
                         {/* A bad copy you never want offered again. The book
@@ -562,19 +651,30 @@ export function AudiobookReleasesModal({
                           className={styles.blockBtn}
                           onClick={() => void block(release, key)}
                           disabled={blocked.has(key)}
-                          title="Never offer this release again. The book stays on your wishlist."
+                          title={t('audiobooks.releases.blockTitle', {
+                            defaultValue:
+                              'Never offer this release again. The book stays on your wishlist.',
+                          })}
                         >
-                          {blocked.has(key) ? 'Blocked' : 'Block'}
+                          {blocked.has(key)
+                            ? t('audiobooks.releases.blocked', { defaultValue: 'Blocked' })
+                            : t('audiobooks.releases.block', { defaultValue: 'Block' })}
                         </button>
                       </div>
 
                       {openRow === key && (
                         <div className={styles.contents}>
                           {readingRow === key ? (
-                            <span className={styles.contentsNote}>Reading the release…</span>
+                            <span className={styles.contentsNote}>
+                              {t('audiobooks.releases.reading', {
+                                defaultValue: 'Reading the release…',
+                              })}
+                            </span>
                           ) : contents[key] === null ? (
                             <span className={styles.contentsNote}>
-                              Could not read this release.
+                              {t('audiobooks.releases.couldNotRead', {
+                                defaultValue: 'Could not read this release.',
+                              })}
                             </span>
                           ) : contents[key]?.note ? (
                             <span className={styles.contentsNote}>{contents[key]?.note}</span>
@@ -582,17 +682,23 @@ export function AudiobookReleasesModal({
                             <>
                               <p className={styles.contentsSummary}>
                                 <strong>{contents[key]?.summary.audio_count}</strong>{' '}
-                                {contents[key]?.summary.audio_count === 1
-                                  ? 'audio file'
-                                  : 'audio files'}
+                                {t('audiobooks.common.audioFile', {
+                                  count: contents[key]?.summary.audio_count,
+                                  defaultValue_one: 'audio file',
+                                  defaultValue_other: 'audio files',
+                                })}
                                 {contents[key]?.summary.formats.length ? (
                                   <> · {contents[key]?.summary.formats.join(', ').toUpperCase()}</>
                                 ) : null}
                                 {contents[key]?.summary.extra_count ? (
                                   <>
                                     {' '}
-                                    · {contents[key]?.summary.extra_count} extra
-                                    {contents[key]?.summary.extra_count === 1 ? '' : 's'}
+                                    ·{' '}
+                                    {t('audiobooks.releases.extraCount', {
+                                      count: contents[key]?.summary.extra_count,
+                                      defaultValue_one: '{{count}} extra',
+                                      defaultValue_other: '{{count}} extras',
+                                    })}
                                   </>
                                 ) : null}
                               </p>
@@ -651,7 +757,9 @@ export function AudiobookReleasesModal({
                         onClick={() => void grab(release)}
                         disabled={Boolean(grabbing)}
                       >
-                        {grabbing === key ? 'Sending…' : 'Download'}
+                        {grabbing === key
+                          ? t('audiobooks.releases.sending', { defaultValue: 'Sending…' })
+                          : t('audiobooks.releases.download', { defaultValue: 'Download' })}
                       </button>
                     )}
                   </li>

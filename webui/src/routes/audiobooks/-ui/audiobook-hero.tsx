@@ -1,5 +1,7 @@
 import { Link } from '@tanstack/react-router';
 
+import { useTranslation } from '@/i18n';
+
 import type { AudiobookItem } from '../-audiobooks.types';
 
 import { useAudiobookContext } from './audiobook-context';
@@ -14,13 +16,16 @@ import styles from './audiobooks-page.module.css';
  * the book's own palette without needing a separate art asset.
  */
 export function AudiobookHero({ book }: { book: AudiobookItem }) {
+  const { t } = useTranslation();
   const { playSample, isPlaying } = useAudiobookContext();
   const playing = isPlaying(book.asin);
   const backdrop = book.cover_url_large || book.cover_url;
 
   const facts = [
     book.runtime_formatted,
-    book.format_type === 'unabridged' ? 'Unabridged' : book.format_type,
+    book.format_type === 'unabridged'
+      ? t('audiobooks.common.unabridged', { defaultValue: 'Unabridged' })
+      : book.format_type,
     book.release_date?.slice(0, 4),
   ].filter(Boolean);
 
@@ -35,19 +40,23 @@ export function AudiobookHero({ book }: { book: AudiobookItem }) {
         {backdrop && <img className={styles.heroCover} src={backdrop} alt="" />}
 
         <div className={styles.heroText}>
-          <span className={styles.heroEyebrow}>Top seller</span>
+          <span className={styles.heroEyebrow}>
+            {t('audiobooks.hero.topSeller', { defaultValue: 'Top seller' })}
+          </span>
           <h1 className={styles.heroTitle}>{book.title}</h1>
           {book.subtitle && <p className={styles.heroSubtitle}>{book.subtitle}</p>}
 
           <div className={styles.heroCredits}>
             {book.authors.length > 0 && (
               <span>
-                By <AudiobookPersonLinks people={book.authors} role="author" max={3} />
+                {t('audiobooks.hero.by', { defaultValue: 'By' })}{' '}
+                <AudiobookPersonLinks people={book.authors} role="author" max={3} />
               </span>
             )}
             {book.narrators.length > 0 && (
               <span className={styles.heroNarrator}>
-                Narrated by <AudiobookPersonLinks people={book.narrators} role="narrator" max={3} />
+                {t('audiobooks.common.narratedBy', { defaultValue: 'Narrated by' })}{' '}
+                <AudiobookPersonLinks people={book.narrators} role="narrator" max={3} />
               </span>
             )}
           </div>
@@ -56,7 +65,13 @@ export function AudiobookHero({ book }: { book: AudiobookItem }) {
             <AudiobookStars rating={book.rating} size={15} />
             {book.rating?.average != null && (
               <span className={styles.heroRating}>
-                {book.rating.average.toFixed(1)} · {book.rating.count.toLocaleString()} ratings
+                {book.rating.average.toFixed(1)} ·{' '}
+                {t('audiobooks.hero.ratingCount', {
+                  count: book.rating.count,
+                  formatted: book.rating.count.toLocaleString(),
+                  defaultValue_one: '{{formatted}} ratings',
+                  defaultValue_other: '{{formatted}} ratings',
+                })}
               </span>
             )}
             {facts.map((fact) => (
@@ -81,7 +96,9 @@ export function AudiobookHero({ book }: { book: AudiobookItem }) {
                     <path d="M8 5v14l11-7z" fill="currentColor" />
                   )}
                 </svg>
-                {playing ? 'Pause sample' : 'Play sample'}
+                {playing
+                  ? t('audiobooks.common.pauseSample', { defaultValue: 'Pause sample' })
+                  : t('audiobooks.common.playSample', { defaultValue: 'Play sample' })}
               </button>
             )}
             <Link
@@ -89,7 +106,7 @@ export function AudiobookHero({ book }: { book: AudiobookItem }) {
               params={{ asin: book.asin }}
               className={styles.heroSecondary}
             >
-              View details
+              {t('audiobooks.hero.viewDetails', { defaultValue: 'View details' })}
             </Link>
           </div>
         </div>

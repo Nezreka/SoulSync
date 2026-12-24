@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { EmptyState } from '@/components/primitives';
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 import { useMyPermissions } from '@/platform/shell/my-permissions';
 
 import type { AudiobookLibraryEntry, AudiobookLibraryScan } from '../-audiobooks.types';
@@ -13,28 +14,71 @@ import { AudiobookOverlay } from './audiobook-overlay';
 
 function size(bytes: number): string {
   return bytes >= 1024 ** 3
-    ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
-    : `${Math.round(bytes / 1024 ** 2)} MB`;
+    ? i18nT('audiobooks.libraryModal.sizeGb', {
+        size: (bytes / 1024 ** 3).toFixed(1),
+        defaultValue: '{{size}} GB',
+      })
+    : i18nT('audiobooks.libraryModal.sizeMb', {
+        size: Math.round(bytes / 1024 ** 2),
+        defaultValue: '{{size}} MB',
+      });
 }
 
 function duration(minutes: number): string {
-  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
+  return minutes >= 60
+    ? i18nT('audiobooks.libraryModal.durationHours', {
+        hours: Math.floor(minutes / 60),
+        minutes: minutes % 60,
+        defaultValue: '{{hours}}h {{minutes}}m',
+      })
+    : i18nT('audiobooks.libraryModal.durationMinutes', {
+        minutes,
+        defaultValue: '{{minutes}}m',
+      });
 }
 
 const ORIGINS: Record<string, string> = {
-  soulsync: 'SoulSync download',
-  disk: 'Found on disk',
-  unknown: 'Origin unknown',
+  get soulsync() {
+    return i18nT('audiobooks.libraryModal.originSoulsyncDownload', {
+      defaultValue: 'SoulSync download',
+    });
+  },
+  get disk() {
+    return i18nT('audiobooks.libraryModal.originFoundOnDisk', { defaultValue: 'Found on disk' });
+  },
+  get unknown() {
+    return i18nT('audiobooks.libraryModal.originUnknown', { defaultValue: 'Origin unknown' });
+  },
 };
 const MATCHES: Record<string, string> = {
-  identifier: 'Identified by ASIN',
-  automatic: 'Auto-matched',
-  confirmed: 'Confirmed by you',
-  unmatched: 'Unmatched',
-  suggested: 'Review matches',
-  ignored: 'Kept unmatched',
-  changed: 'Files changed · review',
-  error: 'Match lookup failed',
+  get identifier() {
+    return i18nT('audiobooks.libraryModal.matchIdentifier', {
+      defaultValue: 'Identified by ASIN',
+    });
+  },
+  get automatic() {
+    return i18nT('audiobooks.libraryModal.matchAutomatic', { defaultValue: 'Auto-matched' });
+  },
+  get confirmed() {
+    return i18nT('audiobooks.libraryModal.matchConfirmed', { defaultValue: 'Confirmed by you' });
+  },
+  get unmatched() {
+    return i18nT('audiobooks.libraryModal.matchUnmatched', { defaultValue: 'Unmatched' });
+  },
+  get suggested() {
+    return i18nT('audiobooks.libraryModal.matchSuggested', { defaultValue: 'Review matches' });
+  },
+  get ignored() {
+    return i18nT('audiobooks.libraryModal.matchIgnored', { defaultValue: 'Kept unmatched' });
+  },
+  get changed() {
+    return i18nT('audiobooks.libraryModal.matchChanged', {
+      defaultValue: 'Files changed · review',
+    });
+  },
+  get error() {
+    return i18nT('audiobooks.libraryModal.matchError', { defaultValue: 'Match lookup failed' });
+  },
 };
 function matchedAsin(book: AudiobookLibraryEntry): string {
   // a member's read has no match_status: the server only sends the asin once
@@ -49,6 +93,7 @@ function needsReview(book: AudiobookLibraryEntry): boolean {
 }
 
 function Cover({ book, admin }: { book: AudiobookLibraryEntry; admin: boolean }) {
+  const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
   return (
     <div className={styles.art}>
@@ -60,11 +105,17 @@ function Cover({ book, admin }: { book: AudiobookLibraryEntry; admin: boolean })
             <path d="M4 14v-3a8 8 0 0 1 16 0v3M4 13H2v7h5v-7H4Zm16 0h2v7h-5v-7h3Z" />
           </svg>
           <span>{book.title}</span>
-          <small>{book.author || 'AUDIOBOOK'}</small>
+          <small>
+            {book.author ||
+              t('audiobooks.libraryModal.coverAudiobook', { defaultValue: 'AUDIOBOOK' })}
+          </small>
         </div>
       )}
       {admin && (
-        <span className={styles.format}>{(book.audio_format || '').toUpperCase() || 'AUDIO'}</span>
+        <span className={styles.format}>
+          {(book.audio_format || '').toUpperCase() ||
+            t('audiobooks.libraryModal.coverAudio', { defaultValue: 'AUDIO' })}
+        </span>
       )}
     </div>
   );
@@ -85,6 +136,7 @@ export function AudiobookLibraryPanel({
   onClose?: () => void;
   embedded?: boolean;
 }) {
+  const { t } = useTranslation();
   const [books, setBooks] = useState<AudiobookLibraryEntry[]>([]);
   const [root, setRoot] = useState('');
   const [scan, setScan] = useState<AudiobookLibraryScan>({ status: 'never' });
@@ -124,11 +176,22 @@ export function AudiobookLibraryPanel({
           setMessage('');
         } else if (queuedAt && Date.now() - queuedAt > 45_000) {
           setQueuedAt(0);
-          setMessage('The scan has not started. Check its run history on the Automations page.');
+          setMessage(
+            i18nT('audiobooks.libraryModal.scanNotStarted', {
+              defaultValue:
+                'The scan has not started. Check its run history on the Automations page.',
+            }),
+          );
         }
       } catch (error) {
         if (active)
-          setLoadError(error instanceof Error ? error.message : 'Could not read your library.');
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : i18nT('audiobooks.libraryModal.loadError', {
+                  defaultValue: 'Could not read your library.',
+                }),
+          );
       } finally {
         pending = false;
         if (active) setLoading(false);
@@ -178,7 +241,13 @@ export function AudiobookLibraryPanel({
       await scanLibrary();
     } catch (error) {
       setQueuedAt(0);
-      setMessage(error instanceof Error ? error.message : 'Could not start the scan.');
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : t('audiobooks.libraryModal.scanStartError', {
+              defaultValue: 'Could not start the scan.',
+            }),
+      );
     }
   };
 
@@ -192,12 +261,30 @@ export function AudiobookLibraryPanel({
         setRevision((value) => value + 1);
         setMessage(
           result.recycled
-            ? `“${book.title}” moved to the recycle bin.`
-            : `“${book.title}” was deleted.`,
+            ? t('audiobooks.libraryModal.deletedToBin', {
+                title: book.title,
+                defaultValue: '“{{title}}” moved to the recycle bin.',
+              })
+            : t('audiobooks.libraryModal.deleted', {
+                title: book.title,
+                defaultValue: '“{{title}}” was deleted.',
+              }),
         );
-      } else setMessage(result.error || 'Could not delete that book.');
+      } else
+        setMessage(
+          result.error ||
+            t('audiobooks.libraryModal.deleteError', {
+              defaultValue: 'Could not delete that book.',
+            }),
+        );
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not delete that book.');
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : t('audiobooks.libraryModal.deleteError', {
+              defaultValue: 'Could not delete that book.',
+            }),
+      );
     } finally {
       setBusy('');
     }
@@ -205,27 +292,56 @@ export function AudiobookLibraryPanel({
 
   const scanning = scan.status === 'running' || queuedAt > 0;
   const scanText = queuedAt
-    ? 'Starting scan…'
+    ? t('audiobooks.libraryModal.startingScan', { defaultValue: 'Starting scan…' })
     : scan.status === 'running'
       ? scan.phase === 'matching'
-        ? `Matching catalogue · ${scan.match_checked || 0} checked`
-        : `Scanning folder · ${scan.checked || 0} books checked`
+        ? t('audiobooks.libraryModal.matchingCatalogue', {
+            count: scan.match_checked || 0,
+            defaultValue: 'Matching catalogue · {{count}} checked',
+          })
+        : t('audiobooks.libraryModal.scanningFolder', {
+            count: scan.checked || 0,
+            defaultValue: 'Scanning folder · {{count}} books checked',
+          })
       : scan.status === 'completed' && scan.finished_at
-        ? `Last scanned ${new Date(scan.finished_at * 1000).toLocaleString()}`
+        ? t('audiobooks.libraryModal.lastScanned', {
+            when: new Date(scan.finished_at * 1000).toLocaleString(dateLocale()),
+            defaultValue: 'Last scanned {{when}}',
+          })
         : scan.status === 'never'
-          ? 'This folder has not been scanned yet'
-          : 'Scan needs attention';
+          ? t('audiobooks.libraryModal.neverScanned', {
+              defaultValue: 'This folder has not been scanned yet',
+            })
+          : t('audiobooks.libraryModal.scanNeedsAttention', {
+              defaultValue: 'Scan needs attention',
+            });
 
   return (
     <section className={`${styles.modal}${embedded ? ` ${styles.embedded}` : ''}`}>
       <header className={styles.header}>
         <div>
-          <span className={styles.eyebrow}>Audiobooks / On your shelves</span>
-          <h2>Your library</h2>
+          <span className={styles.eyebrow}>
+            {t('audiobooks.libraryModal.eyebrow', { defaultValue: 'Audiobooks / On your shelves' })}
+          </span>
+          <h2>{t('audiobooks.libraryModal.title', { defaultValue: 'Your library' })}</h2>
           <p>
-            {loading
-              ? 'Reading your library…'
-              : `${books.length} ${books.length === 1 ? 'book' : 'books'}${admin ? ` · ${size(totalBytes)} on disk` : ''}`}
+            {loading ? (
+              t('audiobooks.libraryModal.reading', { defaultValue: 'Reading your library…' })
+            ) : (
+              <>
+                {t('audiobooks.libraryModal.bookCount', {
+                  count: books.length,
+                  defaultValue_one: '{{count}} book',
+                  defaultValue_other: '{{count}} books',
+                })}
+                {admin && ' · '}
+                {admin &&
+                  t('audiobooks.libraryModal.onDisk', {
+                    size: size(totalBytes),
+                    defaultValue: '{{size}} on disk',
+                  })}
+              </>
+            )}
           </p>
         </div>
         {!embedded && (
@@ -233,7 +349,9 @@ export function AudiobookLibraryPanel({
             type="button"
             className={styles.close}
             onClick={onClose}
-            aria-label="Close library"
+            aria-label={t('audiobooks.libraryModal.closeLibrary', {
+              defaultValue: 'Close library',
+            })}
           >
             ×
           </button>
@@ -250,12 +368,19 @@ export function AudiobookLibraryPanel({
                   {scanText}
                 </strong>
                 <span className={styles.root} title={root}>
-                  {root || 'Set your audiobook folder in Settings → Library'}
+                  {root ||
+                    t('audiobooks.libraryModal.setFolder', {
+                      defaultValue: 'Set your audiobook folder in Settings → Library',
+                    })}
                 </span>
                 {scan.status === 'completed' && (
                   <small>
-                    {scan.adopted || 0} added · {scan.updated || 0} refreshed · {scan.removed || 0}{' '}
-                    missing
+                    {t('audiobooks.libraryModal.scanSummary', {
+                      added: scan.adopted || 0,
+                      updated: scan.updated || 0,
+                      removed: scan.removed || 0,
+                      defaultValue: '{{added}} added · {{updated}} refreshed · {{removed}} missing',
+                    })}
                   </small>
                 )}
               </div>
@@ -266,14 +391,18 @@ export function AudiobookLibraryPanel({
                   onClick={() => void startScan()}
                   disabled={scanning || loading}
                 >
-                  {scanning ? 'Scanning…' : 'Scan folder'}
+                  {scanning
+                    ? t('audiobooks.libraryModal.scanning', { defaultValue: 'Scanning…' })
+                    : t('audiobooks.libraryModal.scanFolder', { defaultValue: 'Scan folder' })}
                 </button>
                 <Link
                   to="/automations"
                   search={{ action: 'audiobook_scan_library' }}
                   onClick={embedded ? undefined : onClose}
                 >
-                  Schedule & history ↗
+                  {t('audiobooks.libraryModal.scheduleHistory', {
+                    defaultValue: 'Schedule & history ↗',
+                  })}
                 </Link>
               </div>
             </div>
@@ -292,7 +421,7 @@ export function AudiobookLibraryPanel({
             <p className={styles.notice} role="alert">
               {loadError}{' '}
               <button type="button" onClick={() => setRevision((v) => v + 1)}>
-                Retry
+                {t('audiobooks.libraryModal.retry', { defaultValue: 'Retry' })}
               </button>
             </p>
           )}
@@ -300,20 +429,36 @@ export function AudiobookLibraryPanel({
           <div className={styles.toolbar}>
             <input
               type="search"
-              aria-label="Search library"
-              placeholder="Search title, author, narrator or series…"
+              aria-label={t('audiobooks.libraryModal.searchLibrary', {
+                defaultValue: 'Search library',
+              })}
+              placeholder={t('audiobooks.libraryModal.searchPlaceholder', {
+                defaultValue: 'Search title, author, narrator or series…',
+              })}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
             <select
-              aria-label="Sort library"
+              aria-label={t('audiobooks.libraryModal.sortLibrary', {
+                defaultValue: 'Sort library',
+              })}
               value={sort}
               onChange={(e) => setSort(e.target.value)}
             >
-              <option value="title">Title A–Z</option>
-              <option value="author">Author A–Z</option>
-              <option value="recent">Recently added</option>
-              {admin && <option value="size">Largest first</option>}
+              <option value="title">
+                {t('audiobooks.libraryModal.sortTitle', { defaultValue: 'Title A–Z' })}
+              </option>
+              <option value="author">
+                {t('audiobooks.libraryModal.sortAuthor', { defaultValue: 'Author A–Z' })}
+              </option>
+              <option value="recent">
+                {t('audiobooks.libraryModal.sortRecent', { defaultValue: 'Recently added' })}
+              </option>
+              {admin && (
+                <option value="size">
+                  {t('audiobooks.libraryModal.sortLargest', { defaultValue: 'Largest first' })}
+                </option>
+              )}
             </select>
           </div>
           {admin && (
@@ -323,44 +468,66 @@ export function AudiobookLibraryPanel({
                 aria-pressed={matchFilter === 'all'}
                 onClick={() => setMatchFilter('all')}
               >
-                All books <span>{books.length}</span>
+                {t('audiobooks.libraryModal.filterAll', { defaultValue: 'All books' })}{' '}
+                <span>{books.length}</span>
               </button>
               <button
                 type="button"
                 aria-pressed={matchFilter === 'review'}
                 onClick={() => setMatchFilter('review')}
               >
-                Needs review <span>{reviewCount}</span>
+                {t('audiobooks.libraryModal.filterReview', { defaultValue: 'Needs review' })}{' '}
+                <span>{reviewCount}</span>
               </button>
               <button
                 type="button"
                 aria-pressed={matchFilter === 'matched'}
                 onClick={() => setMatchFilter('matched')}
               >
-                Matched
+                {t('audiobooks.libraryModal.filterMatched', { defaultValue: 'Matched' })}
               </button>
               <select
-                aria-label="Filter by download origin"
+                aria-label={t('audiobooks.libraryModal.filterOrigin', {
+                  defaultValue: 'Filter by download origin',
+                })}
                 value={originFilter}
                 onChange={(e) => setOriginFilter(e.target.value)}
               >
-                <option value="all">All origins</option>
-                <option value="soulsync">SoulSync downloads</option>
-                <option value="disk">Found on disk</option>
-                <option value="unknown">Origin unknown</option>
+                <option value="all">
+                  {t('audiobooks.libraryModal.originAll', { defaultValue: 'All origins' })}
+                </option>
+                <option value="soulsync">
+                  {t('audiobooks.libraryModal.originSoulsyncDownloads', {
+                    defaultValue: 'SoulSync downloads',
+                  })}
+                </option>
+                <option value="disk">
+                  {t('audiobooks.libraryModal.originFoundOnDisk', {
+                    defaultValue: 'Found on disk',
+                  })}
+                </option>
+                <option value="unknown">
+                  {t('audiobooks.libraryModal.originUnknown', { defaultValue: 'Origin unknown' })}
+                </option>
               </select>
             </div>
           )}
           {admin && Boolean(scan.match_pending) && (
             <p className={styles.notice}>
-              {scan.match_pending} books waiting for catalogue lookup. The automation processes a
-              limited batch each run.
+              {t('audiobooks.libraryModal.pendingNotice', {
+                count: scan.match_pending,
+                defaultValue:
+                  '{{count}} books waiting for catalogue lookup. The automation processes a limited batch each run.',
+              })}
             </p>
           )}
           {admin && Boolean(scan.match_errors) && (
             <p className={styles.notice}>
-              {scan.match_errors} catalogue lookups failed. Your files are indexed; matching will
-              retry later.
+              {t('audiobooks.libraryModal.errorsNotice', {
+                count: scan.match_errors,
+                defaultValue:
+                  '{{count}} catalogue lookups failed. Your files are indexed; matching will retry later.',
+              })}
             </p>
           )}
         </>
@@ -373,23 +540,37 @@ export function AudiobookLibraryPanel({
             onSaved={() => {
               setReviewBook(null);
               setRevision((v) => v + 1);
-              setMessage('Catalogue match updated.');
+              setMessage(
+                t('audiobooks.libraryModal.matchUpdated', {
+                  defaultValue: 'Catalogue match updated.',
+                }),
+              );
             }}
           />
         ) : loading ? (
-          <p className={styles.empty}>Loading your shelves…</p>
+          <p className={styles.empty}>
+            {t('audiobooks.libraryModal.loadingShelves', { defaultValue: 'Loading your shelves…' })}
+          </p>
         ) : books.length === 0 && !loadError ? (
           <EmptyState
             className={styles.empty}
-            title="Your books belong here"
+            title={t('audiobooks.libraryModal.emptyTitle', {
+              defaultValue: 'Your books belong here',
+            })}
             description={
               admin ? (
                 <>
-                  Scan your audiobook folder to find the books you already own, including those
-                  added outside SoulSync. Your files stay where they are.
+                  {t('audiobooks.libraryModal.emptyAdmin', {
+                    defaultValue:
+                      'Scan your audiobook folder to find the books you already own, including those added outside SoulSync. Your files stay where they are.',
+                  })}
                 </>
               ) : (
-                <>Nothing on the shelves yet.</>
+                <>
+                  {t('audiobooks.libraryModal.emptyMember', {
+                    defaultValue: 'Nothing on the shelves yet.',
+                  })}
+                </>
               )
             }
           >
@@ -400,12 +581,18 @@ export function AudiobookLibraryPanel({
                 disabled={scanning}
                 onClick={() => void startScan()}
               >
-                {scanning ? 'Scanning…' : 'Scan my folder'}
+                {scanning
+                  ? t('audiobooks.libraryModal.scanning', { defaultValue: 'Scanning…' })
+                  : t('audiobooks.libraryModal.scanMyFolder', { defaultValue: 'Scan my folder' })}
               </button>
             )}
           </EmptyState>
         ) : shown.length === 0 && !loadError ? (
-          <p className={styles.empty}>No books match these filters.</p>
+          <p className={styles.empty}>
+            {t('audiobooks.libraryModal.noMatches', {
+              defaultValue: 'No books match these filters.',
+            })}
+          </p>
         ) : (
           <ul className={styles.grid}>
             {shown.map((book) => (
@@ -417,14 +604,18 @@ export function AudiobookLibraryPanel({
                     to="/audiobooks/$asin"
                     params={{ asin: matchedAsin(book) }}
                     onClick={embedded ? undefined : onClose}
-                    aria-label={`View ${book.title}`}
+                    aria-label={t('audiobooks.libraryModal.viewBook', {
+                      title: book.title,
+                      defaultValue: 'View {{title}}',
+                    })}
                   >
                     <Cover book={book} admin={admin} />
                   </Link>
                 )}
                 <h3 title={book.title}>{book.title}</h3>
                 <p className={styles.author} title={book.author}>
-                  {book.author || 'Unknown author'}
+                  {book.author ||
+                    t('audiobooks.libraryModal.unknownAuthor', { defaultValue: 'Unknown author' })}
                 </p>
                 {book.series_title && (
                   <p className={styles.series} title={book.series_title}>
@@ -451,16 +642,35 @@ export function AudiobookLibraryPanel({
                 )}
                 {admin && (
                   <details className={styles.details}>
-                    <summary>File details</summary>
+                    <summary>
+                      {t('audiobooks.libraryModal.fileDetails', { defaultValue: 'File details' })}
+                    </summary>
                     <p>
-                      {book.file_count} {book.file_count === 1 ? 'audio file' : 'audio files'}
+                      {book.file_count}{' '}
+                      {t('audiobooks.common.audioFile', {
+                        count: book.file_count,
+                        defaultValue_one: 'audio file',
+                        defaultValue_other: 'audio files',
+                      })}
                     </p>
-                    {book.narrator && <p>Narrated by {book.narrator}</p>}
+                    {book.narrator && (
+                      <p>
+                        {t('audiobooks.libraryModal.narratedByLine', {
+                          name: book.narrator,
+                          defaultValue: 'Narrated by {{name}}',
+                        })}
+                      </p>
+                    )}
                     <p className={styles.path}>{book.path}</p>
                     {book.grouping && <p>{book.grouping}</p>}
                     {book.file_paths && book.file_paths.length > 1 && (
                       <details>
-                        <summary>Show {book.file_paths.length} audio files</summary>
+                        <summary>
+                          {t('audiobooks.libraryModal.showAudioFiles', {
+                            count: book.file_paths.length,
+                            defaultValue: 'Show {{count}} audio files',
+                          })}
+                        </summary>
                         <ul className={styles.fileList}>
                           {book.file_paths.map((path) => (
                             <li key={path}>{path}</li>
@@ -470,36 +680,51 @@ export function AudiobookLibraryPanel({
                     )}
                     {book.download && (
                       <div className={styles.downloadInfo}>
-                        <strong>Downloaded by SoulSync</strong>
+                        <strong>
+                          {t('audiobooks.libraryModal.downloadedBySoulsync', {
+                            defaultValue: 'Downloaded by SoulSync',
+                          })}
+                        </strong>
                         <p>{book.download.release_title}</p>
                         <p>
                           {book.download.indexer || book.download.source}
                           {book.download.completed_at
-                            ? ` · ${new Date(book.download.completed_at * 1000).toLocaleDateString()}`
+                            ? ` · ${new Date(book.download.completed_at * 1000).toLocaleDateString(dateLocale())}`
                             : ''}
                         </p>
                       </div>
                     )}
                     <button type="button" onClick={() => setReviewBook(book)}>
-                      Change catalogue match
+                      {t('audiobooks.libraryModal.changeMatch', {
+                        defaultValue: 'Change catalogue match',
+                      })}
                     </button>
                     {confirm === book.asin ? (
                       <div className={styles.confirm}>
-                        <p>Delete this book from disk? Your recycle bin settings apply.</p>
+                        <p>
+                          {t('audiobooks.libraryModal.deleteConfirm', {
+                            defaultValue:
+                              'Delete this book from disk? Your recycle bin settings apply.',
+                          })}
+                        </p>
                         <button
                           type="button"
                           disabled={scanning || !!busy}
                           className={styles.danger}
                           onClick={() => void remove(book)}
                         >
-                          {busy === book.asin ? 'Deleting…' : 'Confirm delete'}
+                          {busy === book.asin
+                            ? t('audiobooks.libraryModal.deleting', { defaultValue: 'Deleting…' })
+                            : t('audiobooks.libraryModal.confirmDelete', {
+                                defaultValue: 'Confirm delete',
+                              })}
                         </button>
                         <button
                           type="button"
                           disabled={scanning || !!busy}
                           onClick={() => setConfirm('')}
                         >
-                          Keep book
+                          {t('audiobooks.libraryModal.keepBook', { defaultValue: 'Keep book' })}
                         </button>
                       </div>
                     ) : (
@@ -509,7 +734,9 @@ export function AudiobookLibraryPanel({
                         disabled={scanning || !!busy}
                         onClick={() => setConfirm(book.asin)}
                       >
-                        Delete from disk
+                        {t('audiobooks.libraryModal.deleteFromDisk', {
+                          defaultValue: 'Delete from disk',
+                        })}
                       </button>
                     )}
                   </details>
@@ -524,8 +751,12 @@ export function AudiobookLibraryPanel({
 }
 
 export function AudiobookLibraryModal({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   return (
-    <AudiobookOverlay onClose={onClose} label="Your audiobook library">
+    <AudiobookOverlay
+      onClose={onClose}
+      label={t('audiobooks.libraryModal.modalLabel', { defaultValue: 'Your audiobook library' })}
+    >
       <AudiobookLibraryPanel onClose={onClose} />
     </AudiobookOverlay>
   );

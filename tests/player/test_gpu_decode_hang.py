@@ -64,7 +64,8 @@ def test_the_stream_converter_stops_a_refused_gpu_decode(monkeypatch):
     data = run._prime()
     assert data == b""
     assert time.monotonic() - started < 10
-    assert proc.poll() is not None
+    # windows takes a moment to end what was killed. never killed, it runs 60 s
+    assert proc.wait(timeout=10) is not None
     err_file.close()
 
 
