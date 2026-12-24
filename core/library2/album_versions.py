@@ -8,6 +8,14 @@ from where they already live:
 - the primary metadata source: the artist's releases with the same title
   ("Good Time", "Good Time (Deluxe)"), from one artist-albums call.
 
+#2978: the artist can be the part that is wrong (a soundtrack under whoever
+sings first, a shared release under half its credit), and then neither the
+artist's releases nor a search held to the artist has the right one. so where
+the artist has none, the releases the album's own songs are on are listed (an
+isrc needs no artist and no title), and the others of the title; a search
+lists the artist's releases first and everybody else's after them, each with
+whose it is. picking one of somebody else's files the album under them.
+
 switching is not a new path. it is the manual album match the Matched via
 chips already do (#758): the release id is set and pinned, so the tracklist,
 completeness, track-number repair and reorganize all read the picked edition.
@@ -31,7 +39,7 @@ import re
 import threading
 import time
 from contextlib import closing
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from utils.logging_config import get_logger
 
@@ -39,6 +47,10 @@ logger = get_logger("library2.album_versions")
 
 CACHE_TTL_SECONDS = 3600
 _CACHE_MAX = 256
+#: how many of the album's songs are looked up to find the release they are on
+SONGS_ASKED = 3
+#: releases of somebody else a title search may add to the list
+OTHERS_LISTED = 10
 _cache: Dict[tuple, tuple] = {}
 _cache_lock = threading.Lock()
 
@@ -112,17 +124,28 @@ def _same_artist(item: Any, artist_name: str) -> bool:
     if not names:
         return True  # nothing to compare: the search was already by artist
     # a credit string is split into its people: "drake feat. wizkid" is drake,
-    # "drake bell" is not
-    parts = [normalize_title(p) for n in names for p in (n, *_CREDIT_SPLIT.split(n))]
-    return want in parts
+    # "drake bell" is not. an album filed under a whole credit ("a & b") is
+    # the release that names them all, one by one
+    parts = {normalize_title(p) for n in names for p in (n, *_CREDIT_SPLIT.split(n))}
+    people = {normalize_title(p) for p in _CREDIT_SPLIT.split(artist_name)} - {""}
+    return want in parts or (len(people) > 1 and people <= parts)
 
 
 _CREDIT_SPLIT = re.compile(
     r"\s*(?:,|&|;|/|\+|\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b|\bx\b|\band\b)\s*", re.IGNORECASE)
 
 
-def version_row(source: str, item: Any, current_ids: Dict[str, str]) -> Optional[Dict[str, Any]]:
-    """one provider release as a picker row."""
+def _by(item: Any, artist_name: str) -> Optional[str]:
+    """whose release it is, when it isn't the album's artist's"""
+    names = list(dict.fromkeys(_artist_names(item)))
+    return ", ".join(names) if names and not _same_artist(item, artist_name) else None
+
+
+def version_row(source: str, item: Any, current_ids: Dict[str, str], *,
+                artist_name: str = "", songs: int = 0) -> Optional[Dict[str, Any]]:
+    """one provider release as a picker row. ``by``: whose it is, None for the
+    album's own artist. ``songs``: how many of the album's songs looked up by
+    isrc are on it."""
     release_id = _attr(item, "id", "album_id")
     if not release_id:
         return None
@@ -147,7 +170,24 @@ def version_row(source: str, item: Any, current_ids: Dict[str, str]) -> Optional
         "album_type": _attr(item, "album_type", default=None),
         "image_url": _attr(item, "image_url", default=None),
         "current": str(current_ids.get(source) or "") == str(release_id),
+        "by": _by(item, artist_name) if artist_name else None,
+        "songs": int(songs),
     }
+
+
+def _song_codes(conn: Any, album_id: int) -> List[str]:
+    """isrcs of the album's songs, those with a file first"""
+    from core.discovery.isrc_match import clean_isrc
+    codes: List[str] = []
+    for row in conn.execute(
+            "SELECT t.isrc FROM lib2_tracks t WHERE t.album_id=? AND COALESCE(t.isrc,'')<>''"
+            " ORDER BY EXISTS(SELECT 1 FROM lib2_track_files f WHERE f.track_id=t.id"
+            "  AND COALESCE(f.file_state,'active')='active') DESC,"
+            " COALESCE(t.disc_number,1), t.track_number, t.id", (int(album_id),)):
+        code = clean_isrc(row[0])
+        if code and code not in codes:
+            codes.append(code)
+    return codes[:SONGS_ASKED]
 
 
 def album_facts(conn: Any, album_id: int) -> Optional[Dict[str, Any]]:
@@ -185,6 +225,7 @@ def album_facts(conn: Any, album_id: int) -> Optional[Dict[str, Any]]:
                              if "musicbrainz_release_group_id" in keys else None) or None,
         "track_count": track_count,
         "pinned": pinned,
+        "song_codes": _song_codes(conn, album_id),
     }
 
 
@@ -210,15 +251,35 @@ def fetch_release_group_id(release_id: str) -> Optional[str]:
 def fetch_artist_albums(source: str, artist_id: str, artist_name: str) -> Optional[list]:
     from core.metadata.album_tracks import get_artist_albums_for_source
     return get_artist_albums_for_source(source, artist_id, artist_name,
-                                        album_type="album,single", limit=50)
+                                        album_type="album,single", limit=200)
 
 
-def search_source_albums(source: str, query: str) -> Optional[list]:
+def search_source_albums(source: str, artist: str, text: str) -> Optional[list]:
+    """the source's releases for ``text``: ``artist``'s, or anybody's when it
+    is empty"""
     from core.metadata.registry import get_client_for_source
     client = get_client_for_source(source)
     if client is None or not hasattr(client, "search_albums"):
         return None
+    if source == "musicbrainz":
+        if artist:
+            # musicbrainz reads "artist - title" as a structured query
+            return client.search_albums(f"{artist} - {text}", limit=20) or []
+        # the text is a title, or has an artist in it too ("queen jazz")
+        return client.search_releases_by_title(text, limit=20) or client.search_albums(text, limit=20) or []
+    query = f"{artist} {text}".strip()
+    if source == "spotify":
+        # never another source's releases: their ids would be pinned as
+        # spotify's. without an account it finds albums through their artist
+        return client.search_albums(query, limit=20, allow_fallback=False, artist=artist, album=text) or []
     return client.search_albums(query, limit=20) or []
+
+
+def fetch_song_releases(source: str, isrc: str) -> Optional[list]:
+    """the source's releases the song of this isrc is on"""
+    from core.discovery.isrc_match import releases_with
+    from core.metadata.registry import get_client_for_source
+    return releases_with(isrc, source, get_client_for_source(source))
 
 
 def primary_source() -> str:
@@ -239,6 +300,54 @@ def _sort(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(rows, key=lambda r: (not r["current"], r["date"] or "9999", r["track_count"] or 9999))
 
 
+def _elsewhere(source: str, facts: Dict[str, Any], song_releases: Callable[[str, str], Optional[list]],
+               search: Callable[[str, str, str], Optional[list]]) -> List[Dict[str, Any]]:
+    """the album's versions found without its artist (#2978), as picker rows:
+    first the releases its own songs are on (one song alone is on any number
+    of compilations, so that one's title has to agree; two songs need no
+    title), then others of the title. those of the people the songs named,
+    when they named any: a "Greatest Hits" has many owners"""
+    title, artist = facts["title"], facts["artist_name"]
+    plain = " ".join(re.sub(r"[\(\[].*?[\)\]]", " ", title).split()) or title
+    held: Dict[str, list] = {}
+
+    def asked(key: tuple, fetch: Callable[[], Any]) -> list:
+        # nothing found is not kept: some clients answer that when they are down
+        try:
+            return _cached((*key, source), lambda: fetch() or None) or []
+        except Exception as exc:  # noqa: BLE001 - the other way of finding it may answer
+            logger.debug("%s didn't answer for %s: %s", source, key, exc)
+            return []
+
+    def named(item: Any) -> bool:
+        return same_title(title, _attr(item, "name", "title", default=""))
+
+    for code in facts["song_codes"]:
+        items = asked(("song", code), lambda code=code: song_releases(source, code))
+        for release_id, item in {str(_attr(i, "id", "album_id")): i for i in items}.items():
+            held.setdefault(release_id, [item, 0])[1] += 1
+        if source == "musicbrainz" and any(named(item) for item in items):
+            break  # up to three calls a song, at one a second
+
+    rows = {key: (item, songs) for key, (item, songs) in sorted(
+        held.items(), key=lambda hit: (not named(hit[1][0]), -hit[1][1])) if songs > 1 or named(item)}
+    people = [name for item, _songs in rows.values() for name in _artist_names(item)]
+    others = [item for item in asked(("title", plain.casefold()), lambda: search(source, "", plain))
+              if named(item) and (not people or any(_same_artist(item, name) for name in people))]
+    for item in others[:OTHERS_LISTED]:
+        rows.setdefault(str(_attr(item, "id", "album_id")), (item, 0))
+    listed = [version_row(source, item, facts["release_ids"], artist_name=artist, songs=songs)
+              for item, songs in rows.values()]
+    return sorted([row for row in listed if row], key=lambda row: not row["current"])
+
+
+def _list_elsewhere(group: Dict[str, Any], facts: Dict[str, Any], *providers: Any) -> None:
+    group["versions"] = _elsewhere(group["source"], facts, *providers)
+    if group["versions"] and all(row["by"] for row in group["versions"]):
+        group["hint"] = (f"Nothing of this title by {facts['artist_name']}. "
+                         "These have your songs on them or the same title.")
+
+
 def list_versions(
     database: Any,
     album_id: int,
@@ -247,11 +356,14 @@ def list_versions(
     editions: Callable[[str, str], Optional[list]] = None,
     group_of: Callable[[str], Optional[str]] = None,
     artist_albums: Callable[[str, str, str], Optional[list]] = None,
+    song_releases: Callable[[str, str], Optional[list]] = None,
+    search: Callable[[str, str, str], Optional[list]] = None,
 ) -> Optional[Dict[str, Any]]:
     """the album's other versions, grouped by source. None when the album is gone."""
     editions = editions or fetch_release_group_editions
     group_of = group_of or fetch_release_group_id
     artist_albums = artist_albums or fetch_artist_albums
+    elsewhere = (song_releases or fetch_song_releases, search or search_source_albums)
     with closing(database._get_connection()) as conn:
         facts = album_facts(conn, album_id)
     if facts is None:
@@ -273,7 +385,9 @@ def list_versions(
         rows = [version_row("musicbrainz", item, current) for item in (found or [])]
         mb["versions"] = _sort([r for r in rows if r])
     else:
-        mb["note"] = "No MusicBrainz release group is known for this album yet"
+        _list_elsewhere(mb, facts, *elsewhere)
+        if not mb["versions"]:
+            mb["note"] = "No MusicBrainz release group is known for this album yet"
     groups.append(mb)
 
     # the primary source: same title by the same artist
@@ -290,6 +404,8 @@ def list_versions(
         rows = [version_row(primary, item, current) for item in (found or [])
                 if same_title(facts["title"], _attr(item, "name", "title", default=""))]
         group["versions"] = _sort([r for r in rows if r])
+        if not group["versions"] and "error" not in group:
+            _list_elsewhere(group, facts, *elsewhere)
         groups.insert(0, group)
 
     return {"album": {k: facts[k] for k in ("id", "title", "artist_name", "track_count",
@@ -303,12 +419,12 @@ def search_versions(
     query: str,
     *,
     source: Optional[str] = None,
-    search: Callable[[str, str], Optional[list]] = None,
+    search: Callable[[str, str, str], Optional[list]] = None,
     lookup_link: Callable[[str], Optional[Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """a typed search for a version the lists don't have, kept to this artist.
-    a pasted release link or mbid is looked up by id instead (#2203), and not
-    held to the artist: the user named the release outright."""
+    """a typed search for a version the lists don't have: this artist's
+    releases first, then everybody else's with whose they are (#2978). a
+    pasted release link or mbid is looked up by id instead (#2203)."""
     search = search or search_source_albums
     with closing(database._get_connection()) as conn:
         facts = album_facts(conn, album_id)
@@ -323,7 +439,8 @@ def search_versions(
     if linked is not None:
         name = linked["source"]
         group = {"source": name, "label": "MusicBrainz" if name == "musicbrainz" else _source_label(name),
-                 "versions": [r for r in (version_row(name, item, current) for item in linked["albums"]) if r]}
+                 "versions": [r for r in (version_row(name, item, current, artist_name=artist)
+                                          for item in linked["albums"]) if r]}
         if linked["message"]:
             group["note"] = linked["message"]
         return {"groups": [group]}
@@ -331,19 +448,40 @@ def search_versions(
     sources = [s for s in dict.fromkeys([primary, "musicbrainz"]) if s]
     groups = []
     for name in sources:
-        # musicbrainz reads "artist - title" as a structured query
-        q = f"{artist} - {text}" if name == "musicbrainz" else f"{artist} {text}"
         group = {"source": name, "label": "MusicBrainz" if name == "musicbrainz" else _source_label(name),
                  "versions": []}
-        try:
-            found = search(name, q) or []
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("%s version search failed: %s", name, exc)
-            found, group["error"] = [], f"{group['label']} search failed"
-        rows = [version_row(name, item, current) for item in found if _same_artist(item, artist)]
-        group["versions"] = [r for r in rows if r]
+        found: Dict[str, Dict[str, Any]] = {}
+        for who in dict.fromkeys((artist, "")):
+            try:
+                items = search(name, who, text) or []
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("%s version search failed: %s", name, exc)
+                group["error"] = f"{group['label']} search failed"
+                continue
+            for row in (version_row(name, item, current, artist_name=artist) for item in items):
+                if row:
+                    found.setdefault(row["id"], row)
+        if found:
+            group.pop("error", None)
+        group["versions"] = sorted(found.values(), key=lambda row: bool(row["by"]))
         groups.append(group)
     return {"groups": groups}
+
+
+def _release_facts(source: str, release_id: str,
+                   fetch: Optional[Callable[[str, str], Optional[Dict[str, Any]]]] = None) -> Dict[str, Any]:
+    """what the source says of one release, {} when it doesn't answer"""
+    try:
+        return _cached(("facts", source, release_id),
+                       lambda: (fetch or fetch_release_facts)(source, release_id) or None) or {}
+    except Exception as exc:  # noqa: BLE001 - the switch stands without them
+        logger.debug("no facts for %s release %s: %s", source, release_id, exc)
+        return {}
+
+
+def _joins_another(candidates: Iterable[Dict[str, Any]]) -> bool:
+    """the release is here already under its own artist"""
+    return any(candidate["artist"] for candidate in candidates)
 
 
 def preview_version(
@@ -354,17 +492,20 @@ def preview_version(
     *,
     title: Optional[str] = None,
     tracklist: Callable[[str, str], List[Dict[str, Any]]] = None,
+    release_facts: Callable[[str, str], Optional[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """what switching would change: the track count, how the files on disk line
-    up against the new tracklist, whether another album holds the release, and
-    which albums of this artist it would merge with (#2178). ``title`` is the
-    version's title, from the list the picker showed.
+    up against the new tracklist, whether another album holds the release,
+    which albums it would merge with (#2178), and the artist the album goes to
+    when the release isn't its artist's (``moves_to``, ``by`` names them all;
+    #2978). ``title`` is the version's title, from the list the picker showed.
 
     the version the album already points at previews too: applying it puts
     the edition's title, type and date on the row, and merges a split."""
     from core.imports.reassign_album import build_reassign_plan
     from core.imports.reassign_service import local_album_tracks, target_tracks
     from core.library2.match_status import provider_id_owner
+    from core.library2.release_artist_repair import owner_of_pick
     from core.metadata.canonical_version import CANONICAL_ALBUM_SOURCES
 
     source = str(source or "").strip().lower()
@@ -374,6 +515,7 @@ def preview_version(
     if not release_id:
         return {"success": False, "error": "Pick a version first"}
     tracklist = tracklist or target_tracks
+    artists = _release_facts(source, release_id, release_facts).get("artists") or []
     with closing(database._get_connection()) as conn:
         facts = album_facts(conn, album_id)
         if facts is None:
@@ -383,7 +525,8 @@ def preview_version(
         if owner is not None and int(owner) != int(album_id):
             other = conn.execute("SELECT title FROM lib2_albums WHERE id=?", (int(owner),)).fetchone()
             held_by = {"id": int(owner), "title": other[0] if other else ""}
-        merge_with = merge_candidates(conn, album_id, source, release_id, title=title)
+        merge_with = merge_candidates(conn, album_id, source, release_id, title=title, artists=artists)
+        goes_to = None if _joins_another(merge_with) else owner_of_pick(conn, album_id, source, artists)
     already_current = facts["release_ids"].get(source) == release_id
     targets = tracklist(source, release_id) or []
     if not targets:
@@ -413,6 +556,8 @@ def preview_version(
         "held_by": held_by,
         "already_current": already_current,
         "merge_with": merge_with,
+        "by": ", ".join(_artist_names({"artists": artists})) if goes_to else None,
+        "moves_to": goes_to["name"] if goes_to else None,
     }
 
 
@@ -424,9 +569,26 @@ def _owned_files(conn: Any, album_id: int) -> int:
     return int(row[0] or 0) if row else 0
 
 
+def _credited_rows(conn: Any, source: str, artists: Iterable[Any]) -> List[int]:
+    """the library's artists a release is credited to, their other names with them"""
+    from core.library2.artist_aliases import resolve_alias_group
+    from core.library2.autolink import _find_or_create_artist
+    rows: List[int] = []
+    for artist in artists or ():
+        known = artist if isinstance(artist, dict) else {"name": artist}
+        name = str(known.get("name") or "").strip()
+        found = _find_or_create_artist(conn, name, create=False, spotify_id=known.get("id") or None,
+                                       source=source) if name else None
+        if found is not None:
+            rows.extend(resolve_alias_group(conn, int(found)) or [int(found)])
+    return rows
+
+
 def merge_candidates(conn: Any, album_id: int, source: str, release_id: str, *,
-                     title: Optional[str] = None) -> List[Dict[str, Any]]:
-    """albums of this album's artist that are the picked edition too (#2178).
+                     title: Optional[str] = None, artists: Iterable[Any] = ()) -> List[Dict[str, Any]]:
+    """albums that are the picked edition too (#2178), of this album's artist
+    and of the ``artists`` the edition is credited to (#2978: one release
+    filed once per name in its credit).
 
     - the album that already holds the release id, when it is by the same
       artist. switching used to move the id over, so the files stayed split
@@ -436,14 +598,20 @@ def merge_candidates(conn: Any, album_id: int, source: str, release_id: str, *,
       release ("Views" next to "Views (Deluxe)") is left alone: two editions
       kept apart on purpose look exactly like that.
 
+    - the album that holds the release id under somebody it is not credited
+      to, when that id is no guess (``release_credit.album_of_release``): an id
+      a search by title left on a stranger's album says nothing.
+
     ``holds`` says which one already is the edition: that one stays and the
-    other folds into it. ``locked`` (#2046): a reviewed album isn't merged
-    away from another album's page.
+    other folds into it. so does one of another artist, ``artist`` names them:
+    this album is the one filed wrong. ``locked`` (#2046): a reviewed album
+    isn't merged away from another album's page.
     """
     from core.library2 import locks
     from core.library2.editions import album_release_ids
     from core.library2.match_status import provider_id_owner
     from core.library2.provider_ids import provider_only
+    from core.library2.release_credit import album_of_release
 
     here = conn.execute("SELECT id, primary_artist_id, title FROM lib2_albums WHERE id=?",
                         (int(album_id),)).fetchone()
@@ -451,19 +619,27 @@ def merge_candidates(conn: Any, album_id: int, source: str, release_id: str, *,
         return []
     titles = [t for t in (title, here["title"]) if str(t or "").strip()]
     owner = provider_id_owner(conn, "album", source, release_id)
+    mine = int(here["primary_artist_id"])
+    whose = {mine, *_credited_rows(conn, source, artists)}
+    known = next((found for t in titles if (found := album_of_release(conn, source, release_id, t))), None)
+    marks = ",".join("?" for _ in whose)
     out: List[Dict[str, Any]] = []
     for row in conn.execute(
-            "SELECT * FROM lib2_albums WHERE primary_artist_id=? AND id<>? ORDER BY id",
-            (int(here["primary_artist_id"]), int(album_id))).fetchall():
+            "SELECT al.*, ar.name AS artist_name FROM lib2_albums al"
+            " JOIN lib2_artists ar ON ar.id = al.primary_artist_id"
+            f" WHERE (al.primary_artist_id IN ({marks}) OR al.id=?) AND al.id<>? ORDER BY al.id",
+            (*whose, known, int(album_id))).fetchall():
         holds = owner is not None and int(owner) == int(row["id"])
-        if not holds:
+        theirs = int(row["primary_artist_id"]) != mine
+        if not holds or theirs:
             if not any(same_title(row["title"], t) for t in titles):
                 continue
-            if provider_only(album_release_ids(row)).get(source):
-                continue
+        if not holds and provider_only(album_release_ids(row)).get(source):
+            continue
         out.append({
             "id": int(row["id"]),
             "title": row["title"] or "",
+            "artist": (row["artist_name"] or "") if theirs else None,
             "holds": holds,
             "owned_count": _owned_files(conn, int(row["id"])),
             "track_count": int(row["track_count"] or 0) or None,
@@ -496,6 +672,14 @@ def _twin_track(track: Dict[str, Any], kept: List[Dict[str, Any]], album_title: 
             return row
     named = [row for row in named if not said[row["id"]]]
     return named[0] if len(named) == 1 else None
+
+
+def _recount(conn: Any, *artist_ids: Any) -> None:
+    """the artists' album and track counts are counted again"""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
+                    " AND name='lib2_artist_rollup'").fetchone():
+        conn.executemany("UPDATE lib2_artist_rollup SET computed_at=0 WHERE artist_id=?",
+                         [(artist,) for artist in dict.fromkeys(artist_ids)])
 
 
 def merge_album_into(conn: Any, keep_id: int, other_id: int) -> Dict[str, int]:
@@ -594,10 +778,7 @@ def merge_album_into(conn: Any, keep_id: int, other_id: int) -> Dict[str, int]:
                    (keep_id, keep_id))
     for profile in sorted(profiles):
         recompute_wanted_for_entity(conn, "album", keep_id, profile_id=profile)
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
-                    " AND name='lib2_artist_rollup'").fetchone():
-        cursor.execute("UPDATE lib2_artist_rollup SET computed_at=0 WHERE artist_id=?",
-                       (keep["primary_artist_id"],))
+    _recount(conn, keep["primary_artist_id"], other["primary_artist_id"])
     logger.info("Album %s merged into %s from Other versions: %s", other_id, keep_id, stats)
     return stats
 
@@ -692,6 +873,35 @@ def fetch_release_facts(source: str, release_id: str) -> Optional[Dict[str, Any]
             "artists": info.get("artists") or []}
 
 
+def _file_under_its_artist(conn: Any, album_id: int, source: str, artists: Iterable[Any]) -> tuple:
+    """after a pick: the album goes to the release's artist when it is filed
+    under somebody else (#2978), and its files wait for the findings-only
+    Re-tag and Reorganize run, as after the repair's own moves. answers
+    ``(album, their name)``, the name None when it stayed. another album than
+    before: that artist had the release already. does not commit"""
+    from core.library2.catalogue_identity import resolve_native_id
+    from core.library2.release_artist_repair import file_under, owner_of_pick
+    from core.library2.various_artists_guard import queue_findings_followup
+    owner = owner_of_pick(conn, album_id, source, artists)
+    if owner is None:
+        return album_id, None
+
+    def filed(album: int) -> tuple:
+        return tuple(conn.execute(
+            "SELECT ar.id, ar.name FROM lib2_albums al JOIN lib2_artists ar"
+            " ON ar.id=al.primary_artist_id WHERE al.id=?", (album,)).fetchone() or (None, None))
+
+    before, _name = filed(album_id)
+    track_ids = file_under(conn, [album_id], owner)
+    album_id = resolve_native_id(conn, "album", album_id)
+    after, name = filed(album_id)
+    if after in (None, before):
+        raise ValueError(f"The album couldn't be filed under {owner['name']}")
+    queue_findings_followup(conn, track_ids, reason="release_back_under_album_artist")
+    _recount(conn, before, after)
+    return album_id, name
+
+
 def apply_version(database: Any, album_id: int, source: str, release_id: str, *,
                   actor: str, version: Optional[Dict[str, Any]] = None,
                   merge_album_id: Any = None,
@@ -704,39 +914,52 @@ def apply_version(database: Any, album_id: int, source: str, release_id: str, *,
     ``version`` is the row the picker showed (title, date, album_type,
     track_count); without one the source is asked. ``merge_album_id`` is one
     of :func:`merge_candidates`: the album that already is the edition keeps
-    it and the other folds in. answers ``album_id``, the album left standing.
+    it and the other folds in. answers ``album_id``, the album left standing,
+    and ``filed_under``: the artist it moved to, None when it stayed (#2978).
     """
+    from core.library2.artist_aliases import resolve_alias_group
     from core.library2.match_status import apply_manual_match
+    from core.library2.release_artist_repair import performer_stays
     from core.metadata.canonical_version import CANONICAL_ALBUM_SOURCES
 
     source = str(source or "").strip().lower()
     release_id = str(release_id or "").strip()
     if source not in CANONICAL_ALBUM_SOURCES or not release_id:
         return {"success": False, "error": "Pick a version from the list"}
+    said = _release_facts(source, release_id, release_facts)
+    artists = said.get("artists") or []
     facts = {k: (version or {}).get(k) for k in ("title", "date", "album_type", "track_count")}
     if not any(facts.values()):
-        try:
-            facts = (release_facts or fetch_release_facts)(source, release_id) or {}
-        except Exception as exc:  # noqa: BLE001 - the switch stands without them
-            logger.debug("no facts for %s release %s: %s", source, release_id, exc)
-            facts = {}
+        facts = said
     keep, merged = int(album_id), None
     conn = database._get_connection()
     try:
         if conn.execute("SELECT 1 FROM lib2_albums WHERE id=?", (keep,)).fetchone() is None:
             return {"success": False, "error": "That album is gone"}
+        candidates = merge_candidates(conn, keep, source, release_id, title=facts.get("title"), artists=artists)
         if merge_album_id not in (None, ""):
-            candidates = merge_candidates(conn, keep, source, release_id, title=facts.get("title"))
             pick = next((c for c in candidates if str(c["id"]) == str(merge_album_id)), None)
             if pick is None:
                 return {"success": False, "error": "That album isn't this version, so it can't be merged here"}
             if pick["locked"]:
                 return {"success": False,
                         "error": f"{pick['title'] or 'That album'} is locked. Unlock it to merge"}
-            keep, merged = (pick["id"], keep) if pick["holds"] else (keep, pick["id"])
+            keep, merged = (pick["id"], keep) if pick["holds"] or pick["artist"] else (keep, pick["id"])
+            if pick["artist"]:
+                # this album was somebody else's: they keep their songs on it
+                filed = conn.execute(
+                    "SELECT ar.id, ar.name FROM lib2_albums al JOIN lib2_artists ar"
+                    " ON ar.id=al.primary_artist_id WHERE al.id=?", (merged,)).fetchone()
+                performer_stays(conn, merged, resolve_alias_group(conn, int(filed["id"])) or [int(filed["id"])],
+                                filed["name"] or "")
         apply_manual_match(conn, "album", keep, source, release_id, actor=actor)
         stats = merge_album_into(conn, keep, merged) if merged is not None else {}
         stamped = stamp_version(conn, keep, source, facts)
+        # a switch past an album of the release's own artist leaves both where
+        # they are: moving would make them one, and that was not picked
+        filed_under = None
+        if merged is not None or not _joins_another(candidates):
+            keep, filed_under = _file_under_its_artist(conn, keep, source, artists)
         conn.commit()
     except (LookupError, ValueError) as exc:
         conn.rollback()
@@ -744,7 +967,7 @@ def apply_version(database: Any, album_id: int, source: str, release_id: str, *,
     finally:
         conn.close()
     return {"success": True, "source": source, "release_id": release_id, "album_id": keep,
-            "merged_album_id": merged, "stamped": stamped, **stats}
+            "merged_album_id": merged, "filed_under": filed_under, "stamped": stamped, **stats}
 
 
 __all__ = [

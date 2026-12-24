@@ -3179,6 +3179,7 @@ button.statusWarn:disabled {
 /* --- manual match modal --- */
 .matchSearchRow {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
 }
@@ -3192,6 +3193,17 @@ button.statusWarn:disabled {
   flex-direction: column;
   gap: 10px;
   padding-right: 5px;
+}
+
+/* one part of a result list: as tall as it is, the list around it scrolls */
+.resultGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.resultGroup + .resultGroup {
+  margin-top: 12px;
 }
 
 .matchResultRow {

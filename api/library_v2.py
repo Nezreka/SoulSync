@@ -3526,7 +3526,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @_route("/api/library/v2/albums/<int:album_id>/versions")
     def lib2_album_versions(album_id):
         """#2145: the album's other versions (musicbrainz release group + the
-        primary source's same-title releases). ``?q=`` searches this artist."""
+        primary source's same-title releases). ``?q=`` searches: this artist's
+        releases first, then everybody else's (#2978)."""
         from core.library2 import album_versions
         query = request.args.get("q")
         if query is not None:
@@ -3550,7 +3551,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_album_version_apply(album_id):
         """Point the album at the picked version: the manual album match (#758).
         #2178: ``version`` (the picked row) puts its title, type and date on
-        the album; ``merge_album_id`` merges an album that is the same edition."""
+        the album; ``merge_album_id`` merges an album that is the same edition.
+        #2978: a release that isn't the album's artist's files the album under
+        its own (``filed_under``)."""
         from core.library2.album_versions import apply_version
         body = request.get_json(silent=True) or {}
         version = body.get("version") if isinstance(body.get("version"), dict) else None

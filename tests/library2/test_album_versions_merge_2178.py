@@ -237,7 +237,9 @@ def test_a_locked_album_is_not_merged_away(imported_conn, legacy_db):
 
 def test_routes_preview_and_apply_a_merge(api, monkeypatch):  # noqa: F811
     client, db, ids = api
-    monkeypatch.setattr(album_versions, "fetch_release_facts", lambda *_a: pytest.fail("version sent"))
+    # asked for whose release it is (#2978). its words are the picked row's
+    monkeypatch.setattr(album_versions, "fetch_release_facts",
+                        lambda *_a: {"title": "Another spelling", "artists": [{"name": "Drake"}]})
     monkeypatch.setattr("core.imports.reassign_service.target_tracks",
                         lambda *_a: [{"id": "t1", "name": "One Dance", "track_number": 1}])
     monkeypatch.setattr("core.library2.provider_credits.schedule_match_credits",

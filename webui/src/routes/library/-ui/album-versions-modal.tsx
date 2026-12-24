@@ -29,10 +29,15 @@ import { LibraryToolDialog } from './tool-dialog';
  * through the manual album match, after a preview and a confirm.
  */
 
-/** "17 tracks · 2008 · US · CD · Arista Nashville · deluxe" */
+const trackCount = (n: number) => `${n} ${n === 1 ? 'track' : 'tracks'}`;
+
+/** "17 tracks · 2008 · US · CD · Arista Nashville · deluxe", with whose it is
+ *  in front when it isn't this album's artist's (#2978) */
 export function versionFacts(v: LibraryV2AlbumVersion): string {
   return [
-    v.track_count ? `${v.track_count} tracks` : 'track count unknown',
+    v.by ? `by ${v.by}` : null,
+    v.songs ? `has ${v.songs} of your songs` : null,
+    v.track_count ? trackCount(v.track_count) : 'track count unknown',
     v.date || (v.year ? String(v.year) : null),
     v.country,
     v.format,
@@ -47,10 +52,12 @@ export function versionFacts(v: LibraryV2AlbumVersion): string {
 /** What switching changes, in one line. */
 export function describeVersionPreview(p: LibraryV2AlbumVersionPreview): string {
   const before = p.track_count_before
-    ? `${p.track_count_before} tracks now`
+    ? `${trackCount(p.track_count_before)} now`
     : 'tracklist unknown now';
   const counts = `${before}, ${p.track_count_after} on this version.`;
   if (!p.owned_count) return `${counts} You don't have files for this album yet.`;
+  if (p.owned_count === 1)
+    return `${counts} Your file ${p.unmapped_count ? 'has no place on it' : 'has a place on it'}.`;
   if (!p.unmapped_count) return `${counts} All ${p.owned_count} of your files have a place on it.`;
   return `${counts} ${p.mapped_count} of your ${p.owned_count} files have a place on it, ${p.unmapped_count} don't.`;
 }
@@ -65,14 +72,17 @@ function VersionGroup({
   onPick: (v: LibraryV2AlbumVersion) => void;
 }) {
   return (
-    <section className={styles.matchResults} aria-label={`${group.label} versions`}>
+    <section className={styles.resultGroup} aria-label={`${group.label} versions`}>
       <div className={styles.currentMatchEyebrow}>
         {group.label}
         {group.versions.length ? ` · ${group.versions.length}` : ''}
       </div>
       {group.error ? <div className={styles.searchError}>{group.error}</div> : null}
+      {group.hint ? <div className={styles.matchResultExtra}>{group.hint}</div> : null}
       {!group.error && !group.versions.length ? (
-        <div className={styles.inlineLoading}>{group.note || 'No other versions found here.'}</div>
+        <div className={styles.matchResultExtra}>
+          {group.note || 'No other versions found here.'}
+        </div>
       ) : null}
       {group.versions.map((v) => (
         <div
@@ -130,11 +140,26 @@ export function describeEditionOutcome(r: EditionRetagOutcome): string {
 /** #2178: what a merge with one album does, in one line. */
 export function describeMerge(albumTitle: string, c: LibraryV2AlbumMergeCandidate): string {
   const files = `${c.owned_count} ${c.owned_count === 1 ? 'file' : 'files'}`;
-  if (c.locked)
-    return `${c.title} is this version too (${files}). It's locked, unlock it to merge.`;
-  return c.holds
-    ? `${c.title} already is this version (${files}). Merging moves this album's tracks into it.`
-    : `${c.title} is this version too (${files}). Merging moves its tracks into ${albumTitle}.`;
+  const name = mergeName(c);
+  if (c.locked) return `${name} is this version too (${files}). It's locked, unlock it to merge.`;
+  if (c.holds)
+    return `${name} already is this version (${files}). Merging moves this album's tracks into it.`;
+  return c.artist
+    ? `${name} is this version too (${files}). Merging moves this album's tracks into it.`
+    : `${name} is this version too (${files}). Merging moves its tracks into ${albumTitle}.`;
+}
+
+/** #2978: with the artist, when it is another one's */
+function mergeName(c: LibraryV2AlbumMergeCandidate): string {
+  return c.artist ? `${c.title} by ${c.artist}` : c.title;
+}
+
+/** #2978: the album goes to the artist the picked version is by. */
+export function describeMove(p: LibraryV2AlbumVersionPreview): string | null {
+  if (!p.moves_to) return null;
+  return p.by && p.by !== p.moves_to
+    ? `This version is by ${p.by}. The album moves to ${p.moves_to}.`
+    : `This version is by ${p.moves_to}. The album moves there.`;
 }
 
 export function AlbumVersionsModal({
@@ -148,7 +173,8 @@ export function AlbumVersionsModal({
   albumTitle: string;
   artistName: string;
   onClose: () => void;
-  /** #2178: this album was merged into `keptId` and is gone */
+  /** #2178: this album was merged into `keptId` and is gone. #2978: also when
+   *  its new artist had a piece of it already */
   onMerged?: (keptId: number) => void;
 }) {
   const queryClient = useQueryClient();
@@ -203,9 +229,12 @@ export function AlbumVersionsModal({
       switching
         ? `Point ${albumTitle} at ${picked.title} (${versionFacts(picked)}) and write it into ${files}?`
         : `Write ${picked.title} into ${files}?`,
+      (preview.data && describeMove(preview.data)) || '',
       "Track numbers, disc count, date and release tags change as listed. Files that can't be placed stay as they are.",
       'You can undo the tags here or from Tools, Filled tags.',
-    ].join(' ');
+    ]
+      .filter(Boolean)
+      .join(' ');
     const ok = window.showConfirmDialog
       ? await window.showConfirmDialog({
           title: switching ? 'Switch and retag' : 'Retag files',
@@ -259,12 +288,14 @@ export function AlbumVersionsModal({
       window.showToast?.(
         merge
           ? `${albumTitle} and ${merge.title} are one album now. Rename / Organize puts the files in one folder.`
-          : `${albumTitle} now follows that version. Its files keep their tags: Other versions, Retag files writes it into them.`,
+          : `${albumTitle} now follows that version${
+              result.filed_under ? ` and is filed under ${result.filed_under}` : ''
+            }. Its files keep their tags: Other versions, Retag files writes it into them.`,
         'success',
       );
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       await queryClient.invalidateQueries({ queryKey: ['library-v2-album-versions', albumId] });
-      if (result.merged_album_id === albumId) onMerged?.(result.album_id);
+      if (result.album_id && result.album_id !== albumId) onMerged?.(result.album_id);
       onClose();
     },
   });
@@ -272,9 +303,9 @@ export function AlbumVersionsModal({
   const confirmMerge = async (c: LibraryV2AlbumMergeCandidate) => {
     if (!picked || c.locked) return;
     const message = [
-      `Make ${albumTitle} and ${c.title} one album, as ${picked.title} (${versionFacts(picked)})?`,
-      c.holds
-        ? `This album's tracks move into ${c.title}.`
+      `Make ${albumTitle} and ${mergeName(c)} one album, as ${picked.title} (${versionFacts(picked)})?`,
+      c.holds || c.artist
+        ? `This album's tracks move into ${mergeName(c)}.`
         : `${c.title}'s tracks move into this album.`,
       'A song both have becomes one track with both files. Your files stay where they are.',
     ].join(' ');
@@ -289,6 +320,7 @@ export function AlbumVersionsModal({
     const held = preview.data.held_by;
     const message = [
       `Point ${albumTitle} at ${picked.title} (${versionFacts(picked)})?`,
+      describeMove(preview.data) ?? '',
       'The tracklist and missing tracks follow the new version. Your files stay as they are.',
       held ? `It is the match of ${held.title || 'another album'} now, which loses it.` : '',
     ]
@@ -386,7 +418,7 @@ export function AlbumVersionsModal({
           disabled={c.locked || apply.isPending}
           onClick={() => void confirmMerge(c)}
         >
-          Merge with {c.title}
+          Merge with {mergeName(c)}
         </button>
       ))}
     </div>
@@ -433,6 +465,9 @@ export function AlbumVersionsModal({
           {preview.data ? (
             <>
               <div className={styles.matchResultExtra}>{describeVersionPreview(preview.data)}</div>
+              {describeMove(preview.data) ? (
+                <div className={styles.matchResultExtra}>{describeMove(preview.data)}</div>
+              ) : null}
               {mergeWith.map((c) => (
                 <div key={c.id} className={styles.matchResultExtra}>
                   {describeMerge(albumTitle, c)}
@@ -490,7 +525,7 @@ export function AlbumVersionsModal({
             <input
               className={styles.searchInput}
               value={query}
-              placeholder={`Search ${artistName}'s releases, or paste a release link…`}
+              placeholder="Search by title or artist, or paste a release link…"
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && query.trim()) setSearched(query.trim());
@@ -523,14 +558,16 @@ export function AlbumVersionsModal({
           {versions.isError ? (
             <div className={styles.searchError}>{(versions.error as Error).message}</div>
           ) : null}
-          {groups.map((group) => (
-            <VersionGroup
-              key={group.source}
-              group={group}
-              busy={apply.isPending}
-              onPick={(v) => setPicked(v)}
-            />
-          ))}
+          <div className={styles.matchResults}>
+            {groups.map((group) => (
+              <VersionGroup
+                key={group.source}
+                group={group}
+                busy={apply.isPending}
+                onPick={(v) => setPicked(v)}
+              />
+            ))}
+          </div>
         </>
       )}
     </LibraryToolDialog>
