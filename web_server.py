@@ -20487,8 +20487,10 @@ def server_playlist_replace_track(playlist_id):
             active_server, playlist_id, playlist_name)
         if _sp_refusal is not None:
             return _sp_refusal
+        from core.library.live_ids import live_id
         _unknown = _not_on_server_refusal(active_server, new_track_id)
-        if _unknown is not None:
+        new_track_id = live_id(_sp_client, active_server, new_track_id, library_row=_unknown is not None)
+        if new_track_id is None:
             return _unknown
 
         # Persist the correction, exactly as Find & Add does. This endpoint
@@ -20721,6 +20723,7 @@ def server_playlist_add_track(playlist_id):
         # Plex fetchItem() would resolve to an unrelated item -- so it is
         # translated, and refused when the track is not on this server.
         catalogue_track_id = data.get('catalogue_track_id')
+        _unknown = None  # the answer for a song this server has no id for
         if catalogue_track_id not in (None, ''):
             server_id = None
             try:
@@ -20728,15 +20731,13 @@ def server_playlist_add_track(playlist_id):
             except Exception as e:
                 logger.debug(f"add-track catalogue id translation failed: {e}")
             if not server_id:
-                return jsonify({
+                _unknown = jsonify({
                     "success": False,
                     "error": f"Track is not on the active {active_server} server"
                 }), 400
-            track_id = str(server_id)
+            track_id = str(server_id or catalogue_track_id)
         else:
             _unknown = _not_on_server_refusal(active_server, track_id)
-            if _unknown is not None:
-                return _unknown
         # #1289 item 7 + item 6: the frontend sends playlist_id=0 and a name.
         # If this name matches a mirrored playlist with a stored server link,
         # follow the stored server ID (survives server-side renames) instead
@@ -20773,6 +20774,12 @@ def server_playlist_add_track(playlist_id):
             active_server, playlist_id, playlist_name)
         if _sp_refusal is not None:
             return _sp_refusal
+        # a renamed file has a new id on the server, and one the last library
+        # update didn't reach has none here yet: ask for the file itself
+        from core.library.live_ids import live_id
+        track_id = live_id(_sp_client, active_server, track_id, library_row=_unknown is not None)
+        if track_id is None:
+            return _unknown
 
         if active_server == 'plex' and _sp_client:
             # ID-first, name-fallback — Plex deletes + recreates playlists

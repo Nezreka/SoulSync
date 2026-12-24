@@ -1,7 +1,7 @@
 import requests
 import time
 from typing import List, Optional, Dict, Any, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from utils.logging_config import get_logger
 from core.settings import config_manager
@@ -1177,7 +1177,8 @@ class JellyfinClient(MediaServerBase):
                 'ParentId': self.music_library_id,
                 'IncludeItemTypes': 'MusicAlbum', 
                 'Recursive': True,
-                'SortBy': 'DateLastMediaAdded',
+                # DateLastMediaAdded is no sort jellyfin knows
+                'SortBy': 'DateLastContentAdded',
                 'SortOrder': 'Descending',
                 'Limit': max_results
             }
@@ -1228,36 +1229,91 @@ class JellyfinClient(MediaServerBase):
             logger.error(f"Error getting recently added tracks: {e}")
             return []
     
-    def get_recently_updated_tracks(self, max_results: int = 5000) -> List[JellyfinTrack]:
-        """Get recently updated tracks directly - much faster for incremental updates"""
+    # what a song needs so the library can recognise it
+    _SONG_FIELDS = 'AlbumId,ArtistItems,Path,MediaSources'
+    # one page of the ids-only song listing
+    _ID_PAGE_SIZE = 2000
+
+    def get_track_ids_saved_since(self, since: Optional[datetime] = None, *,
+                                  on_page=None) -> Optional[List[str]]:
+        """the ids of the songs jellyfin saved after ``since`` (utc), of every
+        song in the library without one. None when it gave no whole answer.
+
+        jellyfin makes a song's id from the path of its file. a file that was
+        renamed or moved comes back as a new item with a new id, and it keeps
+        the date it was added on, so the recently added list never shows it.
+        the date it was last saved does. there is a filter for that date but
+        no sort: SortBy=DateLastSaved isn't one jellyfin knows, the "recently
+        updated" list this replaces was the library in no useful order.
+
+        only ids come back, so asking for a whole library stays cheap; the
+        caller fetches the ones it doesn't know. ``on_page(count)`` runs after
+        every page and ends the listing when it answers False."""
         if not self.ensure_connection() or not self.music_library_id:
-            return []
-        
-        try:
-            params = {
-                'ParentId': self.music_library_id,
-                'IncludeItemTypes': 'Audio',
-                'Recursive': True,
-                'SortBy': 'DateLastSaved',  # When track metadata was last saved
-                'SortOrder': 'Descending',
-                'Fields': 'AlbumId,ArtistItems,Path,MediaSources',
-                'Limit': max_results
-            }
-            
-            response = self._make_request(f'/Users/{self.user_id}/Items', params)
-            if not response:
-                return []
-            
-            tracks = []
-            for item in response.get('Items', []):
-                tracks.append(JellyfinTrack(item, self))
-            
-            logger.info(f"Retrieved {len(tracks)} recently updated tracks from Jellyfin")
-            return tracks
-            
-        except Exception as e:
-            logger.error(f"Error getting recently updated tracks: {e}")
-            return []
+            return None
+        params = {
+            'ParentId': self.music_library_id,
+            'IncludeItemTypes': 'Audio',
+            'Recursive': True,
+            'Fields': '',
+            'EnableImages': False,
+            'EnableUserData': False,
+            'EnableTotalRecordCount': False,
+            'SortBy': 'SortName',
+            'SortOrder': 'Ascending',
+            'Limit': self._ID_PAGE_SIZE,
+        }
+        if since is not None:
+            params['MinDateLastSaved'] = since.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        ids: List[str] = []
+        while True:
+            response = self._make_request(f'/Users/{self.user_id}/Items', {**params, 'StartIndex': len(ids)})
+            if response is None:
+                return None
+            page = response.get('Items') or []
+            ids.extend(str(item.get('Id') or '') for item in page)
+            if on_page is not None and on_page(len(ids)) is False:
+                return None
+            if len(page) < self._ID_PAGE_SIZE:
+                break
+        found = [i for i in dict.fromkeys(ids) if i]
+        logger.info("Jellyfin has %d songs%s", len(found),
+                    f" saved since {params['MinDateLastSaved']}" if since is not None else "")
+        return found
+
+    def get_tracks_by_ids(self, ids, *, on_page=None) -> Optional[List[JellyfinTrack]]:
+        """the songs behind these ids. None when jellyfin gave no answer."""
+        wanted = [i for i in dict.fromkeys(str(i or '') for i in ids) if i]
+        tracks: List[JellyfinTrack] = []
+        for start in range(0, len(wanted), 100):
+            response = self._make_request('/Items', {
+                'Ids': ','.join(wanted[start:start + 100]),
+                'UserId': self.user_id,
+                'Fields': self._SONG_FIELDS,
+            })
+            if response is None:
+                return None
+            tracks.extend(JellyfinTrack(item, self) for item in response.get('Items') or [])
+            if on_page is not None and on_page(len(tracks)) is False:
+                return None
+        return tracks
+
+    def find_song_files(self, title: str, limit: int = 200) -> Optional[List[JellyfinTrack]]:
+        """the songs whose name holds this title, with the file each one is.
+        None when jellyfin gave no answer."""
+        if not str(title or '').strip() or not self.ensure_connection() or not self.music_library_id:
+            return None
+        response = self._make_request(f'/Users/{self.user_id}/Items', {
+            'ParentId': self.music_library_id,
+            'IncludeItemTypes': 'Audio',
+            'Recursive': True,
+            'SearchTerm': str(title).strip(),
+            'Fields': self._SONG_FIELDS,
+            'Limit': limit,
+        })
+        if response is None:
+            return None
+        return [JellyfinTrack(item, self) for item in response.get('Items') or []]
     
     def get_library_stats(self) -> Dict[str, int]:
         """Get library statistics - matches Plex interface"""

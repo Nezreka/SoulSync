@@ -92,6 +92,27 @@ def _prefer_better_copies(tracks: list, server_type: str, media_client) -> list:
     return out
 
 
+def _settle_on_server(matched, server_type: str, media_client, say=None, stop=None) -> None:
+    """what each match is on the server right now, put on the match itself,
+    since the write, the readback and the review all read it there.
+
+    the better copy of a recording takes the place of the matched one (#2679,
+    opt-in). it used to be swapped in for the write alone: the readback then
+    looked for the other id, called every such song missing from the server,
+    and the playlist was synced again at every run. and an id the server
+    doesn't know any more becomes the one it has for that file now: a renamed
+    or moved file is a new song to Jellyfin (core/library/live_ids.py)."""
+    placed = [result for result in matched if result.plex_track is not None]
+    better = _prefer_better_copies([result.plex_track for result in placed], server_type, media_client)
+    for result, track in zip(placed, better, strict=True):
+        result.plex_track = track
+    from core.library.live_ids import find_live_ids
+    live = find_live_ids(media_client, server_type, [result.plex_track for result in placed],
+                         say=say, stop=stop)
+    for position, server_id in live.items():
+        placed[position].plex_track = _ServerTrackRef(server_id, placed[position].plex_track)
+
+
 class _ServerTrackRef:
     """a db-backed server's playlist entry: its own id, the song's names"""
 
@@ -160,11 +181,18 @@ class NotOnServerTrack:
     """a match the library has and the media server doesn't know yet (#2235).
 
     no ratingKey, so nothing is sent for it: the dedupe skips it and the
-    readback reports it not_on_server. the title is kept for the review."""
+    readback reports it not_on_server. the title is kept for the review, and
+    the library row so the server can be asked for that very file before the
+    write (core/library/live_ids.py)."""
 
     def __init__(self, db_track):
         self.ratingKey = None
         self.id = None
+        row_id = getattr(db_track, 'id', None)
+        # with no server id the track object carries its library row's id
+        self.library_row_id = (
+            row_id if isinstance(row_id, int) and getattr(db_track, 'server_id_known', None) is False
+            else None)
         self.title = getattr(db_track, 'title', '') or ''
         self.artist = getattr(db_track, 'artist_name', '') or ''
         self.album = getattr(db_track, 'album_title', '') or ''
@@ -915,6 +943,20 @@ class PlaylistSyncService:
                     failed_tracks=unmatched_count,
                 )
 
+                def _looking_up(count):
+                    self._update_progress(
+                        playlist.name,
+                        f"Finding {count} song{'' if count == 1 else 's'} on {server_type.title()} again",
+                        "", 78, 5, 4,
+                        total_tracks=total_tracks,
+                        matched_tracks=len(matched_tracks),
+                        failed_tracks=unmatched_count,
+                    )
+
+                await run_blocking(lambda: _settle_on_server(
+                    matched_tracks, server_type, media_client, say=_looking_up,
+                    stop=lambda: self._is_cancelled(playlist.name)))
+
                 # Get the actual media server track objects
                 media_tracks = [r.plex_track for r in matched_tracks if r.plex_track]
                 logger.info(f"Creating playlist with {len(media_tracks)} matched tracks")
@@ -939,7 +981,6 @@ class PlaylistSyncService:
                 # Deduplicate by ratingKey — media servers silently drop duplicates,
                 # and pushing dupes made every sync re-add the same track (#905). The
                 # dispatch below sends THIS deduped list, never the raw `valid_tracks`.
-                valid_tracks = _prefer_better_copies(valid_tracks, server_type, media_client)
                 plex_tracks = _dedupe_by_rating_key(valid_tracks)
                 _kept, folds = _fold_matches_by_rating_key(
                     [r for r in matched_tracks if r.plex_track is not None and hasattr(r.plex_track, 'ratingKey')])

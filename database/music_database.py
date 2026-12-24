@@ -13293,6 +13293,30 @@ class MusicDatabase:
             logger.error(f"Error counting album tracks for {server_source}: {e}")
             return {}
 
+    def server_track_ids_not_held(self, server_ids, server_source: str) -> set:
+        """the ones of these server song ids no song of the library carries.
+
+        track_exists_by_server for a whole listing. a failed read raises: "I
+        couldn't look" must not read as "they are all known"."""
+        wanted = sorted({str(i) for i in server_ids or () if i is not None and str(i).strip()})
+        held: set = set()
+        if not wanted:
+            return held
+        conn = self._get_connection()
+        try:
+            for start in range(0, len(wanted), self._SCOPE_CHUNK):
+                chunk = wanted[start:start + self._SCOPE_CHUNK]
+                marks = ",".join("?" * len(chunk))
+                held.update(str(row[0]) for row in conn.execute(
+                    "SELECT server_id FROM lib2_media_server_mappings "
+                    f"WHERE server_source=? AND entity_type='track' AND server_id IN ({marks}) "
+                    "UNION SELECT server_id FROM lib2_tracks "
+                    f"WHERE server_source=? AND server_id IN ({marks})",
+                    [server_source, *chunk, server_source, *chunk]))
+        finally:
+            conn.close()
+        return set(wanted) - held
+
     def track_exists_by_server(self, track_id, server_source: str) -> bool:
         """Check if a track exists in the database by ID and server source"""
         try:

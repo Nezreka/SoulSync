@@ -2305,6 +2305,19 @@ class NavidromeClient(MediaServerBase):
         self._folder_album_ids = None
         logger.info("Navidrome client cache cleared")
 
+    def find_song_files(self, title: str, limit: int = 200) -> Optional[List[NavidromeTrack]]:
+        """the songs a search for this title answers with, with the file each
+        one is. None when navidrome gave no answer."""
+        if not str(title or '').strip() or not self.ensure_connection():
+            return None
+        params = {'query': str(title).strip(), 'songCount': limit, 'artistCount': 0, 'albumCount': 0}
+        if self.music_folder_id:
+            params['musicFolderId'] = self.music_folder_id
+        result = (self._make_request('search3', params) or {}).get('searchResult3')
+        if not isinstance(result, dict):
+            return None
+        return [NavidromeTrack(song, self) for song in result.get('song') or []]
+
     def search_tracks(self, title: str, artist: str, limit: int = 15) -> List[TrackInfo]:
         """Search for tracks using Navidrome search API"""
         if not self.ensure_connection():
