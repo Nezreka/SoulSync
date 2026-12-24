@@ -6,6 +6,109 @@
   margin-top: 12px;
 }
 
+/* the fields and buttons of Leaving Soon, its rule window and Download
+   cleanup: the page's own look (they were the browser's white boxes) */
+.body button,
+.dialog button {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a10);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.body button:hover:not(:disabled),
+.dialog button:hover:not(:disabled) {
+  background: var(--elev-a16);
+}
+
+.body button:disabled,
+.dialog button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.body button.quiet,
+.dialog button.quiet {
+  background: none;
+  color: var(--text-2);
+}
+
+.body button.quiet:hover,
+.dialog button.quiet:hover {
+  background: var(--elev-a08);
+  color: var(--text-1);
+}
+
+.dialog button.primary {
+  background: rgba(var(--accent-rgb), 0.2);
+  color: var(--accent-light-ink);
+}
+
+.dialog button.primary:hover:not(:disabled) {
+  background: rgba(var(--accent-rgb), 0.3);
+}
+
+.body :is(input:not([type='checkbox']), select, textarea),
+.dialog :is(input:not([type='checkbox']), select, textarea) {
+  min-width: 0;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding-inline: 12px;
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-control);
+  background: var(--elev-a05);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+}
+
+.body input[type='number'],
+.dialog input[type='number'] {
+  width: 92px;
+}
+
+.body textarea {
+  width: 100%;
+  padding-block: 9px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.body :is(input, textarea)::placeholder,
+.dialog input::placeholder {
+  color: var(--fg-a38);
+}
+
+.body select option,
+.dialog select option {
+  background: var(--bg-raised);
+  color: var(--text-1);
+}
+
+.body input[type='checkbox'],
+.dialog input[type='checkbox'],
+.check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: rgb(var(--accent-rgb));
+}
+
+.body :is(button, input, select, textarea):focus-visible,
+.dialog :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.65);
+  outline-offset: 2px;
+}
+
 .head {
   margin: 0 0 8px;
   font-size: 13px;
@@ -77,10 +180,6 @@
   color: var(--warning);
 }
 
-.quiet {
-  opacity: 0.8;
-}
-
 .check {
   display: inline-flex;
   align-items: center;
@@ -116,6 +215,15 @@
   gap: 4px;
   font-size: 12.5px;
   color: var(--text-2);
+}
+
+/* on its own line the 200px would be its height */
+.dialog > .field {
+  flex: none;
+}
+
+.body section > .field {
+  margin-top: 10px;
 }
 
 .row {

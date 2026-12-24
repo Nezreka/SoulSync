@@ -131,7 +131,7 @@ describe('the pick-one row', () => {
     expect(serverState('plex', frame, { tone: 'bad', text: 'timed out', at: 1 }).text).toBe(
       'timed out',
     );
-    expect(serverState('soulsync', null, undefined).text).toBe('Standalone: no media server');
+    expect(serverState('soulsync', null, undefined).text).toBe('no media server');
   });
 
   it('View configuration opens the server being looked at; Test server is in the card', async () => {
@@ -407,10 +407,10 @@ describe('testConnection', () => {
     expect(saved().genius).toEqual({ access_token: 'g' });
     expect(shell.showToast).toHaveBeenCalledWith('⚠ slow but ok', 'warning', undefined);
     await waitFor(() => expect(sent('/api/navidrome/music-folders')).toHaveLength(2));
-    answers['/api/test-connection'] = { success: false, error: 'nope' };
+    answers['/api/test-connection'] = { success: false, error: 'nope', name: 'Last.fm' };
     await act(() => testConnection('lastfm', store));
     expect(shell.showToast).toHaveBeenCalledWith(
-      'lastfm connection failed: nope',
+      'Last.fm connection failed: nope',
       'error',
       'gs-connecting',
     );

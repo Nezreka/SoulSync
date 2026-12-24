@@ -40,6 +40,8 @@ export type ServerPlaylistScope = 'admin' | 'own' | 'shared';
 export interface ServerPlaylistsResponse {
   success?: boolean;
   error?: string;
+  /** the media server doesn't answer: what to do is in Settings, Connections */
+  not_connected?: boolean;
   server_type?: string;
   playlists?: ServerPlaylist[];
   /** #1542: playlists owned by other server admins (navidrome only) */
@@ -74,12 +76,13 @@ export function splitServerPlaylists(
   return { synced, unsynced };
 }
 
-/** 'Server Playlists (Plex)' — the server type, first letter upper (76-78). */
+/** 'Server Playlists (Plex)' — the server type, first letter upper (76-78).
+ *  Without one (still loading, or not connected) no empty brackets. */
 export function serverTabTitle(serverType: string | null | undefined): string {
-  const name = serverType ? serverType.charAt(0).toUpperCase() + serverType.slice(1) : '';
+  if (!serverType) return i18nT('sync.tabs.serverPlaylists', { defaultValue: 'Server Playlists' });
   return i18nT('sync.server.tabTitle', {
     defaultValue: 'Server Playlists ({{server}})',
-    server: name,
+    server: serverType.charAt(0).toUpperCase() + serverType.slice(1),
   });
 }
 

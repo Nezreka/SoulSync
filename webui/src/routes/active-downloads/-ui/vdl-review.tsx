@@ -83,7 +83,7 @@ export function useVdlReview(): VdlReviewController {
       setBin(recycle);
       setBinError(null);
     } else {
-      setBinError('could not load the recycle bin');
+      setBinError("The recycle bin couldn't be read.");
     }
     setBlocklist(blk);
   }, []);
@@ -379,8 +379,11 @@ export function VdlReviewPane({
       </div>
 
       {review.binError && sub === 'recycle' ? (
-        <div className="dlc-empty-line dlc-empty-error">
-          Couldn&apos;t load the recycle bin: {review.binError}
+        <div className="dlc-empty-line dlc-empty-error" role="alert">
+          {review.binError}{' '}
+          <button type="button" className="dlc-btn" onClick={() => void review.loadReview()}>
+            Try again
+          </button>
         </div>
       ) : null}
 
@@ -391,7 +394,7 @@ export function VdlReviewPane({
             onRestore={(t, n) => void onRestore(t, n)}
             onPurge={(t, n) => void onPurge(t, n)}
           />
-        ) : (
+        ) : review.binError ? null : (
           <div className="dlc-loading">Loading…</div>
         )
       ) : (

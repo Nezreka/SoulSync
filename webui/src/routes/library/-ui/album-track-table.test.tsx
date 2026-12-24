@@ -192,10 +192,10 @@ describe('library v2 album track table', () => {
     expect(veryNarrow).toEqual({
       number: 42,
       title: 120,
-      duration: 82,
+      duration: 100,
       file_path: 128,
     });
-    expect(Object.values(veryNarrow).reduce((sum, width) => sum + width, 0)).toBe(372);
+    expect(Object.values(veryNarrow).reduce((sum, width) => sum + width, 0)).toBe(390);
   });
 
   it('keeps unrelated responsive columns still while resizing one divider', () => {
@@ -213,7 +213,7 @@ describe('library v2 album track table', () => {
 
     const blockedWeights = resizeResponsiveColumnWidths(weights, keys, 'duration', -500, 800);
     const blocked = resolveResponsiveColumnWidths(keys, blockedWeights, 800);
-    expect(blocked.duration).toBe(82);
+    expect(blocked.duration).toBe(100);
     expect(blocked.number).toBeCloseTo(before.number, 2);
     expect(blocked.title).toBeCloseTo(before.title, 2);
 

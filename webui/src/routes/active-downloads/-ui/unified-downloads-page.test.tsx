@@ -75,6 +75,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  delete window.SOULSYNC_SIDES_OFF;
 });
 
 const switcher = () => screen.getByRole('tablist', { name: 'Downloads media' });
@@ -136,6 +137,27 @@ describe('the unified downloads page', () => {
     expect(videoTab()).toHaveAttribute('aria-selected', 'false');
     // the music page underneath still renders its own tabs
     await screen.findByRole('tab', { name: /Downloads/ });
+  });
+
+  it("doesn't ask a side that is off how much it is downloading", async () => {
+    const asked: string[] = [];
+    server.use(
+      http.get('/api/video/downloads/active', () => {
+        asked.push('video');
+        return HttpResponse.json({ downloads: [] });
+      }),
+      http.get('/api/games/downloads', () => {
+        asked.push('games');
+        return HttpResponse.json({ downloads: [], jobs: [], counts: { active: 0 } });
+      }),
+    );
+    window.SOULSYNC_SIDES_OFF = ['games'];
+    renderRoute();
+    // the side that is on answers, and by then the other was never asked
+    await waitFor(() => expect(asked).toContain('video'));
+    await waitFor(() => expect(videoTab().textContent).toContain('idle'));
+    expect(asked).not.toContain('games');
+    expect(screen.queryByRole('tab', { name: 'Games' })).toBeNull();
   });
 
   it('lands on the video view for ?media=video', async () => {

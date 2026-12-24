@@ -1066,6 +1066,8 @@ function showLaunchPinScreen() {
             const data = await res.json();
 
             if (data.success) {
+                // signed out elsewhere meanwhile: the page picks a profile again
+                if (data.profile_required) { window.location.reload(); return; }
                 // Server session flag set by verify endpoint — consumed on next /api/profiles/current call
                 overlay.style.display = 'none';
                 initApp(); // Now safe to load the full app

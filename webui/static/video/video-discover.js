@@ -1794,6 +1794,16 @@
     }
     function showEmpty() {
         var e = $('[data-vdsc-empty]'); if (e) e.classList.remove('hidden');
+        // the key is an admin's to add: its own card in Settings, open
+        var key = $('[data-vdsc-add-key]');
+        if (key) {
+            var cp = (typeof currentProfile !== 'undefined') ? currentProfile : null;
+            key.classList.toggle('hidden', !!cp && !cp.is_admin && cp.id !== 1);
+            key.onclick = function () {
+                document.dispatchEvent(new CustomEvent('soulsync:video-navigate',
+                    { detail: { page: 'video-settings', at: { tab: 'connections', view: 'services', open: 'tmdb' } } }));
+            };
+        }
         var b = $('[data-vdsc-browse-strip]'); if (b) b.classList.add('hidden');
         var bar = $('[data-video-subpage="' + PAGE_ID + '"] .vdsc-bar'); if (bar) bar.classList.add('hidden');
         var sh = $('[data-vdsc-shelves]'); if (sh) sh.classList.add('hidden');

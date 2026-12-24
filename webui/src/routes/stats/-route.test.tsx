@@ -416,6 +416,24 @@ describe('stats route', () => {
     expect(screen.queryByText('Top artists')).toBeNull();
   });
 
+  it('the database size is bytes also where its tables are counted in rows', async () => {
+    server.use(
+      http.get('/api/stats/db-storage', () =>
+        HttpResponse.json({
+          success: true,
+          tables: [{ name: 'tracks', size: 97_000 }],
+          total_file_size: 11_272_155_136,
+          method: 'rowcount',
+        }),
+      ),
+    );
+    renderStatsRoute(['/stats?tab=library']);
+    const card = (await screen.findByText('Database storage')).closest('section')!;
+    await waitFor(() => expect(card.textContent).toContain('10.5 GB'));
+    expect(card.textContent).toContain('97,000 rows');
+    expect(card.textContent).not.toContain('11,272,155,136');
+  });
+
   it('hides the range picker on the library tab', async () => {
     // Disk usage is what it is today — a range picker there is a control that
     // does nothing, which is worse than no control.

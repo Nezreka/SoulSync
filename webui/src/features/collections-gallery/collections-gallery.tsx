@@ -189,14 +189,25 @@ function Tick({ c, on, onPick }: Pick<ItemProps, 'c' | 'on' | 'onPick'>) {
   );
 }
 
-const Art = ({ c }: { c: Collection }) =>
-  c.display_poster ? (
-    <img src={appURL(c.display_poster)} alt="" loading="lazy" decoding="async" />
+/** the first letters stand in for a poster it doesn't have, or that can't be
+ *  loaded right now (the media server is away): not the broken picture */
+function Art({ c }: { c: Collection }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const poster = c.display_poster;
+  return poster && poster !== failed ? (
+    <img
+      src={appURL(poster)}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailed(poster)}
+    />
   ) : (
     <span className={s.mono} aria-hidden="true">
       {c.name.slice(0, 2)}
     </span>
   );
+}
 
 /** a click anywhere opens it; with something ticked it ticks this one too */
 const press = ({ c, selecting, onOpen, onPick }: ItemProps) => ({

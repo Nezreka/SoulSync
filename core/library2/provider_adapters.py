@@ -14,6 +14,7 @@ from dataclasses import asdict, is_dataclass
 from inspect import Parameter, signature
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
+from core.library2.summary_markers import provider_text
 from utils.logging_config import get_logger
 
 
@@ -700,7 +701,7 @@ def fetch_descriptive_metadata(
                 genres=_string_values(_first(
                     payload, "genres", "genre", "primaryGenreName", "strGenre", "tags",
                 )),
-                summary=_optional_text(_first(
+                summary=provider_text(_first(
                     payload, "summary", "bio", "biography", "description",
                     "strBiographyEN",
                 )),
