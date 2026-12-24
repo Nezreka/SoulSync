@@ -1,6 +1,6 @@
 # soulsync 3.7.5: `dev` → `main`
 
-**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #2999, with android app 1.0.24 and roku 0.3.25.
+**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #2999, with android app 1.0.25 and roku 0.3.26.
 
 ## before you update
 
@@ -89,6 +89,9 @@
 - **packs.** a season pack numbered by a dvd or another country's order is read onto tmdb's (#2861), "s01 - 03" and "07 - title" count as episodes (#2862), extras in a pack are found (#2857), and a library scan follows a file that was converted in place (#2864).
 - **collection studio.** groups, a list view, filters, range select and the server's own order (#2912, #2913, #2942), progress while many are adopted (#2939), and a kometa review that starts from your config.yml and reads templates the way kometa does (#2839, #2910, #2943).
 - **make channels.** hand-pick exactly what's on: shows, single seasons, films and youtube channels in any mix, how often each airs and when, with a preview of the next hours. a your channels button edits or deletes them, and a paused program plays on from where it was.
+- **turn it down to 0 or up to 150% on a tv, a phone and a roku**, in the sound menu, video and music each on their own. at 100% dolby and dts still reach your receiver untouched, at any other volume only the sound is converted. a roku can only mute, so there your server makes the sound at the volume you pick.
+- **the languages of the copy that plays.** with a 1080p and a 4k copy of one film, auto could play the one and show the languages, subtitles, chapters and skip markers of the other. fixed in the web player, the app and the roku.
+- **roku plays hevc as it is.** it was asked for its codecs in words it doesn't know, so every hevc film was converted for nothing. playing on after a pause no longer starts a film over, a converted one goes on where you left off within seconds, and holding left or right winds faster.
 - **holiday channels** come and go by themselves: every christmas movie and episode you own, plus halloween, thanksgiving, hanukkah, new year's, valentine's, st. patrick's, easter and the fourth of july.
 - **notifications.** new release found says which release (#2932), telegram sends the cover as a photo and says what kind of release it is (#2941), and declining a seerr request takes its wish back off (#2922).
 - **fixes.** an episode whose import fails isn't downloaded again every hour until the disk is full (#2838), continue watching really forgets a title you remove (#2841, #2844), saving video settings says so when it failed (#2847), shows with the same name aren't mixed up (#2856), and a show that was listed twice is one (#2855).
@@ -103,6 +106,7 @@
 - **play together on one profile (#2981).** four kids on one profile are four players, a second controller is player 2, and end really ends the game.
 - **several versions of an emulator side by side.** hold a game to the one it likes, with settings per emulator and per game.
 - **the whole side was reviewed line by line (#2970).** super nintendo games start again and aren't black (#2976), playstation games get sticks and rumble, load works in the app, a restored save is what you play next, a connection that suddenly gets slower freezes the picture for 1 second instead of 9, and a wishlist of 300 loads in about a second instead of 5.
+- **select reaches the game on a shield (app #26).** the shield turns it into back, so no game ever got one. a tap is the game's now, holding it for half a second opens the menu.
 - **the rest.** games that take a keyboard get one, each region its own bios, zipped discs play, streaming works through docker's bridge network (#2840, #2852), watching starts when there's a picture to watch and the sound no longer stutters (#2834 to #2837, #2842), a lost key or click is said again on a bad connection, and only libretro's own cores can be installed.
 
 ## settings, setup and the rest of the app

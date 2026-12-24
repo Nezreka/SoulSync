@@ -102,6 +102,7 @@ export const RELEASES: Release[] = [
       'Force download really replaces the file, an upgrade has to be a real one (#2957), your own torrents are left alone, and WavPack and DSD are found and imported. An album downloads as one ZIP.',
       'Jackett beside Prowlarr (#2860), indexers ranked the way Prowlarr ranks them (#2858), yt-dlp that can keep itself up to date, and better Soulseek searches (#2885, #2958, #2971).',
       'The converter reads facts instead of guessing: burned-in subtitles, HDR to SDR, Dolby Vision, surround and bitrate limits (#2851, #2863, #2873). HEVC stays HEVC to the end of a film.',
+      'Volume from 0 to 150% on a TV, a phone and a Roku, its own for video and for music. Dolby and DTS stay untouched at 100%. And with two copies of a film, you see the languages and subtitles of the one that plays.',
       "Season packs in another TMDB order (#2861), pack names and extras (#2857, #2862), files converted in place (#2864), and an episode whose import fails isn't downloaded again every hour (#2838).",
       "Collection Studio has groups, a list view, filters and the server's own order (#2912, #2913, #2942), shows progress while adopting (#2939) and reviews a Kometa setup from its config.yml (#2910, #2943).",
       'Make channels from exactly the shows, seasons, films and YouTube channels you pick, and holiday channels come and go by themselves.',
