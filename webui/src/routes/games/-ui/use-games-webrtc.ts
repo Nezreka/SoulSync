@@ -15,6 +15,8 @@
  *   link's real size when a queue builds)
  * - Rumble feedback routed to `gamepad.vibrationActuator.playEffect('dual-rumble')`,
  *   each player's to their own controller
+ * - A DualSense through WebHID (dualsense-webhid.ts): how it's turned and the
+ *   fingers on its touchpad go out, its triggers and its light's color come in
  * - More controllers on this screen are more players (extra-pads.ts)
  * - 1 Hz `pc.getStats()` telemetry loop driving the F9 Telemetry HUD
  * - A connection that drops is made again by itself, for a minute and a half,
@@ -24,7 +26,7 @@
  * or when the server is running without the compiled native sidecar.
  */
 
-import { type RefObject, useEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   type GameHostStats,
@@ -39,10 +41,14 @@ import {
   DualSenseHidSession,
   type DualSenseTriggerEffects,
   isWebHidSupported,
+  keepDualSense,
+  wantsDualSense,
+  webHid,
 } from './dualsense-webhid';
 import { ExtraPads, type PadState, readPad, together } from './extra-pads';
 import { FrameDisplayLatencyMeter, InputLatencyMeter } from './input-latency';
 import { bindKeyRelease } from './key-release';
+import { isPlayStationPad, padKind } from './pad-kind';
 import { type InputMessage, pressLog, pressSender } from './pc-mouse-keyboard';
 import { buildTouchpadClickMessage } from './ps5-touchpad';
 import { RumbleController, type RumbleGamepad, RumbleHold } from './rumble-controller';
@@ -141,13 +147,15 @@ export function encodeBinaryInputPacketV2(
   epoch: number,
   l2: number,
   r2: number,
+  /** what a PC should take the controller for (pad-kind.ts); nobody else reads it */
+  kind = 0,
 ): ArrayBuffer {
   const buf = new ArrayBuffer(26);
   const view = new DataView(buf);
   view.setUint8(0, 0x53); // 'S'
   view.setUint8(1, 0x02); // v2 input snapshot with analog triggers
   view.setUint8(2, Math.max(1, Math.min(4, slot)));
-  view.setUint8(3, 0);
+  view.setUint8(3, kind);
   view.setUint32(4, buttonsMask >>> 0, true);
   for (let i = 0; i < 4; i++) {
     const v = Math.max(-32767, Math.min(32767, Math.round(axes[i] ?? 0)));
@@ -251,6 +259,8 @@ export function useGamesWebRtc({
   keyOverrides,
   gamepadOverrides,
   disableRetroKeyboard = false,
+  asPlayStation = false,
+  wholeDualSense = false,
   onInputPress,
   onHungUp,
   takeSeat,
@@ -269,6 +279,10 @@ export function useGamesWebRtc({
   gamepadOverrides?: Record<string, number>;
   /** When true (e.g. PC/Moonlight native keyboard passthrough), don't map keyboard keys to virtual gamepad buttons. */
   disableRetroKeyboard?: boolean;
+  /** A PC should take the PlayStation controllers here for what they are. */
+  asPlayStation?: boolean;
+  /** This stream has a use for all of a DualSense: how it's turned, its touchpad, its light. */
+  wholeDualSense?: boolean;
   /** Fired synchronously on any button rising edge (used by 240 fps Latency Test flash marker). */
   onInputPress?: () => void;
   /** The server closed the stream: the page asks what happened. False when nobody answered. */
@@ -286,6 +300,7 @@ export function useGamesWebRtc({
   const [unavailable, setUnavailable] = useState<GameHostUnavailable | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [gamepadConnected, setGamepadConnected] = useState(false);
+  const [playStationPad, setPlayStationPad] = useState(false);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetry | null>(null);
   const [linkQuality, setLinkQuality] = useState<LinkQuality>('good');
   // a PC's stream that came back smaller, for as long as that's worth a word
@@ -319,6 +334,8 @@ export function useGamesWebRtc({
   rumbleRef.current = rumbleEnabled;
   const disableRetroKeyboardRef = useRef(disableRetroKeyboard);
   disableRetroKeyboardRef.current = disableRetroKeyboard;
+  const asPlayStationRef = useRef(asPlayStation);
+  asPlayStationRef.current = asPlayStation;
   const keyMapRef = useRef<Record<string, number>>(KEY_TO_RETRO_BIT);
   keyMapRef.current = buildKeyMap(keyOverrides);
   const padMapRef = useRef<ReadonlyArray<readonly [number, number]>>(GAMEPAD_TO_RETRO_BIT);
@@ -350,7 +367,10 @@ export function useGamesWebRtc({
     let statsTimer: number | undefined;
     let seq = 0;
     // what each player here last sent, and when
-    const said = new Map<number, { mask: number; key: string; at: number; again: boolean }>();
+    const said = new Map<
+      number,
+      { mask: number; kind: number; key: string; at: number; again: boolean }
+    >();
     const isRemote = isRemoteGameSession(sessionId);
     let triggersPull = isRemote; // the host reads how far, not just whether
     let manyPlayers = true;
@@ -425,7 +445,13 @@ export function useGamesWebRtc({
     // the current input out on the data channel. a change gets a new seq (timed
     // press to screen) and goes again, same seq, on the next tick: one lost
     // datagram doesn't hold a press back until the heartbeat
-    const sendInput = (slot: number, input: PadState, change: boolean, again = false) => {
+    const sendInput = (
+      slot: number,
+      input: PadState,
+      kind: number,
+      change: boolean,
+      again = false,
+    ) => {
       if (!dc || dc.readyState !== 'open') return;
       if (!again) seq++;
       const { mask, axes, l2, r2 } = input;
@@ -433,7 +459,7 @@ export function useGamesWebRtc({
       try {
         dc.send(
           triggersPull
-            ? encodeBinaryInputPacketV2(slot, mask, axes, seq, epochRef.current, l2, r2)
+            ? encodeBinaryInputPacketV2(slot, mask, axes, seq, epochRef.current, l2, r2, kind)
             : encodeBinaryInputPacket(slot, mask, axes, seq, epochRef.current),
         );
       } catch {
@@ -441,6 +467,7 @@ export function useGamesWebRtc({
           dc.send(
             JSON.stringify({
               slot,
+              kind,
               buttons_mask: mask,
               axes,
               l2,
@@ -455,33 +482,41 @@ export function useGamesWebRtc({
       }
     };
     // one player's input: out at once if it changed, else only on the heartbeat
-    const say = (slot: number, input: PadState) => {
+    const say = (slot: number, input: PadState, kindNow: number | undefined) => {
       const now = performance.now();
-      const key = `${input.mask},${input.axes.join(',')},${input.l2},${input.r2}`;
       const last = said.get(slot);
+      // a controller that's gone lets go as what it was
+      const kind = kindNow ?? last?.kind ?? 0;
+      const key = `${input.mask},${input.axes.join(',')},${input.l2},${input.r2},${kind}`;
       if (key !== last?.key) {
         if (input.mask & ~(last?.mask ?? 0)) onInputPressRef.current?.();
-        said.set(slot, { mask: input.mask, key, at: now, again: true });
-        sendInput(slot, input, true);
+        said.set(slot, { mask: input.mask, kind, key, at: now, again: true });
+        sendInput(slot, input, kind, true);
       } else if (last.again || now - last.at >= HEARTBEAT_MS) {
         const again = last.again;
         last.again = false;
         last.at = now;
-        sendInput(slot, input, false, again);
+        sendInput(slot, input, kind, false, again);
       }
     };
+    const kindOf = (pad: Gamepad | null | undefined, motion = false) =>
+      padKind(pad, asPlayStationRef.current, motion);
     // read everything now
     const pushInput = () => {
       const pads = allPads();
       const first = others.first(pads, padIndexRef.current);
       setGamepadConnected(first !== null);
+      setPlayStationPad(pads.some((p) => p?.connected && isPlayStationPad(p)));
       const read = (pad: Gamepad) => readPad(pad, padMapRef.current, deadzoneRef.current);
       const { shared, players } = others.read(pads, first, read, performance.now());
       let mine = heldKeys();
       if (first) mine = together(mine, read(first));
       if (shared) mine = together(mine, shared);
-      say(slotRef.current, mine);
-      for (const { slot: seat, state } of players) say(seat, state);
+      say(slotRef.current, mine, kindOf(first, Boolean(dualSenseRef.current?.connected)));
+      for (const { slot: seat, state } of players) {
+        const index = others.padOf(seat);
+        say(seat, state, index === null ? undefined : kindOf(pads[index]));
+      }
     };
 
     const pressedKeys = new Set<string>();
@@ -783,6 +818,9 @@ export function useGamesWebRtc({
               n?: number;
               was?: number;
               height?: number;
+              r?: number;
+              g?: number;
+              b?: number;
             };
             if (parsed.type === 'eased') {
               // said a few times over: one of them may get lost
@@ -818,6 +856,9 @@ export function useGamesWebRtc({
                 right: parsed.right,
               };
               void dualSenseRef.current?.applyTriggerEffects(eff);
+            } else if (parsed.type === 'light') {
+              const { r = 0, g = 0, b = 0 } = parsed;
+              void dualSenseRef.current?.setLight([r, g, b]);
             } else if (parsed.type === 'motion_reset') {
               dualSenseRef.current?.resetOrientation();
             }
@@ -958,22 +999,56 @@ export function useGamesWebRtc({
     sendInput(buildTouchpadClickMessage(pressed));
   };
 
+  const openDualSense = useCallback(async (again: boolean): Promise<boolean> => {
+    const mine = (dualSenseRef.current ??= new DualSenseHidSession(
+      (motion) => sayTo(dcRef.current, motion),
+      (touch) => pressRef.current?.(touch),
+    ));
+    const ok = again ? await mine.reconnect() : await mine.connect();
+    if (dualSenseRef.current !== mine) {
+      void mine.disconnect(); // the stream ended meanwhile
+      return false;
+    }
+    setDualSenseConnected(mine.connected);
+    setDualSenseName(mine.connected ? mine.productName : null);
+    return ok;
+  }, []);
+
   const connectDualSense = async (): Promise<boolean> => {
     if (!isWebHidSupported()) return false;
-    if (!dualSenseRef.current) {
-      dualSenseRef.current = new DualSenseHidSession((motion) => sayTo(dcRef.current, motion));
-    }
-    const ok = await dualSenseRef.current.connect();
-    setDualSenseConnected(ok);
-    setDualSenseName(ok ? dualSenseRef.current.productName : null);
+    const ok = await openDualSense(false);
+    if (ok) keepDualSense(true);
     return ok;
   };
 
   const disconnectDualSense = async (): Promise<void> => {
+    keepDualSense(false);
     await dualSenseRef.current?.disconnect();
     setDualSenseConnected(false);
     setDualSenseName(null);
   };
+
+  // one that was connected here before is again, with the stream and with its cable
+  useEffect(() => {
+    const hid = webHid();
+    if (!sessionId || !hid) return;
+    const again = () => {
+      if (!wholeDualSense || !wantsDualSense() || dualSenseRef.current?.connected) return;
+      openDualSense(true).catch(() => {}); // another program has it to itself: there's the button
+    };
+    const gone = () => {
+      if (dualSenseRef.current?.connected) return;
+      setDualSenseConnected(false);
+      setDualSenseName(null);
+    };
+    again();
+    hid.addEventListener?.('connect', again);
+    hid.addEventListener?.('disconnect', gone);
+    return () => {
+      hid.removeEventListener?.('connect', again);
+      hid.removeEventListener?.('disconnect', gone);
+    };
+  }, [sessionId, wholeDualSense, openDualSense]);
 
   return {
     retry,
@@ -984,6 +1059,7 @@ export function useGamesWebRtc({
     streamState,
     statusMessage,
     gamepadConnected,
+    playStationPad,
     liveTelemetry,
     linkQuality,
     eased,

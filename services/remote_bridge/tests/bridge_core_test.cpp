@@ -34,6 +34,17 @@ static void packets() {
     CHECK(parse_binary_input(p.data(), 26, buttons, axes, l2, r2));
     CHECK(binary_input_slot(p.data(), 26) == 3 && buttons == BIT_L2 && axes[0] == -32768 && l2 == 40 && r2 == 200);
     CHECK(binary_input_seq(p.data(), 26) == 7);
+    // what the controller is: an older player leaves it at 0
+    CHECK(binary_input_kind(p.data(), 26) == 0);
+    p[3] = 1;
+    CHECK(binary_input_kind(p.data(), 26) == PAD_PLAYSTATION);
+    p[3] = 3;
+    CHECK(binary_input_kind(p.data(), 26) == (PAD_PLAYSTATION | PAD_MOTION));
+    p[3] = 2;  // motion alone says nothing about its buttons
+    CHECK(binary_input_kind(p.data(), 26) == 0);
+    p[3] = 0xFF;  // nobody outside says "as before"
+    CHECK(binary_input_kind(p.data(), 26) == (PAD_PLAYSTATION | PAD_MOTION) && binary_input_kind(p.data(), 3) == 0);
+    p[3] = 0;
     p[1] = 0x01;
     p[2] = 0;  // an old client's: the first controller, its triggers on or off
     CHECK(parse_binary_input(p.data(), 24, buttons, axes, l2, r2));
@@ -43,6 +54,42 @@ static void packets() {
     CHECK(!parse_binary_input(p.data(), 23, buttons, axes, l2, r2));
     p[1] = 0x03;
     CHECK(!parse_binary_input(p.data(), 26, buttons, axes, l2, r2));
+}
+
+static void a_pc_knows_what_each_controller_is() {
+    PcPads pads;
+    std::string did;
+    const auto out = [&](int pad, uint16_t mask) { did += "-" + std::to_string(pad) + "/" + std::to_string(mask) + " "; };
+    const auto in = [&](int pad, uint16_t mask, uint8_t kind) {
+        did += "+" + std::to_string(pad) + "/" + std::to_string(mask) + "=" + std::to_string(kind) + " ";
+    };
+    const auto after = [&](const std::string &what) {
+        const bool same = did == what;
+        if (!same) std::fprintf(stderr, "  it did: %s\n", did.c_str());
+        did.clear();
+        return same;
+    };
+    pads.expect(PAD_PLAYSTATION);
+    pads.begin(in);
+    CHECK(after("+0/1=1 "));                                     // at once, as what it is
+    CHECK(pads.use(0, PAD_PLAYSTATION, out, in).mask == 1 && after(""));
+    CHECK(pads.use(1, 0, out, in).mask == 3 && after("+1/3=0 "));  // the second player's, with its first press
+    // the first one is an Xbox one from now on: out, and in again. the second stays
+    CHECK(pads.use(0, 0, out, in).kind == 0 && after("-0/2 +0/3=0 "));
+    CHECK(pads.use(0, PAD_AS_BEFORE, out, in).kind == 0 && after(""));  // let go of
+    pads.use(1, PAD_PLAYSTATION | PAD_MOTION, out, in);
+    CHECK(after("-1/1 +1/3=3 "));
+    CHECK(pads.use(1, PAD_AS_BEFORE, out, in).kind == 3 && after(""));
+    CHECK(pads.use(1, PAD_PLAYSTATION, out, in).kind == 3 && after(""));  // its cable is out
+    pads.gone(1, out);
+    CHECK(after("-1/1 "));
+    CHECK(pads.use(1, 0, out, in).mask == 3 && after("+1/3=0 "));
+    // the stream comes back smaller: the PC has none of them, and none is asked again what it is
+    pads.use(0, PAD_PLAYSTATION, out, in);
+    did.clear();
+    pads.begin(in);
+    CHECK(after("+0/1=1 "));
+    CHECK(pads.use(1, PAD_AS_BEFORE, out, in).mask == 3 && after("+1/3=0 "));
 }
 
 static void newest_first() {
@@ -65,15 +112,16 @@ static void a_player_who_drops_out_lets_go() {
         in.button(1, true);
         in.touch("down", 4, false);
         in.touch("click", 0, true);
+        in.turned(1000);
     }));
     HeldInput::Release got;
     h.let_go(false, [&](const HeldInput::Release &r) { got = r; });
     CHECK(got.pads == std::vector<int>{1} && got.extra_pads.empty());
     CHECK(got.keys == std::vector<uint16_t>{'W'} && got.buttons == std::vector<int>{1});
-    CHECK(got.touches == std::vector<int>{4} && got.click);
+    CHECK(got.touches == std::vector<int>{4} && got.click && got.turning);
     // once: nothing is held now, and the second controller is still plugged in
     h.let_go(false, [&](const HeldInput::Release &r) { got = r; });
-    CHECK(got.pads.empty() && got.keys.empty() && got.buttons.empty() && got.touches.empty() && !got.click);
+    CHECK(got.pads.empty() && got.keys.empty() && got.buttons.empty() && got.touches.empty() && !got.click && !got.turning);
     h.let_go(true, [&](const HeldInput::Release &r) { got = r; });
     CHECK(got.extra_pads == std::vector<int>{2});
     // its connection is over: a packet still on its way presses nothing
@@ -81,6 +129,44 @@ static void a_player_who_drops_out_lets_go() {
     int again = 0;
     h.let_go(true, [&](const HeldInput::Release &) { ++again; });
     CHECK(again == 0);
+}
+
+static void a_trigger_stays_as_it_was_while_the_other_changes() {
+    TriggerEffects t;
+    CHECK(t.type_left == 5 && t.type_right == 5);  // neither does anything yet
+    const uint8_t a[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, b[10] = {11};
+    t.change(TriggerEffects::kLeft | TriggerEffects::kRight, 0x21, 0x26, a, b);
+    t.change(TriggerEffects::kRight, 0, 0x05, b, a);
+    CHECK(t.type_left == 0x21 && t.left[9] == 10);
+    CHECK(t.type_right == 0x05 && t.right[9] == 10);
+    t.change(0, 1, 1, b, b);
+    CHECK(t.type_left == 0x21 && t.type_right == 0x05 && t.left[0] == 1);
+}
+
+static void a_finger_on_the_touchpad() {
+    HeldInput h;
+    h.touch("down", 7, false);
+    h.touch("move", 7, false);
+    CHECK(h.touching(7) && !h.touching(8));  // 8 moved, and nobody ever said it's down
+    h.touch("up", 7, false);
+    CHECK(!h.touching(7));
+    // the whole of a PS5's touchpad, down to its lower edge
+    CHECK((on_a_ps5(0, 0) == std::pair<uint16_t, uint16_t>{0, 0}));
+    CHECK((on_a_ps5(960, 471) == std::pair<uint16_t, uint16_t>{960, 539}));
+    CHECK((on_a_ps5(1920, 942) == std::pair<uint16_t, uint16_t>{1919, 1079}));
+    CHECK((on_a_ps5(65535, 65535) == std::pair<uint16_t, uint16_t>{1919, 1079}));
+}
+
+static void a_controller_gone_quiet_lies_still() {
+    HeldInput h;
+    CHECK(!h.lies_still(5000));  // one that never said how it's turned
+    h.turned(1000);
+    CHECK(!h.lies_still(1249));
+    h.turned(1240);
+    CHECK(!h.lies_still(1400));
+    CHECK(h.lies_still(1490) && !h.lies_still(1500));  // once
+    h.turned(9000);
+    CHECK(h.lies_still(9250));
 }
 
 static void a_whole_picture_is_asked_for_and_not_forgotten() {
@@ -316,8 +402,12 @@ int main() {
     a_stream_that_starts_over_goes_on_in_time();
     a_network_too_small_is_noticed();
     packets();
+    a_pc_knows_what_each_controller_is();
     newest_first();
     a_player_who_drops_out_lets_go();
+    a_trigger_stays_as_it_was_while_the_other_changes();
+    a_finger_on_the_touchpad();
+    a_controller_gone_quiet_lies_still();
     a_whole_picture_is_asked_for_and_not_forgotten();
     frames();
     hdr_metadata_goes_into_the_stream();

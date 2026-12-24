@@ -433,11 +433,22 @@ private:
 };
 
 // Matches compact binary input packets from use-games-webrtc.ts:
-//   v1 (24 bytes): [0x53, 0x01, slot, 0, buttons:u32, axes[4]:i16, seq:u32, epoch:u32]
+//   v1 (24 bytes): [0x53, 0x01, slot, kind, buttons:u32, axes[4]:i16, seq:u32, epoch:u32]
 //   v2 (26 bytes): same + [l2:u8, r2:u8] for full 0..255 analog triggers
 // slot is the controller, 1 to 4: a PC takes four
 inline int binary_input_slot(const uint8_t *data, size_t size) {
     return data && size > 2 && data[2] >= 1 && data[2] <= 4 ? data[2] : 1;
+}
+// kind is what a PC should take it for. 0, as every older player says: an Xbox
+// controller, which every PC game knows
+inline constexpr uint8_t PAD_PLAYSTATION = 1u;   // a PlayStation one, for games that show its buttons
+inline constexpr uint8_t PAD_MOTION = 2u;        // that also says how it's turned and held
+inline constexpr uint8_t PAD_AS_BEFORE = 0xFFu;  // not in a packet: whatever it was
+inline uint8_t pad_kind(int said) {
+    return (said & PAD_PLAYSTATION) ? static_cast<uint8_t>(said & (PAD_PLAYSTATION | PAD_MOTION)) : 0;
+}
+inline uint8_t binary_input_kind(const uint8_t *data, size_t size) {
+    return data && size > 3 ? pad_kind(data[3]) : 0;
 }
 inline bool parse_binary_input(const uint8_t *data, size_t size, uint32_t &buttons,
                                std::array<int16_t, 4> &axes, uint8_t &l2, uint8_t &r2) {
@@ -484,6 +495,92 @@ struct InputOrder {
     }
 };
 
+// The controllers a PC has from us, and what it takes each of them for. It asks
+// that only when one is plugged in, so one that turns out to be something else
+// is taken out and plugged in again. pad counts from 0.
+//   out(pad, mask) takes one out, in(pad, mask, kind) plugs one in
+class PcPads {
+public:
+    struct Now {
+        uint16_t mask;
+        uint8_t kind;
+    };
+
+    // the first one's kind, when it's known before anything is pressed
+    void expect(uint8_t kind) {
+        std::lock_guard<std::mutex> lk(mu_);
+        kinds_[0] = kind;
+    }
+
+    // a stream begins: the PC gets the first one at once, some games look for a
+    // controller only when they start. the others come with their next press
+    template <typename In>
+    void begin(In &&in) {
+        std::lock_guard<std::mutex> lk(mu_);
+        mask_ = 1;
+        in(0, mask_, kinds_[0]);
+    }
+
+    // one says something, and the PC has it, as what it is, before it hears it
+    template <typename Out, typename In>
+    Now use(int pad, uint8_t kind, Out &&out, In &&in) {
+        std::lock_guard<std::mutex> lk(mu_);
+        const auto bit = static_cast<uint16_t>(1u << pad);
+        uint8_t &was = kinds_.at(static_cast<size_t>(pad));
+        if (kind == PAD_AS_BEFORE) kind = was;
+        // one that said how it's turned and can't any more (its cable is out) stays
+        // what it is: it would be out and in again for nothing
+        if ((kind & PAD_PLAYSTATION) && (was & PAD_PLAYSTATION)) kind |= was;
+        if ((mask_ & bit) && was != kind) {
+            mask_ = static_cast<uint16_t>(mask_ & ~bit);
+            out(pad, mask_);
+        }
+        was = kind;
+        if (!(mask_ & bit)) {
+            mask_ = static_cast<uint16_t>(mask_ | bit);
+            in(pad, mask_, kind);
+        }
+        return {mask_, kind};
+    }
+
+    // its player left
+    template <typename Out>
+    void gone(int pad, Out &&out) {
+        std::lock_guard<std::mutex> lk(mu_);
+        mask_ = static_cast<uint16_t>(mask_ & ~(1u << pad));
+        out(pad, mask_);
+    }
+
+private:
+    std::mutex mu_;
+    uint16_t mask_ = 0;
+    std::array<uint8_t, 4> kinds_{};
+};
+
+// What a game does to a DualSense's triggers: for each its mode (5: nothing) and
+// ten values. A PC names the ones it changes, the other one stays as it was.
+struct TriggerEffects {
+    static constexpr uint8_t kRight = 0x04, kLeft = 0x08;
+    uint8_t type_left = 0x05, type_right = 0x05;
+    std::array<uint8_t, 10> left{}, right{};
+    void change(uint8_t which, uint8_t to_left, uint8_t to_right, const uint8_t *l, const uint8_t *r) {
+        if (which & kLeft) {
+            type_left = to_left;
+            std::copy_n(l, left.size(), left.begin());
+        }
+        if (which & kRight) {
+            type_right = to_right;
+            std::copy_n(r, right.size(), right.begin());
+        }
+    }
+};
+
+// A finger on the touchpad comes as 0..1920 and 0..942, a PS4's. A PS5's is
+// higher: its lower edge was out of reach.
+inline std::pair<uint16_t, uint16_t> on_a_ps5(uint16_t x, uint16_t y) {
+    return {std::min<uint16_t>(x, 1919), static_cast<uint16_t>(std::min<int>(y, 942) * 1079 / 942)};
+}
+
 // What a player is holding down, by one connection. A connection that ended
 // with a key or a stick held left it held on the PC for good: whatever is in
 // here when it ends is let go, once, and nothing more from it counts.
@@ -496,6 +593,7 @@ public:
         std::vector<int> buttons;     // the mouse's
         std::vector<int> touches;
         bool click = false;           // the touchpad pressed in
+        bool turning = false;         // it said how it's turned
     };
 
     // false: this connection is over, and its input doesn't count
@@ -520,7 +618,15 @@ public:
         else if (action == "up" || action == "cancel") keep(touches_, id, false);
         else if (action == "click") click_ = pressed;
     }
-
+    bool touching(int id) const { return std::find(touches_.begin(), touches_.end(), id) != touches_.end(); }
+    // how it turns goes on in the game as it was last heard of. true, once: it
+    // has gone quiet (its cable is out, the last word got lost), and lies still
+    void turned(int64_t now_ms) { turning_ = true; turned_at_ = now_ms; }
+    bool lies_still(int64_t now_ms) {
+        if (!turning_ || now_ms < turned_at_ + 250) return false;
+        turning_ = false;
+        return true;
+    }
     // everything held, given to `fn` to let go of. last: the connection is over
     template <typename Fn>
     void let_go(bool last, Fn &&fn) {
@@ -536,6 +642,8 @@ public:
         r.touches.swap(touches_);
         r.click = click_;
         click_ = false;
+        r.turning = turning_;
+        turning_ = false;
         held_.fill(false);
         if (last) {
             over_ = true;
@@ -562,6 +670,8 @@ private:
     std::vector<int> buttons_;
     std::vector<int> touches_;
     bool click_ = false;
+    bool turning_ = false;
+    int64_t turned_at_ = 0;
 };
 
 // A whole picture is asked of the PC or console at most four times a second.

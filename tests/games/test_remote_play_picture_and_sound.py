@@ -21,7 +21,7 @@ from tests.games.test_games_session_control import _app
 from tests.games.test_remote_playstation_start import _paired_ps5
 
 ALL = {"webrtc": True, "chiaki": True, "moonlight": True, "hevc": True, "secrets_stdin": False,
-       "pads": 4, "hdr": True, "surround": True, "rest": True, "eases": False}
+       "pads": 4, "hdr": True, "surround": True, "rest": True, "eases": False, "pad_kinds": True}
 SURROUND = {"channels": 6, "streams": 4, "coupled": 2, "mapping": [0, 1, 4, 5, 2, 3]}
 MAIN10 = 0x301  # H.264, HEVC and HEVC in 10 bits
 
@@ -175,6 +175,28 @@ def test_as_many_channels_as_there_are_speakers_for(tmp_path, monkeypatch, has, 
     s = _play(client, pc, {**TV, "audio_channels": has})
     assert asked["launch"][-1]["audio_channels"] == gets
     assert s["sound"] is None  # this bridge said nothing of surround: two channels
+
+
+@pytest.mark.parametrize("held, can, told", [
+    ({}, True, None),                    # an Xbox one, as every PC game knows
+    ({"pad_kind": 1}, True, "1"),
+    ({"pad_kind": 3}, True, "3"),        # and it says how it's turned
+    ({"pad_kind": 2}, True, None),       # nothing the bridge knows
+    ({"pad_kind": 10**30}, True, None),  # it would stop at a number this long
+    ({"pad_kind": 1}, False, None),      # an older bridge would stop at a word it doesn't know
+])
+def test_a_pc_hears_what_the_player_holds_before_its_first_game(tmp_path, monkeypatch, held, can, told):
+    client, lib, pc, asked = _paired_pc(tmp_path, monkeypatch, caps={**ALL, "pad_kinds": can})
+    s = _play(client, pc, {**TV, **held})
+    assert _flag(asked["argv"][-1], "--pad-kind") == told
+    assert s["pad_kinds"] is can  # whether the player offers the choice at all
+
+
+def test_a_console_is_told_nothing_of_the_kind(tmp_path, monkeypatch):
+    client, lib, ps5, argvs = _paired_ps5(tmp_path, monkeypatch)
+    monkeypatch.setattr(BI, "probe_caps", lambda exe=None: dict(ALL))
+    s = _play(client, ps5, {"wake": False, "pad_kind": 1})
+    assert s["pad_kinds"] is False and "--pad-kind" not in argvs[-1]
 
 
 def test_a_ps5_sends_hdr_and_a_ps4_never(tmp_path, monkeypatch):

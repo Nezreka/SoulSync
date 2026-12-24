@@ -43,6 +43,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -127,7 +128,7 @@ struct BridgeStats {
 class WebRtcOut {
 public:
     using InputCb = std::function<void(int slot, uint32_t buttons, const std::array<int16_t, 4> &axes, uint8_t l2,
-                                       uint8_t r2)>;
+                                       uint8_t r2, uint8_t kind)>;
     using PadGoneCb = std::function<void(int slot)>;
     using MouseCb =
         std::function<void(const std::string &kind, int a, int b, int c, int d, bool down)>;
@@ -294,6 +295,8 @@ public:
                     const uint16_t ty = static_cast<uint16_t>(std::clamp<int>(msg.value("y", 0), 0, 942));
                     const bool pressed = msg.value("pressed", false);
                     if (cbs->touchpad) held->with([&](HeldInput &h) {
+                        // where a finger went that isn't on it: it's up again, or the word it's down is still to come
+                        if (action == "move" && !h.touching(ptr_id)) return;
                         stats_.touchpad_events++;
                         h.touch(action, ptr_id, pressed);
                         cbs->touchpad(action, ptr_id, tx, ty, pressed);
@@ -309,6 +312,7 @@ public:
                 std::array<int16_t, 4> axes{0, 0, 0, 0};
                 uint8_t l2 = 0;
                 uint8_t r2 = 0;
+                uint8_t kind = 0;
                 if (std::holds_alternative<rtc::binary>(data)) {
                     const auto &bin = std::get<rtc::binary>(data);
                     if (!parse_binary_input(reinterpret_cast<const uint8_t *>(bin.data()), bin.size(), buttons, axes,
@@ -316,6 +320,7 @@ public:
                         return;
                     }
                     slot = binary_input_slot(reinterpret_cast<const uint8_t *>(bin.data()), bin.size());
+                    kind = binary_input_kind(reinterpret_cast<const uint8_t *>(bin.data()), bin.size());
                     if (!(*order)[static_cast<size_t>(slot - 1)].fresh(
                             binary_input_seq(reinterpret_cast<const uint8_t *>(bin.data()), bin.size()))) {
                         stats_.stale_inputs++;
@@ -358,10 +363,11 @@ public:
                                 for (size_t i = 0; i < 4 && i < msg["orient"].size(); ++i)
                                     orient[i] = msg["orient"][i].get<float>();
                             }
-                            if (cbs->motion) {
+                            if (cbs->motion) held->with([&](HeldInput &h) {
                                 stats_.motion_events++;
+                                h.turned(now_ms());
                                 cbs->motion(gyro, accel, orient);
-                            }
+                            });
                             return;
                         }
                         // a message of a kind this build doesn't know is no controller's
@@ -373,6 +379,7 @@ public:
                             return;
                         }
                         buttons = msg.value("buttons_mask", 0u);
+                        kind = pad_kind(msg.value("kind", 0));
                         if (msg.contains("axes") && msg["axes"].is_array()) {
                             for (size_t i = 0; i < 4 && i < msg["axes"].size(); ++i)
                                 axes[i] = static_cast<int16_t>(std::clamp<int>(msg["axes"][i].get<int>(), -32767, 32767));
@@ -396,7 +403,8 @@ public:
                 if (cbs->input) held->with([&](HeldInput &h) {
                     stats_.input_events++;
                     h.pad(slot, buttons, axes, l2, r2);
-                    cbs->input(slot, buttons, axes, l2, r2);
+                    cbs->input(slot, buttons, axes, l2, r2, kind);
+                    if (h.lies_still(now_ms())) lies_still(*cbs);
                 });
             });
         });
@@ -744,6 +752,11 @@ private:
         NetCb net;
     };
 
+    // a controller nobody hears from doesn't go on turning in the game
+    static void lies_still(const Callbacks &cbs) {
+        if (cbs.motion) cbs.motion({0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f});
+    }
+
     template <typename Fn>
     void change(Fn &&fn) {
         std::lock_guard<std::mutex> lk(cb_mu_);
@@ -761,7 +774,7 @@ private:
         const auto cbs = callbacks();
         held.let_go(last, [&](const HeldInput::Release &r) {
             if (cbs->input)
-                for (const int slot : r.pads) cbs->input(slot, 0, {0, 0, 0, 0}, 0, 0);
+                for (const int slot : r.pads) cbs->input(slot, 0, {0, 0, 0, 0}, 0, 0, PAD_AS_BEFORE);
             if (cbs->pad_gone)
                 for (const int slot : r.extra_pads) cbs->pad_gone(slot);
             if (cbs->keyboard)
@@ -772,6 +785,7 @@ private:
                 for (const int id : r.touches) cbs->touchpad("cancel", id, 0, 0, false);
                 if (r.click) cbs->touchpad("click", 0, 0, 0, false);
             }
+            if (r.turning) lies_still(*cbs);
         });
     }
 
@@ -960,6 +974,7 @@ struct MoonlightOptions {
     bool prefer_hevc = false;
     bool hdr = false;
     int audio_channels = 2;
+    int pad_kind = 0;  // what the player holds, when that's known already
 };
 
 struct ChiakiOptions {
@@ -1047,6 +1062,28 @@ public:
 #endif
     }
 
+    // before the first start: what the player holds, so the PC has it right at once
+    void expect_pad(int kind) { pads_.expect(pad_kind(kind)); }
+
+#ifdef SOULSYNC_WITH_MOONLIGHT
+    static void plug_into_pc(int pad, uint16_t mask, uint8_t kind) {
+        uint16_t can = LI_CCAP_ANALOG_TRIGGERS | LI_CCAP_RUMBLE;
+        // one that's heard and spoken to in full: its touchpad and its light are there too
+        if (kind & PAD_MOTION) can |= LI_CCAP_ACCEL | LI_CCAP_GYRO | LI_CCAP_TOUCHPAD | LI_CCAP_RGB_LED;
+        LiSendControllerArrivalEvent(static_cast<uint8_t>(pad), mask, kind ? LI_CTYPE_PS : LI_CTYPE_XBOX,
+                                     0xFFFF | (kind ? TOUCHPAD_FLAG : 0), can);
+    }
+    static void unplug_from_pc(int pad, uint16_t mask) {
+        // with a button none of ours has: the library makes one message of two that wait with
+        // the same buttons, so the next arrival swallowed this one and the PC never heard of it
+        LiSendMultiControllerEvent(static_cast<uint8_t>(pad), mask, PADDLE4_FLAG, 0, 0, 0, 0, 0, 0);
+        if (pad != 0 || !s_active_) return;
+        // the next one is asked anew
+        s_active_->pc_wants_gyro_.store(false);
+        s_active_->pc_wants_accel_.store(false);
+    }
+#endif
+
     bool start_moonlight(const MoonlightOptions &opt, std::string &err) {
 #ifndef SOULSYNC_WITH_MOONLIGHT
         (void)opt;
@@ -1058,6 +1095,10 @@ public:
         app_ver_buf_ = opt.app_version.empty() ? "7.1.431.0" : opt.app_version;
         gfe_ver_buf_ = opt.gfe_version.empty() ? "3.23.0.74" : opt.gfe_version;
         rtsp_url_buf_ = opt.rtsp_url;
+        pc_wants_gyro_.store(false);
+        pc_wants_accel_.store(false);
+        light_.store(-1);
+        triggers_ = {};
         audio_samples_per_frame_.store(240u);  // Moonlight default 5 ms at 48 kHz
         set_video(false, false);
         out_.set_sound(SoundLayout{});
@@ -1196,12 +1237,14 @@ public:
         cl.connectionStarted = []() {
             if (s_active_) {
                 s_active_->stats_.upstream_connected.store(true);
-                s_active_->pads_.store(1);
-                // Announce controller slot 0 with analog triggers + rumble so Sunshine/Apollo
-                // binds the virtual gamepad and forwards controller vibration events.
-                LiSendControllerArrivalEvent(0, 1, LI_CTYPE_XBOX, 0xFFFF,
-                                             LI_CCAP_ANALOG_TRIGGERS | LI_CCAP_RUMBLE);
+                s_active_->pads_.begin(plug_into_pc);
             }
+        };
+        // the PC says when it has a use for how a controller is turned and held
+        cl.setMotionEventState = [](uint16_t pad, uint8_t what, uint16_t rate_hz) {
+            if (!s_active_ || pad != 0) return;
+            if (what == LI_MOTION_TYPE_GYRO) s_active_->pc_wants_gyro_.store(rate_hz > 0);
+            if (what == LI_MOTION_TYPE_ACCEL) s_active_->pc_wants_accel_.store(rate_hz > 0);
         };
         cl.connectionTerminated = [](int errorCode) {
             if (!s_active_) return;
@@ -1241,6 +1284,16 @@ public:
             });
         };
 
+        cl.setControllerLED = [](uint16_t pad, uint8_t r, uint8_t g, uint8_t b) {
+            if (s_active_ && pad == 0) s_active_->light(r, g, b);
+        };
+
+        // Sunshine on Linux makes a whole DualSense, whose triggers a game can stiffen
+        cl.setAdaptiveTriggers = [](uint16_t pad, uint8_t which, uint8_t type_left, uint8_t type_right, uint8_t *left,
+                                    uint8_t *right) {
+            if (s_active_ && pad == 0) s_active_->triggers(which, type_left, type_right, left, right);
+        };
+
         cl.setHdrMode = [](bool on) {
             if (s_active_) s_active_->pc_hdr(on);
         };
@@ -1263,20 +1316,32 @@ public:
         out_.set_net_cb([this](double lost_pct, int got_kbps) { note_network(lost_pct, got_kbps); });
         out_.set_pad_gone_cb([this](int slot) {
             // a player who left takes their controller out of the PC
-            const int bit = 1 << (slot - 1);
-            const int mask = pads_.fetch_and(~bit) & ~bit;
-            LiSendMultiControllerEvent(static_cast<uint8_t>(slot - 1), static_cast<uint16_t>(mask), 0, 0, 0, 0, 0, 0, 0);
+            pads_.gone(slot - 1, unplug_from_pc);
+        });
+        out_.set_motion_cb([this](const std::array<float, 3> &gyro, const std::array<float, 3> &accel,
+                                  const std::array<float, 4> &) {
+            // rad/s and g here, degrees a second and m/s2 there. the axes are the same
+            const auto say = [](uint8_t what, const std::array<float, 3> &v, float by) {
+                if (std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]))
+                    LiSendControllerMotionEvent(0, what, v[0] * by, v[1] * by, v[2] * by);
+            };
+            if (pc_wants_gyro_.load()) say(LI_MOTION_TYPE_GYRO, gyro, 57.29578f);
+            if (pc_wants_accel_.load()) say(LI_MOTION_TYPE_ACCEL, accel, 9.80665f);
+        });
+        out_.set_touchpad_cb([](const std::string &action, int finger, uint16_t x, uint16_t y, bool) {
+            if (action == "click") return;  // comes with the buttons
+            const uint8_t what = action == "down"   ? LI_TOUCH_EVENT_DOWN
+                                 : action == "move" ? LI_TOUCH_EVENT_MOVE
+                                 : action == "up"   ? LI_TOUCH_EVENT_UP
+                                                    : LI_TOUCH_EVENT_CANCEL;
+            const bool on_it = what == LI_TOUCH_EVENT_DOWN || what == LI_TOUCH_EVENT_MOVE;
+            LiSendControllerTouchEvent(0, what, static_cast<uint32_t>(finger), x / 1921.0f, y / 943.0f, on_it ? 1.0f : 0.0f);
         });
         out_.set_input_cb([this](int slot, uint32_t buttons, const std::array<int16_t, 4> &axes, uint8_t l2,
-                                 uint8_t r2) {
-            const int bit = 1 << (slot - 1);
-            const int before = pads_.fetch_or(bit);
-            const auto mask = static_cast<uint16_t>(before | bit);
+                                 uint8_t r2, uint8_t kind) {
             const auto pad = static_cast<uint8_t>(slot - 1);
             // a second player's controller is plugged into the PC with its first press
-            if (!(before & bit))
-                LiSendControllerArrivalEvent(pad, mask, LI_CTYPE_XBOX, 0xFFFF,
-                                             LI_CCAP_ANALOG_TRIGGERS | LI_CCAP_RUMBLE);
+            const auto now = pads_.use(pad, kind, unplug_from_pc, plug_into_pc);
             int btn = 0;
             if (buttons & BIT_A) btn |= B_FLAG;
             if (buttons & BIT_B) btn |= A_FLAG;
@@ -1293,10 +1358,10 @@ public:
             if (buttons & BIT_L3) btn |= LS_CLK_FLAG;
             if (buttons & BIT_R3) btn |= RS_CLK_FLAG;
             if (buttons & BIT_PS) btn |= SPECIAL_FLAG;
-            if (buttons & BIT_TOUCHPAD) btn |= MISC_FLAG;
+            if (buttons & BIT_TOUCHPAD) btn |= now.kind ? TOUCHPAD_FLAG : MISC_FLAG;
             // up is the other way round on a PC; -(-32768) is no 16-bit number
             const auto up = [](int16_t v) { return static_cast<short>(std::min(32767, -static_cast<int>(v))); };
-            LiSendMultiControllerEvent(pad, mask, btn, l2, r2, axes[0], up(axes[1]), axes[2], up(axes[3]));
+            LiSendMultiControllerEvent(pad, now.mask, btn, l2, r2, axes[0], up(axes[1]), axes[2], up(axes[3]));
         });
         out_.set_mouse_cb([](const std::string &kind, int a, int b, int c, int d, bool down) {
             if (kind == "mouse_move") {
@@ -1473,7 +1538,7 @@ public:
 
         out_.set_keyframe_cb([this]() { this->request_idr(); });
         out_.set_input_cb([this](int slot, uint32_t buttons, const std::array<int16_t, 4> &axes, uint8_t l2,
-                                 uint8_t r2) {
+                                 uint8_t r2, uint8_t) {
             std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
             if (!chiaki_active_.load() || slot != 1) return;  // Remote Play has one controller
             uint32_t mapped = 0u;
@@ -1506,7 +1571,9 @@ public:
             chiaki_ctrl_state_.right_y = axes[3];
             chiaki_session_set_controller_state(&chiaki_session_, &chiaki_ctrl_state_);
         });
-        out_.set_touchpad_cb([this](const std::string &action, int pointer_id, uint16_t x, uint16_t y, bool pressed) {
+        out_.set_touchpad_cb([this, ps5 = opt.is_ps5](const std::string &action, int pointer_id, uint16_t x, uint16_t y,
+                                                      bool pressed) {
+            if (ps5) std::tie(x, y) = on_a_ps5(x, y);
             std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
             if (!chiaki_active_.load()) return;
             if (action == "down") {
@@ -1567,6 +1634,8 @@ public:
             chiaki_ctrl_state_.orient_w = ow;
             chiaki_session_set_controller_state(&chiaki_session_, &chiaki_ctrl_state_);
         });
+        light_.store(-1);
+        out_.set_net_cb([this](double, int) { say_light(); });
 
         {
             std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
@@ -1580,6 +1649,7 @@ public:
             out_.set_touchpad_cb(nullptr);
             out_.set_motion_cb(nullptr);
             out_.set_keyframe_cb(nullptr);
+            out_.set_net_cb(nullptr);
             {
                 std::lock_guard<std::mutex> clk(chiaki_ctrl_mu_);
                 chiaki_active_.store(false);
@@ -1730,8 +1800,35 @@ public:
     }
 
 private:
+    // the color a game gives the controller's light. said again once a second: a
+    // message can get lost, and whoever connects later never heard it
+    void light(uint8_t r, uint8_t g, uint8_t b) {
+        light_.store(r << 16 | g << 8 | b);
+        say_light();
+    }
+    void say_light() {
+        const int c = light_.load();
+        if (c >= 0) out_.send_driver_json({{"type", "light"}, {"r", c >> 16}, {"g", c >> 8 & 0xFF}, {"b", c & 0xFF}});
+    }
+    std::atomic<int> light_{-1};  // -1: no game said
+
+    // only ever from the one thread its host's words come on
+    void triggers(uint8_t which, uint8_t type_left, uint8_t type_right, const uint8_t *left, const uint8_t *right) {
+        stats_.trigger_effect_events++;
+        triggers_.change(which, type_left, type_right, left, right);
+        out_.send_driver_json({
+            {"type", "trigger_effects"},
+            {"type_left", triggers_.type_left},
+            {"type_right", triggers_.type_right},
+            {"left", triggers_.left},
+            {"right", triggers_.right},
+        });
+    }
+    TriggerEffects triggers_;
+
     // the player's last second, once a second
     void note_network(double lost_pct, int got_kbps) {
+        say_light();
         const int64_t now = now_ms();
         const uint64_t bytes = stats_.video_bytes.load();
         const uint64_t asked = stats_.pictures_asked.load();
@@ -1988,22 +2085,12 @@ private:
                 {"right", right},
             });
         } else if (event->type == CHIAKI_EVENT_TRIGGER_EFFECTS) {
-            stats_.trigger_effect_events++;
-            json left_arr = json::array();
-            json right_arr = json::array();
-            for (size_t i = 0; i < 10; ++i) {
-                left_arr.push_back(event->trigger_effects.left[i]);
-                right_arr.push_back(event->trigger_effects.right[i]);
-            }
-            out_.send_driver_json({
-                {"type", "trigger_effects"},
-                {"type_left", event->trigger_effects.type_left},
-                {"type_right", event->trigger_effects.type_right},
-                {"left", left_arr},
-                {"right", right_arr},
-            });
+            triggers(TriggerEffects::kLeft | TriggerEffects::kRight, event->trigger_effects.type_left,
+                     event->trigger_effects.type_right, event->trigger_effects.left, event->trigger_effects.right);
         } else if (event->type == CHIAKI_EVENT_MOTION_RESET) {
             out_.send_driver_json({{"type", "motion_reset"}});
+        } else if (event->type == CHIAKI_EVENT_LED_COLOR) {
+            light(event->led_state[0], event->led_state[1], event->led_state[2]);
         } else if (event->type == CHIAKI_EVENT_QUIT) {
             stats_.upstream_connected.store(false);
             {
@@ -2092,7 +2179,9 @@ private:
     KeyframeGate keyframes_;
     std::vector<uint8_t> frame_;
     int last_frame_ = 0;
-    std::atomic<int> pads_{1};  // the controllers the PC has, a bit each
+    PcPads pads_;  // the controllers the PC has
+    std::atomic<bool> pc_wants_gyro_{false};
+    std::atomic<bool> pc_wants_accel_{false};
     mutable std::mutex chiaki_state_mu_;
     std::condition_variable chiaki_state_cv_;
     bool chiaki_connected_ = false;
@@ -2164,6 +2253,8 @@ static json caps_json() {
     caps["secrets_stdin"] = true;
     // controllers 2 to 4 (a PC's)
     caps["pads"] = 4;
+    // a PlayStation controller is one on a PC too, for games that show its buttons
+    caps["pad_kinds"] = caps["moonlight"];
     // HEVC Main 10: a PS5's HDR and a PC's
     caps["hdr"] = caps["hevc"];
     // a PC's sound in 5.1 and 7.1. without libopus nobody with two speakers
@@ -2214,6 +2305,7 @@ int main(int argc, char **argv) {
         else if (a == "--prefer-hevc") ml.prefer_hevc = true;
         else if (a == "--hdr") ml.hdr = true;
         else if (a == "--audio-channels") ml.audio_channels = std::stoi(next());
+        else if (a == "--pad-kind") ml.pad_kind = std::stoi(next());
         else if (a == "--rp-key") ch.rp_key_hex = next();
         else if (a == "--regist-key") ch.regist_key = next();
         else if (a == "--psn-account-id") ch.psn_account_id_b64 = next();
@@ -2254,6 +2346,7 @@ int main(int argc, char **argv) {
     if (bad_args) {
         err = "The bridge was started with values it can't read.";
     } else if (kind == "moonlight") {
+        upstream.expect_pad(ml.pad_kind);
         started = upstream.start_moonlight(ml, err);
     } else if (kind == "chiaki") {
         started = upstream.start_chiaki(ch, err);

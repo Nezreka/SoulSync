@@ -1,13 +1,21 @@
 /**
- * Opt-in DualSense WebHID support for PS5 Remote Play:
+ * Opt-in DualSense WebHID support for a PlayStation's or a PC's stream:
  *  - Reads gyroscope + accelerometer from USB (0x01) or Bluetooth (0x31) HID
  *    input reports and integrates orientation quaternion for ChiakiControllerState.
+ *  - Reads the fingers on its touchpad from the same reports.
  *  - Translates CHIAKI_EVENT_TRIGGER_EFFECTS into DualSense HID output reports
- *    (USB 0x02 or Bluetooth 0x31 with CRC-32 seed 0xA2) for adaptive triggers.
+ *    (USB 0x02 or Bluetooth 0x31 with CRC-32 seed 0xA2) for adaptive triggers,
+ *    and gives its light the color a game picks.
  *
  * When WebHID is unsupported or not connected, the normal W3C Gamepad API path
  * runs completely unchanged.
  */
+
+import {
+  PS5_TOUCHPAD_HEIGHT,
+  type TouchpadEventPayload,
+  buildTouchpadPointerMessage,
+} from './ps5-touchpad';
 
 export const SONY_VENDOR_ID = 0x054c;
 export const DUALSENSE_PRODUCT_IDS = [0x0ce6, 0x0df2] as const; // DualSense, DualSense Edge
@@ -21,6 +29,26 @@ export const DUALSENSE_BT_OUTPUT_REPORT_ID = 0x31;
 // Gyro full-scale ~2000 deg/s -> rad/s; Accel full-scale 8192 LSB/g -> g.
 const GYRO_RAW_TO_RAD_S = (2000.0 / 32768.0) * (Math.PI / 180.0);
 const ACCEL_RAW_TO_G = 1.0 / 8192.0;
+const MOTION_EVERY_MS = 8;
+
+// its touchpad says 0..1919 and 0..1079; a finger goes out in the grid a click on the picture uses
+const TOUCH_LINES = 1079;
+// numbers of their own, beside the pointers that touch the picture
+const FIRST_FINGER = 1000;
+
+/** a PlayStation's own blue, what the light goes back to */
+const OWN_LIGHT: DualSenseLight = [0, 0, 64];
+
+/** whether somebody connected theirs here before, so the next stream does it by itself */
+const KEPT = 'soulsync_dualsense_hid';
+
+export type DualSenseLight = readonly [red: number, green: number, blue: number];
+
+export interface DualSenseFinger {
+  id: number;
+  x: number;
+  y: number;
+}
 
 export interface DualSenseMotionSample {
   gyro: [number, number, number];
@@ -57,6 +85,34 @@ export interface NavigatorHidLike {
   requestDevice: (options: {
     filters: Array<{ vendorId: number; productId: number }>;
   }) => Promise<HidDeviceLike[]>;
+  /** the ones somebody said yes to before that are plugged in now */
+  getDevices?: () => Promise<HidDeviceLike[]>;
+  addEventListener?: (type: 'connect' | 'disconnect', listener: () => void) => void;
+  removeEventListener?: (type: 'connect' | 'disconnect', listener: () => void) => void;
+}
+
+/** the browser's own HID, when it has one */
+export function webHid(): NavigatorHidLike | undefined {
+  return typeof navigator === 'undefined'
+    ? undefined
+    : (navigator as unknown as { hid?: NavigatorHidLike }).hid;
+}
+
+export function wantsDualSense(): boolean {
+  try {
+    return localStorage.getItem(KEPT) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function keepDualSense(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(KEPT, '1');
+    else localStorage.removeItem(KEPT);
+  } catch {
+    // a browser that keeps nothing asks again the next time
+  }
 }
 
 export function isWebHidSupported(
@@ -100,6 +156,64 @@ export function parseDualSenseInputReport(
     gyro: [gx, gy, gz],
     accel: [ax, ay, az],
   };
+}
+
+/** the fingers on its touchpad, two at most; null for a report that says nothing of them */
+export function parseDualSenseFingers(reportId: number, data: DataView): DualSenseFinger[] | null {
+  const base =
+    reportId === DUALSENSE_USB_INPUT_REPORT_ID
+      ? 32
+      : reportId === DUALSENSE_BT_INPUT_REPORT_ID
+        ? 33
+        : -1;
+  if (base < 0 || data.byteLength < base + 8) return null;
+  const on: DualSenseFinger[] = [];
+  for (const at of [base, base + 4]) {
+    const contact = data.getUint8(at); // counts up with every touch; the top bit: nobody's on it
+    if (contact & 0x80) continue;
+    const between = data.getUint8(at + 2);
+    on.push({
+      id: contact,
+      x: data.getUint8(at + 1) | ((between & 0x0f) << 8),
+      y: (between >> 4) | (data.getUint8(at + 3) << 4),
+    });
+  }
+  return on;
+}
+
+/** Turns what each report says about the fingers into what happened: down, moved, up. */
+export class TouchpadFingers {
+  private readonly say: (msg: TouchpadEventPayload) => void;
+  private readonly on = new Map<number, { x: number; y: number; at: number }>();
+
+  constructor(say: (msg: TouchpadEventPayload) => void) {
+    this.say = say;
+  }
+
+  private tell(action: 'down' | 'move' | 'up', id: number, x: number, y: number): void {
+    this.say(
+      buildTouchpadPointerMessage(
+        action,
+        FIRST_FINGER + id,
+        x,
+        (y * PS5_TOUCHPAD_HEIGHT) / TOUCH_LINES,
+      ),
+    );
+  }
+
+  read(fingers: readonly DualSenseFinger[], now: number): void {
+    for (const [id, last] of this.on) {
+      if (fingers.some((f) => f.id === id)) continue;
+      this.on.delete(id);
+      this.tell('up', id, last.x, last.y);
+    }
+    for (const { id, x, y } of fingers) {
+      const last = this.on.get(id);
+      if (last && ((last.x === x && last.y === y) || now - last.at < MOTION_EVERY_MS)) continue;
+      this.on.set(id, { x, y, at: now });
+      this.tell(last ? 'move' : 'down', id, x, y);
+    }
+  }
 }
 
 /**
@@ -217,6 +331,8 @@ export function buildDualSenseOutputReport(
   opts: {
     triggers?: DualSenseTriggerEffects | null;
     rumble?: { left: number; right: number } | null;
+    /** the light's color, or 'free': it shows what it's told from now on, not its own start-up show */
+    light?: DualSenseLight | 'free' | null;
   },
   isBluetooth: boolean,
 ): { reportId: number; data: Uint8Array<ArrayBuffer> } {
@@ -228,7 +344,9 @@ export function buildDualSenseOutputReport(
   //   bytes 10..20: right trigger effect (mode + 10 params)
   //   bytes 21..31: left trigger effect (mode + 10 params)
   //   byte 36: DualSense effect intensity (0x00 = Strong / 100%)
-  //   byte 38: ucEnableBits3 (0x04 = improved rumble emulation on firmware >= 0x0224)
+  //   byte 38: ucEnableBits3 (0x04 = improved rumble emulation on firmware >= 0x0224,
+  //            0x02 = take the light over with byte 41)
+  //   bytes 44..46: the light's red, green, blue (byte 1 says 0x04 with them)
   const common = new Uint8Array(47);
 
   if (opts.rumble) {
@@ -254,6 +372,14 @@ export function buildDualSenseOutputReport(
       common[22 + i] = (opts.triggers.left[i] ?? 0) & 0xff;
     }
     common[36] = 0x00;
+  }
+
+  if (opts.light === 'free') {
+    common[38] |= 0x02;
+    common[41] = 0x02;
+  } else if (opts.light) {
+    common[1] |= 0x04;
+    common.set(opts.light, 44);
   }
 
   if (!isBluetooth) {
@@ -302,7 +428,9 @@ export class DualSenseHidSession {
   private lastMotionSentMs = 0;
   private lastTriggers: DualSenseTriggerEffects | null = null;
   private lastRumble: { left: number; right: number } = { left: 0, right: 0 };
+  private lastLight: DualSenseLight | null = null;
   private rumbleWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private readonly fingers: TouchpadFingers;
   private onMotion: (payload: {
     type: 'motion';
     gyro: [number, number, number];
@@ -318,16 +446,20 @@ export class DualSenseHidSession {
       accel: [number, number, number];
       orient: [number, number, number, number];
     }) => void,
+    onTouch: (msg: TouchpadEventPayload) => void = () => {},
   ) {
     this.onMotion = onMotion;
+    this.fingers = new TouchpadFingers(onTouch);
     this.inputHandler = (ev) => {
       if (ev.reportId === DUALSENSE_BT_INPUT_REPORT_ID) this.isBluetooth = true;
+      const now = performance.now();
+      const on = parseDualSenseFingers(ev.reportId, ev.data);
+      if (on) this.fingers.read(on, now);
       const sample = parseDualSenseInputReport(ev.reportId, ev.data);
       if (!sample) return;
-      const now = performance.now();
       const q = this.orient.update(sample.gyro, sample.accel, now);
-      // Throttle motion packets to ~60 Hz so we don't flood the unreliable DataChannel.
-      if (now - this.lastMotionSentMs < 16) return;
+      // a console and a PC take one about every 8 ms: more would only fill the channel
+      if (now - this.lastMotionSentMs < MOTION_EVERY_MS) return;
       this.lastMotionSentMs = now;
       this.onMotion({
         type: 'motion',
@@ -346,20 +478,28 @@ export class DualSenseHidSession {
     return this.device?.productName || 'DualSense';
   }
 
-  async connect(
-    nav: { hid?: NavigatorHidLike } | undefined = typeof navigator !== 'undefined'
-      ? (navigator as unknown as { hid?: NavigatorHidLike })
-      : undefined,
-  ): Promise<boolean> {
+  async connect(nav: { hid?: NavigatorHidLike } = { hid: webHid() }): Promise<boolean> {
     if (!isWebHidSupported(nav)) return false;
-    const devices = await nav!.hid!.requestDevice({
+    const devices = await nav.hid!.requestDevice({
       filters: DUALSENSE_PRODUCT_IDS.map((productId) => ({
         vendorId: SONY_VENDOR_ID,
         productId,
       })),
     });
-    const picked = devices[0];
-    if (!picked) return false;
+    return devices[0] ? this.open(devices[0]) : false;
+  }
+
+  /** the one somebody said yes to before, without asking again. of two, nobody knows whose it is */
+  async reconnect(nav: { hid?: NavigatorHidLike } = { hid: webHid() }): Promise<boolean> {
+    const known = ((await nav.hid?.getDevices?.()) ?? []).filter(
+      (d) =>
+        d.vendorId === SONY_VENDOR_ID &&
+        (DUALSENSE_PRODUCT_IDS as readonly number[]).includes(d.productId),
+    );
+    return known.length === 1 ? this.open(known[0]) : false;
+  }
+
+  private async open(picked: HidDeviceLike): Promise<boolean> {
     await this.disconnect();
     if (!picked.opened) await picked.open();
     this.device = picked;
@@ -376,18 +516,28 @@ export class DualSenseHidSession {
     this.orient.reset();
   }
 
-  async applyTriggerEffects(effect: DualSenseTriggerEffects): Promise<void> {
-    this.lastTriggers = effect;
+  private async tell(what: Parameters<typeof buildDualSenseOutputReport>[0]): Promise<void> {
     if (!this.device?.opened) return;
-    const { reportId, data } = buildDualSenseOutputReport(
-      { triggers: this.lastTriggers, rumble: this.lastRumble },
-      this.isBluetooth,
-    );
+    const { reportId, data } = buildDualSenseOutputReport(what, this.isBluetooth);
     try {
       await this.device.sendReport(reportId, data);
     } catch {
       // Ignore transient USB/BT HID write errors.
     }
+  }
+
+  /** the color a game gives it. the stream says it over and over, the controller hears it once */
+  async setLight(light: DualSenseLight): Promise<void> {
+    if (!this.connected || light.every((c, i) => c === this.lastLight?.[i])) return;
+    const first = !this.lastLight;
+    this.lastLight = light;
+    if (first) await this.tell({ light: 'free' });
+    await this.tell({ light });
+  }
+
+  async applyTriggerEffects(effect: DualSenseTriggerEffects): Promise<void> {
+    this.lastTriggers = effect;
+    await this.tell({ triggers: this.lastTriggers, rumble: this.lastRumble });
   }
 
   async setRumble(strong01: number, weak01: number, watchdogMs = 200): Promise<void> {
@@ -413,16 +563,7 @@ export class DualSenseHidSession {
     }
     if (left === this.lastRumble.left && right === this.lastRumble.right) return;
     this.lastRumble = { left, right };
-    if (!this.device?.opened) return;
-    const { reportId, data } = buildDualSenseOutputReport(
-      { triggers: this.lastTriggers, rumble: this.lastRumble },
-      this.isBluetooth,
-    );
-    try {
-      await this.device.sendReport(reportId, data);
-    } catch {
-      // Ignore transient USB/BT HID write errors.
-    }
+    await this.tell({ triggers: this.lastTriggers, rumble: this.lastRumble });
   }
 
   async disconnect(): Promise<void> {
@@ -431,9 +572,12 @@ export class DualSenseHidSession {
       this.rumbleWatchdog = null;
     }
     const dev = this.device;
+    const light = this.lastLight && OWN_LIGHT;
     this.device = null;
     this.lastTriggers = null;
     this.lastRumble = { left: 0, right: 0 };
+    this.lastLight = null;
+    this.fingers.read([], performance.now()); // nobody hears of them any more: they're up
     if (!dev) return;
     dev.removeEventListener('inputreport', this.inputHandler);
     // Reset both rumble motors and adaptive triggers back to off (mode 0x05) before closing.
@@ -445,7 +589,7 @@ export class DualSenseHidSession {
         right: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       };
       const { reportId, data } = buildDualSenseOutputReport(
-        { triggers: off, rumble: { left: 0, right: 0 } },
+        { triggers: off, rumble: { left: 0, right: 0 }, light },
         this.isBluetooth,
       );
       try {

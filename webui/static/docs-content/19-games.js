@@ -263,6 +263,17 @@ The mouse and keyboard are the PC's. **Mouse lock** is for games that turn the c
 
 Up to four controllers work on one PC, from the browser and the app. Each shows up on it as a controller of its own.
 
+## A PlayStation controller on a PC
+
+To the PC every controller is an Xbox one, because every PC game knows those. A DualSense or a DualShock can be a PlayStation one instead: pick it under **Controller type** in the app's in-game menu, or with **Controller** above the picture in the browser. Games that know PlayStation controllers then show the right buttons. Some games only know Xbox controllers: if one doesn't react, switch back. You can do that while you play, and each device remembers its own.
+
+## All of a DualSense
+
+A PS5 game can use everything on a DualSense: rumble, adaptive triggers, motion, both fingers on the touchpad and the color of its light. So can a PC game that knows the controller, except for the triggers, once **Controller type** says PlayStation.
+
+- **In the app**, plug it in with a **USB cable**. The TV or phone asks once whether SoulSync may use it. Over Bluetooth, Android passes on little more than the buttons and sticks.
+- **In Chrome and Edge**, press **Connect DualSense for full features** above the picture and pick it. After that it connects by itself whenever a stream starts, until you press the button again.
+
 ## Who can play
 
 The cog on a paired console, on the Games page or in Settings, says who may play it. Admins always can. Switch on anyone else and it shows up for them everywhere, TVs and phones included. They can only play: pairing, sharing and removing stay with admins. On a PC, whoever plays has the whole PC, so share that one with care.

@@ -42,6 +42,7 @@ import { type StageAction, StageOverlay } from './stage-overlay';
 import { useEndedElsewhere } from './use-ended-elsewhere';
 import { useExtraPlayers } from './use-extra-players';
 import { buildKeyMap, useGamesWebRtc } from './use-games-webrtc';
+import { stagePads, useAsPlayStation } from './use-stage-pads';
 import { useStagePcTools } from './use-stage-pc-tools';
 import { useStagePs5Tools } from './use-stage-ps5-tools';
 import { useStageScreen } from './use-stage-screen';
@@ -142,6 +143,8 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   const isPlayStationRemote =
     isRemoteGameSession(sessionId) && (activeSystemCode === 'ps5' || activeSystemCode === 'ps4');
   const isPcRemote = isRemoteGameSession(sessionId) && activeSystemCode === 'pc';
+  const padKinds = Boolean(sessionQuery.data?.session.remote_pad_kinds);
+  const [asPlayStation, toggleAsPlayStation] = useAsPlayStation();
   const [pcKeyboardOn, setPcKeyboardOn] = useState(true);
   const [typeInGame, setTypeInGame] = useState(false);
   const latencyFlashRef = useRef<() => void>(() => {});
@@ -158,6 +161,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     streamState,
     statusMessage,
     gamepadConnected,
+    playStationPad,
     liveTelemetry,
     linkQuality,
     eased,
@@ -176,6 +180,8 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
     keyOverrides: customKeys,
     disableRetroKeyboard: typeInGame || (isPcRemote && pcKeyboardOn),
+    asPlayStation: isPcRemote && padKinds && asPlayStation,
+    wholeDualSense: isPlayStationRemote || (isPcRemote && padKinds && asPlayStation),
     onInputPress: () => latencyFlashRef.current(),
     onHungUp: async () => !(await sessionQuery.refetch()).isError,
     takeSeat,
@@ -183,6 +189,22 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     videoRef,
   });
 
+  const pads = stagePads({
+    isPlayStationRemote,
+    isPcRemote,
+    padKinds,
+    playStationPad,
+    asPlayStation,
+    toggleAsPlayStation,
+    dualSense: {
+      supported: dualSenseSupported,
+      connected: dualSenseConnected,
+      name: dualSenseName,
+      connect: connectDualSense,
+      disconnect: disconnectDualSense,
+    },
+    say: (message, isError) => window.showToast?.(message, isError ? 'error' : 'success'),
+  });
   const {
     latencyTestOn,
     flashing,
@@ -377,6 +399,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     ...(isPcRemote
       ? [{ id: 'mouse', label: 'Lock mouse', onPress: togglePcPointerLock, on: pcPointerLocked }]
       : []),
+    ...(pads.choice ? [{ id: 'pad', label: pads.choice.label, onPress: pads.choice.press }] : []),
     { id: 'hud', label: 'Stats', onPress: () => setHudOpen((v) => !v), on: hudOpen },
     { id: 'window', label: 'Exit fullscreen', onPress: toggleFullscreen },
     ...(sess.remote_can_rest
@@ -437,6 +460,17 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                 </button>
               </>
             ) : null}
+            {pads.choice ? (
+              <button
+                className={pads.choice.on ? styles.button : styles.buttonPlain}
+                type="button"
+                data-pc-pad-kind
+                title={pads.choice.title}
+                onClick={pads.choice.press}
+              >
+                {pads.choice.label}
+              </button>
+            ) : null}
             {liveTelemetry?.host?.keyboard ? (
               <button
                 className={typeInGame ? styles.button : styles.buttonPlain}
@@ -449,51 +483,26 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
               </button>
             ) : null}
             {isPlayStationRemote ? (
-              <>
-                <button
-                  className={styles.buttonPlain}
-                  type="button"
-                  data-ps5-touchpad-click
-                  title="Press or hold the PS5 touchpad button"
-                  {...touchpadClickButtonProps}
-                >
-                  Touchpad click
-                </button>
-                {dualSenseSupported ? (
-                  <button
-                    className={dualSenseConnected ? styles.button : styles.buttonPlain}
-                    type="button"
-                    data-dualsense-webhid
-                    onClick={() => {
-                      if (dualSenseConnected) {
-                        void disconnectDualSense();
-                      } else {
-                        void connectDualSense()
-                          .then((ok) => {
-                            if (ok) {
-                              window.showToast?.(
-                                'DualSense connected — gyro & adaptive triggers active.',
-                                'success',
-                              );
-                            }
-                          })
-                          .catch((err) => {
-                            window.showToast?.(
-                              err instanceof Error
-                                ? err.message
-                                : 'Could not open DualSense over WebHID.',
-                              'error',
-                            );
-                          });
-                      }
-                    }}
-                  >
-                    {dualSenseConnected
-                      ? `${dualSenseName ?? 'DualSense'} HID ✓`
-                      : 'Connect DualSense for full features'}
-                  </button>
-                ) : null}
-              </>
+              <button
+                className={styles.buttonPlain}
+                type="button"
+                data-ps5-touchpad-click
+                title="Press or hold the PS5 touchpad button"
+                {...touchpadClickButtonProps}
+              >
+                Touchpad click
+              </button>
+            ) : null}
+            {pads.hid ? (
+              <button
+                className={pads.hid.on ? styles.button : styles.buttonPlain}
+                type="button"
+                data-dualsense-webhid
+                title={pads.hid.title}
+                onClick={pads.hid.press}
+              >
+                {pads.hid.label}
+              </button>
             ) : null}
             {remotePlay || crashed ? null : (
               <>

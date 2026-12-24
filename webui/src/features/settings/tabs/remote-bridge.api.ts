@@ -101,6 +101,8 @@ export interface RemotePlaySession {
   sound?: { channels: number } | null;
   /** a PlayStation that can be put in rest mode on the way out */
   can_rest?: boolean;
+  /** a PC that can be told a controller is a PlayStation one */
+  pad_kinds?: boolean;
   /** the way from the PC or console to the server, which the player can't measure */
   stream?: RemoteStreamStats | null;
   can_request_control: boolean;
