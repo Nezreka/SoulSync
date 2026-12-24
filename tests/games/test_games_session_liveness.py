@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.games.service import GamesLibrary
-from core.games.sessions import ConcurrencyLimitError
+from core.games.sessions import ConcurrencyLimitError, GameDidNotStartError
 from tests.games.conftest import CORE_MAGIC, rom_bytes_for
 
 
@@ -147,11 +147,129 @@ def test_a_paused_game_whose_host_is_stuck_starts_again(two_games, monkeypatch):
 def test_a_host_that_died_is_cleaned_up(two_games):
     library, alpha, beta = two_games
     sid = library.sessions.start_session(alpha)["session"]["id"]
+    folder = library.sessions._hosts[sid].hls_dir = library.sessions.saves.saves_dir / "segments"
+    folder.mkdir()
     library.sessions._hosts[sid].native_proc = _LiveProc(code=3221225477)
     got = library.sessions.reap_idle()
     assert got["died"] == [sid]
-    assert _state(library, sid) == "ended"
+    assert _state(library, sid) == "ended" and not folder.exists()
     assert library.sessions.start_session(beta)["session"]["state"] == "playing"
+
+
+def test_a_game_that_crashed_says_so_and_starts_again_at_once(two_games):
+    # it held the only place until the liveness pass came round, and the page
+    # said "Session ended." and left
+    library, alpha, _ = two_games
+    sessions = library.sessions
+    sid = sessions.start_session(alpha)["session"]["id"]
+    assert sessions.get_session(sid)["stopped"] is None
+    sessions._hosts[sid].native_proc = _LiveProc(code=139)
+    assert "exit 139" in sessions.get_session(sid)["stopped"]
+    again = sessions.start_session(alpha)["session"]
+    assert again["id"] != sid and again["state"] == "playing" and again["stopped"] is None
+    before = sessions.get_session(sid)
+    assert before["state"] == "ended" and "exit 139" in before["stopped"]
+    said = sessions.webrtc_config(sid)
+    assert said["reason"] == "host_failed" and said["unavailable_reason"] == before["stopped"]
+    # one the player ended has nothing to say
+    sessions.end_session(again["id"])
+    assert sessions.get_session(again["id"])["stopped"] is None
+    assert "reason" not in sessions.webrtc_config(again["id"])
+
+
+def _left_off(library, game) -> list[tuple[str, str]]:
+    return [(s["kind"], s["label"]) for s in library.saves.list_states(1, game)]
+
+
+def test_a_resume_that_takes_the_game_down_doesnt_do_it_forever(two_games, monkeypatch):
+    # its state crashed the emulator: the game never opened again
+    from core.games.emu_host import EmuHostHandle
+
+    library, alpha, _ = two_games
+    sessions = library.sessions
+    sessions.pause_or_park(sessions.start_session(alpha)["session"]["id"], park=True)
+    tried = []
+
+    def crash(host, payload):
+        tried.append(host.session_id)
+        host.native_proc = _LiveProc(code=139)
+        return False
+
+    with monkeypatch.context() as m:
+        m.setattr(EmuHostHandle, "load_state_bytes", crash)
+        got = sessions.start_session(alpha)
+    assert len(tried) == 2 and got["session"]["state"] == "playing"
+    assert got["resumed_from"] == "cold_boot" and "crashed twice" in got["toast"]
+    assert sessions.hosted_count() == 1
+    # the spot isn't lost, and the next one is gone on from as ever
+    assert _left_off(library, alpha) == [("manual", "Where it crashed")]
+    sessions.pause_or_park(got["session"]["id"], park=True)
+    assert sessions.start_session(alpha)["resumed_from"] == "instant_resume"
+
+
+def test_two_crashes_right_after_resuming_start_the_game_without_it(two_games):
+    library, alpha, _ = two_games
+    sessions = library.sessions
+
+    def crash(after: float) -> None:
+        host = sessions.get_host(sessions.start_session(alpha)["session"]["id"])
+        assert host.resumed_at is not None
+        host.resumed_at -= after
+        host.native_proc = _LiveProc(code=139)
+
+    sessions.pause_or_park(sessions.start_session(alpha)["session"]["id"], park=True)
+    # one that ran for a while didn't crash because of it, and starts the count again
+    crash(after=1)
+    crash(after=600)
+    crash(after=1)
+    crash(after=1)
+    got = sessions.start_session(alpha)
+    assert got["resumed_from"] == "cold_boot" and "crashed twice" in got["toast"]
+    assert _left_off(library, alpha) == [("manual", "Where it crashed")]
+
+
+def test_a_newer_in_game_save_is_never_put_back(two_games):
+    # a game that crashed, or lost its server, kept no place of its own: the
+    # next start went on from the older one, which brought its older battery
+    library, alpha, _ = two_games
+    sessions = library.sessions
+
+    def played(save: bytes) -> str:
+        got = sessions.start_session(alpha)
+        sessions.get_host(got["session"]["id"]).save_file.write_bytes(save)
+        return got["session"]["id"]
+
+    sessions.pause_or_park(played(b"level 3"), park=True)
+    # nothing saved since, or the same thing written once more: back to the place
+    sessions.get_host(played(b"level 3")).native_proc = _LiveProc(code=139)
+    assert sessions.start_session(alpha)["resumed_from"] == "instant_resume"
+
+    sid = played(b"level 7")
+    file = sessions.get_host(sid).save_file
+    with sessions._lock:
+        sessions._hosts.clear()  # the server was restarted
+    got = sessions.start_session(alpha)
+    assert got["resumed_from"] == "sram" and "in-game save is newer" in got["toast"]
+    assert file.read_bytes() == b"level 7"
+    assert _left_off(library, alpha) == [("manual", "Older than your in-game save")]
+    # left as it should be, the place counts again
+    sessions.end_session(got["session"]["id"])
+    assert sessions.start_session(alpha)["resumed_from"] == "instant_resume"
+
+
+def test_a_save_written_as_the_game_closes_belongs_to_the_place_it_was_left_at(two_games, monkeypatch):
+    # some emulators write theirs only then, after the state was taken
+    from core.games.emu_host import EmuHostHandle
+
+    library, alpha, _ = two_games
+    sessions = library.sessions
+    stop = EmuHostHandle.stop
+    for leave in (sessions.end_session, lambda sid: sessions.pause_or_park(sid, park=True)):
+        got = sessions.start_session(alpha)
+        with monkeypatch.context() as m:
+            m.setattr(EmuHostHandle, "stop", lambda host: (host.save_file.write_bytes(host.session_id.encode()), stop(host)))
+            leave(got["session"]["id"])
+        assert sessions.start_session(alpha)["resumed_from"] == "instant_resume"
 
 
 def test_the_liveness_pass_stops_once_nothing_runs(two_games, monkeypatch):
@@ -195,6 +313,144 @@ def test_two_starts_at_once_make_one_session(two_games):
     assert library.sessions.active_session_count() == 1
 
 
+@pytest.fixture
+def slow_host(monkeypatch):
+    """the game host of the first game to start takes until it's let go"""
+    import threading
+
+    from core.games import sessions as module
+
+    real, taken = module.spawn_emu_host, threading.Lock()
+    gate = SimpleNamespace(starting=threading.Event(), go=threading.Event(), error=None)
+
+    def spawn(**kw):
+        if taken.acquire(blocking=False):
+            gate.starting.set()
+            assert gate.go.wait(30)
+            if gate.error:
+                raise gate.error
+        return real(**kw)
+
+    monkeypatch.setattr(module, "spawn_emu_host", spawn)
+    yield gate
+    gate.go.set()
+
+
+def _in_background(call, *args, **kw):
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = ThreadPoolExecutor(1)
+    try:
+        return pool.submit(call, *args, **kw)
+    finally:
+        pool.shutdown(wait=False)
+
+
+def test_a_slow_start_doesnt_hold_up_somebody_elses_game(two_games, slow_host):
+    # a PS3 game's first start takes minutes, and every other one waited for it
+    library, alpha, beta = two_games
+    library.settings.update({"max_concurrent_sessions": 2})
+    slow = _in_background(library.sessions.start_session, alpha, host_profile_id=1)
+    assert slow_host.starting.wait(10)
+    quick = _in_background(library.sessions.start_session, beta, host_profile_id=2)
+    assert quick.result(10)["session"]["state"] == "playing"
+    assert not slow.done()
+    slow_host.go.set()
+    assert slow.result(30)["session"]["state"] == "playing"
+    assert library.sessions.active_session_count() == 2
+
+
+def test_a_game_thats_starting_has_its_place(two_games, slow_host):
+    library, alpha, beta = two_games  # one game at a time here
+    slow = _in_background(library.sessions.start_session, alpha)
+    assert slow_host.starting.wait(10)
+    with pytest.raises(ConcurrencyLimitError, match=r"\(1/1\)"):
+        library.sessions.start_session(beta)
+    slow_host.go.set()
+    slow.result(30)
+    assert library.sessions.active_session_count() == 1
+
+
+def test_a_second_press_while_it_starts_joins_the_same_game(two_games, slow_host):
+    library, alpha, _ = two_games
+    library.settings.update({"max_concurrent_sessions": 4})
+    first = _in_background(library.sessions.start_session, alpha)
+    assert slow_host.starting.wait(10)
+    second = _in_background(library.sessions.start_session, alpha)
+    slow_host.go.set()
+    assert first.result(30)["session"]["id"] == second.result(30)["session"]["id"]
+    assert second.result()["resumed_from"] == "running"
+
+
+def test_a_start_that_fails_gives_its_place_back(two_games, slow_host):
+    library, alpha, beta = two_games
+    slow_host.error = OSError("no room")
+    slow_host.go.set()
+    with pytest.raises(OSError, match="no room"):
+        library.sessions.start_session(alpha)
+    assert library.sessions.active_session_count() == 0
+    assert library.sessions.start_session(beta)["session"]["state"] == "playing"
+
+
+def test_a_start_that_fails_late_leaves_no_game_running(two_games, monkeypatch):
+    # the game host was up already: it ran on with nobody knowing about it
+    from core.games.emu_host import EmuHostHandle
+
+    library, alpha, _ = two_games
+    stopped = []
+    real = EmuHostHandle.stop
+    monkeypatch.setattr(EmuHostHandle, "stop", lambda host: (stopped.append(host.session_id), real(host))[1])
+
+    def broken(*_a, **_kw):
+        raise OSError("disk error")
+
+    monkeypatch.setattr(library.saves, "latest_instant_resume", broken)
+    with pytest.raises(OSError, match="disk error"):
+        library.sessions.start_session(alpha)
+    assert len(stopped) == 1
+    assert library.sessions.hosted_count() == 0 and library.sessions.active_session_count() == 0
+
+
+def test_a_game_that_doesnt_start_is_no_session(two_games, monkeypatch):
+    """it was one: listed as running, joined again by every Play, and leaving it
+    put a stand-in where the game's Instant Resume had been"""
+    from core.games import sessions as module
+    from core.games.emu_host import EmuHostHandle
+
+    library, alpha, beta = two_games
+    sessions = library.sessions
+    sid = sessions.start_session(alpha)["session"]["id"]
+    sessions.pause_or_park(sid, park=True)
+    where_i_was = [s["id"] for s in library.saves.list_states(1, alpha)]
+    assert where_i_was
+
+    real, why = module.spawn_emu_host, "The game host didn't start within 60 s."
+
+    def never_up(**kw):
+        return EmuHostHandle(
+            session_id=kw["session_id"], system_code=kw["system_code"], core_id=kw["core_id"],
+            core_path=kw["core_path"], rom_launch_path=kw["rom_launch_path"], unavailable_reason=why)
+
+    monkeypatch.setattr(module, "spawn_emu_host", never_up)
+    for _ in range(2):
+        with pytest.raises(GameDidNotStartError, match="didn't start within") as no:
+            sessions.start_session(alpha)
+        assert no.value.code == "host_failed"
+    assert sessions.list_sessions(active_only=True) == [] and sessions.hosted_count() == 0
+    assert [s["id"] for s in library.saves.list_states(1, alpha)] == where_i_was
+    # its place is free, and the next try goes on from there
+    monkeypatch.setattr(module, "spawn_emu_host", real)
+    sessions.end_session(sessions.start_session(beta)["session"]["id"])
+    assert sessions.start_session(alpha)["resumed_from"] == "instant_resume"
+
+
+def test_a_host_that_isnt_there_has_no_state_to_keep():
+    from core.games.emu_host import NO_HOST_REASON, EmuHostHandle
+
+    host = EmuHostHandle("s", "snes", "bsnes", "core", "rom", unavailable_reason=NO_HOST_REASON)
+    assert host.capture_state_bytes() == b""
+
+
 def test_after_end_a_start_is_a_new_session(two_games):
     library, alpha, _ = two_games
     first = library.sessions.start_session(alpha)["session"]["id"]
@@ -225,6 +481,13 @@ def test_console_disk_has_one_writer_and_empty_state_exits(two_games, monkeypatc
     sid = started["session"]["id"]
     with pytest.raises(ConcurrencyLimitError, match="other game"):
         manager.start_session(beta)
+    # one that's only starting has the console's disk already
+    library.settings.update({"max_concurrent_sessions": 4})
+    manager._starting["starting"] = (2, "xbox360")
+    with pytest.raises(ConcurrencyLimitError, match="other game"):
+        manager.start_session(beta, host_profile_id=2)
+    manager._starting.clear()
+    library.settings.update({"max_concurrent_sessions": 2})
     host = manager.get_host(sid)
     monkeypatch.setattr(host, "capture_state_bytes", lambda: b"")
     result = manager.pause_or_park(sid, park=True)

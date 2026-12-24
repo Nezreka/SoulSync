@@ -1,8 +1,9 @@
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { server } from '@/test/msw';
 
+import * as gamesApi from './-games.api';
 import { gameStartError, startGameSession } from './-games.api';
 
 async function refusal(status: number, body: object) {
@@ -50,5 +51,36 @@ describe('a refused game start keeps the server’s reasons', () => {
   it('anything else is just its words', () => {
     expect(gameStartError(new Error('boom'))).toEqual({ message: 'boom' });
     expect(gameStartError('nope', 'Launch failed.')).toEqual({ message: 'Launch failed.' });
+  });
+});
+
+describe('a game call gets the time the server takes', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // the client gives up after 10 seconds unless it's told: the page said the
+  // start failed, and the game came up with nobody there
+  it.each<[string, number, () => Promise<unknown>]>([
+    ['starting a PS3 game', 170, () => startGameSession({ game_id: 1 })],
+    ['saving a state', 45, () => gamesApi.saveGameSessionState('a')],
+    ['loading a state', 45, () => gamesApi.loadGameSessionState('a', 1)],
+    ['ending the game', 60, () => gamesApi.endGameSession('a')],
+    ['parking it', 60, () => gamesApi.parkGameSession('a')],
+    ['the game host answering the page', 20, () => gamesApi.sendGameWebRtcOffer('a', 'v=0')],
+    ['sending PS3 firmware', 170, () => gamesApi.uploadGamesBiosFiles([new File(['x'], 'a.pup')])],
+  ])('%s, %i seconds', async (_what, seconds, call) => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      'fetch',
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(HttpResponse.json({ ok: true })), seconds * 1000);
+        }),
+    );
+    const answer = call().catch((err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(seconds * 1000 + 10);
+    expect(await answer).toEqual({ ok: true });
   });
 });

@@ -188,6 +188,7 @@ def test_cloudflare_game_hint_and_wan_offer_flag(tmp_path, monkeypatch):
     class _FakeHost:
         is_native = True
         player_rtc = True
+        has_stopped = False
 
         def encode_config(self):
             return None
@@ -374,6 +375,7 @@ def test_ping_and_watch_rtc_ice_trickle(tmp_path, monkeypatch):
     class _FakeWatchHost:
         is_native = True
         watch_rtc = True
+        has_stopped = False
 
         def encode_config(self):
             return None

@@ -84,7 +84,11 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #      than one PSN account, and who plays it as whom.
 # v24: a disc named after its own part is with its set (it was in none, and never
 #      listed); an index on game_metadata.igdb_id.
-SCHEMA_VERSION = 24
+# v25: the placeholders of v10 again: a game that never came up left one over
+#      its Instant Resume when its session was put away. and
+#      game_save_states.save_sha256 (which of the two is newer, the Instant
+#      Resume or the game's own save).
+SCHEMA_VERSION = 25
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -333,6 +337,9 @@ class GamesDatabase:
             )
         if "archive_member" not in owned_cols:
             conn.execute("ALTER TABLE game_owned_files ADD COLUMN archive_member TEXT")
+        state_cols = {r["name"] for r in conn.execute("PRAGMA table_info(game_save_states)").fetchall()}
+        if "save_sha256" not in state_cols:
+            conn.execute("ALTER TABLE game_save_states ADD COLUMN save_sha256 TEXT")
         sys_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(game_systems)").fetchall()
@@ -344,7 +351,7 @@ class GamesDatabase:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_games_disc_set ON games(system_id, disc_set)")
         if prev_version < 9:
             refresh_catalog_groups(conn)
-        if prev_version < 10:
+        if prev_version < 25:
             _drop_placeholder_states(conn)
         if 9 <= prev_version < 24:
             # a NES game's .nes and .unh are one rom (v20), a disc with its own
@@ -1975,10 +1982,10 @@ class GamesDatabase:
 # never drift between surfaces. They interpolate into SQL as constants —
 # they are this module's own text, never user input.
 def _drop_placeholder_states(conn: sqlite3.Connection) -> int:
-    """a failed state save wrote ~100 bytes of JSON in place of a state,
-    saved as the game's newest Instant Resume: every launch tried it and
-    started fresh. those rows and files go, so the game starts from its
-    in-game save"""
+    """a failed state save, and a game that never started, wrote ~100 bytes of
+    JSON in place of a state, saved as the game's newest Instant Resume: every
+    launch tried it and started fresh. those rows and files go, so the game
+    starts from its in-game save"""
     gone = 0
     try:
         rows = conn.execute(
@@ -1989,10 +1996,12 @@ def _drop_placeholder_states(conn: sqlite3.Connection) -> int:
     for row in rows:
         path = Path(str(row["state_path"] or ""))
         try:
-            head = path.read_bytes()[:16] if path.is_file() else b""
+            if path.is_file():
+                if not path.read_bytes().startswith(b'{"session_id"'):
+                    continue
+            elif not path.parent.is_dir():
+                continue  # its drive isn't there: nobody can tell
         except OSError:
-            continue
-        if not head.startswith(b'{"session_id"'):
             continue
         try:
             path.unlink(missing_ok=True)

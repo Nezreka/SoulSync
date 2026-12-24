@@ -200,7 +200,7 @@ def test_session_launch_instant_resume_core_update_mismatch_and_concurrency_cap(
         library.sessions.start_session(beta["id"], host_profile_id=1)
 
     # Write durable SRAM + park session (creates Instant Resume snapshot, frees concurrency slot).
-    library.saves.write_sram(1, alpha["id"], b"DURABLE-SRAM-DATA")
+    library.sessions.get_host(sess1["id"]).save_file.write_bytes(b"DURABLE-SRAM-DATA")
     parked = library.sessions.pause_or_park(sess1["id"], park=True)
     assert parked["state"] == "parked"
 

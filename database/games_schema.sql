@@ -365,7 +365,10 @@ CREATE TABLE IF NOT EXISTS game_save_states (
     state_path        TEXT NOT NULL,
     size              INTEGER NOT NULL DEFAULT 0,
     label             TEXT,
-    created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- an Instant Resume: what the game's own save held when it was made ('' for
+    -- none). one that's different at the next start was written after it
+    save_sha256       TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_save_states_lookup

@@ -50,8 +50,9 @@ import type {
   GamesWishlistResponse,
 } from './-games.types';
 
-// downloads and folder reads the server answers when they're done, not in the
-// client's usual 10 seconds: it said "failed" while the server carried on
+// what the server answers when it's done, not in the client's usual 10
+// seconds: it said "failed" while the server carried on. a running game has 45
+// seconds to save or load a state (core/games/emu_host.py)
 const LONG = 180_000;
 
 export function fetchGamesSetup(): Promise<GamesSetup> {
@@ -208,7 +209,10 @@ export function removeGameFromLibrary(
   deleteFiles: boolean,
 ): Promise<{ forgotten: number; deleted: number; failed: string[] }> {
   return readJson(
-    apiClient.post(`games/library/${gameId}/remove`, { json: { delete_files: deleteFiles } }),
+    apiClient.post(`games/library/${gameId}/remove`, {
+      json: { delete_files: deleteFiles },
+      timeout: LONG,
+    }),
   );
 }
 
@@ -349,7 +353,9 @@ export function deleteGamesUnverifiedFile(id: number): Promise<{ deleted: boolea
 }
 
 export async function enrichGame(gameId: number): Promise<GamesEnrichOutcome> {
-  return readJson<GamesEnrichOutcome>(apiClient.post(`games/enrich/${gameId}`, { json: {} }));
+  return readJson<GamesEnrichOutcome>(
+    apiClient.post(`games/enrich/${gameId}`, { json: {}, timeout: LONG }),
+  );
 }
 
 export interface GamesWorkerState {
@@ -508,6 +514,7 @@ export async function retryGamesDownload(
   return readJson(
     apiClient.post(`games/downloads/${downloadId}/retry`, {
       json: opts.deleteFiles ? { delete_files: true } : {},
+      timeout: LONG,
     }),
   );
 }
@@ -558,7 +565,10 @@ export async function resetGamesWish(
  * left behind (touches no file) */
 export async function cleanupGamesWishLoop(wishlistId: number): Promise<GamesLoopCleanupReport> {
   return readJson(
-    apiClient.post(`games/downloads/wishes/${wishlistId}/loop-cleanup`, { json: {} }),
+    apiClient.post(`games/downloads/wishes/${wishlistId}/loop-cleanup`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
@@ -577,7 +587,9 @@ export async function keepWaitingGamesDownload(
 export async function cancelGamesDownload(
   downloadId: number,
 ): Promise<{ download: GamesDownloadItem }> {
-  return readJson(apiClient.post(`games/downloads/${downloadId}/cancel`, { json: {} }));
+  return readJson(
+    apiClient.post(`games/downloads/${downloadId}/cancel`, { json: {}, timeout: LONG }),
+  );
 }
 
 export async function deleteGamesDownload(
@@ -596,7 +608,7 @@ export async function pollGamesDownloads(): Promise<{
   failed: number;
   active: number;
 }> {
-  return readJson(apiClient.post('games/downloads/poll', { json: {} }));
+  return readJson(apiClient.post('games/downloads/poll', { json: {}, timeout: LONG }));
 }
 
 export async function sweepGamesSeeding(): Promise<{
@@ -604,7 +616,7 @@ export async function sweepGamesSeeding(): Promise<{
   released: number;
   seeding: number;
 }> {
-  return readJson(apiClient.post('games/downloads/seeding/sweep', { json: {} }));
+  return readJson(apiClient.post('games/downloads/seeding/sweep', { json: {}, timeout: LONG }));
 }
 
 // ── Watchlist & Tools (§4) ────────────────────────────────────────────────
@@ -815,7 +827,7 @@ export async function uploadGamesBiosFiles(files: File[]): Promise<GamesBiosUplo
   for (const file of files) {
     form.append('files', file);
   }
-  return readJson(apiClient.post('games/bios/upload', { body: form }));
+  return readJson(apiClient.post('games/bios/upload', { body: form, timeout: false }));
 }
 
 export async function organizeGamesBios(): Promise<{
@@ -823,7 +835,7 @@ export async function organizeGamesBios(): Promise<{
   count: number;
   checklist: GamesBiosChecklist;
 }> {
-  return readJson(apiClient.post('games/bios/organize', { json: {} }));
+  return readJson(apiClient.post('games/bios/organize', { json: {}, timeout: LONG }));
 }
 
 export function fetchGamesLrps2Spike(): Promise<GamesLrps2Spike> {
@@ -839,11 +851,13 @@ export function fetchGameSaves(gameId: number): Promise<GamesSavesResponse> {
 }
 
 export async function backupGameSave(gameId: number): Promise<{ backup: { id: number } }> {
-  return readJson(apiClient.post(`games/saves/${gameId}/backup`, { json: {} }));
+  return readJson(apiClient.post(`games/saves/${gameId}/backup`, { json: {}, timeout: LONG }));
 }
 
 export async function restoreGameBackup(backupId: number): Promise<{ sram: { id: number } }> {
-  return readJson(apiClient.post(`games/saves/backups/${backupId}/restore`, { json: {} }));
+  return readJson(
+    apiClient.post(`games/saves/backups/${backupId}/restore`, { json: {}, timeout: LONG }),
+  );
 }
 
 export async function deleteGameSaveState(
@@ -953,7 +967,8 @@ export async function startGameSession(body: {
   client_kind?: string;
   instant_resume?: boolean;
 }): Promise<GamesSessionStartResponse> {
-  return readJson(apiClient.post('games/sessions/start', { json: body }));
+  // a zipped disc is unpacked first, and a PS3 game gets three minutes
+  return readJson(apiClient.post('games/sessions/start', { json: body, timeout: false }));
 }
 
 export function isRemoteGameSession(sessionId: string): boolean {
@@ -1033,31 +1048,46 @@ export async function fetchProfileNames(): Promise<Map<number, string>> {
 
 export async function pauseGameSession(sessionId: string): Promise<{ session: GamesSession }> {
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/pause`, { json: {} }),
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/pause`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
 /** a paused game plays on, from where it stood */
 export async function resumeGameSession(sessionId: string): Promise<{ session: GamesSession }> {
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/resume`, { json: {} }),
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/resume`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
 export async function parkGameSession(sessionId: string): Promise<{ session: GamesSession }> {
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/park`, { json: {} }),
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/park`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
 export async function endGameSession(sessionId: string): Promise<{ session: GamesSession }> {
   if (isRemoteGameSession(sessionId)) {
     return readJson(
-      apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
+      apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/end`, {
+        json: {},
+        timeout: LONG,
+      }),
     );
   }
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/end`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
@@ -1068,6 +1098,7 @@ export async function swapGameDisc(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/disc`, {
       json: { disc_index: discIndex },
+      timeout: LONG,
     }),
   );
 }
@@ -1079,6 +1110,7 @@ export async function saveGameSessionState(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/save-state`, {
       json: { slot, label: `Slot ${slot}` },
+      timeout: LONG,
     }),
   );
 }
@@ -1090,6 +1122,7 @@ export async function loadGameSessionState(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/load-state`, {
       json: { state_id: stateId },
+      timeout: LONG,
     }),
   );
 }
@@ -1107,6 +1140,7 @@ export async function beginGamePreflight(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/preflight/start`, {
       json: { client_kind: clientKind },
+      timeout: LONG,
     }),
   );
 }
@@ -1118,6 +1152,7 @@ export async function completeGamePreflight(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/preflight/complete`, {
       json: body,
+      timeout: LONG,
     }),
   );
 }
@@ -1171,7 +1206,10 @@ export async function takeGameControl(
 
 export function returnGameControl(sessionId: string): Promise<{ session: GamesSession }> {
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/return-control`, { json: {} }),
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/return-control`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
@@ -1182,6 +1220,7 @@ export async function restoreGameInsurance(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/insurance/restore`, {
       json: { index },
+      timeout: LONG,
     }),
   );
 }
@@ -1329,6 +1368,7 @@ export async function sendGameWebRtcOffer(
     return await readJson<GameWebRtcAnswer>(
       apiClient.post(`${base}/${encodeURIComponent(sessionId)}/webrtc/offer`, {
         json: { sdp, type, ...(pixelScale ? { pixel_scale: true } : {}) },
+        timeout: 30_000, // the game host has 20 seconds for it
       }),
     );
   } catch (err) {

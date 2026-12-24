@@ -106,7 +106,7 @@ def test_a_restored_save_is_the_one_the_next_start_plays(two_games):  # noqa: F8
     backup = saves.backup_save(1, alpha)
     # played on, and left: Instant Resume has the newer battery in it
     sid = library.sessions.start_session(alpha)["session"]["id"]
-    _host_writes(saves, alpha, b"new save")
+    library.sessions.get_host(sid).save_file.write_bytes(b"new save")
     library.sessions.end_session(sid)
     again = library.sessions.start_session(alpha)
     assert again["resumed_from"] == "instant_resume"
