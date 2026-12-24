@@ -122,27 +122,31 @@ def _same_release(conn: Any, album_id: int, group: List[int], release: Any = Non
     return named[0] if len(named) == 1 else None
 
 
+def performer_stays(conn: Any, album_id: int, group: List[int], name: str) -> None:
+    """before an album leaves the artist it is filed under: they stay on the
+    tracks they lead, by name where the row had none (the player and the track
+    rows read it), and a guest on the release. a merge copies the guests across
+    and drops the primary one"""
+    marks = ",".join("?" for _ in group)
+    conn.execute(
+        f"UPDATE lib2_tracks SET track_artist=? WHERE album_id=?"
+        f" AND COALESCE(track_artist,'')=''"
+        f" AND id IN (SELECT track_id FROM lib2_track_artists WHERE artist_id IN ({marks})"
+        f"             AND role='primary')", (name, album_id, *group))
+    conn.execute(f"UPDATE lib2_album_artists SET role='featured' WHERE album_id=?"
+                 f" AND artist_id IN ({marks})", (album_id, *group))
+
+
 def _rehome(conn: Any, album: Any, old_group: List[int], target_id: int,
             old_name: str, release: Any = None) -> str:
     """move one album to ``target_id``; answers 'merged' or 'moved'."""
     from core.library2.artist_aliases import resolve_alias_group
     album_id = int(album["id"])
     target_group = resolve_alias_group(conn, target_id) or [target_id]
-    # the performer stays on the tracks they lead, by name where the row
-    # had none (the player and the track rows read it)
-    marks = ",".join("?" for _ in old_group)
-    conn.execute(
-        f"UPDATE lib2_tracks SET track_artist=? WHERE album_id=?"
-        f" AND COALESCE(track_artist,'')=''"
-        f" AND id IN (SELECT track_id FROM lib2_track_artists WHERE artist_id IN ({marks})"
-        f"             AND role='primary')", (old_name, album_id, *old_group))
+    performer_stays(conn, album_id, old_group, old_name)
     from core.library2.release_kind import settle_shape_kind
     keep = _same_release(conn, album_id, target_group, release)
     if keep is not None:
-        # Keep the former lead credited as featured on the surviving release:
-        # merge_album_into copies non-primary credits across and drops primary.
-        conn.execute(f"UPDATE lib2_album_artists SET role='featured' WHERE album_id=?"
-                     f" AND artist_id IN ({marks})", (album_id, *old_group))
         from core.library2.album_versions import merge_album_into
         merge_album_into(conn, keep, album_id)
         settle_shape_kind(conn, keep)
@@ -151,8 +155,6 @@ def _rehome(conn: Any, album: Any, old_group: List[int], target_id: int,
     settle_shape_kind(conn, album_id)
     conn.execute("UPDATE lib2_albums SET primary_artist_id=?, updated_at=CURRENT_TIMESTAMP"
                  " WHERE id=?", (target_id, album_id))
-    conn.execute(f"UPDATE lib2_album_artists SET role='featured' WHERE album_id=?"
-                 f" AND artist_id IN ({marks})", (album_id, *old_group))
     conn.execute("INSERT INTO lib2_album_artists(album_id, artist_id, role) VALUES(?,?,'primary')"
                  " ON CONFLICT(album_id, artist_id) DO UPDATE SET role='primary'",
                  (album_id, target_id))
@@ -591,6 +593,32 @@ def _apply(conn: Any, proposal: Dict[str, Any],
     return {"outcome": outcome, "track_ids": track_ids}
 
 
+def owner_of_pick(conn: Any, album_id: int, provider: str, artists: Iterable[Any]) -> Optional[Dict[str, Any]]:
+    """a person picked a release by ``artists`` (``{"name", "id"}``) for this
+    album: the artist the album goes to, in :func:`file_under`'s shape. None
+    when it stays: it is filed under one of them already, or locked. the
+    rules are the repair's own (:func:`_provider_proposal`), without its
+    question whether the release is about this album: the person said so"""
+    from core.library2.artist_aliases import resolve_alias_group
+    from core.library2.artist_merges import _alias_names, _same_name
+    from core.library2.autolink import _find_or_create_artist
+    from core.library2.release_credit import HeldRelease
+    credited = [a if isinstance(a, dict) else {"name": a} for a in artists or ()]
+    credited = [a for a in credited if str(a.get("name") or "").strip()
+                and str(a["name"]).strip().casefold() != "unknown artist"]
+    album = conn.execute(
+        "SELECT al.id, al.primary_artist_id, ar.name AS artist_name, ar.aliases FROM lib2_albums al"
+        " JOIN lib2_artists ar ON ar.id=al.primary_artist_id WHERE al.id=?", (int(album_id),)).fetchone()
+    if album is None or not credited or _locked(conn, int(album_id)):
+        return None
+    goes = _provider_proposal(conn, album, HeldRelease(provider, "", []), credited,
+                              _alias_names(album["aliases"]), None, resolve_alias_group,
+                              _find_or_create_artist, _same_name)
+    if goes is None:
+        return None
+    return {"name": goes["target"], "id": (goes.get("identity") or {}).get("spotify_id"), "provider": provider}
+
+
 def file_under(conn: Any, album_ids: Iterable[int], owner: Dict[str, Any]) -> List[int]:
     """the pieces of one release filed under ``owner`` (``release_credit
     .owner_named``'s shape), on a person's word. answers the tracks they hold
@@ -704,4 +732,4 @@ def _credit_lead(conn: Any, credit: str) -> str:
     return credit_lead_artist(credit, (), **credit_knowledge(conn))
 
 
-__all__ = ["file_under", "plan_rehomes", "rehome_track_lead_releases"]
+__all__ = ["file_under", "owner_of_pick", "performer_stays", "plan_rehomes", "rehome_track_lead_releases"]

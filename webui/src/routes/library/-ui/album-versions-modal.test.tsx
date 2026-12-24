@@ -9,6 +9,7 @@ import {
   AlbumVersionsModal,
   describeEditionOutcome,
   describeMerge,
+  describeMove,
   describeVersionPreview,
   versionFacts,
 } from './album-versions-modal';
@@ -146,9 +147,13 @@ afterEach(() => {
 describe('#2145 other versions', () => {
   it('reads a version the way picard lists it', () => {
     expect(versionFacts(VERSION)).toBe('17 tracks · 2008-03-04 · US · CD · Arista Nashville');
-    expect(describeVersionPreview(PREVIEW)).toBe(
-      '34 tracks now, 17 on this version. All 1 of your files have a place on it.',
+    expect(versionFacts({ ...VERSION, track_count: 1 })).toMatch(/^1 track · /);
+    const said = (over: Partial<typeof PREVIEW>) => describeVersionPreview({ ...PREVIEW, ...over });
+    expect(said({})).toBe('34 tracks now, 17 on this version. Your file has a place on it.');
+    expect(said({ track_count_before: 1, unmapped_count: 1, mapped_count: 0 })).toBe(
+      '1 track now, 17 on this version. Your file has no place on it.',
     );
+    expect(said({ owned_count: 3 })).toMatch(/All 3 of your files have a place on it\.$/);
   });
 
   it('lists versions with track counts, previews one and switches after the confirm', async () => {
@@ -410,5 +415,96 @@ describe('#2145 other versions', () => {
         locked: true,
       }),
     ).toBe("Y is this version too (1 file). It's locked, unlock it to merge.");
+  });
+
+  it("#2978: says whose a release is, when it isn't this artist's", () => {
+    const others = { ...VERSION, by: 'Kristen Anderson-Lopez, Robert Lopez', songs: 3 };
+    expect(versionFacts(others)).toBe(
+      'by Kristen Anderson-Lopez, Robert Lopez · has 3 of your songs · 17 tracks · 2008-03-04 · US · CD · Arista Nashville',
+    );
+    expect(describeMove(PREVIEW)).toBeNull();
+    expect(describeMove({ ...PREVIEW, by: 'Robert Lopez', moves_to: 'Robert Lopez' })).toBe(
+      'This version is by Robert Lopez. The album moves there.',
+    );
+    expect(describeMove({ ...PREVIEW, by: others.by, moves_to: 'Kristen Anderson-Lopez' })).toBe(
+      'This version is by Kristen Anderson-Lopez, Robert Lopez. The album moves to Kristen Anderson-Lopez.',
+    );
+    // theirs is the one that stays, matched to the version or not
+    const theirs = {
+      id: 9,
+      title: 'Frozen II',
+      artist: 'Robert Lopez',
+      holds: false,
+      owned_count: 2,
+      track_count: 11,
+      locked: false,
+    };
+    expect(describeMerge('Frozen II', theirs)).toBe(
+      "Frozen II by Robert Lopez is this version too (2 files). Merging moves this album's tracks into it.",
+    );
+    expect(describeMerge('Frozen II', { ...theirs, holds: true })).toBe(
+      "Frozen II by Robert Lopez already is this version (2 files). Merging moves this album's tracks into it.",
+    );
+    expect(describeMerge('Frozen II', { ...theirs, artist: null })).toBe(
+      'Frozen II is this version too (2 files). Merging moves its tracks into Frozen II.',
+    );
+  });
+
+  it("#2978: lists another artist's release, and says where the album goes before and after", async () => {
+    const hint =
+      'Nothing of this title by Alan Jackson. These have your songs on them or the same title.';
+    const theirs = { ...VERSION, by: 'Robert Lopez', songs: 2 };
+    const searched = vi.fn();
+    server.use(
+      http.get('/api/library/v2/albums/7/versions', ({ request }) => {
+        searched(new URL(request.url).searchParams.get('q'));
+        return HttpResponse.json({
+          ...LIST,
+          groups: [{ source: 'musicbrainz', label: 'MusicBrainz', hint, versions: [theirs] }],
+        });
+      }),
+      http.post('/api/library/v2/albums/7/versions/preview', () =>
+        HttpResponse.json({ ...PREVIEW, by: 'Robert Lopez', moves_to: 'Robert Lopez' }),
+      ),
+      // it had a piece of the album already: that one is left
+      http.post('/api/library/v2/albums/7/versions/apply', () =>
+        HttpResponse.json({
+          success: true,
+          album_id: 9,
+          merged_album_id: null,
+          filed_under: 'Robert Lopez',
+        }),
+      ),
+    );
+    window.showConfirmDialog = vi.fn().mockResolvedValue(true);
+    window.showToast = vi.fn();
+    const onMerged = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AlbumVersionsModal
+          albumId={7}
+          albumTitle="Good Time"
+          artistName="Alan Jackson"
+          onClose={vi.fn()}
+          onMerged={onMerged}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(hint)).toBeInTheDocument();
+    expect(screen.getByText(/^by Robert Lopez · has 2 of your songs · 17 tracks/)).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    const moves = 'This version is by Robert Lopez. The album moves there.';
+    expect(await screen.findByText(moves)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to this version' }));
+    await waitFor(() => expect(onMerged).toHaveBeenCalledWith(9));
+    expect(window.showConfirmDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining(moves) }),
+    );
+    expect(window.showToast).toHaveBeenCalledWith(
+      expect.stringContaining('now follows that version and is filed under Robert Lopez.'),
+      'success',
+    );
+    expect(searched).toHaveBeenCalledWith(null);
   });
 });

@@ -73,7 +73,7 @@ function place(file: LibraryV2EditionRetagFile): string {
 
 export function EditionRetagPanel({ plan }: { plan: LibraryV2EditionRetagPlan }) {
   return (
-    <section className={styles.matchResults} aria-label="Tags in your files">
+    <section className={styles.resultGroup} aria-label="Tags in your files">
       <div className={styles.currentMatchEyebrow}>Tags in your files</div>
       <div className={styles.matchResultExtra}>{describeEditionRetag(plan)}</div>
       {editionRetagNotes(plan).map((note) => (
