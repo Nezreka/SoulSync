@@ -4968,6 +4968,15 @@ function initializeMobileNavigation() {
         });
     });
 
+    // The drawer lies on top of every window, so the ones Service Status and
+    // Support open came up behind it. In the capture phase: the rows stop
+    // their click from travelling up.
+    document.querySelectorAll('.status-section, .support-button').forEach(el => {
+        el.addEventListener('click', (event) => {
+            if (!event.target.closest('.status-test-btn')) closeMobileNav();
+        }, true);
+    });
+
     restoreNavSections();
     initSidebarCollapse();
 }

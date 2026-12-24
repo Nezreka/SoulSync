@@ -193,6 +193,16 @@ That's a lot of pages, and most people use a few. **Customize**, at the bottom o
 - **Calendar** — upcoming episode air dates and movie releases, plus an iCal feed
 - **Tools** — overlay studio, collection manager, library maintenance
 
+## Service Status
+
+The bottom of the sidebar shows an admin what the side they're on runs on, each with a light: green is set up, red isn't.
+
+- **Music**: the metadata source, the media server and the download source
+- **Video**: TMDB / TVDB, the media server and the download order
+- **Games**: IGDB / ScreenScraper, the game host and the download order. An amber light means an update for the game host or the remote play bridge waits in Settings
+
+Click a line to see more and to get to its place in Settings. The bolt next to a line tests the connection.
+
 ## Version and updates
 
 Click the **version number** in the sidebar footer to open the **What's New** modal with release notes for every feature and fix. SoulSync automatically checks for updates by comparing your running version against the latest GitHub commit — the version button glows when an update is available (green for routine, yellow for major, red for critical). Docker users are notified when a new image is available.

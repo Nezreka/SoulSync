@@ -300,6 +300,10 @@ body[data-side="games"] [data-video-only],
 body[data-side="games"] [data-music-only] {
     display: none !important;
 }
+/* and the games side's own Service Status, on the other two */
+body:not([data-side="games"]) [data-games-only] {
+    display: none;
+}
 
 /* ── Page visibility per side ──────────────────────────────────────────── */
 /* Music pages hidden on the video side; video pages hidden on the music side.

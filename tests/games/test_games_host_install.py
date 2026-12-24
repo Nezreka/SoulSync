@@ -117,6 +117,7 @@ def test_a_host_of_unknown_version_is_offered_the_update(tmp_path, monkeypatch):
     dest = tmp_path / "bin" / "windows-x86_64"
     dest.mkdir(parents=True)
     monkeypatch.setattr(host_install, "INSTALL_DIR", dest)
+    monkeypatch.setattr(host_install, "supported", lambda: True)
     monkeypatch.setattr("core.games.emu_host.resolve_emu_host_binary", lambda: dest / "soulsync-emu-host.exe")
     st = host_install.status()
     assert st["installed"] is True and st["installed_fingerprint"] is None

@@ -1305,6 +1305,29 @@
                         <span class="status-name" id="video-download-name">Download Source</span>
                     </div>
                 </div>
+                <!-- Status Section (games side) — its own sources: IGDB/ScreenScraper, the game host,
+                 the download order. Filled, clicked and tested by src/shell/games-service-status.ts -->
+                <div class="status-section status-section--clickable" data-games-only
+                    title="See what the games side uses" role="button" tabindex="0">
+                    <h4 class="status-title">Service Status</h4>
+                    <div class="status-indicator" data-games-service="metadata" data-status-ready="false">
+                        <span class="status-dot disconnected"></span>
+                        <span class="status-name">IGDB / ScreenScraper</span>
+                        <button class="status-test-btn" data-games-test title="Test connection"><svg width="11"
+                                height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" stroke-linejoin="round">
+                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                            </svg></button>
+                    </div>
+                    <div class="status-indicator" data-games-service="host" data-status-ready="false">
+                        <span class="status-dot disconnected"></span>
+                        <span class="status-name">Game host</span>
+                    </div>
+                    <div class="status-indicator" data-games-service="download" data-status-ready="false">
+                        <span class="status-dot disconnected"></span>
+                        <span class="status-name">Download Source</span>
+                    </div>
+                </div>
             </div>
         </div>
 

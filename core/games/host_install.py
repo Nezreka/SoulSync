@@ -82,7 +82,17 @@ def supported() -> bool:
 
 
 def status() -> dict[str, Any]:
-    from core.games.emu_host import host_vulkan_cached, resolve_emu_host_binary
+    """``in_place``, and what the host itself says: it is started once to ask"""
+    from core.games.emu_host import host_vulkan_cached
+
+    host = in_place()
+    # PS3 / Xbox / Xbox 360 cores draw through Vulkan (Xbox 360 only can)
+    return {**host, "vulkan": host_vulkan_cached() if host["installed"] else False}
+
+
+def in_place() -> dict[str, Any]:
+    """the host that's here and whether it's this server's, read from disk"""
+    from core.games.emu_host import resolve_emu_host_binary
 
     binary = resolve_emu_host_binary()
     fp = source_fingerprint()
@@ -96,11 +106,11 @@ def status() -> dict[str, Any]:
         # a host built from other source: the server and host may not agree.
         # one with no fingerprint at all (built by hand, or from before the
         # stamp) can't be shown to match: it's offered the update too, or the
-        # card said Ready over a host without 3D and nothing could replace it
-        "outdated": binary is not None and installed_fp != fp,
+        # card said Ready over a host without 3D and nothing could replace it.
+        # only where there is one to offer: docker builds its own into the
+        # image, unstamped, and read "Update ready" for good
+        "outdated": binary is not None and installed_fp != fp and (installed_fp is not None or supported()),
         "can_install": supported(),
-        # PS3 / Xbox / Xbox 360 cores draw through Vulkan (Xbox 360 only can)
-        "vulkan": host_vulkan_cached() if binary is not None else False,
         "download_url": asset_urls(fp)[0],
     }
 
