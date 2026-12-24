@@ -25,7 +25,8 @@ Implementation:
   the segment asked for, and the server remembers that kind of source.
 - Idle sessions are automatically stopped and their temp folders pruned.
 - A song or a book has no picture (``Plan.picture``): its segments are only
-  sound, for a roku that asked for it at another volume.
+  sound, for a roku that asked for it at another volume. a song's are 2
+  seconds long (``segment_seconds``).
 """
 
 from __future__ import annotations
@@ -64,13 +65,20 @@ PROGRESS_FILE = "progress.txt"
 # segments one ffmpeg makes before the next session takes over (3 minutes):
 # hard bound under all circumstances (§3a cut from 100 -> 30)
 WINDOW_SEGMENTS = 30
-# a song's or a book's: 20 minutes, some 40 MB. each session starts its own
-# AAC, and where one takes over from the last there's a tick a listener hears
-# in a song and not under a film, so a song is made in one go
-SOUND_WINDOW_SEGMENTS = 200
-# songs and books being made at once. they cost next to nothing, so they
-# neither take a converter slot nor wait for one
-SOUND_SESSIONS = 12
+# a song's segments. a player goes on from the start of one, so this is how
+# much of a song someone hears again when they turn the volume in the middle.
+# a book keeps the long ones: its playlist would be tens of thousands of lines
+SONG_SEGMENT_SECONDS = 2
+SONG_AT_MOST_SECONDS = 3600.0
+# a song or a book is made this much at a time: 20 minutes, some 40 MB. each
+# session starts its own AAC, and where one takes over from the last there's a
+# tick a listener hears in a song and not under a film, so a song is made in
+# one go
+SOUND_WINDOW_SECONDS = 1200
+# songs, books and films whose picture is copied, being made at once. only
+# their sound is work, next to nothing, so they neither take a converter slot
+# nor wait for one: four rokus at 80% volume would have used them all up
+LIGHT_SESSIONS = 12
 # Plex-class producer throttle: SIGSTOP ffmpeg once it is 60s (10 segments)
 # ahead of the viewer, SIGCONT once the gap closes to half that (POSIX only)
 AHEAD_SEGMENTS = 10
@@ -85,6 +93,16 @@ def _throttle_enabled() -> bool:
         return bool(hwaccel.settings().get("hls_throttle", True))
     except Exception:  # noqa: BLE001
         return True
+
+
+def sound_segment_seconds(seconds: Optional[float]) -> int:
+    """how long the segments of a song or a book of this length are"""
+    return SONG_SEGMENT_SECONDS if seconds and seconds <= SONG_AT_MOST_SECONDS else SEGMENT_SECONDS
+
+
+def segment_seconds(plan) -> int:
+    """how long this plan's segments are: the playlist and every session agree"""
+    return SEGMENT_SECONDS if plan.picture else sound_segment_seconds(plan.seconds)
 
 
 def segment_count(duration_sec: float, seg_sec: int = SEGMENT_SECONDS) -> int:
@@ -521,7 +539,10 @@ class _HlsSession:
         """pause ffmpeg when produced - served >= AHEAD_SEGMENTS; resume
         immediately when a serve request asks past the produced frontier or
         when the gap closes to <= RESUME_AHEAD_SEGMENTS. Never throttles
-        remote/HTTP inputs (SIGSTOP can time out upstream sockets)."""
+        remote/HTTP inputs (SIGSTOP can time out upstream sockets), nor a
+        song: it's made in seconds and then ffmpeg is gone."""
+        if self.sound:
+            return
         with self.throttle_lock:
             if (self.remote_source or not _throttle_enabled()
                     or getattr(signal, "SIGSTOP", None) is None or os.name == "nt"):
@@ -574,8 +595,9 @@ class _HlsSession:
 
     def in_step(self, idx: int, seg_sec: int = SEGMENT_SECONDS) -> bool:
         """a copied segment starts inside its own 6 seconds. one that doesn't
-        means a stretch with no keyframe: every later segment is off by one"""
-        if not self.copy:
+        means a stretch with no keyframe: every later segment is off by one.
+        a song has none to miss, it's cut where it's told"""
+        if not self.copy or self.sound:
             return True
         rel = self.listed().get(idx)
         if rel is None:
@@ -650,6 +672,11 @@ def _is_sound(sess: "_HlsSession") -> bool:
     return bool(getattr(sess, "sound", False))
 
 
+def _is_light(sess: "_HlsSession") -> bool:
+    """no picture is made for it: a song, or a film that's copied"""
+    return _is_sound(sess) or bool(getattr(sess, "copy", False))
+
+
 def _idle_limit(sess: "_HlsSession") -> float:
     return PREVIEW_IDLE_SEC if sess.preview else IDLE_TIMEOUT_SEC
 
@@ -664,17 +691,18 @@ def _prune_locked(now: float) -> None:
 def _room_for_preview_locked(keep: str) -> bool:
     """a preview may start: a free slot, or one another preview holds. it
     never takes a slot from someone watching"""
-    others = [s for k, s in _sessions.items() if k != keep and not _is_sound(s)]
+    others = [s for k, s in _sessions.items() if k != keep and not _is_light(s)]
     return len(others) < _max_sessions() or any(s.preview for s in others)
 
 
-def _make_room_locked(preview: bool = False, sound: bool = False) -> None:
+def _make_room_locked(preview: bool = False, light: bool = False) -> None:
     """a new session needs a slot: a hero preview gives its slot up first,
     then the longest idle one. a new preview takes only a preview's slot
-    (Busy when every slot is someone watching). songs have their own room"""
-    limit = SOUND_SESSIONS if sound else _max_sessions()
+    (Busy when every slot is someone watching). what costs next to nothing
+    has a room of its own"""
+    limit = LIGHT_SESSIONS if light else _max_sessions()
     while True:
-        alike = [k for k, s in _sessions.items() if _is_sound(s) == sound]
+        alike = [k for k, s in _sessions.items() if _is_light(s) == light]
         if not alike or len(alike) < limit:
             return
         previews = [k for k in alike if _sessions[k].preview]
@@ -872,12 +900,13 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
     if p.out_codec == "hevc" and hwaccel.enc_for(enc).key not in hwaccel.HEVC:
         p = p.for_h264(can_tonemap=can_tonemap)
     out_dir = tempfile.mkdtemp(prefix="ss_cast_hls_")
-    end_seg = seg_idx + (WINDOW_SEGMENTS if p.picture else SOUND_WINDOW_SEGMENTS)
+    seg_sec = segment_seconds(p)
+    end_seg = seg_idx + (WINDOW_SEGMENTS if p.picture else SOUND_WINDOW_SECONDS // seg_sec)
     if preview_end_seg is not None:
         # a hero preview converts its clip and stops
         end_seg = max(seg_idx + 1, min(end_seg, preview_end_seg))
     cmd = hls_command(ffmpeg, source, p, seg_idx, out_dir, enc=enc, can_tonemap=can_tonemap,
-                      seek=seek, t0=t0, end_seg=end_seg)
+                      seg_sec=seg_sec, seek=seek, t0=t0, end_seg=end_seg)
     _pre, _gpu, hw_decode = T.gpu_input(enc, p, p.tonemap and can_tonemap) if enc is not None else (None, None, None)
     # stderr to a file in out_dir, not a pipe: Windows pipes have a 4 KB buffer
     # and deadlock ffmpeg on noisy files
@@ -893,7 +922,7 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
     return _HlsSession(
         key=session_key, start_seg=seg_idx, out_dir=out_dir, proc=proc, err_path=err_path,
         err_file=err_file, last_access=time.monotonic(), highest_written=seg_idx - 1,
-        first=(seek[1] if seek else t0 + seg_idx * SEGMENT_SECONDS), t0=t0,
+        first=(seek[1] if seek else t0 + seg_idx * seg_sec), t0=t0,
         copy=p.copy_video, sound=not p.picture, enc=None if p.copy_video else _job_enc(enc, p),
         hw_decode=hw_decode, end_seg=end_seg, meter=_meter(p), preview=preview_end_seg is not None,
         remote_source="://" in str(source))
@@ -934,7 +963,7 @@ def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan,
             if old is not None:
                 old.close()
             try:
-                _make_room_locked(preview, _is_sound(new))
+                _make_room_locked(preview, _is_light(new))
             except Busy:
                 new.close()
                 raise
@@ -1063,7 +1092,7 @@ def plan_signature(
         # the volume, for one that isn't the file's own: everything stored
         # before there was one keeps its name
         *((("gain", plan.gain),) if getattr(plan, "gain", volume.FULL) != volume.FULL else ()),
-        *(() if getattr(plan, "picture", True) else ("sound",)),
+        *(() if getattr(plan, "picture", True) else ("sound", segment_seconds(plan))),
     ))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 

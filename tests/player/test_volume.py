@@ -93,6 +93,58 @@ def test_a_song_has_no_picture_whatever_cover_it_carries():
     assert cmd[cmd.index("-b:a") + 1] == "256k"
 
 
+def test_a_songs_segments_are_short_and_a_books_are_not():
+    """a player goes on from the start of a segment: a volume turned in the
+    middle of a song repeats 2 seconds at most. a book of 20 hours would be
+    36,000 lines that way"""
+    assert H.segment_seconds(T.sound_plan(130, 215.4)) == 2
+    assert H.segment_seconds(T.sound_plan(130, 3600.0)) == 2
+    assert H.segment_seconds(T.sound_plan(130, 3600.5)) == 6
+    assert H.segment_seconds(T.sound_plan(130, None)) == 6
+    assert H.segment_seconds(T.plan("h264", "aac", gain=130)) == H.SEGMENT_SECONDS == 6
+
+
+def test_a_session_of_a_song_cuts_where_its_playlist_says(monkeypatch, tmp_path):
+    """the playlist, ffmpeg and where the session begins have to agree on how
+    long a segment is, or a seek lands somewhere else"""
+    ran = []
+
+    class _Made(_Proc):
+        def __init__(self, cmd, **_kw):
+            super().__init__()
+            ran.append(cmd)
+    monkeypatch.setattr(H.subprocess, "Popen", _Made)
+    for seconds, step in ((215.4, 2), (36000.0, 6)):
+        sess = H._start("k", 50, "ffmpeg", "x.flac", T.sound_plan(130, seconds), hwaccel.CPU, False, 0.0)
+        try:
+            cmd = ran[-1]
+            assert float(cmd[cmd.index("-ss") + 1]) == 50 * step == sess.first
+            assert float(cmd[cmd.index("-segment_times") + 1].split(",")[0]) == step
+            # twenty minutes in one go, whatever a segment is
+            assert (sess.end_seg - sess.start_seg) * step == 1200 and sess.sound
+        finally:
+            sess.close()
+
+
+def test_a_song_being_made_is_never_paused(monkeypatch, tmp_path):
+    """a film's ffmpeg is stopped while it's far ahead of the viewer. a
+    song's is done in seconds, and with segments this short the pause came
+    within 20 seconds of where it plays"""
+    import signal
+    monkeypatch.setattr(signal, "SIGSTOP", 19, raising=False)
+    monkeypatch.setattr(signal, "SIGCONT", 18, raising=False)
+    monkeypatch.setattr(H, "_throttle_enabled", lambda: True)
+    film, song = _sitting(tmp_path, "film", 1.0), _sitting(tmp_path, "song", 1.0, sound=True)
+    sent = []
+    monkeypatch.setattr(H.os, "name", "posix")
+    for sess in (film, song):
+        sess.proc.send_signal = lambda s, k=sess.key: sent.append((k, s))
+        sess.produced_frontier = lambda: 40
+        sess.sync_throttle(requested_seg=1)
+    monkeypatch.undo()
+    assert sent == [("film", 19)] and not song.throttled
+
+
 # ── the routes ──────────────────────────────────────────────────────────
 
 @pytest.fixture()
@@ -181,8 +233,8 @@ def test_every_segment_of_a_film_is_made_at_the_volume(route):
     assert closed[-1] == ("token-hls:1:movie:5:", made[-1]["session_key"])
 
 
-@pytest.mark.parametrize("item, seconds", [("track/5", 200.0), ("audiobook/B01?part=2", 36000.0)])
-def test_a_song_and_a_book_come_at_a_volume_too(route, item, seconds):
+@pytest.mark.parametrize("item, seconds, step", [("track/5", 200.0, 2), ("audiobook/B01?part=2", 36000.0, 6)])
+def test_a_song_and_a_book_come_at_a_volume_too(route, item, seconds, step):
     client, asked, made, _ = route
     address = client.get(f"/api/player/playable/{item}").get_json()["stream_transcode_url"]
     r = client.get(_hls(address, 70))
@@ -191,11 +243,13 @@ def test_a_song_and_a_book_come_at_a_volume_too(route, item, seconds):
     segments = [ln for ln in lines if ln.startswith("seg/")]
     total = sum(float(ln[8:-1]) for ln in lines if ln.startswith("#EXTINF:"))
     assert total == pytest.approx(seconds, abs=0.01)
+    assert f"#EXT-X-TARGETDURATION:{step}" in lines and len(segments) == seconds / step
     asked.clear()
     base = address.partition("?")[0]
     assert client.get(f"{base}/{segments[0]}").status_code == 200
     plan = made[-1]["plan"]
     assert (plan.gain, plan.picture, plan.seconds) == (70, False, seconds)
+    assert H.segment_seconds(plan) == step
     # the part the address was signed for, not the first one
     assert asked[-1][2] == ("2" if "part" in item else None)
 
@@ -212,7 +266,7 @@ def test_a_songs_address_opens_no_other_song(route):
 def test_a_songs_last_moment_is_no_segment_of_its_own(route, monkeypatch):
     client, *_ = route
     address = client.get("/api/player/playable/track/5").get_json()["stream_transcode_url"]
-    for seconds, count in ((24.05, 4), (24.2, 5), (3.0, 1), (0.1, 1)):
+    for seconds, count in ((26.05, 13), (24.2, 13), (3.0, 2), (0.1, 1), (3600.1, 1800), (3601.9, 601)):
         monkeypatch.setattr(PS, "_probe_cast_media", lambda s, d=seconds: ("", "", d))
         text = client.get(_hls(address, 70)).get_data(as_text=True)
         assert text.count("seg/") == count, seconds
@@ -245,13 +299,13 @@ def _sitting(tmp_path, key, used, **kw):
 
 def test_a_song_never_takes_a_films_place_nor_a_film_a_songs(tmp_path, monkeypatch):
     monkeypatch.setattr(H, "_max_sessions", lambda: 2)
-    monkeypatch.setattr(H, "SOUND_SESSIONS", 2)
+    monkeypatch.setattr(H, "LIGHT_SESSIONS", 2)
     here = {k: _sitting(tmp_path, k, used, sound=k.startswith("song"))
             for k, used in (("film1", 1.0), ("film2", 2.0), ("song1", 0.5), ("song2", 3.0))}
     monkeypatch.setattr(H, "_sessions", dict(here))
     assert H.watching_sessions() == 2
     with H._lock:
-        H._make_room_locked(sound=True)
+        H._make_room_locked(light=True)
     assert sorted(H._sessions) == ["film1", "film2", "song2"]
     with H._lock:
         H._make_room_locked()
@@ -262,6 +316,30 @@ def test_a_song_never_takes_a_films_place_nor_a_film_a_songs(tmp_path, monkeypat
         assert H._room_for_preview_locked("new") is False
         with pytest.raises(H.Busy):
             H._make_room_locked(preview=True)
+
+
+def test_a_film_at_a_volume_takes_no_converter_slot(tmp_path, monkeypatch, route):
+    """its picture is copied and only the sound is made, like a song's. it
+    used to play as it is: four rokus at 80% volume would leave no slot for
+    someone whose film really is converted, or end each other's streams"""
+    monkeypatch.setattr(H, "_max_sessions", lambda: 1)
+    monkeypatch.setattr(H, "_sessions", {
+        **{f"quiet{n}": _sitting(tmp_path, f"quiet{n}", 1.0, copy=True) for n in range(4)},
+        "converted": _sitting(tmp_path, "converted", 2.0)})
+    with H._lock:
+        H._make_room_locked(light=True)
+        assert len(H._sessions) == 5
+        assert H._room_for_preview_locked("new") is False
+        H._make_room_locked()
+        assert sorted(H._sessions) == ["quiet0", "quiet1", "quiet2", "quiet3"]
+        # with nothing converted a preview has the slot to itself
+        assert H._room_for_preview_locked("new") is True
+    H._sessions["converted"] = _sitting(tmp_path, "again", 2.0)
+    monkeypatch.setattr(hwaccel, "status", lambda ff: {"slots": 1})
+    client, *_ = route
+    with client.application.test_request_context():
+        said = PS._converting_status().get_json()
+    assert said["hls_in_use"] == 1
 
 
 # ── on real ffmpeg ──────────────────────────────────────────────────────
@@ -312,8 +390,8 @@ def test_a_song_really_gets_quieter_and_louder(tmp_path, monkeypatch, channels):
         "-map", "0:a", "-map", "1:v", "-af", "volume=12dB", "-ac", channels,
         "-c:v", "png", "-disposition:v", "attached_pic", src)
     own, _peak = _loud(src)
-    quiet, _ = _loud(_made(tmp_path, monkeypatch, src, 50, range(3), 14.0))
-    louder, peak = _loud(_made(tmp_path, monkeypatch, src, 150, range(3), 14.0))
+    quiet, _ = _loud(_made(tmp_path, monkeypatch, src, 50, range(7), 14.0))
+    louder, peak = _loud(_made(tmp_path, monkeypatch, src, 150, range(7), 14.0))
     assert quiet - own == pytest.approx(-6.0, abs=0.6)
     assert louder - own == pytest.approx(3.5, abs=0.6) and peak <= 0.0
     info = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_name,sample_rate,channels",
@@ -340,7 +418,7 @@ def test_a_song_already_at_full_scale_is_held_back(tmp_path, monkeypatch):
     src = tmp_path / "loud.flac"
     _ff("-f", "lavfi", "-i", "sine=frequency=300:duration=7", "-af", "volume=18dB", src)
     assert _loud(src)[1] > -0.5
-    _, peak = _loud(_made(tmp_path, monkeypatch, src, 150, range(2), 7.0))
+    _, peak = _loud(_made(tmp_path, monkeypatch, src, 150, range(4), 7.0))
     assert peak <= 0.0
 
 
@@ -350,7 +428,7 @@ def test_a_file_shorter_than_it_says_plays_to_the_end_of_its_playlist(tmp_path, 
     silent ones, not an error the player stops on"""
     src = tmp_path / "s.mp3"
     _ff("-f", "lavfi", "-i", "sine=frequency=440:duration=8", src)
-    out = _made(tmp_path, monkeypatch, src, 80, range(4), 23.0)
+    out = _made(tmp_path, monkeypatch, src, 80, range(12), 23.0)
     assert out.stat().st_size > 0
 
 
@@ -358,7 +436,7 @@ def test_a_file_shorter_than_it_says_plays_to_the_end_of_its_playlist(tmp_path, 
 def test_a_seek_into_a_song_starts_where_it_should(tmp_path, monkeypatch):
     src = tmp_path / "s.flac"
     _ff("-f", "lavfi", "-i", "sine=frequency=440:duration=40", src)
-    out = _made(tmp_path, monkeypatch, src, 120, [4], 40.0)
+    out = _made(tmp_path, monkeypatch, src, 120, [12], 40.0)
     first = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "packet=pts_time", "-of", "csv=p=0",
                             "-read_intervals", "%+#1", str(out)], capture_output=True, timeout=60).stdout.decode()
     assert float(first.split()[0].strip(",")) == pytest.approx(24.0, abs=0.1)

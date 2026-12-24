@@ -2033,11 +2033,12 @@ def _hls_text_subtitles(source) -> list:
 
 def _song_playlist(source):
     """a song's or a book's playlist: the whole of it, like a video's"""
-    from core.player.hls_cast import render_vod_playlist
+    from core.player.hls_cast import render_vod_playlist, sound_segment_seconds
     seconds = _song_seconds(source)
     if not seconds:
         return jsonify({"success": False, "error": "unknown_duration"}), 404
-    resp = make_response(render_vod_playlist(seconds, query_string=_hls_query()), 200)
+    resp = make_response(render_vod_playlist(seconds, query_string=_hls_query(),
+                                             seg_sec=sound_segment_seconds(seconds)), 200)
     resp.headers["Content-Type"] = "application/x-mpegURL"
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -2045,12 +2046,13 @@ def _song_playlist(source):
 
 def _song_seconds(source) -> float | None:
     """how long the playlist says a song is"""
-    from core.player.hls_cast import SEGMENT_SECONDS
+    from core.player.hls_cast import sound_segment_seconds
     _, _, seconds = _probe_cast_media(source)
     if not seconds or seconds <= 0:
         return None
-    tail = seconds % SEGMENT_SECONDS
-    return seconds - tail if seconds > SEGMENT_SECONDS and tail < _SONG_TAIL else seconds
+    step = sound_segment_seconds(seconds)
+    tail = seconds % step
+    return round(seconds - tail, 3) if seconds > step and tail < _SONG_TAIL else seconds
 
 
 @bp.route("/api/player/token-transcode/<item_type>/<path:item_id>/index.m3u8", methods=["GET"])
@@ -2337,7 +2339,7 @@ def _converting_status(**more):
     from core.player import transcode as T
     out = hwaccel.status(T.ffmpeg_path())
     piped = getattr(T._slots, "in_use", None)
-    hls = H.watching_sessions()
+    hls = H.transcoding_sessions()  # what takes a slot: not a copied picture or a song
     out["in_use"] = (piped + hls) if isinstance(piped, int) else piped
     out["piped_in_use"] = piped
     out["hls_in_use"] = hls
