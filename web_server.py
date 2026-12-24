@@ -29531,6 +29531,8 @@ if _DIRECT_RUN:
     # the dev server starts a thread per request with no limit: count them and
     # shed api calls past this many (#2630), as gunicorn's fixed pool does
     os.environ.setdefault("SOULSYNC_REQUEST_THREADS", "48")
+    from core.closing_handler import ClosingRequestHandler
     from core.request_watchdog import track_requests
     app.wsgi_app = track_requests(app.wsgi_app)
-    socketio.run(app, host=web_run_host, port=web_run_port, debug=False, allow_unsafe_werkzeug=True)
+    socketio.run(app, host=web_run_host, port=web_run_port, debug=False, allow_unsafe_werkzeug=True,
+                 request_handler=ClosingRequestHandler)

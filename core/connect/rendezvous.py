@@ -473,6 +473,8 @@ def _make_connect_https_server(host: str, port: int, wsgi_app, ssl_context: ssl.
     from concurrent.futures import ThreadPoolExecutor
     from werkzeug.serving import ThreadedWSGIServer
 
+    from core.closing_handler import ClosingRequestHandler
+
     max_workers = _connect_max_workers()
     max_inflight = max(max_workers, CONNECT_MAX_INFLIGHT)
 
@@ -515,7 +517,7 @@ def _make_connect_https_server(host: str, port: int, wsgi_app, ssl_context: ssl.
             finally:
                 self._pool.shutdown(wait=False, cancel_futures=True)
 
-    return _BoundedConnectHTTPSServer(host, port, wsgi_app, ssl_context=ssl_context)
+    return _BoundedConnectHTTPSServer(host, port, wsgi_app, handler=ClosingRequestHandler, ssl_context=ssl_context)
 
 
 def _start_https_listener(app, store: CertificateStore, host: str, port: int) -> None:
