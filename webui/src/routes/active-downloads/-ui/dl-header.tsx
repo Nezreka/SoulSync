@@ -8,6 +8,8 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 
+import { useSidesOff } from '@/platform/features';
+
 import type { ActionMenuItem } from '../../artist-detail/-ui/action-menu';
 
 import { DlMore } from './dl-parts';
@@ -83,11 +85,23 @@ const GamesIcon = (
   </svg>
 );
 
+const SIDES: readonly { media: DownloadsMedia; label: string; icon: React.ReactNode }[] = [
+  { media: 'music', label: 'Music', icon: MusicIcon },
+  { media: 'video', label: 'Video', icon: VideoIcon },
+  { media: 'games', label: 'Games', icon: GamesIcon },
+];
+
+/** a side that is off for the whole server (#2783) has no downloads to go to.
+ *  the open one stays, so an old link still shows where you are */
 function MediaSwitch({ ctx }: { ctx: DownloadsMediaState }) {
+  const off = useSidesOff();
+  const shown = SIDES.filter((s) => s.media === ctx.media || !off.includes(s.media));
+  if (shown.length < 2) return null;
   const side = (media: DownloadsMedia, label: string, icon: React.ReactNode) => {
     const n = ctx.active[media];
     return (
       <button
+        key={media}
         type="button"
         role="tab"
         aria-selected={ctx.media === media}
@@ -110,9 +124,7 @@ function MediaSwitch({ ctx }: { ctx: DownloadsMediaState }) {
   };
   return (
     <div className="dlh-switch" role="tablist" aria-label="Downloads media">
-      {side('music', 'Music', MusicIcon)}
-      {side('video', 'Video', VideoIcon)}
-      {side('games', 'Games', GamesIcon)}
+      {shown.map((s) => side(s.media, s.label, s.icon))}
     </div>
   );
 }

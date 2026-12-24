@@ -1668,7 +1668,9 @@ function StatsDbStorage({
   return (
     <div id="stats-db-storage-chart">
       <div className={styles.total}>
-        <b>{formatDbStorageValue(payload?.total_file_size || 0, method)}</b>
+        {/* the file's size, in bytes also where the tables can only be counted
+            in rows: 11,272,155,136 rows was a 10.5 GB file */}
+        <b>{payload?.total_file_size ? formatBytes(payload.total_file_size) : '—'}</b>
         <span>
           {payload?.refreshing && !tables.length
             ? 'Measuring tables…'

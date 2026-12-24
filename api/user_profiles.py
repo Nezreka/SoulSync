@@ -992,6 +992,26 @@ def set_current_profile_theme():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+def _forget_ended_profile() -> bool:
+    """take a profile that was signed out elsewhere ("sign out everywhere", a
+    new password) out of this session. the next request would end the whole
+    session, and the pin just typed with it, and ask for it a second time.
+    says whether there was one."""
+    pid = session.get('profile_id')
+    if pid is None:
+        return False
+    from core.security.devices import device_is_live
+    from core.security.session_epoch import session_is_current
+    database = get_database()
+    if (session_is_current(pid, session.get('profile_epoch', 0),
+                           lambda p: (database.get_profile(p) or {}).get('session_epoch', 0))
+            and device_is_live(session.get('device_id'), database.get_profile_device)):
+        return False
+    for _k in ('profile_id', 'profile_epoch', 'device_id', 'device_owner', 'login_authenticated'):
+        session.pop(_k, None)
+    return True
+
+
 @bp.route('/api/profiles/verify-launch-pin', methods=['POST'])
 @public
 def verify_launch_pin():
@@ -1018,8 +1038,10 @@ def verify_launch_pin():
             return jsonify({'success': False, 'error': 'Invalid PIN'}), 401
 
         _launch_pin_limiter.record_success(_ip, "pin:1")
+        ended = _forget_ended_profile()
         session['launch_pin_verified'] = True
-        return jsonify({'success': True})
+        # profile_required: the page picks a profile again before it starts
+        return jsonify({'success': True, 'profile_required': ended})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 

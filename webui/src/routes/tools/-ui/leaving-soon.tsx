@@ -450,7 +450,7 @@ export function RuleDialog({
         <button type="button" disabled={busy} onClick={() => void dryRun()}>
           Preview
         </button>
-        <button type="button" disabled={busy} onClick={() => void save()}>
+        <button type="button" className={s.primary} disabled={busy} onClick={() => void save()}>
           Save
         </button>
         <button type="button" className={s.quiet} onClick={() => onClose(false)}>

@@ -5492,6 +5492,7 @@ body.np-modal-open #gsearch-bar,
 body.np-modal-open #gsearch-aura,
 body.np-modal-open #notif-bell-btn,
 body.np-modal-open #helper-float-btn,
+body.np-modal-open #activity-float-btn,
 /* a settings sheet's foot (Test, Done) sits where the floating buttons do */
 body.src-modal-open #notif-bell-btn,
 body.src-modal-open #helper-float-btn,
@@ -52478,6 +52479,7 @@ body.max-performance #page-particles-canvas {
     line-height: 1.5;
 }
 
+.playlist-placeholder a,
 .library-status-message a,
 .library-status-message span.link {
     color: var(--accent-light-ink);
@@ -52486,6 +52488,7 @@ body.max-performance #page-particles-canvas {
     font-weight: 600;
 }
 
+.playlist-placeholder a:hover,
 .library-status-message a:hover,
 .library-status-message span.link:hover {
     text-decoration: underline;
@@ -70164,7 +70167,7 @@ body.src-modal-open { overflow: hidden; }
     text-align: left;
 }
 #tools-page .repair-empty-title { font-size: 17px; font-weight: 600; color: var(--text-1); }
-#tools-page .repair-empty-text { font-size: 14px; color: var(--text-3); }
+#tools-page .repair-empty-text { font-size: 14px; color: var(--text-3); margin: 0; }
 
 /* shared buttons */
 #tools-page .repair-inbox-btn,
@@ -70192,6 +70195,7 @@ body.src-modal-open { overflow: hidden; }
     cursor: pointer;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
     transition: background 0.15s, color 0.15s;
 }

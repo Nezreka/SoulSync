@@ -26,8 +26,8 @@ def test_source_problem_words_keep_their_english_and_get_russian():
 
 
 def test_server_playlist_errors_are_translated():
-    assert translate("en", "sync.server.notConnected", server="plex") == "plex not connected"
-    assert translate("ru", "sync.server.notConnected", server="plex") == "plex не подключён"
+    assert translate("en", "sync.server.notConnected", server="Plex") == "Plex isn't connected."
+    assert translate("ru", "sync.server.notConnected", server="Plex") == "Plex не подключён."
     assert translate("en", "sync.server.noServerConfigured") == "No media server configured"
     assert translate("ru", "sync.server.noServerConfigured") == "Медиа-сервер не настроен"
 

@@ -212,6 +212,14 @@ function capitalize(s: string | null | undefined): string {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
 }
 
+/** no media server was picked: SoulSync keeps the library, in a folder */
+const OWN_LIBRARY = 'soulsync';
+
+/** what the server is called. its key with a capital was "Music_assistant" */
+function mediaServerName(server: string | null): string {
+  return server === 'music_assistant' ? 'Music Assistant' : capitalize(server);
+}
+
 /** The vanilla's DB-size format: sub-MB flips to KB. */
 export function formatDbSize(sizeMb: number): string {
   if (sizeMb < 1) return `${Math.round(sizeMb * 1024)} KB`;
@@ -220,7 +228,7 @@ export function formatDbSize(sizeMb: number): string {
   return `${sizeMb.toFixed(1)} MB`;
 }
 
-export type LibraryMessageKind = 'disconnected' | 'empty';
+export type LibraryMessageKind = 'disconnected' | 'empty' | 'no-folder' | 'own-empty';
 
 export interface LibraryCardView {
   /** The card's full class string after the reset-then-add. */
@@ -259,6 +267,9 @@ export function libraryCardView(
   const serverType = (statusPayload && statusPayload.active_media_server) || null;
   const hasData = tracks > 0;
   const hasServer = !!serverType && serverType !== 'none';
+  // "SoulSync — Disconnected, cannot reach your media server" to somebody who
+  // had just picked no server: what is missing is the folder
+  const ownLibrary = serverType === OWN_LIBRARY;
 
   if (isScanning) {
     return {
@@ -305,16 +316,22 @@ export function libraryCardView(
   }
 
   if (!serverConnected) {
-    const serverName = capitalize(serverType);
+    const serverName = mediaServerName(serverType);
     return {
       cardClass: 'library-status-card needs-setup',
-      title: i18nT('dashboard.library.titleDisconnected', {
-        defaultValue: '{{server}} — Disconnected',
-        server: serverName,
-      }),
-      subtitle: i18nT('dashboard.library.cannotReachServer', {
-        defaultValue: 'Cannot reach your media server',
-      }),
+      title: ownLibrary
+        ? i18nT('dashboard.library.titleNoFolder', { defaultValue: 'Music folder not found' })
+        : i18nT('dashboard.library.titleDisconnected', {
+            defaultValue: '{{server}} — Disconnected',
+            server: serverName,
+          }),
+      subtitle: ownLibrary
+        ? i18nT('dashboard.library.subtitleOwnLibrary', {
+            defaultValue: 'SoulSync keeps your library, without a media server',
+          })
+        : i18nT('dashboard.library.cannotReachServer', {
+            defaultValue: 'Cannot reach your media server',
+          }),
       scanVisible: false,
       scanScanning: false,
       scanLabel: i18nT('dashboard.library.scanQuick', { defaultValue: 'Quick Scan' }),
@@ -322,21 +339,27 @@ export function libraryCardView(
       statsVisible: false,
       stats: null,
       progressVisible: false,
-      message: { kind: 'disconnected', serverName },
+      message: { kind: ownLibrary ? 'no-folder' : 'disconnected', serverName },
     };
   }
 
   if (!hasData) {
-    const serverName = capitalize(serverType);
+    const serverName = mediaServerName(serverType);
     return {
       cardClass: 'library-status-card empty-library',
-      title: i18nT('dashboard.library.titleConnected', {
-        defaultValue: '{{server}} Connected',
-        server: serverName,
-      }),
-      subtitle: i18nT('dashboard.library.libraryEmpty', {
-        defaultValue: 'Library database is empty',
-      }),
+      title: ownLibrary
+        ? i18nT('dashboard.library.titleOwnEmpty', { defaultValue: 'Your library is empty' })
+        : i18nT('dashboard.library.titleConnected', {
+            defaultValue: '{{server}} Connected',
+            server: serverName,
+          }),
+      subtitle: ownLibrary
+        ? i18nT('dashboard.library.subtitleOwnLibrary', {
+            defaultValue: 'SoulSync keeps your library, without a media server',
+          })
+        : i18nT('dashboard.library.libraryEmpty', {
+            defaultValue: 'Library database is empty',
+          }),
       scanVisible: true,
       scanScanning: false,
       scanLabel: i18nT('dashboard.library.scanNow', { defaultValue: 'Scan Now' }),
@@ -344,11 +367,12 @@ export function libraryCardView(
       statsVisible: false,
       stats: null,
       progressVisible: false,
-      message: { kind: 'empty', serverName },
+      message: { kind: ownLibrary ? 'own-empty' : 'empty', serverName },
     };
   }
 
-  const serverName = capitalize(serverType);
+  // "SoulSync Library" reads as the name, not "Soulsync"
+  const serverName = ownLibrary ? 'SoulSync' : mediaServerName(serverType);
   // the newest change to any row: not a scan (#2721), so it isn't called one
   let lastRefreshText = i18nT('dashboard.library.never', { defaultValue: 'never' });
   if (lastUpdate) {

@@ -2,8 +2,9 @@
 
 answers the questions people get wrong on day one: does it exist, can
 soulsync write there, how much room is left, and is it a windows path typed
-into a linux container. nothing is created here, a missing folder only
-reports whether it could be.
+into a linux container. a check creates nothing, a missing folder only reports
+whether it could be. the setup guide's last step asks for the missing ones to
+be made (``create``): it has just told the person they are.
 
 two softer notes ride along for the settings page: a folder sitting inside
 another one being checked (``inside``: that row's key), and in docker a folder
@@ -287,10 +288,21 @@ def on_mapped_volume(resolved: str, mounts: list) -> Optional[bool]:
     return deepest != "/"
 
 
-def check_paths(paths: dict, *, docker: bool, mounts: Optional[list] = None, **kwargs) -> dict:
+def _make(path: str, before: dict, *, docker: bool, **kwargs) -> dict:
+    """make a folder that was only missing, and look at it again"""
+    try:
+        os.makedirs(before["resolved"], exist_ok=True)
+    except OSError as exc:
+        return {**before, "state": "problem",
+                "message": "SoulSync couldn't create this folder: %s" % (exc.strerror or exc)}
+    return check_path(path, docker=docker, **kwargs)
+
+
+def check_paths(paths: dict, *, docker: bool, mounts: Optional[list] = None,
+                create: bool = False, **kwargs) -> dict:
     """check several at once and flag two rows pointing at the same folder,
     a download folder that is also the library is how half-finished albums
-    end up in plex"""
+    end up in plex. ``create`` makes the ones that are only missing"""
     results = {key: check_path(value, docker=docker, **kwargs)
                for key, value in (paths or {}).items()}
     seen = {}
@@ -303,6 +315,10 @@ def check_paths(paths: dict, *, docker: bool, mounts: Optional[list] = None, **k
             result["state"] = "problem"
             result["message"] = "Same folder as another row. Each one needs its own"
         seen.setdefault(norm, key)
+    if create:
+        for key, result in results.items():
+            if result["state"] == "create":
+                results[key] = _make(paths[key], result, docker=docker, **kwargs)
     # a folder inside another row's folder: the library inside the download
     # folder gets half-finished files scanned, the other way round imports
     # the library into itself

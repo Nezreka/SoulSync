@@ -132,17 +132,13 @@ describe('a reload onto the video wishlist stays on the video side', () => {
     expect(boot).toContain(
       'var bootShared = (bootDetail || bootPage) ? null : parseSharedPath(BOOT_PATH, BOOT_SEARCH);',
     );
-    expect(boot).toContain(
-      "var bootSide = (bootDetail || bootPage || bootShared) ? 'video' : readSide();",
-    );
+    // (which side it opens on is run for real in side-of-address.test.ts)
     expect(boot).toContain('var initialPage = bootPage || bootShared ||');
     // a /video-wishlist deep link IS a bootPage, but its url is handed off to
     // /wishlist?media=...; re-asserting /video-wishlist over that sent the
     // router to an unknown path and the shell bounced the profile home
     // (the tools page is handed off the same way since it went React)
-    expect(SIDE).toContain(
-      "var HANDED_OFF = { 'video-wishlist': 1, 'video-tools': 1, 'video-calendar': 1, 'video-dashboard': 1, 'video-automations': 1, 'video-settings': 1, 'video-chat': 1 };",
-    );
+    expect(between(SIDE, 'var HANDED_OFF = {', '};')).toContain("'video-wishlist': 1");
     expect(boot).toContain('if (bootPage && !HANDED_OFF[initialPage] &&');
     // the re-assert is still gated on bootPage only
     expect(boot).toContain('if (bootPage) [120, 350, 700].forEach');
