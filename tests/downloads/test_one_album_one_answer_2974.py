@@ -196,11 +196,11 @@ def library(tmp_path, monkeypatch, empty_library):
 
 
 def _holds(db, *, artist=FIRST, title=TITLE, release_id=ALBUM_ID, credit=CREDIT, provider="deezer",
-           type_known=True, **over):
+           type_known=True, file="/music/into.flac", **over):
     """the library has another song of the release, filed as ``artist``'s"""
     with db._get_connection() as conn:
         track = seed_library_track(conn, artist=artist, album=title, title="Into the Unknown",
-                                   server_source="soulsync", file_path="/music/into.flac")
+                                   server_source="soulsync", file_path=str(file))
         album = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (track,)).fetchone()[0]
         columns = {"release_date": "2019-11-15", "expected_track_count": 11, "album_type": "album", **over}
         columns |= ({"spotify_id": release_id} if provider == "spotify"
@@ -252,6 +252,61 @@ def test_an_answer_from_the_service_wins_over_the_library(monkeypatch, tmp_path,
     task = _playlist(monkeypatch, album)
     context = _transfer(task, album, library) if arrives == "transfer" else _from_staging(task, album, tmp_path)
     assert _filed(monkeypatch, tmp_path, context)[:3] == (FOLDER, FIRST, [FIRST, SECOND])
+
+
+@pytest.mark.parametrize("source,says,held,joins", [
+    ("deezer", dict(total_tracks=4), "ep", True),
+    ("itunes", dict(total_tracks=2), "single", True),
+    ("deezer", dict(total_tracks=11), "ep", False),         # that many are an album
+    ("deezer", dict(total_tracks=4, album_type="ep"), "album", False),
+    ("deezer", dict(total_tracks=4, album_type_locked=True), "ep", False),      # picked from the albums
+    ("spotify", dict(total_tracks=4), "ep", False),         # its songs say what they are on
+])
+def test_a_song_joins_the_folder_its_release_is_in(monkeypatch, tmp_path, no_answer, library, source, says, held, joins):
+    """what deezer says about a song calls every release an "album". the library
+    knows this one is an EP, and its folder isn't named like today's template"""
+    _joins(monkeypatch, tmp_path, library, _album(**says), source, held, says["total_tracks"], joins)
+
+
+@pytest.mark.parametrize("came", [
+    _album(None),                                       # a song that only names its album's id
+    _album(total_tracks=1),                             # one that made its album up from itself
+    _album(total_tracks=5, release_date=""),            # one whose album has no date
+], ids=["id only", "one track", "no date"])
+@pytest.mark.parametrize("songs,kind,joins", [(5, "album", False), (5, "ep", True), (1, "single", True)])
+def test_what_the_release_itself_says_counts(monkeypatch, tmp_path, library, came, songs, kind, joins):
+    """a short album stays out of the folder of its title song's single"""
+    monkeypatch.setattr("core.metadata.album_tracks.get_album_for_source",
+                        lambda *a, **k: _album(total_tracks=songs, album_type=kind))
+    _joins(monkeypatch, tmp_path, library, copy.deepcopy(came), "deezer", "single", 1, joins)
+
+
+@pytest.mark.parametrize("came,source,release,kind", [
+    (dict(), "deezer", (5, "ep"), "ep"),
+    (dict(album_type_locked=True), "deezer", (5, "ep"), "album"),       # the section it was picked from
+    (dict(album_type="ep"), "deezer", (5, "album"), "ep"),              # it was told
+    (dict(), "musicbrainz", (5, "ep"), "album"),                        # its songs say what they are on
+    (dict(total_tracks=0), "deezer", (1, "single"), "album"),           # one song is filed as a song, as ever
+])
+def test_whose_word_on_the_type_counts(library, came, source, release, kind):
+    from core.downloads.album_context import complete_album_context
+    songs, says = release
+    with patch("core.metadata.album_tracks.get_album_for_source",
+               return_value=_album(total_tracks=songs, album_type=says)):
+        album = _album(**{"total_tracks": 5, "release_date": "", **came})
+        complete_album_context(album, {"source": source}, SINGER)
+    assert (album["album_type"], album["release_date"]) == (kind, "2019-11-15")
+
+
+def _joins(monkeypatch, tmp_path, library, album, source, held, songs, joins):
+    monkeypatch.setattr(_Config, "get_active_media_server", lambda self: "soulsync")
+    here = tmp_path / FIRST / "Frozen II (EP)" / "02 - Into the Unknown.flac"
+    here.parent.mkdir(parents=True)
+    here.write_bytes(b"x")
+    _holds(library, album_type=held, expected_track_count=songs, file=here)
+    task = _task(monkeypatch, "playlist_1", [{**_song(album), "source": source}])
+    filed = _filed(monkeypatch, tmp_path, _transfer(task, album, library))[0]
+    assert filed == (os.path.join(FIRST, "Frozen II (EP)", "01 - All Is Found.flac") if joins else FOLDER)
 
 
 def _down(monkeypatch, tmp_path, library, album):

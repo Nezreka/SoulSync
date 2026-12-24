@@ -70,6 +70,8 @@ One **Jellyfin Server URL** field and an **API Key**. After connecting, pick the
 
 **Navidrome Server URL**, username, and password. Navidrome auto-detects changes, so manual scans are rarely needed — the connection is still required for in-app playback and track scrobbling.
 
+To see every edition of an album as one album in Navidrome, put \`PID.Album = "musicbrainz_releasegroupid|albumartistid,album"\` in its config file. SoulSync writes that id into the files of every album MusicBrainz knows. Navidrome then scans the whole library again; stars, ratings and play counts of the songs stay.
+
 ## Standalone
 
 No media server at all: SoulSync itself is the player and library manager. Import your existing files into the Import Folder and let SoulSync organize them into your Music Library Folder.

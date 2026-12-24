@@ -958,13 +958,17 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any], *,
                                       and (actual or file_tags.get(number) or db_data.get(number))
                                       and not total_is_settled(key, actual, expected, db_data))})
 
-    if db_data.get('known_source_ids'):
+    if db_data.get('known_source_ids') or db_data.get('musicbrainz_release_group_id'):
+        from core.metadata.musicbrainz_tags import RELEASE_GROUP_TAG, group_goes_in
         from core.metadata.source import known_source_id_tags
-        for tag, expected in known_source_id_tags(db_data).items():
-            actual = (file_tags.get('source_ids') or {}).get(tag)
-            diffs.append({'field': tag.replace('_', ' '), 'file_key': tag,
-                          'file_value': str(actual or ''), 'db_value': str(expected),
-                          'changed': str(actual or '') != str(expected)})
+        held, wanted = file_tags.get('source_ids') or {}, known_source_id_tags(db_data)
+        for tag, expected in wanted.items():
+            actual = held.get(tag)
+            group = tag == RELEASE_GROUP_TAG
+            diffs.append({'field': 'MUSICBRAINZ RELEASE GROUP ID' if group else tag.replace('_', ' '),
+                          'file_key': tag, 'file_value': str(actual or ''), 'db_value': str(expected),
+                          'changed': (group_goes_in(held, wanted, db_data.get('musicbrainz_release_id')) if group
+                                      else str(actual or '') != str(expected))})
 
     # The multi-value ARTISTS list (#587 convention), when the user writes it.
     # A matching display string says nothing about it: a credit healed into
@@ -1193,7 +1197,8 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
             'source', 'source_track_id', 'source_album_id', 'source_artist_id',
             'spotify_track_id', 'spotify_album_id', 'spotify_artist_id',
             'itunes_track_id', 'itunes_album_id', 'itunes_artist_id',
-            'musicbrainz_recording_id', 'musicbrainz_release_id', 'known_source_ids',
+            'musicbrainz_recording_id', 'musicbrainz_release_id', 'musicbrainz_release_group_id',
+            'known_source_ids',
         ) if db_data.get(k)}
         if _src_meta:
             try:

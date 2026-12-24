@@ -175,6 +175,7 @@ def scan_finding_options(details: Dict[str, Any], *, fill_only: bool = False) ->
 
 
 def _policy_diff(file_tags, db_data, options):
+    from core.metadata.musicbrainz_tags import RELEASE_GROUP_TAG, RELEASE_ID_TAG
     from core.tag_writer import build_tag_diff
     selected = options.get('fields')
     diff = build_tag_diff(file_tags, db_data, keep_version_titles=True)
@@ -182,6 +183,8 @@ def _policy_diff(file_tags, db_data, options):
         key = item['file_key']
         # the ARTISTS list belongs to the artist field
         chosen = 'artist' if key == 'artists' else key
+        if key == RELEASE_GROUP_TAG and selected is not None and key not in selected:
+            chosen = RELEASE_ID_TAG   # and a release's group to the release
         if selected is not None and chosen not in selected and _POLICY_DATA_KEYS.get(chosen) not in selected:
             item['changed'] = False
         elif key == 'cover_art':
@@ -195,6 +198,12 @@ def _policy_diff(file_tags, db_data, options):
             item['refiled'] = bool(item['changed'] and key == 'album_artist'
                                    and db_data.get('album_artist_vouched'))
             item['changed'] = False
+    rows = {item['file_key']: item for item in diff}
+    group, release = rows.get(RELEASE_GROUP_TAG), rows.get(RELEASE_ID_TAG)
+    if (group and release and not release['changed'] and release['file_value']
+            and release['file_value'].lower() != release['db_value'].lower()):
+        # the file keeps its other release: the library's group isn't that one's
+        group['changed'] = False
     return diff
 
 
@@ -644,6 +653,9 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     from core.library2.native_enrich import _stored_source_ids
     known = {}
     album_row = conn.execute('SELECT * FROM lib2_albums WHERE id=?', (row['album_id'],)).fetchone()
+    if album_row is not None and 'musicbrainz_release_group_id' in album_row.keys():
+        # one for all the album's editions (#2979)
+        data['musicbrainz_release_group_id'] = album_row['musicbrainz_release_group_id'] or None
     if data.get('edition_id'):
         album_row = conn.execute('SELECT * FROM lib2_release_editions WHERE id=?', (data['edition_id'],)).fetchone()
     artist_row = conn.execute('SELECT * FROM lib2_artists WHERE id=?', (row['album_artist_id'],)).fetchone()
@@ -1177,7 +1189,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             continue
                         diff = _policy_diff(tags, diff_data, policy)
                         from core.metadata.source import known_source_id_tags
-                        sources = known_source_id_tags(data) if data.get('known_source_ids') else {}
+                        sources = known_source_id_tags(data)
                         fields = {}
                         for item in diff:
                             key = item['file_key']
