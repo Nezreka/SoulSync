@@ -141,4 +141,7 @@ def test_the_two_hosts_share_one_sound_helper():
     theirs = (bridge_install.BRIDGE_DIR / "src/opus_red.hpp").read_bytes().replace(b"\r\n", b"\n")
     assert ours == theirs
     assert "src/opus_red.hpp" in host_install.SOURCE_FILES and "src/opus_red.hpp" in bridge_install.SOURCE_FILES
-    assert "src/bridge_core.hpp" in bridge_install.SOURCE_FILES
+    # a source file that isn't counted would change the bridge and publish nothing
+    every = {f"src/{p.name}" for p in (bridge_install.BRIDGE_DIR / "src").iterdir()}
+    assert every <= set(bridge_install.SOURCE_FILES)
+    assert {"build-windows.ps1", "build-linux.sh", "Makefile"} <= set(bridge_install.SOURCE_FILES)

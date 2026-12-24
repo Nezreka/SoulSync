@@ -43,6 +43,7 @@ $packages = @(
     "mingw-w64-ucrt-x86_64-ninja",
     "mingw-w64-ucrt-x86_64-pkgconf",
     "mingw-w64-ucrt-x86_64-openssl",
+    "mingw-w64-ucrt-x86_64-opus",
     "mingw-w64-ucrt-x86_64-nlohmann-json",
     "mingw-w64-ucrt-x86_64-json-c",
     "mingw-w64-ucrt-x86_64-miniupnpc",
@@ -98,7 +99,11 @@ if (-not $haveChiaki) {
         # room for a whole busy picture (chiaki asks for 100 KB, one 30 Mbps
         # burst is more): what doesn't fit is dropped and the picture breaks
         "sed -i 's/const int rcvbuf_val = takion->a_rwnd;/const int rcvbuf_val = 4194304;/' lib/src/takion.c && " +
-        "grep -q 'const int rcvbuf_val = 4194304;' lib/src/takion.c")
+        "grep -q 'const int rcvbuf_val = 4194304;' lib/src/takion.c && " +
+        # a PS5 answers this in a millisecond, or never: then a new connection
+        # does it, and chiaki waits five seconds before it tries one
+        "sed -i '/chiaki_recv_http_header(ctrl->sock/s/CTRL_EXPECT_TIMEOUT/ctrl_request_retry ? CTRL_EXPECT_TIMEOUT : 700/' lib/src/ctrl.c && " +
+        "grep -q 'ctrl_request_retry ? CTRL_EXPECT_TIMEOUT : 700' lib/src/ctrl.c")
     Invoke-Msys ("cmake -S '$csrc' -B '$csrc/out' -G Ninja -DCMAKE_BUILD_TYPE=Release " +
         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5 " +
         "-DBUILD_SHARED_LIBS=ON " +

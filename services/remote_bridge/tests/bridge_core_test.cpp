@@ -3,6 +3,7 @@
 //   make test   (no streaming library needed)
 #include "../src/bridge_core.hpp"
 #include "../src/opus_red.hpp"
+#include "../src/stereo_mix.hpp"
 
 #include <cstdio>
 
@@ -105,7 +106,92 @@ static void frames() {
     CHECK(c.has_vcl && !c.is_idr && !c.has_param_sets);
     const uint8_t hevc[] = {0, 0, 0, 1, 0x40, 1, 0, 0, 0, 1, 0x26, 1, 2, 3, 4};  // VPS, then IDR_W_RADL
     const auto d = scan_annexb(hevc, sizeof hevc, true);
-    CHECK(d.has_param_sets && d.is_idr);
+    CHECK(d.has_param_sets && d.is_idr && !d.has_hdr_info);
+    CHECK(d.vcl_at == 6);
+}
+
+// what HDR10 needs a decoder to know, byte for byte as the standard has it
+static void hdr_metadata_goes_into_the_stream() {
+    HdrInfo h;
+    CHECK(!h.known());
+    h.rgb = {34000, 16000, 13250, 34500, 7500, 3000};  // P3: red, green, blue
+    h.white = {15635, 16450};
+    h.max_nits = 1000;
+    h.min_nits_10000 = 50;
+    h.max_content = 1000;
+    h.max_average = 400;
+    CHECK(h.known());
+    const std::vector<uint8_t> want{
+        0, 0, 0, 1, 0x4E, 0x01, 137, 24,
+        0x33, 0xC2, 0x86, 0xC4,              // green first,
+        0x1D, 0x4C, 0x0B, 0xB8,              // blue,
+        0x84, 0xD0, 0x3E, 0x80,              // then red
+        0x3D, 0x13, 0x40, 0x42,              // white
+        0x00, 0x98, 0x96, 0x80,              // 1000 nits
+        0x00, 0x00, 0x03, 0x00, 0x32,        // 0.005: its zeros aren't a start code
+        144, 4, 0x03, 0xE8, 0x01, 0x90, 0x80};
+    CHECK(hdr_info_nal(h) == want);
+    // it goes between the headers and the picture, and is found there again
+    std::vector<uint8_t> frame{0, 0, 0, 1, 0x40, 1, 7, 0, 0, 0, 1, 0x28, 1, 9, 9, 9};
+    const auto before = scan_annexb(frame.data(), frame.size(), true);
+    CHECK(before.vcl_at == 7 && before.is_idr && !before.has_hdr_info);
+    frame.insert(frame.begin() + static_cast<std::ptrdiff_t>(before.vcl_at), want.begin(), want.end());
+    const auto after = scan_annexb(frame.data(), frame.size(), true);
+    CHECK(after.has_hdr_info && after.is_idr && after.has_param_sets && after.vcl_at == 7 + want.size());
+}
+
+static void who_joins_starts_with_the_last_whole_picture() {
+    JoinBuffer j;
+    j.keep_for(1000);
+    const uint8_t a[] = {1, 2, 3}, b[] = {4};
+    CHECK(j.add(b, 1, 10, false, 0) == 1);
+    CHECK(j.since_whole(0).empty());  // it leads nowhere without the one before
+    CHECK(j.add(a, 3, 20, true, 100) == 2);
+    CHECK(j.add(b, 1, 30, false, 200) == 3);
+    auto got = j.since_whole(300);
+    CHECK(got.size() == 2 && got[0]->number == 2 && got[0]->pts == 20 && got[0]->data == std::vector<uint8_t>({1, 2, 3}));
+    CHECK(got[1]->number == 3 && got[1]->pts == 30);
+    // a new whole one: from there
+    CHECK(j.add(a, 3, 40, true, 400) == 4);
+    got = j.since_whole(1400);
+    CHECK(got.size() == 1 && got[0]->number == 4);
+    // too long ago: better a new one than a second of catching up
+    CHECK(j.since_whole(1401).empty());
+    CHECK(j.add(b, 1, 50, false, 1401) == 5);
+    CHECK(j.add(b, 1, 60, false, 1402) == 6);
+    CHECK(j.since_whole(1402).empty());
+    // nor more than a player could swallow
+    CHECK(j.add(a, 3, 70, true, 2000) == 7);
+    const std::vector<uint8_t> big(JoinBuffer::kMaxBytes, 0);
+    j.add(big.data(), big.size(), 80, false, 2001);
+    CHECK(j.since_whole(2001).empty());
+}
+
+static void an_offers_words() {
+    CHECK(sdp_value("level-id=153;profile-id=2;tx-mode=SRST", "profile-id", "1") == "2");
+    CHECK(sdp_value("profile-id=1", "profile-id", "") == "1");
+    CHECK(sdp_value("a=1; profile-id=2", "profile-id", "1") == "2");
+    CHECK(sdp_value("x-profile-id=2;level-id=93", "profile-id", "1") == "1");
+    CHECK(sdp_value("", "profile-id", "1") == "1");
+    SoundLayout s;
+    CHECK(!s.surround() && s.mapped() == std::vector<int>({0, 1}));
+    s.channels = 6;
+    s.mapping = {0, 1, 4, 5, 2, 3, 9, 9};
+    CHECK(s.surround() && s.mapped() == std::vector<int>({0, 1, 4, 5, 2, 3}));
+}
+
+static void surround_mixed_to_stereo_keeps_the_voices() {
+    //                 left  right centre bass  back  back
+    const float in[] = {0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                        0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f,
+                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f,
+                        1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f};
+    float out[8];
+    mix_to_stereo(in, 4, 6, out);
+    CHECK(out[0] > 0.2f && out[1] == 0.0f);
+    CHECK(out[2] > 0.1f && out[2] == out[3]);
+    CHECK(out[4] == 0.0f && out[5] > 0.1f);
+    CHECK(out[6] == 1.0f && out[7] > 0.3f && out[7] < 0.5f);
 }
 
 static void sound_packets_carry_the_one_before() {
@@ -125,12 +211,34 @@ static void sound_packets_carry_the_one_before() {
     CHECK(red.pack(two, 2, 960 + 48480, 111).size() == 3);
 }
 
+static void sound_knows_what_time_it_is() {
+    SoundClock clock;
+    CHECK(clock.packet(240, 1000) == 0);
+    CHECK(clock.packet(240, 1005) == 240);
+    // late ones all come at once, and one that got lost has its place
+    CHECK(clock.packet(240, 1100) == 480);
+    clock.lost(240);
+    CHECK(clock.packet(240, 1100) == 960);
+    // nothing played for three seconds, or a fifth of one: that much later
+    CHECK(clock.packet(240, 4100) == 960 + 3 * 48000);
+    CHECK(clock.packet(240, 4105) == 960 + 3 * 48000 + 240);
+    CHECK(clock.packet(240, 4305) == 960 + 3200 * 48 + 240);
+    // half a second in which all of it got lost isn't counted twice
+    for (int i = 0; i < 100; ++i) clock.lost(240);
+    CHECK(clock.packet(240, 4810) == 960 + 3200 * 48 + 240 + 505 * 48);
+}
+
 int main() {
+    sound_knows_what_time_it_is();
     packets();
     newest_first();
     a_player_who_drops_out_lets_go();
     a_whole_picture_is_asked_for_and_not_forgotten();
     frames();
+    hdr_metadata_goes_into_the_stream();
+    who_joins_starts_with_the_last_whole_picture();
+    an_offers_words();
+    surround_mixed_to_stereo_keeps_the_voices();
     sound_packets_carry_the_one_before();
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

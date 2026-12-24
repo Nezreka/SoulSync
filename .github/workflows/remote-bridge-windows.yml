@@ -77,7 +77,7 @@ jobs:
         run: |
           $out = .\services\remote_bridge\bin\windows-x86_64\soulsync-remote-bridge.exe --caps
           Write-Host "Bridge caps: $out"
-          if (-not ($out -match '"moonlight":true') -or -not ($out -match '"chiaki":true') -or -not ($out -match '"webrtc":true')) {
+          if (-not ($out -match '"moonlight":true') -or -not ($out -match '"chiaki":true') -or -not ($out -match '"webrtc":true') -or -not ($out -match '"surround":true')) {
             throw "Unexpected remote bridge caps output: $out"
           }
 
