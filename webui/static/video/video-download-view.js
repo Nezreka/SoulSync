@@ -1918,12 +1918,21 @@
           }).catch(function () { return false; });
     }
 
-    // a wholly missing season none of whose episodes turned up on their own:
-    // one season pack search before giving up. the episodes may only exist as
-    // a pack named the way its language names a season ("Saison 1") (#2368)
+    // the season as one pack, from the first source that has one. first when the
+    // season pack preference says so (#3005), else only for a wholly missing
+    // season none of whose episodes turned up on their own: they may only exist
+    // as a pack named the way its language names a season ("Saison 1") (#2368)
     function grabSeasonPack(container, st, sn) {
-        var src = (st.sources || []).filter(function (s) { return s === 'usenet' || s === 'torrent'; })[0];
-        if (!src) return Promise.resolve({ ok: false });
+        var left = (st.sources || []).filter(function (s) { return s === 'usenet' || s === 'torrent' || s === 'extto'; });
+        function next() {
+            var src = left.shift();
+            if (!src) return Promise.resolve({ ok: false });
+            return grabSeasonPackFrom(container, st, sn, src).then(function (r) { return r.ok ? r : next(); });
+        }
+        return next();
+    }
+
+    function grabSeasonPackFrom(container, st, sn, src) {
         return new Promise(function (resolve) {
             var panel = document.createElement('div');
             panel.className = 'vdl-results vdl-res-noanim';
@@ -1956,16 +1965,42 @@
         }
         eps.sort(function (a, b) { return a - b; });
         if (!eps.length) { toast('No missing episodes in this season', 'info'); return; }
-        var whole = true;
+        var whole = true, lastAir = '';
         for (var k2 in st.epMeta) {
-            if (k2.indexOf(sn + '_') === 0 && st.epMeta[k2].state === 'owned') { whole = false; break; }
+            if (k2.indexOf(sn + '_') !== 0) continue;
+            if (st.epMeta[k2].state === 'owned') whole = false;
+            if ((st.epMeta[k2].air_date || '') > lastAir) lastAir = st.epMeta[k2].air_date;
         }
+        var packLast = true;    // a pack is still worth a try when no episode was found
         // make sure the season is open so the user sees the rows light up
         var card = container.querySelector('.vdl-season[data-vdl-season="' + sn + '"]');
         if (card) card.classList.add('vdl-season--open');
         eps.forEach(function (en) { epSearching(_epEl(container, sn, en)); });   // immediate feedback
         var btn = container.querySelector('[data-vdl-season-grab="' + sn + '"]');
         if (btn) { btn.disabled = true; btn.textContent = 'Searching…'; }
+
+        function reset() { if (btn) { btn.disabled = false; btn.textContent = 'Grab season'; } }
+        // resolves whether a pack was grabbed
+        function tryPack(label) {
+            if (btn) btn.textContent = label;
+            eps.forEach(function (en) { epSearching(_epEl(container, sn, en)); });
+            return grabSeasonPack(container, st, sn).then(function (r) {
+                if (!r.ok) return false;
+                eps.forEach(function (en) { epTrack(_epEl(container, sn, en), r.id); });
+                document.dispatchEvent(new CustomEvent('soulsync:video-download-started'));
+                toast('Grabbing season ' + sn + ' as one pack', 'success');
+                reset();
+                return true;
+            });
+        }
+        // no source has any of it: the wishlist keeps searching
+        function nothing() {
+            eps.forEach(function (en) { epNoRelease(_epEl(container, sn, en)); });
+            return wishlistMissed(st, sn, eps).then(function (ok) {
+                if (ok) toast('Nothing out yet, season ' + sn + ' added to wishlist', 'info');
+                reset();
+            });
+        }
 
         function perEpisode() {
             if (btn) btn.textContent = 'Grabbing…';
@@ -1981,24 +2016,8 @@
             function finished() { return !queue.length && !active; }
             function done() {
                 missed.sort(function (a, b) { return a - b; });
-                var reset = function () { if (btn) { btn.disabled = false; btn.textContent = 'Grab season'; } };
-                if (!grabbed && whole && missed.length === eps.length) {
-                    if (btn) btn.textContent = 'Trying a season pack…';
-                    eps.forEach(function (en) { epSearching(_epEl(container, sn, en)); });
-                    grabSeasonPack(container, st, sn).then(function (r) {
-                        if (r.ok) {
-                            eps.forEach(function (en) { epTrack(_epEl(container, sn, en), r.id); });
-                            document.dispatchEvent(new CustomEvent('soulsync:video-download-started'));
-                            toast('Grabbing season ' + sn + ' as one pack', 'success');
-                            reset();
-                            return;
-                        }
-                        eps.forEach(function (en) { epNoRelease(_epEl(container, sn, en)); });
-                        wishlistMissed(st, sn, missed).then(function (ok) {
-                            if (ok) toast('Nothing out yet, season ' + sn + ' added to wishlist', 'info');
-                            reset();
-                        });
-                    });
+                if (!grabbed && whole && packLast && missed.length === eps.length) {
+                    tryPack('Trying a season pack…').then(function (ok) { if (!ok) nothing(); });
                     return;
                 }
                 wishlistMissed(st, sn, missed).then(function (ok) {
@@ -2031,11 +2050,25 @@
             pump();
         }
 
-        // one episode at a time, as the button says. a whole-missing season
-        // used to try a season pack first, so The Office S1 went to sabnzbd as
-        // one pack and all six rows shared its progress (SeadogsBooty). the
-        // season's search button is the way to grab a pack on purpose
-        perEpisode();
+        // a pack or one episode at a time: the show's season pack preference,
+        // else its quality profile's, like the wishlist (#2345, #3005). it went
+        // one at a time always, for who doesn't want packs (SeadogsBooty):
+        // that's "Prefer episodes" now
+        window.VideoGrab.seasonPlan({ title: st.title, missing: eps.length, lastAir: lastAir,
+            mediaId: st.mediaId, mediaSource: st.mediaSource, tmdbId: st.tvId, year: st.year,
+        }).then(function (plan) {
+            if (plan[0] !== 'pack') {
+                packLast = plan.indexOf('pack') >= 0;
+                perEpisode();
+                return;
+            }
+            packLast = false;
+            tryPack('Looking for a season pack…').then(function (ok) {
+                if (ok) return;
+                if (plan.indexOf('episodes') >= 0) perEpisode();
+                else nothing();
+            });
+        });
     }
 
     // is this download for the show the modal is on? a title is not a show:

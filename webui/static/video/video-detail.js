@@ -5194,8 +5194,9 @@
         // behaviour back.
         var s = seasonByNum(selectedSeason);
         var whole = !!s && !(s.episodes || []).some(function (e) { return e.owned; });
+        var lastAir = ((s && s.episodes) || []).map(function (e) { return e.air_date || ''; }).sort().pop();
         return VideoGrab.season({ title: data.title, season: selectedSeason,
-            episodes: missing.map(function (e) { return e.episode_number; }), wholeSeason: whole,
+            episodes: missing.map(function (e) { return e.episode_number; }), wholeSeason: whole, lastAir: lastAir,
             mediaId: (_dataSource() !== 'tmdb' ? data.id : null), mediaSource: _dataSource(), year: data.year,
             tmdbId: data.tmdb_id || null, poster: _showPoster() },
             function (en, state) { _setEpSynthetic(en, state); }

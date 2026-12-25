@@ -1,4 +1,5 @@
-"""Grab season asks for a PACK first, and asks every source.
+"""Grab season asks every source. What it asks for first, a pack or the episodes,
+is the season pack preference's answer: tests/video/test_season_plan_3005.py.
 
 What it did before: collected the season's missing episodes and fired one ordinary
 auto-grab per episode — 22 searches for a 22-episode season — against
@@ -151,14 +152,13 @@ def test_every_configured_source_is_used():
     assert ".filter(function (s) { return SRC_META[s]; })[0]" not in fn
 
 
-def test_grab_season_grabs_each_episode_and_never_a_pack():
-    """SeadogsBooty: the button says one at a time, and The Office S1 went to
-    sabnzbd as one season pack with all six rows sharing its progress. a pack is
-    the season search's job now, Grab season never looks for one."""
+def test_grab_season_never_picks_a_pack_on_its_own():
+    """SeadogsBooty: The Office S1 went to sabnzbd as one season pack with all
+    six rows sharing its progress. a pack only when the season pack preference
+    says so (#3005), which has "Prefer episodes" for exactly that."""
     fn = _grab_season()
-    assert fn.count("perEpisode()") == 2, "defined once, called once"
-    assert "scope: 'season'" not in fn and "_trySeasonPack" not in _js()
-    assert "Looking for a season pack" not in fn
+    assert "VideoGrab.seasonPlan(" in fn
+    assert fn.index("VideoGrab.seasonPlan(") < fn.index("tryPack('Looking for a season pack…')")
 
 
 def test_the_per_episode_fallback_survives():
@@ -252,7 +252,8 @@ def _drive():
 
 
 @pytest.mark.skipif(_node() is None, reason="node not available")
-def test_the_detail_page_helper_never_grabs_a_pack_even_when_one_exists():
+def test_the_detail_page_helper_grabs_no_pack_nobody_asked_for():
+    """no plan from the server (an old one, an error): the episodes"""
     d = _drive()
     assert not d["pack"].get("pack")
     assert "season" not in d["packGrabs"]
@@ -288,11 +289,9 @@ def test_the_detail_page_no_longer_pins_the_season_to_one_source():
     js = Path("webui/static/video/video-detail.js").read_text(encoding="utf-8")
     fn = js[js.index("function grabSeasonInline("):js.index("function wishSeasonInline(")]
     assert "VideoGrab.pickSource()" not in fn
-    # episode by episode first (SeadogsBooty): no pack up front. a pack only
-    # when a wholly missing season found nothing episode by episode (#2368),
-    # and VideoGrab.season decides that, told whether the season is whole
-    assert "Looking for a season pack" not in fn
-    assert "wholeSeason: whole" in fn
+    # VideoGrab.season decides between a pack and the episodes, told whether
+    # the season is whole (#2368) and when it last aired (#3005)
+    assert "wholeSeason: whole" in fn and "lastAir: lastAir" in fn
 
 
 # ── a search that ends badly still ends (SeadogsBooty, MobLand S1) ───────────

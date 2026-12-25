@@ -7766,6 +7766,33 @@
   },
   {
    "defaults": null,
+   "endpoint": "video_api.video_downloads_season_plan",
+   "marks": {
+    "_soulsync_access": [
+     "perm",
+     [
+      "movies.access",
+      "tv.access"
+     ]
+    ],
+    "_soulsync_access_by_method": {
+     "GET /api/video/downloads/season-plan": [
+      "perm",
+      [
+       "movies.access",
+       "tv.access"
+      ]
+     ]
+    }
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/video/downloads/season-plan",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "video_api.video_slskd_config",
    "marks": {
     "_soulsync_access": [

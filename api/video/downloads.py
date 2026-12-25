@@ -2111,6 +2111,32 @@ def register_routes(bp):
             payload["note"] = partial_note
         return jsonify(payload)
 
+    @bp.route("/downloads/season-plan", methods=["GET"])
+    def video_downloads_season_plan():
+        """What "Grab season" asks for first, a pack or the episodes, by the
+        show's season pack preference, else its quality profile's (#3005)."""
+        from . import get_video_db
+        from core.automation.handlers.video_process_wishlist import (
+            _effective_pack_min_missing, _effective_pack_mode, season_still_airing)
+        from core.video.season_plan import season_plan
+        db = get_video_db()
+        src = {**request.args.to_dict(), "scope": "season"}
+        library_id = _title_keys(src)[0]
+        library_id = int(library_id) if str(library_id or "").isdigit() else None
+        tmdb = _title_tmdb_for(db, "show", src)
+        profile, _pid = _profile_for_request(db, src)
+        show = {"show_tmdb_id": tmdb, "library_id": library_id}
+        try:
+            series_type = db.effective_series_type(tmdb_id=tmdb, library_id=library_id)
+        except Exception:   # noqa: BLE001 - unknown counts as an ordinary show
+            series_type = ""
+        return jsonify({"plan": season_plan(
+            _effective_pack_mode(show, {}, profile),
+            request.args.get("missing", 0, type=int),
+            _effective_pack_min_missing({}, profile),
+            airing=season_still_airing([{"air_date": src.get("last_air")}]),
+            series_type=series_type)})
+
     @bp.route("/downloads/search/start", methods=["POST"])
     def video_downloads_search_start():
         """Begin a search. For mock sources the results come back immediately; for
