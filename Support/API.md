@@ -3807,6 +3807,8 @@ The video search the web UI runs (`POST /api/video/downloads/search`, `/download
 - `rank`: the values it's compared on, best first: `[accepted, quality, formats, tiebreak, size_fit, availability, size_bytes]`. Results come back sorted by it, and the wishlist, RSS sync, upgrades and download retries sort by the same values.
 - `score` is still the total of the three groups, and `format_score` / `formats` are unchanged.
 
+`GET /downloads/season-plan` answers what Grab season asks for first, `{plan: ["pack", "episodes"]}`, by the show's season pack preference, else its quality profile's: each step is tried when the one before found nothing. Send the show (`tmdb_id`, or `media_id` with `media_source=library`), `missing` (how many episodes) and `last_air` (the season's last air date, `YYYY-MM-DD`): a season that still airs, a daily or anime show, or too few missing episodes gets `["episodes", "pack"]`.
+
 A `query` in the search body (`/downloads/search/start`, `/downloads/search`) is run as typed on every source: one text search, no ids or structured search added. Leave it out for the usual search.
 
 A search for a title SoulSync can name (a `tmdb_id`, sent or filled from the library) leaves out releases named for a different film or show and returns how many as `other_titles` (#2399). Words typed in `query` count as a name for the title, so a release named that way comes back.

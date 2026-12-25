@@ -84,4 +84,6 @@ def test_the_card_and_the_episode_row_follow_the_chain():
     poll = js[js.index("function _trackPoll"):js.index("function _trackPoll") + 3000]
     assert "status?id=" in poll and "'&chain=1'" in poll and "_renderChain(card, foot, chain)" in poll
     ep = js[js.index("function epTrack"):js.index("function epTrack") + 2000]
-    assert "status?id=" in ep and "'&chain=1'" in ep and "chain[chain.length - 1]" in ep
+    assert "epStatus(dlId)" in ep and "chain[chain.length - 1]" in ep
+    ask = js[js.index("function epStatus("):js.index("function epTrack")]
+    assert "status?id=" in ask and "'&chain=1'" in ask

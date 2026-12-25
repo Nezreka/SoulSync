@@ -114,20 +114,15 @@
     }
     // Build the wishlist payload from the modal's selection and POST it; for a
     // show, optionally also follow it (the "Add to watchlist" tick).
-    function submitWishlist(ov, stay) {
+    function submitWishlist(ov) {
         if (!modalState || !modalState.tmdbId) { toast('Missing title info', 'error'); return; }
-        var btn = stay ? ov.querySelector('[data-vgm-plan-add]') : ov.querySelector('[data-vgm-wishlist]');
+        var btn = ov.querySelector('[data-vgm-wishlist]');
         if (btn) btn.disabled = true;
         var fail = function () { if (btn) btn.disabled = false; toast('Could not add to wishlist', 'error'); };
         var done = function (msg) {
             toast(msg, 'success');
             document.dispatchEvent(new CustomEvent('soulsync:video-wishlist-changed'));
-            if (!stay) { closeModal(); return; }
-            // the panel's own Add (#2720): the modal stays, the panel says
-            // it's on the wishlist and keeps following it
-            modalState.wished = true;
-            updateFooter();
-            refreshMovieState(ov);
+            closeModal();
         };
 
         if (modalState.kind === 'movie') {
@@ -265,7 +260,6 @@
             if (e.target.closest('[data-vgm-download]')) { enterDownload(ov, o); return; }
             if (e.target.closest('[data-vgm-back]')) { exitDownload(ov); return; }
             if (e.target.closest('[data-vgm-wishlist]')) { submitWishlist(ov); return; }
-            if (e.target.closest('[data-vgm-plan-add]')) { submitWishlist(ov, true); return; }
             var retry = e.target.closest('[data-vgm-plan-retry]');
             if (retry) { retryMovieDownload(ov, retry); }
         });
@@ -667,9 +661,10 @@
 
     // ── the movie's Get panel (#2720) ─────────────────────────────────────────
     // One answer to "where is this movie": in the library, downloading (with
-    // progress), failed (Retry), on the wishlist, or ready to get (Add). The
-    // badges are information; the two actions are real buttons, shown only
-    // to a profile allowed to get movies.
+    // progress), failed (Retry), on the wishlist, or ready to get. The badges
+    // are information; Retry is a real button, shown only to a profile allowed
+    // to get movies. adding is the footer's button: a second one here did the
+    // same thing (#3007).
     var _LIVE_DL = { queued: 1, downloading: 1, searching: 1, importing: 1, verifying: 1, extracting: 1 };
     function moviePlanHtml(d, wished, st, metric) {
         var dl = st && st.download, wish = st && st.wish;
@@ -703,11 +698,8 @@
             badge = metric('wishlisted', '✓', 'vgm-plan-ok');
         } else {
             title = 'Ready to get';
-            hint = 'Add it to the wishlist or open the download picker';
-            badge = canGet
-                ? '<button type="button" class="vgm-plan-metric vgm-plan-action vgm-plan-want" data-vgm-plan-add>' +
-                    '<span class="vgm-plan-num">+</span><span class="vgm-plan-label">Wishlist</span></button>'
-                : metric('missing', '–', 'vgm-plan-missing');
+            hint = 'Add it to the wishlist or choose a release';
+            badge = canGet ? '' : metric('missing', '–', 'vgm-plan-missing');
         }
         return '<div class="vgm-plan-copy">' +
             '<span class="vgm-plan-k">' + title + '</span>' +
