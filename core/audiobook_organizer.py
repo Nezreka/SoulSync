@@ -170,6 +170,8 @@ def render_audiobook_path(
 
     rendered = template or DEFAULT_TEMPLATE
     for name, value in variables:
+        # only the template's own slashes make folders: "11/22/63" is one title
+        value = re.sub(r"[/\\]", "_", value)
         rendered = rendered.replace("${" + name + "}", value)
         rendered = rendered.replace("$" + name, value)
 
