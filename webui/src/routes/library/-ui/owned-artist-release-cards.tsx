@@ -136,9 +136,8 @@ export async function playProviderRelease(card: ReleaseCardTarget, artistInfo: R
   );
   try {
     const { album, data } = await fetchReleaseTracks(release, artist);
-    const unknownTrack = i18nT('library.artistReleases.unknownTrack', {
-      defaultValue: 'Unknown Track',
-    });
+    // stays english: it goes on to the server (docs/i18n.md)
+    const unknownTrack = 'Unknown Track';
     const tracks = (data.tracks as Record<string, unknown>[]).map((track) => ({
       ...track,
       title: track.title || track.name || unknownTrack,

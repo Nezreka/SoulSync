@@ -361,7 +361,6 @@
       "playFailed": "Не удалось воспроизвести {{title}}: {{message}}",
       "playNamed": "Воспроизвести {{name}}",
       "tracksLoadFailed": "Не удалось загрузить треки альбома: {{status}}",
-      "unknownTrack": "Неизвестный трек",
       "viewOnMusicBrainz": "Открыть в MusicBrainz"
     },
     "artistTopTracks": {
@@ -857,19 +856,48 @@
       "searchOnline": "🔍 Искать в сети",
       "topTracksPlayFailed": "Не удалось воспроизвести лучшие треки: {{name}}",
       "topTracksPlaylist": "{{name}}: лучшие треки",
-      "unknownTrack": "Неизвестный трек",
       "upgradableCount": "{{upgradable}} можно лучше",
       "upgradableTitle": "Треки ниже их профиля качества, которые может заменить улучшение",
       "whichArtists": "Какие артисты"
     },
     "loadMore": {
+      "failed": {
+        "albums": "Не удалось загрузить следующие альбомы",
+        "artists": "Не удалось загрузить следующих артистов",
+        "songs": "Не удалось загрузить следующие песни"
+      },
       "loadEarlier": "Загрузить предыдущие",
       "loadMore": "Загрузить ещё",
-      "loadMoreFailed": "Не удалось загрузить следующие {{noun}}",
       "loadingEarlier": "Загрузка предыдущих…",
       "loadingMore": "Загрузка следующих…",
-      "range": "{{first}}–{{last}} из {{count}} {{noun}}",
-      "total": "{{count}} {{noun}}",
+      "range": {
+        "albums_few": "{{first}}–{{last}} из {{total}} альбомов",
+        "albums_many": "{{first}}–{{last}} из {{total}} альбомов",
+        "albums_one": "{{first}}–{{last}} из {{total}} альбома",
+        "albums_other": "{{first}}–{{last}} из {{total}} альбома",
+        "artists_few": "{{first}}–{{last}} из {{total}} артистов",
+        "artists_many": "{{first}}–{{last}} из {{total}} артистов",
+        "artists_one": "{{first}}–{{last}} из {{total}} артиста",
+        "artists_other": "{{first}}–{{last}} из {{total}} артиста",
+        "songs_few": "{{first}}–{{last}} из {{total}} песен",
+        "songs_many": "{{first}}–{{last}} из {{total}} песен",
+        "songs_one": "{{first}}–{{last}} из {{total}} песни",
+        "songs_other": "{{first}}–{{last}} из {{total}} песни"
+      },
+      "total": {
+        "albums_few": "{{total}} альбома",
+        "albums_many": "{{total}} альбомов",
+        "albums_one": "{{total}} альбом",
+        "albums_other": "{{total}} альбома",
+        "artists_few": "{{total}} артиста",
+        "artists_many": "{{total}} артистов",
+        "artists_one": "{{total}} артист",
+        "artists_other": "{{total}} артиста",
+        "songs_few": "{{total}} песни",
+        "songs_many": "{{total}} песен",
+        "songs_one": "{{total}} песня",
+        "songs_other": "{{total}} песни"
+      },
       "tryAgain": "Повторить"
     },
     "lock": {
@@ -2355,8 +2383,7 @@
       },
       "trackPlayButton": {
         "noFile": "Нет доступного файла",
-        "play": "Воспроизвести трек",
-        "unknownTrack": "Неизвестный трек"
+        "play": "Воспроизвести трек"
       },
       "trackPresence": {
         "inLibrary": "Треков в вашей библиотеке: {{present}} из {{total}}",
@@ -2587,9 +2614,7 @@
       "missingLeftOut_few": "{{count}} отсутствующих трека пропущено: автозагрузка очереди выключена",
       "missingLeftOut_many": "{{count}} отсутствующих треков пропущено: автозагрузка очереди выключена",
       "missingLeftOut_one": "{{count}} отсутствующий трек пропущен: автозагрузка очереди выключена",
-      "missingLeftOut_other": "{{count}} отсутствующего трека пропущено: автозагрузка очереди выключена",
-      "unknownAlbum": "Неизвестный альбом",
-      "unknownTrack": "Неизвестный трек"
+      "missingLeftOut_other": "{{count}} отсутствующего трека пропущено: автозагрузка очереди выключена"
     },
     "qualityProfile": {
       "adminOnly": "Профилями качества распоряжается администратор.",
@@ -2626,6 +2651,13 @@
       "copies_many": "{{count}} копий",
       "copies_one": "{{count}} копия",
       "copies_other": "{{count}} копии"
+    },
+    "renameHint": {
+      "badge": "Переименовать: {{count}}",
+      "title_few": "{{count}} файла лежат не там, куда их помещает ваш шаблон именования. Нажмите, чтобы открыть предпросмотр переименования.",
+      "title_many": "{{count}} файлов лежит не там, куда их помещает ваш шаблон именования. Нажмите, чтобы открыть предпросмотр переименования.",
+      "title_one": "{{count}} файл лежит не там, куда его помещает ваш шаблон именования. Нажмите, чтобы открыть предпросмотр переименования.",
+      "title_other": "{{count}} файла лежит не там, куда их помещает ваш шаблон именования. Нажмите, чтобы открыть предпросмотр переименования."
     },
     "reorganize": {
       "afterRename": "После переименования / организации",
@@ -2793,6 +2825,7 @@
       "albumCannotAttachLibraryTrack": "Результат-альбом нельзя привязать к одному треку библиотеки",
       "albumCannotAttachTrack": "Результат-альбом нельзя привязать к одному треку",
       "albumResult": "Результат-альбом",
+      "albumTracksUnknown": "альбом · ? треков",
       "albumTracks_few": "альбом · {{count}} трека",
       "albumTracks_many": "альбом · {{count}} треков",
       "albumTracks_one": "альбом · {{count}} трек",
@@ -3064,10 +3097,7 @@
       "multipleCopies": "У этой песни несколько копий: откройте копии и выберите, какую убрать",
       "noFileToRemove": "Нет файла для удаления",
       "removedFromLibrary": "Трек удалён из библиотеки",
-      "trackNumber": "трек {{track}}",
-      "unknownAlbum": "Неизвестный альбом",
-      "unknownArtist": "Неизвестный артист",
-      "unknownTrack": "Неизвестный трек"
+      "trackNumber": "трек {{track}}"
     },
     "statusNotice": {
       "dismiss": "Скрыть уведомление",

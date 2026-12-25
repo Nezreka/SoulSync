@@ -11457,18 +11457,18 @@ function CatalogueArtistHero({
 }
 
 /** the quiet line the hero sets above the artist's name */
-function artistEyebrow(artist: LibraryV2ArtistDetail) {
+type ArtistStanding = 'inLibrary' | 'featured' | 'onWatchlist' | 'onWishlist' | 'notInLibrary';
+
+/** what the library holds of an artist. compare this, never its words: those
+ *  are translated */
+function artistStanding(artist: LibraryV2ArtistDetail): ArtistStanding {
   const ownMusic = [...artist.albums, ...(artist.eps ?? []), ...artist.singles].some(
     (a) => a.tracks_present > 0,
   );
-  if (ownMusic)
-    return i18nT('library.page.artistEyebrow.inLibrary', { defaultValue: 'In your library' });
+  if (ownMusic) return 'inLibrary';
   // only guest verses on other artists' music (jpegmafia on 6 releases):
   // they are in the library, but none of their own music is
-  if ((artist.guest_track_count ?? 0) > 0)
-    return i18nT('library.page.artistEyebrow.featured', {
-      defaultValue: 'Featured in your library',
-    });
+  if ((artist.guest_track_count ?? 0) > 0) return 'featured';
   // nothing on disk yet, but a wishlisted release or a watch of its own: the
   // library is waiting for it, and its quality profile applies
   const ownIntent =
@@ -11476,19 +11476,30 @@ function artistEyebrow(artist: LibraryV2ArtistDetail) {
     [...artist.albums, ...(artist.eps ?? []), ...artist.singles].some(
       (a) => a.monitored || (a.monitored_tracks ?? 0) > 0,
     );
-  if (artist.in_library && ownIntent)
-    return artist.monitored
-      ? i18nT('library.page.artistEyebrow.onWatchlist', { defaultValue: 'On your Watchlist' })
-      : i18nT('library.page.artistEyebrow.onWishlist', { defaultValue: 'On your Wishlist' });
+  if (artist.in_library && ownIntent) return artist.monitored ? 'onWatchlist' : 'onWishlist';
   // in only through a wanted track of another artist's (Rockwell on a
   // Michael Jackson compilation): appears on lists it
-  if (artist.in_library)
-    return i18nT('library.page.artistEyebrow.featured', {
-      defaultValue: 'Featured in your library',
-    });
-  return i18nT('library.page.artistEyebrow.notInLibrary', {
-    defaultValue: 'Not in your library',
-  });
+  if (artist.in_library) return 'featured';
+  return 'notInLibrary';
+}
+
+function artistEyebrow(artist: LibraryV2ArtistDetail): string {
+  switch (artistStanding(artist)) {
+    case 'inLibrary':
+      return i18nT('library.page.artistEyebrow.inLibrary', { defaultValue: 'In your library' });
+    case 'featured':
+      return i18nT('library.page.artistEyebrow.featured', {
+        defaultValue: 'Featured in your library',
+      });
+    case 'onWatchlist':
+      return i18nT('library.page.artistEyebrow.onWatchlist', { defaultValue: 'On your Watchlist' });
+    case 'onWishlist':
+      return i18nT('library.page.artistEyebrow.onWishlist', { defaultValue: 'On your Wishlist' });
+    default:
+      return i18nT('library.page.artistEyebrow.notInLibrary', {
+        defaultValue: 'Not in your library',
+      });
+  }
 }
 
 /** "Plus 62 tracks on 40 releases by other artists" under the collection
@@ -12349,7 +12360,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
   // My Library is there for an artist in the library, the way dev offered
   // its library view only for an artist in the library: files here, or a
   // watch or wish of its own. one only looked at opens on its discography
-  const inLibrary = artist ? artistEyebrow(artist) !== 'Not in your library' : true;
+  const inLibrary = artist ? artistStanding(artist) !== 'notInLibrary' : true;
   useEffect(() => {
     if (artist && !inLibrary && releasesMode !== 'all') {
       void navigate({ search: (p) => ({ ...p, releases: 'all' }), replace: true });
@@ -13135,7 +13146,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                 hidden={
                   DISCOGRAPHY_SECTIONS.some((section) => releasesOf(section).length > 0) ||
                   // only guest spots here, on disk or wanted: Appears On below lists them
-                  (releasesMode !== 'all' && artistEyebrow(artist) === 'Featured in your library')
+                  (releasesMode !== 'all' && artistStanding(artist) === 'featured')
                 }
                 mode={releasesMode}
                 onShowAll={() => setReleasesMode('all')}
@@ -17340,9 +17351,7 @@ export function TrackPlayButton({
             lib2_track_id: trackId,
             legacy_track_id: track.legacy_track_id ?? null,
             server_track_id: track.server_track_id ?? null,
-            title:
-              track.title ??
-              t('library.page.trackPlayButton.unknownTrack', { defaultValue: 'Unknown Track' }),
+            title: track.title ?? 'Unknown Track',
             file_path: filePath,
             bitrate: track.file?.bitrate ?? null,
             artist_id: null,

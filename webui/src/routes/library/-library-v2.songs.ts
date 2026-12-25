@@ -357,19 +357,15 @@ export function songPlaylistTrack(song: LibrarySong): UserPlaylistTrack | null {
  *  media server (see -library-v2.play.ts). The file path plays this copy.
  *  media-player.js's npMapLibrarySong is the same for the songs it fetches. */
 export function songQueueTrack(song: LibrarySong) {
-  const title =
-    song.title || i18nT('library.songsLogic.unknownTrack', { defaultValue: 'Unknown Track' });
-  const artist =
-    song.artist_name ||
-    i18nT('library.songsLogic.unknownArtist', { defaultValue: 'Unknown Artist' });
+  // names made up here stay english: they go on to the server (docs/i18n.md)
+  const title = song.title || 'Unknown Track';
+  const artist = song.artist_name || 'Unknown Artist';
   return {
     title,
     name: title,
     artist,
     artists: [{ name: artist }],
-    album:
-      song.album_title ||
-      i18nT('library.songsLogic.unknownAlbum', { defaultValue: 'Unknown Album' }),
+    album: song.album_title || 'Unknown Album',
     file_path: song.file_path,
     filename: song.file_path,
     is_library: true,

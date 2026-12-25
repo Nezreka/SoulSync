@@ -1836,6 +1836,7 @@ export function InteractiveSearchModal({
     const key = resultKey(r);
     const live = grabbed[key];
     const isAlbum = r.result_type === 'album';
+    const albumTracks = r.track_count ?? r.tracks?.length;
     const wrongScope = Boolean(trackScoped && isAlbum);
     const releaseLevelBlocked = Boolean(
       pinnedPick && RELEASE_LEVEL_SOURCES.has((r.source ?? r.username ?? '').toLowerCase()),
@@ -1901,11 +1902,13 @@ export function InteractiveSearchModal({
           ) : null}
           {isAlbum ? (
             <span className={styles.albumResultBadge}>
-              {t('library.search.albumTracks', {
-                count: r.track_count ?? r.tracks?.length ?? '?',
-                defaultValue_one: 'album · {{count}} track',
-                defaultValue_other: 'album · {{count}} tracks',
-              })}
+              {albumTracks === undefined
+                ? t('library.search.albumTracksUnknown', { defaultValue: 'album · ? tracks' })
+                : t('library.search.albumTracks', {
+                    count: albumTracks,
+                    defaultValue_one: 'album · {{count}} track',
+                    defaultValue_other: 'album · {{count}} tracks',
+                  })}
             </span>
           ) : null}
           {passedOver ? (

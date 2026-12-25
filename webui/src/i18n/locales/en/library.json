@@ -341,7 +341,6 @@
       "playFailed": "Could not play {{title}}: {{message}}",
       "playNamed": "Play {{name}}",
       "tracksLoadFailed": "Failed to load album tracks: {{status}}",
-      "unknownTrack": "Unknown Track",
       "viewOnMusicBrainz": "View on MusicBrainz"
     },
     "artistTopTracks": {
@@ -769,19 +768,36 @@
       "searchOnline": "🔍 Search online for",
       "topTracksPlayFailed": "Could not play {{name}}'s top tracks",
       "topTracksPlaylist": "{{name}}: Top Tracks",
-      "unknownTrack": "Unknown Track",
       "upgradableCount": "{{upgradable}} could be better",
       "upgradableTitle": "Tracks below their quality profile, which an upgrade could replace",
       "whichArtists": "Which artists"
     },
     "loadMore": {
+      "failed": {
+        "albums": "Couldn't load more albums",
+        "artists": "Couldn't load more artists",
+        "songs": "Couldn't load more songs"
+      },
       "loadEarlier": "Load earlier",
       "loadMore": "Load more",
-      "loadMoreFailed": "Couldn't load more {{noun}}",
       "loadingEarlier": "Loading earlier…",
       "loadingMore": "Loading more…",
-      "range": "{{first}} to {{last}} of {{count}} {{noun}}",
-      "total": "{{count}} {{noun}}",
+      "range": {
+        "albums_one": "{{first}} to {{last}} of {{total}} album",
+        "albums_other": "{{first}} to {{last}} of {{total}} albums",
+        "artists_one": "{{first}} to {{last}} of {{total}} artist",
+        "artists_other": "{{first}} to {{last}} of {{total}} artists",
+        "songs_one": "{{first}} to {{last}} of {{total}} song",
+        "songs_other": "{{first}} to {{last}} of {{total}} songs"
+      },
+      "total": {
+        "albums_one": "{{total}} album",
+        "albums_other": "{{total}} albums",
+        "artists_one": "{{total}} artist",
+        "artists_other": "{{total}} artists",
+        "songs_one": "{{total}} song",
+        "songs_other": "{{total}} songs"
+      },
       "tryAgain": "Try again"
     },
     "lock": {
@@ -2195,8 +2211,7 @@
       },
       "trackPlayButton": {
         "noFile": "No file available",
-        "play": "Play track",
-        "unknownTrack": "Unknown Track"
+        "play": "Play track"
       },
       "trackPresence": {
         "inLibrary": "{{present}} of {{total}} tracks in your library",
@@ -2409,9 +2424,7 @@
     },
     "play": {
       "missingLeftOut_one": "{{count}} missing track left out: queue auto-download is off",
-      "missingLeftOut_other": "{{count}} missing tracks left out: queue auto-download is off",
-      "unknownAlbum": "Unknown Album",
-      "unknownTrack": "Unknown Track"
+      "missingLeftOut_other": "{{count}} missing tracks left out: queue auto-download is off"
     },
     "qualityProfile": {
       "adminOnly": "Quality profiles are up to the admin.",
@@ -2444,6 +2457,11 @@
     "releases": {
       "copies_one": "{{count}} copy",
       "copies_other": "{{count}} copies"
+    },
+    "renameHint": {
+      "badge": "{{count}} to rename",
+      "title_one": "{{count}} file is not where your naming template puts it. Click to preview the rename.",
+      "title_other": "{{count}} files are not where your naming template puts them. Click to preview the rename."
     },
     "reorganize": {
       "afterRename": "After rename / organize",
@@ -2595,6 +2613,7 @@
       "albumCannotAttachLibraryTrack": "An album result cannot be attached to one library track",
       "albumCannotAttachTrack": "An album result cannot be attached to one track",
       "albumResult": "Album result",
+      "albumTracksUnknown": "album · ? tracks",
       "albumTracks_one": "album · {{count}} track",
       "albumTracks_other": "album · {{count}} tracks",
       "allFiltered": "All filtered · {{count}}",
@@ -2834,10 +2853,7 @@
       "multipleCopies": "This song has several copies: open its copies to pick the one to remove",
       "noFileToRemove": "No file to remove",
       "removedFromLibrary": "Track removed from library",
-      "trackNumber": "track {{track}}",
-      "unknownAlbum": "Unknown Album",
-      "unknownArtist": "Unknown Artist",
-      "unknownTrack": "Unknown Track"
+      "trackNumber": "track {{track}}"
     },
     "statusNotice": {
       "dismiss": "Dismiss notification",

@@ -1032,14 +1032,9 @@ export function ArtistCardPlayButton({
         const artistName = trackArtistLabel(track, artist.name);
         return {
           ...track,
-          title:
-            track.title ||
-            track.name ||
-            t('library.index.unknownTrack', { defaultValue: 'Unknown Track' }),
-          name:
-            track.name ||
-            track.title ||
-            t('library.index.unknownTrack', { defaultValue: 'Unknown Track' }),
+          // stays english: it goes on to the server (docs/i18n.md)
+          title: track.title || track.name || 'Unknown Track',
+          name: track.name || track.title || 'Unknown Track',
           artist: artistName,
           artists: track.artists?.length ? track.artists : [{ name: artistName }],
         };

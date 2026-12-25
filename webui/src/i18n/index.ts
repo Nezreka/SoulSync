@@ -125,5 +125,6 @@ export { useTranslation } from 'react-i18next';
 
 // English fallback for keys the active language does not define yet.
 if (initialLanguage !== 'en') {
-  void loadLanguage('en');
+  // it's only a help: the code carries the english words too
+  loadLanguage('en').catch(() => undefined);
 }

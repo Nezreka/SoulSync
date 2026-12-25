@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 /**
  * #2548: the library's lists load the next page as you near the bottom,
  * no page numbers. a sentinel under the list asks for it; the button is
@@ -110,6 +112,58 @@ export function useKeepRowInPlace(
   }, [listRef, rowSelector, firstPage]);
 }
 
+export type ListNoun = 'artists' | 'albums' | 'songs';
+type ListWords = { count: number; total: string; first?: string; last?: string };
+
+const RANGE: Record<ListNoun, (t: TFunction, words: ListWords) => string> = {
+  artists: (t, words) =>
+    t('library.loadMore.range.artists', {
+      ...words,
+      defaultValue_one: '{{first}} to {{last}} of {{total}} artist',
+      defaultValue_other: '{{first}} to {{last}} of {{total}} artists',
+    }),
+  albums: (t, words) =>
+    t('library.loadMore.range.albums', {
+      ...words,
+      defaultValue_one: '{{first}} to {{last}} of {{total}} album',
+      defaultValue_other: '{{first}} to {{last}} of {{total}} albums',
+    }),
+  songs: (t, words) =>
+    t('library.loadMore.range.songs', {
+      ...words,
+      defaultValue_one: '{{first}} to {{last}} of {{total}} song',
+      defaultValue_other: '{{first}} to {{last}} of {{total}} songs',
+    }),
+};
+
+const TOTAL: Record<ListNoun, (t: TFunction, words: ListWords) => string> = {
+  artists: (t, words) =>
+    t('library.loadMore.total.artists', {
+      ...words,
+      defaultValue_one: '{{total}} artist',
+      defaultValue_other: '{{total}} artists',
+    }),
+  albums: (t, words) =>
+    t('library.loadMore.total.albums', {
+      ...words,
+      defaultValue_one: '{{total}} album',
+      defaultValue_other: '{{total}} albums',
+    }),
+  songs: (t, words) =>
+    t('library.loadMore.total.songs', {
+      ...words,
+      defaultValue_one: '{{total}} song',
+      defaultValue_other: '{{total}} songs',
+    }),
+};
+
+const FAILED: Record<ListNoun, (t: TFunction) => string> = {
+  artists: (t) =>
+    t('library.loadMore.failed.artists', { defaultValue: "Couldn't load more artists" }),
+  albums: (t) => t('library.loadMore.failed.albums', { defaultValue: "Couldn't load more albums" }),
+  songs: (t) => t('library.loadMore.failed.songs', { defaultValue: "Couldn't load more songs" }),
+};
+
 export function LoadMore({
   query,
   direction = 'next',
@@ -127,7 +181,9 @@ export function LoadMore({
   first?: number;
   last?: number;
   total: number;
-  noun: string;
+  /** what the list holds: each has its own sentences, a noun put into one
+   *  doesn't bend */
+  noun: ListNoun;
   /** the server stopped counting: "1,000+" */
   capped?: boolean;
   className?: string;
@@ -158,21 +214,16 @@ export function LoadMore({
   }, [armed, fetchMore]);
 
   if (!has) return null;
-  const count = `${total.toLocaleString()}${capped ? '+' : ''}`;
+  const words = {
+    count: total,
+    total: `${total.toLocaleString()}${capped ? '+' : ''}`,
+    first: first?.toLocaleString(),
+    last: last?.toLocaleString(),
+  };
   const where =
     first !== undefined && last !== undefined && last >= first
-      ? t('library.loadMore.range', {
-          defaultValue: '{{first}} to {{last}} of {{count}} {{noun}}',
-          first: first.toLocaleString(),
-          last: last.toLocaleString(),
-          count,
-          noun,
-        })
-      : t('library.loadMore.total', {
-          defaultValue: '{{count}} {{noun}}',
-          count,
-          noun,
-        });
+      ? RANGE[noun](t, words)
+      : TOTAL[noun](t, words);
   return (
     <div ref={sentinel} className={className} data-load-more={direction}>
       <span aria-live="polite">
@@ -181,10 +232,7 @@ export function LoadMore({
             ? t('library.loadMore.loadingMore', { defaultValue: 'Loading more…' })
             : t('library.loadMore.loadingEarlier', { defaultValue: 'Loading earlier…' })
           : failed
-            ? t('library.loadMore.loadMoreFailed', {
-                defaultValue: "Couldn't load more {{noun}}",
-                noun,
-              })
+            ? FAILED[noun](t)
             : where}
       </span>
       {loading ? null : (
