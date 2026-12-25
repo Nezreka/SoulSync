@@ -631,7 +631,7 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     from core.holiday_music import tag_genres
     holiday = tag_genres(data.get("genres") or [], {
         "title": data.get("title"), "album": data.get("album_title"),
-        "artist": data.get("artist_name"), "genres": [row["album_artist_genres"]]})
+        "artist": data.get("artist_name")}, borrowed=bool(data.get("genres_from_artist")))
     if holiday != (data.get("genres") or []):
         data["genres"] = holiday
     data["_manual_fields"] = manual

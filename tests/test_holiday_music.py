@@ -144,16 +144,50 @@ def test_genre_and_seasonal_phrases_are(title, album, artist, genres):
     assert H.detect(title, album, genres, artist=artist)
 
 
-def test_an_artist_tagged_christmas_somewhere_is_not_all_christmas():
-    # only the artist's main genre counts: mariah sings in july too
-    song = {"title": "Fantasy", "album": "Daydream", "artist": "Mariah Carey",
-            "artist_genres": ["pop", "r&b", "christmas"]}
+@pytest.mark.parametrize("key", ["artist_genres", "_artist_genres_raw"])
+@pytest.mark.parametrize("tags", [["Holiday"], ["christmas", "pop"], '["Holiday", "Rock"]'])
+def test_what_the_artist_is_tagged_never_counts(key, tags):
+    # one christmas record is enough for a service to call weezer "Holiday"
+    never = H.Policy(mode="never")
+    for title, album, artist in [("Hash Pipe", "Weezer (Green Album)", "Weezer"),
+                                 ("Fantasy", "Daydream", "Mariah Carey"),
+                                 ("Fresh Aire", "Fresh Aire 2", "Mannheim Steamroller")]:
+        assert not never.is_holiday({"title": title, "album": album, "artist": artist, key: tags})
+    # their christmas songs still are, by the title, the album or its genre
+    for title, album, genres in [("Deck the Halls", "Album", []), ("Track 1", "A Christmas Album", []),
+                                 ("Peppermint Winter", "Single", ["Holiday"])]:
+        assert never.is_holiday({"title": title, "album": album, "artist": "Weezer",
+                                 "album_genres": genres, key: tags})
+
+
+def test_an_act_that_only_makes_christmas_music_takes_a_flag():
+    flags = {("artist", H.match_key("artist", "Mannheim Steamroller")): True}
+    song = {"title": "Track 1", "album": "Fresh Aire 2", "artist": "Mannheim Steamroller"}
     assert not H.Policy(mode="never").is_holiday(song)
-    act = {"title": "Deck the Halls", "album": "Fresh Aire Christmas",
-           "artist": "Mannheim Steamroller", "artist_genres": ["christmas", "new age"]}
-    assert H.Policy(mode="never").is_holiday(act)
-    assert H.detect("Track 1", "Album", [], artist="Mannheim Steamroller",
-                    artist_genres=["Christmas"])
+    assert H.Policy(mode="never", overrides=flags).is_holiday(song)
+
+
+def test_the_library_list_leaves_out_an_artists_ordinary_songs(db):
+    """what the Holiday mix, the album filter and the holiday folder read"""
+    conn = db._get_connection()
+    seed.artist(conn, "Weezer", genres='["Holiday", "Rock"]', mood="Christmas", style="Holiday")
+    seed.track(conn, "Weezer", "Weezer (Green Album)", "Hash Pipe", album_cols={"genres": '["Rock"]'})
+    carol = seed.track(conn, "Weezer", "Christmas With Weezer", "O Holy Night")
+    tagged = seed.track(conn, "Weezer", "Winter Single", "Snow Day", album_cols={"genres": '["Holiday"]'})
+    conn.commit()
+    albums = dict(conn.execute("SELECT title, id FROM lib2_albums").fetchall())
+    conn.close()
+    assert {r["id"] for r in H.library_tracks(db, use_cache=False)} == {carol, tagged}
+    assert set(H.holiday_album_ids(db)) == {albums["Christmas With Weezer"], albums["Winter Single"]}
+
+
+def test_radio_reads_the_albums_genres_and_not_the_artists():
+    from core.radio.smart import _holiday_row
+    never = H.Policy(mode="never")
+    song = {"title": "Hash Pipe", "album": "Green", "artist": "Weezer",
+            "album_genres": '["Rock"]', "artist_genres": '["Holiday"]'}
+    assert not never.is_holiday(_holiday_row(song))
+    assert never.is_holiday(_holiday_row({**song, "album_genres": '["Holiday"]'}))
 
 
 def test_an_album_is_decided_by_what_all_its_tracks_share():
@@ -407,9 +441,21 @@ def test_the_tag_goes_on_holiday_music_once(db):
     assert H.tag_genres(["Pop", "Holiday"], {"title": "Jingle Bells"}, config=cfg,
                         database=db) == ["Pop", "Holiday"]
     assert H.tag_genres(["Pop"], {"title": "Dancing Queen"}, config=cfg, database=db) == ["Pop"]
-    # the artist's christmas genre counts
+    # so does a christmas genre on the album
     assert H.tag_genres([], {"title": "Song", "genres": ["Christmas"]}, config=cfg,
                         database=db) == ["Holiday"]
+
+
+def test_genres_borrowed_from_the_artist_add_no_tag(db):
+    cfg, song = _Cfg(True), {"title": "Fantasy", "artist": "Mariah Carey"}
+    assert H.tag_genres(["Christmas", "Pop"], song, config=cfg, database=db)[-1] == "Holiday"
+    assert H.tag_genres(["Christmas", "Pop"], song, config=cfg, database=db,
+                        borrowed=True) == ["Christmas", "Pop"]
+    # the title still does, and so does the album's own genre beside them
+    assert H.tag_genres(["Pop"], {"title": "Jingle Bells"}, config=cfg, database=db,
+                        borrowed=True) == ["Pop", "Holiday"]
+    assert H.tag_genres(["Pop"], {**song, "genres": ["Christmas"]}, config=cfg, database=db,
+                        borrowed=True) == ["Pop", "Holiday"]
 
 
 def test_the_tag_follows_a_hand_flag(db):
@@ -431,6 +477,45 @@ def test_retag_keeps_the_holiday_genre(db, mode):
     finally:
         conn.close()
     assert "Holiday" in data["genres"]
+
+
+@pytest.mark.parametrize("album_genres", ['["Pop"]', '[]'])
+def test_retag_takes_no_holiday_from_the_artist(db, mode, album_genres):
+    mode("season", write_tag=True)
+    conn = seed.row_conn(db.database_path)
+    seed.artist(conn, "Mariah Carey", genres='["Christmas", "Pop"]')
+    tid = seed.track(conn, "Mariah Carey", "Daydream", "Fantasy", album_cols={"genres": album_genres})
+    conn.commit()
+    from core.library2.retag import _db_data_for_row, _track_rows
+    try:
+        data = _db_data_for_row(conn, _track_rows(conn, [tid])[0])
+    finally:
+        conn.close()
+    assert data["genres"] and "Holiday" not in data["genres"]
+
+
+def test_an_import_takes_no_holiday_from_the_artist(db, monkeypatch):
+    """the genres the file gets may be the artist's; what makes it holiday
+    music may not"""
+    from core.metadata import source as ms
+    seen = []
+    monkeypatch.setattr(H, "tag_genres", lambda genres, track, *, borrowed=False, **_: (
+        seen.append((borrowed, list(track["genres"]))) or genres))
+    from tests.test_genre_merge_dedupe import _BASE_CFG, _merge_genres, _pp
+
+    def own(pp, metadata, cfg=_BASE_CFG):
+        _merge_genres(pp, metadata, cfg)
+        borrowed, genres = seen.pop()
+        assert borrowed and not seen
+        return genres
+    assert own(_pp(mb_genres=["Christmas"]), {"genre": "Holiday"}) == ["Holiday", "Christmas"]
+    assert own(_pp(mb_genres=["Christmas"], mb_genres_from_artist=True, audiodb_genre="Pop"),
+               {"genre": "Holiday", "_genre_from_artist": True}) == ["Pop"]
+    # last.fm's tags for the artist, when nothing else had a genre
+    monkeypatch.setattr(ms, "_lastfm_artist_genre_fallback", lambda *a: ["Christmas"])
+    cfg = {**_BASE_CFG, "lastfm.tags.artist_genre_fallback": True}
+    assert own(_pp(), {"genre": "Holiday", "_genre_from_artist": True}, cfg) == []
+    assert own(_pp(), {"genre": "Pop"}, cfg) == ["Pop"]
 
 
 # ── every generator ─────────────────────────────────────────────────────────

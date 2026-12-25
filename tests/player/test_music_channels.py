@@ -97,6 +97,27 @@ def test_read_runs_on_the_real_schema_and_only_airs_owned_tracks(tmp_path):
     assert len(out["music-genre-jazz"]["tracks"]) == 25
 
 
+def test_a_christmas_tag_on_the_artist_keeps_their_songs_on_air(tmp_path, monkeypatch):
+    from datetime import date
+
+    from core import holiday_music as H
+    from core.library2.schema import ensure_library_v2_schema
+    from tests import lib2_seed
+
+    conn = lib2_seed.row_conn(str(tmp_path / "m.db"))
+    ensure_library_v2_schema(conn)
+    lib2_seed.artist(conn, "Weezer", genres=json.dumps(["Holiday"]))
+    for i in range(25):
+        lib2_seed.track(conn, "Weezer", "Green", f"song {i}", duration=200_000,
+                        album_cols={"genres": json.dumps(["Rock"])})
+    lib2_seed.track(conn, "Weezer", "Green", "Silent Night", duration=200_000)
+    conn.commit()
+    monkeypatch.setattr(H, "policy", lambda *a, **k: H.Policy(today=date(2026, 7, 4)))
+    (rock,) = mc.read(conn)
+    assert rock["id"] == "music-genre-rock"
+    assert {t[1] for t in rock["tracks"]} == {f"song {i}" for i in range(25)}
+
+
 def test_a_profile_that_hides_explicit_music_gets_channels_without_it(tmp_path):
     """the channels were built from every owned track whatever the profile
     hid, so a kids profile's guide listed songs that were refused on play"""

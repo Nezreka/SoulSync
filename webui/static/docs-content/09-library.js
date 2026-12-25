@@ -203,7 +203,7 @@ Help warns when SoulSync can read less than half of the media server's music.
 Some music belongs in its own media server library: holiday music listeners only see in December, kids' music, a second collection. **Settings → Library → Folders → Music → Secondary library** (off by default) files matching albums in a separate folder instead of the Music Library Folder.
 
 **The rules** (any one is enough):
-- **Holiday music**: an album with a Christmas or holiday genre, a holiday album title (A Very Special Christmas), an artist whose main genre is holiday music, or your **Holiday music** flag on the album or artist. Names never count: Billie Holiday, Madonna's Holiday, Green Day's Holiday
+- **Holiday music**: an album with a Christmas or holiday genre, a holiday album title (A Very Special Christmas), or your **Holiday music** flag on the album or artist. Names never count: Billie Holiday, Madonna's Holiday, Green Day's Holiday
 - **Genre contains**: words split by | or commas, checked against the album's genres and the artist's main genre
 - **Album title matches**: whole words split by | or commas, like \`christmas|xmas\`
 

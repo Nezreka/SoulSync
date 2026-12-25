@@ -206,7 +206,7 @@ def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
         chunk = wanted[start:start + 500]
         rows = packed_rows(conn, f"""
             SELECT t.id, t.title, COALESCE(ar.name, ''), t.duration, t.album_id, t.mood,
-                   al.title, al.genres, ar.genres
+                   al.title, al.genres
             FROM lib2_tracks t
             JOIN lib2_albums al ON al.id = t.album_id
             LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
@@ -215,7 +215,7 @@ def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
         for r in rows:
             seconds = int(r[3] / 1000) if r[3] else 0
             if season is not None and season.is_holiday(
-                    {"title": r[1], "album": r[6], "artist": r[2], "genres": [r[7], r[8], r[5]]}):
+                    {"title": r[1], "album": r[6], "artist": r[2], "genres": [r[7], r[5]]}):
                 continue
             if seconds >= 60:
                 tracks_by_album.setdefault(r[4], []).append([r[0], r[1] or "", r[2], seconds, r[4]])

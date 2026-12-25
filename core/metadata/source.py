@@ -859,6 +859,7 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
     if not pp["mb_genres"] and pp.get("artist_mbid"):
         artist_detail = _cached_mb_artist_details(mb_service, pp["artist_mbid"])
         if artist_detail:
+            pp["mb_genres_from_artist"] = True
             pp["mb_genres"] = [
                 g["name"] for g in sorted(
                     artist_detail.get("genres", []), key=lambda x: x.get("count", 0), reverse=True,
@@ -1931,13 +1932,16 @@ def _max_genres(cfg) -> int:
     return max_genres(cfg)
 
 
-def _with_holiday_genre(genres: list[str], metadata: dict) -> list[str]:
+def _with_holiday_genre(genres: list[str], metadata: dict, own: list[str]) -> list[str]:
     """#2332: "Holiday" added when the setting is on and this is holiday
-    music, so Navidrome and AudioMuse can filter it too. off: unchanged"""
+    music, so Navidrome and AudioMuse can filter it too. off: unchanged.
+    ``own``: the song's and the album's genres. the list to write also holds
+    the artist's, and those don't say what this song is"""
     from core.holiday_music import tag_genres
     meta = metadata if isinstance(metadata, dict) else {}
     return tag_genres(list(genres), {"title": meta.get("title"), "album": meta.get("album"),
-                                     "artist": meta.get("album_artist") or meta.get("artist")})
+                                     "artist": meta.get("album_artist") or meta.get("artist"),
+                                     "genres": own}, borrowed=True)
 
 
 def _write_genre_frame(audio_file, genres: list[str], cfg, symbols, source: str = "merged") -> None:
@@ -2271,6 +2275,8 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
         enrichment_genres = []
         if _tag_enabled(cfg, "musicbrainz.tags.genres"):
             enrichment_genres += pp["mb_genres"]
+        # musicbrainz only knew the artist's: those don't say it's holiday music
+        borrowed = len(enrichment_genres) if pp.get("mb_genres_from_artist") else 0
         if pp.get("depot_genres"):
             # Depot genres cleared §8's floor one by one in
             # _process_metasync_depot_source; they merge like any
@@ -2288,12 +2294,12 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
             from core.genre_filter import filter_genres as _filter_genres
             from core.genre_filter import _normalize_for_match
 
-            enrichment_genres = _filter_genres(
-                enrichment_genres,
-                cfg,
-                artist_names=[metadata.get("artist"), metadata.get("album_artist")],
-            )
+            names = [metadata.get("artist"), metadata.get("album_artist")]
+            own_genres = _filter_genres(enrichment_genres[borrowed:], cfg, artist_names=names)
+            enrichment_genres = _filter_genres(enrichment_genres, cfg, artist_names=names)
             source_genres = [g.strip() for g in str(metadata.get("genre", "")).split(",") if g.strip()]
+            if not metadata.get("_genre_from_artist"):
+                own_genres = [*source_genres, *own_genres]
             seen = set()
             merged = []
             for genre in source_genres + enrichment_genres:
@@ -2311,7 +2317,7 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
                 # before Holiday so the limit never cuts it
                 if len(merged) >= _max_genres(cfg):
                     break
-            merged = _with_holiday_genre(merged, metadata)
+            merged = _with_holiday_genre(merged, metadata, own_genres)
             if merged:
                 _write_genre_frame(audio_file, merged, cfg, symbols)
         elif cfg.get("lastfm.tags.artist_genre_fallback", False):
@@ -2336,7 +2342,8 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
                         merged_fallback.append(_genre_case(genre))
                     if len(merged_fallback) >= _max_genres(cfg):
                         break
-                merged_fallback = _with_holiday_genre(merged_fallback, metadata)
+                merged_fallback = _with_holiday_genre(
+                    merged_fallback, metadata, [] if metadata.get("_genre_from_artist") else source_genres)
                 if merged_fallback:
                     _write_genre_frame(audio_file, merged_fallback, cfg, symbols, source="fallback")
 
@@ -3456,6 +3463,8 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
         )
         if filtered:
             metadata["genre"] = ", ".join(filtered[:_max_genres(cfg)])
+            if not _ctx_album_genres and artist_dict.get("genres"):
+                metadata["_genre_from_artist"] = True
 
     if batch_album_distrusted:
         # m1 (#1567): never take artwork from the poisoned batch — neither the

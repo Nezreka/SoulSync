@@ -22,7 +22,7 @@ def _pinned_settings(monkeypatch):
     monkeypatch.setattr(TW, "_multi_artist_write_enabled", lambda: False)
     monkeypatch.setattr(TW, "_feat_in_title_enabled", lambda: False)
     import core.holiday_music as HM
-    monkeypatch.setattr(HM, "tag_genres", lambda genres, ctx: genres)
+    monkeypatch.setattr(HM, "tag_genres", lambda genres, ctx, **_: genres)
 
 
 # a value for every field the table knows, of the kind the field takes
@@ -58,6 +58,20 @@ def _every_field_values():
         else:
             values[name] = f"{name} value é ü 日本"
     return values
+
+
+@pytest.mark.parametrize("from_artist", [True, False])
+def test_the_writer_says_when_the_genres_are_the_artists(tmp_path, monkeypatch, from_artist):
+    """they fill an empty tag, and don't make the song holiday music (#2332)"""
+    import core.holiday_music as HM
+    seen = []
+    monkeypatch.setattr(HM, "tag_genres", lambda genres, ctx, borrowed=False: seen.append(borrowed) or genres)
+    data = {"title": "Fantasy", "artist_name": "Mariah Carey", "album_title": "Daydream", "genres": ["Christmas"]}
+    if from_artist:
+        data["genres_from_artist"] = True
+    path = make_audio(tmp_path, ALL[0])
+    assert TW.write_tags_to_file(str(path), data, embed_cover=False)["success"]
+    assert seen == [from_artist]
 
 
 @pytest.mark.parametrize("container", ALL)

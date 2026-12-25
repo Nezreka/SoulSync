@@ -389,8 +389,8 @@ def album_matches(current: Rules, *, artist: Any = "", album: Any = "",
                     break
         if flagged is True:
             return True, "holiday"
-        if flagged is None and H.album_says_holiday(album_text, genres, artist=artist,
-                                                    artist_genres=main):
+        # the album's own genres, not the artist's (core/holiday_music.py)
+        if flagged is None and H.album_says_holiday(album_text, genres, artist=artist):
             return True, "holiday"
     if current.genres:
         if current.roll_up:

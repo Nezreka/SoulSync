@@ -2697,25 +2697,25 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         "monitored": monitor})
 
     def _holiday_names(conn, entity: str, eid: int) -> Optional[Dict[str, Any]]:
-        """the names (and genres) a holiday flag is keyed by, for one row"""
+        """the names (and the album's genres) a holiday flag is keyed by, for one
+        row. an artist has none: their genres never make their songs holiday music"""
         if entity == "artist":
-            row = conn.execute("SELECT name, genres, mood, style FROM lib2_artists WHERE id = ?",
-                               (eid,)).fetchone()
-            return row and {"artist": row[0], "genres": [row[1], row[2], row[3]]}
+            row = conn.execute("SELECT name FROM lib2_artists WHERE id = ?", (eid,)).fetchone()
+            return row and {"artist": row[0]}
         if entity == "album":
             row = conn.execute(
-                "SELECT ar.name, al.title, al.genres, ar.genres FROM lib2_albums al"
+                "SELECT ar.name, al.title, al.genres FROM lib2_albums al"
                 " JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE al.id = ?",
                 (eid,)).fetchone()
-            return row and {"artist": row[0], "album": row[1], "genres": [row[2], row[3]]}
+            return row and {"artist": row[0], "album": row[1], "genres": [row[2]]}
         if entity == "track":
             row = conn.execute(
-                "SELECT ar.name, al.title, t.title, al.genres, ar.genres FROM lib2_tracks t"
+                "SELECT ar.name, al.title, t.title, al.genres FROM lib2_tracks t"
                 " JOIN lib2_albums al ON al.id = t.album_id"
                 " JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE t.id = ?",
                 (eid,)).fetchone()
             return row and {"artist": row[0], "album": row[1], "title": row[2],
-                            "genres": [row[3], row[4]]}
+                            "genres": [row[3]]}
         return None
 
     @_route("/api/library/v2/holiday/<entity>/<int:eid>", methods=["GET", "POST"])

@@ -1133,7 +1133,8 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
         # #2332: "Holiday" rides along when the setting is on (a no-op off,
         # and when it is already there)
         from core.holiday_music import tag_genres
-        genres = tag_genres(genres, {'title': title, 'album': album, 'artist': album_artist or artist})
+        genres = tag_genres(genres, {'title': title, 'album': album, 'artist': album_artist or artist},
+                            borrowed=bool(db_data.get('genres_from_artist')))
 
         # Genre: list → comma string
         genre_str = None
