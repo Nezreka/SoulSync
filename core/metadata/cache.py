@@ -202,7 +202,9 @@ _MAINTENANCE_CHUNK = 500
 # of their 30 s. so a rest follows each chunk, as long as the chunk took, and a
 # slow chunk makes the next ones smaller.
 _CHUNK_TARGET_SECONDS = 0.5
-_CHUNK_MIN_ROWS = 25
+# with the disk loaded one chunk of 25 rows (14 indexes, big json rows) held
+# the lock 30 s+ and the waiting writers gave up: chunks go down to 5 rows
+_CHUNK_MIN_ROWS = 5
 _REST_MIN_SECONDS = 0.15
 _REST_MAX_SECONDS = 5.0
 
