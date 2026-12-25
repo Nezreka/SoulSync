@@ -10,6 +10,8 @@ POST /api/onboarding/libraries     {server, config} -> music/movies/tv libraries
 POST /api/onboarding/top-artists   {server, config, library_id} -> {artists}
 GET  /api/onboarding/checklist     the dashboard "finish setting up" card
 POST /api/onboarding/checklist     {done: id} or {dismissed: bool}
+GET  /api/onboarding/first-music   {show, wait}: is there no music at all yet
+POST /api/onboarding/first-music   hide that card for this profile
 
 probe, libraries and top-artists connect to whatever url they're given, so
 they're admin only like the rest of the settings routes.
@@ -21,9 +23,10 @@ import time
 
 from flask import Blueprint, jsonify, request
 
-from core.onboarding import checklist, discovery, environment, paths
+from core.onboarding import checklist, discovery, environment, first_music, paths
 from core.onboarding.probes import Prober, probe
-from core.profile_context import admin_only
+from core.permissions import signed_in
+from core.profile_context import admin_only, get_current_profile_id
 from utils.logging_config import get_logger
 
 logger = get_logger("api.onboarding")
@@ -33,10 +36,12 @@ bp = Blueprint("onboarding", __name__)
 config_manager = None
 get_database = None
 _resolve_url = None
+_library_scanning = None
 
 
-def configure(*, config_manager_, get_database_, docker_resolve_url=None):
-    global config_manager, get_database, _resolve_url
+def configure(*, config_manager_, get_database_, docker_resolve_url=None, library_scanning=None):
+    global config_manager, get_database, _resolve_url, _library_scanning
+    _library_scanning = library_scanning
     config_manager = config_manager_
     get_database = get_database_
     _resolve_url = docker_resolve_url
@@ -197,6 +202,27 @@ def onboarding_checklist_update():
             done.append(item)
             config_manager.set('setup.checklist_done', done)
     return onboarding_checklist()
+
+
+@bp.route('/api/onboarding/first-music', methods=['GET'])
+@signed_in
+def first_music_state():
+    try:
+        return jsonify(first_music.state(
+            config_manager.get, get_database(),
+            server=config_manager.get_active_media_server(),
+            scanning=bool(_library_scanning and _library_scanning()),
+            profile_id=get_current_profile_id()))
+    except Exception as exc:  # noqa: BLE001 - not sure means no card
+        logger.warning("first music: couldn't tell whether the library is empty: %s", exc)
+        return jsonify({"show": False, "wait": False})
+
+
+@bp.route('/api/onboarding/first-music', methods=['POST'])
+@signed_in
+def first_music_hide():
+    first_music.hide(config_manager.get, config_manager.set, get_current_profile_id())
+    return jsonify({"show": False, "wait": False})
 
 
 def create_blueprint():

@@ -714,3 +714,99 @@ def test_a_read_only_mount_is_named_not_blamed_on_ownership(tmp_path):
                             read_only=lambda p: False, owner_of=lambda p: (1000, 1000),
                             runs_as=lambda: (99, 100))
     assert "read_only" not in perm and "PUID=1000" in perm["message"]
+
+
+# ---- the first day: "Get your first music" ------------------------------
+
+@pytest.fixture()
+def first_day(monkeypatch, tmp_path):
+    """a real, empty library behind the real routes"""
+    from flask import Flask
+
+    import api.onboarding as onboarding_api
+    from database.music_database import MusicDatabase
+
+    db = MusicDatabase(str(tmp_path / "music.db"))
+    cfg = _Config()
+    cfg.server = "soulsync"
+    cfg.get_active_media_server = lambda: cfg.server
+    who = {"id": 1, "scanning": False}
+    monkeypatch.setattr(onboarding_api, "get_current_profile_id", lambda: who["id"])
+    onboarding_api.configure(config_manager_=cfg, get_database_=lambda: db,
+                             library_scanning=lambda: who["scanning"])
+    app = Flask(__name__)
+    app.register_blueprint(onboarding_api.create_blueprint())
+    client = app.test_client()
+    client.ask = lambda: client.get("/api/onboarding/first-music").get_json()
+    client.db, client.cfg, client.who = db, cfg, who
+    return client
+
+
+YES, WAIT, NO = ({"show": True, "wait": False}, {"show": False, "wait": True}, {"show": False, "wait": False})
+
+
+@pytest.mark.parametrize("server", ["soulsync", "none", "", None])
+def test_an_empty_library_says_where_to_start(first_day, server):
+    first_day.cfg.server = server
+    assert first_day.ask() == YES
+
+
+def test_one_song_ends_the_first_day(first_day):
+    with first_day.db._get_connection() as conn:
+        conn.execute("INSERT INTO lib2_track_files (path) VALUES ('/music/a.flac')")
+        conn.commit()
+    assert first_day.ask() == NO
+
+
+def test_an_older_library_that_is_not_moved_over_yet_is_not_empty(first_day):
+    """a new install has no `tracks` table, one from before has all its songs there"""
+    with first_day.db._get_connection() as conn:
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'tracks'").fetchone()
+        conn.execute("CREATE TABLE tracks (id TEXT PRIMARY KEY, title TEXT)")
+        conn.commit()
+        assert first_day.ask() == YES
+        conn.execute("INSERT INTO tracks VALUES ('t', 'T')")
+        conn.commit()
+    assert first_day.ask() == NO
+
+
+def test_a_media_server_is_scanned_first(first_day):
+    """"Scan Now" is the way in with a Plex full of music, not Search"""
+    from core.library.scan_history import record_end, record_start
+    first_day.cfg.server = "plex"
+    assert first_day.ask() == WAIT
+    started = record_start(first_day.db, "plex", "full")
+    first_day.who["scanning"] = True
+    assert first_day.ask() == WAIT
+    first_day.who["scanning"] = False
+    record_end(first_day.db, "plex", "full", started, "failed")
+    assert first_day.ask() == WAIT
+    record_end(first_day.db, "plex", "full", started, "success")
+    assert first_day.ask() == YES      # read, and there was nothing in it
+
+
+def test_its_own_library_waits_for_a_running_scan(first_day):
+    first_day.who["scanning"] = True
+    assert first_day.ask() == WAIT
+
+
+def test_no_card_without_music_in_setup(first_day):
+    first_day.cfg.values["setup.purposes"] = ["video", "games"]
+    assert first_day.ask() == NO
+    first_day.cfg.values["setup.purposes"] = ["video", "music"]
+    assert first_day.ask() == YES
+
+
+def test_not_being_sure_is_no_card(first_day, monkeypatch):
+    def broken():
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(first_day.db, "_get_connection", broken)
+    assert first_day.ask() == NO
+
+
+def test_hiding_it_is_for_one_profile(first_day):
+    assert first_day.post("/api/onboarding/first-music").get_json() == NO
+    first_day.post("/api/onboarding/first-music")
+    assert first_day.ask() == NO and first_day.cfg.values["setup.first_music_hidden"] == [1]
+    first_day.who["id"] = 2
+    assert first_day.ask() == YES

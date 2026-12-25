@@ -21,6 +21,7 @@ export const shellHandlers: RequestHandler[] = [
   // The dashboard's Finish setup card reads `items` and needs the real shape;
   // dismissed keeps it hidden, as it was before the card existed.
   http.get('*/api/onboarding/checklist', () => HttpResponse.json({ dismissed: true, items: [] })),
+  http.get('*/api/onboarding/first-music', () => HttpResponse.json({ show: false, wait: false })),
 ];
 
 const ARTIST_NAMES = [

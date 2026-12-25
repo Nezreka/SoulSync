@@ -1235,6 +1235,7 @@ Open `http://localhost:8008`. Setup does most of it for you:
 - It finds your media server, slskd, Prowlarr and download clients on its own, and signs in to Plex, Tidal and Qobuz.
 - It checks every folder and connection for real. The folder settings keep checking as you type: free space, write access, nesting, unmapped Docker volumes.
 - It leaves a **Finish setting up** checklist on the dashboard for anything you skip.
+- With no music yet, the dashboard says how to get some: search, paste a playlist link, bring in files you have, or put artists on your Watchlist. The card leaves with the first song.
 
 Everything else lives in **Settings**:
 

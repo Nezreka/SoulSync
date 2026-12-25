@@ -22,3 +22,25 @@ export function takeSetupPlaylistLink(): string | null {
     return null;
   }
 }
+
+const ADD_KEY = 'soulsync:add-playlist';
+
+/** the first-day card's "Paste a link": the Playlists page opens its Add
+ *  playlist window when it comes up */
+export function askForAddPlaylist(): void {
+  try {
+    window.sessionStorage.setItem(ADD_KEY, '1');
+  } catch {
+    // the page opens without its window
+  }
+}
+
+export function takeAddPlaylist(): boolean {
+  try {
+    const asked = window.sessionStorage.getItem(ADD_KEY) !== null;
+    if (asked) window.sessionStorage.removeItem(ADD_KEY);
+    return asked;
+  } catch {
+    return false;
+  }
+}

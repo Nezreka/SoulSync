@@ -26846,7 +26846,8 @@ app.register_blueprint(_create_media_servers_blueprint())
 # First-run setup flow: discovery, folder checks, save-free connection probes.
 from api.onboarding import configure as _configure_onboarding_api, create_blueprint as _create_onboarding_blueprint
 _configure_onboarding_api(config_manager_=config_manager, get_database_=get_database,
-                          docker_resolve_url=lambda url: docker_resolve_url(url))
+                          docker_resolve_url=lambda url: docker_resolve_url(url),
+                          library_scanning=lambda: db_update_state.get("status") == "running")
 app.register_blueprint(_create_onboarding_blueprint())
 
 # Music Assistant source picker (which Local files source the scan reads).

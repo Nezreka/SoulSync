@@ -11,6 +11,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { askForAddPlaylist } from '@/features/onboarding/handoff';
+
 import type { AutoSyncModalProps } from './autosync-modal';
 import type { SyncModalsProps } from './sync-modals';
 
@@ -225,6 +227,15 @@ describe('the panel map', () => {
       'success',
     );
     expect(document.querySelector('#mirrored-tab-content')?.className ?? '').toMatch(/active/);
+  });
+
+  it("opens the window when the first day's card asked for it, and only then", () => {
+    askForAddPlaylist();
+    const { unmount } = render(<SyncPage />);
+    expect(screen.getByLabelText('Paste a link or search by name')).toBeInTheDocument();
+    unmount();
+    render(<SyncPage />);
+    expect(screen.queryByLabelText('Paste a link or search by name')).toBeNull();
   });
 
   it('the ListenBrainz panel opens from Add playlist', () => {
