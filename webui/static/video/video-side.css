@@ -4395,7 +4395,7 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
     background: rgb(var(--accent-rgb)); cursor: pointer; }
 
 /* ── get-modal "Download" action button ───────────────────────────────────── */
-.vgm-download-btn { display: inline-flex; align-items: center; gap: 7px; }
+.vgm-download-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
 .vgm-download-btn .vgm-download-ic { font-size: 15px; font-weight: 900; line-height: 1; }
 
 /* ── in-place download VIEW inside the get-modal (.vgm-dl + .vdl-* content) ─── */
