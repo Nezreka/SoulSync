@@ -99,7 +99,7 @@ export const RELEASES: Release[] = [
       'Other versions finds a release filed under the wrong artist, and plays, stars and ratings survive new tags and a new place on Navidrome (#2978).',
       'Files say their release group and kind of release, also without a MusicBrainz match (#2979, #2982), with twelve tag and match fixes thanks to @PfannkuchenWolf (#2951 to #2962) and Re-tag findings that close (#2853, #2890, #2935, #2965, thanks @chaitanya-y20).',
       "Every download is checked for damage in any format, a longer file AcoustID can't confirm tries the next one (#2870), and songs AcoustID has never heard of can skip Review (#2963, off by default).",
-      'Force download really replaces the file, an upgrade has to be a real one (#2957), your own torrents are left alone, and WavPack and DSD are found and imported. An album downloads as one ZIP.',
+      'Force download really replaces the file, an upgrade has to be a real one (#2957), your own torrents are left alone, and WavPack and DSD are found and imported. An album downloads as one ZIP, and $date names a folder by the whole release date (#3001).',
       'Jackett beside Prowlarr (#2860), indexers ranked the way Prowlarr ranks them (#2858), yt-dlp that can keep itself up to date, and better Soulseek searches (#2885, #2958, #2971).',
       'The converter reads facts instead of guessing: burned-in subtitles, HDR to SDR, Dolby Vision, surround and bitrate limits (#2851, #2863, #2873). HEVC stays HEVC to the end of a film.',
       'Volume from 0 to 150% on a TV, a phone and a Roku, its own for video and for music. Dolby and DTS stay untouched at 100%. And with two copies of a film, you see the languages and subtitles of the one that plays.',
@@ -117,7 +117,7 @@ export const RELEASES: Release[] = [
       'Search stays quick while the library updates (76 s became 1.5 next to a busy server), and the video side keeps its database open, so clicking around takes about half as long (#2998).',
       'Big libraries: big reads next to busy threads went from 239 s to 0.8 s (#2816, #2649), a quality profile saves without locking the database (#2937), the duplicate review needs a fifth of the memory, thanks to @DCFrost (#2987), and @rogerr90 kept going on repairs, the Wishlist and MusicBrainz (#2895 to #2902, #2904 to #2908, #2926 to #2928, #2968).',
       "Music apps: songs start in every app again, thanks to @akshaytheflash (#2996), radio, links and search pages for artists you don't own (#2866, #2867, #2883, #2889), hearts under the artist's real name (#2868), missing pictures (#2887) and your own play counts.",
-      'Fixes across #2838 to #3000: Wrong song no longer blocks the right copy (#2865), one wish no longer brings the whole album (#2782), Full cleanup leaves quarantine alone (#2848), Seerr declines take the wish back (#2922), New Release Found says which release (#2932), and Telegram sends the cover (#2941).',
+      'Fixes across #2838 to #3001: Wrong song no longer blocks the right copy (#2865), one wish no longer brings the whole album (#2782), Full cleanup leaves quarantine alone (#2848), Seerr declines take the wish back (#2922), New Release Found says which release (#2932), and Telegram sends the cover (#2941).',
     ],
     items: [
       {
@@ -213,7 +213,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'Thanks to @rogerr90, @kytmanov, @fenihx, @nick2000713, @LightD31, @DCFrost, @yolo-wuyou, @crossingdawn007, @chaitanya-y20 and @akshaytheflash, and to everyone who reported (#2838 to #3000).',
+        desc: 'Thanks to @rogerr90, @kytmanov, @fenihx, @nick2000713, @LightD31, @DCFrost, @yolo-wuyou, @crossingdawn007, @chaitanya-y20 and @akshaytheflash, and to everyone who reported (#2838 to #3001).',
         page: 'tools',
       },
     ],

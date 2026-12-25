@@ -16738,6 +16738,7 @@ def _apply_path_template(template: str, context: dict, held=None) -> str:
         'disc': str(_disc_number) if _multi_disc else '',
         'discnum': str(_disc_number) if _multi_disc else '',
         'year': str(clean_context.get('year', '')),
+        'date': str(clean_context.get('date') or clean_context.get('year', '')),
         'quality': clean_context.get('quality', ''),
         'disambiguation': clean_context.get('disambiguation', ''),
         # #1536: recording disambiguation, distinct from the album's $disambiguation.
@@ -16778,6 +16779,7 @@ def _apply_path_template(template: str, context: dict, held=None) -> str:
     result = held.fill(result, '$cdnum', cdnum_value)
     result = held.fill(result, '$track', f"{clean_context.get('track_number', 1):02d}")
     result = held.fill(result, '$year', str(clean_context.get('year', '')))  # Empty string instead of 'Unknown'
+    result = held.fill(result, '$date', str(clean_context.get('date') or clean_context.get('year', '')))  # #3001
 
     # Clean up extra spaces that might result from empty variables
     result = re.sub(r'\s+', ' ', result)  # Multiple spaces to single space

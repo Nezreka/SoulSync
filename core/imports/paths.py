@@ -9,6 +9,7 @@ import re
 import threading
 import unicodedata
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any, Optional
 
@@ -169,6 +170,30 @@ def _extract_year_from_release_date(release_date) -> str:
     if candidate.isdigit() and 1900 < int(candidate) <= 2100:
         return candidate
     return ""
+
+
+_MONTH_DAY_RE = re.compile(r"-(\d{2})(?:-(\d{2}))?(?!\d)")
+
+
+def _extract_date_from_release_date(release_date) -> str:
+    """``$date``: the release date as ``YYYY-MM-DD``, or as much of it as is real.
+
+    #3001: sources differ in what they know. Discogs has the year, others
+    ``2019-05`` or ``2019-00-00``, iTunes a whole timestamp. The year passes
+    the same check as ``$year``; a month, then a day, only follow when the
+    calendar has them.
+    """
+    year = _extract_year_from_release_date(release_date)
+    if not year:
+        return ""
+    found = _MONTH_DAY_RE.match(str(release_date)[4:])
+    if found is None or not 1 <= int(found.group(1)) <= 12:
+        return year
+    month = f"{year}-{found.group(1)}"
+    try:
+        return date(int(year), int(found.group(1)), int(found.group(2) or 0)).isoformat()
+    except ValueError:
+        return month
 
 
 def _get_itunes_client():
@@ -1269,6 +1294,7 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
         "discalways": f"{_disc_number:02d}",
         "discnumalways": str(_disc_number),
         "year": str(clean_context.get("year", "")),
+        "date": str(clean_context.get("date") or clean_context.get("year", "")),
         "quality": clean_context.get("quality", ""),
         "disambiguation": clean_context.get("disambiguation", ""),
         # #1536: the RECORDING's disambiguation, distinct from the album's
@@ -1324,6 +1350,8 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
     result = held.fill(result, "$cdnum", cdnum_value)
     result = held.fill(result, "$track", track_value)
     result = held.fill(result, "$year", str(clean_context.get("year", "")))
+    # #3001: a caller that only knows the year still dates the folder
+    result = held.fill(result, "$date", str(clean_context.get("date") or clean_context.get("year", "")))
 
     result = re.sub(r"\s+", " ", result)
     result = re.sub(r"\s*-\s*-\s*", " - ", result)
@@ -1999,6 +2027,7 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
     # the track's own provider album year, or no year at all.
     release_date = ((_path_own_album if _path_distrusted else album_context) or {}).get("release_date") or ""
     year = _extract_year_from_release_date(release_date)
+    full_date = _extract_date_from_release_date(release_date)
 
     raw_album_type = ""
     if not _path_distrusted:
@@ -2245,6 +2274,7 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             "track_number": track_number,
             "disc_number": disc_number,
             "year": year,
+            "date": full_date,
             "quality": context.get("_audio_quality", ""),
             "albumtype": album_type_display,
             "atypes": atypes_value,
@@ -2530,6 +2560,7 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         "total_discs": _single_total_discs,
         "media": _single_media,
         "year": year,
+        "date": full_date,
         "quality": context.get("_audio_quality", ""),
         "albumtype": album_type_display,
         "atypes": atypes_value,

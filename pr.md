@@ -1,6 +1,6 @@
 # soulsync 3.7.5: `dev` → `main`
 
-**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #3000, with android app 1.0.25 and roku 0.3.26.
+**share a film or an album with someone who has no account, link your server with a friend's, listen to music together, one radio everywhere, smart playlists, your pc and ps5 on any screen, music only with one switch, and a long list of repairs to playlists, albums and ids.** soulsync listens to how your library sounds now, and radio, mixes and suggestions all use it. playlists on jellyfin finally change the way you asked. a song from any source lands on the one album it belongs to. and it needs a lot less memory. #2838 to #3001, with android app 1.0.25 and roku 0.3.26.
 
 ## before you update
 
@@ -69,6 +69,7 @@
 - **other versions finds a release that's filed under the wrong artist (#2978)** and moves the album there. and on navidrome, new tags and a new place are never changed in one go anymore, so plays, stars and ratings stay.
 - **better tags.** files say which release group they belong to and what kind of release it is, also when musicbrainz has no match (#2979, #2982). dates, isrcs, bpm, album loudness, guests and arrangements got twelve fixes from one careful reporter (#2951 to #2962, thanks @PfannkuchenWolf). re-tag findings that wrote style, mood or copyright close (#2935), dismissed ones stay away (#2853), fix all finishes what it can (#2890), and an applied finding leaves the year and genre it only showed (#2965, thanks @chaitanya-y20).
 - **duplicates.** two releases with the same recordings are one, whatever their ids say. review merge all really merges. a file the import couldn't confirm stays in review until you've looked at it (#2886).
+- **the whole release date in a folder's name (#3001).** `$date` in an album or single template gives 2019-05-17, as picard does, or 2019-05 or 2019 when that's all the source knows.
 - **more kinds of files.** wavpack and dsd are found and imported, and an album downloads as one zip.
 
 ## downloads
