@@ -132,13 +132,15 @@ export class EndlessSound {
     const { ctx, dry, hear } = this.out;
     if (!pickJump(this.plan, near, [], () => 0)) return false;
     // an element's clock is some milliseconds off what comes out of it: listen
-    const heard = hear?.();
-    const now = ctx.currentTime;
+    const { heard, at: then } = hear
+      ? listen(() => ctx.currentTime, hear)
+      : { heard: null, at: ctx.currentTime };
     const from = (heard && whereIs(heard, this.song, near)) ?? near;
-    const start = now + AHEAD;
-    this.piece = this.make(from + AHEAD, start, JOIN, 'linear');
-    this.began = now - from;
-    dry.cancelScheduledValues(now);
+    // looking took a moment, and the song went on
+    const start = Math.max(then, ctx.currentTime) + AHEAD;
+    this.piece = this.make(from + start - then, start, JOIN, 'linear');
+    this.began = then - from;
+    dry.cancelScheduledValues(then);
     dry.setValueAtTime(1, start);
     dry.linearRampToValueAtTime(0, start + JOIN);
     this.ahead();
@@ -235,6 +237,18 @@ function curve(up: boolean, fade: number): Float32Array<ArrayBuffer> {
   return out;
 }
 
+/** what was played last, and the clock at that very moment: the sound moves on
+ *  in steps, and one between the two readings would put them apart */
+export function listen<T>(clock: () => number, hear: () => T) {
+  let at = clock();
+  let heard = hear();
+  for (let n = 0; n < 20 && clock() !== at; n++) {
+    at = clock();
+    heard = hear();
+  }
+  return { heard, at };
+}
+
 /**
  * where in the song ``heard`` (what was played last) ends, in seconds, looked
  * for around ``near``. null: it isn't there, or it's too quiet to tell.
@@ -254,12 +268,28 @@ export function whereIs(
     for (let i = Math.max(0, -first); i < around.length && first + i < data.length; i++)
       around[i] += data[first + i] / song.numberOfChannels;
   }
-  // coarsely everywhere, then to the sample around the best
-  const coarse = best(thin(heard), thin(around), 0, Math.floor(lags / THIN));
-
-  const at = coarse.lag * THIN;
-  const fine = best(heard, around, Math.max(0, at - 2 * THIN), Math.min(lags, at + 2 * THIN));
+  // coarsely everywhere, then to the sample around the best few: a note is much
+  // like itself one wave on, and coarsely that can look the better one
+  const coarse = matches(thin(heard), thin(around), 0, Math.floor(lags / THIN));
+  let fine = { lag: 0, match: 0 };
+  for (const lag of peaks(coarse)) {
+    const at = lag * THIN;
+    const here = matches(heard, around, Math.max(0, at - THIN), Math.min(lags, at + THIN));
+    for (const [i, match] of here.entries())
+      if (match > fine.match) fine = { lag: Math.max(0, at - THIN) + i, match };
+  }
   return fine.match < 0.8 ? null : (first + fine.lag + n) / song.sampleRate;
+}
+
+const LOOK_AT = 12;
+/** the best places of a coarse look, best first */
+function peaks(match: number[]): number[] {
+  return match
+    .map((m, i) => [m, i] as const)
+    .filter(([m, i]) => m > 0.5 && m >= (match[i - 1] ?? 0) && m >= (match[i + 1] ?? 0))
+    .sort((a, b) => b[0] - a[0])
+    .slice(0, LOOK_AT)
+    .map(([, i]) => i);
 }
 
 const THIN = 8;
@@ -270,11 +300,11 @@ function thin(x: Float32Array): Float32Array {
   return out;
 }
 
-/** the lag where ``a`` fits ``b`` best, and how well (1: the same) */
-function best(a: Float32Array, b: Float32Array, from: number, to: number) {
+/** how well ``a`` fits ``b`` at each lag (1: the same) */
+function matches(a: Float32Array, b: Float32Array, from: number, to: number): number[] {
   let own = 0;
   for (const v of a) own += v * v;
-  let out = { lag: from, match: 0 };
+  const out: number[] = [];
   for (let lag = from; lag <= to && lag + a.length <= b.length; lag++) {
     let dot = 0;
     let there = 0;
@@ -282,8 +312,7 @@ function best(a: Float32Array, b: Float32Array, from: number, to: number) {
       dot += a[i] * b[lag + i];
       there += b[lag + i] * b[lag + i];
     }
-    const match = dot / (Math.sqrt(own * there) + 1e-6);
-    if (match > out.match) out = { lag, match };
+    out.push(dot / (Math.sqrt(own * there) + 1e-6));
   }
   return out;
 }

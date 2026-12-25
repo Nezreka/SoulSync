@@ -112,8 +112,16 @@ beforeEach(() => {
   h.posts.length = h.said.length = h.gets.length = 0;
   play.mockReset();
   pause.mockReset();
+  // the look seven seconds after an order: on a busy machine one from an
+  // earlier test went off in the middle of a later one
+  const wait = window.setTimeout.bind(window);
+  vi.spyOn(window, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) =>
+    ms === 7_000 ? 0 : wait(fn, ms)) as typeof window.setTimeout);
 });
-afterEach(() => act(() => openOtherBrowser(null)));
+afterEach(() => {
+  act(() => openOtherBrowser(null));
+  vi.restoreAllMocks();
+});
 
 describe('the bar', () => {
   it('shows what plays there, and drives it', async () => {

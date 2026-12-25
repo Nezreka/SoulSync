@@ -355,34 +355,64 @@ export function formatMixLabel(plan: TransitionPlan | null | undefined): string 
 // ── Web Audio Sample-Accurate Gapless & Tempo-Eased Scheduler ────────────────
 
 const MAX_DECODED_BUFFERS = 2;
+/** a song's opening is all a bridge needs: this much of the file (bytes), more
+ *  when that wasn't enough (a big cover sits in front of the sound), then the
+ *  whole of it, if it isn't too big to have in memory decoded */
+const OPENINGS = [4, 16].map((mb) => mb * 1024 * 1024);
 const MAX_DECODE_BYTES = 25 * 1024 * 1024;
+/** an opening shorter than this (s) is no use */
+const OPENING = 3;
 const decodedBuffers = new Map<string, AudioBuffer>();
+const decoding = new Map<string, Promise<AudioBuffer | null>>();
 
-export async function decodeTrackBlob(
+/** the opening of a song fetched ahead, decoded. a whole song decoded is over
+ *  a hundred megabytes, and one of 25 MB as a file never got a bridge at all */
+export async function decodeOpening(
   ctx: AudioContext,
   trackId: string,
   blob: Blob,
 ): Promise<AudioBuffer | null> {
   const existing = decodedBuffers.get(trackId);
   if (existing) return existing;
-  if (blob.size > MAX_DECODE_BYTES) return null;
-  try {
-    const ab = await blob.arrayBuffer();
-    const buf = await ctx.decodeAudioData(ab.slice(0));
+  const under = decoding.get(trackId);
+  if (under) return under;
+  const work = opening(ctx, blob).then((buf) => {
+    decoding.delete(trackId);
+    if (!buf) return null;
     decodedBuffers.set(trackId, buf);
     if (decodedBuffers.size > MAX_DECODED_BUFFERS) {
       const oldest = decodedBuffers.keys().next().value;
       if (oldest !== undefined) decodedBuffers.delete(oldest);
     }
     return buf;
-  } catch {
-    return null;
+  });
+  decoding.set(trackId, work);
+  return work;
+}
+
+async function opening(ctx: AudioContext, blob: Blob): Promise<AudioBuffer | null> {
+  const part = async (bytes: number) => {
+    try {
+      return await ctx.decodeAudioData(await blob.slice(0, bytes).arrayBuffer());
+    } catch {
+      return null; // a kind of file that can't be read without its end
+    }
+  };
+  for (const bytes of OPENINGS) {
+    if (blob.size <= bytes) break;
+    const buf = await part(bytes);
+    if (buf && buf.duration >= OPENING) return buf;
   }
+  return blob.size <= MAX_DECODE_BYTES ? part(blob.size) : null;
 }
 
 export interface ScheduledHandoff {
   cancel: () => void;
   startTime: number;
+  /** where in the song it is now (s) */
+  at: () => number;
+  setGain: (linear: number) => void;
+  fadeOut: (seconds: number) => void;
 }
 
 /**
@@ -400,10 +430,16 @@ export function scheduleWebAudioBridge(
     targetGain: number;
     tempoRatio?: number;
     bridgeDurationSec?: number;
+    /** where the song's own sound goes in (its equalizer); absent: the speakers */
+    into?: AudioNode | null;
+    /** it takes over from the same sound (s): in as that goes out, in a line */
+    slipSec?: number;
+    /** when exactly it begins, on the context's clock, in place of delaySec */
+    startAt?: number;
   },
 ): ScheduledHandoff {
   const now = ctx.currentTime;
-  const startAt = now + Math.max(0, opts.delaySec);
+  const startAt = opts.startAt ?? now + Math.max(0, opts.delaySec);
   const src = ctx.createBufferSource();
   src.buffer = buffer;
 
@@ -412,7 +448,11 @@ export function scheduleWebAudioBridge(
   const fade = Math.max(0, opts.fadeSec);
   const ratio = Math.max(1 - MAX_TEMPO_SHIFT, Math.min(1 + MAX_TEMPO_SHIFT, opts.tempoRatio ?? 1));
 
-  if (fade > 0.05) {
+  if (opts.slipSec) {
+    gain.gain.value = 0;
+    gain.gain.setValueAtTime(0, startAt);
+    gain.gain.linearRampToValueAtTime(vol, startAt + opts.slipSec);
+  } else if (fade > 0.05) {
     const steps = 32;
     const curve = new Float32Array(steps);
     for (let i = 0; i < steps; i++) {
@@ -429,7 +469,7 @@ export function scheduleWebAudioBridge(
     src.playbackRate.linearRampToValueAtTime(1, startAt + fade);
   }
 
-  src.connect(gain).connect(speakers(ctx));
+  src.connect(gain).connect(opts.into ?? speakers(ctx));
   const playDur = opts.bridgeDurationSec
     ? Math.min(buffer.duration - opts.offsetSec, opts.bridgeDurationSec)
     : undefined;
@@ -438,6 +478,17 @@ export function scheduleWebAudioBridge(
   let stopped = false;
   return {
     startTime: startAt,
+    at: () => Math.max(0, opts.offsetSec) + Math.max(0, ctx.currentTime - startAt),
+    setGain: (linear) => {
+      if (!stopped) gain.gain.setTargetAtTime(Math.max(0, linear), ctx.currentTime, 0.004);
+    },
+    fadeOut: (seconds) => {
+      const now = ctx.currentTime;
+      const from = gain.gain.value;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(from, now);
+      gain.gain.linearRampToValueAtTime(0, now + seconds);
+    },
     cancel: () => {
       if (stopped) return;
       stopped = true;

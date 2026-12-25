@@ -81,7 +81,7 @@ def _admin_stopped(item_type, item_id):
 
 VIDEO_TYPES = ("movie", "episode", "youtube", "home")
 # what the converter's HLS makes too, at another volume: only sound
-SOUND_TYPES = ("track", "audiobook")
+SOUND_TYPES = ("track", "blend", "audiobook")
 
 
 def _transcode_url(item_type: str, item_id: str, part, quality: str) -> str:
@@ -310,6 +310,36 @@ def _requested_gain() -> int:
 
     from core.player import volume
     return volume.clamp(request.args.get("gain")) if has_request_context() else volume.FULL
+
+
+def _requested_sound(item_type) -> dict:
+    """a song's equalizer (?eq=6,4,0,0,0) and the dB it's moved for an even
+    loudness (?level_db=, which its playlist worked out: _song_playlist)"""
+    from core.player import volume
+    if item_type not in ("track", "blend"):
+        return {}
+    return {"eq": volume.curve(request.args.get("eq")), "level": volume.level(request.args.get("level_db"))}
+
+
+def _level_settings(profile_id) -> dict:
+    """how the listener has their songs levelled (the player's settings). one
+    who has it off there and asks for it here gets every song at one loudness"""
+    from core.player import settings
+    from database.music_database import get_database
+    held = settings.get(get_database(), profile_id)
+    return {"mode": "track" if held["loudness_mode"] == "off" else held["loudness_mode"],
+            "target": held["loudness_target"], "preamp": held["loudness_preamp"],
+            "prevent_clipping": held["loudness_prevent_clipping"]}
+
+
+def _level_for(source, profile_id) -> float:
+    """the dB that brings this song to the listener's loudness"""
+    from core import loudness
+    try:
+        return loudness.level_db(_track_loudness(source, bump=True), album_context=False, **_level_settings(profile_id))
+    except Exception:  # noqa: BLE001 - levelling is a nicety: the song plays regardless
+        logger.debug("a song's level was not worked out", exc_info=True)
+        return 0.0
 
 
 def _mark_ts_segments():
@@ -684,6 +714,10 @@ def _offer_volume(out, item_type, item_id, part):
             out["stream_transcode_url"] = signed
     if out.get("stream_transcode_url"):
         out["gain_max"] = volume.MAX
+        if item_type == "track":
+            # &eq= and &level=1 on the same address
+            out["eq_bands"] = list(volume.EQ_BANDS)
+            out["levels"] = True
 
 
 def _signed_url(url, item_type: str, item_id: str):
@@ -2023,9 +2057,10 @@ _HLS_DROP_ARGS = ("t",)
 _SONG_TAIL = 0.15
 
 
-def _hls_query() -> str:
+def _hls_query(drop=(), **more) -> str:
     from urllib.parse import urlencode
-    args = [(k, v) for k, v in request.args.items(multi=True) if k not in _HLS_DROP_ARGS]
+    args = [(k, v) for k, v in request.args.items(multi=True) if k not in _HLS_DROP_ARGS and k not in drop]
+    args += more.items()
     return urlencode(args, quote_via=quote, safe="")
 
 
@@ -2047,13 +2082,18 @@ def _hls_text_subtitles(source) -> list:
         return []
 
 
-def _song_playlist(source):
-    """a song's or a book's playlist: the whole of it, like a video's"""
+def _song_playlist(source, item_type, profile_id):
+    """a song's or a book's playlist: the whole of it, like a video's. its even
+    loudness is worked out here, once: a song measured while it plays would
+    change its level in the middle"""
     from core.player.hls_cast import render_vod_playlist, sound_segment_seconds
     seconds = _song_seconds(source)
     if not seconds:
         return jsonify({"success": False, "error": "unknown_duration"}), 404
-    resp = make_response(render_vod_playlist(seconds, query_string=_hls_query(),
+    level = {}
+    if item_type == "track" and _truthy(request.args.get("level")):
+        level = {"level_db": _level_for(source, profile_id)}
+    resp = make_response(render_vod_playlist(seconds, query_string=_hls_query(("level", "level_db"), **level),
                                              seg_sec=sound_segment_seconds(seconds)), 200)
     resp.headers["Content-Type"] = "application/x-mpegURL"
     resp.headers["Cache-Control"] = "no-store"
@@ -2090,7 +2130,7 @@ def token_transcode_hls(item_type, item_id):
     if stopped:
         return stopped
     if item_type in SOUND_TYPES:
-        return _song_playlist(source)
+        return _song_playlist(source, item_type, _pid)
     _mark_ts_segments()
     if _is_preview():
         refused = _preview_refused()
@@ -2288,7 +2328,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
             return refused
         preview_end_seg = last + 1
     if item_type in SOUND_TYPES:
-        p = T.sound_plan(_requested_gain(), _song_seconds(source))
+        p = T.sound_plan(_requested_gain(), _song_seconds(source), **_requested_sound(item_type))
     else:
         refused = _four_k_refused(source, quality, audio, burn, delay)
         if refused is not None:
@@ -2304,7 +2344,8 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
     part_key = part or request.args.get("part") or ""
     out_key = f"{p.out_codec}:{'hdr' if p.keep_hdr else 'sdr'}"
     key = (f"{prefix}{item_type}:{item_id}:{part_key}:{quality}:{out_key}:{audio}:{p.burn}:{p.delay_ms}"
-           if preview else f"{prefix}{part_key}:{quality}:{out_key}:{p.gain}:{audio}:{p.burn}:{p.delay_ms}")
+           if preview else f"{prefix}{part_key}:{quality}:{out_key}:{p.gain}:{audio}:{p.burn}:{p.delay_ms}"
+           + (f":{p.eq}:{p.level}" if p.eq or p.level else ""))
     H.close_others(prefix, key)
     kw = dict(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
               plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.can_tonemap(ffmpeg),

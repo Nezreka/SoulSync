@@ -327,10 +327,12 @@ def _child(waited_for: bool) -> Iterator[_Child]:
 
 
 def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
-            governor: Any = None, what: str = "features") -> Dict[str, Any]:
+            governor: Any = None, what: str = "features",
+            args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """``features.analyze`` on ``path`` in the child, or with ``what`` "endless"
-    ``endless.analyze``. raises AnalysisFailed (with why) when it can't; the
-    server itself never goes down with it"""
+    ``endless.analyze``, with "blend" ``blend.analyze`` and its ``args``. raises
+    AnalysisFailed (with why) when it can't; the server itself never goes down
+    with it"""
     gov = None
     if governed:
         from core.background_work.governor import get_governor
@@ -339,17 +341,17 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
             from core.background_work.proc import Stopped
             raise Stopped("the server is stopping")
     try:
-        return _ask(path, what, gov, timeout)
+        return _ask(path, what, gov, timeout, args)
     except _Crashed as exc:
         logger.info("%s, once more with nothing kept from before: %s", exc, os.path.basename(str(path)))
-        return _ask(path, what, gov, timeout)
+        return _ask(path, what, gov, timeout, args)
 
 
-def _ask(path: str, what: str, gov: Any, timeout: float) -> Dict[str, Any]:
+def _ask(path: str, what: str, gov: Any, timeout: float, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     cap = _memory_cap_mb()
     with _child(waited_for=gov is None) as child:
         try:
-            child.proc.stdin.write(json.dumps({"path": path, "what": what}) + "\n")
+            child.proc.stdin.write(json.dumps({"path": path, "what": what, **({"args": args} if args else {})}) + "\n")
             child.proc.stdin.flush()
         except OSError:
             child.kill()        # a dead one is replaced for the next song
@@ -425,14 +427,15 @@ def _json_default(o: Any) -> Any:
 def _serve() -> None:
     # only replies use the real stdout; anything else printed goes to stderr
     out, sys.stdout = sys.stdout, sys.stderr
-    from core.analysis import endless, features
+    from core.analysis import blend, endless, features
+    how = {"endless": endless.analyze, "blend": blend.analyze}
     for line in sys.stdin:
         try:
             req = json.loads(line)
             # ffmpeg runs plainly in here: the parent registers this whole
             # process with the governor, which pauses it (and its decode) as one
-            how = endless.analyze if req.get("what") == "endless" else features.analyze
-            reply = {"result": how(req["path"], runner=features._plain)}
+            run = how.get(req.get("what"), features.analyze)
+            reply = {"result": run(req["path"], runner=features._plain, **(req.get("args") or {}))}
         except Exception as exc:  # noqa: BLE001 - reported to the caller
             reply = {"error": str(exc) or type(exc).__name__}
         out.write(json.dumps(reply, default=_json_default) + "\n")

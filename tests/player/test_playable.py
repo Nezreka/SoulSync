@@ -235,7 +235,8 @@ def test_playable_says_how_and_never_where(client):
     assert louder.startswith("/api/player/token-transcode/track/file?ct=") and "song.flac" not in louder
     assert body == {"success": True, "mode": "stream", "mime": "audio/flac", "duration": 200.0,
                     "url": "/api/player/stream/track/file", "via": "disk", "loudness": None,
-                    "token_transcode_hls": True, "gain_max": 150}
+                    "token_transcode_hls": True, "gain_max": 150,
+                    "eq_bands": [60, 230, 910, 3600, 14000], "levels": True}
     relayed = client.get("/api/player/playable/movie/relay?part=11").get_json()
     assert relayed["url"] == "/api/player/stream/movie/relay?part=11"
     assert relayed["stream_url"].startswith("/api/player/token-stream/movie/relay?part=11&ct=")

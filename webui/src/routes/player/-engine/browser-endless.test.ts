@@ -81,7 +81,7 @@ describe('endless in the browser', () => {
     // after the element's own switch, before everything that shapes the sound
     expect(dry.to[0]).toBe(into);
     expect((into as unknown as Part).to).toHaveLength(1);
-    expect(hear!()!.length).toBe(2048);
+    expect(hear!()!.length).toBe(4096);
     expect(h.said).toEqual([]);
     // a second song on the same element adds nothing to the graph
     const parts = made.length;

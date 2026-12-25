@@ -183,6 +183,7 @@ def add_user_playlist_tracks(playlist_id):
 
 
 @bp.route('/api/user-playlists/<int:playlist_id>/suggestions', methods=['GET'])
+@device_playback
 @requires("music.access")
 def user_playlist_suggestions(playlist_id):
     """#2550: songs to add, ones that sound like the playlist's and ones by

@@ -1037,6 +1037,124 @@ li.pickRow {
   }
 }
 
+/* what an order by sound went by */
+.plFlow {
+  margin: calc(var(--u) * 0.6) 0 0;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.85);
+}
+
+/* ── songs that would fit, under a playlist of yours ─────────────────── */
+
+.fits {
+  margin-top: calc(var(--u) * 2.4);
+}
+
+.fitsTitle {
+  margin: 0 0 calc(var(--u) * 0.8);
+  font-size: calc(var(--u) * 1.3);
+  font-weight: 750;
+}
+
+.fitsList {
+  display: grid;
+  gap: calc(var(--u) * 0.2);
+  margin: 0 0 calc(var(--u) * 1);
+  padding: 0;
+  list-style: none;
+}
+
+.fitsRow {
+  display: grid;
+  grid-template-columns: calc(var(--u) * 3) minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: calc(var(--u) * 0.9);
+  padding: calc(var(--u) * 0.35) calc(var(--u) * 0.5);
+  border-radius: var(--radius-md);
+}
+
+.fitsRow:hover,
+.fitsRow:focus-within {
+  background: var(--elev-a05);
+}
+
+.fitsPlay {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(var(--u) * 3);
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--elev-a08);
+  color: var(--pl-text);
+  cursor: pointer;
+}
+
+.fitsPlay:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.fitsPlay img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.fitsPlay svg {
+  position: relative;
+  width: calc(var(--u) * 1.3);
+  height: calc(var(--u) * 1.3);
+}
+
+/* on a picture it's white in every theme */
+.fitsPlay img + svg {
+  color: var(--white-a90);
+  filter: drop-shadow(0 1px 3px var(--shadow-a60));
+}
+
+.fitsText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fitsName,
+.fitsSub,
+.fitsWhy {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fitsName {
+  font-weight: 650;
+}
+
+.fitsSub,
+.fitsWhy {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.85);
+}
+
+/* a phone: why it fits goes under the song */
+@media (max-width: 640px) {
+  .fitsRow {
+    grid-template-columns: calc(var(--u) * 3) minmax(0, 1fr) auto;
+  }
+
+  .fitsWhy {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    margin-top: calc(var(--u) * -0.7);
+  }
+}
+
 /* follows the list, over whatever part of it is on screen */
 .plSelecting {
   position: sticky;

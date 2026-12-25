@@ -229,6 +229,36 @@ describe('player engine', () => {
     expect(t.engine.getState().sleep).toBeNull();
   });
 
+  it('gets quieter in the last half minute, and is back at its volume once it stopped', async () => {
+    const t = setup({});
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    t.engine.setVolume(0.8);
+    t.engine.setSleep(15);
+    t.advance(14.5 * 60_000);
+    el.tick(5);
+    expect(el.volume).toBeCloseTo(0.8);
+    t.advance(15_000);
+    el.tick(6);
+    // half the way there sounds half as loud
+    expect(el.volume).toBeCloseTo(0.2);
+    expect(t.engine.getState().volume).toBe(0.8);
+    t.advance(10_000);
+    el.tick(7);
+    expect(el.volume).toBeLessThan(0.03);
+    // the slider still works, and turning the timer off is heard at once
+    t.engine.setVolume(0.4);
+    expect(el.volume).toBeLessThan(0.02);
+    t.engine.setSleep(null);
+    expect(el.volume).toBeCloseTo(0.4);
+    t.engine.setSleep(5);
+    t.advance(5 * 60_000);
+    el.tick(8);
+    expect(el.paused).toBe(true);
+    expect(el.volume).toBeCloseTo(0.4);
+  });
+
   it('a newer play wins over a slow older one', async () => {
     let release: (p: Playable) => void = () => undefined;
     const t = setup({});

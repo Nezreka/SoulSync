@@ -70,7 +70,7 @@ _ALBUM_BY_TITLE_SQL = """
 """
 
 _TRACK_BY_TITLE_AND_ARTIST_SQL = """
-    SELECT al.image_url, t.id, COALESCE(ar.canonical_artist_id, ar.id)
+    SELECT al.image_url, t.id, COALESCE(ar.canonical_artist_id, ar.id), al.id
       FROM lib2_tracks t
       JOIN lib2_albums al ON al.id = t.album_id
       JOIN lib2_artists ar ON ar.id = al.primary_artist_id
@@ -350,6 +350,7 @@ def get_top_tracks(database, image_url_fixer: ImageUrlFixer, time_range: str, li
                     track['image_url'] = image_url_fixer(row[0]) if row[0] else None
                     track['id'] = row[1]
                     track['artist_id'] = row[2]
+                    track['album_id'] = row[3]      # neighbours on it play without a fade
             finally:
                 conn.close()
         except Exception as e:

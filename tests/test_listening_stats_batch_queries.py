@@ -261,6 +261,7 @@ class TestEnrichStatsItems:
 
         track_by_name = {t["name"]: t for t in cache["top_tracks"]}
         assert track_by_name["Alpha"]["id"] == _ids["t1"]
+        assert track_by_name["Alpha"]["album_id"] == _ids["al1"]
         assert track_by_name["Bravo"]["id"] == _ids["t2"]
         assert track_by_name["Alpha"]["artist_id"] == _ids["a1"]
 
@@ -313,6 +314,7 @@ class TestEnrichStatsItems:
         assert cache["top_albums"][1]["id"] == _ids["al1"]
         assert cache["top_tracks"][0]["id"] == _ids["t1"]
         assert cache["top_tracks"][1]["id"] == _ids["t1"]
+        assert cache["top_tracks"][1]["album_id"] == _ids["al1"]
 
     def test_unknown_entries_left_untouched(self, db, worker):
         _insert_track(db, "t1", "Real", "a1", "Real Band", "al1", "Real Album")

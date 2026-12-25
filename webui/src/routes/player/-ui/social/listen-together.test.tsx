@@ -297,7 +297,7 @@ describe('the queue in a room', () => {
 
   it('with everyone in control they do it all', async () => {
     await panel(party({ is_host: false, control_mode: 'everyone' }));
-    expect(tools()).toHaveLength(6);
+    expect(tools()).toEqual(['Move Song 2', 'Remove Song 2', 'Move Song 3', 'Remove Song 3']);
   });
 });
 

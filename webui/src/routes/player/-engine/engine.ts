@@ -17,6 +17,8 @@
  */
 
 import type { TrackAnalysis, TransitionPlan } from './automix';
+import type { Blend } from './blend';
+import type { BlendAsk } from './blend-browser';
 import type { EndlessSound } from './endless';
 import type { LevelPrefs, Loudness, VideoLoudness } from './loudness';
 import type { Queue, SongSource } from './queue';
@@ -26,17 +28,32 @@ import type { Cue } from './vtt';
 
 import {
   computeTransitionPlan,
-  decodeTrackBlob,
+  decodeOpening,
   getAutoMixMode,
   scheduleWebAudioBridge,
 } from './automix';
 import {
+  BLEND_AHEAD,
+  BLEND_LONGEST,
+  canSlipIn,
+  placeInNext,
+  planWith,
+  shiftOf,
+  SLIP,
+  SLIP_AHEAD,
+  SLIP_FROM,
+  turnsAt,
+} from './blend';
+import { Bridge, type Beside } from './bridge';
+import {
   getCachedTrackBlob,
+  getCachedTrackLoudness,
   getCrossfadeSeconds,
   prefetchUpcomingTracks,
   shouldCrossfade,
   startEqualPowerCrossfade,
 } from './crossfade';
+import { listen, whereIs } from './endless';
 import {
   DEFAULT_LEVEL_PREFS,
   dbToLinear,
@@ -230,8 +247,17 @@ export interface EngineDeps {
    * start, a glide otherwise). false: it can't be, the element's volume levels
    */
   level?: (el: HTMLMediaElement, linear: number, instant: boolean) => boolean;
-  /** level a crossfade's outgoing copy (a boost); returns its release, or null */
-  levelDetached?: (el: HTMLMediaElement, linear: number) => (() => void) | null;
+  /** a crossfade's outgoing copy, levelled and equalized like the song on
+   *  ``main``; returns its release, or null */
+  levelDetached?: (
+    el: HTMLMediaElement,
+    linear: number,
+    main: HTMLMediaElement,
+  ) => (() => void) | null;
+  /** the listener's equalizer on the element songs play on */
+  equalize?: (el: HTMLMediaElement) => void;
+  /** where another sound joins the song on ``main`` (its equalizer), or null */
+  besides?: (main: HTMLMediaElement) => Beside | null;
   /** what's playing as sound, for visuals that follow it; absent or null: none */
   analyser?: (el: HTMLMediaElement) => AnalyserNode | null;
   /** endless: a song made ready to go on by itself; null when it can't be
@@ -244,6 +270,8 @@ export interface EngineDeps {
   }) => Promise<EndlessSound | null>;
   /** running shared Web Audio context for sample-accurate gapless scheduling */
   audioContext?: () => AudioContext | null;
+  /** dj mode: the sound between two songs, made by the server; null: there's none */
+  blend?: (ask: BlendAsk & { el: HTMLMediaElement }) => Promise<Blend | null>;
   /** batch-fetch waveform, BPM, Camelot key, and Smart Fade cue points */
   trackAnalysisBatch?: (ids: readonly string[]) => Promise<Record<string, TrackAnalysis>>;
   /** reorder upcoming tracks for DJ flow (sonic embedding + Camelot + BPM) */
@@ -341,6 +369,12 @@ export interface LevelInfo {
 
 /** this many videos in a row with nobody touching anything, then ask before the next */
 export const STILL_WATCHING_AFTER = 3;
+/** the next song's opening is made ready this long before it's needed (s) */
+const BRIDGE_READY = 12;
+/** the sleep timer's last stretch, where the sound goes down to nothing */
+const SLEEP_FADE_MS = 30_000;
+/** a bridge plays no longer than this (s), whatever its element does */
+const BRIDGE_AT_MOST = 20;
 /** music is topped up with this many songs or fewer to go, from the last few played */
 const KEEP_AHEAD = 2;
 const KEEP_SEEDS = 5;
@@ -524,6 +558,9 @@ export class PlayerEngine {
 
   private set(patch: Partial<PlayerState>) {
     this.state = { ...this.state, ...patch };
+    // stopped or ended, whatever the reason: the next song isn't on its way
+    if (patch.status === 'paused' || patch.status === 'ended' || patch.status === 'error')
+      this.dropBridge();
     for (const l of this.listeners) l();
   }
 
@@ -604,10 +641,29 @@ export class PlayerEngine {
     else this.jump(to);
   }
 
-  remove(index: number) {
-    const item = this.state.queue.items[index];
-    if (item && this.taken({ kind: 'remove', item })) return;
-    this.set({ queue: Q.remove(this.state.queue, index) });
+  /** take a row out; what puts it back, or null when a room does it */
+  remove(index: number): (() => void) | null {
+    const was = this.state.queue;
+    const item = was.items[index];
+    if (!item || this.taken({ kind: 'remove', item })) return null;
+    this.set({ queue: Q.remove(was, index) });
+    return () => this.set({ queue: Q.putBack(this.state.queue, item, was) });
+  }
+
+  /** nothing after what plays; what brings it back. not in a room: its songs
+   *  are everybody's */
+  clearUpcoming(): (() => void) | null {
+    if (this.room) return null;
+    const was = this.state.queue;
+    this.set({ queue: Q.clearUpcoming(was) });
+    return () => this.queueBack(was);
+  }
+
+  /** the queue's order as it was before a clear or a flow */
+  queueBack(was: Queue) {
+    this.set({ queue: Q.backTo(this.state.queue, was) });
+    this.lastAnalysisKey = null;
+    this.refreshTransitionPlan();
   }
 
   move(from: number, to: number) {
@@ -785,8 +841,7 @@ export class PlayerEngine {
       return;
     }
     this.loadToken++;
-    this.cancelGaplessBridge?.();
-    this.cancelGaplessBridge = null;
+    this.dropBridge();
     for (const el of Object.values(this.media)) el?.pause();
     this.playable = null;
     this.set({
@@ -831,6 +886,9 @@ export class PlayerEngine {
     const el = this.active();
     if (!el) return;
     el.pause();
+    // the song before, still fading out, stops with it
+    this.cancelCrossfade?.();
+    this.cancelCrossfade = null;
     this.handBack(el);
   }
 
@@ -852,6 +910,7 @@ export class PlayerEngine {
     if (!this.playable || this.state.status === 'loading') return;
     if (this.taken({ kind: 'seek', to })) return;
     this.fromMemory?.end();
+    this.dropBridge();
     const target = Math.max(0, Math.min(to, this.state.duration || to));
     const { index, offset } = locate(this.state.parts, target);
     if (this.playable?.transcode) {
@@ -966,6 +1025,7 @@ export class PlayerEngine {
     const v = clampVolume(volume);
     for (const el of Object.values(this.media)) if (el) this.applyVolume(el, v, false);
     this.tuneEndless(v, this.state.muted);
+    this.bridge?.setVolume(this.besideVolume(v));
     this.deps.store.set('volume', String(v));
     this.set({ volume: v });
     // turning it up is turning it on
@@ -986,6 +1046,7 @@ export class PlayerEngine {
   private applyVolume(el: HTMLMediaElement, v: number, instant = true) {
     const lin = this.levelFor(el);
     let viaGraph = false;
+    if (el === this.media.audio) this.deps.equalize?.(el);
     if (this.deps.level && (lin !== 1 || this.levelled.has(el))) {
       viaGraph = this.deps.level(el, lin, instant);
       if (viaGraph) this.levelled.add(el);
@@ -1000,11 +1061,43 @@ export class PlayerEngine {
 
   /** the element's own volume for ``v``: levelling's share rides on it without web audio */
   private elementVolume(el: HTMLMediaElement, v = this.state.volume) {
-    return Math.min(1, v) * (this.elementLevel.get(el) ?? 1);
+    return Math.min(1, v) * (this.elementLevel.get(el) ?? 1) * this.drowsy;
+  }
+
+  /** the sleep timer's share of the volume: 1, until its last half minute */
+  private drowsy = 1;
+
+  /** the last half minute before the sleep timer ends gets quieter and quieter.
+   *  the volume somebody set stays as it is */
+  private fadeToSleep() {
+    const { sleep, volume, muted } = this.state;
+    const left = sleep && 'until' in sleep ? sleep.until - this.deps.now() : Infinity;
+    const share = Math.min(1, Math.max(0, left / SLEEP_FADE_MS));
+    // squared: it sounds like it goes down evenly
+    if (share ** 2 === this.drowsy) return;
+    this.drowsy = share ** 2;
+    const el = this.active();
+    // a crossfade sets the volume itself, up to what it is by now
+    if (el && !this.cancelCrossfade) el.volume = this.elementVolume(el);
+    this.tuneEndless(volume, muted);
+    this.bridge?.setVolume(this.besideVolume());
+  }
+
+  /** the volume of the bridge, which plays beside the element */
+  private besideVolume(v = this.state.volume, muted = this.state.muted) {
+    return muted ? 0 : Math.min(1, v) * this.drowsy;
   }
 
   private levelFor(el: HTMLMediaElement) {
     return this.state.kind && this.media[this.state.kind] === el ? this.levelLinear : 1;
+  }
+
+  /** the level the song after this one will play at (linear): the gapless
+   *  bridge starts it before it's loaded */
+  private levelAhead(item: PlayItem, index: number): number {
+    if (this.levelPrefs.mode === 'off') return 1;
+    const album = inAlbumContext(Q.goTo(this.state.queue, index));
+    return dbToLinear(songLevelDb(getCachedTrackLoudness(item.id), this.levelPrefs, album));
   }
 
   private readonly boosted = new Set<HTMLMediaElement>();
@@ -1082,6 +1175,7 @@ export class PlayerEngine {
   setMuted(muted: boolean) {
     for (const el of Object.values(this.media)) if (el) el.muted = muted;
     this.tuneEndless(this.state.volume, muted);
+    this.bridge?.setVolume(this.besideVolume(this.state.volume, muted));
     this.deps.store.set('muted', muted ? '1' : '0');
     this.set({ muted });
   }
@@ -1312,6 +1406,7 @@ export class PlayerEngine {
             ? { endOfItem: true }
             : { until: this.deps.now() + minutes * 60_000 },
     });
+    this.fadeToSleep();
   }
 
   /** everything off: save where it was, empty the queue */
@@ -1323,8 +1418,7 @@ export class PlayerEngine {
     this.closeEndless();
     this.cancelCrossfade?.();
     this.cancelCrossfade = null;
-    this.cancelGaplessBridge?.();
-    this.cancelGaplessBridge = null;
+    this.dropBridge();
     for (const el of Object.values(this.media)) {
       if (!el) continue;
       el.pause();
@@ -1390,6 +1484,9 @@ export class PlayerEngine {
       return;
     }
     const kind = MEDIA_KIND[item.type];
+    // a bridge is only for the song it leads into, coming on by itself
+    if (options.auto && this.bridge?.id === item.id) this.bridge.lead();
+    else this.dropBridge();
     // the item that was playing keeps where it got to
     if (!options.keepTracks) this.saveNow();
     this.stopSaving();
@@ -1699,12 +1796,13 @@ export class PlayerEngine {
       this.passedInARow = 0;
       this.set({ status: 'playing' });
       void this.keepGoing();
+      void this.crossBridge(el);
       this.setPhase(null);
       this.startSaving();
     });
     el.addEventListener('waiting', () => {
       // the element catching up with the sound isn't a stall anyone hears
-      if (!mine() || this.fromMemory) return;
+      if (!mine() || this.fromMemory || this.bridge) return;
       this.set({ status: 'buffering' });
       if (
         this.state.phase !== 'seeking' &&
@@ -1844,8 +1942,7 @@ export class PlayerEngine {
     // a person picked something: an old song still fading out stops
     this.cancelCrossfade?.();
     this.cancelCrossfade = null;
-    this.cancelGaplessBridge?.();
-    this.cancelGaplessBridge = null;
+    this.dropBridge();
     if (this.state.stillWatching) this.set({ stillWatching: false });
   }
 
@@ -2054,7 +2151,146 @@ export class PlayerEngine {
   private crossfadeInFlightKey: string | null = null;
   private cancelCrossfade: (() => void) | null = null;
   private gaplessScheduledKey: string | null = null;
-  private cancelGaplessBridge: (() => void) | null = null;
+  /** the next song, started on the audio clock before its element is up */
+  private bridge: Bridge | null = null;
+
+  private dropBridge() {
+    this.gaplessScheduledKey = null;
+    const { bridge } = this;
+    if (!bridge) return;
+    bridge.drop();
+    this.bridge = null;
+  }
+
+  /** the next song set to start on the audio clock, on the sample this one ends */
+  private async layBridge(
+    el: HTMLMediaElement,
+    ctx: AudioContext,
+    blob: Blob,
+    next: PlayItem,
+    index: number,
+    key: string,
+  ) {
+    const song = await decodeOpening(ctx, next.id, blob);
+    // the element's clock is a millisecond or two behind now and then: a few looks
+    const ahead: number[] = [];
+    while (song && ahead.length < 5 && this.gaplessScheduledKey === key) {
+      ahead.push(el.currentTime - ctx.currentTime);
+      await new Promise((ok) => setTimeout(ok, 6));
+    }
+    if (!song || this.gaplessScheduledKey !== key) return;
+    const known = Number.isFinite(el.duration) && el.duration > 0;
+    const end = known ? el.duration : this.state.duration;
+    const left = end - (ctx.currentTime + ahead.sort((a, b) => a - b)[2]);
+    if (left <= 0.02 || left > 2) return;
+    const beside = this.deps.besides?.(el);
+    if (!beside) return; // the song isn't on the audio clock: nothing to join
+    const level = this.levelAhead(next, index);
+    const sound = scheduleWebAudioBridge(ctx, song, {
+      delaySec: left,
+      offsetSec: 0,
+      fadeSec: 0,
+      targetGain: this.besideVolume() * level,
+      bridgeDurationSec: BRIDGE_AT_MOST,
+      into: beside.into,
+    });
+    this.bridge?.drop();
+    this.bridge = new Bridge(next.id, ctx, sound, song, beside, level);
+  }
+
+  /** dj mode: what goes between this song and the next, once it's here */
+  private blend: { key: string; ready: Blend | null } | null = null;
+
+  /** asked for in good time: the server needs a moment to make it */
+  private askBlend(
+    el: HTMLMediaElement,
+    item: PlayItem,
+    next: PlayItem,
+    index: number,
+    left: number,
+  ) {
+    if (this.bridge?.blends) return; // it's playing: nothing about it changes now
+    // its loudness comes with its bytes, which are fetched ahead: without it
+    // the next song would change its level when its element takes over
+    const known = this.levelPrefs.mode === 'off' || getCachedTrackLoudness(next.id) !== null;
+    if (left > BLEND_AHEAD || (!known && left > BLEND_AHEAD / 2)) return;
+    const [fromDb, toDb] = [this.levelLinear, this.levelAhead(next, index)].map(
+      (level) => Math.round(200 * Math.log10(Math.max(level, 0.001))) / 10,
+    );
+    const key = `${item.id}>${next.id}:${fromDb}:${toDb}`;
+    if (this.blend?.key === key) return;
+    const mine: { key: string; ready: Blend | null } = { key, ready: null };
+    this.blend = mine;
+    const wanted = () => this.blend === mine && this.state.item?.id === item.id;
+    void this.deps.blend!({ el, from: item.id, to: next.id, fromDb, toDb, wanted })
+      .catch(() => null)
+      .then((found) => {
+        if (!found || !wanted()) return;
+        mine.ready = found;
+        this.refreshTransitionPlan();
+      });
+  }
+
+  /** the blend into ``next``, when that's what will play */
+  private blendInto(item: PlayItem | null, next: PlayItem | null): Blend | null {
+    if (!item || !next || this.room || getAutoMixMode() !== 'dj') return null;
+    return this.blend?.key.startsWith(`${item.id}>${next.id}:`) ? this.blend.ready : null;
+  }
+
+  /** true: the blend has it from here, or will */
+  private playBlend(el: HTMLMediaElement, position: number, next: PlayItem, to: number): boolean {
+    const blend = this.blendInto(this.state.item, next);
+    if (!blend) return false;
+    const { info, sound } = blend;
+    if (this.bridge?.blends && this.bridge.id === next.id) {
+      if (position < turnsAt(info)) return true;
+      // the next song is the one heard from here on: its element comes up
+      // without a sound, and takes over when it's alone
+      const startAt = placeInNext(info, this.bridge.at());
+      this.save(true);
+      this.stopSaving();
+      this.tellEnded();
+      this.set({ queue: Q.goTo(this.state.queue, to) });
+      void this.load({ live: this.state.live, auto: true, startAt });
+      return true;
+    }
+    if (position < info.out_s + SLIP_FROM) return true;
+    // past that (a seek, a pause in the middle of it) the songs just fade
+    const ctx = this.deps.audioContext?.();
+    const beside = canSlipIn(info, position) ? this.deps.besides?.(el) : null;
+    if (!ctx || !beside) return false;
+    // an element's clock is some milliseconds off what comes out of it: listen
+    const near = el.currentTime - info.out_s;
+    const { heard, at: then } = listen(() => ctx.currentTime, beside.hear);
+    const found = whereIs(heard, sound, near);
+    // a quiet moment, or a stutter: there's time for another look
+    if (found === null && canSlipIn(info, position + 0.4)) return true;
+    const at = found ?? near;
+    // looking took a moment, and the song went on
+    const startAt = Math.max(then, ctx.currentTime) + SLIP_AHEAD;
+    const laid = scheduleWebAudioBridge(ctx, sound, {
+      delaySec: 0,
+      startAt,
+      offsetSec: at + startAt - then,
+      fadeSec: 0,
+      slipSec: SLIP,
+      targetGain: this.besideVolume(),
+      into: beside.into,
+    });
+    this.dropBridge();
+    this.bridge = new Bridge(next.id, ctx, laid, sound, beside, 1, {
+      alone: info.own_s,
+      shift: shiftOf(info),
+    });
+    this.bridge.slipIn(SLIP);
+    return true;
+  }
+
+  /** the element is up, without a sound: it goes on where the bridge is */
+  private async crossBridge(el: HTMLMediaElement) {
+    const bridge = this.bridge;
+    if (bridge?.leading && (await bridge.handTo(el)) && this.bridge === bridge) this.bridge = null;
+  }
   private lastPrefetchKey: string | null = null;
   private prepared: PlayItem | null = null;
   private readonly analysisCache = new Map<string, TrackAnalysis | null>();
@@ -2079,10 +2315,19 @@ export class PlayerEngine {
       currA,
       nextA,
       getAutoMixMode(),
-      getCrossfadeSeconds() || 12,
+      this.fadeAtMost(),
       this.state.duration,
     );
-    this.set({ trackAnalysis: currA, transitionPlan: this.room ? null : plan });
+    const blend = plan && plan.fadeSec > 0 ? this.blendInto(item, nextItem) : null;
+    this.set({
+      trackAnalysis: currA,
+      transitionPlan: this.room ? null : plan && blend ? planWith(plan, blend.info) : plan,
+    });
+  }
+
+  /** dj mode counts in beats; the crossfade setting is for the other fades */
+  private fadeAtMost(): number {
+    return getAutoMixMode() === 'dj' ? BLEND_LONGEST : getCrossfadeSeconds() || 12;
   }
 
   /** Reorder upcoming music tracks in the queue so they flow like a DJ set. */
@@ -2174,7 +2419,19 @@ export class PlayerEngine {
       });
   }
 
+  /** this look at the clock kept the blend going */
+  private blending = false;
+
   private checkCrossfadeAndPrefetch(el: HTMLMediaElement, position: number) {
+    this.blending = false;
+    this.goOver(el, position);
+    // on repeat now, to stop after this song, or something else next: the song
+    // goes on by itself
+    if (!this.blending && this.bridge?.blends && this.bridge.id !== this.state.item?.id)
+      this.dropBridge();
+  }
+
+  private goOver(el: HTMLMediaElement, position: number) {
     const item = this.state.item;
     if (!item || item.type !== 'track' || this.state.status !== 'playing') return;
     // sleep at the end of this one: it ends, nothing fades into the next
@@ -2203,37 +2460,33 @@ export class PlayerEngine {
     const nextA = this.analysisCache.get(nextItem.id) ?? null;
     const plan =
       this.state.transitionPlan ??
-      computeTransitionPlan(item, nextItem, currA, nextA, mode, cfSec || 12, dur);
+      computeTransitionPlan(item, nextItem, currA, nextA, mode, this.fadeAtMost(), dur);
     const remaining = dur - position;
 
     // Sample-accurate Web Audio gapless bridge when fading is off or on an album segue.
     // in a room too: a fade starts the next song before its turn
     if (!plan || plan.fadeSec <= 0 || this.room) {
       const gapKey = `${this.state.queue.index}:${item.id}->${nextItem.id}`;
+      if (remaining > 1.2 && remaining <= BRIDGE_READY) {
+        const ctx = this.deps.audioContext?.();
+        const blob = getCachedTrackBlob(nextItem.id);
+        if (ctx && blob) void decodeOpening(ctx, nextItem.id, blob);
+      }
       if (remaining > 0.08 && remaining <= 1.2 && this.gaplessScheduledKey !== gapKey) {
         const ctx = this.deps.audioContext?.();
         const blob = getCachedTrackBlob(nextItem.id);
         if (ctx && blob) {
           this.gaplessScheduledKey = gapKey;
-          const vol = this.state.muted ? 0 : Math.min(1, this.state.volume);
-          void decodeTrackBlob(ctx, nextItem.id, blob).then((buf) => {
-            if (!buf || this.gaplessScheduledKey !== gapKey) return;
-            const liveRemaining =
-              (this.state.duration || el.duration || dur) - (el.currentTime || position);
-            if (liveRemaining <= 0.02 || liveRemaining > 2.0) return;
-            this.cancelGaplessBridge?.();
-            const handoff = scheduleWebAudioBridge(ctx, buf, {
-              delaySec: liveRemaining,
-              offsetSec: 0,
-              fadeSec: 0,
-              targetGain: vol,
-              bridgeDurationSec: 0.45,
-            });
-            this.cancelGaplessBridge = handoff.cancel;
-          });
+          void this.layBridge(el, ctx, blob, nextItem, to, gapKey);
         }
       }
       return;
+    }
+
+    if (mode === 'dj' && this.deps.blend && nextItem.id !== item.id) {
+      this.askBlend(el, item, nextItem, to, remaining);
+      this.blending = this.playBlend(el, position, nextItem, to);
+      if (this.blending) return;
     }
 
     // Legacy crossfade=0 gate only applies when mode is off (handled above); Smart Fades / DJ
@@ -2248,10 +2501,11 @@ export class PlayerEngine {
 
     this.crossfadeInFlightKey = fadeKey;
     this.cancelCrossfade?.();
-    this.cancelGaplessBridge?.();
-    this.cancelGaplessBridge = null;
-    const vol = this.state.muted ? 0 : Math.min(1, this.state.volume);
+    this.dropBridge();
+    const vol = this.besideVolume();
     this.cancelCrossfade = startEqualPowerCrossfade(el, Math.min(plan.fadeSec, remaining), vol, {
+      outVolume: () => this.besideVolume(),
+      done: () => (this.cancelCrossfade = null),
       // the tail keeps the level its song played at; the next song comes in at its own
       outLevel: this.levelLinear,
       levelOut: this.deps.levelDetached,
@@ -2275,6 +2529,7 @@ export class PlayerEngine {
       // only here: the room plays on
       this.asRoom(() => this.pause());
     }
+    this.fadeToSleep();
   }
 
   // ── progress ─────────────────────────────────────────────────────────

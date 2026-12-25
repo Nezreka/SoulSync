@@ -659,38 +659,13 @@ a.nowTitle:hover {
   text-transform: uppercase;
 }
 
+/* the queue of another browser (other-browser.tsx); this one's is queue-list.module.css */
 .queueList {
   flex: 1;
   margin: 0;
   padding: 0;
   overflow-y: auto;
   list-style: none;
-}
-
-.queueRow {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--u) * 0.6);
-  padding: calc(var(--u) * 0.3);
-  border-radius: var(--radius-md);
-}
-
-.queueRow:hover {
-  background: var(--elev-a04);
-}
-
-.queueRow img,
-.queueThumb {
-  width: calc(var(--u) * 2.4);
-  height: calc(var(--u) * 2.4);
-  flex: none;
-  border-radius: var(--radius-sm);
-  background: var(--elev-a06);
-  object-fit: cover;
-}
-
-.queueRow[data-now='true'] .queueName {
-  color: var(--accent-light-ink);
 }
 
 .queuePlay {
@@ -706,6 +681,38 @@ a.nowTitle:hover {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.queueNext {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.4);
+}
+
+.queueNext .queueLabel {
+  margin-right: auto;
+}
+
+.queueRow {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  padding: calc(var(--u) * 0.3);
+  border-radius: var(--radius-md);
+}
+
+.queueRow img,
+.queueThumb {
+  width: calc(var(--u) * 2.4);
+  height: calc(var(--u) * 2.4);
+  flex: none;
+  border-radius: var(--radius-sm);
+  background: var(--elev-a06);
+  object-fit: cover;
+}
+
+.queueRow[data-now='true'] .queueName {
+  color: var(--accent-light-ink);
 }
 
 .queueText {
@@ -728,45 +735,6 @@ a.nowTitle:hover {
   font-size: calc(var(--u) * 0.76);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.queueTools {
-  display: flex;
-  flex: none;
-  gap: calc(var(--u) * 0.15);
-  opacity: 0;
-}
-
-.queueRow:hover .queueTools,
-.queueRow:focus-within .queueTools {
-  opacity: 1;
-}
-
-/* a phone has no hover: the move and remove buttons were there but invisible */
-@media (hover: none) {
-  .queueTools {
-    opacity: 1;
-  }
-}
-
-.queueTools button {
-  width: calc(var(--u) * 1.7);
-  height: calc(var(--u) * 1.7);
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-circle);
-  background: transparent;
-  color: var(--pl-text-2);
-  font: inherit;
-  cursor: pointer;
-}
-
-.queueTools button:hover:not(:disabled) {
-  background: var(--elev-a08);
-}
-
-.queueTools button:disabled {
-  opacity: 0.3;
 }
 
 /* ── video: full ─────────────────────────────────────────────────────── */
