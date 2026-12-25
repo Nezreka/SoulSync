@@ -109,7 +109,7 @@ def chromaprint(fpcalc: str, pcm: np.ndarray, rate: int = RATE) -> Optional[np.n
     cmd = low_priority() + [fpcalc, "-raw", "-rate", str(rate), "-channels", "1",
                             "-format", "s16le", "-length", str(seconds), "-"]
     try:
-        res = bg_run(cmd, job="markers", cost=HEAVY, input=pcm.astype("<i2").tobytes(),
+        res = bg_run(cmd, job="markers", cost=HEAVY, input=memoryview(pcm.astype("<i2", copy=False)).cast("B"),
                      capture_output=True, timeout=300)
     except (OSError, subprocess.SubprocessError):
         logger.debug("fpcalc failed", exc_info=True)
@@ -166,12 +166,14 @@ def envelope(pcm: np.ndarray, rate: int = RATE, hz: int = ENV_HZ) -> np.ndarray:
     """loudness every 1/hz s as dBFS + 100, 0..100 (uint8)"""
     win = rate // hz
     n = pcm.size // win
-    if n == 0:
-        return np.zeros(0, dtype=np.uint8)
-    x = pcm[: n * win].astype(np.float32).reshape(n, win) / 32768.0
-    rms = np.sqrt(np.mean(x * x, axis=1) + 1e-12)
-    db = 20 * np.log10(rms)
-    return np.clip(np.round(db + 100), 0, 100).astype(np.uint8)
+    out = np.zeros(n, dtype=np.uint8)
+    # a block at a time: the sound as floats, twice, was 55 MB for the first
+    # eleven minutes and 230 for 45, in the server's own memory (#2936)
+    for i in range(0, n, 4096):
+        x = pcm[i * win: min(n, i + 4096) * win].astype(np.float32).reshape(-1, win) / 32768.0
+        db = 20 * np.log10(np.sqrt(np.mean(x * x, axis=1) + 1e-12))
+        out[i:i + 4096] = np.clip(np.round(db + 100), 0, 100).astype(np.uint8)
+    return out
 
 
 def fingerprint(pcm: np.ndarray, offset: float, fpcalc: Optional[str]) -> Optional[Print]:
