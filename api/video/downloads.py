@@ -2497,14 +2497,26 @@ def register_routes(bp):
             # episode (samples, extras) are left alone. a season keeps to its
             # season, a whole show takes every episode its names carry (#2755)
             want = ctx.get("season") if ctx.get("scope") == "season" else None
+            unread = []
             for f in files:
                 parsed = parse_release(_os.path.basename(str(f["filename"]).replace("\\", "/")))
                 if parsed.get("season") is None or parsed.get("episode") is None:
+                    unread.append(f)
                     continue
                 if want not in (None, "") and str(parsed["season"]) != str(want):
                     continue
                 picks.append((f, {**ctx, "scope": "episode", "season": parsed["season"],
                                   "episode": parsed["episode"]}))
+            if not picks and unread:
+                # no file says SxxEyy: read their numbers the way a finished
+                # pack is read ('Hellsing Ultimate 10', '07 - Title', #3010)
+                from core.video.download_monitor import _as_int, read_names
+                found = read_names(db, {"kind": "show", "media_id": body.get("media_id"),
+                                        "media_source": body.get("media_source"),
+                                        "title": body.get("title"), "search_ctx": ctx},
+                                   unread, want=_as_int(want))
+                picks = [(f, {**ctx, "scope": "episode", "season": s, "episode": e})
+                         for (s, e), f in found.items()]
             if not picks:
                 return jsonify({"ok": False, "error": "Nothing in that folder looked like an episode."}), 400
         else:

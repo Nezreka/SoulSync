@@ -2132,6 +2132,37 @@ def test_adopting_a_soulseek_whole_show_takes_every_episode(tmp_path, monkeypatc
         videoapi._video_db = None
 
 
+def test_adopting_a_soulseek_folder_whose_files_carry_only_a_number(tmp_path, monkeypatch):
+    # #3010: 'Hellsing Ultimate 10' names no season. the show has one, so it's that
+    import json as _json
+    import api.video as videoapi
+    import core.video.enrichment.engine as eng
+
+    class TMDB:
+        def tmdb_detail(self, kind, tmdb_id):
+            return {"seasons": [{"season_number": 0}, {"season_number": 1}]}
+
+        def tmdb_season(self, tmdb_id, n):
+            return {"episodes": [{"episode_number": e} for e in range(1, 11)]}
+
+    client = _adopt_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(eng, "get_video_enrichment_engine", lambda: TMDB())
+    try:
+        files = [{"filename": f"Anime\\Hellsing Ultimate\\Hellsing Ultimate {n:02d}.mkv", "size": 400 << 20}
+                 for n in (9, 10)]
+        r = client.post("/api/video/downloads/adopt", json={
+            "source": "soulseek", "username": "peer", "files": files, "kind": "show",
+            "title": "Hellsing Ultimate", "media_id": 13131, "media_source": "tmdb",
+            "search_ctx": {"scope": "series", "title": "Hellsing Ultimate", "season": None}})
+        assert len(r.get_json()["ids"]) == 2
+        rows = client.get("/api/video/downloads/active").get_json()["downloads"]
+        got = {(_json.loads(d["search_ctx"])["season"], _json.loads(d["search_ctx"])["episode"]): d["filename"]
+               for d in rows}
+        assert got == {(1, 9): files[0]["filename"], (1, 10): files[1]["filename"]}
+    finally:
+        videoapi._video_db = None
+
+
 def test_acquisition_state_does_not_count_specials_or_unaired_as_missing(tmp_path):
     """Breaking Bad read '22 missing' with every aired episode on disk: the 22
     were specials. Unowned specials and episodes that haven't aired are not
