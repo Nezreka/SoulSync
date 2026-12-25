@@ -42,7 +42,7 @@ from __future__ import annotations
 import threading
 from urllib.parse import quote
 
-from flask import Blueprint, g, jsonify, make_response, request, send_file
+from flask import Blueprint, g, jsonify, make_response, redirect, request, send_file
 
 from core.connect.device_access import device_playback
 from core.permissions import public, requires_any
@@ -772,6 +772,28 @@ def _song_for_browser(source, mp4=False):
     return song if song.plan.needed else None
 
 
+def _smaller_song(source, kbps):
+    """the copy of a song at ``kbps`` (?kbps=), for a player on a slow or
+    metered connection. None: the song as it is, it's no bigger than that,
+    or it can't be made here"""
+    if not kbps or source.mode != "file" or not source.path:
+        return None
+    try:
+        from core.player import song_convert as SC
+        song = SC.look_smaller(source.path, kbps) if SC.available() else None
+    except Exception:  # noqa: BLE001 - can't tell: the file as it is
+        logger.debug("couldn't look at %s for a smaller copy", source.path, exc_info=True)
+        return None
+    return song if song and song.plan.needed else None
+
+
+def _without_kbps():
+    """to the same song in its own size. a redirect and not its bytes: a player
+    that kept half of one file under this address must never go on in the other"""
+    from urllib.parse import urlencode
+    return redirect("?" + urlencode([(k, "0" if k == "kbps" else v) for k, v in request.args.items(multi=True)]))
+
+
 def _offer_song_conversion(out, source):
     """a song a browser can't play: the url of its converted copy, started
     now in the background so it's ready (or nearly) when the player asks.
@@ -779,6 +801,16 @@ def _offer_song_conversion(out, source):
     from core.player import song_convert as SC
     mp4 = SC.wants_mp4(request)
     song = _song_for_browser(source, mp4)
+    small = _smaller_song(source, SC.wanted_kbps(request))
+    if small is not None:
+        # asked for on a slow connection. it plays in every browser; if it can't be
+        # made after all, the same address goes on to what plays without it
+        out["smaller"] = {"kbps": small.plan.kbps, "ready": SC.kick(small)}
+        out["url"] += ("&" if "?" in out["url"] else "?") + f"kbps={small.plan.kbps}"
+        out["mime"] = small.plan.mime
+        if song is not None:
+            out["url"] += "&convert=1" + ("&flac=mp4" if mp4 else "")
+        return
     if song is None:
         return
     if not SC.available():
@@ -1180,7 +1212,18 @@ def _send_source(item_type, source):
     from core.player.relay import relay
     if source.mode == "file":
         path, mime = source.path, source.mime
-        if item_type == "track" and request.args.get("convert"):
+        small = None
+        if item_type == "track" and request.args.get("kbps"):
+            from core.player import song_convert as SC
+            small = _smaller_song(source, SC.wanted_kbps(request))
+            if small is not None:
+                try:
+                    path, mime = str(SC.ready_path(small)), small.plan.mime
+                except SC.Failed:
+                    return _without_kbps()
+            elif SC.wanted_kbps(request) and not SC.available():
+                return _without_kbps()
+        if item_type == "track" and request.args.get("convert") and small is None:
             # a browser asked: a song it can't play comes from its converted
             # copy, made now if it isn't yet (the player says it's getting it ready)
             from core.player import song_convert as SC

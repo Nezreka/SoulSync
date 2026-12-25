@@ -21,6 +21,10 @@ an mp4, which has an index. nothing is encoded, so it takes a moment.
                                                        copied into one
   lossy a browser can't play (wma, musepack...)     -> aac at 256k
 
+and one more: a player on a slow or metered connection asks for a smaller
+copy of any song (``?kbps=``, SMALLER). that's aac in an m4a, kept like the
+rest. a song that's small enough already comes as it is.
+
 the cache:
   * <data folder>/player-cache/songs, never beside the music (a read only
     library is fine) and never in the system temp folder
@@ -67,6 +71,10 @@ WAIT_SECONDS = 600.0
 # a song that failed isn't tried again for this long
 RETRY_AFTER = 600.0
 LOSSY_KBPS = 256
+# the smaller copies a player can ask for (kbps)
+SMALLER = (320, 256, 128)
+# a lossy song is only made smaller when that saves something: made twice, it never sounds better
+WORTH_IT = 1.25
 # dsd is converted to pcm at this rate (dsd64 decodes to 352.8 kHz)
 DSD_RATE = 88200
 
@@ -124,7 +132,9 @@ class Plan:
     copy: bool = False      # the audio copied out, not encoded
     bits: int = 0
     rate: int = 0
-    optional: bool = False  # the file plays as it is too, it only seeks badly
+    optional: bool = False  # the file plays as it is too, it only seeks badly (or is bigger)
+    kbps: int = 0           # an aac's bitrate. 0: LOSSY_KBPS
+    channels: int = 0       # mixed down to this many. 0: as many as it has
 
     @property
     def needed(self) -> bool:
@@ -194,6 +204,30 @@ def plan_from(ext: str, facts: Optional[Facts]) -> Plan:
     return Plan("m4a", name)
 
 
+def smaller(facts: Optional[Facts], size: int, kbps: int) -> Plan:
+    """the plan for a copy at ``kbps`` of a file of ``size`` bytes. NATIVE when
+    the file is about that small already, or nobody can say how big it is"""
+    if kbps not in SMALLER or not facts or not facts.codec or facts.duration <= 0:
+        return NATIVE
+    now = size * 8 / 1000 / facts.duration
+    lossless = facts.codec in LOSSLESS_CODECS or _is_pcm(facts.codec) or _is_dsd(facts.codec)
+    if now <= kbps * (1 if lossless else WORTH_IT):
+        return NATIVE
+    # 96 or 192 kHz would only spend the bits on what nobody hears
+    rate = 0 if facts.rate <= 48000 else 44100 if facts.rate % 44100 == 0 else 48000
+    return Plan("m4a", CODEC_NAMES.get(facts.codec, facts.codec.upper()), rate=rate, optional=True,
+                kbps=kbps, channels=2 if facts.channels > 2 else 0)
+
+
+def wanted_kbps(request: Any) -> int:
+    """the smaller copy whoever asks wants (``?kbps=``). 0: the song as it is"""
+    try:
+        kbps = int(request.args.get("kbps") or 0)
+    except ValueError:
+        return 0
+    return kbps if kbps in SMALLER else 0
+
+
 def seekable(plan: Plan, ext: str) -> Plan:
     """``plan`` for a browser that can't seek in a plain flac: what would be
     one goes in an mp4 instead"""
@@ -227,7 +261,11 @@ def command(ffmpeg: str, source: str, out: str, plan: Plan) -> list:
         if plan.rate:
             cmd += ["-ar", str(plan.rate)]
     else:
-        cmd += ["-c:a", "aac", "-b:a", f"{LOSSY_KBPS}k"]
+        cmd += ["-c:a", "aac", "-b:a", f"{plan.kbps or LOSSY_KBPS}k"]
+        if plan.rate:
+            cmd += ["-ar", str(plan.rate)]
+        if plan.channels:
+            cmd += ["-ac", str(plan.channels)]
     if plan.target == "fmp4":
         # older ffmpegs only put flac in an mp4 when told they may
         cmd += ["-strict", "experimental"]
@@ -417,6 +455,19 @@ class Song:
         return bool(self.out) and self.out.is_file()
 
 
+def look_smaller(path: str, kbps: int) -> Song:
+    """the copy of this file at ``kbps``. ``plan.needed`` False: it's small enough as it is"""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return Song(path, NATIVE)
+    key = _key(path, st.st_size, st.st_mtime_ns)
+    plan = smaller(_facts(path, st.st_size, st.st_mtime_ns, key), st.st_size, kbps)
+    if not plan.needed:
+        return Song(path, plan)
+    return Song(path, plan, f"{key}-{kbps}", _out_path(f"{key}-{kbps}", plan.target))
+
+
 def look(path: str, mp4: bool = False) -> Song:
     """what a browser needs for this file. probes it once (only the kinds
     whose name doesn't say); the answer is remembered by path, size and
@@ -470,11 +521,12 @@ def _facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts]:
 
 
 def _drop_key(key: str) -> None:
-    for target in TARGETS:
-        try:
-            _out_path(key, target).unlink()
-        except OSError:
-            pass
+    for name in (key, *(f"{key}-{kbps}" for kbps in SMALLER)):
+        for target in TARGETS:
+            try:
+                _out_path(name, target).unlink()
+            except OSError:
+                pass
 
 
 # ── converting ────────────────────────────────────────────────────────────
@@ -730,5 +782,6 @@ def clear() -> int:
 
 
 __all__ = ["Facts", "Plan", "Song", "Failed", "plan_from", "command", "probe", "look", "start",
-           "ready_path", "kick", "seekable", "wants_mp4", "available", "for_browser", "usage", "evict", "clear", "touch", "cap_gb",
+           "ready_path", "kick", "seekable", "wants_mp4", "SMALLER",
+           "smaller", "look_smaller", "wanted_kbps", "available", "for_browser", "usage", "evict", "clear", "touch", "cap_gb",
            "save_cap_gb", "root", "set_root"]
