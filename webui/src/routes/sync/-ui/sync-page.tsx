@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { takePendingMirroredOpen } from '@/features/metasync/charts';
-import { takeSetupPlaylistLink } from '@/features/onboarding/handoff';
+import { takeAddPlaylist, takeSetupPlaylistLink } from '@/features/onboarding/handoff';
 import { useTranslation } from '@/i18n';
 
 import type { MirroredMatch, ServerPlaylist } from '../-sync.server';
@@ -132,6 +132,7 @@ export function SyncPage() {
   // like the Add playlist sheet would. SyncShell registers openTab in its own
   // effect, which runs before this one.
   useEffect(() => {
+    if (takeAddPlaylist()) setAddOpen(true);
     const url = takeSetupPlaylistLink();
     if (!url) return;
     const detection = detectPlaylistUrl(url);

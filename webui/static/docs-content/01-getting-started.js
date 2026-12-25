@@ -69,6 +69,8 @@ The first time you open SoulSync, setup takes over the screen. While the welcome
 
 **Finish later** closes setup without saving; it comes back next time, where you left off (passwords and keys are never kept in the browser). Whatever you skip shows up as a **Finish setting up** checklist on the dashboard, and ticks itself off when you do it anywhere in the app.
 
+While your library has no music yet, the dashboard also shows **Get your first music**: search for something, paste a playlist link, bring in files you have (they are tagged and moved into your library), or put artists on your Watchlist. **Show me how** walks you through the first download. With a media server, scan it first. The card leaves with the first song.
+
 > [!TIP]
 > Moving to a new machine? **Restore from a SoulSync backup** on the welcome page loads a config export and skips setup.
 
