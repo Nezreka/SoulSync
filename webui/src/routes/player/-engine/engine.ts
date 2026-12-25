@@ -17,6 +17,8 @@
  */
 
 import type { TrackAnalysis, TransitionPlan } from './automix';
+import type { Blend } from './blend';
+import type { BlendAsk } from './blend-browser';
 import type { EndlessSound } from './endless';
 import type { LevelPrefs, Loudness, VideoLoudness } from './loudness';
 import type { Queue, SongSource } from './queue';
@@ -30,6 +32,18 @@ import {
   getAutoMixMode,
   scheduleWebAudioBridge,
 } from './automix';
+import {
+  BLEND_AHEAD,
+  BLEND_LONGEST,
+  canSlipIn,
+  placeInNext,
+  planWith,
+  shiftOf,
+  SLIP,
+  SLIP_AHEAD,
+  SLIP_FROM,
+  turnsAt,
+} from './blend';
 import { Bridge, type Beside } from './bridge';
 import {
   getCachedTrackBlob,
@@ -39,6 +53,7 @@ import {
   shouldCrossfade,
   startEqualPowerCrossfade,
 } from './crossfade';
+import { listen, whereIs } from './endless';
 import {
   DEFAULT_LEVEL_PREFS,
   dbToLinear,
@@ -255,6 +270,8 @@ export interface EngineDeps {
   }) => Promise<EndlessSound | null>;
   /** running shared Web Audio context for sample-accurate gapless scheduling */
   audioContext?: () => AudioContext | null;
+  /** dj mode: the sound between two songs, made by the server; null: there's none */
+  blend?: (ask: BlendAsk & { el: HTMLMediaElement }) => Promise<Blend | null>;
   /** batch-fetch waveform, BPM, Camelot key, and Smart Fade cue points */
   trackAnalysisBatch?: (ids: readonly string[]) => Promise<Record<string, TrackAnalysis>>;
   /** reorder upcoming tracks for DJ flow (sonic embedding + Camelot + BPM) */
@@ -2181,6 +2198,94 @@ export class PlayerEngine {
     this.bridge = new Bridge(next.id, ctx, sound, song, beside, level);
   }
 
+  /** dj mode: what goes between this song and the next, once it's here */
+  private blend: { key: string; ready: Blend | null } | null = null;
+
+  /** asked for in good time: the server needs a moment to make it */
+  private askBlend(
+    el: HTMLMediaElement,
+    item: PlayItem,
+    next: PlayItem,
+    index: number,
+    left: number,
+  ) {
+    if (this.bridge?.blends) return; // it's playing: nothing about it changes now
+    // its loudness comes with its bytes, which are fetched ahead: without it
+    // the next song would change its level when its element takes over
+    const known = this.levelPrefs.mode === 'off' || getCachedTrackLoudness(next.id) !== null;
+    if (left > BLEND_AHEAD || (!known && left > BLEND_AHEAD / 2)) return;
+    const [fromDb, toDb] = [this.levelLinear, this.levelAhead(next, index)].map(
+      (level) => Math.round(200 * Math.log10(Math.max(level, 0.001))) / 10,
+    );
+    const key = `${item.id}>${next.id}:${fromDb}:${toDb}`;
+    if (this.blend?.key === key) return;
+    const mine: { key: string; ready: Blend | null } = { key, ready: null };
+    this.blend = mine;
+    const wanted = () => this.blend === mine && this.state.item?.id === item.id;
+    void this.deps.blend!({ el, from: item.id, to: next.id, fromDb, toDb, wanted })
+      .catch(() => null)
+      .then((found) => {
+        if (!found || !wanted()) return;
+        mine.ready = found;
+        this.refreshTransitionPlan();
+      });
+  }
+
+  /** the blend into ``next``, when that's what will play */
+  private blendInto(item: PlayItem | null, next: PlayItem | null): Blend | null {
+    if (!item || !next || this.room || getAutoMixMode() !== 'dj') return null;
+    return this.blend?.key.startsWith(`${item.id}>${next.id}:`) ? this.blend.ready : null;
+  }
+
+  /** true: the blend has it from here, or will */
+  private playBlend(el: HTMLMediaElement, position: number, next: PlayItem, to: number): boolean {
+    const blend = this.blendInto(this.state.item, next);
+    if (!blend) return false;
+    const { info, sound } = blend;
+    if (this.bridge?.blends && this.bridge.id === next.id) {
+      if (position < turnsAt(info)) return true;
+      // the next song is the one heard from here on: its element comes up
+      // without a sound, and takes over when it's alone
+      const startAt = placeInNext(info, this.bridge.at());
+      this.save(true);
+      this.stopSaving();
+      this.tellEnded();
+      this.set({ queue: Q.goTo(this.state.queue, to) });
+      void this.load({ live: this.state.live, auto: true, startAt });
+      return true;
+    }
+    if (position < info.out_s + SLIP_FROM) return true;
+    // past that (a seek, a pause in the middle of it) the songs just fade
+    const ctx = this.deps.audioContext?.();
+    const beside = canSlipIn(info, position) ? this.deps.besides?.(el) : null;
+    if (!ctx || !beside) return false;
+    // an element's clock is some milliseconds off what comes out of it: listen
+    const near = el.currentTime - info.out_s;
+    const { heard, at: then } = listen(() => ctx.currentTime, beside.hear);
+    const found = whereIs(heard, sound, near);
+    // a quiet moment, or a stutter: there's time for another look
+    if (found === null && canSlipIn(info, position + 0.4)) return true;
+    const at = found ?? near;
+    // looking took a moment, and the song went on
+    const startAt = Math.max(then, ctx.currentTime) + SLIP_AHEAD;
+    const laid = scheduleWebAudioBridge(ctx, sound, {
+      delaySec: 0,
+      startAt,
+      offsetSec: at + startAt - then,
+      fadeSec: 0,
+      slipSec: SLIP,
+      targetGain: this.besideVolume(),
+      into: beside.into,
+    });
+    this.dropBridge();
+    this.bridge = new Bridge(next.id, ctx, laid, sound, beside, 1, {
+      alone: info.own_s,
+      shift: shiftOf(info),
+    });
+    this.bridge.slipIn(SLIP);
+    return true;
+  }
+
   /** the element is up, without a sound: it goes on where the bridge is */
   private async crossBridge(el: HTMLMediaElement) {
     const bridge = this.bridge;
@@ -2210,10 +2315,19 @@ export class PlayerEngine {
       currA,
       nextA,
       getAutoMixMode(),
-      getCrossfadeSeconds() || 12,
+      this.fadeAtMost(),
       this.state.duration,
     );
-    this.set({ trackAnalysis: currA, transitionPlan: this.room ? null : plan });
+    const blend = plan && plan.fadeSec > 0 ? this.blendInto(item, nextItem) : null;
+    this.set({
+      trackAnalysis: currA,
+      transitionPlan: this.room ? null : plan && blend ? planWith(plan, blend.info) : plan,
+    });
+  }
+
+  /** dj mode counts in beats; the crossfade setting is for the other fades */
+  private fadeAtMost(): number {
+    return getAutoMixMode() === 'dj' ? BLEND_LONGEST : getCrossfadeSeconds() || 12;
   }
 
   /** Reorder upcoming music tracks in the queue so they flow like a DJ set. */
@@ -2305,7 +2419,19 @@ export class PlayerEngine {
       });
   }
 
+  /** this look at the clock kept the blend going */
+  private blending = false;
+
   private checkCrossfadeAndPrefetch(el: HTMLMediaElement, position: number) {
+    this.blending = false;
+    this.goOver(el, position);
+    // on repeat now, to stop after this song, or something else next: the song
+    // goes on by itself
+    if (!this.blending && this.bridge?.blends && this.bridge.id !== this.state.item?.id)
+      this.dropBridge();
+  }
+
+  private goOver(el: HTMLMediaElement, position: number) {
     const item = this.state.item;
     if (!item || item.type !== 'track' || this.state.status !== 'playing') return;
     // sleep at the end of this one: it ends, nothing fades into the next
@@ -2334,7 +2460,7 @@ export class PlayerEngine {
     const nextA = this.analysisCache.get(nextItem.id) ?? null;
     const plan =
       this.state.transitionPlan ??
-      computeTransitionPlan(item, nextItem, currA, nextA, mode, cfSec || 12, dur);
+      computeTransitionPlan(item, nextItem, currA, nextA, mode, this.fadeAtMost(), dur);
     const remaining = dur - position;
 
     // Sample-accurate Web Audio gapless bridge when fading is off or on an album segue.
@@ -2355,6 +2481,12 @@ export class PlayerEngine {
         }
       }
       return;
+    }
+
+    if (mode === 'dj' && this.deps.blend && nextItem.id !== item.id) {
+      this.askBlend(el, item, nextItem, to, remaining);
+      this.blending = this.playBlend(el, position, nextItem, to);
+      if (this.blending) return;
     }
 
     // Legacy crossfade=0 gate only applies when mode is off (handled above); Smart Fades / DJ

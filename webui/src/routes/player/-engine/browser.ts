@@ -26,6 +26,7 @@ import { moreShuffled } from '../-lib/shuffle';
 import { notify } from '../-ui/notice';
 import { askFourK } from '../-ui/playback/fourk-ask';
 import { deviceCaps, measuredKbps, rememberedFourK } from './auto-caps';
+import { fetchBlend } from './blend-browser';
 import { getCachedTrackBlobUrl, getCachedTrackLoudness } from './crossfade';
 import { endlessSound, FINDING, whyNot } from './endless-browser';
 import {
@@ -465,7 +466,7 @@ function besides(main: HTMLMediaElement): Beside | null {
 function latest(g: Graph): Float32Array {
   if (!g.tap) {
     g.tap = g.ctx.createAnalyser();
-    g.tap.fftSize = 2048;
+    g.tap.fftSize = 4096;
     g.dry.connect(g.tap);
   }
   const heard = new Float32Array(g.tap.fftSize);
@@ -576,6 +577,15 @@ function ended(item: PlayItem, queue: readonly PlayItem[]) {
   if (item.type === 'track') announceFinished(item, queue);
 }
 
+/** dj mode: the sound between two songs. it plays beside the element, which has
+ *  to be wired for that */
+const blend: EngineDeps['blend'] = async ({ el, ...ask }) => {
+  const g = graph(el);
+  if (!g || !/^\d+$/.test(ask.from) || !/^\d+$/.test(ask.to)) return null;
+  latest(g); // it listens from now on: what it hears says where to slip in
+  return fetchBlend(g.ctx, ask);
+};
+
 /** batch-fetch waveform, BPM, Camelot key, and Smart Fade cues for upcoming tracks */
 async function trackAnalysisBatch(ids: readonly string[]): Promise<Record<string, TrackAnalysis>> {
   const clean = ids.filter((id) => /^\d+$/.test(id)).slice(0, 50);
@@ -638,6 +648,7 @@ function visitorDeps(deps: EngineDeps): EngineDeps {
     counted: undefined,
     saveSubtitleDelay: undefined,
     trackAnalysisBatch: undefined,
+    blend: undefined,
     flowOrder: undefined,
   };
 }
@@ -663,6 +674,7 @@ function everyoneDeps(): EngineDeps {
     besides,
     analyser,
     audioContext,
+    blend,
     trackAnalysisBatch,
     flowOrder,
     moreLike,

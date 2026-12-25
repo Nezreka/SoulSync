@@ -432,10 +432,14 @@ export function scheduleWebAudioBridge(
     bridgeDurationSec?: number;
     /** where the song's own sound goes in (its equalizer); absent: the speakers */
     into?: AudioNode | null;
+    /** it takes over from the same sound (s): in as that goes out, in a line */
+    slipSec?: number;
+    /** when exactly it begins, on the context's clock, in place of delaySec */
+    startAt?: number;
   },
 ): ScheduledHandoff {
   const now = ctx.currentTime;
-  const startAt = now + Math.max(0, opts.delaySec);
+  const startAt = opts.startAt ?? now + Math.max(0, opts.delaySec);
   const src = ctx.createBufferSource();
   src.buffer = buffer;
 
@@ -444,7 +448,11 @@ export function scheduleWebAudioBridge(
   const fade = Math.max(0, opts.fadeSec);
   const ratio = Math.max(1 - MAX_TEMPO_SHIFT, Math.min(1 + MAX_TEMPO_SHIFT, opts.tempoRatio ?? 1));
 
-  if (fade > 0.05) {
+  if (opts.slipSec) {
+    gain.gain.value = 0;
+    gain.gain.setValueAtTime(0, startAt);
+    gain.gain.linearRampToValueAtTime(vol, startAt + opts.slipSec);
+  } else if (fade > 0.05) {
     const steps = 32;
     const curve = new Float32Array(steps);
     for (let i = 0; i < steps; i++) {

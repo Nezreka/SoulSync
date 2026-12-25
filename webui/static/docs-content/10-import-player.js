@@ -189,6 +189,8 @@ In the player (\`/player\`), the music keeps going: when your queue is about to 
 
 **Repeat modes**: Off → Repeat All (loop queue) → Repeat One. In \`/player\` one more press makes it an **endless song**: it jumps between moments of itself that sound alike, on the beat, and never ends. The first time SoulSync has to listen through the song, and it plays on meanwhile. A song that's very short or very long, has no steady beat, or never comes back to anything it played before just repeats, and a note says why. **Shuffle** plays the queue in random order, each song once. The line under the song always says what really comes next, and **Play next** and crossfade work while shuffling.
 
+**From one song into the next**: the mix button in \`/player\` Now Playing picks how. **Off** is gapless, **Smart Fades** fade where each song really ends and starts, and **DJ** mixes: the next song comes in on the beat, at this one's tempo, the bass changes hands halfway, and then it eases back to its own tempo. Songs without a steady beat fade, and songs from one album always run on as they do on the record.
+
 **Shuffling the library** plays everything that matches, not the first few hundred: the whole library, a search, a letter, one artist or only your lossless songs. More songs are added as you go, and none comes back until all of them have played.
 
 ![The queue list inside Now Playing](player-queue.jpg)
