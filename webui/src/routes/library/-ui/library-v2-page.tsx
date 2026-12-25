@@ -51,6 +51,7 @@ import {
 } from '@/features/audiobook-routes/audiobook-routes.queries';
 import { useLeftOut } from '@/features/left-out/left-out';
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { thumb } from '@/platform/artwork-thumb';
 import { getShellBridge } from '@/platform/shell/bridge';
 import { useMusicGet } from '@/platform/shell/download-rights';
@@ -374,11 +375,25 @@ function TrackPresence({
   /** #2119: a reviewed and locked album reads as finished */
   locked?: boolean;
 }) {
+  const { t } = useTranslation();
   const shown = lockedPresence(present, total, locked);
   const description = shown.locked
-    ? `${present} ${present === 1 ? 'track' : 'tracks'}, reviewed and locked` +
-      (total > present ? ` (${total} on the release)` : '')
-    : `${present} of ${total} tracks in your library`;
+    ? t('library.page.trackPresence.locked', {
+        count: present,
+        defaultValue_one: '{{count}} track, reviewed and locked',
+        defaultValue_other: '{{count}} tracks, reviewed and locked',
+      }) +
+      (total > present
+        ? ` (${t('library.page.trackPresence.onRelease', {
+            defaultValue: '{{count}} on the release',
+            count: total,
+          })})`
+        : '')
+    : t('library.page.trackPresence.inLibrary', {
+        defaultValue: '{{present}} of {{total}} tracks in your library',
+        present,
+        total,
+      });
   return (
     <span
       className={`${styles.trackPresence} ${className}`}
@@ -401,18 +416,23 @@ function TrackPresence({
 }
 
 function qualityProfileSourceLabel(source?: LibraryV2QualityProfileSource): string {
-  if (source === 'track') return 'Track';
-  if (source === 'album') return 'Album';
-  if (source === 'artist') return 'Artist';
-  return 'App default';
+  if (source === 'track') {
+    return i18nT('library.page.qualityProfileSource.track', { defaultValue: 'Track' });
+  }
+  if (source === 'album') {
+    return i18nT('library.page.qualityProfileSource.album', { defaultValue: 'Album' });
+  }
+  if (source === 'artist') {
+    return i18nT('library.page.qualityProfileSource.artist', { defaultValue: 'Artist' });
+  }
+  return i18nT('library.page.qualityProfileSource.appDefault', { defaultValue: 'App default' });
 }
 
 function profileLabel(name: string, source?: LibraryV2QualityProfileSource): string {
-  const srcLabel = qualityProfileSourceLabel(source);
-  if (srcLabel === 'App default') {
+  if (source !== 'track' && source !== 'album' && source !== 'artist') {
     return name;
   }
-  return `${name} (${srcLabel})`;
+  return `${name} (${qualityProfileSourceLabel(source)})`;
 }
 
 /** Single clamp for every derived progress percent (P2-20): counters can
@@ -421,11 +441,6 @@ function profileLabel(name: string, source?: LibraryV2QualityProfileSource): str
 export function clampPercent(value: number | null | undefined): number {
   if (value == null || Number.isNaN(value)) return 0;
   return Math.max(0, Math.min(100, Math.round(value)));
-}
-
-/** "1 match", "7,561 artists", and "10,000+ songs" where the count was cut short. */
-function counted(count: number, one: string, many: string, capped = false): string {
-  return `${count.toLocaleString()}${capped ? '+' : ''} ${count === 1 && !capped ? one : many}`;
 }
 
 /** `duration` travels in milliseconds (`lib2_tracks.duration`) end to end. */
@@ -450,8 +465,12 @@ function formatFileSize(bytes: number): string {
 }
 
 export function AlbumSizeBadge({ bytes }: { bytes: number }) {
+  const { t } = useTranslation();
   return (
-    <span className={styles.albumSizeBadge} title="Size on disk">
+    <span
+      className={styles.albumSizeBadge}
+      title={t('library.page.albumSizeBadge.sizeOnDisk', { defaultValue: 'Size on disk' })}
+    >
       <SvgIcon name="folder" />
       {formatFileSize(bytes)}
     </span>
@@ -635,13 +654,27 @@ function retentionQualityInfo(file: LibraryV2TrackFile): { label: string; title:
     if (acquiredParts.length === 0) return null;
     const transformLabel =
       destructive.type === 'downsample_hires_flac'
-        ? 'downsampled by retention policy'
+        ? i18nT('library.page.retentionQuality.transformDownsample', {
+            defaultValue: 'downsampled by retention policy',
+          })
         : destructive.type === 'lossy_copy'
-          ? 'converted by retention policy'
-          : 'transformed by retention policy';
+          ? i18nT('library.page.retentionQuality.transformLossy', {
+              defaultValue: 'converted by retention policy',
+            })
+          : i18nT('library.page.retentionQuality.transformOther', {
+              defaultValue: 'transformed by retention policy',
+            });
     return {
-      label: `acquired ${acquiredParts.join(' · ')}`,
-      title: `${acquiredParts.join(' · ')} was acquired and intentionally ${transformLabel}. Upgrade cutoff uses the acquired quality, while the main badge shows the file retained on disk.`,
+      label: i18nT('library.page.retentionQuality.label', {
+        defaultValue: 'acquired {{quality}}',
+        quality: acquiredParts.join(' · '),
+      }),
+      title: i18nT('library.page.retentionQuality.title', {
+        defaultValue:
+          '{{quality}} was acquired and intentionally {{transform}}. Upgrade cutoff uses the acquired quality, while the main badge shows the file retained on disk.',
+        quality: acquiredParts.join(' · '),
+        transform: transformLabel,
+      }),
     };
   } catch {
     return null;
@@ -828,14 +861,28 @@ function useMonitorMutation() {
       discNumber?: number;
       title?: string;
     }) => {
-      if (!canWrite) throw new Error('Library changes require the admin profile');
+      if (!canWrite) {
+        throw new Error(
+          i18nT('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
+      }
       if (v.entity === 'artists' && !canWatch) {
-        throw new Error("The Watchlist isn't part of your profile");
+        throw new Error(
+          i18nT('library.page.monitorToggle.watchlistNotInProfile', {
+            defaultValue: "The Watchlist isn't part of your profile",
+          }),
+        );
       }
       let targetId = v.id;
       if (targetId == null && v.entity === 'tracks') {
         if (v.albumId == null || v.trackNumber == null) {
-          throw new Error('This track cannot go on your Wishlist yet');
+          throw new Error(
+            i18nT('library.page.monitorToggle.trackNotWishlistable', {
+              defaultValue: 'This track cannot go on your Wishlist yet',
+            }),
+          );
         }
         const created = await materializeLibraryV2MissingTrack(v.albumId, {
           track_number: v.trackNumber,
@@ -865,11 +912,12 @@ function QueryFailure({
   fallback: string;
   retry: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className={styles.searchError} role="alert">
       {mutationErrorMessage(error, fallback)}{' '}
       <button type="button" className={styles.inlineRetry} onClick={retry}>
-        Try again
+        {t('library.page.queryFailure.tryAgain', { defaultValue: 'Try again' })}
       </button>
     </div>
   );
@@ -883,9 +931,25 @@ export function listToggleLabel(
   on: boolean,
   pending = false,
 ): string {
-  const list = entity === 'artists' ? 'Watchlist' : 'Wishlist';
-  if (pending) return `Updating your ${list}`;
-  return on ? `Remove from ${list}` : `Add to ${list}`;
+  const list =
+    entity === 'artists'
+      ? i18nT('library.page.listToggleLabel.watchlist', { defaultValue: 'Watchlist' })
+      : i18nT('library.page.listToggleLabel.wishlist', { defaultValue: 'Wishlist' });
+  if (pending) {
+    return i18nT('library.page.listToggleLabel.updating', {
+      defaultValue: 'Updating your {{list}}',
+      list,
+    });
+  }
+  return on
+    ? i18nT('library.page.listToggleLabel.remove', {
+        defaultValue: 'Remove from {{list}}',
+        list,
+      })
+    : i18nT('library.page.listToggleLabel.add', {
+        defaultValue: 'Add to {{list}}',
+        list,
+      });
 }
 
 export function MonitorToggle({
@@ -910,6 +974,7 @@ export function MonitorToggle({
   /** #2551: the track has its file. kept, not waiting on the Wishlist */
   owned?: boolean;
 }) {
+  const { t } = useTranslation();
   const mutation = useMonitorMutation();
   const canWish = useLibraryV2CanWish();
   // #2209: an artist's toggle is the Watchlist's. a profile without one
@@ -921,6 +986,10 @@ export function MonitorToggle({
   // #2551: a song you have isn't waiting on the Wishlist. the heart says it's
   // kept (got again if the file goes, upgraded if its profile wants better)
   const kept = entity === 'tracks' && owned && monitored;
+  const listLabel =
+    entity === 'artists'
+      ? t('library.page.listToggleLabel.watchlist', { defaultValue: 'Watchlist' })
+      : t('library.page.listToggleLabel.wishlist', { defaultValue: 'Wishlist' });
   return (
     <span className={styles.monitorControl} onClick={(e) => e.stopPropagation()}>
       <button
@@ -930,23 +999,43 @@ export function MonitorToggle({
         aria-pressed={monitored}
         aria-label={
           kept && !mutation.isPending
-            ? 'Stop keeping this song'
+            ? t('library.page.monitorToggle.stopKeeping', {
+                defaultValue: 'Stop keeping this song',
+              })
             : listToggleLabel(entity, monitored, mutation.isPending)
         }
         title={
           mutation.isError
-            ? `Could not update your ${entity === 'artists' ? 'Watchlist' : 'Wishlist'}. Click to try again`
+            ? t('library.page.monitorToggle.updateFailedTitle', {
+                defaultValue: 'Could not update your {{list}}. Click to try again',
+                list: listLabel,
+              })
             : entity === 'artists' && monitored
-              ? 'On your Watchlist. Click to remove this artist (files and wishlisted tracks stay as they are)'
+              ? t('library.page.monitorToggle.removeArtistHint', {
+                  defaultValue:
+                    'On your Watchlist. Click to remove this artist (files and wishlisted tracks stay as they are)',
+                })
               : entity === 'artists'
-                ? 'Add this artist to your Watchlist'
+                ? t('library.page.monitorToggle.addArtistHint', {
+                    defaultValue: 'Add this artist to your Watchlist',
+                  })
                 : kept
-                  ? "Kept. You have this song, so it isn't on your Wishlist. SoulSync gets it again if the file goes missing, and upgrades it only if its quality profile allows upgrades. Click to stop keeping it"
+                  ? t('library.page.monitorToggle.keptHint', {
+                      defaultValue:
+                        "Kept. You have this song, so it isn't on your Wishlist. SoulSync gets it again if the file goes missing, and upgrades it only if its quality profile allows upgrades. Click to stop keeping it",
+                    })
                   : monitored && entity === 'albums'
-                    ? 'On your Wishlist. SoulSync gets the songs it is missing. Click to remove it'
+                    ? t('library.page.monitorToggle.removeAlbumHint', {
+                        defaultValue:
+                          'On your Wishlist. SoulSync gets the songs it is missing. Click to remove it',
+                      })
                     : monitored
-                      ? 'On your Wishlist. Click to remove it'
-                      : 'Add to your Wishlist. SoulSync gets it, then keeps it'
+                      ? t('library.page.monitorToggle.removeHint', {
+                          defaultValue: 'On your Wishlist. Click to remove it',
+                        })
+                      : t('library.page.monitorToggle.addHint', {
+                          defaultValue: 'Add to your Wishlist. SoulSync gets it, then keeps it',
+                        })
         }
         data-requires-write=""
         disabled={mutation.isPending || !canWrite}
@@ -971,10 +1060,15 @@ export function MonitorToggle({
           role="alert"
           title={mutationErrorMessage(
             mutation.error,
-            `Could not update your ${entity === 'artists' ? 'Watchlist' : 'Wishlist'}`,
+            t('library.page.monitorToggle.updateFailed', {
+              defaultValue: 'Could not update your {{list}}',
+              list: listLabel,
+            }),
           )}
         >
-          Update failed. Click to try again
+          {t('library.page.monitorToggle.updateFailedLabel', {
+            defaultValue: 'Update failed. Click to try again',
+          })}
         </span>
       ) : null}
     </span>
@@ -1134,6 +1228,7 @@ function EnhanceQualityButton({
   busy: boolean;
   onEnhance: (trackIds: number[], targetProfileId: number | null) => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const canWrite = useLibraryV2CanWrite();
   // #2173: enhancing searches and downloads; a profile that asks first
@@ -1147,10 +1242,15 @@ function EnhanceQualityButton({
     <>
       <ActionButton
         icon="quality"
-        label={`Enhance Quality (${tracks.length})`}
+        label={t('library.page.enhanceQualityButton.label', {
+          defaultValue: 'Enhance Quality ({{count}})',
+          count: tracks.length,
+        })}
         requiresWish
         requiresDownload="search"
-        title="Files below their quality profile — pick which to upgrade"
+        title={t('library.page.enhanceQualityButton.title', {
+          defaultValue: 'Files below their quality profile — pick which to upgrade',
+        })}
         busy={busy}
         onClick={() => setOpen(true)}
       />
@@ -1227,30 +1327,84 @@ function IconActionButton({
  */
 function refreshSummary(result: LibraryV2JobState['result']): string {
   const count = (key: string) => Number(result?.[key] ?? 0) || 0;
-  const parts = [`${count('scanned')} file${count('scanned') === 1 ? '' : 's'} scanned`];
+  const parts = [
+    i18nT('library.page.refreshSummary.filesScanned', {
+      count: count('scanned'),
+      defaultValue_one: '{{count}} file scanned',
+      defaultValue_other: '{{count}} files scanned',
+    }),
+  ];
   if (result?.metadata_issues != null)
     parts.push(
-      `${count('metadata_issues')} metadata issues`,
-      `${count('metadata_unknown')} incompletely checked`,
+      i18nT('library.page.refreshSummary.metadataIssues', {
+        defaultValue: '{{count}} metadata issues',
+        count: count('metadata_issues'),
+      }),
+      i18nT('library.page.refreshSummary.incompletelyChecked', {
+        defaultValue: '{{count}} incompletely checked',
+        count: count('metadata_unknown'),
+      }),
     );
-  if (count('path_repointed')) parts.push(`${count('path_repointed')} renamed file relinked`);
-  if (count('recovered')) parts.push(`${count('recovered')} back`);
-  if (count('missing_confirmed')) parts.push(`${count('missing_confirmed')} now missing`);
-  if (count('missing_suspected')) parts.push(`${count('missing_suspected')} unverified`);
+  if (count('path_repointed'))
+    parts.push(
+      i18nT('library.page.refreshSummary.renamedFileRelinked', {
+        defaultValue: '{{count}} renamed file relinked',
+        count: count('path_repointed'),
+      }),
+    );
+  if (count('recovered'))
+    parts.push(
+      i18nT('library.page.refreshSummary.recovered', {
+        defaultValue: '{{count}} back',
+        count: count('recovered'),
+      }),
+    );
+  if (count('missing_confirmed'))
+    parts.push(
+      i18nT('library.page.refreshSummary.nowMissing', {
+        defaultValue: '{{count}} now missing',
+        count: count('missing_confirmed'),
+      }),
+    );
+  if (count('missing_suspected'))
+    parts.push(
+      i18nT('library.page.refreshSummary.unverified', {
+        defaultValue: '{{count}} unverified',
+        count: count('missing_suspected'),
+      }),
+    );
   if (count('leftover_tracks_folded'))
     parts.push(
-      `${count('leftover_tracks_folded')} leftover row${count('leftover_tracks_folded') === 1 ? '' : 's'} with no file folded`,
+      i18nT('library.page.refreshSummary.leftoverFolded', {
+        count: count('leftover_tracks_folded'),
+        defaultValue_one: '{{count}} leftover row with no file folded',
+        defaultValue_other: '{{count}} leftover rows with no file folded',
+      }),
     );
   if (count('tracks_renumbered'))
     parts.push(
-      `${count('tracks_renumbered')} track number${count('tracks_renumbered') === 1 ? '' : 's'} fixed from the file`,
+      i18nT('library.page.refreshSummary.trackNumbersFixed', {
+        count: count('tracks_renumbered'),
+        defaultValue_one: '{{count}} track number fixed from the file',
+        defaultValue_other: '{{count}} track numbers fixed from the file',
+      }),
     );
   const drifting = count('path_drift') - count('path_repointed');
-  if (drifting > 0) parts.push(`${drifting} needing review in Stale Index Paths`);
-  return `Refresh & Scan: ${parts.join(', ')}.`;
+  if (drifting > 0)
+    parts.push(
+      i18nT('library.page.refreshSummary.needingReview', {
+        defaultValue: '{{count}} needing review in Stale Index Paths',
+        count: drifting,
+      }),
+    );
+  return i18nT('library.page.refreshSummary.result', {
+    defaultValue: 'Refresh & Scan: {{parts}}.',
+    parts: parts.join(', '),
+  });
 }
 
 export function ArtistRefreshButton({ artistId }: { artistId: number }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: async () => {
@@ -1271,18 +1425,28 @@ export function ArtistRefreshButton({ artistId }: { artistId: number }) {
         icon="refresh"
         label={
           mutation.isPending
-            ? 'Refreshing...'
+            ? t('library.page.artistRefreshButton.refreshing', { defaultValue: 'Refreshing...' })
             : mutation.isError
-              ? 'Retry Refresh & Scan'
-              : 'Refresh & Scan'
+              ? t('library.page.artistRefreshButton.retry', {
+                  defaultValue: 'Retry Refresh & Scan',
+                })
+              : t('library.page.artistRefreshButton.label', { defaultValue: 'Refresh & Scan' })
         }
-        title="Re-read files on disk: existence, audio quality and embedded tags. Provider metadata is unchanged."
+        title={t('library.page.artistRefreshButton.title', {
+          defaultValue:
+            'Re-read files on disk: existence, audio quality and embedded tags. Provider metadata is unchanged.',
+        })}
         busy={mutation.isPending}
         onClick={() => mutation.mutate()}
       />
       {mutation.isError ? (
         <span className={styles.toolbarMutationError} role="alert">
-          {mutationErrorMessage(mutation.error, 'Refresh & Scan failed')}
+          {mutationErrorMessage(
+            mutation.error,
+            t('library.page.artistRefreshButton.failed', {
+              defaultValue: 'Refresh & Scan failed',
+            }),
+          )}
         </span>
       ) : null}
     </span>
@@ -1314,6 +1478,7 @@ function ModalShell({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   return (
     <DialogFrame
       open
@@ -1322,7 +1487,12 @@ function ModalShell({
       }}
       className={`${styles.modal} ${styles.modalFramed} ${className ?? ''} ${wide ? styles.modalWorkspace : ''} ${detail ? styles.modalDetail : ''} ${match ? styles.modalMatch : ''} ${settings ? styles.modalSettings : ''}`}
     >
-      <DialogHeader title={title} closeLabel="Close" compact className={styles.dialogHead}>
+      <DialogHeader
+        title={title}
+        closeLabel={t('common.action.close', { defaultValue: 'Close' })}
+        compact
+        className={styles.dialogHead}
+      >
         {description ? <span className={styles.toolDescription}>{description}</span> : null}
       </DialogHeader>
       <div className={styles.modalContent}>{children}</div>
@@ -1340,10 +1510,22 @@ function matchChipClass(status: string): string {
 
 /** P2B-3: what the workers last heard, in words (3.6.1 said "not found") */
 export function matchStatusText(status: string): string {
-  if (status === 'not_found') return 'not found';
-  if (status === 'cleared') return 'cleared, match it by hand';
-  if (status === 'error') return 'lookup failed, will retry';
-  if (status === 'pending') return 'not tried yet';
+  if (status === 'not_found') {
+    return i18nT('library.page.matchStatus.notFound', { defaultValue: 'not found' });
+  }
+  if (status === 'cleared') {
+    return i18nT('library.page.matchStatus.cleared', {
+      defaultValue: 'cleared, match it by hand',
+    });
+  }
+  if (status === 'error') {
+    return i18nT('library.page.matchStatus.lookupFailed', {
+      defaultValue: 'lookup failed, will retry',
+    });
+  }
+  if (status === 'pending') {
+    return i18nT('library.page.matchStatus.notTried', { defaultValue: 'not tried yet' });
+  }
   return status;
 }
 
@@ -1353,8 +1535,20 @@ export function matchStatusText(status: string): string {
  *  printing "0 followers". */
 function formatMatchStat(result: { followers?: number; popularity?: number }): string | null {
   const parts: string[] = [];
-  if (result.followers) parts.push(`${formatCompactNumber(result.followers)} followers`);
-  if (result.popularity) parts.push(`${result.popularity} popularity`);
+  if (result.followers)
+    parts.push(
+      i18nT('library.page.matchStat.followers', {
+        defaultValue: '{{followers}} followers',
+        followers: formatCompactNumber(result.followers),
+      }),
+    );
+  if (result.popularity)
+    parts.push(
+      i18nT('library.page.matchStat.popularity', {
+        defaultValue: '{{count}} popularity',
+        count: result.popularity,
+      }),
+    );
   return parts.length ? parts.join(' · ') : null;
 }
 
@@ -1365,9 +1559,15 @@ function formatCompactNumber(value: number): string {
 }
 
 function matchOriginLabel(origin?: LibraryV2MatchService['match_origin']): string | null {
-  if (origin === 'manual') return 'Manual match';
-  if (origin === 'automatic') return 'Automatic match';
-  if (origin === 'legacy') return 'Legacy match';
+  if (origin === 'manual') {
+    return i18nT('library.page.matchOrigin.manual', { defaultValue: 'Manual match' });
+  }
+  if (origin === 'automatic') {
+    return i18nT('library.page.matchOrigin.automatic', { defaultValue: 'Automatic match' });
+  }
+  if (origin === 'legacy') {
+    return i18nT('library.page.matchOrigin.legacy', { defaultValue: 'Legacy match' });
+  }
   return null;
 }
 
@@ -1381,9 +1581,15 @@ const WATCHLIST_MATCH_PROVIDERS = new Set([
 ]);
 
 function MatchReleaseStrip({ albums }: { albums: LibraryV2MatchRelease[] }) {
+  const { t } = useTranslation();
   if (!albums.length) return null;
   return (
-    <div className={styles.matchReleaseStrip} aria-label="Albums from this artist match">
+    <div
+      className={styles.matchReleaseStrip}
+      aria-label={t('library.page.matchReleaseStrip.aria', {
+        defaultValue: 'Albums from this artist match',
+      })}
+    >
       {albums.map((album, index) => (
         <div key={album.id || `${album.title}-${index}`} className={styles.matchReleaseCard}>
           <Artwork src={album.image || ''} alt={album.title} className={styles.matchReleaseCover} />
@@ -1393,7 +1599,8 @@ function MatchReleaseStrip({ albums }: { albums: LibraryV2MatchRelease[] }) {
           <span className={styles.matchReleaseMeta}>
             {[album.album_type, formatReleaseDate(album.release_date)]
               .filter(Boolean)
-              .join(' · ') || 'Release'}
+              .join(' · ') ||
+              t('library.page.matchReleaseStrip.release', { defaultValue: 'Release' })}
           </span>
         </div>
       ))}
@@ -1410,6 +1617,7 @@ function MatchArtistReleaseContext({
   service: string;
   autoLoad: boolean;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(autoLoad);
   const provider = result.provider || service;
   const query = useQuery({
@@ -1429,21 +1637,45 @@ function MatchArtistReleaseContext({
   if (!open) {
     return (
       <button type="button" className={styles.matchReleaseToggle} onClick={() => setOpen(true)}>
-        Preview albums
+        {t('library.page.matchArtistReleaseContext.preview', { defaultValue: 'Preview albums' })}
       </button>
     );
   }
   if (query.isLoading) {
-    return <span className={styles.matchReleaseHint}>Loading album context…</span>;
+    return (
+      <span className={styles.matchReleaseHint}>
+        {t('library.page.matchArtistReleaseContext.loading', {
+          defaultValue: 'Loading album context…',
+        })}
+      </span>
+    );
   }
   if (query.isError) {
-    return <span className={styles.matchReleaseHint}>Album context unavailable right now.</span>;
+    return (
+      <span className={styles.matchReleaseHint}>
+        {t('library.page.matchArtistReleaseContext.unavailable', {
+          defaultValue: 'Album context unavailable right now.',
+        })}
+      </span>
+    );
   }
   if (query.data?.supported === false) {
-    return <span className={styles.matchReleaseHint}>This provider has no album preview.</span>;
+    return (
+      <span className={styles.matchReleaseHint}>
+        {t('library.page.matchArtistReleaseContext.noPreview', {
+          defaultValue: 'This provider has no album preview.',
+        })}
+      </span>
+    );
   }
   if (!query.data?.albums.length) {
-    return <span className={styles.matchReleaseHint}>No albums returned for this identity.</span>;
+    return (
+      <span className={styles.matchReleaseHint}>
+        {t('library.page.matchArtistReleaseContext.noAlbums', {
+          defaultValue: 'No albums returned for this identity.',
+        })}
+      </span>
+    );
   }
   return <MatchReleaseStrip albums={query.data.albums} />;
 }
@@ -1494,6 +1726,7 @@ export function MatchChips({
   artistReleases?: LibraryV2AlbumSummary[];
   watchlistRowId?: number;
 }) {
+  const { t } = useTranslation();
   const canWrite = useLibraryV2CanWrite();
   const prefsQuery = useQuery(libraryV2UiPreferencesQueryOptions());
   const [active, setActive] = useState<LibraryV2MatchService | null>(null);
@@ -1511,21 +1744,42 @@ export function MatchChips({
     <div className={abbreviated ? styles.trackMatchChips : styles.matchChips}>
       {visible.map((s) => {
         const details = [
-          s.external_id ? `id: ${s.external_id}` : 'no id',
-          s.last_attempted ? `last: ${s.last_attempted.slice(0, 16).replace('T', ' ')}` : null,
-          s.library_v2_entity_id != null ? 'click to (re)match' : null,
+          s.external_id
+            ? t('library.page.matchChips.id', { defaultValue: 'id: {{id}}', id: s.external_id })
+            : t('library.page.matchChips.noId', { defaultValue: 'no id' }),
+          s.last_attempted
+            ? t('library.page.matchChips.lastAttempted', {
+                defaultValue: 'last: {{at}}',
+                at: s.last_attempted.slice(0, 16).replace('T', ' '),
+              })
+            : null,
+          s.library_v2_entity_id != null
+            ? t('library.page.matchChips.clickToMatch', { defaultValue: 'click to (re)match' })
+            : null,
           matchOriginLabel(s.match_origin),
         ]
           .filter(Boolean)
           .join(' · ');
-        const tip = `${s.label}: ${matchStatusText(s.status)} (${details})`;
+        const tip = t('library.page.matchChips.tip', {
+          defaultValue: '{{label}}: {{status}} ({{details}})',
+          label: s.label,
+          status: matchStatusText(s.status),
+          details,
+        });
         return (
           <button
             key={s.service}
             type="button"
             className={`${styles.matchChip} ${abbreviated ? styles.trackMatchChip : ''} ${matchChipClass(s.status)}`}
             // review 4 R4-E-4: everyone reads why a chip says what it says
-            title={canWrite ? tip : `${tip}. Matching is the admin's`}
+            title={
+              canWrite
+                ? tip
+                : t('library.page.matchChips.adminOnly', {
+                    defaultValue: "{{tip}}. Matching is the admin's",
+                    tip,
+                  })
+            }
             data-requires-write=""
             disabled={!canWrite || s.library_v2_entity_id == null}
             onClick={() => {
@@ -1554,6 +1808,7 @@ export function MatchChips({
 /** iss28-01: compact effective Check summary. Human approval wins over the
  * raw AcoustID skip because it explains why the technical check was bypassed. */
 export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
+  const { t } = useTranslation();
   if (!file) return <span className={styles.muted}>—</span>;
   if (file.check_findings?.length)
     return (
@@ -1561,7 +1816,10 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
         className={styles.statusWarn}
         title={file.check_findings.map((f) => f.last_error || f.title).join('\n')}
       >
-        {file.check_findings.length} check issues
+        {t('library.page.trackCheckBadge.checkIssues', {
+          defaultValue: '{{count}} check issues',
+          count: file.check_findings.length,
+        })}
       </span>
     );
   const detail = file.pipeline_result?.acoustid_message;
@@ -1571,9 +1829,11 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
     return (
       <span
         className={`${styles.verificationBadge} ${styles.verificationUnverified}`}
-        title="The file is no longer on disk, so no check can run against it"
+        title={t('library.page.trackCheckBadge.missingTitle', {
+          defaultValue: 'The file is no longer on disk, so no check can run against it',
+        })}
       >
-        File missing
+        {t('library.page.trackCheckBadge.fileMissing', { defaultValue: 'File missing' })}
       </span>
     );
   }
@@ -1583,11 +1843,16 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
         className={`${styles.verificationBadge} ${styles.verificationHuman}`}
         title={
           detail
-            ? `Human verified; AcoustID detail: ${detail}`
-            : 'Human verified: this file was explicitly approved'
+            ? t('library.page.trackCheckBadge.humanVerifiedDetail', {
+                defaultValue: 'Human verified; AcoustID detail: {{detail}}',
+                detail,
+              })
+            : t('library.page.trackCheckBadge.humanVerifiedHint', {
+                defaultValue: 'Human verified: this file was explicitly approved',
+              })
         }
       >
-        Human verified
+        {t('library.page.trackCheckBadge.humanVerified', { defaultValue: 'Human verified' })}
       </span>
     );
   }
@@ -1597,11 +1862,16 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
         className={`${styles.verificationBadge} ${styles.verificationMismatch}`}
         title={
           detail
-            ? `AcoustID says this is a different recording: ${detail}`
-            : 'The audio fingerprint matches a different recording'
+            ? t('library.page.trackCheckBadge.mismatchDetail', {
+                defaultValue: 'AcoustID says this is a different recording: {{detail}}',
+                detail,
+              })
+            : t('library.page.trackCheckBadge.mismatchHint', {
+                defaultValue: 'The audio fingerprint matches a different recording',
+              })
         }
       >
-        Mismatch
+        {t('library.page.trackCheckBadge.mismatch', { defaultValue: 'Mismatch' })}
       </span>
     );
   }
@@ -1609,9 +1879,18 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
     return (
       <span
         className={`${styles.verificationBadge} ${styles.verificationVerified}`}
-        title={detail ? `AcoustID check passed: ${detail}` : 'AcoustID fingerprint check passed'}
+        title={
+          detail
+            ? t('library.page.trackCheckBadge.passedDetail', {
+                defaultValue: 'AcoustID check passed: {{detail}}',
+                detail,
+              })
+            : t('library.page.trackCheckBadge.passedHint', {
+                defaultValue: 'AcoustID fingerprint check passed',
+              })
+        }
       >
-        Verified
+        {t('library.page.trackCheckBadge.verified', { defaultValue: 'Verified' })}
       </span>
     );
   }
@@ -1624,9 +1903,18 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
     return (
       <span
         className={`${styles.verificationBadge} ${styles.verificationForced}`}
-        title={detail ? `Check skipped: ${detail}` : 'Check skipped by force/retry import'}
+        title={
+          detail
+            ? t('library.page.trackCheckBadge.skippedDetail', {
+                defaultValue: 'Check skipped: {{detail}}',
+                detail,
+              })
+            : t('library.page.trackCheckBadge.skippedHint', {
+                defaultValue: 'Check skipped by force/retry import',
+              })
+        }
       >
-        Skipped
+        {t('library.page.trackCheckBadge.skipped', { defaultValue: 'Skipped' })}
       </span>
     );
   }
@@ -1638,10 +1926,13 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
         className={`${styles.verificationBadge} ${styles.verificationHuman}`}
         title={
           detail ||
-          'AcoustID has no entry for this song. Its MusicBrainz recording and length match'
+          t('library.page.trackCheckBadge.matchedByIdHint', {
+            defaultValue:
+              'AcoustID has no entry for this song. Its MusicBrainz recording and length match',
+          })
         }
       >
-        Matched by ID
+        {t('library.page.trackCheckBadge.matchedById', { defaultValue: 'Matched by ID' })}
       </span>
     );
   }
@@ -1651,12 +1942,17 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
         className={`${styles.verificationBadge} ${styles.verificationUnverified}`}
         title={
           detail
-            ? `AcoustID could not confirm this file: ${detail}`
-            : 'AcoustID ran but found no confident match — a low fingerprint score, ' +
-              'an ambiguous cover/collab, or no match in its database'
+            ? t('library.page.trackCheckBadge.unverifiedDetail', {
+                defaultValue: 'AcoustID could not confirm this file: {{detail}}',
+                detail,
+              })
+            : t('library.page.trackCheckBadge.unverifiedHint', {
+                defaultValue:
+                  'AcoustID ran but found no confident match — a low fingerprint score, an ambiguous cover/collab, or no match in its database',
+              })
         }
       >
-        Unverified
+        {t('library.page.trackCheckBadge.unverified', { defaultValue: 'Unverified' })}
       </span>
     );
   }
@@ -1670,11 +1966,17 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
         className={`${styles.verificationBadge} ${styles.verificationVerified}`}
         title={
           detail
-            ? `Verified at import; AcoustID detail: ${detail}`
-            : 'Verified — no separate fingerprint verdict is recorded for this file'
+            ? t('library.page.trackCheckBadge.importVerifiedDetail', {
+                defaultValue: 'Verified at import; AcoustID detail: {{detail}}',
+                detail,
+              })
+            : t('library.page.trackCheckBadge.importVerifiedHint', {
+                defaultValue:
+                  'Verified — no separate fingerprint verdict is recorded for this file',
+              })
         }
       >
-        Verified
+        {t('library.page.trackCheckBadge.verified', { defaultValue: 'Verified' })}
       </span>
     );
   }
@@ -1682,17 +1984,28 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
     <span
       className={`${styles.verificationBadge} ${styles.verificationUnverified}`}
       title={
-        detail ? `Not scanned: ${detail}` : 'No completed AcoustID check is recorded for this file'
+        detail
+          ? t('library.page.trackCheckBadge.notScannedDetail', {
+              defaultValue: 'Not scanned: {{detail}}',
+              detail,
+            })
+          : t('library.page.trackCheckBadge.notScannedHint', {
+              defaultValue: 'No completed AcoustID check is recorded for this file',
+            })
       }
     >
-      Not scanned
+      {t('library.page.trackCheckBadge.notScanned', { defaultValue: 'Not scanned' })}
     </span>
   );
 }
 
 const QUALITY_FALLBACK_LABELS: Record<string, string> = {
-  downsample: 'Hi-Res downsampled',
-  lossy_copy: 'Lossy copy created',
+  downsample: i18nT('library.page.qualityFallback.downsample', {
+    defaultValue: 'Hi-Res downsampled',
+  }),
+  lossy_copy: i18nT('library.page.qualityFallback.lossyCopy', {
+    defaultValue: 'Lossy copy created',
+  }),
 };
 
 function ManualMatchModal({
@@ -1712,12 +2025,24 @@ function ManualMatchModal({
   watchlistRowId?: number;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const [query, setQuery] = useState(entityName);
+  const entityLabel =
+    entityType === 'artist'
+      ? t('library.page.manualMatch.entityArtist', { defaultValue: 'artist' })
+      : entityType === 'album'
+        ? t('library.page.manualMatch.entityAlbum', { defaultValue: 'album' })
+        : t('library.page.manualMatch.entityTrack', { defaultValue: 'track' });
   const search = useMutation({
     mutationFn: () => {
-      if (!canWrite) throw new Error('Library changes require the admin profile');
+      if (!canWrite)
+        throw new Error(
+          i18nT('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
       return searchLibraryV2MatchService({
         service: service.service,
         entity_type: entityType,
@@ -1727,7 +2052,12 @@ function ManualMatchModal({
   });
   const apply = useMutation({
     mutationFn: (result: LibraryV2MatchSearchResult) => {
-      if (!canWrite) throw new Error('Library changes require the admin profile');
+      if (!canWrite)
+        throw new Error(
+          i18nT('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
       const resultService = result.provider || service.service;
       return manualMatchLibraryV2Entity({
         entity_type: entityType,
@@ -1743,14 +2073,23 @@ function ManualMatchModal({
     },
     onSuccess: async (outcome) => {
       const note = announceWatchlistFollow({ updatedData: null, ...outcome }, service.service);
-      if (note) window.showToast?.(`Matched${note}`, 'success');
+      if (note)
+        window.showToast?.(
+          t('library.page.manualMatch.matched', { defaultValue: 'Matched{{note}}', note }),
+          'success',
+        );
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       onClose();
     },
   });
   const clear = useMutation({
     mutationFn: () => {
-      if (!canWrite) throw new Error('Library changes require the admin profile');
+      if (!canWrite)
+        throw new Error(
+          i18nT('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
       return clearLibraryV2EntityMatch({
         entity_type: entityType,
         library_v2_entity_id: service.library_v2_entity_id,
@@ -1780,7 +2119,15 @@ function ManualMatchModal({
     total_tracks: album.track_count,
   }));
   return (
-    <ModalShell title={`Match ${entityType} on ${service.label}`} match onClose={onClose}>
+    <ModalShell
+      title={t('library.page.manualMatch.title', {
+        defaultValue: 'Match {{entity}} on {{service}}',
+        entity: entityLabel,
+        service: service.label,
+      })}
+      match
+      onClose={onClose}
+    >
       {service.status === 'matched' && service.external_id ? (
         <section className={styles.currentMatchCard}>
           <Artwork
@@ -1790,7 +2137,10 @@ function ManualMatchModal({
           />
           <div className={styles.currentMatchBody}>
             <div className={styles.currentMatchEyebrow}>
-              Current {service.label} identity
+              {t('library.page.manualMatch.currentIdentity', {
+                defaultValue: 'Current {{service}} identity',
+                service: service.label,
+              })}
               {matchOriginLabel(service.match_origin) ? (
                 <span className={styles.matchProvenancePill} data-origin={service.match_origin}>
                   {matchOriginLabel(service.match_origin)}
@@ -1801,11 +2151,13 @@ function ManualMatchModal({
             <button
               type="button"
               className={styles.matchIdButton}
-              title="Copy provider ID"
+              title={t('library.page.manualMatch.copyProviderId', {
+                defaultValue: 'Copy provider ID',
+              })}
               onClick={() => void navigator.clipboard?.writeText(service.external_id || '')}
             >
               {service.external_id}
-              <span>Copy</span>
+              <span>{t('library.page.manualMatch.copy', { defaultValue: 'Copy' })}</span>
             </button>
             {currentUrl ? (
               <a
@@ -1813,14 +2165,25 @@ function ManualMatchModal({
                 href={currentUrl}
                 target="_blank"
                 rel="noreferrer noopener"
-                aria-label={`Open this ${entityType} on ${service.label}`}
+                aria-label={t('library.page.manualMatch.openAria', {
+                  defaultValue: 'Open this {{entity}} on {{service}}',
+                  entity: entityLabel,
+                  service: service.label,
+                })}
               >
-                Open on {service.label}
+                {t('library.page.manualMatch.openOn', {
+                  defaultValue: 'Open on {{service}}',
+                  service: service.label,
+                })}
               </a>
             ) : null}
             {entityType === 'artist' && currentReleases.length ? (
               <div className={styles.currentMatchReleases}>
-                <span>Library release context</span>
+                <span>
+                  {t('library.page.manualMatch.releaseContext', {
+                    defaultValue: 'Library release context',
+                  })}
+                </span>
                 <MatchReleaseStrip albums={currentReleases} />
               </div>
             ) : null}
@@ -1831,21 +2194,39 @@ function ManualMatchModal({
             data-requires-write=""
             disabled={clear.isPending || !canWrite}
             onClick={() => {
-              if (window.confirm(`Clear the current ${service.label} match?`)) clear.mutate();
+              if (
+                window.confirm(
+                  t('library.page.manualMatch.clearConfirm', {
+                    defaultValue: 'Clear the current {{service}} match?',
+                    service: service.label,
+                  }),
+                )
+              )
+                clear.mutate();
             }}
           >
-            {clear.isPending ? 'Clearing…' : 'Clear match'}
+            {clear.isPending
+              ? t('library.page.manualMatch.clearing', { defaultValue: 'Clearing…' })
+              : t('library.page.manualMatch.clearMatch', { defaultValue: 'Clear match' })}
           </button>
         </section>
       ) : (
-        <div className={styles.matchNoCurrent}>No current {service.label} identity is linked.</div>
+        <div className={styles.matchNoCurrent}>
+          {t('library.page.manualMatch.noCurrent', {
+            defaultValue: 'No current {{service}} identity is linked.',
+            service: service.label,
+          })}
+        </div>
       )}
       <div className={styles.matchSearchRow}>
         <input
           className={styles.searchInput}
           value={query}
           disabled={apply.isPending}
-          placeholder={`Search ${service.label}…`}
+          placeholder={t('library.page.manualMatch.searchPlaceholder', {
+            defaultValue: 'Search {{service}}…',
+            service: service.label,
+          })}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && canWrite) search.mutate();
@@ -1860,27 +2241,42 @@ function ManualMatchModal({
             if (canWrite) search.mutate();
           }}
         >
-          {search.isPending ? 'Searching…' : 'Search'}
+          {search.isPending
+            ? t('library.page.manualMatch.searching', { defaultValue: 'Searching…' })
+            : t('common.action.search', { defaultValue: 'Search' })}
         </button>
       </div>
       {search.isError ? (
         <div className={styles.searchError}>
-          {mutationErrorMessage(search.error, 'Provider search failed')}
+          {mutationErrorMessage(
+            search.error,
+            t('library.page.manualMatch.searchFailed', { defaultValue: 'Provider search failed' }),
+          )}
         </div>
       ) : null}
       {apply.isError ? (
         <div className={styles.searchError}>
-          {mutationErrorMessage(apply.error, 'Manual match failed')}
+          {mutationErrorMessage(
+            apply.error,
+            t('library.page.manualMatch.matchFailed', { defaultValue: 'Manual match failed' }),
+          )}
         </div>
       ) : null}
       {clear.isError ? (
         <div className={styles.searchError}>
-          {mutationErrorMessage(clear.error, 'Clear match failed')}
+          {mutationErrorMessage(
+            clear.error,
+            t('library.page.manualMatch.clearFailed', { defaultValue: 'Clear match failed' }),
+          )}
         </div>
       ) : null}
       <div className={styles.matchResults}>
         {search.isSuccess && results.length === 0 ? (
-          <div className={styles.inlineLoading}>No results — try a different search.</div>
+          <div className={styles.inlineLoading}>
+            {t('library.page.manualMatch.noResults', {
+              defaultValue: 'No results — try a different search.',
+            })}
+          </div>
         ) : null}
         {results.map((r, index) => {
           const resultProvider = r.provider || service.service;
@@ -1894,14 +2290,20 @@ function ManualMatchModal({
             >
               <Artwork
                 src={r.image || ''}
-                alt={r.name || 'Unknown'}
+                alt={r.name || t('library.page.manualMatch.unknown', { defaultValue: 'Unknown' })}
                 className={`${styles.matchResultImage} ${entityType === 'artist' ? styles.matchArtistImage : ''}`}
               />
               <div className={styles.matchResultInfo}>
                 <span className={styles.matchResultHeading}>
-                  <span className={styles.matchResultName}>{r.name || 'Unknown'}</span>
+                  <span className={styles.matchResultName}>
+                    {r.name || t('library.page.manualMatch.unknown', { defaultValue: 'Unknown' })}
+                  </span>
                   <span className={styles.matchProviderPill}>{resultProvider}</span>
-                  {isCurrent ? <span className={styles.matchCurrentPill}>Current</span> : null}
+                  {isCurrent ? (
+                    <span className={styles.matchCurrentPill}>
+                      {t('library.page.manualMatch.current', { defaultValue: 'Current' })}
+                    </span>
+                  ) : null}
                 </span>
                 {r.extra ? <span className={styles.matchResultExtra}>{r.extra}</span> : null}
                 {formatMatchStat(r) ? (
@@ -1910,10 +2312,15 @@ function ManualMatchModal({
                 <button
                   type="button"
                   className={styles.matchResultId}
-                  title="Copy provider ID"
+                  title={t('library.page.manualMatch.copyProviderId', {
+                    defaultValue: 'Copy provider ID',
+                  })}
                   onClick={() => void navigator.clipboard?.writeText(r.id)}
                 >
-                  ID: {r.id}
+                  {t('library.page.manualMatch.id', {
+                    defaultValue: 'ID: {{id}}',
+                    id: r.id,
+                  })}
                 </button>
                 {entityType === 'artist' ? (
                   <MatchArtistReleaseContext
@@ -1930,7 +2337,13 @@ function ManualMatchModal({
                 disabled={apply.isPending || isCurrent || !canWrite}
                 onClick={() => apply.mutate(r)}
               >
-                {isCurrent ? 'Current' : apply.isPending ? 'Matching…' : 'Use this match'}
+                {isCurrent
+                  ? t('library.page.manualMatch.current', { defaultValue: 'Current' })
+                  : apply.isPending
+                    ? t('library.page.manualMatch.matching', { defaultValue: 'Matching…' })
+                    : t('library.page.manualMatch.useThisMatch', {
+                        defaultValue: 'Use this match',
+                      })}
               </button>
             </div>
           );
@@ -1974,14 +2387,26 @@ function EnrichDropdown({
   align?: 'left' | 'right';
   submenu?: boolean;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const mutation = useMutation({
     mutationFn: async (service: string) => {
-      if (!canWrite) throw new Error('Library changes require the admin profile');
+      if (!canWrite)
+        throw new Error(
+          i18nT('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
       if (service === 'all') {
         const services = enrichServices(entity);
-        window.showToast?.(`Enriching ${entityName} from all services...`, 'info');
+        window.showToast?.(
+          t('library.page.enrichDropdown.enrichingAll', {
+            defaultValue: 'Enriching {{name}} from all services...',
+            name: entityName,
+          }),
+          'info',
+        );
         let resynced = false;
         // a failure per service was only logged, so a run where every one
         // refused still read as a green "nothing new" (review 5 W3-TL-2)
@@ -1992,32 +2417,79 @@ function EnrichDropdown({
             if (res.resynced) resynced = true;
           } catch (e) {
             console.error(`Bulk enrich failed for ${s.key}:`, e);
-            failed.push({ label: s.label, message: mutationErrorMessage(e, 'failed') });
+            failed.push({
+              label: s.label,
+              message: mutationErrorMessage(
+                e,
+                t('library.page.enrichDropdown.failed', { defaultValue: 'failed' }),
+              ),
+            });
           }
         }
         if (failed.length && failed.length === services.length) {
           const reasons = [...new Set(failed.map((f) => f.message))].join('; ');
-          throw new Error(`Enrichment failed on every service: ${reasons}`);
+          throw new Error(
+            t('library.page.enrichDropdown.allFailed', {
+              defaultValue: 'Enrichment failed on every service: {{reasons}}',
+              reasons,
+            }),
+          );
         }
         return { resynced, failed: failed.map((f) => f.label) };
       }
-      window.showToast?.(`Enriching ${entityName} from ${service}...`, 'info');
+      window.showToast?.(
+        t('library.page.enrichDropdown.enrichingOne', {
+          defaultValue: 'Enriching {{name}} from {{service}}...',
+          name: entityName,
+          service,
+        }),
+        'info',
+      );
       return enrichLibraryV2Entity(entity, entityId, service);
     },
     onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       const failed = 'failed' in data ? data.failed : [];
       if (failed.length) {
-        const done = data.resynced ? 'Enriched and refreshed' : 'Enriched (nothing new found)';
-        window.showToast?.(`${done}, but ${failed.join(', ')} failed.`, 'warning');
+        const done = data.resynced
+          ? t('library.page.enrichDropdown.enrichedRefreshed', {
+              defaultValue: 'Enriched and refreshed',
+            })
+          : t('library.page.enrichDropdown.enrichedNothingNew', {
+              defaultValue: 'Enriched (nothing new found)',
+            });
+        window.showToast?.(
+          t('library.page.enrichDropdown.partialFailed', {
+            defaultValue: '{{done}}, but {{failed}} failed.',
+            done,
+            failed: failed.join(', '),
+          }),
+          'warning',
+        );
       } else if (data?.resynced) {
-        window.showToast?.('Enriched and refreshed.', 'success');
+        window.showToast?.(
+          t('library.page.enrichDropdown.enrichedRefreshedToast', {
+            defaultValue: 'Enriched and refreshed.',
+          }),
+          'success',
+        );
       } else {
-        window.showToast?.('Enriched (nothing new found).', 'success');
+        window.showToast?.(
+          t('library.page.enrichDropdown.enrichedNothingNewToast', {
+            defaultValue: 'Enriched (nothing new found).',
+          }),
+          'success',
+        );
       }
     },
     onError: (error) => {
-      window.showToast?.(mutationErrorMessage(error, 'Enrichment failed'), 'error');
+      window.showToast?.(
+        mutationErrorMessage(
+          error,
+          t('library.page.enrichDropdown.enrichFailed', { defaultValue: 'Enrichment failed' }),
+        ),
+        'error',
+      );
     },
   });
 
@@ -2054,7 +2526,9 @@ function EnrichDropdown({
         }}
       >
         <SvgIcon name="refresh" />
-        <span className={styles.enrichDropdownLabel}>Enrich with all</span>
+        <span className={styles.enrichDropdownLabel}>
+          {t('library.page.enrichDropdown.enrichWithAll', { defaultValue: 'Enrich with all' })}
+        </span>
       </button>
       <div className={styles.enrichDivider} />
       {enrichServices(entity).map((s) => (
@@ -2125,13 +2599,19 @@ export function ArtistAliases({
   onPreviewRetag?: () => void;
   onPreviewRename?: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const [linking, setLinking] = useState<LibraryV2ArtistAliasMember | boolean>(false);
   const query = useQuery(libraryV2ArtistAliasesQueryOptions(artistId));
   const unlink = useMutation({
     mutationFn: (aliasId: number) => {
-      if (!canWrite) throw new Error('Library changes require the admin profile');
+      if (!canWrite)
+        throw new Error(
+          i18nT('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
       return unlinkLibraryV2ArtistAlias(aliasId);
     },
     onSuccess: async () => {
@@ -2145,17 +2625,29 @@ export function ArtistAliases({
         <span
           key={m.id}
           className={styles.aliasChip}
-          title={m.music_moved ? `Music under ${m.name} is filed as ${artistName}` : undefined}
+          title={
+            m.music_moved
+              ? t('library.page.artistAliases.musicFiledAs', {
+                  defaultValue: 'Music under {{alias}} is filed as {{artist}}',
+                  alias: m.name,
+                  artist: artistName,
+                })
+              : undefined
+          }
         >
           {m.name}
           {canWrite && !m.music_moved ? (
             <button
               type="button"
               className={styles.aliasChipRemove}
-              title={`Move the music of ${m.name} to ${artistName}`}
+              title={t('library.page.artistAliases.moveMusicTitle', {
+                defaultValue: 'Move the music of {{alias}} to {{artist}}',
+                alias: m.name,
+                artist: artistName,
+              })}
               onClick={() => setLinking(m)}
             >
-              Move music
+              {t('library.page.artistAliases.moveMusic', { defaultValue: 'Move music' })}
             </button>
           ) : null}
           {canWrite ? (
@@ -2164,8 +2656,15 @@ export function ArtistAliases({
               className={styles.aliasChipRemove}
               title={
                 m.music_moved
-                  ? `Unlink ${m.name} (it becomes a standalone artist again, with its albums)`
-                  : `Unlink ${m.name} (it becomes a standalone artist again)`
+                  ? t('library.page.artistAliases.unlinkWithAlbums', {
+                      defaultValue:
+                        'Unlink {{alias}} (it becomes a standalone artist again, with its albums)',
+                      alias: m.name,
+                    })
+                  : t('library.page.artistAliases.unlink', {
+                      defaultValue: 'Unlink {{alias}} (it becomes a standalone artist again)',
+                      alias: m.name,
+                    })
               }
               disabled={unlink.isPending}
               onClick={() => unlink.mutate(m.id)}
@@ -2177,7 +2676,12 @@ export function ArtistAliases({
       ))}
       {unlink.isError ? (
         <span className={styles.mutationError} role="alert">
-          <span>{mutationErrorMessage(unlink.error, 'Unlink failed')}</span>
+          <span>
+            {mutationErrorMessage(
+              unlink.error,
+              t('library.page.artistAliases.unlinkFailed', { defaultValue: 'Unlink failed' }),
+            )}
+          </span>
           <button
             type="button"
             className={styles.inlineRetry}
@@ -2187,7 +2691,7 @@ export function ArtistAliases({
               if (unlink.variables != null) unlink.mutate(unlink.variables);
             }}
           >
-            Retry
+            {t('common.action.retry', { defaultValue: 'Retry' })}
           </button>
         </span>
       ) : null}
@@ -2196,10 +2700,13 @@ export function ArtistAliases({
         <button
           type="button"
           className={styles.aliasLinkButton}
-          title="Link another artist row in your library as an alias of this one (same real artist, different provider identity)"
+          title={t('library.page.artistAliases.linkTitle', {
+            defaultValue:
+              'Link another artist row in your library as an alias of this one (same real artist, different provider identity)',
+          })}
           onClick={() => setLinking(true)}
         >
-          + Link alias
+          {t('library.page.artistAliases.linkAlias', { defaultValue: '+ Link alias' })}
         </button>
       ) : null}
       {linking ? (
@@ -2236,6 +2743,7 @@ function LinkArtistAliasModal({
   onPreviewRename?: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const [query, setQuery] = useState('');
@@ -2250,7 +2758,12 @@ function LinkArtistAliasModal({
   // has aliases of its own".
   const link = useMutation({
     mutationFn: (alias: { id: number; name: string }) => {
-      if (!canWrite) throw new Error('Library changes require the admin profile');
+      if (!canWrite)
+        throw new Error(
+          i18nT('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
       return linkLibraryV2ArtistAlias(alias.id, artistId, moveMusic);
     },
     onSuccess: async (albums, alias) => {
@@ -2266,32 +2779,53 @@ function LinkArtistAliasModal({
       open?.();
     };
     return (
-      <ModalShell title={`${moved.name} is now ${artistName}`} onClose={onClose}>
+      <ModalShell
+        title={t('library.page.linkAliasModal.movedTitle', {
+          defaultValue: '{{alias}} is now {{artist}}',
+          alias: moved.name,
+          artist: artistName,
+        })}
+        onClose={onClose}
+      >
         <p>
           {moved.albums > 0
-            ? `${moved.albums} ${moved.albums === 1 ? 'album' : 'albums'} moved here. `
-            : 'There were no albums to move. '}
-          New downloads and imports under {moved.name} are filed as {artistName} from now on.
+            ? t('library.page.linkAliasModal.albumsMoved', {
+                count: moved.albums,
+                defaultValue_one: '{{count}} album moved here. ',
+                defaultValue_other: '{{count}} albums moved here. ',
+              })
+            : t('library.page.linkAliasModal.noAlbumsMoved', {
+                defaultValue: 'There were no albums to move. ',
+              })}
+          {t('library.page.linkAliasModal.futureImports', {
+            defaultValue:
+              'New downloads and imports under {{alias}} are filed as {{artist}} from now on.',
+            alias: moved.name,
+            artist: artistName,
+          })}
         </p>
         {moved.albums > 0 ? (
           <p className={styles.aliasNextStep}>
-            The files still say {moved.name} in their tags and folders. Preview what would change
-            before anything is written.
+            {t('library.page.linkAliasModal.filesStillSay', {
+              defaultValue:
+                'The files still say {{alias}} in their tags and folders. Preview what would change before anything is written.',
+              alias: moved.name,
+            })}
           </p>
         ) : null}
         <div className={styles.modalActions}>
           {moved.albums > 0 && onPreviewRename ? (
             <button type="button" className={styles.btnGhost} onClick={next(onPreviewRename)}>
-              Preview folders
+              {t('library.page.linkAliasModal.previewFolders', { defaultValue: 'Preview folders' })}
             </button>
           ) : null}
           {moved.albums > 0 && onPreviewRetag ? (
             <button type="button" className={styles.btnGhost} onClick={next(onPreviewRetag)}>
-              Preview tags
+              {t('library.page.linkAliasModal.previewTags', { defaultValue: 'Preview tags' })}
             </button>
           ) : null}
           <button type="button" className={styles.btnPrimary} onClick={onClose}>
-            Done
+            {t('library.page.linkAliasModal.done', { defaultValue: 'Done' })}
           </button>
         </div>
       </ModalShell>
@@ -2299,19 +2833,32 @@ function LinkArtistAliasModal({
   }
   if (linked) {
     return (
-      <ModalShell title={`Move the music of ${linked.name}?`} onClose={onClose}>
+      <ModalShell
+        title={t('library.page.linkAliasModal.moveTitle', {
+          defaultValue: 'Move the music of {{alias}}?',
+          alias: linked.name,
+        })}
+        onClose={onClose}
+      >
         <p>
-          Its albums become {artistName}’s, and so does everything that comes in under {linked.name}{' '}
-          from now on. No file is changed yet, and unlinking brings the albums back.
+          {t('library.page.linkAliasModal.moveBody', {
+            defaultValue:
+              'Its albums become {{artist}}’s, and so does everything that comes in under {{alias}} from now on. No file is changed yet, and unlinking brings the albums back.',
+            artist: artistName,
+            alias: linked.name,
+          })}
         </p>
         {link.isError ? (
           <div className={styles.searchError}>
-            {mutationErrorMessage(link.error, 'Move failed')}
+            {mutationErrorMessage(
+              link.error,
+              t('library.page.linkAliasModal.moveFailed', { defaultValue: 'Move failed' }),
+            )}
           </div>
         ) : null}
         <div className={styles.modalActions}>
           <button type="button" className={styles.btnGhost} onClick={onClose}>
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="button"
@@ -2320,15 +2867,29 @@ function LinkArtistAliasModal({
             disabled={link.isPending || !canWrite}
             onClick={() => link.mutate(linked)}
           >
-            {link.isPending ? 'Moving…' : 'Move music'}
+            {link.isPending
+              ? t('library.page.linkAliasModal.moving', { defaultValue: 'Moving…' })
+              : t('library.page.artistAliases.moveMusic', { defaultValue: 'Move music' })}
           </button>
         </div>
       </ModalShell>
     );
   }
   return (
-    <ModalShell title={`Link an alias of ${artistName}`} onClose={onClose}>
-      <div className={styles.aliasModes} role="radiogroup" aria-label="What happens to its music">
+    <ModalShell
+      title={t('library.page.linkAliasModal.linkTitle', {
+        defaultValue: 'Link an alias of {{artist}}',
+        artist: artistName,
+      })}
+      onClose={onClose}
+    >
+      <div
+        className={styles.aliasModes}
+        role="radiogroup"
+        aria-label={t('library.page.linkAliasModal.musicModeAria', {
+          defaultValue: 'What happens to its music',
+        })}
+      >
         <label
           className={`${styles.fileRemovalChoice} ${moveMusic ? '' : styles.fileRemovalChoiceActive}`}
         >
@@ -2340,8 +2901,16 @@ function LinkArtistAliasModal({
             onChange={() => setMoveMusic(false)}
           />
           <span>
-            <strong>Only show them together</strong>
-            <small>Both names keep their own albums, folders and tags.</small>
+            <strong>
+              {t('library.page.linkAliasModal.onlyShowTogether', {
+                defaultValue: 'Only show them together',
+              })}
+            </strong>
+            <small>
+              {t('library.page.linkAliasModal.onlyShowTogetherHint', {
+                defaultValue: 'Both names keep their own albums, folders and tags.',
+              })}
+            </small>
           </span>
         </label>
         <label
@@ -2355,10 +2924,15 @@ function LinkArtistAliasModal({
             onChange={() => setMoveMusic(true)}
           />
           <span>
-            <strong>Move the music here</strong>
+            <strong>
+              {t('library.page.linkAliasModal.moveHere', { defaultValue: 'Move the music here' })}
+            </strong>
             <small>
-              Its albums become {artistName}’s, and new music under that name is filed here too.
-              Unlinking brings the albums back.
+              {t('library.page.linkAliasModal.moveHereHint', {
+                defaultValue:
+                  'Its albums become {{artist}}’s, and new music under that name is filed here too. Unlinking brings the albums back.',
+                artist: artistName,
+              })}
             </small>
           </span>
         </label>
@@ -2368,7 +2942,9 @@ function LinkArtistAliasModal({
           className={styles.searchInput}
           value={query}
           disabled={link.isPending}
-          placeholder="Search your library for the other artist row…"
+          placeholder={t('library.page.linkAliasModal.searchPlaceholder', {
+            defaultValue: 'Search your library for the other artist row…',
+          })}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') search.mutate(query);
@@ -2380,26 +2956,42 @@ function LinkArtistAliasModal({
           disabled={search.isPending || !query.trim()}
           onClick={() => search.mutate(query)}
         >
-          {search.isPending ? 'Searching…' : 'Search'}
+          {search.isPending
+            ? t('library.page.manualMatch.searching', { defaultValue: 'Searching…' })
+            : t('common.action.search', { defaultValue: 'Search' })}
         </button>
       </div>
       {search.isError ? (
         <div className={styles.searchError}>
-          {mutationErrorMessage(search.error, 'Search failed')}
+          {mutationErrorMessage(
+            search.error,
+            t('library.page.linkAliasModal.searchFailed', { defaultValue: 'Search failed' }),
+          )}
         </div>
       ) : null}
       {link.isError ? (
-        <div className={styles.searchError}>{mutationErrorMessage(link.error, 'Link failed')}</div>
+        <div className={styles.searchError}>
+          {mutationErrorMessage(
+            link.error,
+            t('library.page.linkAliasModal.linkFailed', { defaultValue: 'Link failed' }),
+          )}
+        </div>
       ) : null}
       <div className={styles.matchResults}>
         {search.isSuccess && results.length === 0 ? (
-          <div className={styles.inlineLoading}>No matching artists in your library.</div>
+          <div className={styles.inlineLoading}>
+            {t('library.page.linkAliasModal.noArtists', {
+              defaultValue: 'No matching artists in your library.',
+            })}
+          </div>
         ) : null}
         {results.map((a) => (
           <div key={a.id} className={styles.matchResultRow}>
             <div className={styles.matchResultInfo}>
               <span className={styles.matchResultName}>{a.name}</span>
-              <span className={styles.matchResultId}>ID: {a.id}</span>
+              <span className={styles.matchResultId}>
+                {t('library.page.manualMatch.id', { defaultValue: 'ID: {{id}}', id: a.id })}
+              </span>
             </div>
             <button
               type="button"
@@ -2410,7 +3002,11 @@ function LinkArtistAliasModal({
                 if (canWrite) link.mutate(a);
               }}
             >
-              {link.isPending ? 'Linking…' : moveMusic ? 'Link and move' : 'Link'}
+              {link.isPending
+                ? t('library.page.linkAliasModal.linking', { defaultValue: 'Linking…' })
+                : moveMusic
+                  ? t('library.page.linkAliasModal.linkAndMove', { defaultValue: 'Link and move' })
+                  : t('library.page.linkAliasModal.link', { defaultValue: 'Link' })}
             </button>
           </div>
         ))}
@@ -2436,6 +3032,7 @@ export function ArtistSettingsModal({
   onPreviewRename?: () => void;
   onPreviewRetag?: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   // the watchlist part is the profile's own row: anyone who has the
@@ -2460,7 +3057,12 @@ export function ArtistSettingsModal({
 
   const save = useMutation({
     mutationFn: (value: LibraryV2ArtistSettings) => {
-      if (!canSaveWatchlist) throw new Error('Library changes require the admin profile');
+      if (!canSaveWatchlist)
+        throw new Error(
+          i18nT('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
       return updateLibraryV2ArtistSettings(artist.id, value);
     },
     onSuccess: async (response) => {
@@ -2481,11 +3083,22 @@ export function ArtistSettingsModal({
       const jobId = await bulkMonitorLibraryV2Releases(artist.id, scope, monitored);
       const error = await awaitBulkJob(queryClient, jobId);
       if (error) throw new Error(error);
-      setBulkMessage({ tone: 'ok', text: `${label} applied.` });
+      setBulkMessage({
+        tone: 'ok',
+        text: t('library.page.artistSettings.bulkApplied', {
+          defaultValue: '{{label}} applied.',
+          label,
+        }),
+      });
     } catch (caught) {
       setBulkMessage({
         tone: 'error',
-        text: mutationErrorMessage(caught, 'Could not update your Wishlist'),
+        text: mutationErrorMessage(
+          caught,
+          t('library.page.artistSettings.updateWishlistFailed', {
+            defaultValue: 'Could not update your Wishlist',
+          }),
+        ),
       });
     } finally {
       setBulkBusy(null);
@@ -2507,11 +3120,17 @@ export function ArtistSettingsModal({
 
   return (
     <LibraryToolDialog
-      title="Artist Settings"
+      title={t('library.page.artistSettings.title', { defaultValue: 'Artist Settings' })}
       description={
         artist.monitored
-          ? `${artist.name} · on your Watchlist`
-          : `${artist.name} · not on your Watchlist`
+          ? t('library.page.artistSettings.descOnWatchlist', {
+              defaultValue: '{{name}} · on your Watchlist',
+              name: artist.name,
+            })
+          : t('library.page.artistSettings.descNotOnWatchlist', {
+              defaultValue: '{{name}} · not on your Watchlist',
+              name: artist.name,
+            })
       }
       onClose={onClose}
       footer={
@@ -2519,21 +3138,34 @@ export function ArtistSettingsModal({
           <span className={styles.modalActionsText}>
             {save.isError ? (
               <span className={styles.mutationError} role="alert">
-                {mutationErrorMessage(save.error, 'Artist settings could not be saved')}
+                {mutationErrorMessage(
+                  save.error,
+                  t('library.page.artistSettings.saveFailed', {
+                    defaultValue: 'Artist settings could not be saved',
+                  }),
+                )}
               </span>
             ) : save.isSuccess ? (
               <span className={styles.mutationSuccess} role="status">
-                Watchlist Artist Settings saved.
+                {t('library.page.artistSettings.saved', {
+                  defaultValue: 'Watchlist Artist Settings saved.',
+                })}
               </span>
             ) : (
               <span className={styles.muted}>
-                Quality and audiobook filing apply at once
-                {watchlist ? '; future-release settings when saved.' : '.'}
+                {watchlist
+                  ? t('library.page.artistSettings.applyNoteFuture', {
+                      defaultValue:
+                        'Quality and audiobook filing apply at once; future-release settings when saved.',
+                    })
+                  : t('library.page.artistSettings.applyNotePlain', {
+                      defaultValue: 'Quality and audiobook filing apply at once.',
+                    })}
               </span>
             )}
           </span>
           <button type="button" className={styles.btnGhost} onClick={onClose}>
-            Close
+            {t('common.action.close', { defaultValue: 'Close' })}
           </button>
           {watchlist && canSaveWatchlist ? (
             <button
@@ -2544,7 +3176,11 @@ export function ArtistSettingsModal({
                 if (canSaveWatchlist) save.mutate(watchlist);
               }}
             >
-              {save.isPending ? 'Saving…' : 'Save future-release settings'}
+              {save.isPending
+                ? t('library.page.artistSettings.saving', { defaultValue: 'Saving…' })
+                : t('library.page.artistSettings.saveFuture', {
+                    defaultValue: 'Save future-release settings',
+                  })}
             </button>
           ) : null}
         </div>
@@ -2559,8 +3195,13 @@ export function ArtistSettingsModal({
         <div className={ls.split}>
           <div className={ls.stack}>
             <SettingsGroup
-              title="Quality profile"
-              hint="What this artist’s downloads and upgrades must meet. It does not add anything to the Wishlist."
+              title={t('library.page.artistSettings.qualityProfile', {
+                defaultValue: 'Quality profile',
+              })}
+              hint={t('library.page.artistSettings.qualityProfileHint', {
+                defaultValue:
+                  'What this artist’s downloads and upgrades must meet. It does not add anything to the Wishlist.',
+              })}
             >
               <fieldset className={ls.plain} disabled={!canWrite}>
                 <QualityProfilePicker
@@ -2576,48 +3217,129 @@ export function ArtistSettingsModal({
 
             {/* #2209: the future-release part is the Watchlist's */}
             {!canSaveWatchlist ? null : !artist.monitored ? (
-              <SettingsGroup title="Future releases">
+              <SettingsGroup
+                title={t('library.page.artistSettings.futureReleases', {
+                  defaultValue: 'Future releases',
+                })}
+              >
                 <div className={ls.empty}>
-                  Add the artist to {canWrite ? 'the' : 'your'} Watchlist: then new releases are
-                  discovered here, with release types, lookback and auto-download set in this
-                  dialog.
+                  {canWrite
+                    ? t('library.page.artistSettings.futureEmptyThe', {
+                        defaultValue:
+                          'Add the artist to the Watchlist: then new releases are discovered here, with release types, lookback and auto-download set in this dialog.',
+                      })
+                    : t('library.page.artistSettings.futureEmptyYour', {
+                        defaultValue:
+                          'Add the artist to your Watchlist: then new releases are discovered here, with release types, lookback and auto-download set in this dialog.',
+                      })}
                 </div>
               </SettingsGroup>
             ) : settingsQuery.isError ? (
               <div className={styles.mutationError} role="alert">
-                {mutationErrorMessage(settingsQuery.error, 'Artist settings could not be loaded')}
+                {mutationErrorMessage(
+                  settingsQuery.error,
+                  t('library.page.artistSettings.loadFailed', {
+                    defaultValue: 'Artist settings could not be loaded',
+                  }),
+                )}
               </div>
             ) : !watchlist ? (
-              <div className={styles.inlineLoading}>Loading Watchlist Artist Settings…</div>
+              <div className={styles.inlineLoading}>
+                {t('library.page.artistSettings.loading', {
+                  defaultValue: 'Loading Watchlist Artist Settings…',
+                })}
+              </div>
             ) : (
               <>
                 <SettingsGroup
-                  title="Future releases"
-                  hint="The Watchlist scanner’s settings: what is discovered, and whether new releases enter the download pipeline."
+                  title={t('library.page.artistSettings.futureReleases', {
+                    defaultValue: 'Future releases',
+                  })}
+                  hint={t('library.page.artistSettings.futureHint', {
+                    defaultValue:
+                      'The Watchlist scanner’s settings: what is discovered, and whether new releases enter the download pipeline.',
+                  })}
                 >
                   <div className={ls.rows}>
                     <SwitchRow
-                      label="Auto-download new releases"
-                      sub="Off means follow/discover only; releases are not added to Wanted."
+                      label={t('library.page.artistSettings.autoDownload', {
+                        defaultValue: 'Auto-download new releases',
+                      })}
+                      sub={t('library.page.artistSettings.autoDownloadHint', {
+                        defaultValue:
+                          'Off means follow/discover only; releases are not added to Wanted.',
+                      })}
                       checked={watchlist.auto_download}
                       onChange={(checked) => setBoolean('auto_download', checked)}
                     />
                   </div>
                   <fieldset className={ls.group}>
-                    <legend className={ls.groupHint}>Release types</legend>
+                    <legend className={ls.groupHint}>
+                      {t('library.page.artistSettings.releaseTypes', {
+                        defaultValue: 'Release types',
+                      })}
+                    </legend>
                     <div className={ls.chips}>
                       {(
                         [
-                          ['include_albums', 'Albums'],
-                          ['include_eps', 'EPs'],
-                          ['include_singles', 'Singles'],
-                          ['include_live', 'Live albums'],
-                          ['include_live_tracks', 'Live tracks'],
-                          ['include_remixes', 'Remixes'],
-                          ['include_acoustic', 'Acoustic'],
-                          ['include_compilations', 'Compilations'],
-                          ['include_instrumentals', 'Instrumentals'],
-                          ['include_other_artists', 'Other artists'],
+                          [
+                            'include_albums',
+                            t('library.page.artistSettings.typeAlbums', {
+                              defaultValue: 'Albums',
+                            }),
+                          ],
+                          [
+                            'include_eps',
+                            t('library.page.artistSettings.typeEps', { defaultValue: 'EPs' }),
+                          ],
+                          [
+                            'include_singles',
+                            t('library.page.artistSettings.typeSingles', {
+                              defaultValue: 'Singles',
+                            }),
+                          ],
+                          [
+                            'include_live',
+                            t('library.page.artistSettings.typeLiveAlbums', {
+                              defaultValue: 'Live albums',
+                            }),
+                          ],
+                          [
+                            'include_live_tracks',
+                            t('library.page.artistSettings.typeLiveTracks', {
+                              defaultValue: 'Live tracks',
+                            }),
+                          ],
+                          [
+                            'include_remixes',
+                            t('library.page.artistSettings.typeRemixes', {
+                              defaultValue: 'Remixes',
+                            }),
+                          ],
+                          [
+                            'include_acoustic',
+                            t('library.page.artistSettings.typeAcoustic', {
+                              defaultValue: 'Acoustic',
+                            }),
+                          ],
+                          [
+                            'include_compilations',
+                            t('library.page.artistSettings.typeCompilations', {
+                              defaultValue: 'Compilations',
+                            }),
+                          ],
+                          [
+                            'include_instrumentals',
+                            t('library.page.artistSettings.typeInstrumentals', {
+                              defaultValue: 'Instrumentals',
+                            }),
+                          ],
+                          [
+                            'include_other_artists',
+                            t('library.page.artistSettings.typeOtherArtists', {
+                              defaultValue: 'Other artists',
+                            }),
+                          ],
                         ] as const
                       ).map(([field, label]) => (
                         <ChipCheck
@@ -2630,20 +3352,34 @@ export function ArtistSettingsModal({
                     </div>
                   </fieldset>
                   <fieldset className={ls.group}>
-                    <legend className={ls.groupHint}>Release status</legend>
+                    <legend className={ls.groupHint}>
+                      {t('library.page.artistSettings.releaseStatus', {
+                        defaultValue: 'Release status',
+                      })}
+                    </legend>
                     <div className={ls.rows}>
                       <SwitchRow
-                        label="Use the library's statuses"
-                        sub={`Grabbing ${describeStatuses(
-                          ownStatuses ?? libraryStatuses,
-                        )}. Statuses come from MusicBrainz; a release without one always gets through.`}
+                        label={t('library.page.artistSettings.useLibraryStatuses', {
+                          defaultValue: "Use the library's statuses",
+                        })}
+                        sub={t('library.page.artistSettings.useLibraryStatusesHint', {
+                          defaultValue:
+                            'Grabbing {{statuses}}. Statuses come from MusicBrainz; a release without one always gets through.',
+                          statuses: describeStatuses(ownStatuses ?? libraryStatuses),
+                        })}
                         checked={ownStatuses === null}
                         onChange={(checked) =>
                           setOwnStatuses(checked ? null : [...libraryStatuses])
                         }
                       />
                     </div>
-                    <div className={ls.chips} role="group" aria-label="Release statuses">
+                    <div
+                      className={ls.chips}
+                      role="group"
+                      aria-label={t('library.page.artistSettings.releaseStatusesAria', {
+                        defaultValue: 'Release statuses',
+                      })}
+                    >
                       {RELEASE_STATUSES.map((status) => {
                         const shown = ownStatuses ?? libraryStatuses;
                         const on = shown.includes(status);
@@ -2664,7 +3400,11 @@ export function ArtistSettingsModal({
                   </fieldset>
                   <div className={ls.fields}>
                     <label className={ls.field}>
-                      <span>Discovery lookback</span>
+                      <span>
+                        {t('library.page.artistSettings.discoveryLookback', {
+                          defaultValue: 'Discovery lookback',
+                        })}
+                      </span>
                       <select
                         className={styles.select}
                         value={
@@ -2682,16 +3422,44 @@ export function ArtistSettingsModal({
                           )
                         }
                       >
-                        <option value="">Use global setting</option>
-                        <option value="0">From now on</option>
-                        <option value="7">Last 7 days</option>
-                        <option value="30">Last 30 days</option>
-                        <option value="90">Last 90 days</option>
-                        <option value="365">Last year</option>
+                        <option value="">
+                          {t('library.page.artistSettings.lookbackGlobal', {
+                            defaultValue: 'Use global setting',
+                          })}
+                        </option>
+                        <option value="0">
+                          {t('library.page.artistSettings.lookbackNow', {
+                            defaultValue: 'From now on',
+                          })}
+                        </option>
+                        <option value="7">
+                          {t('library.page.artistSettings.lookback7', {
+                            defaultValue: 'Last 7 days',
+                          })}
+                        </option>
+                        <option value="30">
+                          {t('library.page.artistSettings.lookback30', {
+                            defaultValue: 'Last 30 days',
+                          })}
+                        </option>
+                        <option value="90">
+                          {t('library.page.artistSettings.lookback90', {
+                            defaultValue: 'Last 90 days',
+                          })}
+                        </option>
+                        <option value="365">
+                          {t('library.page.artistSettings.lookbackYear', {
+                            defaultValue: 'Last year',
+                          })}
+                        </option>
                       </select>
                     </label>
                     <label className={ls.field}>
-                      <span>Preferred metadata provider</span>
+                      <span>
+                        {t('library.page.artistSettings.preferredProvider', {
+                          defaultValue: 'Preferred metadata provider',
+                        })}
+                      </span>
                       <select
                         className={styles.select}
                         value={watchlist.preferred_metadata_source ?? ''}
@@ -2707,7 +3475,9 @@ export function ArtistSettingsModal({
                         }
                       >
                         <option value="">
-                          App default
+                          {t('library.page.artistSettings.appDefault', {
+                            defaultValue: 'App default',
+                          })}
                           {settingsQuery.data?.global_metadata_source
                             ? ` (${settingsQuery.data.global_metadata_source})`
                             : ''}
@@ -2723,7 +3493,11 @@ export function ArtistSettingsModal({
                         library shares: the admin's (#2210) */}
                     {canWrite ? (
                       <label className={ls.field}>
-                        <span>Discography rule</span>
+                        <span>
+                          {t('library.page.artistSettings.discographyRule', {
+                            defaultValue: 'Discography rule',
+                          })}
+                        </span>
                         <select
                           className={styles.select}
                           value={watchlist.monitor_new_items}
@@ -2738,9 +3512,21 @@ export function ArtistSettingsModal({
                             )
                           }
                         >
-                          <option value="all">Add newly found releases to Wishlist</option>
-                          <option value="new">Only releases newer than the last sync</option>
-                          <option value="none">Don't add newly found releases to Wishlist</option>
+                          <option value="all">
+                            {t('library.page.artistSettings.ruleAll', {
+                              defaultValue: 'Add newly found releases to Wishlist',
+                            })}
+                          </option>
+                          <option value="new">
+                            {t('library.page.artistSettings.ruleNew', {
+                              defaultValue: 'Only releases newer than the last sync',
+                            })}
+                          </option>
+                          <option value="none">
+                            {t('library.page.artistSettings.ruleNone', {
+                              defaultValue: "Don't add newly found releases to Wishlist",
+                            })}
+                          </option>
                         </select>
                       </label>
                     ) : null}
@@ -2749,8 +3535,13 @@ export function ArtistSettingsModal({
 
                 {canWrite ? (
                   <SettingsGroup
-                    title="Existing releases and tracks"
-                    hint="Change Wanted for what the Library already shows. Applies at once; the Watchlist and the quality profile stay as they are."
+                    title={t('library.page.artistSettings.existingReleases', {
+                      defaultValue: 'Existing releases and tracks',
+                    })}
+                    hint={t('library.page.artistSettings.existingReleasesHint', {
+                      defaultValue:
+                        'Change Wanted for what the Library already shows. Applies at once; the Watchlist and the quality profile stay as they are.',
+                    })}
                   >
                     <div className={ls.chips}>
                       {(
@@ -2758,22 +3549,34 @@ export function ArtistSettingsModal({
                           [
                             'all',
                             true,
-                            'Add all existing releases to Wishlist',
-                            'Wishlist all',
+                            t('library.page.artistSettings.existingAddAllTitle', {
+                              defaultValue: 'Add all existing releases to Wishlist',
+                            }),
+                            t('library.page.artistSettings.wishlistAll', {
+                              defaultValue: 'Wishlist all',
+                            }),
                             '',
                           ],
                           [
                             'missing',
                             true,
-                            'Add missing releases to Wishlist',
-                            'Wishlist missing only',
+                            t('library.page.artistSettings.existingAddMissingTitle', {
+                              defaultValue: 'Add missing releases to Wishlist',
+                            }),
+                            t('library.page.artistSettings.wishlistMissing', {
+                              defaultValue: 'Wishlist missing only',
+                            }),
                             '',
                           ],
                           [
                             'all',
                             false,
-                            'Remove existing releases from Wishlist',
-                            'Remove all from Wishlist',
+                            t('library.page.artistSettings.existingRemoveAllTitle', {
+                              defaultValue: 'Remove existing releases from Wishlist',
+                            }),
+                            t('library.page.artistSettings.removeAllWishlist', {
+                              defaultValue: 'Remove all from Wishlist',
+                            }),
                             ls.capsuleDanger,
                           ],
                         ] as const
@@ -2787,7 +3590,11 @@ export function ArtistSettingsModal({
                           disabled={bulkBusy !== null || !canWrite}
                           onClick={() => void applyExistingReleaseStrategy(scope, monitored, label)}
                         >
-                          {bulkBusy === label ? 'Applying…' : text}
+                          {bulkBusy === label
+                            ? t('library.page.artistSettings.applying', {
+                                defaultValue: 'Applying…',
+                              })
+                            : text}
                         </button>
                       ))}
                     </div>
@@ -2840,6 +3647,7 @@ function ArtistSettingsHero({
   stats?: LibraryV2ArtistSettingsResponse['artist_stats'];
   watchlist: LibraryV2ArtistSettings | null;
 }) {
+  const { t } = useTranslation();
   const name = stats?.name || watchlist?.watchlist_name || artist.name;
   const genres = stats?.genres?.length ? stats.genres : artist.genres;
   const matchStat = stats ? formatMatchStat(stats) : null;
@@ -2865,7 +3673,13 @@ function ArtistSettingsHero({
           {matchStat ? <span className={ls.heroSub}>{matchStat}</span> : null}
         </div>
         <span className={`${ls.state} ${artist.monitored ? '' : ls.stateOff}`}>
-          {artist.monitored ? 'On your Watchlist' : 'Not on your Watchlist'}
+          {artist.monitored
+            ? t('library.page.artistSettingsHero.onWatchlist', {
+                defaultValue: 'On your Watchlist',
+              })
+            : t('library.page.artistSettingsHero.notOnWatchlist', {
+                defaultValue: 'Not on your Watchlist',
+              })}
         </span>
       </div>
       {providerIds.length > 0 ? (
@@ -2880,23 +3694,31 @@ function ArtistSettingsHero({
                 href={url}
                 target="_blank"
                 rel="noreferrer noopener"
-                title={`Open on ${provider}: ${id}`}
+                title={t('library.page.artistSettingsHero.openOn', {
+                  defaultValue: 'Open on {{provider}}: {{id}}',
+                  provider,
+                  id,
+                })}
               >
                 <strong>{provider}</strong>
                 <span>{id}</span>
-                <small>Open</small>
+                <small>{t('library.page.artistSettingsHero.open', { defaultValue: 'Open' })}</small>
               </a>
             ) : (
               <button
                 type="button"
                 key={provider}
                 className={ls.idChip}
-                title={`Copy ${provider} ID: ${id}`}
+                title={t('library.page.artistSettingsHero.copyId', {
+                  defaultValue: 'Copy {{provider}} ID: {{id}}',
+                  provider,
+                  id,
+                })}
                 onClick={() => void navigator.clipboard?.writeText(id)}
               >
                 <strong>{provider}</strong>
                 <span>{id}</span>
-                <small>Copy</small>
+                <small>{t('library.page.manualMatch.copy', { defaultValue: 'Copy' })}</small>
               </button>
             );
           })}
@@ -2915,13 +3737,28 @@ function ArtistSettingsIdentity({
   artist: LibraryV2ArtistDetail;
   watchlist: LibraryV2ArtistSettings | null;
 }) {
+  const { t } = useTranslation();
   // each release once: an album held twice is not two of the four shown
   const releases = releaseLeads([...artist.albums, ...(artist.eps ?? []), ...artist.singles]);
   return (
     <>
       <SettingsGroup
-        title={watchlist ? 'Watchlist identity' : 'Artist'}
-        hint={watchlist ? 'Linked to your Watchlist.' : 'Not on your Watchlist.'}
+        title={
+          watchlist
+            ? t('library.page.artistSettingsIdentity.watchlistIdentity', {
+                defaultValue: 'Watchlist identity',
+              })
+            : t('library.page.artistSettingsIdentity.artist', { defaultValue: 'Artist' })
+        }
+        hint={
+          watchlist
+            ? t('library.page.artistSettingsIdentity.linked', {
+                defaultValue: 'Linked to your Watchlist.',
+              })
+            : t('library.page.artistSettingsIdentity.notLinked', {
+                defaultValue: 'Not on your Watchlist.',
+              })
+        }
       >
         <ArtistMatchChips
           artist={artist}
@@ -2929,7 +3766,11 @@ function ArtistSettingsIdentity({
         />
       </SettingsGroup>
       {releases.length ? (
-        <SettingsGroup title="Releases in your Library">
+        <SettingsGroup
+          title={t('library.page.artistSettingsIdentity.releasesInLibrary', {
+            defaultValue: 'Releases in your Library',
+          })}
+        >
           <div className={ls.context}>
             <MatchReleaseStrip
               albums={releases.slice(0, 4).map((album) => ({
@@ -2948,18 +3789,31 @@ function ArtistSettingsIdentity({
   );
 }
 
-const HISTORY_CATEGORY_LABELS: Record<LibraryV2HistoryCategory, string> = {
-  grabbed: 'Grabbed',
-  imported: 'Imported',
-  failed: 'Failed',
-  quarantined: 'Quarantined',
-  blocklist: 'Blocklist',
-  moved: 'Moved',
-  deleted: 'Deleted',
-  override: 'Override',
-  maintenance: 'Maintenance',
-  info: 'Info',
-};
+function historyCategoryLabel(category: LibraryV2HistoryCategory): string {
+  switch (category) {
+    case 'grabbed':
+      return i18nT('library.page.history.categoryGrabbed', { defaultValue: 'Grabbed' });
+    case 'imported':
+      return i18nT('library.page.history.categoryImported', { defaultValue: 'Imported' });
+    case 'failed':
+      return i18nT('library.page.history.categoryFailed', { defaultValue: 'Failed' });
+    case 'quarantined':
+      return i18nT('library.page.history.categoryQuarantined', { defaultValue: 'Quarantined' });
+    case 'blocklist':
+      return i18nT('library.page.history.categoryBlocklist', { defaultValue: 'Blocklist' });
+    case 'moved':
+      return i18nT('library.page.history.categoryMoved', { defaultValue: 'Moved' });
+    case 'deleted':
+      return i18nT('library.page.history.categoryDeleted', { defaultValue: 'Deleted' });
+    case 'override':
+      return i18nT('library.page.history.categoryOverride', { defaultValue: 'Override' });
+    case 'maintenance':
+      return i18nT('library.page.history.categoryMaintenance', { defaultValue: 'Maintenance' });
+    case 'info':
+      return i18nT('library.page.history.categoryInfo', { defaultValue: 'Info' });
+  }
+  return category;
+}
 
 /** Merged pipeline history for one artist or album — grabs, imports,
  *  quarantine, catalog moves and physical deletes, not just raw downloads
@@ -2973,6 +3827,7 @@ export function HistoryModal({
   entityId: number;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const maxLimit = 500;
   const [byTrack, setByTrack] = useState(true);
   // a track's row needs its whole story, not the newest 50 events of the artist
@@ -2999,17 +3854,32 @@ export function HistoryModal({
   );
   return (
     <LibraryToolDialog
-      title="History"
+      title={t('library.page.history.title', { defaultValue: 'History' })}
       onClose={onClose}
-      description="One row per track: what it went through. Expand it for every retry and check."
+      description={t('library.page.history.description', {
+        defaultValue:
+          'One row per track: what it went through. Expand it for every retry and check.',
+      })}
       footer={
         <div className={styles.modalActions}>
           <span className={styles.previewQuiet}>
-            {rows.length} of {allRows.length} loaded events · Newest first · Local time
-            {allRows.length >= maxLimit ? ` · Latest ${maxLimit} events` : ''}
+            {t('library.page.history.summary', {
+              defaultValue: '{{shown}} of {{total}} loaded events · Newest first · Local time',
+              shown: rows.length,
+              total: allRows.length,
+            })}
+            {allRows.length >= maxLimit
+              ? ` · ${t('library.page.history.latest', {
+                  defaultValue: 'Latest {{limit}} events',
+                  limit: maxLimit,
+                })}`
+              : ''}
             {allRows.some((row) => row.status_basis === 'current_file') ? (
               <span className={styles.historyFootnote}>
-                Older checks show current file status; the original verdict was not recorded.
+                {t('library.page.history.olderChecksNote', {
+                  defaultValue:
+                    'Older checks show current file status; the original verdict was not recorded.',
+                })}
               </span>
             ) : null}
           </span>
@@ -3020,7 +3890,9 @@ export function HistoryModal({
               disabled={historyQuery.isFetching}
               onClick={() => setLimit((current) => Math.min(maxLimit, current + 50))}
             >
-              {historyQuery.isFetching ? 'Loading…' : 'Load older events'}
+              {historyQuery.isFetching
+                ? t('library.page.history.loading', { defaultValue: 'Loading…' })
+                : t('library.page.history.loadOlder', { defaultValue: 'Load older events' })}
             </button>
           ) : null}
         </div>
@@ -3029,48 +3901,67 @@ export function HistoryModal({
       <div className={styles.previewToolbar}>
         <input
           className={styles.searchInput}
-          aria-label="Search history"
-          placeholder="Search track, release, event or result…"
+          aria-label={t('library.page.history.searchAria', { defaultValue: 'Search history' })}
+          placeholder={t('library.page.history.searchPlaceholder', {
+            defaultValue: 'Search track, release, event or result…',
+          })}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
         <select
           className={styles.select}
-          aria-label="Filter history"
+          aria-label={t('library.page.history.filterAria', { defaultValue: 'Filter history' })}
           value={category}
           onChange={(e) => setCategory(e.target.value as LibraryV2HistoryCategory | 'all')}
         >
-          <option value="all">All events</option>
+          <option value="all">
+            {t('library.page.history.allEvents', { defaultValue: 'All events' })}
+          </option>
           {availableCategories.map((c) => (
             <option key={c} value={c}>
-              {HISTORY_CATEGORY_LABELS[c] ?? c}
+              {historyCategoryLabel(c)}
             </option>
           ))}
         </select>
         <label className={styles.checkOption}>
           <input type="checkbox" checked={byTrack} onChange={(e) => setByTrack(e.target.checked)} />
-          Group by track
+          {t('library.page.history.groupByTrack', { defaultValue: 'Group by track' })}
         </label>
       </div>
       <div className={styles.historyList}>
         {historyQuery.isLoading ? (
-          <div className={styles.inlineLoading}>Loading history…</div>
+          <div className={styles.inlineLoading}>
+            {t('library.page.history.loadingHistory', { defaultValue: 'Loading history…' })}
+          </div>
         ) : historyQuery.isError ? (
           <div role="alert" className={styles.searchError}>
-            {mutationErrorMessage(historyQuery.error, 'History could not be loaded.')}
+            {mutationErrorMessage(
+              historyQuery.error,
+              t('library.page.history.loadFailed', {
+                defaultValue: 'History could not be loaded.',
+              }),
+            )}
             <button
               type="button"
               className={styles.btnGhost}
               onClick={() => void historyQuery.refetch()}
             >
-              Try again
+              {t('library.page.queryFailure.tryAgain', { defaultValue: 'Try again' })}
             </button>
           </div>
         ) : rows.length === 0 ? (
           <div className={styles.inlineLoading}>
             {allRows.length
-              ? 'No events match these filters.'
-              : `No recorded history for this ${scope} yet.`}
+              ? t('library.page.history.noMatch', {
+                  defaultValue: 'No events match these filters.',
+                })
+              : scope === 'album'
+                ? t('library.page.history.emptyAlbum', {
+                    defaultValue: 'No recorded history for this album yet.',
+                  })
+                : t('library.page.history.emptyArtist', {
+                    defaultValue: 'No recorded history for this artist yet.',
+                  })}
           </div>
         ) : byTrack ? (
           <HistoryTree nodes={historyTree(rows)} />
@@ -3144,6 +4035,7 @@ interface AlbumDetailTarget extends EditableAlbumMetadata {
 type AlbumDetailTab = 'quality' | 'metadata';
 
 function AlbumDetailModal({ album, onClose }: { album: AlbumDetailTarget; onClose: () => void }) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<AlbumDetailTab>('quality');
   // #2316: a profile change keeps the window open (to go on to the metadata),
   // so the profile shown is the album's own, read fresh after each save
@@ -3163,15 +4055,17 @@ function AlbumDetailModal({ album, onClose }: { album: AlbumDetailTarget; onClos
       onClose={onClose}
     >
       <div className={styles.detailTabs}>
-        {(['quality', 'metadata'] as const).map((t) => (
+        {(['quality', 'metadata'] as const).map((tabId) => (
           <button
-            key={t}
+            key={tabId}
             type="button"
-            className={`${styles.detailTab} ${tab === t ? styles.detailTabActive : ''}`}
-            aria-pressed={tab === t}
-            onClick={() => setTab(t)}
+            className={`${styles.detailTab} ${tab === tabId ? styles.detailTabActive : ''}`}
+            aria-pressed={tab === tabId}
+            onClick={() => setTab(tabId)}
           >
-            {t === 'quality' ? 'Quality' : 'Metadata'}
+            {tabId === 'quality'
+              ? t('library.page.albumDetail.tabQuality', { defaultValue: 'Quality' })
+              : t('library.page.albumDetail.tabMetadata', { defaultValue: 'Metadata' })}
           </button>
         ))}
       </div>
@@ -3189,7 +4083,9 @@ function AlbumDetailModal({ album, onClose }: { album: AlbumDetailTarget; onClos
             />
             {savedNote ? (
               <p className={styles.muted} role="status">
-                Saved. The window stays open so you can check the metadata too.
+                {t('library.page.albumDetail.savedNote', {
+                  defaultValue: 'Saved. The window stays open so you can check the metadata too.',
+                })}
               </p>
             ) : null}
           </>
@@ -3200,14 +4096,23 @@ function AlbumDetailModal({ album, onClose }: { album: AlbumDetailTarget; onClos
           ) : (
             <ReadOnlyFields
               fields={[
-                ['Title', album.title],
-                ['Label', album.label],
-                ['Year', album.year],
-                ['Release date', album.release_date],
-                ['Release type', album.album_type],
-                ['Explicit', explicitText(album.explicit)],
-                ['Style', album.style],
-                ['Mood', album.mood],
+                [t('library.page.metadataForm.title', { defaultValue: 'Title' }), album.title],
+                [t('library.page.metadataForm.label', { defaultValue: 'Label' }), album.label],
+                [t('library.page.metadataForm.year', { defaultValue: 'Year' }), album.year],
+                [
+                  t('library.page.metadataForm.releaseDate', { defaultValue: 'Release date' }),
+                  album.release_date,
+                ],
+                [
+                  t('library.page.metadataForm.releaseType', { defaultValue: 'Release type' }),
+                  album.album_type,
+                ],
+                [
+                  t('library.page.metadataForm.explicit', { defaultValue: 'Explicit' }),
+                  explicitText(album.explicit),
+                ],
+                [t('library.page.metadataForm.style', { defaultValue: 'Style' }), album.style],
+                [t('library.page.metadataForm.mood', { defaultValue: 'Mood' }), album.mood],
               ]}
             />
           )
@@ -3218,7 +4123,11 @@ function AlbumDetailModal({ album, onClose }: { album: AlbumDetailTarget; onClos
 }
 
 function explicitText(value: boolean | null | undefined): string | null {
-  return value === true ? 'Explicit' : value === false ? 'Clean' : null;
+  return value === true
+    ? i18nT('library.page.metadataForm.explicit', { defaultValue: 'Explicit' })
+    : value === false
+      ? i18nT('library.page.metadataForm.clean', { defaultValue: 'Clean' })
+      : null;
 }
 
 /** #2210: a row's metadata for a profile that may not change it: the values
@@ -3228,6 +4137,7 @@ function ReadOnlyFields({
 }: {
   fields: ReadonlyArray<readonly [string, string | number | null | undefined]>;
 }) {
+  const { t } = useTranslation();
   return (
     <div className={styles.sourceInfoBody} data-testid="read-only-metadata">
       {fields.map(([label, value]) => (
@@ -3237,13 +4147,22 @@ function ReadOnlyFields({
           value={value === null || value === undefined || value === '' ? '—' : String(value)}
         />
       ))}
-      <p className={styles.muted}>Library changes are up to the admin.</p>
+      <p className={styles.muted}>
+        {t('library.page.readOnlyFields.adminNote', {
+          defaultValue: 'Library changes are up to the admin.',
+        })}
+      </p>
     </div>
   );
 }
 
 function pollOverrideWriteJob(jobId: string) {
-  window.showToast?.('Writing metadata changes to audio files in the background...', 'info');
+  window.showToast?.(
+    i18nT('library.page.overrideWrite.writing', {
+      defaultValue: 'Writing metadata changes to audio files in the background...',
+    }),
+    'info',
+  );
   let attempts = 0;
   const maxAttempts = 60;
   const timer = window.setInterval(() => {
@@ -3254,12 +4173,22 @@ function pollOverrideWriteJob(jobId: string) {
           window.clearInterval(timer);
           const count = job.applied_files ?? 0;
           window.showToast?.(
-            `Updated ${count} file${count === 1 ? '' : 's'}. Undo anytime from Retag.`,
+            i18nT('library.page.overrideWrite.updated', {
+              count,
+              defaultValue_one: 'Updated {{count}} file. Undo anytime from Retag.',
+              defaultValue_other: 'Updated {{count}} files. Undo anytime from Retag.',
+            }),
             'success',
           );
         } else if (job.status === 'failed') {
           window.clearInterval(timer);
-          window.showToast?.(job.error || 'Could not write metadata to audio files.', 'error');
+          window.showToast?.(
+            job.error ||
+              i18nT('library.page.overrideWrite.failed', {
+                defaultValue: 'Could not write metadata to audio files.',
+              }),
+            'error',
+          );
         } else if (attempts >= maxAttempts) {
           window.clearInterval(timer);
         }
@@ -3285,6 +4214,7 @@ function OverrideWriteOptions({
   onWriteToFiles: (next: boolean) => void;
   onAutoLock: (next: boolean) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className={styles.overrideWriteOptions}>
       <label htmlFor={`${idPrefix}-write-to-files`} className={styles.overrideWriteCheck}>
@@ -3299,7 +4229,11 @@ function OverrideWriteOptions({
             if (!next) onAutoLock(false);
           }}
         />
-        <span>Also write changes to audio files</span>
+        <span>
+          {t('library.page.overrideWriteOptions.writeToFiles', {
+            defaultValue: 'Also write changes to audio files',
+          })}
+        </span>
       </label>
       {writeToFiles ? (
         <>
@@ -3311,10 +4245,17 @@ function OverrideWriteOptions({
               disabled={disabled}
               onChange={(e) => onAutoLock(e.target.checked)}
             />
-            <span>Lock edited fields against automatic re-tagging</span>
+            <span>
+              {t('library.page.overrideWriteOptions.autoLock', {
+                defaultValue: 'Lock edited fields against automatic re-tagging',
+              })}
+            </span>
           </label>
           <p className={styles.overrideWriteHint}>
-            Writes run in the background and can be undone in one click from Retag.
+            {t('library.page.overrideWriteOptions.hint', {
+              defaultValue:
+                'Writes run in the background and can be undone in one click from Retag.',
+            })}
           </p>
         </>
       ) : null}
@@ -3350,7 +4291,11 @@ function useOverrideSave(
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       onSaved();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Edit failed');
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : i18nT('library.page.overrideWrite.saveFailed', { defaultValue: 'Edit failed' }),
+      );
       setBusy(false);
     }
   }
@@ -3395,9 +4340,12 @@ function ExplicitSelect({
   disabled: boolean;
   onChange: (value: '' | 'yes' | 'no') => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className={styles.editRow}>
-      <label htmlFor={id}>Explicit</label>
+      <label htmlFor={id}>
+        {t('library.page.metadataForm.explicit', { defaultValue: 'Explicit' })}
+      </label>
       <select
         id={id}
         className={styles.select}
@@ -3405,9 +4353,15 @@ function ExplicitSelect({
         disabled={disabled}
         onChange={(e) => onChange(e.target.value as '' | 'yes' | 'no')}
       >
-        <option value="">Unknown</option>
-        <option value="yes">Explicit</option>
-        <option value="no">Clean</option>
+        <option value="">
+          {t('library.page.metadataForm.unknown', { defaultValue: 'Unknown' })}
+        </option>
+        <option value="yes">
+          {t('library.page.metadataForm.explicit', { defaultValue: 'Explicit' })}
+        </option>
+        <option value="no">
+          {t('library.page.metadataForm.clean', { defaultValue: 'Clean' })}
+        </option>
       </select>
     </div>
   );
@@ -3420,6 +4374,7 @@ function AlbumMetadataForm({
   album: EditableAlbumMetadata;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation();
   const { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock } =
     useOverrideSave('release_group', album.id, onSaved);
   const [title, setTitle] = useState(album.title);
@@ -3470,7 +4425,7 @@ function AlbumMetadataForm({
     <div className={styles.metadataEditGrid}>
       <EditInput
         id="lib2-album-title"
-        label="Title"
+        label={t('library.page.metadataForm.title', { defaultValue: 'Title' })}
         width="half"
         value={title}
         disabled={busy}
@@ -3478,7 +4433,7 @@ function AlbumMetadataForm({
       />
       <EditInput
         id="lib2-album-label"
-        label="Label"
+        label={t('library.page.metadataForm.label', { defaultValue: 'Label' })}
         width="half"
         value={label}
         disabled={busy}
@@ -3486,7 +4441,7 @@ function AlbumMetadataForm({
       />
       <EditInput
         id="lib2-album-year"
-        label="Year"
+        label={t('library.page.metadataForm.year', { defaultValue: 'Year' })}
         type="number"
         min={0}
         max={9999}
@@ -3496,7 +4451,7 @@ function AlbumMetadataForm({
       />
       <EditInput
         id="lib2-album-release-date"
-        label="Release date"
+        label={t('library.page.metadataForm.releaseDate', { defaultValue: 'Release date' })}
         type="text"
         placeholder="YYYY-MM-DD"
         value={releaseDate}
@@ -3504,7 +4459,9 @@ function AlbumMetadataForm({
         onChange={setReleaseDate}
       />
       <div className={styles.editRow}>
-        <label htmlFor="lib2-album-type">Release type</label>
+        <label htmlFor="lib2-album-type">
+          {t('library.page.metadataForm.releaseType', { defaultValue: 'Release type' })}
+        </label>
         <select
           id="lib2-album-type"
           className={styles.select}
@@ -3512,9 +4469,9 @@ function AlbumMetadataForm({
           disabled={busy}
           onChange={(e) => setAlbumType(e.target.value as LibraryV2AlbumType)}
         >
-          {LIBRARY_V2_ALBUM_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {t.charAt(0).toUpperCase() + t.slice(1)}
+          {LIBRARY_V2_ALBUM_TYPES.map((typeValue) => (
+            <option key={typeValue} value={typeValue}>
+              {typeValue.charAt(0).toUpperCase() + typeValue.slice(1)}
             </option>
           ))}
         </select>
@@ -3527,7 +4484,7 @@ function AlbumMetadataForm({
       />
       <EditInput
         id="lib2-album-style"
-        label="Style"
+        label={t('library.page.metadataForm.style', { defaultValue: 'Style' })}
         width="half"
         value={style}
         disabled={busy}
@@ -3535,7 +4492,7 @@ function AlbumMetadataForm({
       />
       <EditInput
         id="lib2-album-mood"
-        label="Mood"
+        label={t('library.page.metadataForm.mood', { defaultValue: 'Mood' })}
         width="half"
         value={mood}
         disabled={busy}
@@ -3562,7 +4519,9 @@ function AlbumMetadataForm({
             disabled={busy}
             onClick={() => void save({}, resettable)}
           >
-            Restore provider values
+            {t('library.page.metadataForm.restoreProvider', {
+              defaultValue: 'Restore provider values',
+            })}
           </button>
         ) : null}
         <button
@@ -3577,7 +4536,9 @@ function AlbumMetadataForm({
           }
           onClick={() => void save(values)}
         >
-          {busy ? 'Saving…' : 'Save'}
+          {busy
+            ? t('library.page.artistSettings.saving', { defaultValue: 'Saving…' })
+            : t('common.action.save', { defaultValue: 'Save' })}
         </button>
       </div>
       <HolidayFlag entity="album" id={album.id} disabled={busy} />
@@ -3671,6 +4632,7 @@ export function AlbumOverflowMenu({
   /** the album's own page; left out on that page itself */
   onOpenPage?: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const router = useRouter();
   const copyLink = () => {
@@ -3678,8 +4640,20 @@ export function AlbumOverflowMenu({
     const url = new URL(href, window.location.origin).toString();
     void navigator.clipboard
       ?.writeText(url)
-      .then(() => window.showToast?.('Album link copied', 'success'))
-      .catch(() => window.showToast?.('Could not copy the link', 'error'));
+      .then(() =>
+        window.showToast?.(
+          t('library.page.albumOverflow.linkCopied', { defaultValue: 'Album link copied' }),
+          'success',
+        ),
+      )
+      .catch(() =>
+        window.showToast?.(
+          t('library.page.albumOverflow.copyLinkFailed', {
+            defaultValue: 'Could not copy the link',
+          }),
+          'error',
+        ),
+      );
   };
   const canWrite = useLibraryV2CanWrite();
   // tags and loudness touch files only: a profile may in a library of its own
@@ -3701,25 +4675,53 @@ export function AlbumOverflowMenu({
   const replaygain = useMutation({
     mutationFn: async () => {
       // own-library files are their owner's to analyze, like the menu says
-      if (!canTag) throw new Error('Library changes require the admin profile');
+      if (!canTag)
+        throw new Error(
+          i18nT('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
       const jobId = await startLibraryV2AlbumReplayGain(album.id);
       const jobError = await awaitBulkJob(queryClient, jobId);
       if (jobError) throw new Error(jobError);
     },
     onSuccess: () => {
-      window.showToast?.('Album ReplayGain analyzed and written.', 'success');
+      window.showToast?.(
+        t('library.page.albumOverflow.replayGainDone', {
+          defaultValue: 'Album ReplayGain analyzed and written.',
+        }),
+        'success',
+      );
     },
     onError: (error) => {
-      window.showToast?.(mutationErrorMessage(error, 'ReplayGain analysis failed'), 'error');
+      window.showToast?.(
+        mutationErrorMessage(
+          error,
+          t('library.page.albumOverflow.replayGainFailed', {
+            defaultValue: 'ReplayGain analysis failed',
+          }),
+        ),
+        'error',
+      );
     },
   });
 
   async function stopWantingMissing() {
     const ok = window.showConfirmDialog
       ? await window.showConfirmDialog({
-          title: 'Stop wanting the missing songs',
-          message: `The songs of ${album.title || 'this album'} you don't have come off your Wishlist and stay off: scans, new releases and the Watchlist leave them alone. Your files and the artist's Watchlist don't change. The album's heart wants them again.`,
-          confirmText: 'Stop wanting them',
+          title: t('library.page.albumOverflow.stopWantingTitle', {
+            defaultValue: 'Stop wanting the missing songs',
+          }),
+          message: t('library.page.albumOverflow.stopWantingMessage', {
+            defaultValue:
+              "The songs of {{album}} you don't have come off your Wishlist and stay off: scans, new releases and the Watchlist leave them alone. Your files and the artist's Watchlist don't change. The album's heart wants them again.",
+            album:
+              album.title ||
+              t('library.page.albumOverflow.thisAlbum', { defaultValue: 'this album' }),
+          }),
+          confirmText: t('library.page.albumOverflow.stopWantingConfirm', {
+            defaultValue: 'Stop wanting them',
+          }),
         })
       : false;
     if (!ok) return;
@@ -3728,12 +4730,26 @@ export function AlbumOverflowMenu({
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       window.showToast?.(
         n
-          ? `${n} song${n === 1 ? '' : 's'} no longer wanted.`
-          : 'Nothing on this album was wanted.',
+          ? t('library.page.albumOverflow.unwanted', {
+              count: n,
+              defaultValue_one: '{{count}} song no longer wanted.',
+              defaultValue_other: '{{count}} songs no longer wanted.',
+            })
+          : t('library.page.albumOverflow.nothingWanted', {
+              defaultValue: 'Nothing on this album was wanted.',
+            }),
         'success',
       );
     } catch (error) {
-      window.showToast?.(mutationErrorMessage(error, "Couldn't change what's wanted"), 'error');
+      window.showToast?.(
+        mutationErrorMessage(
+          error,
+          t('library.page.albumOverflow.changeWantedFailed', {
+            defaultValue: "Couldn't change what's wanted",
+          }),
+        ),
+        'error',
+      );
     }
   }
 
@@ -3762,7 +4778,11 @@ export function AlbumOverflowMenu({
 
   return (
     <span ref={wrapRef} className={styles.overflowWrap} onClick={(e) => e.stopPropagation()}>
-      <IconActionButton icon="more" title="More actions" onClick={() => setOpen((v) => !v)} />
+      <IconActionButton
+        icon="more"
+        title={t('library.page.albumOverflow.moreActions', { defaultValue: 'More actions' })}
+        onClick={() => setOpen((v) => !v)}
+      />
       {open
         ? createPortal(
             // on the page's top level: inside a card or a hero it was clipped by
@@ -3784,7 +4804,9 @@ export function AlbumOverflowMenu({
                     onOpenPage();
                   }}
                 >
-                  Open album page
+                  {t('library.page.albumOverflow.openAlbumPage', {
+                    defaultValue: 'Open album page',
+                  })}
                 </button>
               ) : null}
               <button
@@ -3795,7 +4817,7 @@ export function AlbumOverflowMenu({
                   copyLink();
                 }}
               >
-                Copy link
+                {t('library.page.albumOverflow.copyLink', { defaultValue: 'Copy link' })}
               </button>
               {album.owns_files ? (
                 <button
@@ -3803,10 +4825,15 @@ export function AlbumOverflowMenu({
                   className={styles.overflowMenuItem}
                   onClick={() => {
                     setOpen(false);
-                    void window.startSetRadio?.('album', album.id, album.title || 'this album');
+                    void window.startSetRadio?.(
+                      'album',
+                      album.id,
+                      album.title ||
+                        t('library.page.albumOverflow.thisAlbum', { defaultValue: 'this album' }),
+                    );
                   }}
                 >
-                  Start radio
+                  {t('library.page.albumOverflow.startRadio', { defaultValue: 'Start radio' })}
                 </button>
               ) : null}
               <button
@@ -3817,7 +4844,7 @@ export function AlbumOverflowMenu({
                   setOpen(false);
                 }}
               >
-                Album details
+                {t('library.page.albumOverflow.albumDetails', { defaultValue: 'Album details' })}
               </button>
               {canWrite ? (
                 <AlbumUnlockMenuItem
@@ -3836,7 +4863,7 @@ export function AlbumOverflowMenu({
                     setOpen(false);
                   }}
                 >
-                  Preview Retag
+                  {t('library.page.albumOverflow.previewRetag', { defaultValue: 'Preview Retag' })}
                 </button>
               ) : null}
               {/* #2070: the other direction, the Library takes what the files say.
@@ -3851,7 +4878,7 @@ export function AlbumOverflowMenu({
                     setOpen(false);
                   }}
                 >
-                  Use File Tags
+                  {t('library.page.albumOverflow.useFileTags', { defaultValue: 'Use File Tags' })}
                 </button>
               ) : null}
               {canTag ? (
@@ -3865,7 +4892,13 @@ export function AlbumOverflowMenu({
                     setOpen(false);
                   }}
                 >
-                  {replaygain.isPending ? 'Analyzing ReplayGain…' : 'Analyze ReplayGain'}
+                  {replaygain.isPending
+                    ? t('library.page.albumOverflow.analyzingReplayGain', {
+                        defaultValue: 'Analyzing ReplayGain…',
+                      })
+                    : t('library.page.albumOverflow.analyzeReplayGain', {
+                        defaultValue: 'Analyze ReplayGain',
+                      })}
                 </button>
               ) : null}
               {canWrite ? (
@@ -3878,7 +4911,9 @@ export function AlbumOverflowMenu({
                     setOpen(false);
                   }}
                 >
-                  Preview Rename / Organize
+                  {t('library.page.albumOverflow.previewRename', {
+                    defaultValue: 'Preview Rename / Organize',
+                  })}
                 </button>
               ) : null}
               {canWrite ? (
@@ -3888,8 +4923,13 @@ export function AlbumOverflowMenu({
                   disabled={album.owns_files === false}
                   title={
                     album.owns_files === false
-                      ? 'Nothing to reassign — this release has no files in your library'
-                      : 'Move this album\u2019s files to a different artist'
+                      ? t('library.page.albumOverflow.reassignNothing', {
+                          defaultValue:
+                            'Nothing to reassign — this release has no files in your library',
+                        })
+                      : t('library.page.albumOverflow.reassignTitle', {
+                          defaultValue: 'Move this album’s files to a different artist',
+                        })
                   }
                   onClick={() => {
                     if (!canWrite || album.owns_files === false) return;
@@ -3897,7 +4937,9 @@ export function AlbumOverflowMenu({
                     setOpen(false);
                   }}
                 >
-                  Reassign to another artist…
+                  {t('library.page.albumOverflow.reassign', {
+                    defaultValue: 'Reassign to another artist…',
+                  })}
                 </button>
               ) : null}
               {/* #2145: picard's "other versions": point the album at the right edition */}
@@ -3905,14 +4947,19 @@ export function AlbumOverflowMenu({
                 <button
                   type="button"
                   className={styles.overflowMenuItem}
-                  title="Pick which edition this album is (deluxe, remaster, a release with more tracks)"
+                  title={t('library.page.albumOverflow.otherVersionsTitle', {
+                    defaultValue:
+                      'Pick which edition this album is (deluxe, remaster, a release with more tracks)',
+                  })}
                   onClick={() => {
                     if (!canWrite) return;
                     setShowVersions(true);
                     setOpen(false);
                   }}
                 >
-                  Other versions…
+                  {t('library.page.albumOverflow.otherVersions', {
+                    defaultValue: 'Other versions…',
+                  })}
                 </button>
               ) : null}
               {/* leftovers from earlier matches beside the release's own tracks */}
@@ -3920,14 +4967,19 @@ export function AlbumOverflowMenu({
                 <button
                   type="button"
                   className={styles.overflowMenuItem}
-                  title="Remove songs this album holds that its release doesn't, left from earlier matches"
+                  title={t('library.page.albumOverflow.cleanTracklistTitle', {
+                    defaultValue:
+                      "Remove songs this album holds that its release doesn't, left from earlier matches",
+                  })}
                   onClick={() => {
                     if (!canWrite) return;
                     setShowStrays(true);
                     setOpen(false);
                   }}
                 >
-                  Clean up the tracklist…
+                  {t('library.page.albumOverflow.cleanTracklist', {
+                    defaultValue: 'Clean up the tracklist…',
+                  })}
                 </button>
               ) : null}
               {/* #2594: keep only the songs you like */}
@@ -3935,14 +4987,19 @@ export function AlbumOverflowMenu({
                 <button
                   type="button"
                   className={styles.overflowMenuItem}
-                  title="Take the songs you don't have off your Wishlist, and keep them off. The album's heart wants them again"
+                  title={t('library.page.albumOverflow.stopWantingHint', {
+                    defaultValue:
+                      "Take the songs you don't have off your Wishlist, and keep them off. The album's heart wants them again",
+                  })}
                   onClick={() => {
                     if (!canWrite) return;
                     setOpen(false);
                     void stopWantingMissing();
                   }}
                 >
-                  Stop wanting the missing songs…
+                  {t('library.page.albumOverflow.stopWanting', {
+                    defaultValue: 'Stop wanting the missing songs…',
+                  })}
                 </button>
               ) : null}
               {canWrite ? (
@@ -3955,7 +5012,7 @@ export function AlbumOverflowMenu({
                     setOpen(false);
                   }}
                 >
-                  Change Cover
+                  {t('library.page.albumOverflow.changeCover', { defaultValue: 'Change Cover' })}
                 </button>
               ) : null}
               <button
@@ -3966,7 +5023,7 @@ export function AlbumOverflowMenu({
                   setOpen(false);
                 }}
               >
-                History
+                {t('library.page.albumOverflow.history', { defaultValue: 'History' })}
               </button>
               <button
                 type="button"
@@ -3981,7 +5038,9 @@ export function AlbumOverflowMenu({
                   setOpen(false);
                 }}
               >
-                Report a Problem…
+                {t('library.page.albumOverflow.reportProblem', {
+                  defaultValue: 'Report a Problem…',
+                })}
               </button>
               <div
                 ref={enrichRef}
@@ -4006,7 +5065,8 @@ export function AlbumOverflowMenu({
                       setShowSubmenu((v) => !v);
                     }}
                   >
-                    Enrich… <span className={styles.submenuChevron}>›</span>
+                    {t('library.page.albumOverflow.enrich', { defaultValue: 'Enrich…' })}{' '}
+                    <span className={styles.submenuChevron}>›</span>
                   </button>
                 ) : null}
                 {showSubmenu ? (
@@ -4034,7 +5094,7 @@ export function AlbumOverflowMenu({
                     setOpen(false);
                   }}
                 >
-                  Delete
+                  {t('common.action.delete', { defaultValue: 'Delete' })}
                 </button>
               ) : null}
             </div>,
@@ -4043,7 +5103,14 @@ export function AlbumOverflowMenu({
         : null}
       {replaygain.isError ? (
         <span className={styles.mutationError} role="alert">
-          <span>{mutationErrorMessage(replaygain.error, 'ReplayGain analysis failed')}</span>
+          <span>
+            {mutationErrorMessage(
+              replaygain.error,
+              t('library.page.albumOverflow.replayGainFailed', {
+                defaultValue: 'ReplayGain analysis failed',
+              }),
+            )}
+          </span>
           <button
             type="button"
             className={styles.inlineRetry}
@@ -4053,7 +5120,7 @@ export function AlbumOverflowMenu({
               if (canTag) replaygain.mutate();
             }}
           >
-            Retry
+            {t('common.action.retry', { defaultValue: 'Retry' })}
           </button>
         </span>
       ) : null}
@@ -4087,7 +5154,10 @@ export function AlbumOverflowMenu({
         <ReassignModal
           albumId={reassignSubject(album.id)}
           albumTitle={album.title}
-          currentArtist={album.artist_name || 'its current artist'}
+          currentArtist={
+            album.artist_name ||
+            t('library.page.albumOverflow.itsCurrentArtist', { defaultValue: 'its current artist' })
+          }
           imageUrl={album.image_url ?? undefined}
           onClose={() => setShowReassign(false)}
           // Nothing has moved yet — the files are staged with a hint and the
@@ -4151,6 +5221,7 @@ function EditArtistModal({
   artist: LibraryV2ArtistDetail;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock } =
     useOverrideSave('artist', artist.id, onClose);
   const [name, setName] = useState(artist.name);
@@ -4182,51 +5253,62 @@ function EditArtistModal({
   );
 
   return (
-    <ModalShell title={`Edit Metadata — ${artist.name}`} settings onClose={onClose}>
+    <ModalShell
+      title={t('library.page.editArtist.title', {
+        defaultValue: 'Edit Metadata — {{name}}',
+        name: artist.name,
+      })}
+      settings
+      onClose={onClose}
+    >
       <EditInput
         id="lib2-artist-name"
-        label="Artist name"
+        label={t('library.page.editArtist.name', { defaultValue: 'Artist name' })}
         value={name}
         disabled={busy}
         onChange={setName}
       />
       <EditInput
         id="lib2-artist-genres"
-        label="Genres"
+        label={t('library.page.editArtist.genres', { defaultValue: 'Genres' })}
         value={genres}
         disabled={busy}
-        placeholder="Pop, Soul"
+        placeholder={t('library.page.editArtist.genresPlaceholder', { defaultValue: 'Pop, Soul' })}
         onChange={setGenres}
       />
       <div className={styles.editRow}>
-        <label htmlFor="lib2-artist-summary">Biography</label>
+        <label htmlFor="lib2-artist-summary">
+          {t('library.page.editArtist.biography', { defaultValue: 'Biography' })}
+        </label>
         <textarea
           id="lib2-artist-summary"
           className={styles.searchInput}
           rows={4}
           value={summary}
           disabled={busy}
-          placeholder="Short biography / summary"
+          placeholder={t('library.page.editArtist.biographyPlaceholder', {
+            defaultValue: 'Short biography / summary',
+          })}
           onChange={(event) => setSummary(event.target.value)}
         />
       </div>
       <EditInput
         id="lib2-artist-style"
-        label="Style"
+        label={t('library.page.metadataForm.style', { defaultValue: 'Style' })}
         value={style}
         disabled={busy}
         onChange={setStyle}
       />
       <EditInput
         id="lib2-artist-mood"
-        label="Mood"
+        label={t('library.page.metadataForm.mood', { defaultValue: 'Mood' })}
         value={mood}
         disabled={busy}
         onChange={setMood}
       />
       <EditInput
         id="lib2-artist-label"
-        label="Label"
+        label={t('library.page.metadataForm.label', { defaultValue: 'Label' })}
         value={label}
         disabled={busy}
         onChange={setLabel}
@@ -4248,11 +5330,13 @@ function EditArtistModal({
             disabled={busy}
             onClick={() => void save({}, resettable)}
           >
-            Restore provider values
+            {t('library.page.metadataForm.restoreProvider', {
+              defaultValue: 'Restore provider values',
+            })}
           </button>
         ) : null}
         <button type="button" className={styles.btnGhost} disabled={busy} onClick={onClose}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           type="button"
@@ -4260,7 +5344,9 @@ function EditArtistModal({
           disabled={busy || !normalizedName || Object.keys(values).length === 0}
           onClick={() => void save(values)}
         >
-          {busy ? 'Saving…' : 'Save'}
+          {busy
+            ? t('library.page.artistSettings.saving', { defaultValue: 'Saving…' })
+            : t('common.action.save', { defaultValue: 'Save' })}
         </button>
       </div>
     </ModalShell>
@@ -4276,34 +5362,57 @@ const MAINTENANCE_JOBS: Array<{
 }> = [
   {
     id: 'metadata_gap_filler',
-    label: 'Find Missing Metadata',
-    desc: 'Find missing identifiers and metadata fields for this artist’s tracks.',
+    label: i18nT('library.page.maintenanceJobs.findMissingMetadata.label', {
+      defaultValue: 'Find Missing Metadata',
+    }),
+    desc: i18nT('library.page.maintenanceJobs.findMissingMetadata.desc', {
+      defaultValue: 'Find missing identifiers and metadata fields for this artist’s tracks.',
+    }),
     scope: 'artist',
   },
   {
     id: 'album_tag_consistency',
-    label: 'Check Album Tags',
-    desc: 'Find inconsistent album artist, year and artwork tags for this artist.',
+    label: i18nT('library.page.maintenanceJobs.checkAlbumTags.label', {
+      defaultValue: 'Check Album Tags',
+    }),
+    desc: i18nT('library.page.maintenanceJobs.checkAlbumTags.desc', {
+      defaultValue: 'Find inconsistent album artist, year and artwork tags for this artist.',
+    }),
     scope: 'artist',
   },
   // #2004: the cleanup checks, run against this artist's files instead of a
   // multi-terabyte library. each one only files findings to review.
   {
     id: 'dead_file_cleaner',
-    label: 'Find Dead File Paths',
-    desc: 'Check that every file linked to this artist still exists. A file missed on two runs in a row becomes a finding; approve it to drop the dead reference.',
+    label: i18nT('library.page.maintenanceJobs.findDeadFilePaths.label', {
+      defaultValue: 'Find Dead File Paths',
+    }),
+    desc: i18nT('library.page.maintenanceJobs.findDeadFilePaths.desc', {
+      defaultValue:
+        'Check that every file linked to this artist still exists. A file missed on two runs in a row becomes a finding; approve it to drop the dead reference.',
+    }),
     scope: 'artist',
   },
   {
     id: 'path_drift_reconcile',
-    label: 'Find Renamed Files',
-    desc: 'Find this artist’s tracks whose stored path no longer exists because the file was renamed in its folder, and propose the new path. Nothing on disk changes.',
+    label: i18nT('library.page.maintenanceJobs.findRenamedFiles.label', {
+      defaultValue: 'Find Renamed Files',
+    }),
+    desc: i18nT('library.page.maintenanceJobs.findRenamedFiles.desc', {
+      defaultValue:
+        'Find this artist’s tracks whose stored path no longer exists because the file was renamed in its folder, and propose the new path. Nothing on disk changes.',
+    }),
     scope: 'artist',
   },
   {
     id: 'native_duplicate_detector',
-    label: 'Find Duplicates',
-    desc: 'Find duplicate releases and duplicate files for this artist, to review and merge.',
+    label: i18nT('library.page.maintenanceJobs.findDuplicates.label', {
+      defaultValue: 'Find Duplicates',
+    }),
+    desc: i18nT('library.page.maintenanceJobs.findDuplicates.desc', {
+      defaultValue:
+        'Find duplicate releases and duplicate files for this artist, to review and merge.',
+    }),
     scope: 'artist',
   },
   // No "Find Quality Upgrades" entry: queueing a track that sits below its
@@ -4319,12 +5428,22 @@ async function awaitMaintenanceResult(
     const state = await fetchLibraryV2JobStatus(jobId);
     if (!state.running) {
       if (state.error) throw new Error(state.error);
-      if (!state.result) throw new Error('Job finished without a result');
+      if (!state.result) {
+        throw new Error(
+          i18nT('library.page.maintenance.jobNoResult', {
+            defaultValue: 'Job finished without a result',
+          }),
+        );
+      }
       return state.result;
     }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  throw new Error('Timed out waiting for the job');
+  throw new Error(
+    i18nT('library.page.maintenance.jobTimeout', {
+      defaultValue: 'Timed out waiting for the job',
+    }),
+  );
 }
 
 export function MaintenanceModal({
@@ -4336,6 +5455,7 @@ export function MaintenanceModal({
   artistName: string;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const [state, setState] = useState<Record<string, 'queued' | 'error'>>({});
@@ -4359,21 +5479,40 @@ export function MaintenanceModal({
         // fixed dozens of rows look like it had done nothing.
         const repaired = [
           Number(r.identities_released ?? 0) > 0
-            ? `${r.identities_released} borrowed identities released`
+            ? t('library.page.maintenance.identitiesReleased', {
+                defaultValue: '{{count}} borrowed identities released',
+                count: r.identities_released,
+              })
             : null,
           Number(r.browse_only_pruned ?? 0) > 0
-            ? `${r.browse_only_pruned} browse-only artists removed`
+            ? t('library.page.maintenance.browseOnlyPruned', {
+                defaultValue: '{{count}} browse-only artists removed',
+                count: r.browse_only_pruned,
+              })
             : null,
           Number(r.placeholder_images_cleared ?? 0) > 0
-            ? `${r.placeholder_images_cleared} placeholder photos cleared`
+            ? t('library.page.maintenance.placeholderImagesCleared', {
+                defaultValue: '{{count}} placeholder photos cleared',
+                count: r.placeholder_images_cleared,
+              })
             : null,
           Number(r.borrowed_portraits_dropped ?? 0) > 0
-            ? `${r.borrowed_portraits_dropped} borrowed portraits dropped`
+            ? t('library.page.maintenance.borrowedPortraitsDropped', {
+                defaultValue: '{{count}} borrowed portraits dropped',
+                count: r.borrowed_portraits_dropped,
+              })
             : null,
         ].filter(Boolean);
         setReconcileResult(
           [
-            `Scanned ${r.scanned ?? 0} · matched ${r.matched ?? 0} · split ${r.split ?? 0} · still unmatched ${r.unmatched ?? 0}`,
+            t('library.page.maintenance.reconcileSummary', {
+              defaultValue:
+                'Scanned {{scanned}} · matched {{matched}} · split {{split}} · still unmatched {{unmatched}}',
+              scanned: r.scanned ?? 0,
+              matched: r.matched ?? 0,
+              split: r.split ?? 0,
+              unmatched: r.unmatched ?? 0,
+            }),
             ...repaired,
           ].join(' · '),
         );
@@ -4381,7 +5520,13 @@ export function MaintenanceModal({
       })
       .catch((e) => {
         setReconcile('error');
-        setReconcileResult(e instanceof Error ? e.message : 'Reconcile failed');
+        setReconcileResult(
+          e instanceof Error
+            ? e.message
+            : t('library.page.maintenance.reconcileFailed', {
+                defaultValue: 'Reconcile failed',
+              }),
+        );
       });
   };
 
@@ -4394,31 +5539,62 @@ export function MaintenanceModal({
       .then((r) => {
         setWishlist('done');
         setWishlistResult(
-          `${r.wanted ?? 0} wanted · ${r.wishlisted ?? 0} in wishlist · ${r.mirrored ?? 0} synced`,
+          t('library.page.maintenance.wishlistSummary', {
+            defaultValue: '{{wanted}} wanted · {{wishlisted}} in wishlist · {{mirrored}} synced',
+            wanted: r.wanted ?? 0,
+            wishlisted: r.wishlisted ?? 0,
+            mirrored: r.mirrored ?? 0,
+          }),
         );
         void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       })
       .catch((e) => {
         setWishlist('error');
-        setWishlistResult(e instanceof Error ? e.message : 'Reconcile failed');
+        setWishlistResult(
+          e instanceof Error
+            ? e.message
+            : t('library.page.maintenance.reconcileFailed', {
+                defaultValue: 'Reconcile failed',
+              }),
+        );
       });
   };
 
   return (
-    <ModalShell title="Library Health & Repair" wide onClose={onClose}>
+    <ModalShell
+      title={t('library.page.maintenance.title', { defaultValue: 'Library Health & Repair' })}
+      wide
+      onClose={onClose}
+    >
       <p className={styles.qpSubtitle}>
-        Review and repair catalog links, Watchlist and Wishlist state and file metadata. Every tool
-        states whether it is limited to <strong>{artistName}</strong> or scans the entire library.
-        Progress remains visible under Stats → Repair jobs.
+        {t('library.page.maintenance.introLead', {
+          defaultValue:
+            'Review and repair catalog links, Watchlist and Wishlist state and file metadata. Every tool states whether it is limited to ',
+        })}
+        <strong>{artistName}</strong>
+        {t('library.page.maintenance.introTail', {
+          defaultValue:
+            ' or scans the entire library. Progress remains visible under Stats → Repair jobs.',
+        })}
       </p>
       <div className={styles.maintenanceGrid}>
         <section className={styles.maintenanceSection}>
           <div className={styles.maintenanceSectionHeader}>
             <div>
-              <strong>Catalog & Wishlist</strong>
-              <span>Repair cross-system identities and acquisition intent.</span>
+              <strong>
+                {t('library.page.maintenance.catalogSection', {
+                  defaultValue: 'Catalog & Wishlist',
+                })}
+              </strong>
+              <span>
+                {t('library.page.maintenance.catalogSectionHint', {
+                  defaultValue: 'Repair cross-system identities and acquisition intent.',
+                })}
+              </span>
             </div>
-            <span className={styles.maintenanceScopeBadge}>Entire library</span>
+            <span className={styles.maintenanceScopeBadge}>
+              {t('library.page.maintenance.scopeEntire', { defaultValue: 'Entire library' })}
+            </span>
           </div>
           <div className={styles.qpList}>
             <button
@@ -4429,16 +5605,30 @@ export function MaintenanceModal({
               onClick={runReconcile}
             >
               <span className={styles.qpName}>
-                Match Unmapped Artists
-                {reconcile === 'running' ? <span className={styles.statusOk}>running…</span> : null}
-                {reconcile === 'done' ? <span className={styles.statusOk}>done</span> : null}
-                {reconcile === 'error' ? <span className={styles.statusWarn}>failed</span> : null}
+                {t('library.page.maintenance.matchUnmapped', {
+                  defaultValue: 'Match Unmapped Artists',
+                })}
+                {reconcile === 'running' ? (
+                  <span className={styles.statusOk}>
+                    {t('library.page.maintenance.statusRunning', { defaultValue: 'running…' })}
+                  </span>
+                ) : null}
+                {reconcile === 'done' ? (
+                  <span className={styles.statusOk}>
+                    {t('library.page.maintenance.statusDone', { defaultValue: 'done' })}
+                  </span>
+                ) : null}
+                {reconcile === 'error' ? (
+                  <span className={styles.statusWarn}>
+                    {t('library.page.maintenance.statusFailed', { defaultValue: 'failed' })}
+                  </span>
+                ) : null}
               </span>
               <span className={styles.qpDesc}>
-                Resolve provider identities and split genuine collaboration names into their real
-                artists. Also takes back identities a guest inherited from the release they appear
-                on, removes artists that only a browsed release ever credited, and drops provider
-                “no photo” placeholders stored as portraits.
+                {t('library.page.maintenance.matchUnmappedHint', {
+                  defaultValue:
+                    'Resolve provider identities and split genuine collaboration names into their real artists. Also takes back identities a guest inherited from the release they appear on, removes artists that only a browsed release ever credited, and drops provider “no photo” placeholders stored as portraits.',
+                })}
                 {reconcileResult ? ` — ${reconcileResult}` : ''}
               </span>
             </button>
@@ -4450,14 +5640,30 @@ export function MaintenanceModal({
               onClick={runWishlistReconcile}
             >
               <span className={styles.qpName}>
-                Synchronize Wanted & Wishlist
-                {wishlist === 'running' ? <span className={styles.statusOk}>running…</span> : null}
-                {wishlist === 'done' ? <span className={styles.statusOk}>done</span> : null}
-                {wishlist === 'error' ? <span className={styles.statusWarn}>failed</span> : null}
+                {t('library.page.maintenance.syncWishlist', {
+                  defaultValue: 'Synchronize Wanted & Wishlist',
+                })}
+                {wishlist === 'running' ? (
+                  <span className={styles.statusOk}>
+                    {t('library.page.maintenance.statusRunning', { defaultValue: 'running…' })}
+                  </span>
+                ) : null}
+                {wishlist === 'done' ? (
+                  <span className={styles.statusOk}>
+                    {t('library.page.maintenance.statusDone', { defaultValue: 'done' })}
+                  </span>
+                ) : null}
+                {wishlist === 'error' ? (
+                  <span className={styles.statusWarn}>
+                    {t('library.page.maintenance.statusFailed', { defaultValue: 'failed' })}
+                  </span>
+                ) : null}
               </span>
               <span className={styles.qpDesc}>
-                Re-add wanted missing tracks, prune tracks no longer wanted and preserve deliberate
-                cancels.
+                {t('library.page.maintenance.syncWishlistHint', {
+                  defaultValue:
+                    'Re-add wanted missing tracks, prune tracks no longer wanted and preserve deliberate cancels.',
+                })}
                 {wishlistResult ? ` — ${wishlistResult}` : ''}
               </span>
             </button>
@@ -4472,12 +5678,23 @@ export function MaintenanceModal({
               <div className={styles.maintenanceSectionHeader}>
                 <div>
                   <strong>
-                    {scope === 'artist' ? 'Artist files & tags' : 'Library-wide scans'}
+                    {scope === 'artist'
+                      ? t('library.page.maintenance.artistScopeTitle', {
+                          defaultValue: 'Artist files & tags',
+                        })
+                      : t('library.page.maintenance.libraryScopeTitle', {
+                          defaultValue: 'Library-wide scans',
+                        })}
                   </strong>
                   <span>
                     {scope === 'artist'
-                      ? `Only files linked to ${artistName}.`
-                      : 'Potentially checks every catalog entry on your Wishlist.'}
+                      ? t('library.page.maintenance.artistScopeHint', {
+                          defaultValue: 'Only files linked to {{name}}.',
+                          name: artistName,
+                        })
+                      : t('library.page.maintenance.libraryScopeHint', {
+                          defaultValue: 'Potentially checks every catalog entry on your Wishlist.',
+                        })}
                   </span>
                 </div>
                 <span
@@ -4485,7 +5702,11 @@ export function MaintenanceModal({
                     scope === 'artist' ? styles.maintenanceScopeArtist : ''
                   }`}
                 >
-                  {scope === 'artist' ? 'This artist' : 'Entire library'}
+                  {scope === 'artist'
+                    ? t('library.page.maintenance.scopeArtist', { defaultValue: 'This artist' })
+                    : t('library.page.maintenance.scopeEntire', {
+                        defaultValue: 'Entire library',
+                      })}
                 </span>
               </div>
               <div className={styles.qpList}>
@@ -4509,10 +5730,16 @@ export function MaintenanceModal({
                     <span className={styles.qpName}>
                       {job.label}
                       {state[job.id] === 'queued' ? (
-                        <span className={styles.statusOk}>queued</span>
+                        <span className={styles.statusOk}>
+                          {t('library.page.maintenance.statusQueued', { defaultValue: 'queued' })}
+                        </span>
                       ) : null}
                       {state[job.id] === 'error' ? (
-                        <span className={styles.statusWarn}>failed to queue</span>
+                        <span className={styles.statusWarn}>
+                          {t('library.page.maintenance.statusQueueFailed', {
+                            defaultValue: 'failed to queue',
+                          })}
+                        </span>
                       ) : null}
                     </span>
                     <span className={styles.qpDesc}>{job.desc}</span>
@@ -4532,18 +5759,26 @@ type ManageTracksTab = 'duplicates' | 'files';
  *  "File versions" tab grouping every physical representation by recording
  *  for primary selection + ADR-05 delete. */
 function ManageTracksModal({ artistId, onClose }: { artistId: number; onClose: () => void }) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<ManageTracksTab>('files');
   return (
-    <LibraryToolDialog title="Manage Tracks" onClose={onClose}>
+    <LibraryToolDialog
+      title={t('library.page.manageTracks.title', { defaultValue: 'Manage Tracks' })}
+      onClose={onClose}
+    >
       <div className={styles.detailTabs}>
-        {(['files', 'duplicates'] as const).map((t) => (
+        {(['files', 'duplicates'] as const).map((tabId) => (
           <button
-            key={t}
+            key={tabId}
             type="button"
-            className={`${styles.detailTab} ${tab === t ? styles.detailTabActive : ''}`}
-            onClick={() => setTab(t)}
+            className={`${styles.detailTab} ${tab === tabId ? styles.detailTabActive : ''}`}
+            onClick={() => setTab(tabId)}
           >
-            {t === 'files' ? 'File versions' : 'Recording duplicates'}
+            {tabId === 'files'
+              ? t('library.page.manageTracks.fileVersions', { defaultValue: 'File versions' })
+              : t('library.page.manageTracks.recordingDuplicates', {
+                  defaultValue: 'Recording duplicates',
+                })}
           </button>
         ))}
       </div>
@@ -4556,6 +5791,7 @@ function ManageTracksModal({ artistId, onClose }: { artistId: number; onClose: (
 }
 
 export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const dupesQuery = useQuery({
@@ -4571,7 +5807,13 @@ export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
     setBusyTracks((s) => new Set(s).add(trackId));
     void action
       .then(() => queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY }))
-      .catch((e) => setRowError(e instanceof Error ? e.message : 'Action failed'))
+      .catch((e) =>
+        setRowError(
+          e instanceof Error
+            ? e.message
+            : t('library.page.duplicates.actionFailed', { defaultValue: 'Action failed' }),
+        ),
+      )
       .finally(() =>
         setBusyTracks((s) => {
           const next = new Set(s);
@@ -4592,10 +5834,13 @@ export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
   }
 
   function fileText(side: { file: { format: string | null; bitrate: number | null } | null }) {
-    if (!side.file) return 'no file';
+    if (!side.file) return t('library.page.duplicates.noFile', { defaultValue: 'no file' });
     const fmt = (side.file.format ?? '').toUpperCase();
     const rate = formatBitrate(side.file.bitrate, side.file.format);
-    return [fmt, rate.label].filter(Boolean).join(' / ') || 'file';
+    return (
+      [fmt, rate.label].filter(Boolean).join(' / ') ||
+      t('library.page.duplicates.file', { defaultValue: 'file' })
+    );
   }
 
   function playlistHint(side: { playlists?: string[] }) {
@@ -4604,10 +5849,16 @@ export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
     return (
       <span
         className={styles.muted}
-        title="Removing this version's file drops it from these media-server playlists"
+        title={t('library.page.duplicates.playlistHintTitle', {
+          defaultValue: "Removing this version's file drops it from these media-server playlists",
+        })}
       >
         {' '}
-        · In playlist: {names.join(', ')}
+        ·{' '}
+        {t('library.page.duplicates.inPlaylist', {
+          defaultValue: 'In playlist: {{names}}',
+          names: names.join(', '),
+        })}
       </span>
     );
   }
@@ -4615,37 +5866,64 @@ export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
   return (
     <>
       <p className={styles.qpSubtitle}>
-        The same recording released as a single and on an album. Take the version you don't want
-        kept up to date off the Wishlist; <strong>Move file</strong> re-homes all source file links
-        onto the other version (disk untouched — run Rename / Organize after). Physical files you no
-        longer need can then be removed from the <strong>Files</strong> tab.
+        {t('library.page.duplicates.intro', {
+          defaultValue:
+            "The same recording released as a single and on an album. Take the version you don't want kept up to date off the Wishlist; ",
+        })}
+        <strong>{t('library.page.duplicates.moveFileWord', { defaultValue: 'Move file' })}</strong>
+        {t('library.page.duplicates.afterMoveFile', {
+          defaultValue:
+            ' re-homes all source file links onto the other version (disk untouched — run Rename / Organize after). Physical files you no longer need can then be removed from the ',
+        })}
+        <strong>{t('library.page.duplicates.filesWord', { defaultValue: 'Files' })}</strong>
+        {t('library.page.duplicates.afterFiles', { defaultValue: ' tab.' })}
       </p>
       {rowError ? <div className={styles.searchError}>{rowError}</div> : null}
       <div className={styles.resultsWrap}>
         {dupesQuery.isLoading ? (
-          <div className={styles.inlineLoading}>Scanning for duplicates…</div>
+          <div className={styles.inlineLoading}>
+            {t('library.page.duplicates.scanning', { defaultValue: 'Scanning for duplicates…' })}
+          </div>
         ) : dupesQuery.isError ? (
           <QueryFailure
             error={dupesQuery.error}
-            fallback="Could not check for duplicate tracks."
+            fallback={t('library.page.duplicates.checkFailed', {
+              defaultValue: 'Could not check for duplicate tracks.',
+            })}
             retry={() => void dupesQuery.refetch()}
           />
         ) : pairs.length === 0 ? (
           <div className={styles.inlineLoading}>
-            No single↔album duplicates found for this artist.
+            {t('library.page.duplicates.noDuplicates', {
+              defaultValue: 'No single↔album duplicates found for this artist.',
+            })}
           </div>
         ) : (
           <table className={styles.trackTable}>
             <thead>
               <tr>
-                <th>Title</th>
-                <th>Single version</th>
-                <th className={styles.colMonitor} title="On the Wishlist">
-                  Wish
+                <th>{t('library.page.metadataForm.title', { defaultValue: 'Title' })}</th>
+                <th>
+                  {t('library.page.duplicates.singleVersion', { defaultValue: 'Single version' })}
                 </th>
-                <th>Album version</th>
-                <th className={styles.colMonitor} title="On the Wishlist">
-                  Wish
+                <th
+                  className={styles.colMonitor}
+                  title={t('library.page.duplicates.wishlistTitle', {
+                    defaultValue: 'On the Wishlist',
+                  })}
+                >
+                  {t('library.page.duplicates.wish', { defaultValue: 'Wish' })}
+                </th>
+                <th>
+                  {t('library.page.duplicates.albumVersion', { defaultValue: 'Album version' })}
+                </th>
+                <th
+                  className={styles.colMonitor}
+                  title={t('library.page.duplicates.wishlistTitle', {
+                    defaultValue: 'On the Wishlist',
+                  })}
+                >
+                  {t('library.page.duplicates.wish', { defaultValue: 'Wish' })}
                 </th>
                 <th className={styles.colActions}></th>
               </tr>
@@ -4687,10 +5965,17 @@ export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
                         className={styles.toolButton}
                         data-requires-write=""
                         disabled={busyTracks.has(p.single.track_id) || !canWrite}
-                        title="Attach the single's file to the album version instead (file stays on disk; the single stops being wanted)"
+                        title={t('library.page.duplicates.moveToAlbumTitle', {
+                          defaultValue:
+                            "Attach the single's file to the album version instead (file stays on disk; the single stops being wanted)",
+                        })}
                         onClick={() => moveFile(p.single.track_id, p.album.track_id)}
                       >
-                        {busyTracks.has(p.single.track_id) ? '…' : 'Move → album'}
+                        {busyTracks.has(p.single.track_id)
+                          ? '…'
+                          : t('library.page.duplicates.moveToAlbum', {
+                              defaultValue: 'Move → album',
+                            })}
                       </button>
                     ) : null}
                     {p.album.file && !p.single.file ? (
@@ -4699,10 +5984,17 @@ export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
                         className={styles.toolButton}
                         data-requires-write=""
                         disabled={busyTracks.has(p.album.track_id) || !canWrite}
-                        title="Attach the album's file to the single version instead (file stays on disk; the album track stops being wanted)"
+                        title={t('library.page.duplicates.moveToSingleTitle', {
+                          defaultValue:
+                            "Attach the album's file to the single version instead (file stays on disk; the album track stops being wanted)",
+                        })}
                         onClick={() => moveFile(p.album.track_id, p.single.track_id)}
                       >
-                        {busyTracks.has(p.album.track_id) ? '…' : 'Move → single'}
+                        {busyTracks.has(p.album.track_id)
+                          ? '…'
+                          : t('library.page.duplicates.moveToSingle', {
+                              defaultValue: 'Move → single',
+                            })}
                       </button>
                     ) : null}
                     <button
@@ -4710,10 +6002,15 @@ export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
                       className={styles.toolButton}
                       data-requires-write=""
                       disabled={busyTracks.has(p.single.track_id) || !canWrite}
-                      title="Not the same recording? Unlink the pair — the single becomes independent again"
+                      title={t('library.page.duplicates.unlinkTitle', {
+                        defaultValue:
+                          'Not the same recording? Unlink the pair — the single becomes independent again',
+                      })}
                       onClick={() => unlink(p.single.track_id)}
                     >
-                      {busyTracks.has(p.single.track_id) ? '…' : 'Unlink'}
+                      {busyTracks.has(p.single.track_id)
+                        ? '…'
+                        : t('library.page.duplicates.unlink', { defaultValue: 'Unlink' })}
                     </button>
                   </td>
                 </tr>
@@ -4731,6 +6028,7 @@ export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
  *  ADR-05 preview/execute contract as the single-entity delete flow
  *  (`DeleteConfirmModal`), scoped to the checked file ids. */
 export function ArtistFilesTab({ artistId }: { artistId: number }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const [page, setPage] = useState(1);
@@ -4764,7 +6062,13 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
     onMutate: () => setRowError(null),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY }),
     onError: (error) =>
-      setRowError(error instanceof Error ? error.message : 'Primary file could not be changed'),
+      setRowError(
+        error instanceof Error
+          ? error.message
+          : t('library.page.artistFiles.primaryFailed', {
+              defaultValue: 'Primary file could not be changed',
+            }),
+      ),
   });
 
   function toggle(fileId: number) {
@@ -4805,19 +6109,36 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
       <div className={styles.fileManagerToolbar}>
         <p className={styles.fileVersionLegend}>
           <span>
-            <strong>Primary</strong> · playback & quality
+            <strong>
+              {t('library.page.artistFiles.legendPrimary', { defaultValue: 'Primary' })}
+            </strong>
+            {t('library.page.artistFiles.legendPrimaryHint', {
+              defaultValue: ' · playback & quality',
+            })}
           </span>
           <span>
-            <strong>Master</strong> · retained source
+            <strong>
+              {t('library.page.artistFiles.legendMaster', { defaultValue: 'Master' })}
+            </strong>
+            {t('library.page.artistFiles.legendMasterHint', {
+              defaultValue: ' · retained source',
+            })}
           </span>
           <span>
-            <strong>Derivative</strong> · converted copy
+            <strong>
+              {t('library.page.artistFiles.legendDerivative', { defaultValue: 'Derivative' })}
+            </strong>
+            {t('library.page.artistFiles.legendDerivativeHint', {
+              defaultValue: ' · converted copy',
+            })}
           </span>
         </p>
         <input
           className={styles.searchInput}
           type="text"
-          placeholder="Filter by track or album…"
+          placeholder={t('library.page.artistFiles.filterPlaceholder', {
+            defaultValue: 'Filter by track or album…',
+          })}
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
@@ -4827,15 +6148,21 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
       </div>
       {rowError ? <div className={styles.searchError}>{rowError}</div> : null}
       {filesQuery.isLoading ? (
-        <div className={styles.inlineLoading}>Loading files…</div>
+        <div className={styles.inlineLoading}>
+          {t('library.page.artistFiles.loading', { defaultValue: 'Loading files…' })}
+        </div>
       ) : filesQuery.isError ? (
         <QueryFailure
           error={filesQuery.error}
-          fallback="Could not load artist files."
+          fallback={t('library.page.artistFiles.loadFailed', {
+            defaultValue: 'Could not load artist files.',
+          })}
           retry={() => void filesQuery.refetch()}
         />
       ) : files.length === 0 ? (
-        <div className={styles.inlineLoading}>No files found.</div>
+        <div className={styles.inlineLoading}>
+          {t('library.page.artistFiles.noFiles', { defaultValue: 'No files found.' })}
+        </div>
       ) : (
         <>
           <div className={styles.fileTableWrap}>
@@ -4845,20 +6172,24 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
                   <th>
                     <input
                       type="checkbox"
-                      aria-label="Select all files on this page"
+                      aria-label={t('library.page.artistFiles.selectAllOnPage', {
+                        defaultValue: 'Select all files on this page',
+                      })}
                       checked={allOnPageSelected}
                       onChange={toggleAllOnPage}
                     />
                     <span className={styles.fileTableSelectionLabel}>
-                      Select all files on this page
+                      {t('library.page.artistFiles.selectAllOnPage', {
+                        defaultValue: 'Select all files on this page',
+                      })}
                     </span>
                   </th>
-                  <th>Track</th>
-                  <th>Album</th>
-                  <th>Version</th>
-                  <th>Quality</th>
-                  <th>Size</th>
-                  <th>State</th>
+                  <th>{t('library.page.artistFiles.colTrack', { defaultValue: 'Track' })}</th>
+                  <th>{t('library.page.artistFiles.colAlbum', { defaultValue: 'Album' })}</th>
+                  <th>{t('library.page.artistFiles.colVersion', { defaultValue: 'Version' })}</th>
+                  <th>{t('library.page.artistFiles.colQuality', { defaultValue: 'Quality' })}</th>
+                  <th>{t('library.page.artistFiles.colSize', { defaultValue: 'Size' })}</th>
+                  <th>{t('library.page.artistFiles.colState', { defaultValue: 'State' })}</th>
                   <th></th>
                 </tr>
               </thead>
@@ -4873,7 +6204,13 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
                         <input
                           type="checkbox"
                           checked={selected.has(f.file_id)}
-                          aria-label={`Select file ${f.file_id}: ${f.track_title || 'Untitled'}`}
+                          aria-label={t('library.page.artistFiles.selectFile', {
+                            defaultValue: 'Select file {{id}}: {{title}}',
+                            id: f.file_id,
+                            title:
+                              f.track_title ||
+                              t('library.page.artistFiles.untitled', { defaultValue: 'Untitled' }),
+                          })}
                           onChange={() => toggle(f.file_id)}
                         />
                       </td>
@@ -4882,13 +6219,19 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
                           {f.track_number != null ? `${f.track_number}. ` : ''}
                           {f.track_title ?? '—'}
                           <span className={styles.fileVersionCount}>
-                            {group.files.length} {group.files.length === 1 ? 'version' : 'versions'}
+                            {t('library.page.artistFiles.versions', {
+                              count: group.files.length,
+                              defaultValue_one: '{{count}} version',
+                              defaultValue_other: '{{count}} versions',
+                            })}
                           </span>
                         </td>
                       ) : null}
                       {index === 0 ? (
                         <td
-                          data-label="Album"
+                          data-label={t('library.page.artistFiles.colAlbum', {
+                            defaultValue: 'Album',
+                          })}
                           rowSpan={group.files.length}
                           className={styles.qualityText}
                         >
@@ -4905,7 +6248,13 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
                           </span>
                           {f.is_primary ? (
                             <span className={styles.filePrimaryBadge}>
-                              {f.primary_manual ? 'primary · manual' : 'primary'}
+                              {f.primary_manual
+                                ? t('library.page.artistFiles.primaryManual', {
+                                    defaultValue: 'primary · manual',
+                                  })
+                                : t('library.page.artistFiles.primary', {
+                                    defaultValue: 'primary',
+                                  })}
                             </span>
                           ) : null}
                         </div>
@@ -4925,7 +6274,9 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
                               primaryMutation.mutate({ trackId: f.track_id, fileId: f.file_id })
                             }
                           >
-                            Make primary
+                            {t('library.page.artistFiles.makePrimary', {
+                              defaultValue: 'Make primary',
+                            })}
                           </button>
                         ) : null}
                       </td>
@@ -4945,7 +6296,11 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
                 ←
               </button>
               <span>
-                Page {pagination.page} of {pagination.total_pages}
+                {t('library.page.artistFiles.pageOf', {
+                  defaultValue: 'Page {{page}} of {{total}}',
+                  page: pagination.page,
+                  total: pagination.total_pages,
+                })}
               </span>
               <button
                 type="button"
@@ -4959,7 +6314,12 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
         </>
       )}
       <div className={styles.modalActions}>
-        <span className={styles.modalActionsText}>{selected.size} selected</span>
+        <span className={styles.modalActionsText}>
+          {t('library.page.artistFiles.selectedCount', {
+            defaultValue: '{{count}} selected',
+            count: selected.size,
+          })}
+        </span>
         <button
           type="button"
           className={styles.btnDanger}
@@ -4967,7 +6327,7 @@ export function ArtistFilesTab({ artistId }: { artistId: number }) {
           disabled={selected.size === 0 || !canWrite}
           onClick={() => setConfirming(true)}
         >
-          Delete selected…
+          {t('library.page.artistFiles.deleteSelected', { defaultValue: 'Delete selected…' })}
         </button>
       </div>
       {confirming ? (
@@ -5032,14 +6392,34 @@ const SERVER_NAMES: Record<string, string> = {
  *  says it before you confirm). */
 export function returnsOnRescanNotice(name: string, servers: string[]): string {
   const named = servers.map((s) => SERVER_NAMES[s.toLowerCase()] ?? s);
-  const who = name || 'This artist';
-  const tail = ' To keep it out, remove it there too, or choose Delete files.';
+  const who =
+    name || i18nT('library.page.rescanNotice.thisArtist', { defaultValue: 'This artist' });
+  const tail = i18nT('library.page.rescanNotice.tail', {
+    defaultValue: ' To keep it out, remove it there too, or choose Delete files.',
+  });
   if (named.length > 1) {
-    const list = `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`;
-    return `${who} is in your ${list} libraries, so their next sync adds it back.${tail}`;
+    const list = i18nT('library.page.rescanNotice.list', {
+      defaultValue: '{{first}} and {{last}}',
+      first: named.slice(0, -1).join(', '),
+      last: named[named.length - 1],
+    });
+    return i18nT('library.page.rescanNotice.multi', {
+      defaultValue:
+        '{{who}} is in your {{list}} libraries, so their next sync adds it back.{{tail}}',
+      who,
+      list,
+      tail,
+    });
   }
-  const server = named[0] || 'media server';
-  return `${who} is in your ${server} library, so the next ${server} sync adds it back.${tail}`;
+  const server =
+    named[0] || i18nT('library.page.rescanNotice.mediaServer', { defaultValue: 'media server' });
+  return i18nT('library.page.rescanNotice.single', {
+    defaultValue:
+      '{{who}} is in your {{server}} library, so the next {{server}} sync adds it back.{{tail}}',
+    who,
+    server,
+    tail,
+  });
 }
 
 export function UnifiedFileRemovalDialog({
@@ -5059,6 +6439,7 @@ export function UnifiedFileRemovalDialog({
   onDone: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<'database_only' | 'permanent'>('database_only');
   const [confirmed, setConfirmed] = useState(false);
@@ -5109,7 +6490,10 @@ export function UnifiedFileRemovalDialog({
         );
         if (operation.status !== 'completed') {
           throw new Error(
-            `Deleting the files ${operation.status}; the library entry was kept for review.`,
+            t('library.page.removeDialog.deleteStatusFailed', {
+              defaultValue: 'Deleting the files {{status}}; the library entry was kept for review.',
+              status: operation.status,
+            }),
           );
         }
         if (removeWholeEntity) {
@@ -5122,27 +6506,59 @@ export function UnifiedFileRemovalDialog({
       void queryClient.invalidateQueries({ queryKey: RENAME_CHECK_QUERY_KEY });
       onDone();
     } catch (caught) {
-      setError(mutationErrorMessage(caught, 'File removal failed'));
+      setError(
+        mutationErrorMessage(
+          caught,
+          t('library.page.removeDialog.removalFailed', { defaultValue: 'File removal failed' }),
+        ),
+      );
     } finally {
       setBusy(false);
     }
   }
 
   const heading = removeWholeEntity
-    ? `Remove ${entity === 'artists' ? 'artist' : 'album'}`
-    : 'Remove selected files';
-  const subject = title || physical?.title || `${fileIds?.length ?? 0} selected files`;
+    ? entity === 'artists'
+      ? t('library.page.removeDialog.headingRemoveArtist', { defaultValue: 'Remove artist' })
+      : t('library.page.removeDialog.headingRemoveAlbum', { defaultValue: 'Remove album' })
+    : t('library.page.removeDialog.headingRemoveFiles', {
+        defaultValue: 'Remove selected files',
+      });
+  const subject =
+    title ||
+    physical?.title ||
+    t('library.page.removeDialog.selectedFiles', {
+      defaultValue: '{{count}} selected files',
+      count: fileIds?.length ?? 0,
+    });
 
   return (
     <ModalShell title={heading} className={styles.fileRemovalDialog} onClose={onCancel}>
       <p>
-        Choose what should happen to <strong>{subject}</strong>. Wishlisted tracks that lose their
-        file are downloaded again unless you tick &quot;Don&apos;t download again&quot;.
+        {t('library.page.removeDialog.chooseLead', {
+          defaultValue: 'Choose what should happen to ',
+        })}
+        <strong>{subject}</strong>
+        {t('library.page.removeDialog.chooseTail', {
+          defaultValue:
+            '. Wishlisted tracks that lose their file are downloaded again unless you tick "Don\'t download again".',
+        })}
       </p>
-      {preview.isLoading ? <p className={styles.muted}>Building file summary…</p> : null}
+      {preview.isLoading ? (
+        <p className={styles.muted}>
+          {t('library.page.removeDialog.buildingSummary', {
+            defaultValue: 'Building file summary…',
+          })}
+        </p>
+      ) : null}
       {preview.isError ? (
         <div className={styles.mutationError} role="alert">
-          {mutationErrorMessage(preview.error, 'File summary could not be loaded')}
+          {mutationErrorMessage(
+            preview.error,
+            t('library.page.removeDialog.summaryFailed', {
+              defaultValue: 'File summary could not be loaded',
+            }),
+          )}
         </div>
       ) : null}
       {physical ? (
@@ -5150,21 +6566,37 @@ export function UnifiedFileRemovalDialog({
           <div className={styles.fileRemovalSummary}>
             <span>
               <strong>{trackCount}</strong>
-              {removeWholeEntity ? ' file-linked tracks' : ' tracks'}
+              {removeWholeEntity
+                ? t('library.page.removeDialog.fileLinkedTracks', {
+                    defaultValue: ' file-linked tracks',
+                  })
+                : t('library.page.removeDialog.tracks', { defaultValue: ' tracks' })}
             </span>
             <span>
-              <strong>{physical.file_count}</strong> files
+              <strong>{physical.file_count}</strong>{' '}
+              {t('library.page.removeDialog.files', { defaultValue: 'files' })}
             </span>
             <span>
-              <strong>{formatFileSize(physical.total_size)}</strong> total
+              <strong>{formatFileSize(physical.total_size)}</strong>{' '}
+              {t('library.page.removeDialog.total', { defaultValue: 'total' })}
             </span>
           </div>
           {physical.files.length > 0 ? (
             <details className={styles.fileRemovalPaths}>
-              <summary>Review paths ({physical.files.length})</summary>
+              <summary>
+                {t('library.page.removeDialog.reviewPaths', {
+                  defaultValue: 'Review paths ({{count}})',
+                  count: physical.files.length,
+                })}
+              </summary>
               <ul className={styles.fileDeleteList}>
                 {physical.files.map((file) => {
-                  const path = file.path ?? file.stored_paths[0] ?? 'Unresolved file';
+                  const path =
+                    file.path ??
+                    file.stored_paths[0] ??
+                    t('library.page.removeDialog.unresolvedFile', {
+                      defaultValue: 'Unresolved file',
+                    });
                   const pathRevealed = revealedPaths.has(path);
                   return (
                     <li key={path || file.file_ids.join('-')}>
@@ -5178,8 +6610,24 @@ export function UnifiedFileRemovalDialog({
                         <button
                           type="button"
                           className={styles.pathCopyButton}
-                          title={pathRevealed ? 'Collapse full path' : 'Reveal full path'}
-                          aria-label={pathRevealed ? 'Collapse full path' : 'Reveal full path'}
+                          title={
+                            pathRevealed
+                              ? t('library.page.removeDialog.collapsePath', {
+                                  defaultValue: 'Collapse full path',
+                                })
+                              : t('library.page.removeDialog.revealPath', {
+                                  defaultValue: 'Reveal full path',
+                                })
+                          }
+                          aria-label={
+                            pathRevealed
+                              ? t('library.page.removeDialog.collapsePath', {
+                                  defaultValue: 'Collapse full path',
+                                })
+                              : t('library.page.removeDialog.revealPath', {
+                                  defaultValue: 'Reveal full path',
+                                })
+                          }
                           onClick={() =>
                             setRevealedPaths((current) => {
                               const next = new Set(current);
@@ -5189,23 +6637,37 @@ export function UnifiedFileRemovalDialog({
                             })
                           }
                         >
-                          {pathRevealed ? 'Hide' : 'Reveal'}
+                          {pathRevealed
+                            ? t('library.page.removeDialog.hide', { defaultValue: 'Hide' })
+                            : t('library.page.removeDialog.reveal', { defaultValue: 'Reveal' })}
                         </button>
                         <button
                           type="button"
                           className={styles.pathCopyButton}
-                          title="Copy full path"
-                          aria-label="Copy full path"
+                          title={t('library.page.removeDialog.copyPath', {
+                            defaultValue: 'Copy full path',
+                          })}
+                          aria-label={t('library.page.removeDialog.copyPath', {
+                            defaultValue: 'Copy full path',
+                          })}
                           onClick={() => void navigator.clipboard?.writeText(path)}
                         >
-                          Copy
+                          {t('library.page.manualMatch.copy', { defaultValue: 'Copy' })}
                         </button>
                       </span>
                       <small>
                         {file.album_title ? `${file.album_title} · ` : ''}
                         {formatFileSize(file.size ?? 0)}
                         {!file.deletable
-                          ? ` · permanent delete blocked: ${file.reason === 'shared_file_references' ? 'also used by unselected tracks' : file.reason}`
+                          ? ` · ${t('library.page.removeDialog.deleteBlocked', {
+                              defaultValue: 'permanent delete blocked: {{reason}}',
+                              reason:
+                                file.reason === 'shared_file_references'
+                                  ? t('library.page.removeDialog.blockedShared', {
+                                      defaultValue: 'also used by unselected tracks',
+                                    })
+                                  : file.reason,
+                            })}`
                           : ''}
                       </small>
                     </li>
@@ -5214,19 +6676,35 @@ export function UnifiedFileRemovalDialog({
               </ul>
             </details>
           ) : (
-            <p className={styles.muted}>No linked files remain. Database removal is still safe.</p>
+            <p className={styles.muted}>
+              {t('library.page.removeDialog.noLinkedFiles', {
+                defaultValue: 'No linked files remain. Database removal is still safe.',
+              })}
+            </p>
           )}
         </>
       ) : null}
       {entityImpact.data ? (
         <p className={styles.muted}>
-          Removing the artist also removes {entityImpact.data.albums} owned release
-          {entityImpact.data.albums === 1 ? '' : 's'} and {entityImpact.data.tracks} catalog track
-          {entityImpact.data.tracks === 1 ? '' : 's'}.
+          {t('library.page.removeDialog.entityImpact', {
+            defaultValue: 'Removing the artist also removes {{albums}} and {{tracks}}.',
+            albums: t('library.page.removeDialog.ownedReleases', {
+              count: entityImpact.data.albums,
+              defaultValue_one: '{{count}} owned release',
+              defaultValue_other: '{{count}} owned releases',
+            }),
+            tracks: t('library.page.removeDialog.catalogTracks', {
+              count: entityImpact.data.tracks,
+              defaultValue_one: '{{count}} catalog track',
+              defaultValue_other: '{{count}} catalog tracks',
+            }),
+          })}
           {entityImpact.data.detached_albums > 0
-            ? ` ${entityImpact.data.detached_albums} featured ${
-                entityImpact.data.detached_albums === 1 ? 'appearance stays' : 'appearances stay'
-              } in the library.`
+            ? ` ${t('library.page.removeDialog.detachedAlbums', {
+                count: entityImpact.data.detached_albums,
+                defaultValue_one: '{{count}} featured appearance stays in the library.',
+                defaultValue_other: '{{count}} featured appearances stay in the library.',
+              })}`
             : ''}
         </p>
       ) : null}
@@ -5252,8 +6730,16 @@ export function UnifiedFileRemovalDialog({
             }}
           />
           <span>
-            <strong>Remove from library database only</strong>
-            <small>Keep every physical file on disk.</small>
+            <strong>
+              {t('library.page.removeDialog.removeDbOnly', {
+                defaultValue: 'Remove from library database only',
+              })}
+            </strong>
+            <small>
+              {t('library.page.removeDialog.removeDbOnlyHint', {
+                defaultValue: 'Keep every physical file on disk.',
+              })}
+            </small>
           </span>
         </label>
         <label
@@ -5269,33 +6755,46 @@ export function UnifiedFileRemovalDialog({
             onChange={() => setMode('permanent')}
           />
           <span>
-            <strong>Delete files</strong>
+            <strong>
+              {t('library.page.removeDialog.deleteFiles', { defaultValue: 'Delete files' })}
+            </strong>
             <small>
-              Remove the library records and move the files to the deleted-files folder, where they
-              can be restored until it is emptied.
+              {t('library.page.removeDialog.permanentHint', {
+                defaultValue:
+                  'Remove the library records and move the files to the deleted-files folder, where they can be restored until it is emptied.',
+              })}
             </small>
           </span>
         </label>
       </div>
       {physical?.shared_reference_count ? (
         <p role="alert" className={styles.mutationError}>
-          These files are also used by tracks you have not selected. Select all references to delete
-          the files, or remove only the selected database references.
+          {t('library.page.removeDialog.sharedWarning', {
+            defaultValue:
+              'These files are also used by tracks you have not selected. Select all references to delete the files, or remove only the selected database references.',
+          })}
         </p>
       ) : null}
       {physical && physical.unsafe_count > 0 ? (
         <div className={styles.mutationError} role="alert">
-          Deleting is blocked for {physical.unsafe_count} file
-          {physical.unsafe_count === 1 ? '' : 's'} that {physical.unsafe_count === 1 ? 'is' : 'are'}{' '}
-          outside your library folders, or whose storage is not reachable right now. Check Settings
-          → Music Library Paths, or use database-only removal.
+          {t('library.page.removeDialog.unsafeBlocked', {
+            count: physical.unsafe_count,
+            defaultValue_one:
+              'Deleting is blocked for {{count}} file that is outside your library folders, or whose storage is not reachable right now. Check Settings → Music Library Paths, or use database-only removal.',
+            defaultValue_other:
+              'Deleting is blocked for {{count}} files that are outside your library folders, or whose storage is not reachable right now. Check Settings → Music Library Paths, or use database-only removal.',
+          })}
         </div>
       ) : null}
       {physical && (physical.missing_count ?? 0) > 0 ? (
         <div className={styles.mutedNotice}>
-          {physical.missing_count} file{physical.missing_count === 1 ? ' is' : 's are'} already gone
-          from disk — {physical.missing_count === 1 ? 'its entry' : 'their entries'} will be removed
-          with the rest.
+          {t('library.page.removeDialog.missingGone', {
+            count: physical.missing_count,
+            defaultValue_one:
+              '{{count}} file is already gone from disk — its entry will be removed with the rest.',
+            defaultValue_other:
+              '{{count}} files are already gone from disk — their entries will be removed with the rest.',
+          })}
         </div>
       ) : null}
       <label className={styles.fileDeleteConfirm}>
@@ -5305,7 +6804,9 @@ export function UnifiedFileRemovalDialog({
           disabled={busy}
           onChange={(event) => setNoRedownload(event.target.checked)}
         />
-        Don&apos;t download again (unmonitor what is removed)
+        {t('library.page.removeDialog.noRedownload', {
+          defaultValue: "Don't download again (unmonitor what is removed)",
+        })}
       </label>
       {mode === 'permanent' ? (
         <label className={styles.fileDeleteConfirm}>
@@ -5315,7 +6816,9 @@ export function UnifiedFileRemovalDialog({
             disabled={!physicalReady || busy}
             onChange={(event) => setConfirmed(event.target.checked)}
           />
-          I understand this removes the selected files from the library folders.
+          {t('library.page.removeDialog.understand', {
+            defaultValue: 'I understand this removes the selected files from the library folders.',
+          })}
         </label>
       ) : null}
       {error ? (
@@ -5325,7 +6828,7 @@ export function UnifiedFileRemovalDialog({
       ) : null}
       <div className={styles.modalActions}>
         <button type="button" className={styles.btnGhost} disabled={busy} onClick={onCancel}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           type="button"
@@ -5334,10 +6837,12 @@ export function UnifiedFileRemovalDialog({
           onClick={() => void execute()}
         >
           {busy
-            ? 'Working…'
+            ? t('library.page.removeDialog.working', { defaultValue: 'Working…' })
             : mode === 'permanent'
-              ? 'Delete files'
-              : 'Remove from library database'}
+              ? t('library.page.removeDialog.deleteFiles', { defaultValue: 'Delete files' })
+              : t('library.page.removeDialog.removeDb', {
+                  defaultValue: 'Remove from library database',
+                })}
         </button>
       </div>
     </ModalShell>
@@ -5347,6 +6852,7 @@ export function UnifiedFileRemovalDialog({
 // --- page root ---------------------------------------------------------------
 
 export function LibraryV2Page() {
+  const { t } = useTranslation();
   useReactPageShell('library');
   useLibraryChanged();
   useMaintenanceChanged();
@@ -5357,10 +6863,21 @@ export function LibraryV2Page() {
     return (
       <div className={styles.page}>
         <div className={styles.emptyState} role="alert">
-          <h2>Library availability could not be verified</h2>
-          <p>{mutationErrorMessage(enabledQuery.error, 'The availability check failed.')}</p>
+          <h2>
+            {t('library.page.libraryV2Page.availabilityUnverified', {
+              defaultValue: 'Library availability could not be verified',
+            })}
+          </h2>
+          <p>
+            {mutationErrorMessage(
+              enabledQuery.error,
+              t('library.page.libraryV2Page.availabilityCheckFailed', {
+                defaultValue: 'The availability check failed.',
+              }),
+            )}
+          </p>
           <button type="button" onClick={() => void enabledQuery.refetch()}>
-            Try again
+            {t('library.page.queryFailure.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       </div>
@@ -5371,8 +6888,17 @@ export function LibraryV2Page() {
     return (
       <div className={styles.page}>
         <div className={styles.emptyState}>
-          <h2>Library is unavailable</h2>
-          <p>This profile does not have Library access, or the server is still starting.</p>
+          <h2>
+            {t('library.page.libraryV2Page.unavailable', {
+              defaultValue: 'Library is unavailable',
+            })}
+          </h2>
+          <p>
+            {t('library.page.libraryV2Page.unavailableHint', {
+              defaultValue:
+                'This profile does not have Library access, or the server is still starting.',
+            })}
+          </p>
         </div>
       </div>
     );
@@ -5430,14 +6956,23 @@ export function LibraryV2Page() {
 /** what a member may do here, in one line. a profile that asks first wishes
  *  and an admin approves; it isn't told it can search (#2173). */
 function LibraryAccessNote({ canWish }: { canWish: boolean }) {
+  const { t } = useTranslation();
   const canSearch = useLibraryV2CanSearch();
   return (
     <div className={styles.accessNote} role="note">
       {!canWish
-        ? 'Read-only: library changes require the admin profile.'
+        ? t('library.page.libraryAccessNote.readOnly', {
+            defaultValue: 'Read-only: library changes require the admin profile.',
+          })
         : canSearch
-          ? 'Your library: you can use your Watchlist and Wishlist and search here; other changes are up to the admin.'
-          : 'Your library: add what you want to your Wishlist and an admin approves it. Other changes are up to the admin.'}
+          ? t('library.page.libraryAccessNote.watchlistWishlistSearch', {
+              defaultValue:
+                'Your library: you can use your Watchlist and Wishlist and search here; other changes are up to the admin.',
+            })
+          : t('library.page.libraryAccessNote.wishlistApproval', {
+              defaultValue:
+                'Your library: add what you want to your Wishlist and an admin approves it. Other changes are up to the admin.',
+            })}
     </div>
   );
 }
@@ -5447,12 +6982,19 @@ function LibraryAccessNote({ canWish }: { canWish: boolean }) {
  *  say so — the UI must not show "monitored" while the pipeline never
  *  learned about it. */
 export function MirrorStatusBanner() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const statusQuery = useQuery(libraryV2MirrorStatusQueryOptions());
   const retry = useMutation({
     mutationFn: () => {
-      if (!canWrite) throw new Error('Library changes require the admin profile');
+      if (!canWrite) {
+        throw new Error(
+          t('library.page.mirrorStatusBanner.adminRequired', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
+      }
       return retryLibraryV2Mirror();
     },
     onSettled: () =>
@@ -5464,13 +7006,28 @@ export function MirrorStatusBanner() {
   if (!s || (s.pending === 0 && s.failed === 0)) return null;
   const label =
     s.failed > 0
-      ? `${s.failed} wishlist sync ${s.failed === 1 ? 'operation' : 'operations'} failed, so the Wishlist shown here may not match what the pipeline searches.`
-      : `${s.pending} wishlist sync ${s.pending === 1 ? 'operation' : 'operations'} pending…`;
+      ? t('library.page.mirrorStatusBanner.failed', {
+          count: s.failed,
+          defaultValue_one:
+            '{{count}} wishlist sync operation failed, so the Wishlist shown here may not match what the pipeline searches.',
+          defaultValue_other:
+            '{{count}} wishlist sync operations failed, so the Wishlist shown here may not match what the pipeline searches.',
+        })
+      : t('library.page.mirrorStatusBanner.pending', {
+          count: s.pending,
+          defaultValue_one: '{{count}} wishlist sync operation pending…',
+          defaultValue_other: '{{count}} wishlist sync operations pending…',
+        });
   return (
     <StatusNotice tone={s.failed > 0 ? 'err' : 'busy'} text={label}>
       {retry.isError ? (
         <span className={styles.mirrorRetryError} role="alert">
-          {mutationErrorMessage(retry.error, 'Mirror retry failed')}
+          {mutationErrorMessage(
+            retry.error,
+            t('library.page.mirrorStatusBanner.retryFailed', {
+              defaultValue: 'Mirror retry failed',
+            }),
+          )}
         </span>
       ) : null}
       {canWrite ? (
@@ -5480,7 +7037,11 @@ export function MirrorStatusBanner() {
           disabled={retry.isPending}
           onClick={() => retry.mutate()}
         >
-          {retry.isPending ? 'Retrying…' : retry.isError ? 'Retry again' : 'Retry'}
+          {retry.isPending
+            ? t('library.page.mirrorStatusBanner.retrying', { defaultValue: 'Retrying…' })
+            : retry.isError
+              ? t('library.page.mirrorStatusBanner.retryAgain', { defaultValue: 'Retry again' })
+              : t('common.action.retry', { defaultValue: 'Retry' })}
         </button>
       ) : null}
     </StatusNotice>
@@ -5506,6 +7067,7 @@ export function MirrorStatusBanner() {
  * the id it would carry is a v2 id either way.
  */
 function UnmatchedImportsBanner() {
+  const { t } = useTranslation();
   // matching an import is the admin's work, and the summary counts every
   // library: a profile would be sent to files it cannot touch (#1199)
   const canWrite = useLibraryV2CanWrite();
@@ -5531,12 +7093,38 @@ function UnmatchedImportsBanner() {
           </span>
           <div className="library-unmatched-text">
             <strong>
-              {count} {count === 1 ? 'track needs' : 'tracks need'} a match
+              {t('library.page.unmatchedImportsBanner.needsMatch', {
+                count,
+                defaultValue_one: '{{count}} track needs a match',
+                defaultValue_other: '{{count}} tracks need a match',
+              })}
             </strong>
             <span>
               {ready > 0
-                ? `${ready === count ? (count === 1 ? 'It has' : 'All have') : `${ready} ${ready === 1 ? 'has' : 'have'}`} a strong match ready, found by listening to the audio.`
-                : `SoulSync couldn’t tell what ${count === 1 ? 'it is' : 'they are'} from the tags, so it’s listening to the audio to find out.`}
+                ? ready === count
+                  ? count === 1
+                    ? t('library.page.unmatchedImportsBanner.readyOne', {
+                        defaultValue:
+                          'It has a strong match ready, found by listening to the audio.',
+                      })
+                    : t('library.page.unmatchedImportsBanner.readyAll', {
+                        defaultValue:
+                          'All have a strong match ready, found by listening to the audio.',
+                      })
+                  : t('library.page.unmatchedImportsBanner.readySome', {
+                      count: ready,
+                      defaultValue_one:
+                        '{{count}} has a strong match ready, found by listening to the audio.',
+                      defaultValue_other:
+                        '{{count}} have a strong match ready, found by listening to the audio.',
+                    })
+                : t('library.page.unmatchedImportsBanner.listening', {
+                    count,
+                    defaultValue_one:
+                      'SoulSync couldn’t tell what it is from the tags, so it’s listening to the audio to find out.',
+                    defaultValue_other:
+                      'SoulSync couldn’t tell what they are from the tags, so it’s listening to the audio to find out.',
+                  })}
             </span>
           </div>
           <button
@@ -5544,7 +7132,7 @@ function UnmatchedImportsBanner() {
             className="library-unmatched-btn"
             onClick={() => setReviewing(true)}
           >
-            Review
+            {t('library.page.unmatchedImportsBanner.review', { defaultValue: 'Review' })}
           </button>
         </div>
       ) : null}
@@ -5594,6 +7182,7 @@ const ARTIST_CARD_SIZES: CardSizeRange = { min: 130, max: 360, base: 200 };
 const ALBUM_CARD_SIZES: CardSizeRange = { min: 110, max: 320, base: 160 };
 
 function ArtistIndexView() {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const navigate = useNavigate();
   const canWrite = useLibraryV2CanWrite();
@@ -5746,13 +7335,27 @@ function ArtistIndexView() {
     <div className={styles.page} ref={pageRef}>
       <header className={`${styles.header} library-header`}>
         <div>
-          <h1 className={styles.title}>Library</h1>
+          <h1 className={styles.title}>
+            {t('library.page.artistIndex.title', { defaultValue: 'Library' })}
+          </h1>
           <p className={styles.subtitle}>
             {pagination
               ? hasActiveArtistFilters
-                ? counted(pagination.total_count, 'match', 'matches')
-                : counted(pagination.total_count, 'artist', 'artists')
-              : 'Browse your complete music collection'}
+                ? t('library.page.artistIndex.matchCount', {
+                    count: pagination.total_count,
+                    formatted: pagination.total_count.toLocaleString(),
+                    defaultValue_one: '{{formatted}} match',
+                    defaultValue_other: '{{formatted}} matches',
+                  })
+                : t('library.page.artistIndex.artistCount', {
+                    count: pagination.total_count,
+                    formatted: pagination.total_count.toLocaleString(),
+                    defaultValue_one: '{{formatted}} artist',
+                    defaultValue_other: '{{formatted}} artists',
+                  })
+              : t('library.page.artistIndex.subtitle', {
+                  defaultValue: 'Browse your complete music collection',
+                })}
           </p>
         </div>
         <div className={styles.headerActions}>
@@ -5773,9 +7376,11 @@ function ArtistIndexView() {
         <LibraryScopePicker />
         <LibrarySectionTabs />
         <LibrarySearchInput
-          label="Filter artists"
+          label={t('library.page.artistIndex.filterLabel', { defaultValue: 'Filter artists' })}
           id="library-search-input"
-          placeholder="Filter artists…"
+          placeholder={t('library.page.artistIndex.filterPlaceholder', {
+            defaultValue: 'Filter artists…',
+          })}
           value={artistFilter.value}
           onChange={artistFilter.onChange}
         />
@@ -5787,21 +7392,21 @@ function ArtistIndexView() {
             className={search.view === 'cards' ? styles.viewActive : ''}
             onClick={() => void navigate({ search: (p) => ({ ...p, view: 'cards' }) })}
           >
-            Cards
+            {t('library.page.artistIndex.cardsView', { defaultValue: 'Cards' })}
           </button>
           <button
             type="button"
             className={search.view === 'table' ? styles.viewActive : ''}
             onClick={() => void navigate({ search: (p) => ({ ...p, view: 'table' }) })}
           >
-            Table
+            {t('library.page.artistIndex.tableView', { defaultValue: 'Table' })}
           </button>
         </div>
         {isTableView ? (
           <ArtistTableOptionsMenu columns={artistTableColumns} columnOrder={artistColumnOrder} />
         ) : (
           <CardSizeSlider
-            label="Artist card size"
+            label={t('library.page.artistIndex.cardSize', { defaultValue: 'Artist card size' })}
             size={cardSize}
             range={ARTIST_CARD_SIZES}
             onChange={setCardSize}
@@ -5862,26 +7467,47 @@ function ArtistIndexView() {
       )}
 
       {artistsQuery.isLoading ? (
-        <div className={styles.loading}>Loading…</div>
+        <div className={styles.loading}>
+          {t('library.page.artistIndex.loading', { defaultValue: 'Loading…' })}
+        </div>
       ) : listFailed ? (
         // iss29-C03: say the list could not be loaded. Anything else here is a
         // statement about the user's library derived from a failed request.
         <div className={styles.emptyState}>
-          <h2>Could not load your library</h2>
-          <p>{mutationErrorMessage(artistsQuery.error, 'The library list failed to load.')}</p>
+          <h2>
+            {t('library.page.artistIndex.loadFailed', {
+              defaultValue: 'Could not load your library',
+            })}
+          </h2>
+          <p>
+            {mutationErrorMessage(
+              artistsQuery.error,
+              t('library.page.artistIndex.loadFailedDetail', {
+                defaultValue: 'The library list failed to load.',
+              }),
+            )}
+          </p>
           <button type="button" onClick={() => void artistsQuery.refetch()}>
-            Try again
+            {t('library.page.queryFailure.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       ) : isEmpty ? (
         <LibraryEmptyState />
       ) : hasNoArtistResults ? (
         <div className={styles.emptyState}>
-          <h2>No artists match this view</h2>
+          <h2>
+            {t('library.page.artistIndex.emptyFiltered', {
+              defaultValue: 'No artists match this view',
+            })}
+          </h2>
           <p>
             {hasActiveArtistFilters
-              ? 'Try a different name or reset the filters.'
-              : 'There are no artists to show.'}
+              ? t('library.page.artistIndex.emptyFilteredHint', {
+                  defaultValue: 'Try a different name or reset the filters.',
+                })
+              : t('library.page.artistIndex.emptyNoArtists', {
+                  defaultValue: 'There are no artists to show.',
+                })}
           </p>
           <SongMatchesNote />
           <button
@@ -5909,7 +7535,9 @@ function ArtistIndexView() {
               });
             }}
           >
-            {hasActiveArtistFilters ? 'Reset filters' : 'Start over'}
+            {hasActiveArtistFilters
+              ? t('library.page.artistIndex.resetFilters', { defaultValue: 'Reset filters' })
+              : t('library.page.artistIndex.startOver', { defaultValue: 'Start over' })}
           </button>
           <LibrarySearchFallback noun="artists" />
         </div>
@@ -5947,15 +7575,16 @@ function ArtistIndexView() {
 }
 
 const ALBUM_SORT_LABELS: Record<LibraryV2AlbumSort, string> = {
-  title: 'Title',
-  year_desc: 'Newest',
-  year_asc: 'Oldest',
-  added: 'Recently added',
+  title: i18nT('library.page.albumSort.title', { defaultValue: 'Title' }),
+  year_desc: i18nT('library.page.albumSort.newest', { defaultValue: 'Newest' }),
+  year_asc: i18nT('library.page.albumSort.oldest', { defaultValue: 'Oldest' }),
+  added: i18nT('library.page.albumSort.recentlyAdded', { defaultValue: 'Recently added' }),
 };
 
 /** The library by release (upstream's album browse, A07). A card opens the
  *  album; its artist name opens the artist. */
 function AlbumIndexView() {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const navigate = useNavigate();
   // #2108: its own size: smaller artist cards and bigger covers can coexist
@@ -6023,13 +7652,27 @@ function AlbumIndexView() {
     <div className={styles.page} ref={pageRef}>
       <header className={`${styles.header} library-header`}>
         <div>
-          <h1 className={styles.title}>Library</h1>
+          <h1 className={styles.title}>
+            {t('library.page.albumIndex.title', { defaultValue: 'Library' })}
+          </h1>
           <p className={styles.subtitle}>
             {pagination
               ? filtered
-                ? counted(pagination.total_count, 'match', 'matches')
-                : counted(pagination.total_count, 'album', 'albums')
-              : 'Albums across all artists'}
+                ? t('library.page.albumIndex.matchCount', {
+                    count: pagination.total_count,
+                    formatted: pagination.total_count.toLocaleString(),
+                    defaultValue_one: '{{formatted}} match',
+                    defaultValue_other: '{{formatted}} matches',
+                  })
+                : t('library.page.albumIndex.albumCount', {
+                    count: pagination.total_count,
+                    formatted: pagination.total_count.toLocaleString(),
+                    defaultValue_one: '{{formatted}} album',
+                    defaultValue_other: '{{formatted}} albums',
+                  })
+              : t('library.page.albumIndex.subtitle', {
+                  defaultValue: 'Albums across all artists',
+                })}
           </p>
         </div>
         <div className={styles.headerActions}>
@@ -6042,14 +7685,16 @@ function AlbumIndexView() {
         <LibraryScopePicker />
         <LibrarySectionTabs />
         <LibrarySearchInput
-          label="Filter albums"
+          label={t('library.page.albumIndex.filterLabel', { defaultValue: 'Filter albums' })}
           id="library-search-input"
-          placeholder="Filter albums or artists…"
+          placeholder={t('library.page.albumIndex.filterPlaceholder', {
+            defaultValue: 'Filter albums or artists…',
+          })}
           value={albumFilter.value}
           onChange={albumFilter.onChange}
         />
         <select
-          aria-label="Sort albums"
+          aria-label={t('library.page.albumIndex.sortLabel', { defaultValue: 'Sort albums' })}
           className={styles.select}
           value={search.albumSort}
           onChange={(e) =>
@@ -6066,7 +7711,7 @@ function AlbumIndexView() {
         </select>
         <LibraryFilterMenu albums />
         <CardSizeSlider
-          label="Album card size"
+          label={t('library.page.albumIndex.cardSize', { defaultValue: 'Album card size' })}
           size={albumCardSize}
           range={ALBUM_CARD_SIZES}
           onChange={setAlbumCardSize}
@@ -6092,18 +7737,37 @@ function AlbumIndexView() {
       )}
 
       {albumsQuery.isLoading ? (
-        <div className={styles.loading}>Loading albums…</div>
+        <div className={styles.loading}>
+          {t('library.page.albumIndex.loading', { defaultValue: 'Loading albums…' })}
+        </div>
       ) : listFailed ? (
         <div className={styles.emptyState}>
-          <h2>Could not load your albums</h2>
-          <p>{mutationErrorMessage(albumsQuery.error, 'The album list failed to load.')}</p>
+          <h2>
+            {t('library.page.albumIndex.loadFailed', {
+              defaultValue: 'Could not load your albums',
+            })}
+          </h2>
+          <p>
+            {mutationErrorMessage(
+              albumsQuery.error,
+              t('library.page.albumIndex.loadFailedDetail', {
+                defaultValue: 'The album list failed to load.',
+              }),
+            )}
+          </p>
           <button type="button" onClick={() => void albumsQuery.refetch()}>
-            Try again
+            {t('library.page.queryFailure.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       ) : albums.length === 0 && morePages ? null : albums.length === 0 ? (
         <div className={styles.emptyState}>
-          <h2>{filtered ? 'No albums match this view' : 'No albums yet'}</h2>
+          <h2>
+            {filtered
+              ? t('library.page.albumIndex.emptyFiltered', {
+                  defaultValue: 'No albums match this view',
+                })
+              : t('library.page.albumIndex.empty', { defaultValue: 'No albums yet' })}
+          </h2>
           <SongMatchesNote />
           <LibrarySearchFallback noun="albums" />
         </div>
@@ -6149,7 +7813,12 @@ const CARD_FRAME = {
 /** "123 tracks", or nothing for none */
 function tracksLabel(count: number | undefined | null): string {
   if (!count) return '';
-  return `${count.toLocaleString()} ${count === 1 ? 'track' : 'tracks'}`;
+  return i18nT('library.page.albumListCard.tracksCount', {
+    count,
+    formatted: count.toLocaleString(),
+    defaultValue_one: '{{formatted}} track',
+    defaultValue_other: '{{formatted}} tracks',
+  });
 }
 
 function AlbumListCard({
@@ -6162,6 +7831,7 @@ function AlbumListCard({
   onOpen: () => void;
   onOpenArtist?: (artistId: number) => void;
 }) {
+  const { t } = useTranslation();
   // dev's album tile (it wears the artist card's classes), with the monitor
   // toggle on top. the open button and the toggle stay siblings, never nested
   return (
@@ -6176,7 +7846,10 @@ function AlbumListCard({
       <button
         type="button"
         className={classic.open}
-        aria-label={`Open ${album.title}`}
+        aria-label={t('library.page.albumListCard.openAlbum', {
+          title: album.title,
+          defaultValue: 'Open {{title}}',
+        })}
         onClick={onOpen}
       >
         <div className="library-artist-image">
@@ -6246,15 +7919,20 @@ function PageNav({
   /** jump to a page; without it only the arrows show */
   onGo?: (page: number) => void;
 }) {
+  const { t } = useTranslation();
   if (!pagination || pagination.total_pages <= 1) return null;
   const { page, total_pages: total } = pagination;
   return (
-    <nav className={styles.pagination} id={id} aria-label="Pages">
+    <nav
+      className={styles.pagination}
+      id={id}
+      aria-label={t('library.page.pageNav.pages', { defaultValue: 'Pages' })}
+    >
       <button
         type="button"
         disabled={!pagination.has_prev}
         onClick={() => onStep(-1)}
-        aria-label="Previous page"
+        aria-label={t('library.page.pageNav.previous', { defaultValue: 'Previous page' })}
       >
         ←
       </button>
@@ -6270,7 +7948,10 @@ function PageNav({
               type="button"
               className={p === page ? styles.pageCurrent : undefined}
               aria-current={p === page ? 'page' : undefined}
-              aria-label={`Page ${p}`}
+              aria-label={t('library.page.pageNav.pageAria', {
+                page: p,
+                defaultValue: 'Page {{page}}',
+              })}
               onClick={() => p !== page && onGo(p)}
             >
               {p}
@@ -6279,14 +7960,18 @@ function PageNav({
         )
       ) : (
         <span>
-          Page {page} of {total}
+          {t('library.page.pageNav.pageOf', {
+            page,
+            total,
+            defaultValue: 'Page {{page}} of {{total}}',
+          })}
         </span>
       )}
       <button
         type="button"
         disabled={!pagination.has_next}
         onClick={() => onStep(1)}
-        aria-label="Next page"
+        aria-label={t('library.page.pageNav.next', { defaultValue: 'Next page' })}
       >
         →
       </button>
@@ -6297,11 +7982,11 @@ function PageNav({
 // --- songs (upstream #1906) ---------------------------------------------------
 
 const SONG_SORT_LABELS: Record<LibraryV2SongSort, string> = {
-  title: 'A–Z',
-  artist: 'Artist',
-  album: 'Album',
-  year: 'Newest first',
-  recent: 'Recently added',
+  title: i18nT('library.page.songSort.az', { defaultValue: 'A–Z' }),
+  artist: i18nT('library.page.songSort.artist', { defaultValue: 'Artist' }),
+  album: i18nT('library.page.songSort.album', { defaultValue: 'Album' }),
+  year: i18nT('library.page.songSort.newestFirst', { defaultValue: 'Newest first' }),
+  recent: i18nT('library.page.songSort.recentlyAdded', { defaultValue: 'Recently added' }),
 };
 
 /** The page's search as the songs list asks for it. */
@@ -6339,17 +8024,19 @@ function SongMatchesStrip() {
 
 /** An empty artist or album search whose songs matched is still in the library. */
 function SongMatchesNote() {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const { data } = useQuery({
     ...songsStripQueryOptions(useProfile()?.profileId ?? 0, songSearch(search)),
     enabled: search.q.trim().length >= 2,
   });
   return search.q.trim().length >= 2 && (data?.songs?.length ?? 0) > 0 ? (
-    <p>The songs above match.</p>
+    <p>{t('library.page.songMatchesNote.matches', { defaultValue: 'The songs above match.' })}</p>
   ) : null;
 }
 
 function SongIndexView() {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const navigate = useNavigate();
   const canWrite = useLibraryV2CanWrite();
@@ -6405,23 +8092,46 @@ function SongIndexView() {
     if (queueing) return;
     setQueueing(true);
     try {
-      const name = q ? `Songs matching "${q}"` : 'Your songs';
+      const name = q
+        ? t('library.page.songIndex.songsMatching', {
+            query: q,
+            defaultValue: 'Songs matching "{{query}}"',
+          })
+        : t('library.page.songIndex.yourSongs', { defaultValue: 'Your songs' });
       if (shuffle) {
         const played = await window.shuffleLibraryView?.(songFilters(asked), name);
-        if (played?.status === 'empty') window.showToast?.('Nothing here to play', 'info');
+        if (played?.status === 'empty')
+          window.showToast?.(
+            t('library.page.songIndex.nothingToPlay', { defaultValue: 'Nothing here to play' }),
+            'info',
+          );
         return;
       }
       const list = (await fetchSongsToPlay(asked)).filter((s) => s.file_path);
       if (!list.length) {
-        window.showToast?.('Nothing here to play', 'info');
+        window.showToast?.(
+          t('library.page.songIndex.nothingToPlay', { defaultValue: 'Nothing here to play' }),
+          'info',
+        );
         return;
       }
       await window.playTrackList?.(list.map(songQueueTrack), name);
       if ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped) {
-        window.showToast?.(`Playing the first ${PLAY_ALL_LIMIT} songs`, 'info');
+        window.showToast?.(
+          t('library.page.songIndex.playingFirst', {
+            limit: PLAY_ALL_LIMIT,
+            defaultValue: 'Playing the first {{limit}} songs',
+          }),
+          'info',
+        );
       }
     } catch {
-      window.showToast?.("Couldn't load the songs to play", 'error');
+      window.showToast?.(
+        t('library.page.songIndex.loadToPlayFailed', {
+          defaultValue: "Couldn't load the songs to play",
+        }),
+        'error',
+      );
     } finally {
       setQueueing(false);
     }
@@ -6429,21 +8139,27 @@ function SongIndexView() {
 
   const toggles = [
     {
-      label: 'Duplicates',
+      label: t('library.page.songIndex.duplicates', { defaultValue: 'Duplicates' }),
       on: search.dupes,
-      title: 'Songs you have more than one copy of',
+      title: t('library.page.songIndex.duplicatesTitle', {
+        defaultValue: 'Songs you have more than one copy of',
+      }),
       patch: { dupes: !search.dupes },
     },
     {
-      label: 'Lossless',
+      label: t('library.page.songIndex.lossless', { defaultValue: 'Lossless' }),
       on: search.quality === 'lossless',
-      title: 'FLAC, WAV, AIFF and other lossless files',
+      title: t('library.page.songIndex.losslessTitle', {
+        defaultValue: 'FLAC, WAV, AIFF and other lossless files',
+      }),
       patch: { quality: search.quality === 'lossless' ? '' : 'lossless' },
     },
     {
-      label: 'Could be better',
+      label: t('library.page.songIndex.couldBeBetter', { defaultValue: 'Could be better' }),
       on: search.quality === 'upgradable',
-      title: 'Wishlisted songs below their quality profile (Wanted → Cutoff Unmet)',
+      title: t('library.page.songIndex.couldBeBetterTitle', {
+        defaultValue: 'Wishlisted songs below their quality profile (Wanted → Cutoff Unmet)',
+      }),
       patch: { quality: search.quality === 'upgradable' ? '' : 'upgradable' },
     },
   ] as const;
@@ -6456,13 +8172,27 @@ function SongIndexView() {
     <div className={styles.page} ref={pageRef}>
       <header className={`${styles.header} library-header`}>
         <div>
-          <h1 className={styles.title}>Library</h1>
+          <h1 className={styles.title}>
+            {t('library.page.songIndex.title', { defaultValue: 'Library' })}
+          </h1>
           <p className={styles.subtitle}>
             {pagination
               ? filtered
-                ? counted(pagination.total_count, 'match', 'matches', pagination.total_capped)
-                : counted(pagination.total_count, 'song', 'songs', pagination.total_capped)
-              : 'Songs across all artists'}
+                ? t('library.page.songIndex.matchCount', {
+                    count: pagination.total_count,
+                    formatted: `${pagination.total_count.toLocaleString()}${pagination.total_capped ? '+' : ''}`,
+                    defaultValue_one: '{{formatted}} match',
+                    defaultValue_other: '{{formatted}} matches',
+                  })
+                : t('library.page.songIndex.songCount', {
+                    count: pagination.total_count,
+                    formatted: `${pagination.total_count.toLocaleString()}${pagination.total_capped ? '+' : ''}`,
+                    defaultValue_one: '{{formatted}} song',
+                    defaultValue_other: '{{formatted}} songs',
+                  })
+              : t('library.page.songIndex.subtitle', {
+                  defaultValue: 'Songs across all artists',
+                })}
           </p>
         </div>
         <div className={styles.headerActions}>
@@ -6475,13 +8205,15 @@ function SongIndexView() {
         <LibraryScopePicker />
         <LibrarySectionTabs />
         <LibrarySearchInput
-          label="Filter songs"
-          placeholder="Filter songs or artists…"
+          label={t('library.page.songIndex.filterLabel', { defaultValue: 'Filter songs' })}
+          placeholder={t('library.page.songIndex.filterPlaceholder', {
+            defaultValue: 'Filter songs or artists…',
+          })}
           value={songFilter.value}
           onChange={songFilter.onChange}
         />
         <select
-          aria-label="Sort songs"
+          aria-label={t('library.page.songIndex.sortLabel', { defaultValue: 'Sort songs' })}
           className={styles.select}
           value={search.songSort}
           onChange={(e) => setSongs({ songSort: e.target.value as LibraryV2SongSort })}
@@ -6492,37 +8224,56 @@ function SongIndexView() {
             </option>
           ))}
         </select>
-        <div className={styles.viewToggle} role="group" aria-label="Song filters">
-          {toggles.map((t) => (
+        <div
+          className={styles.viewToggle}
+          role="group"
+          aria-label={t('library.page.songIndex.filtersGroup', { defaultValue: 'Song filters' })}
+        >
+          {toggles.map((toggle) => (
             <button
-              key={t.label}
+              key={toggle.label}
               type="button"
-              className={t.on ? styles.viewActive : ''}
-              aria-pressed={t.on}
-              title={t.title}
-              onClick={() => setSongs(t.patch)}
+              className={toggle.on ? styles.viewActive : ''}
+              aria-pressed={toggle.on}
+              title={toggle.title}
+              onClick={() => setSongs(toggle.patch)}
             >
-              {t.label}
+              {toggle.label}
             </button>
           ))}
         </div>
-        <div className={styles.viewToggle} role="group" aria-label="Play songs">
+        <div
+          className={styles.viewToggle}
+          role="group"
+          aria-label={t('library.page.songIndex.playGroup', { defaultValue: 'Play songs' })}
+        >
           <button
             type="button"
             disabled={queueing || songs.length === 0}
-            title={`Play these songs in order (up to ${PLAY_ALL_LIMIT})`}
+            title={t('library.page.songIndex.playAllTitle', {
+              limit: PLAY_ALL_LIMIT,
+              defaultValue: 'Play these songs in order (up to {{limit}})',
+            })}
             onClick={() => void playSongs(false)}
           >
             <span aria-hidden="true">▶ </span>
-            <span>Play all</span>
+            <span>{t('library.page.songIndex.playAll', { defaultValue: 'Play all' })}</span>
           </button>
           <button
             type="button"
             disabled={queueing || songs.length === 0}
-            title={filtered ? 'Shuffle all of these songs' : 'Shuffle your whole library'}
+            title={
+              filtered
+                ? t('library.page.songIndex.shuffleFilteredTitle', {
+                    defaultValue: 'Shuffle all of these songs',
+                  })
+                : t('library.page.songIndex.shuffleTitle', {
+                    defaultValue: 'Shuffle your whole library',
+                  })
+            }
             onClick={() => void playSongs(true)}
           >
-            Shuffle
+            {t('library.page.songIndex.shuffle', { defaultValue: 'Shuffle' })}
           </button>
         </div>
       </div>
@@ -6545,15 +8296,30 @@ function SongIndexView() {
         <LibrarySongSkeleton />
       ) : failed ? (
         <div className={styles.emptyState}>
-          <h2>Could not load your songs</h2>
-          <p>{mutationErrorMessage(songsQuery.error, 'The song list failed to load.')}</p>
+          <h2>
+            {t('library.page.songIndex.loadFailed', { defaultValue: 'Could not load your songs' })}
+          </h2>
+          <p>
+            {mutationErrorMessage(
+              songsQuery.error,
+              t('library.page.songIndex.loadFailedDetail', {
+                defaultValue: 'The song list failed to load.',
+              }),
+            )}
+          </p>
           <button type="button" onClick={() => void songsQuery.refetch()}>
-            Try again
+            {t('library.page.queryFailure.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       ) : songs.length === 0 && morePages ? null : songs.length === 0 ? (
         <div className={styles.emptyState}>
-          <h2>{filtered ? 'No songs match this view' : 'No songs yet'}</h2>
+          <h2>
+            {filtered
+              ? t('library.page.songIndex.emptyFiltered', {
+                  defaultValue: 'No songs match this view',
+                })
+              : t('library.page.songIndex.empty', { defaultValue: 'No songs yet' })}
+          </h2>
           <LibrarySearchFallback noun="songs" />
         </div>
       ) : (
@@ -6561,7 +8327,14 @@ function SongIndexView() {
           songs={songs}
           isAdmin={canWrite}
           query={q}
-          context={q ? `Songs matching "${q}"` : 'Your songs'}
+          context={
+            q
+              ? t('library.page.songIndex.songsMatching', {
+                  query: q,
+                  defaultValue: 'Songs matching "{{query}}"',
+                })
+              : t('library.page.songIndex.yourSongs', { defaultValue: 'Your songs' })
+          }
           stale={songsQuery.isPlaceholderData}
           search={asked}
           totalCount={pagination?.total_count ?? songs.length}
@@ -6623,12 +8396,21 @@ export function librarySectionSearch<T extends Record<string, unknown>>(
  *  one library nothing is drawn and the toolbar is what it was.
  */
 function LibraryScopePicker() {
+  const { t } = useTranslation();
   const { data } = useQuery(libraryScopesQueryOptions());
   if (!data?.separated || data.current === 'shared') return null;
   return (
     <span
       className={styles.scopeBadge}
-      title={data.switchable ? 'Switch libraries in the sidebar' : 'The library you are looking at'}
+      title={
+        data.switchable
+          ? t('library.page.libraryScopePicker.switchHint', {
+              defaultValue: 'Switch libraries in the sidebar',
+            })
+          : t('library.page.libraryScopePicker.currentHint', {
+              defaultValue: 'The library you are looking at',
+            })
+      }
     >
       {data.currentName}
     </span>
@@ -6636,10 +8418,14 @@ function LibraryScopePicker() {
 }
 
 function LibrarySectionTabs() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const search = Route.useSearch();
   return (
-    <div className={styles.viewToggle} aria-label="Library section">
+    <div
+      className={styles.viewToggle}
+      aria-label={t('library.page.librarySectionTabs.group', { defaultValue: 'Library section' })}
+    >
       <button
         type="button"
         className={search.section === 'artists' ? styles.viewActive : ''}
@@ -6649,7 +8435,7 @@ function LibrarySectionTabs() {
           })
         }
       >
-        Artists
+        {t('library.page.librarySectionTabs.artists', { defaultValue: 'Artists' })}
       </button>
       <button
         type="button"
@@ -6660,7 +8446,7 @@ function LibrarySectionTabs() {
           })
         }
       >
-        Albums
+        {t('library.page.librarySectionTabs.albums', { defaultValue: 'Albums' })}
       </button>
       <button
         type="button"
@@ -6671,14 +8457,14 @@ function LibrarySectionTabs() {
           })
         }
       >
-        Songs
+        {t('library.page.librarySectionTabs.songs', { defaultValue: 'Songs' })}
       </button>
       {/* what's missing is worked through on the Wishlist, so it isn't a fourth
           way to browse here. the list still opens from a missing count (an
           artist's, or the one on top), and shows its tab while you're on it. */}
       {search.section === 'wanted' ? (
         <button type="button" className={styles.viewActive} aria-current="page">
-          Missing tracks
+          {t('library.page.librarySectionTabs.missingTracks', { defaultValue: 'Missing tracks' })}
         </button>
       ) : null}
     </div>
@@ -6688,8 +8474,8 @@ function LibrarySectionTabs() {
 // --- wanted (§64 I2; library-wide Missing / Cutoff Unmet, Lidarr-style) ----
 
 const WANTED_KIND_LABELS: Record<LibraryV2WantedKind, string> = {
-  missing: 'Missing',
-  cutoff_unmet: 'Cutoff Unmet',
+  missing: i18nT('library.page.wantedKind.missing', { defaultValue: 'Missing' }),
+  cutoff_unmet: i18nT('library.page.wantedKind.cutoffUnmet', { defaultValue: 'Cutoff Unmet' }),
 };
 
 /** Same format/resolution summary as `QualityDisplay`, standalone — a wanted
@@ -6709,6 +8495,7 @@ export function formatWantedFileQuality(file: LibraryV2WantedRow['file']): strin
 }
 
 function WantedIndexView() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const canWish = useLibraryV2CanWish();
   const canSearch = useLibraryV2CanSearch();
@@ -6752,11 +8539,25 @@ function WantedIndexView() {
     <div className={styles.page}>
       <header className={`${styles.header} library-header`}>
         <div>
-          <h1 className={styles.title}>Library</h1>
+          <h1 className={styles.title}>
+            {t('library.page.wantedIndex.title', { defaultValue: 'Library' })}
+          </h1>
           <p className={styles.subtitle}>
             {pagination
-              ? `${pagination.total_count} ${WANTED_KIND_LABELS[search.wantedKind].toLowerCase()} track${pagination.total_count === 1 ? '' : 's'}`
-              : 'Missing tracks across the whole library'}
+              ? search.wantedKind === 'cutoff_unmet'
+                ? t('library.page.wantedIndex.cutoffCount', {
+                    count: pagination.total_count,
+                    defaultValue_one: '{{count}} cutoff unmet track',
+                    defaultValue_other: '{{count}} cutoff unmet tracks',
+                  })
+                : t('library.page.wantedIndex.missingCount', {
+                    count: pagination.total_count,
+                    defaultValue_one: '{{count}} missing track',
+                    defaultValue_other: '{{count}} missing tracks',
+                  })
+              : t('library.page.wantedIndex.subtitle', {
+                  defaultValue: 'Missing tracks across the whole library',
+                })}
           </p>
         </div>
       </header>
@@ -6768,7 +8569,10 @@ function WantedIndexView() {
       <div className={styles.toolbar}>
         <LibraryScopePicker />
         <LibrarySectionTabs />
-        <div className={styles.viewToggle} aria-label="Wanted kind">
+        <div
+          className={styles.viewToggle}
+          aria-label={t('library.page.wantedIndex.kindGroup', { defaultValue: 'Wanted kind' })}
+        >
           {LIBRARY_V2_WANTED_KINDS.map((kind) => (
             <button
               key={kind}
@@ -6783,7 +8587,9 @@ function WantedIndexView() {
         <input
           className={styles.searchInput}
           type="text"
-          placeholder="Filter by track, album or artist…"
+          placeholder={t('library.page.wantedIndex.filterPlaceholder', {
+            defaultValue: 'Filter by track, album or artist…',
+          })}
           value={wantedFilter.value}
           onChange={(e) => wantedFilter.onChange(e.target.value)}
         />
@@ -6794,7 +8600,12 @@ function WantedIndexView() {
           <button
             type="button"
             className={extrasStyles.chip}
-            aria-label={`Show every artist again, not only ${search.wantedArtistName ?? 'this one'}`}
+            aria-label={t('library.page.wantedIndex.artistFilterAria', {
+              name:
+                search.wantedArtistName ??
+                t('library.page.wantedIndex.thisOne', { defaultValue: 'this one' }),
+              defaultValue: 'Show every artist again, not only {{name}}',
+            })}
             onClick={() =>
               void navigate({
                 search: (p) => ({
@@ -6806,45 +8617,73 @@ function WantedIndexView() {
               })
             }
           >
-            Only {search.wantedArtistName ?? 'this artist'}
+            {t('library.page.wantedIndex.onlyArtist', {
+              name:
+                search.wantedArtistName ??
+                t('library.page.wantedIndex.thisArtist', { defaultValue: 'this artist' }),
+              defaultValue: 'Only {{name}}',
+            })}
             <span aria-hidden="true">×</span>
           </button>
         </div>
       ) : null}
 
       {wantedQuery.isLoading ? (
-        <div className={styles.loading}>Loading…</div>
+        <div className={styles.loading}>
+          {t('library.page.wantedIndex.loading', { defaultValue: 'Loading…' })}
+        </div>
       ) : wantedQuery.isError ? (
         // iss29-C05: this screen is consulted to decide whether Automatic
         // Search has anything to do. Claiming "everything you want is already
         // on disk" off the back of a failed request is a factual statement
         // about the library derived from no data at all.
         <div className={styles.emptyState}>
-          <h2>Could not load this list</h2>
-          <p>{mutationErrorMessage(wantedQuery.error, 'The wanted list failed to load.')}</p>
+          <h2>
+            {t('library.page.wantedIndex.loadFailed', { defaultValue: 'Could not load this list' })}
+          </h2>
+          <p>
+            {mutationErrorMessage(
+              wantedQuery.error,
+              t('library.page.wantedIndex.loadFailedDetail', {
+                defaultValue: 'The wanted list failed to load.',
+              }),
+            )}
+          </p>
           <button type="button" onClick={() => void wantedQuery.refetch()}>
-            Try again
+            {t('library.page.queryFailure.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       ) : rows.length === 0 ? (
         <div className={styles.emptyState}>
-          <h2>Nothing here</h2>
+          <h2>{t('library.page.wantedIndex.empty', { defaultValue: 'Nothing here' })}</h2>
           <p>
             {search.wantedKind === 'missing'
-              ? 'Every track on your Wishlist is already on disk.'
-              : 'Every Wishlist track on disk already meets its quality profile.'}
+              ? t('library.page.wantedIndex.emptyMissing', {
+                  defaultValue: 'Every track on your Wishlist is already on disk.',
+                })
+              : t('library.page.wantedIndex.emptyCutoff', {
+                  defaultValue: 'Every Wishlist track on disk already meets its quality profile.',
+                })}
           </p>
         </div>
       ) : (
-        <div className={styles.libraryTableResponsive} role="region" aria-label="Wanted tracks">
+        <div
+          className={styles.libraryTableResponsive}
+          role="region"
+          aria-label={t('library.page.wantedIndex.tableLabel', { defaultValue: 'Wanted tracks' })}
+        >
           <table className={`${styles.trackTable} ${styles.wantedTable}`}>
             <thead>
               <tr>
-                <th>Artist</th>
-                <th>Album</th>
-                <th>Track</th>
-                {search.wantedKind === 'cutoff_unmet' ? <th>Quality</th> : null}
-                {showQueue ? <th>Status</th> : null}
+                <th>{t('library.page.wantedIndex.colArtist', { defaultValue: 'Artist' })}</th>
+                <th>{t('library.page.wantedIndex.colAlbum', { defaultValue: 'Album' })}</th>
+                <th>{t('library.page.wantedIndex.colTrack', { defaultValue: 'Track' })}</th>
+                {search.wantedKind === 'cutoff_unmet' ? (
+                  <th>{t('library.page.wantedIndex.colQuality', { defaultValue: 'Quality' })}</th>
+                ) : null}
+                {showQueue ? (
+                  <th>{t('library.page.wantedIndex.colStatus', { defaultValue: 'Status' })}</th>
+                ) : null}
                 <th />
               </tr>
             </thead>
@@ -6891,14 +8730,20 @@ function WantedIndexView() {
                       {queueTracks[row.track_id] ? (
                         <QueueStatusBadge status={queueTracks[row.track_id]} />
                       ) : (
-                        <span className={styles.wantedIdle}>Not searching</span>
+                        <span className={styles.wantedIdle}>
+                          {t('library.page.wantedIndex.notSearching', {
+                            defaultValue: 'Not searching',
+                          })}
+                        </span>
                       )}
                     </td>
                   ) : null}
                   <td className={styles.trackActions}>
                     <IconActionButton
                       icon="automatic"
-                      title="Search this track"
+                      title={t('library.page.wantedIndex.searchTrack', {
+                        defaultValue: 'Search this track',
+                      })}
                       requiresWish
                       requiresDownload="search"
                       // dd28-16: one banner is shared by every row, so a second
@@ -6938,6 +8783,7 @@ export function ArtistCard({
   /** #2109: the list's multi-select, when it has one */
   selection?: ArtistSelection;
 }) {
+  const { t } = useTranslation();
   const picked = selection?.selected.has(artist.id) ?? false;
   // dev's artist tile, with nick's monitor toggle and the media-server tag on
   // top. the open button and the toggle stay siblings, never nested
@@ -6957,7 +8803,10 @@ export function ArtistCard({
       <button
         type="button"
         className={classic.open}
-        aria-label={`Open ${artist.name}`}
+        aria-label={t('library.page.artistCard.openArtist', {
+          name: artist.name,
+          defaultValue: 'Open {{name}}',
+        })}
         onClick={() => onOpen(artist.id)}
       >
         <div className="library-artist-image">
@@ -6983,9 +8832,14 @@ export function ArtistCard({
             {better ? (
               <span
                 className="library-artist-stat library-artist-upgradable"
-                title="Tracks below their quality profile"
+                title={t('library.page.artistCard.upgradableTitle', {
+                  defaultValue: 'Tracks below their quality profile',
+                })}
               >
-                {better} could be better
+                {t('library.page.artistCard.couldBeBetter', {
+                  better,
+                  defaultValue: '{{better}} could be better',
+                })}
               </span>
             ) : null}
           </div>
@@ -6997,7 +8851,10 @@ export function ArtistCard({
         <SelectBox
           className={bulkStyles.cardCheck}
           checked={picked}
-          label={`Select ${artist.name}`}
+          label={t('library.page.artistCard.selectArtist', {
+            name: artist.name,
+            defaultValue: 'Select {{name}}',
+          })}
           onToggle={(shift) => selection.toggle(artist.id, shift)}
         />
       ) : null}
@@ -7057,6 +8914,7 @@ function ArtistTable({
   profileNameById: Map<number, string>;
   selection?: ArtistSelection;
 }) {
+  const { t } = useTranslation();
   const openArtist = useOpenArtist();
 
   const defaultOrder: (keyof LibraryV2ArtistTableColumns)[] = [
@@ -7080,25 +8938,25 @@ function ArtistTable({
       case 'quality_profile':
         return (
           <th key="quality_profile" className={styles.artistOptionalColumn}>
-            Quality Profile
+            {t('library.page.artistTable.colQualityProfile', { defaultValue: 'Quality Profile' })}
           </th>
         );
       case 'genres':
         return (
           <th key="genres" className={styles.artistOptionalColumn}>
-            Genre
+            {t('library.page.artistTable.colGenre', { defaultValue: 'Genre' })}
           </th>
         );
       case 'added':
         return (
           <th key="added" className={styles.artistOptionalColumn}>
-            Added
+            {t('library.page.artistTable.colAdded', { defaultValue: 'Added' })}
           </th>
         );
       case 'size':
         return (
           <th key="size" className={`${styles.colNum} ${styles.artistOptionalColumn}`}>
-            Size
+            {t('library.page.artistTable.colSize', { defaultValue: 'Size' })}
           </th>
         );
       default:
@@ -7107,10 +8965,12 @@ function ArtistTable({
   };
 
   const fieldLabels = {
-    quality_profile: 'Quality profile',
-    genres: 'Genre',
-    added: 'Added',
-    size: 'Size',
+    quality_profile: t('library.page.artistTable.fieldQualityProfile', {
+      defaultValue: 'Quality profile',
+    }),
+    genres: t('library.page.artistTable.colGenre', { defaultValue: 'Genre' }),
+    added: t('library.page.artistTable.colAdded', { defaultValue: 'Added' }),
+    size: t('library.page.artistTable.colSize', { defaultValue: 'Size' }),
   };
   const fieldValue = (artist: LibraryV2ArtistSummary, key: keyof LibraryV2ArtistTableColumns) => {
     switch (key) {
@@ -7140,7 +9000,11 @@ function ArtistTable({
     ) : null;
 
   return (
-    <div className={styles.libraryTableResponsive} role="region" aria-label="Artists table">
+    <div
+      className={styles.libraryTableResponsive}
+      role="region"
+      aria-label={t('library.page.artistTable.tableLabel', { defaultValue: 'Artists table' })}
+    >
       <table className={`${styles.table} ${styles.artistTable}`} id="library-artists-grid">
         <thead>
           <tr>
@@ -7148,7 +9012,9 @@ function ArtistTable({
               <th className={styles.colSelect}>
                 <SelectBox
                   checked={artists.length > 0 && artists.every((a) => selection.selected.has(a.id))}
-                  label="Select every artist shown"
+                  label={t('library.page.artistTable.selectAll', {
+                    defaultValue: 'Select every artist shown',
+                  })}
                   onToggle={() =>
                     selection.setMany(
                       artists.map((a) => a.id),
@@ -7158,13 +9024,22 @@ function ArtistTable({
                 />
               </th>
             ) : null}
-            <th className={styles.colMonitor} title="On the Wishlist">
-              Wish
+            <th
+              className={styles.colMonitor}
+              title={t('library.page.artistTable.wishTitle', { defaultValue: 'On the Wishlist' })}
+            >
+              {t('library.page.artistTable.wish', { defaultValue: 'Wish' })}
             </th>
-            <th>Artist</th>
-            <th className={`${styles.colNum} ${styles.colReleaseCount}`}>Albums</th>
-            <th className={`${styles.colNum} ${styles.colReleaseCount}`}>Singles</th>
-            <th className={styles.colCollection}>Collection</th>
+            <th>{t('library.page.artistTable.colArtist', { defaultValue: 'Artist' })}</th>
+            <th className={`${styles.colNum} ${styles.colReleaseCount}`}>
+              {t('library.page.artistTable.colAlbums', { defaultValue: 'Albums' })}
+            </th>
+            <th className={`${styles.colNum} ${styles.colReleaseCount}`}>
+              {t('library.page.artistTable.colSingles', { defaultValue: 'Singles' })}
+            </th>
+            <th className={styles.colCollection}>
+              {t('library.page.artistTable.colCollection', { defaultValue: 'Collection' })}
+            </th>
             {orderedKeys.map(renderHeaderCell)}
           </tr>
         </thead>
@@ -7180,7 +9055,10 @@ function ArtistTable({
                 <td className={styles.colSelect}>
                   <SelectBox
                     checked={selection.selected.has(artist.id)}
-                    label={`Select ${artist.name}`}
+                    label={t('library.page.artistCard.selectArtist', {
+                      name: artist.name,
+                      defaultValue: 'Select {{name}}',
+                    })}
                     onToggle={(shift) => selection.toggle(artist.id, shift)}
                   />
                 </td>
@@ -7209,7 +9087,11 @@ function ArtistTable({
                         ))}
                     </span>
                     <span className={styles.artistTableReleaseCounts}>
-                      {artist.album_count} albums · {artist.single_count} singles
+                      {t('library.page.artistTable.releaseCounts', {
+                        albums: artist.album_count,
+                        singles: artist.single_count,
+                        defaultValue: '{{albums}} albums · {{singles}} singles',
+                      })}
                     </span>
                   </span>
                   <MediaServerRecognitionBadges
@@ -7237,10 +9119,10 @@ function ArtistTable({
 // --- artist detail (Lidarr-style: expandable album/single tables) ------------
 
 const RELEASE_KIND_LABELS: Record<string, string> = {
-  album: 'Album',
-  ep: 'EP',
-  single: 'Single',
-  compilation: 'Compilation',
+  album: i18nT('library.page.releaseKind.album', { defaultValue: 'Album' }),
+  ep: i18nT('library.page.releaseKind.ep', { defaultValue: 'EP' }),
+  single: i18nT('library.page.releaseKind.single', { defaultValue: 'Single' }),
+  compilation: i18nT('library.page.releaseKind.compilation', { defaultValue: 'Compilation' }),
 };
 
 interface AlbumTagHealthData {
@@ -7262,6 +9144,7 @@ export function AlbumTagHealthBadge({
   canTag: boolean;
   pollIntervalMs?: number;
 }) {
+  const { t } = useTranslation();
   const [health, setHealth] = useState<AlbumTagHealthData | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingApply, setPendingApply] = useState<{ changed: number; total: number } | null>(null);
@@ -7313,18 +9196,23 @@ export function AlbumTagHealthBadge({
         error?: string;
       };
       if (!resp.ok || !data.success) {
-        setNotice(data.error || 'Preview failed');
+        setNotice(
+          data.error ||
+            t('library.page.albumTagHealth.previewFailed', { defaultValue: 'Preview failed' }),
+        );
         return;
       }
       const changed = (data.previews ?? []).filter((p) => p.changes?.some((c) => c.changed)).length;
       if (changed === 0) {
-        setNotice('Tags already match');
+        setNotice(
+          t('library.page.albumTagHealth.tagsAlreadyMatch', { defaultValue: 'Tags already match' }),
+        );
         setPendingApply(null);
       } else {
         setPendingApply({ changed, total: data.total_tracks ?? changed });
       }
     } catch {
-      setNotice('Preview failed');
+      setNotice(t('library.page.albumTagHealth.previewFailed', { defaultValue: 'Preview failed' }));
     } finally {
       if (aliveRef.current) setBusy(false);
     }
@@ -7341,12 +9229,17 @@ export function AlbumTagHealthBadge({
       });
       const data = (await resp.json()) as { success?: boolean; run_id?: string; error?: string };
       if (!resp.ok || !data.success || !data.run_id) {
-        setNotice(data.error || 'Could not start Make it perfect');
+        setNotice(
+          data.error ||
+            t('library.page.albumTagHealth.couldNotStart', {
+              defaultValue: 'Could not start Make it perfect',
+            }),
+        );
         setBusy(false);
         return;
       }
       setPendingApply(null);
-      setNotice('Running...');
+      setNotice(t('library.page.albumTagHealth.running', { defaultValue: 'Running...' }));
       const runId = data.run_id;
       if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
       const timer = window.setInterval(
@@ -7368,7 +9261,12 @@ export function AlbumTagHealthBadge({
                 pollTimerRef.current = null;
                 if (aliveRef.current) {
                   setBusy(false);
-                  setNotice(`Updated ${run.updated_files} files (undo in Retag)`);
+                  setNotice(
+                    t('library.page.albumTagHealth.updatedFiles', {
+                      files: run.updated_files,
+                      defaultValue: 'Updated {{files}} files (undo in Retag)',
+                    }),
+                  );
                   void loadHealth();
                 }
               } else if (run.status === 'stopped') {
@@ -7376,7 +9274,12 @@ export function AlbumTagHealthBadge({
                 pollTimerRef.current = null;
                 if (aliveRef.current) {
                   setBusy(false);
-                  setNotice(`Stopped (${run.updated_files} files updated)`);
+                  setNotice(
+                    t('library.page.albumTagHealth.stopped', {
+                      files: run.updated_files,
+                      defaultValue: 'Stopped ({{files}} files updated)',
+                    }),
+                  );
                   void loadHealth();
                 }
               } else if (run.status === 'failed') {
@@ -7384,7 +9287,12 @@ export function AlbumTagHealthBadge({
                 pollTimerRef.current = null;
                 if (aliveRef.current) {
                   setBusy(false);
-                  setNotice(run.error || 'Make it perfect failed');
+                  setNotice(
+                    run.error ||
+                      t('library.page.albumTagHealth.failed', {
+                        defaultValue: 'Make it perfect failed',
+                      }),
+                  );
                 }
               }
             } catch {
@@ -7396,7 +9304,11 @@ export function AlbumTagHealthBadge({
       );
       pollTimerRef.current = timer;
     } catch {
-      setNotice('Could not start Make it perfect');
+      setNotice(
+        t('library.page.albumTagHealth.couldNotStart', {
+          defaultValue: 'Could not start Make it perfect',
+        }),
+      );
       setBusy(false);
     }
   }
@@ -7404,12 +9316,23 @@ export function AlbumTagHealthBadge({
   if (!health) return null;
 
   const missingTip =
-    health.missing.length > 0 ? `Missing: ${health.missing.join(', ')}` : 'All checks passing';
+    health.missing.length > 0
+      ? t('library.page.albumTagHealth.missingTip', {
+          items: health.missing.join(', '),
+          defaultValue: 'Missing: {{items}}',
+        })
+      : t('library.page.albumTagHealth.allChecksPassing', {
+          defaultValue: 'All checks passing',
+        });
 
   return (
     <span className={styles.detailLabel} title={missingTip}>
       <span>
-        Tag health: {health.score} ({health.grade})
+        {t('library.page.albumTagHealth.tagHealth', {
+          score: health.score,
+          grade: health.grade,
+          defaultValue: 'Tag health: {{score}} ({{grade}})',
+        })}
       </span>
       {canTag && health.score < 100 && !pendingApply ? (
         <button
@@ -7418,7 +9341,9 @@ export function AlbumTagHealthBadge({
           disabled={busy}
           onClick={() => void previewAlbumPerfect()}
         >
-          {busy ? 'Working...' : 'Make it perfect'}
+          {busy
+            ? t('library.page.albumTagHealth.working', { defaultValue: 'Working...' })
+            : t('library.page.albumTagHealth.makeItPerfect', { defaultValue: 'Make it perfect' })}
         </button>
       ) : null}
       {canTag && pendingApply ? (
@@ -7428,7 +9353,11 @@ export function AlbumTagHealthBadge({
           disabled={busy}
           onClick={() => void applyAlbumPerfect()}
         >
-          Apply to {pendingApply.changed} track{pendingApply.changed === 1 ? '' : 's'}
+          {t('library.page.albumTagHealth.applyToTracks', {
+            count: pendingApply.changed,
+            defaultValue_one: 'Apply to {{count}} track',
+            defaultValue_other: 'Apply to {{count}} tracks',
+          })}
         </button>
       ) : null}
       {notice ? <span className={styles.fileTagChipInline}>{notice}</span> : null}
@@ -7437,6 +9366,7 @@ export function AlbumTagHealthBadge({
 }
 
 function AlbumDetailView({ albumId }: { albumId: number }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const canWish = useLibraryV2CanWish();
   const canSearch = useLibraryV2CanSearch();
@@ -7497,10 +9427,12 @@ function AlbumDetailView({ albumId }: { albumId: number }) {
       <BackLink onClick={() => void goBack()}>
         ←{' '}
         {(previousArtist != null && (guestAlbum ? fromArtistName : album?.primary_artist?.name)) ||
-          'Library'}
+          t('library.page.albumDetailView.back', { defaultValue: 'Library' })}
       </BackLink>
       {albumQuery.isError ? (
-        <div className={styles.emptyState}>Album not found.</div>
+        <div className={styles.emptyState}>
+          {t('library.page.albumDetailView.notFound', { defaultValue: 'Album not found.' })}
+        </div>
       ) : albumQuery.isLoading || !album ? (
         <ArtistViewSkeleton />
       ) : (
@@ -7525,7 +9457,10 @@ function AlbumDetailView({ albumId }: { albumId: number }) {
             <div className={styles.detailMeta}>
               <p className={styles.heroEyebrow}>
                 <span className={styles.heroEyebrowDot} aria-hidden="true" />
-                {RELEASE_KIND_LABELS[album.album_type] ?? 'Release'}
+                {RELEASE_KIND_LABELS[album.album_type] ??
+                  t('library.page.albumDetailView.releaseKindFallback', {
+                    defaultValue: 'Release',
+                  })}
               </p>
               <div className={styles.detailTitleRow}>
                 <MonitorToggle
@@ -7594,7 +9529,9 @@ function AlbumDetailView({ albumId }: { albumId: number }) {
                   <SvgIcon name="star" />
                   {album.quality_profile
                     ? profileLabel(album.quality_profile.name, album.quality_profile_source)
-                    : 'No quality profile'}
+                    : t('library.page.albumDetailView.noQualityProfile', {
+                        defaultValue: 'No quality profile',
+                      })}
                 </span>
                 <TrackPresence
                   present={album.tracks_present}
@@ -7762,16 +9699,28 @@ const PROFILE_SECTIONS = new Set(['artist_toolbar', 'artist_page']);
 
 /** The toolbar buttons that only show now and then, and when. */
 const TOOLBAR_BUTTON_NOTES: Partial<Record<ArtistToolbarButton, string>> = {
-  enhance_quality: 'when files can be upgraded',
-  review_lock: 'for admins, or once locked',
-  rename_hint: 'when files would move',
+  enhance_quality: i18nT('library.page.toolbarButtonNotes.enhanceQuality', {
+    defaultValue: 'when files can be upgraded',
+  }),
+  review_lock: i18nT('library.page.toolbarButtonNotes.reviewLock', {
+    defaultValue: 'for admins, or once locked',
+  }),
+  rename_hint: i18nT('library.page.toolbarButtonNotes.renameHint', {
+    defaultValue: 'when files would move',
+  }),
 };
 
 /** what a section is, under its name in View Settings */
 const SECTION_HINTS: Partial<Record<LibraryViewSection, string>> = {
-  your_plays: 'Your plays of this artist, month by month',
-  most_played: 'Their songs you play most',
-  connections: 'Who is in the band, and the bands they are in',
+  your_plays: i18nT('library.page.sectionHints.yourPlays', {
+    defaultValue: 'Your plays of this artist, month by month',
+  }),
+  most_played: i18nT('library.page.sectionHints.mostPlayed', {
+    defaultValue: 'Their songs you play most',
+  }),
+  connections: i18nT('library.page.sectionHints.connections', {
+    defaultValue: 'Who is in the band, and the bands they are in',
+  }),
 };
 
 /** View Settings' artist page part, kept per profile: which toolbar buttons
@@ -7779,6 +9728,7 @@ const SECTION_HINTS: Partial<Record<LibraryViewSection, string>> = {
  *  Discovery show and whether tracks offer Add to playlist. Each pick saves
  *  at once. */
 function ArtistPageOptions({ prefs }: { prefs: LibraryV2UiPreferences | undefined }) {
+  const { t } = useTranslation();
   const mutation = useUiPreferencesMutation();
   const addToPlaylist = prefs?.artist_page?.add_to_playlist !== false;
   const sectionGroup = (
@@ -7787,7 +9737,14 @@ function ArtistPageOptions({ prefs }: { prefs: LibraryV2UiPreferences | undefine
     hint: string,
   ) => (
     <SettingsGroup title={title} hint={hint}>
-      <div className={ls.rows} role="group" aria-label={`${title} sections`}>
+      <div
+        className={ls.rows}
+        role="group"
+        aria-label={t('library.page.artistPageOptions.sectionsAria', {
+          defaultValue: '{{title}} sections',
+          title,
+        })}
+      >
         {Object.entries(LIBRARY_VIEW_SECTIONS).map(([key, label]) => {
           const checked = prefs?.artist_page?.[view]?.[key as LibraryViewSection] !== false;
           return (
@@ -7811,8 +9768,22 @@ function ArtistPageOptions({ prefs }: { prefs: LibraryV2UiPreferences | undefine
         <div className={ls.choices} role="radiogroup" aria-label={label}>
           {(
             [
-              ['rich', 'Rich header', 'Photo, bio and top tracks.'],
-              ['compact', 'Compact header', 'A slim bar, straight to the releases.'],
+              [
+                'rich',
+                t('library.page.artistPageOptions.richHeader', { defaultValue: 'Rich header' }),
+                t('library.page.artistPageOptions.richHeaderText', {
+                  defaultValue: 'Photo, bio and top tracks.',
+                }),
+              ],
+              [
+                'compact',
+                t('library.page.artistPageOptions.compactHeader', {
+                  defaultValue: 'Compact header',
+                }),
+                t('library.page.artistPageOptions.compactHeaderText', {
+                  defaultValue: 'A slim bar, straight to the releases.',
+                }),
+              ],
             ] as const
           ).map(([value, title, text]) => (
             <ChoiceCard
@@ -7832,8 +9803,10 @@ function ArtistPageOptions({ prefs }: { prefs: LibraryV2UiPreferences | undefine
   return (
     <>
       <SettingsGroup
-        title="Artist toolbar"
-        hint="The buttons this profile sees on an artist page. Tools always stays."
+        title={t('library.page.artistPageOptions.toolbarTitle', { defaultValue: 'Artist toolbar' })}
+        hint={t('library.page.artistPageOptions.toolbarHint', {
+          defaultValue: 'The buttons this profile sees on an artist page. Tools always stays.',
+        })}
       >
         {/* the page's own row of buttons: press one to hide it */}
         <div className={ls.toolbar}>
@@ -7845,34 +9818,76 @@ function ArtistPageOptions({ prefs }: { prefs: LibraryV2UiPreferences | undefine
                 key={key}
                 label={label}
                 note={note}
-                title={note ? `Shown ${note}` : undefined}
+                title={
+                  note
+                    ? t('library.page.artistPageOptions.shownNote', {
+                        defaultValue: 'Shown {{note}}',
+                        note,
+                      })
+                    : undefined
+                }
                 checked={checked}
                 onChange={() => mutation.mutate({ artist_toolbar: { [key]: !checked } })}
               />
             );
           })}
-          <span className={`${ls.chip} ${ls.chipKeep}`} title="Tools always stays">
-            Tools
+          <span
+            className={`${ls.chip} ${ls.chipKeep}`}
+            title={t('library.page.artistPageOptions.toolsAlways', {
+              defaultValue: 'Tools always stays',
+            })}
+          >
+            {t('library.page.artistPageOptions.tools', { defaultValue: 'Tools' })}
           </span>
         </div>
       </SettingsGroup>
-      <SettingsGroup title="Artist header">
+      <SettingsGroup
+        title={t('library.page.artistPageOptions.headerTitle', { defaultValue: 'Artist header' })}
+      >
         <div className={ls.cols2}>
-          {headerChoice('header', 'Opening an artist from the library')}
-          {headerChoice('header_elsewhere', 'From Search, Discover and elsewhere')}
+          {headerChoice(
+            'header',
+            t('library.page.artistPageOptions.headerFromLibrary', {
+              defaultValue: 'Opening an artist from the library',
+            }),
+          )}
+          {headerChoice(
+            'header_elsewhere',
+            t('library.page.artistPageOptions.headerElsewhere', {
+              defaultValue: 'From Search, Discover and elsewhere',
+            }),
+          )}
         </div>
       </SettingsGroup>
       <div className={ls.cols2}>
-        {sectionGroup('library_sections', 'My Library', "What an artist's My Library view shows.")}
-        {sectionGroup('discovery_sections', 'Discovery', 'What the Discovery view shows.')}
+        {sectionGroup(
+          'library_sections',
+          t('library.page.artistPageOptions.myLibraryTitle', { defaultValue: 'My Library' }),
+          t('library.page.artistPageOptions.myLibraryHint', {
+            defaultValue: "What an artist's My Library view shows.",
+          }),
+        )}
+        {sectionGroup(
+          'discovery_sections',
+          t('library.page.artistPageOptions.discoveryTitle', { defaultValue: 'Discovery' }),
+          t('library.page.artistPageOptions.discoveryHint', {
+            defaultValue: 'What the Discovery view shows.',
+          }),
+        )}
       </div>
       <SettingsGroup
-        title="Track actions"
-        hint="The buttons next to search in the track table's Actions column."
+        title={t('library.page.artistPageOptions.trackActionsTitle', {
+          defaultValue: 'Track actions',
+        })}
+        hint={t('library.page.artistPageOptions.trackActionsHint', {
+          defaultValue: "The buttons next to search in the track table's Actions column.",
+        })}
       >
         <div className={ls.rows}>
           <SwitchRow
-            label="Add to playlist"
+            label={t('library.page.artistPageOptions.addToPlaylist', {
+              defaultValue: 'Add to playlist',
+            })}
             checked={addToPlaylist}
             onChange={() => mutation.mutate({ artist_page: { add_to_playlist: !addToPlaylist } })}
           />
@@ -7886,14 +9901,18 @@ function ArtistPageOptions({ prefs }: { prefs: LibraryV2UiPreferences | undefine
  *  table. A profile without admin rights changes only its artist page part
  *  (the table layout is the admin's), so that is all it gets. */
 function ViewSettingsDialog({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   const canWrite = useLibraryV2CanWrite();
   const prefs = useQuery(libraryV2UiPreferencesQueryOptions()).data;
   const mutation = useUiPreferencesMutation();
   if (!canWrite) {
     return (
       <ModalShell
-        title="View Settings"
-        description="Applies across the whole Library, on every artist and album, for this profile."
+        title={t('library.page.viewSettings.title', { defaultValue: 'View Settings' })}
+        description={t('library.page.viewSettings.description', {
+          defaultValue:
+            'Applies across the whole Library, on every artist and album, for this profile.',
+        })}
         onClose={onClose}
       >
         <div className={ls.sheetShell}>
@@ -7958,6 +9977,7 @@ function ArtistToolsMenu({
   onViewSettings: () => void;
   discographyBusy: boolean;
 }) {
+  const { t } = useTranslation();
   const canWrite = useLibraryV2CanWrite();
   const [open, setOpen] = useState(false);
   const [showSubmenu, setShowSubmenu] = useState(false);
@@ -8050,7 +10070,7 @@ function ArtistToolsMenu({
         }}
       >
         <SvgIcon name="organize" />
-        <span>Tools</span>
+        <span>{t('library.page.artistToolsMenu.tools', { defaultValue: 'Tools' })}</span>
         <span aria-hidden="true">⌄</span>
       </button>
       {open ? (
@@ -8060,19 +10080,71 @@ function ArtistToolsMenu({
           className={`${styles.overflowMenu} ${styles.artistToolsPanel} ${styles.alignRight}`}
           onScroll={() => setShowSubmenu(false)}
         >
-          {canWrite ? <div className={styles.toolMenuHeading}>Files</div> : null}
+          {canWrite ? (
+            <div className={styles.toolMenuHeading}>
+              {t('library.page.artistToolsMenu.filesHeading', { defaultValue: 'Files' })}
+            </div>
+          ) : null}
           {/* #2210: managing an artist's files and duplicates is the admin's */}
-          {item('Manage Tracks', 'tracks', onManageTracks)}
-          {item('Preview Retag', 'edit', onRetag)}
-          {item('Use File Tags', 'edit', onUseFileTags)}
-          {item('Preview Rename / Organize', 'organize', onReorganizeAll)}
-          {item('Manual Import', 'download', onManualImport)}
-          {onServerSync ? item('Sync from media server', 'refresh', onServerSync) : null}
-          {canWrite ? <div className={styles.toolMenuHeading}>Metadata</div> : null}
-          {item('Edit Metadata', 'edit', onEditMetadata)}
-          {item('Change Photo', 'cover', onPhoto)}
           {item(
-            discographyBusy ? 'Updating Discography…' : 'Update Discography',
+            t('library.page.artistToolsMenu.manageTracks', { defaultValue: 'Manage Tracks' }),
+            'tracks',
+            onManageTracks,
+          )}
+          {item(
+            t('library.page.artistToolsMenu.previewRetag', { defaultValue: 'Preview Retag' }),
+            'edit',
+            onRetag,
+          )}
+          {item(
+            t('library.page.artistToolsMenu.useFileTags', { defaultValue: 'Use File Tags' }),
+            'edit',
+            onUseFileTags,
+          )}
+          {item(
+            t('library.page.artistToolsMenu.previewRename', {
+              defaultValue: 'Preview Rename / Organize',
+            }),
+            'organize',
+            onReorganizeAll,
+          )}
+          {item(
+            t('library.page.artistToolsMenu.manualImport', { defaultValue: 'Manual Import' }),
+            'download',
+            onManualImport,
+          )}
+          {onServerSync
+            ? item(
+                t('library.page.artistToolsMenu.syncFromMediaServer', {
+                  defaultValue: 'Sync from media server',
+                }),
+                'refresh',
+                onServerSync,
+              )
+            : null}
+          {canWrite ? (
+            <div className={styles.toolMenuHeading}>
+              {t('library.page.artistToolsMenu.metadataHeading', { defaultValue: 'Metadata' })}
+            </div>
+          ) : null}
+          {item(
+            t('library.page.artistToolsMenu.editMetadata', { defaultValue: 'Edit Metadata' }),
+            'edit',
+            onEditMetadata,
+          )}
+          {item(
+            t('library.page.artistToolsMenu.changePhoto', { defaultValue: 'Change Photo' }),
+            'cover',
+            onPhoto,
+          )}
+          {item(
+            discographyBusy
+              ? t('library.page.artistToolsMenu.updatingDiscography', {
+                  defaultValue: 'Updating Discography…',
+                })
+              : t('library.page.artistToolsMenu.updateDiscography', {
+                  defaultValue: 'Update Discography',
+                }),
             'refresh',
             onUpdateDiscography,
             true,
@@ -8089,27 +10161,53 @@ function ArtistToolsMenu({
                 onClick={() => setShowSubmenu((v) => !v)}
               >
                 <SvgIcon name="refresh" />
-                Enrich…{' '}
+                {t('library.page.artistToolsMenu.enrich', { defaultValue: 'Enrich…' })}{' '}
                 <span className={styles.submenuChevron}>{flyoutAt === 'inline' ? '⌄' : '‹'}</span>
               </button>
               {showSubmenu && flyoutAt === 'inline' ? enrich : null}
             </div>
           ) : null}
-          <div className={styles.toolMenuHeading}>Maintenance</div>
-          {item('Library Health & Repair', 'settings', onMaintenance)}
-          {item('Export Artists…', 'download', () => setShowExport(true), false)}
+          <div className={styles.toolMenuHeading}>
+            {t('library.page.artistToolsMenu.maintenanceHeading', { defaultValue: 'Maintenance' })}
+          </div>
+          {item(
+            t('library.page.artistToolsMenu.libraryHealth', {
+              defaultValue: 'Library Health & Repair',
+            }),
+            'settings',
+            onMaintenance,
+          )}
+          {item(
+            t('library.page.artistToolsMenu.exportArtists', { defaultValue: 'Export Artists…' }),
+            'download',
+            () => setShowExport(true),
+            false,
+          )}
           {/* anyone may report (upstream's library-artist Report button); the
               issue names this Library v2 row, which api/issues snapshots */}
           {item(
-            'Report a Problem…',
+            t('library.page.artistToolsMenu.reportProblem', { defaultValue: 'Report a Problem…' }),
             'info',
             () => window.showReportIssueModal?.('artist', artistId, artistName, ''),
             false,
           )}
-          <div className={styles.toolMenuHeading}>Page</div>
-          {item('View Settings…', 'settings', onViewSettings, false)}
+          <div className={styles.toolMenuHeading}>
+            {t('library.page.artistToolsMenu.pageHeading', { defaultValue: 'Page' })}
+          </div>
+          {item(
+            t('library.page.artistToolsMenu.viewSettings', { defaultValue: 'View Settings…' }),
+            'settings',
+            onViewSettings,
+            false,
+          )}
           {canWrite ? <div className={styles.toolMenuDivider} /> : null}
-          {item('Delete Artist…', 'delete', onDelete, true, true)}
+          {item(
+            t('library.page.artistToolsMenu.deleteArtist', { defaultValue: 'Delete Artist…' }),
+            'delete',
+            onDelete,
+            true,
+            true,
+          )}
         </div>
       ) : null}
       {open && showSubmenu && flyoutAt !== 'inline' ? (
@@ -8221,12 +10319,21 @@ export function completionOverlay(
   cls: string;
   label: string;
 } {
-  if (card.owned === null) return { cls: 'checking', label: 'Checking…' };
+  if (card.owned === null)
+    return {
+      cls: 'checking',
+      label: i18nT('library.page.completionOverlay.checking', { defaultValue: 'Checking…' }),
+    };
   // #2119: locked means done, so it reads like a finished album
   if (locked && card.ownedTracks > 0)
     return { cls: 'completed', label: `${card.ownedTracks}/${card.ownedTracks}` };
   if (card.totalTracks === 0)
-    return { cls: card.owned ? 'completed' : 'missing', label: card.owned ? 'Owned' : 'Missing' };
+    return {
+      cls: card.owned ? 'completed' : 'missing',
+      label: card.owned
+        ? i18nT('library.page.completionOverlay.owned', { defaultValue: 'Owned' })
+        : i18nT('library.page.completionOverlay.missing', { defaultValue: 'Missing' }),
+    };
   return {
     cls:
       card.ownedTracks >= card.totalTracks
@@ -8251,6 +10358,7 @@ function ReleaseCardGrid({
   /** play button and musicbrainz link, dev's release card extras */
   extras?: (card: DiscographyCard) => ReactNode;
 }) {
+  const { t } = useTranslation();
   const lockedIds = useLockedIds();
   if (cards.length === 0) return null;
   return (
@@ -8296,7 +10404,12 @@ function ReleaseCardGrid({
                 className={`completion-overlay ${overlay.cls} ${styles.releasePresence}`}
                 title={
                   card.totalTracks > 0
-                    ? `${card.ownedTracks} of ${card.totalTracks} tracks in your library`
+                    ? t('library.page.releaseCardGrid.overlayTitle', {
+                        owned: card.ownedTracks,
+                        count: card.totalTracks,
+                        defaultValue_one: '{{owned}} of {{count}} track in your library',
+                        defaultValue_other: '{{owned}} of {{count}} tracks in your library',
+                      })
                     : overlay.label
                 }
               >
@@ -8313,7 +10426,11 @@ function ReleaseCardGrid({
                   className="album-card-year"
                   title={
                     card.copies
-                      ? `You have this release as ${card.copies}. My Library shows each one.`
+                      ? t('library.page.releaseCardGrid.copiesTitle', {
+                          copies: card.copies,
+                          defaultValue:
+                            'You have this release as {{copies}}. My Library shows each one.',
+                        })
                       : undefined
                   }
                 >
@@ -8324,14 +10441,20 @@ function ReleaseCardGrid({
             {card.gapSource ? (
               <div
                 className="gapfill-source-badge"
-                title={`Only listed on ${gapSourceLabel(card.gapSource)}: opens and downloads from there`}
+                title={t('library.page.releaseCardGrid.onlyListedTitle', {
+                  source: gapSourceLabel(card.gapSource),
+                  defaultValue: 'Only listed on {{source}}: opens and downloads from there',
+                })}
               >
                 {gapSourceLabel(card.gapSource)}
               </div>
             ) : card.listedOn ? (
               <div
                 className="gapfill-source-badge"
-                title={`Listed on ${gapSourceLabel(card.listedOn)}`}
+                title={t('library.page.releaseCardGrid.listedTitle', {
+                  source: gapSourceLabel(card.listedOn),
+                  defaultValue: 'Listed on {{source}}',
+                })}
               >
                 {gapSourceLabel(card.listedOn)}
               </div>
@@ -8374,7 +10497,7 @@ function DiscographySection({
 }
 
 const CONTENT_LABELS = {
-  featured: 'Featured',
+  featured: i18nT('library.page.contentLabels.featured', { defaultValue: 'Featured' }),
 } as const;
 
 /** How a release card reads to the section sorter. */
@@ -8390,9 +10513,9 @@ function shownSections(counts: Readonly<Record<DiscographySection, number>>) {
   );
 }
 const OWNERSHIP_LABELS = {
-  all: 'All',
-  owned: 'Owned',
-  missing: 'Missing',
+  all: i18nT('library.page.ownershipLabels.all', { defaultValue: 'All' }),
+  owned: i18nT('library.page.ownershipLabels.owned', { defaultValue: 'Owned' }),
+  missing: i18nT('library.page.ownershipLabels.missing', { defaultValue: 'Missing' }),
 } as const;
 
 /** ldp-04: Show / Include / Status, straight from `index.html:4676ff`. */
@@ -8414,10 +10537,13 @@ function DiscographyFilterBar({
   onToggleOtherSources?: () => void;
   otherSourcesBusy?: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="discography-filters">
       <div className="filter-group">
-        <span className="filter-label">Show</span>
+        <span className="filter-label">
+          {t('library.page.discographyFilterBar.show', { defaultValue: 'Show' })}
+        </span>
         {shownSections(counts).map((key) => (
           <button
             key={key}
@@ -8446,7 +10572,9 @@ function DiscographyFilterBar({
       </div>
       <div className="filter-divider" />
       <div className="filter-group">
-        <span className="filter-label">Include</span>
+        <span className="filter-label">
+          {t('library.page.discographyFilterBar.include', { defaultValue: 'Include' })}
+        </span>
         {(Object.keys(CONTENT_LABELS) as (keyof typeof CONTENT_LABELS)[]).map((key) => (
           <button
             key={key}
@@ -8465,7 +10593,9 @@ function DiscographyFilterBar({
       </div>
       <div className="filter-divider" />
       <div className="filter-group">
-        <span className="filter-label">Status</span>
+        <span className="filter-label">
+          {t('library.page.discographyFilterBar.status', { defaultValue: 'Status' })}
+        </span>
         {(Object.keys(OWNERSHIP_LABELS) as DiscographyOwnership[]).map((key) => (
           <button
             key={key}
@@ -8481,14 +10611,23 @@ function DiscographyFilterBar({
         <>
           <div className="filter-divider" />
           <div className="filter-group">
-            <span className="filter-label">Sources</span>
+            <span className="filter-label">
+              {t('library.page.discographyFilterBar.sources', { defaultValue: 'Sources' })}
+            </span>
             <button
               type="button"
               className={`discography-filter-btn${otherSources ? ' active' : ''}`}
-              title="Also list releases your other metadata sources know about — each is marked with the source that has it (#1067)"
+              title={t('library.page.discographyFilterBar.otherSourcesTitle', {
+                defaultValue:
+                  'Also list releases your other metadata sources know about — each is marked with the source that has it (#1067)',
+              })}
               onClick={onToggleOtherSources}
             >
-              {otherSourcesBusy ? 'Loading…' : '+ Other sources'}
+              {otherSourcesBusy
+                ? t('library.page.discographyFilterBar.loading', { defaultValue: 'Loading…' })
+                : t('library.page.discographyFilterBar.otherSources', {
+                    defaultValue: '+ Other sources',
+                  })}
             </button>
           </div>
         </>
@@ -8512,6 +10651,7 @@ function TopTracksSidebar({
   providerId: string | null;
   source: string;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [bookmarked, setBookmarked] = useState<Record<string, BookmarkState>>({});
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
@@ -8534,7 +10674,7 @@ function TopTracksSidebar({
   // namespace the artist row happens to carry.
   const trackSource = topTracks.data?.source || source;
   const trackArtistId = topTracks.data?.resolvedArtistId ?? providerId;
-  const titles = tracks.map((t) => t.name);
+  const titles = tracks.map((track) => track.name);
   // The tick is a fact about the library, not about this component's
   // lifetime: without this the bookmark looked applied until the next reload.
   const status = useQuery({
@@ -8585,7 +10725,12 @@ function TopTracksSidebar({
         ...s,
         [track.name]: {
           status: 'error',
-          message: mutationErrorMessage(error, 'Could not add it to your Wishlist'),
+          message: mutationErrorMessage(
+            error,
+            t('library.page.topTracksSidebar.addFailed', {
+              defaultValue: 'Could not add it to your Wishlist',
+            }),
+          ),
         },
       }));
     }
@@ -8612,7 +10757,7 @@ function TopTracksSidebar({
       <div className="hero-sidebar-title">
         {topTracks.data?.kind === 'lastfm'
           ? popularTracksTitle(topTracks.data.source)
-          : 'Top Tracks'}
+          : t('library.page.topTracksSidebar.topTracks', { defaultValue: 'Top Tracks' })}
       </div>
       <div className="hero-top-tracks">
         {tracks.map((track, index) => {
@@ -8641,8 +10786,12 @@ function TopTracksSidebar({
                     state?.status === 'error'
                       ? state.message
                       : state?.status === 'done'
-                        ? 'On your Wishlist'
-                        : 'Add to Wishlist'
+                        ? t('library.page.topTracksSidebar.onWishlist', {
+                            defaultValue: 'On your Wishlist',
+                          })
+                        : t('library.page.topTracksSidebar.addToWishlist', {
+                            defaultValue: 'Add to Wishlist',
+                          })
                   }
                   onClick={(e) => {
                     e.stopPropagation();
@@ -8662,17 +10811,27 @@ function TopTracksSidebar({
             type="button"
             className={`hero-top-tracks-download-all ${styles.topTracksMonitorAll}`}
             disabled={bulk !== null || unmonitored.length === 0}
-            title="Add every top track to your Wishlist"
+            title={t('library.page.topTracksSidebar.addAllTitle', {
+              defaultValue: 'Add every top track to your Wishlist',
+            })}
             onClick={(e) => {
               e.stopPropagation();
               void monitorAll();
             }}
           >
             {bulk
-              ? `Adding… ${bulk.done}/${bulk.total}`
+              ? t('library.page.topTracksSidebar.adding', {
+                  done: bulk.done,
+                  total: bulk.total,
+                  defaultValue: 'Adding… {{done}}/{{total}}',
+                })
               : unmonitored.length === 0
-                ? 'All on Wishlist'
-                : 'Add All to Wishlist'}
+                ? t('library.page.topTracksSidebar.allOnWishlist', {
+                    defaultValue: 'All on Wishlist',
+                  })
+                : t('library.page.topTracksSidebar.addAll', {
+                    defaultValue: 'Add All to Wishlist',
+                  })}
           </button>
           <OwnedTopTracksDownloadAll
             tracks={tracks}
@@ -8699,6 +10858,7 @@ const RING_RADIUS = 20;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 function EnrichmentCoverage({ coverage }: { coverage: Record<string, number> }) {
+  const { t } = useTranslation();
   // the services that know this artist lead, strongest first. a row of zeros
   // said nothing and was the loudest thing in the hero, so they wait behind
   // one quiet toggle.
@@ -8714,11 +10874,18 @@ function EnrichmentCoverage({ coverage }: { coverage: Record<string, number> }) 
   return (
     <div className="artist-enrichment-coverage">
       <div className="artist-enrich-title">
-        Enrichment Coverage
+        {t('library.page.enrichmentCoverage.title', { defaultValue: 'Enrichment Coverage' })}
         <span className={styles.enrichSummary}>
           {matched.length
-            ? `${matched.length} of ${scored.length} services`
-            : 'no service has matched yet'}
+            ? t('library.page.enrichmentCoverage.matchedCount', {
+                matched: matched.length,
+                count: scored.length,
+                defaultValue_one: '{{matched}} of {{count}} service',
+                defaultValue_other: '{{matched}} of {{count}} services',
+              })
+            : t('library.page.enrichmentCoverage.noneMatched', {
+                defaultValue: 'no service has matched yet',
+              })}
         </span>
       </div>
       {shown.length ? (
@@ -8729,7 +10896,11 @@ function EnrichmentCoverage({ coverage }: { coverage: Record<string, number> }) 
               <div
                 className={`artist-enrich-circle${pct > 0 ? '' : ` ${styles.enrichUnmatched}`}`}
                 key={service.key}
-                title={`${service.label}: ${Math.round(pct)}% of this artist's tracks`}
+                title={t('library.page.enrichmentCoverage.serviceTracksTitle', {
+                  service: service.label,
+                  percent: Math.round(pct),
+                  defaultValue: "{{service}}: {{percent}}% of this artist's tracks",
+                })}
               >
                 <div className="artist-enrich-ring">
                   <svg viewBox="0 0 48 48">
@@ -8759,7 +10930,13 @@ function EnrichmentCoverage({ coverage }: { coverage: Record<string, number> }) 
           aria-expanded={showUnmatched}
           onClick={() => setShowUnmatched((v) => !v)}
         >
-          {showUnmatched ? 'Hide unmatched' : `+ ${unmatched.length} unmatched`}
+          {showUnmatched
+            ? t('library.page.enrichmentCoverage.hideUnmatched', { defaultValue: 'Hide unmatched' })
+            : t('library.page.enrichmentCoverage.moreUnmatched', {
+                count: unmatched.length,
+                defaultValue_one: '+ {{count}} unmatched',
+                defaultValue_other: '+ {{count}} unmatched',
+              })}
         </button>
       ) : null}
     </div>
@@ -8853,6 +11030,7 @@ function LegacyArtistHero({
   titleLeading?: ReactNode;
   onPickImage?: () => void;
 }) {
+  const { t } = useTranslation();
   const [expandedBio, setExpandedBio] = useState(false);
   const bioRef = useRef<HTMLDivElement | null>(null);
   /** Has the bio been MEASURED to fit inside the collapsed box? Starts false,
@@ -8928,7 +11106,13 @@ function LegacyArtistHero({
         <div className="artist-hero-content">
           <div
             className={`artist-image-container ${styles.heroImageBox}`}
-            title={onPickImage ? 'Change artist photo' : undefined}
+            title={
+              onPickImage
+                ? t('library.page.legacyArtistHero.changePhotoTitle', {
+                    defaultValue: 'Change artist photo',
+                  })
+                : undefined
+            }
             onClick={onPickImage}
           >
             <Artwork
@@ -8940,7 +11124,9 @@ function LegacyArtistHero({
             {onPickImage ? (
               <div className={`artist-image-edit-overlay ${styles.heroImageOverlay}`}>
                 <SvgIcon name="cover" />
-                <span>Change photo</span>
+                <span>
+                  {t('library.page.legacyArtistHero.changePhoto', { defaultValue: 'Change photo' })}
+                </span>
               </div>
             ) : null}
           </div>
@@ -8976,7 +11162,9 @@ function LegacyArtistHero({
                     role="button"
                     onKeyDown={(e) => e.key === 'Enter' && setExpandedBio((v) => !v)}
                   >
-                    {expandedBio ? 'Show less' : 'Read more'}
+                    {expandedBio
+                      ? t('library.page.legacyArtistHero.showLess', { defaultValue: 'Show less' })
+                      : t('library.page.legacyArtistHero.readMore', { defaultValue: 'Read more' })}
                   </span>
                 )}
               </div>
@@ -8992,7 +11180,9 @@ function LegacyArtistHero({
           <TopTracksSidebar artistName={name} providerId={providerId} source={source} />
         </div>
         <div className={styles.bandCollection}>
-          <p className={styles.bandEyebrow}>Your collection</p>
+          <p className={styles.bandEyebrow}>
+            {t('library.page.legacyArtistHero.yourCollection', { defaultValue: 'Your collection' })}
+          </p>
           <div className="collection-overview">
             {sections.map((section) => (
               <div className="collection-category" key={section.label}>
@@ -9018,7 +11208,11 @@ function LegacyArtistHero({
                 <div className="artist-hero-stat">
                   <span className="hero-stat-value">{formatCompactNumber(listeners)}</span>
                   <span className="hero-stat-label">
-                    {fromListenBrainz ? 'ListenBrainz listeners' : 'listeners'}
+                    {fromListenBrainz
+                      ? t('library.page.legacyArtistHero.listenbrainzListeners', {
+                          defaultValue: 'ListenBrainz listeners',
+                        })
+                      : t('library.page.legacyArtistHero.listeners', { defaultValue: 'listeners' })}
                   </span>
                 </div>
               ) : null}
@@ -9026,19 +11220,27 @@ function LegacyArtistHero({
                 <div className="artist-hero-stat">
                   <span className="hero-stat-value">{formatCompactNumber(playcount)}</span>
                   <span className="hero-stat-label">
-                    {fromListenBrainz ? 'ListenBrainz listens' : 'plays'}
+                    {fromListenBrainz
+                      ? t('library.page.legacyArtistHero.listenbrainzListens', {
+                          defaultValue: 'ListenBrainz listens',
+                        })
+                      : t('library.page.legacyArtistHero.plays', { defaultValue: 'plays' })}
                   </span>
                 </div>
               ) : null}
               {followers ? (
                 <div className="artist-hero-stat">
                   <span className="hero-stat-value">{formatCompactNumber(followers)}</span>
-                  <span className="hero-stat-label">followers</span>
+                  <span className="hero-stat-label">
+                    {t('library.page.legacyArtistHero.followers', { defaultValue: 'followers' })}
+                  </span>
                 </div>
               ) : fans ? (
                 <div className="artist-hero-stat">
                   <span className="hero-stat-value">{formatCompactNumber(fans)}</span>
-                  <span className="hero-stat-label">Deezer fans</span>
+                  <span className="hero-stat-label">
+                    {t('library.page.legacyArtistHero.deezerFans', { defaultValue: 'Deezer fans' })}
+                  </span>
                 </div>
               ) : null}
             </div>
@@ -9145,6 +11347,7 @@ function CatalogueArtistHero({
   /** #2012: releases "+ Other sources" adds to the page count in the total */
   otherSourceCounts?: { album: number; ep: number; single: number };
 }) {
+  const { t } = useTranslation();
   const matchStatus = useQuery(libraryV2ArtistMatchStatusQueryOptions(artist.id));
   const canWish = useLibraryV2CanWish();
   const providerIds = artist.provider_ids ?? {};
@@ -9179,9 +11382,21 @@ function CatalogueArtistHero({
       genres={artist.genres}
       {...catalogueAbout(artist, info.data)}
       sections={[
-        countOwned('Albums', artist.albums, otherSourceCounts?.album),
-        countOwned('EPs', artist.eps ?? [], otherSourceCounts?.ep),
-        countOwned('Singles', artist.singles, otherSourceCounts?.single),
+        countOwned(
+          t('library.page.catalogueArtistHero.albums', { defaultValue: 'Albums' }),
+          artist.albums,
+          otherSourceCounts?.album,
+        ),
+        countOwned(
+          t('library.page.catalogueArtistHero.eps', { defaultValue: 'EPs' }),
+          artist.eps ?? [],
+          otherSourceCounts?.ep,
+        ),
+        countOwned(
+          t('library.page.catalogueArtistHero.singles', { defaultValue: 'Singles' }),
+          artist.singles,
+          otherSourceCounts?.single,
+        ),
       ]}
       providerId={providerIds.spotify ?? providerIds.deezer ?? null}
       source={source}
@@ -9220,7 +11435,7 @@ function CatalogueArtistHero({
             onClick={() => void window.startSetRadio?.('artist', artist.id, artist.name)}
           >
             <SvgIcon name="radio" />
-            Artist Radio
+            {t('library.page.catalogueArtistHero.artistRadio', { defaultValue: 'Artist Radio' })}
           </button>
           <OwnedArtistDiscographyButton
             artistId={artist.id}
@@ -9246,10 +11461,14 @@ function artistEyebrow(artist: LibraryV2ArtistDetail) {
   const ownMusic = [...artist.albums, ...(artist.eps ?? []), ...artist.singles].some(
     (a) => a.tracks_present > 0,
   );
-  if (ownMusic) return 'In your library';
+  if (ownMusic)
+    return i18nT('library.page.artistEyebrow.inLibrary', { defaultValue: 'In your library' });
   // only guest verses on other artists' music (jpegmafia on 6 releases):
   // they are in the library, but none of their own music is
-  if ((artist.guest_track_count ?? 0) > 0) return 'Featured in your library';
+  if ((artist.guest_track_count ?? 0) > 0)
+    return i18nT('library.page.artistEyebrow.featured', {
+      defaultValue: 'Featured in your library',
+    });
   // nothing on disk yet, but a wishlisted release or a watch of its own: the
   // library is waiting for it, and its quality profile applies
   const ownIntent =
@@ -9258,11 +11477,18 @@ function artistEyebrow(artist: LibraryV2ArtistDetail) {
       (a) => a.monitored || (a.monitored_tracks ?? 0) > 0,
     );
   if (artist.in_library && ownIntent)
-    return artist.monitored ? 'On your Watchlist' : 'On your Wishlist';
+    return artist.monitored
+      ? i18nT('library.page.artistEyebrow.onWatchlist', { defaultValue: 'On your Watchlist' })
+      : i18nT('library.page.artistEyebrow.onWishlist', { defaultValue: 'On your Wishlist' });
   // in only through a wanted track of another artist's (Rockwell on a
   // Michael Jackson compilation): appears on lists it
-  if (artist.in_library) return 'Featured in your library';
-  return 'Not in your library';
+  if (artist.in_library)
+    return i18nT('library.page.artistEyebrow.featured', {
+      defaultValue: 'Featured in your library',
+    });
+  return i18nT('library.page.artistEyebrow.notInLibrary', {
+    defaultValue: 'Not in your library',
+  });
 }
 
 /** "Plus 62 tracks on 40 releases by other artists" under the collection
@@ -9272,15 +11498,23 @@ function guestCollectionNote(artist: LibraryV2ArtistDetail): string | null {
   const tracks = artist.guest_track_count ?? 0;
   const releases = artist.guest_release_count ?? 0;
   if (tracks === 0) return null;
-  return `Plus ${tracks} ${tracks === 1 ? 'track' : 'tracks'} on ${releases} ${
-    releases === 1 ? 'release' : 'releases'
-  } by other artists`;
+  return i18nT('library.page.guestCollectionNote.text', {
+    count: tracks,
+    releases: i18nT('library.page.guestCollectionNote.releases', {
+      count: releases,
+      defaultValue_one: '{{count}} release',
+      defaultValue_other: '{{count}} releases',
+    }),
+    defaultValue_one: 'Plus {{count}} track on {{releases}} by other artists',
+    defaultValue_other: 'Plus {{count}} tracks on {{releases}} by other artists',
+  });
 }
 
 /** Upstream da5c61779 "Treat as audiobook": file the artist's downloads in the
  *  audiobook library. A setting of the artist, so it lives in Artist Settings,
  *  not as a button in the header. Applies at once, like the quality profile. */
 function AudiobookRouteSetting({ name }: { name: string }) {
+  const { t } = useTranslation();
   const canWrite = useLibraryV2CanWrite();
   const query = useQuery(routedNamesQueryOptions([name]));
   const toggle = useSetAudiobookRoute(name);
@@ -9290,20 +11524,39 @@ function AudiobookRouteSetting({ name }: { name: string }) {
   // #2210: a member reads where it is filed; the switch is the admin's
   if (!canWrite) {
     return routed ? (
-      <SettingsGroup title="Audiobook library">
-        <p className={styles.muted}>Filed in the audiobook library.</p>
+      <SettingsGroup
+        title={t('library.page.audiobookRouteSetting.groupTitle', {
+          defaultValue: 'Audiobook library',
+        })}
+      >
+        <p className={styles.muted}>
+          {t('library.page.audiobookRouteSetting.filedNote', {
+            defaultValue: 'Filed in the audiobook library.',
+          })}
+        </p>
       </SettingsGroup>
     ) : null;
   }
   return (
-    <SettingsGroup title="Audiobook library">
+    <SettingsGroup
+      title={t('library.page.audiobookRouteSetting.groupTitle', {
+        defaultValue: 'Audiobook library',
+      })}
+    >
       <div className={ls.rows}>
         <SwitchRow
-          label="Treat as audiobook"
+          label={t('library.page.audiobookRouteSetting.treatAsAudiobook', {
+            defaultValue: 'Treat as audiobook',
+          })}
           sub={
             noFolder
-              ? 'Set the audiobook folder first (Settings > Library > Folders).'
-              : 'File downloads by this artist in the audiobook library instead of the music library, for spoken-word releases.'
+              ? t('library.page.audiobookRouteSetting.noFolder', {
+                  defaultValue: 'Set the audiobook folder first (Settings > Library > Folders).',
+                })
+              : t('library.page.audiobookRouteSetting.hint', {
+                  defaultValue:
+                    'File downloads by this artist in the audiobook library instead of the music library, for spoken-word releases.',
+                })
           }
           checked={routed}
           disabled={!canWrite || query.isPending || query.isError || noFolder || toggle.isPending}
@@ -9316,14 +11569,20 @@ function AudiobookRouteSetting({ name }: { name: string }) {
 
 /** whether what you play by them shapes your recommendations. each person's own */
 function TasteSetting({ name }: { name: string }) {
+  const { t } = useTranslation();
   const taste = useLeftOut({ kind: 'artist', name });
   if (!taste.offered) return null;
   return (
-    <SettingsGroup title="Recommendations">
+    <SettingsGroup
+      title={t('library.page.tasteSetting.groupTitle', { defaultValue: 'Recommendations' })}
+    >
       <div className={ls.rows}>
         <SwitchRow
           label={taste.label}
-          sub="What you play by them still counts in your history, stats and scrobbles. It doesn't shape your mixes, radio or recommendations."
+          sub={t('library.page.tasteSetting.hint', {
+            defaultValue:
+              "What you play by them still counts in your history, stats and scrobbles. It doesn't shape your mixes, radio or recommendations.",
+          })}
           checked={taste.out}
           disabled={taste.busy}
           onChange={() => void taste.toggle()}
@@ -9396,9 +11655,18 @@ function useScrolledPast(ref: { current: HTMLElement | null }, key: unknown) {
 
 /** the artist page's shape while it loads, so nothing jumps when it lands */
 function ArtistViewSkeleton() {
+  const { t } = useTranslation();
   return (
-    <div className={styles.skeletonArtist} role="status" aria-label="Loading artist">
-      <span className={styles.srOnly}>Loading…</span>
+    <div
+      className={styles.skeletonArtist}
+      role="status"
+      aria-label={t('library.page.artistViewSkeleton.loadingArtist', {
+        defaultValue: 'Loading artist',
+      })}
+    >
+      <span className={styles.srOnly}>
+        {t('library.page.artistViewSkeleton.loading', { defaultValue: 'Loading…' })}
+      </span>
       <div className={styles.skeletonToolbar}>
         <span className={styles.skeletonBlock} />
         <span className={styles.skeletonBlock} />
@@ -9423,12 +11691,17 @@ function ArtistViewSkeleton() {
 /** ldp-05: one switch, in both header shapes, on every artist page. The rich
  *  hero is the default; compact is the opt-in for a denser page. */
 function HeaderToggle({ mode }: { mode: LibraryV2ArtistPageHeader }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   return (
     <IconActionButton
       icon={mode === 'rich' ? 'collapse' : 'expand'}
       title={
-        mode === 'rich' ? 'Compact header' : 'Rich header — bio, listeners, plays and top tracks'
+        mode === 'rich'
+          ? t('library.page.headerToggle.compact', { defaultValue: 'Compact header' })
+          : t('library.page.headerToggle.rich', {
+              defaultValue: 'Rich header — bio, listeners, plays and top tracks',
+            })
       }
       onClick={() =>
         void navigate({
@@ -9463,6 +11736,7 @@ function ProviderArtistView({
   providerId: string;
   name: string;
 }) {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const detail = useQuery({
     ...artistDetailQueryOptions(source, providerId, name),
@@ -9575,10 +11849,17 @@ function ProviderArtistView({
         <BackLink onClick={back.onBack}>{back.label}</BackLink>
         {detail.isError || payload?.success === false ? (
           <div className={styles.emptyState}>
-            <h2>Artist not found</h2>
+            <h2>
+              {t('library.page.providerArtistView.notFound', { defaultValue: 'Artist not found' })}
+            </h2>
             <p>
               {payload?.error ||
-                mutationErrorMessage(detail.error, 'This artist could not be loaded.')}
+                mutationErrorMessage(
+                  detail.error,
+                  t('library.page.providerArtistView.loadFailed', {
+                    defaultValue: 'This artist could not be loaded.',
+                  }),
+                )}
             </p>
           </div>
         ) : detail.isLoading || !payload ? (
@@ -9609,7 +11890,9 @@ function ProviderArtistView({
                 }))}
                 providerId={providerId}
                 source={source}
-                eyebrow="Not in your library"
+                eyebrow={t('library.page.providerArtistView.notInLibrary', {
+                  defaultValue: 'Not in your library',
+                })}
                 actions={<ProviderArtistActions payload={payload} watchlist={watchlist} />}
               />
             ) : (
@@ -9631,7 +11914,9 @@ function ProviderArtistView({
                 <div className={styles.detailMeta}>
                   <p className={styles.heroEyebrow}>
                     <span className={styles.heroEyebrowDot} aria-hidden="true" />
-                    Not in your library
+                    {t('library.page.providerArtistView.notInLibrary', {
+                      defaultValue: 'Not in your library',
+                    })}
                   </p>
                   <div className={styles.detailTitleRow}>
                     <h1 className={styles.title} title={artistName}>
@@ -9652,12 +11937,14 @@ function ProviderArtistView({
             <div className={styles.releasesBar}>
               <div className={styles.releasesToggle}>
                 <button type="button" className={styles.viewActive} aria-pressed="true">
-                  Discovery
+                  {t('library.page.providerArtistView.discovery', { defaultValue: 'Discovery' })}
                 </button>
               </div>
               <span className={styles.releasesHint}>
-                Full discography from the metadata provider. Wishlist or download a release to add
-                it to your library.
+                {t('library.page.providerArtistView.discographyHint', {
+                  defaultValue:
+                    'Full discography from the metadata provider. Wishlist or download a release to add it to your library.',
+                })}
               </span>
             </div>
 
@@ -9680,14 +11967,26 @@ function ProviderArtistView({
                     title={title}
                     stats={
                       <>
-                        <span>{cards.filter((c) => c.owned).length} owned</span>
-                        <span>{cards.filter((c) => !c.owned).length} missing</span>
+                        <span>
+                          {t('library.page.providerArtistView.ownedCount', {
+                            defaultValue: '{{count}} owned',
+                            count: cards.filter((c) => c.owned).length,
+                          })}
+                        </span>
+                        <span>
+                          {t('library.page.providerArtistView.missingCount', {
+                            defaultValue: '{{count}} missing',
+                            count: cards.filter((c) => !c.owned).length,
+                          })}
+                        </span>
                       </>
                     }
                   >
                     <ReleaseCardGrid
                       cards={all}
-                      openTitle="Open release"
+                      openTitle={t('library.page.providerArtistView.openRelease', {
+                        defaultValue: 'Open release',
+                      })}
                       onOpen={(card) =>
                         card.providerId
                           ? void openProviderRelease(card, releaseCardArtist)
@@ -9718,7 +12017,13 @@ function ProviderArtistView({
                 );
               })}
             </DiscographySections>
-            {discography.busy ? <div className={styles.loading}>Loading discography…</div> : null}
+            {discography.busy ? (
+              <div className={styles.loading}>
+                {t('library.page.providerArtistView.loadingDiscography', {
+                  defaultValue: 'Loading discography…',
+                })}
+              </div>
+            ) : null}
 
             <div className={styles.musicVideosPanel}>
               <ArtistVideosSection artistName={artistName} />
@@ -9755,6 +12060,7 @@ function ProfileWatchlistButton({
   watchlist: { id: string; name: string; source?: string } | null;
   imageUrl: string;
 }) {
+  const { t } = useTranslation();
   const [watching, setWatching] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -9790,7 +12096,13 @@ function ProfileWatchlistButton({
       setWatching(next);
       window.showToast?.(message, 'success');
     } catch (error) {
-      window.showToast?.(`Error: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('library.page.profileWatchlistButton.error', {
+          defaultValue: 'Error: {{message}}',
+          message: (error as Error).message,
+        }),
+        'error',
+      );
     }
     setBusy(false);
   };
@@ -9803,7 +12115,13 @@ function ProfileWatchlistButton({
         onClick={() => void toggle()}
       >
         <SvgIcon name="eye" />
-        {busy ? 'Loading…' : watching ? 'Watching' : 'Add to Watchlist'}
+        {busy
+          ? t('library.page.profileWatchlistButton.loading', { defaultValue: 'Loading…' })
+          : watching
+            ? t('library.page.profileWatchlistButton.watching', { defaultValue: 'Watching' })
+            : t('library.page.profileWatchlistButton.addToWatchlist', {
+                defaultValue: 'Add to Watchlist',
+              })}
       </button>
       {adding ? (
         <WatchlistAddModal
@@ -9827,6 +12145,7 @@ function ProviderArtistActions({
   const [watching, setWatching] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const { t } = useTranslation();
   const [downloading, setDownloading] = useState(false);
   // ask first says Request; can't request (#2166) has no button at all
   const musicGet = useMusicGet();
@@ -9863,7 +12182,13 @@ function ProviderArtistActions({
       setWatching(next);
       window.showToast?.(message, 'success');
     } catch (error) {
-      window.showToast?.(`Error: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('library.page.providerArtistActions.error', {
+          defaultValue: 'Error: {{message}}',
+          message: (error as Error).message,
+        }),
+        'error',
+      );
     }
     setBusy(false);
   };
@@ -9877,7 +12202,13 @@ function ProviderArtistActions({
           onClick={() => void toggle()}
         >
           <SvgIcon name="eye" />
-          {busy ? 'Loading…' : watching ? 'Watching' : 'Add to Watchlist'}
+          {busy
+            ? t('library.page.providerArtistActions.loading', { defaultValue: 'Loading…' })
+            : watching
+              ? t('library.page.providerArtistActions.watching', { defaultValue: 'Watching' })
+              : t('library.page.providerArtistActions.addToWatchlist', {
+                  defaultValue: 'Add to Watchlist',
+                })}
         </button>
       ) : null}
       {payload.discography && !musicGet.cantRequest ? (
@@ -9887,7 +12218,13 @@ function ProviderArtistActions({
           onClick={() => setDownloading(true)}
         >
           <SvgIcon name="download" />
-          {musicGet.asksFirst ? 'Request Discography' : 'Download Discography'}
+          {musicGet.asksFirst
+            ? t('library.page.providerArtistActions.requestDiscography', {
+                defaultValue: 'Request Discography',
+              })
+            : t('library.page.providerArtistActions.downloadDiscography', {
+                defaultValue: 'Download Discography',
+              })}
         </button>
       ) : null}
       {downloading && payload.discography ? (
@@ -9918,6 +12255,7 @@ function ProviderArtistActions({
 }
 
 function ArtistDetailView({ artistId }: { artistId: number }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const canWish = useLibraryV2CanWish();
   // a member's discography refresh is upkeep the page does for them, not
@@ -10080,8 +12418,15 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
       publishBanner(sequence, {
         tone: 'busy',
         text: recheck
-          ? `Checking ${artistName || 'this artist'} for new releases…`
-          : 'Fetching full discography…',
+          ? t('library.page.artistDetailView.checkingNewReleases', {
+              defaultValue: 'Checking {{name}} for new releases…',
+              name:
+                artistName ||
+                t('library.page.artistDetailView.thisArtist', { defaultValue: 'this artist' }),
+            })
+          : t('library.page.artistDetailView.fetchingDiscography', {
+              defaultValue: 'Fetching full discography…',
+            }),
       });
       try {
         // A provider catalogue walk runs as a background job: polling it means
@@ -10093,13 +12438,26 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
         const stats = (state.result ?? {}) as Partial<LibraryV2DiscographyStats>;
         publishBanner(sequence, {
           tone: 'ok',
-          text: `Discography updated from ${stats.source ?? 'provider'}: ${stats.added ?? 0} new, ${stats.enriched ?? 0} matched.`,
+          text: t('library.page.artistDetailView.discographyUpdated', {
+            defaultValue:
+              'Discography updated from {{source}}: {{added}} new, {{enriched}} matched.',
+            source:
+              stats.source ??
+              t('library.page.artistDetailView.providerFallback', { defaultValue: 'provider' }),
+            added: stats.added ?? 0,
+            enriched: stats.enriched ?? 0,
+          }),
           transient: upkeepIsTransient,
         });
       } catch (e) {
         publishBanner(sequence, {
           tone: 'err',
-          text: e instanceof Error ? e.message : 'Discography refresh failed',
+          text:
+            e instanceof Error
+              ? e.message
+              : t('library.page.artistDetailView.discographyRefreshFailed', {
+                  defaultValue: 'Discography refresh failed',
+                }),
           transient: upkeepIsTransient,
         });
       }
@@ -10259,7 +12617,12 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
   async function syncFromMediaServer() {
     if (!canWish || searchBusy) return;
     await runBannerTask(async ({ sequence }) => {
-      publishBanner(sequence, { tone: 'busy', text: 'Syncing artist from media server…' });
+      publishBanner(sequence, {
+        tone: 'busy',
+        text: t('library.page.artistDetailView.syncingArtist', {
+          defaultValue: 'Syncing artist from media server…',
+        }),
+      });
       try {
         const jobId = await startLibraryV2ArtistServerSync(artistId);
         const state = await awaitBulkJobState(queryClient, jobId);
@@ -10273,7 +12636,12 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
       } catch (error) {
         publishBanner(sequence, {
           tone: 'err',
-          text: mutationErrorMessage(error, 'Media-server sync failed'),
+          text: mutationErrorMessage(
+            error,
+            t('library.page.artistDetailView.mediaServerSyncFailed', {
+              defaultValue: 'Media-server sync failed',
+            }),
+          ),
         });
       }
     });
@@ -10287,11 +12655,16 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
         <SvgIcon name="star" />
         {artist.quality_profile
           ? profileLabel(artist.quality_profile.name, artist.quality_profile_source)
-          : 'No quality profile'}
+          : t('library.page.artistDetailView.noQualityProfile', {
+              defaultValue: 'No quality profile',
+            })}
       </span>
       <span className={styles.detailLabel}>
         <SvgIcon name="tracks" />
-        {releaseLeads([...artist.albums, ...(artist.eps ?? []), ...artist.singles]).length} releases
+        {t('library.page.artistDetailView.releaseCount', {
+          defaultValue: '{{count}} releases',
+          count: releaseLeads([...artist.albums, ...(artist.eps ?? []), ...artist.singles]).length,
+        })}
       </span>
       {artist.total_size_bytes > 0 ? (
         <span className={styles.detailLabel}>
@@ -10314,8 +12687,17 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
         // fell through to "Loading…" forever — a stale bookmark to a deleted
         // artist (404) span the page for good, with no message and no retry.
         <div className={styles.emptyState}>
-          <h2>Artist not found</h2>
-          <p>{mutationErrorMessage(artistQuery.error, 'This artist could not be loaded.')}</p>
+          <h2>
+            {t('library.page.artistDetailView.notFound', { defaultValue: 'Artist not found' })}
+          </h2>
+          <p>
+            {mutationErrorMessage(
+              artistQuery.error,
+              t('library.page.artistDetailView.loadFailed', {
+                defaultValue: 'This artist could not be loaded.',
+              }),
+            )}
+          </p>
         </div>
       ) : artistQuery.isLoading || !artist ? (
         <ArtistViewSkeleton />
@@ -10327,7 +12709,9 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                 <button
                   type="button"
                   className={styles.toolbarIdentity}
-                  title="Back to the top"
+                  title={t('library.page.artistDetailView.backToTop', {
+                    defaultValue: 'Back to the top',
+                  })}
                   onClick={() =>
                     artistTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
                   }
@@ -10351,11 +12735,15 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                       'automatic_search',
                       <ActionButton
                         icon="automatic"
-                        label="Automatic Search"
+                        label={t('library.page.artistDetailView.automaticSearch', {
+                          defaultValue: 'Automatic Search',
+                        })}
                         primary
                         requiresWish
                         requiresDownload="search"
-                        title="Search missing/upgradable tracks for this artist"
+                        title={t('library.page.artistDetailView.automaticSearchTitle', {
+                          defaultValue: 'Search missing/upgradable tracks for this artist',
+                        })}
                         // dd28-16: a double click double-POSTed; the server answered
                         // 409 (job already running) and the client rendered that as
                         // "Search failed" over a search that was in fact running.
@@ -10367,10 +12755,15 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                       'interactive_search',
                       <ActionButton
                         icon="interactive"
-                        label="Interactive Search"
+                        label={t('library.page.artistDetailView.interactiveSearch', {
+                          defaultValue: 'Interactive Search',
+                        })}
                         requiresWish
                         requiresDownload="grab"
-                        title="Manually select from search results across all configured sources"
+                        title={t('library.page.artistDetailView.interactiveSearchTitle', {
+                          defaultValue:
+                            'Manually select from search results across all configured sources',
+                        })}
                         onClick={() => handleAction('Interactive Search')}
                       />,
                     ],
@@ -10402,8 +12795,12 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                       'history',
                       <ActionButton
                         icon="history"
-                        label="History"
-                        title="Recent activity for this artist"
+                        label={t('library.page.artistDetailView.history', {
+                          defaultValue: 'History',
+                        })}
+                        title={t('library.page.artistDetailView.historyTitle', {
+                          defaultValue: 'Recent activity for this artist',
+                        })}
                         requiresWrite={false}
                         onClick={() => setShowHistory(true)}
                       />,
@@ -10412,8 +12809,13 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                       'artist_settings',
                       <ActionButton
                         icon="settings"
-                        label="Artist Settings"
-                        title="Folder and tag name, quality profile, Watchlist, new releases and audiobook filing"
+                        label={t('library.page.artistDetailView.artistSettings', {
+                          defaultValue: 'Artist Settings',
+                        })}
+                        title={t('library.page.artistDetailView.artistSettingsTitle', {
+                          defaultValue:
+                            'Folder and tag name, quality profile, Watchlist, new releases and audiobook filing',
+                        })}
                         requiresWrite={false}
                         onClick={() => setShowArtistSettings(true)}
                       />,
@@ -10433,7 +12835,10 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                       renameCheck.total > 0 ? (
                         <ActionButton
                           icon="folder"
-                          label={`${renameCheck.total} to rename`}
+                          label={t('library.page.artistDetailView.toRename', {
+                            defaultValue: '{{count}} to rename',
+                            count: renameCheck.total,
+                          })}
                           title={renameHintTitle(renameCheck.total)}
                           onClick={() => setShowReorganizeAll(true)}
                         />
@@ -10532,7 +12937,11 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                   {headerToggle}
                 </div>
                 <p className={styles.subtitle}>
-                  {artist.album_count} albums · {artist.single_count} singles
+                  {t('library.page.artistDetailView.albumSinglesCount', {
+                    defaultValue: '{{albums}} albums · {{singles}} singles',
+                    albums: artist.album_count,
+                    singles: artist.single_count,
+                  })}
                 </p>
                 <div className={styles.detailLabels}>{libraryFacts}</div>
                 {artist.genres.length > 0 ? (
@@ -10563,7 +12972,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                   aria-pressed={releasesMode === 'library'}
                   onClick={() => setReleasesMode('library')}
                 >
-                  My Library
+                  {t('library.page.artistDetailView.myLibrary', { defaultValue: 'My Library' })}
                 </button>
               ) : null}
               <button
@@ -10572,7 +12981,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                 aria-pressed={releasesMode === 'all'}
                 onClick={() => setReleasesMode('all')}
               >
-                Discovery
+                {t('library.page.artistDetailView.discovery', { defaultValue: 'Discovery' })}
                 {artist.discography_count > 0 ? (
                   <span className={styles.sectionCount}>{artist.discography_count}</span>
                 ) : null}
@@ -10591,7 +13000,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                     })
                   }
                 >
-                  Table View
+                  {t('library.page.artistDetailView.tableView', { defaultValue: 'Table View' })}
                 </button>
                 <button
                   type="button"
@@ -10604,14 +13013,21 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                     })
                   }
                 >
-                  Discover View
+                  {t('library.page.artistDetailView.discoverView', {
+                    defaultValue: 'Discover View',
+                  })}
                 </button>
               </div>
             ) : null}
             <span className={styles.releasesHint}>
               {releasesMode === 'all'
-                ? 'Full discography from the metadata provider. Add a release to your Wishlist to get it.'
-                : 'Releases in your library, plus the ones on your Wishlist.'}
+                ? t('library.page.artistDetailView.discographyHint', {
+                    defaultValue:
+                      'Full discography from the metadata provider. Add a release to your Wishlist to get it.',
+                  })
+                : t('library.page.artistDetailView.libraryHint', {
+                    defaultValue: 'Releases in your library, plus the ones on your Wishlist.',
+                  })}
             </span>
           </div>
 
@@ -10665,14 +13081,26 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                     title={title}
                     stats={
                       <>
-                        <span>{entries.filter((e) => e.tracks_present > 0).length} owned</span>
-                        <span>{entries.filter((e) => e.tracks_present === 0).length} missing</span>
+                        <span>
+                          {t('library.page.artistDetailView.ownedCount', {
+                            defaultValue: '{{count}} owned',
+                            count: entries.filter((e) => e.tracks_present > 0).length,
+                          })}
+                        </span>
+                        <span>
+                          {t('library.page.artistDetailView.missingCount', {
+                            defaultValue: '{{count}} missing',
+                            count: entries.filter((e) => e.tracks_present === 0).length,
+                          })}
+                        </span>
                       </>
                     }
                   >
                     <ReleaseCardGrid
                       cards={cards}
-                      openTitle="Open release"
+                      openTitle={t('library.page.artistDetailView.openRelease', {
+                        defaultValue: 'Open release',
+                      })}
                       onOpen={openReleaseCard}
                       extras={(card) => (
                         <ReleaseCardExtras card={card} artist={releaseCardArtist} />
@@ -10888,17 +13316,39 @@ async function runScopedSearch(
   try {
     const jobId = await start();
     const state = await awaitBulkJobState(queryClient, jobId, isCurrent);
-    if (state.error) return { tone: 'err', text: `Search failed: ${state.error}` };
+    if (state.error)
+      return {
+        tone: 'err',
+        text: i18nT('library.page.runScopedSearch.searchFailedWith', {
+          defaultValue: 'Search failed: {{error}}',
+          error: state.error,
+        }),
+      };
     const dispatchError = state.result?.dispatch_error;
-    if (dispatchError) return { tone: 'err', text: `Search failed: ${dispatchError}` };
+    if (dispatchError)
+      return {
+        tone: 'err',
+        text: i18nT('library.page.runScopedSearch.searchFailedWith', {
+          defaultValue: 'Search failed: {{error}}',
+          error: dispatchError,
+        }),
+      };
     return {
       tone: 'ok',
-      text: 'Search started for the missing and upgradable Wishlist tracks in scope. Progress is on the Downloads page.',
+      text: i18nT('library.page.runScopedSearch.searchStarted', {
+        defaultValue:
+          'Search started for the missing and upgradable Wishlist tracks in scope. Progress is on the Downloads page.',
+      }),
     };
   } catch (e) {
     return {
       tone: 'err',
-      text: e instanceof Error ? e.message : 'Search failed',
+      text:
+        e instanceof Error
+          ? e.message
+          : i18nT('library.page.runScopedSearch.searchFailed', {
+              defaultValue: 'Search failed',
+            }),
     };
   }
 }
@@ -10965,7 +13415,10 @@ function useScopedSearchBanner() {
     start?: () => Promise<string>,
   ) {
     void run(async ({ sequence, isCurrent }) => {
-      publish(sequence, { tone: 'busy', text: 'Searching…' });
+      publish(sequence, {
+        tone: 'busy',
+        text: i18nT('library.page.scopedSearchBanner.searching', { defaultValue: 'Searching…' }),
+      });
       const result = await runScopedSearch(queryClient, entity, id, isCurrent, start);
       publish(sequence, result);
     });
@@ -11001,6 +13454,7 @@ export function SectionBulkMonitorButton({
   allMonitored: boolean;
   albumIds: number[];
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWish = useLibraryV2CanWish();
   const [busy, setBusy] = useState(false);
@@ -11016,7 +13470,15 @@ export function SectionBulkMonitorButton({
       const jobError = await awaitBulkJob(queryClient, jobId);
       if (jobError) throw new Error(jobError);
     } catch (caught) {
-      setError(mutationErrorMessage(caught, `Could not update ${title.toLowerCase()}`));
+      setError(
+        mutationErrorMessage(
+          caught,
+          t('library.page.sectionBulkMonitorButton.updateFailed', {
+            defaultValue: 'Could not update {{title}}',
+            title: title.toLowerCase(),
+          }),
+        ),
+      );
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
     } finally {
       setBusy(false);
@@ -11032,19 +13494,33 @@ export function SectionBulkMonitorButton({
         disabled={busy || !canWish}
         title={
           allMonitored
-            ? `Remove all ${title.toLowerCase()} from your Wishlist`
-            : `Add all ${title.toLowerCase()} to your Wishlist`
+            ? t('library.page.sectionBulkMonitorButton.removeAllTitle', {
+                defaultValue: 'Remove all {{title}} from your Wishlist',
+                title: title.toLowerCase(),
+              })
+            : t('library.page.sectionBulkMonitorButton.addAllTitle', {
+                defaultValue: 'Add all {{title}} to your Wishlist',
+                title: title.toLowerCase(),
+              })
         }
         onClick={() => void apply()}
       >
         <WishlistIcon on={allMonitored} />
-        {busy ? 'Working…' : allMonitored ? 'Remove all from Wishlist' : 'Add all to Wishlist'}
+        {busy
+          ? t('library.page.sectionBulkMonitorButton.working', { defaultValue: 'Working…' })
+          : allMonitored
+            ? t('library.page.sectionBulkMonitorButton.removeAll', {
+                defaultValue: 'Remove all from Wishlist',
+              })
+            : t('library.page.sectionBulkMonitorButton.addAll', {
+                defaultValue: 'Add all to Wishlist',
+              })}
       </button>
       {error ? (
         <span className={styles.sectionBulkError} role="alert">
           <span>{error}</span>
           <button type="button" className={styles.inlineRetry} onClick={() => void apply()}>
-            Retry
+            {t('common.action.retry', { defaultValue: 'Retry' })}
           </button>
         </span>
       ) : null}
@@ -11065,27 +13541,38 @@ function ReleasesEmptyState({
   mode: 'library' | 'all';
   onShowAll: () => void;
 }) {
+  const { t } = useTranslation();
   if (hidden) return null;
 
   return (
     <section className={styles.releasesEmpty}>
       {mode === 'library' ? (
         <>
-          <p className={styles.releasesEmptyTitle}>No releases in your library yet</p>
+          <p className={styles.releasesEmptyTitle}>
+            {t('library.page.releasesEmptyState.libraryTitle', {
+              defaultValue: 'No releases in your library yet',
+            })}
+          </p>
           <p className={styles.releasesEmptyBody}>
-            Nothing here is owned or on your Wishlist. Check the full discography to pick releases
-            to wishlist, or run Refresh &amp; Scan if the files are already on disk.
+            {t('library.page.releasesEmptyState.libraryBody', {
+              defaultValue:
+                'Nothing here is owned or on your Wishlist. Check the full discography to pick releases to wishlist, or run Refresh & Scan if the files are already on disk.',
+            })}
           </p>
           <button type="button" className={styles.releasesEmptyAction} onClick={onShowAll}>
-            Show all releases
+            {t('library.page.releasesEmptyState.showAll', { defaultValue: 'Show all releases' })}
           </button>
         </>
       ) : (
         <>
-          <p className={styles.releasesEmptyTitle}>No releases match</p>
+          <p className={styles.releasesEmptyTitle}>
+            {t('library.page.releasesEmptyState.allTitle', { defaultValue: 'No releases match' })}
+          </p>
           <p className={styles.releasesEmptyBody}>
-            The discography is either empty for this artist or every release is filtered out. Clear
-            the release-type filters, or run Refresh &amp; Scan to fetch it again.
+            {t('library.page.releasesEmptyState.allBody', {
+              defaultValue:
+                'The discography is either empty for this artist or every release is filtered out. Clear the release-type filters, or run Refresh & Scan to fetch it again.',
+            })}
           </p>
         </>
       )}
@@ -11162,6 +13649,7 @@ function AlbumBlock({
   onAction: ActionHandler;
   queueStatusTracks: Record<number, LibraryV2QueueStatusEntry>;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const router = useRouter();
   const pageSearch = Route.useSearch();
@@ -11204,7 +13692,9 @@ function AlbumBlock({
     <div className={`${styles.albumBlock} ${open ? styles.albumBlockOpen : ''}`}>
       <div
         className={styles.albumHead}
-        title="Click to expand or collapse · Double-click to open the album page"
+        title={t('library.page.albumBlock.expandHint', {
+          defaultValue: 'Click to expand or collapse · Double-click to open the album page',
+        })}
         onClick={handleAlbumClick}
       >
         <MonitorToggle entity="albums" id={album.id} monitored={album.monitored} />
@@ -11219,7 +13709,9 @@ function AlbumBlock({
           <a
             href={albumHref}
             className={styles.albumHeadTitleButton}
-            title="Open the album page"
+            title={t('library.page.albumBlock.openAlbumPage', {
+              defaultValue: 'Open the album page',
+            })}
             onClick={(event) => {
               event.stopPropagation();
               // a modified or non-primary click is the browser's: new tab, new window
@@ -11241,15 +13733,24 @@ function AlbumBlock({
           <AlbumQueuePill rollup={queueRollup} />
           <div className={styles.albumHeadFacts}>
             <AlbumSizeBadge bytes={album.total_size_bytes} />
-            <span className={styles.albumDateBadge} title="Release date">
+            <span
+              className={styles.albumDateBadge}
+              title={t('library.page.albumBlock.releaseDate', { defaultValue: 'Release date' })}
+            >
               {releaseDate || '—'}
             </span>
             <span
               className={styles.qualityProfileBadge}
-              title={`Quality profile: ${profileName || 'Default'}`}
+              title={t('library.page.albumBlock.qualityProfileTitle', {
+                defaultValue: 'Quality profile: {{name}}',
+                name:
+                  profileName ||
+                  t('library.page.albumBlock.defaultProfile', { defaultValue: 'Default' }),
+              })}
             >
               <SvgIcon name="star" />
-              {profileName || 'Default'}
+              {profileName ||
+                t('library.page.albumBlock.defaultProfile', { defaultValue: 'Default' })}
             </span>
             {album.tracks_present > 0 ? (
               <AlbumRenameBadge artistId={artistId} albumId={album.id} albumTitle={album.title} />
@@ -11263,9 +13764,21 @@ function AlbumBlock({
           className={`${styles.albumExpand} ${open ? styles.albumExpandOpen : ''}`}
           aria-expanded={open}
           aria-label={
-            open ? `Hide the tracks of ${album.title}` : `Show the tracks of ${album.title}`
+            open
+              ? t('library.page.albumBlock.hideTracksOf', {
+                  defaultValue: 'Hide the tracks of {{title}}',
+                  title: album.title,
+                })
+              : t('library.page.albumBlock.showTracksOf', {
+                  defaultValue: 'Show the tracks of {{title}}',
+                  title: album.title,
+                })
           }
-          title={open ? 'Hide tracks' : 'Show tracks'}
+          title={
+            open
+              ? t('library.page.albumBlock.hideTracks', { defaultValue: 'Hide tracks' })
+              : t('library.page.albumBlock.showTracks', { defaultValue: 'Show tracks' })
+          }
           onClick={(event) => {
             event.stopPropagation();
             setOpen((current) => !current);
@@ -11294,7 +13807,9 @@ function AlbumBlock({
           ) : null}
           <IconActionButton
             icon="automatic"
-            title="Automatic Search — search missing/upgradable tracks on this album"
+            title={t('library.page.albumBlock.automaticSearchHint', {
+              defaultValue: 'Automatic Search — search missing/upgradable tracks on this album',
+            })}
             requiresWish
             requiresDownload="search"
             onClick={() =>
@@ -11306,7 +13821,9 @@ function AlbumBlock({
           />
           <IconActionButton
             icon="interactive"
-            title="Interactive Search"
+            title={t('library.page.albumBlock.interactiveSearch', {
+              defaultValue: 'Interactive Search',
+            })}
             requiresWish
             requiresDownload="grab"
             onClick={() =>
@@ -11382,21 +13899,23 @@ const DEFAULT_TRACK_TABLE_COLUMNS: LibraryV2TrackTableColumns = {
 };
 
 const TRACK_TABLE_COLUMN_LABELS: Record<keyof LibraryV2TrackTableColumns, string> = {
-  title: 'Title',
-  disc: 'Disc #',
-  artists: 'Artists',
-  duration: 'Duration',
-  bpm: 'BPM',
-  match: 'Match',
-  media_server: 'Media server',
-  quality: 'Quality',
-  profile: 'Profile',
-  features: 'Features',
-  metadata: 'Metadata',
-  acoustid: 'Check',
-  file_size: 'File size',
-  file_path: 'File path',
-  play: 'Play button',
+  title: i18nT('library.page.trackTableColumnLabels.title', { defaultValue: 'Title' }),
+  disc: i18nT('library.page.trackTableColumnLabels.disc', { defaultValue: 'Disc #' }),
+  artists: i18nT('library.page.trackTableColumnLabels.artists', { defaultValue: 'Artists' }),
+  duration: i18nT('library.page.trackTableColumnLabels.duration', { defaultValue: 'Duration' }),
+  bpm: i18nT('library.page.trackTableColumnLabels.bpm', { defaultValue: 'BPM' }),
+  match: i18nT('library.page.trackTableColumnLabels.match', { defaultValue: 'Match' }),
+  media_server: i18nT('library.page.trackTableColumnLabels.mediaServer', {
+    defaultValue: 'Media server',
+  }),
+  quality: i18nT('library.page.trackTableColumnLabels.quality', { defaultValue: 'Quality' }),
+  profile: i18nT('library.page.trackTableColumnLabels.profile', { defaultValue: 'Profile' }),
+  features: i18nT('library.page.trackTableColumnLabels.features', { defaultValue: 'Features' }),
+  metadata: i18nT('library.page.trackTableColumnLabels.metadata', { defaultValue: 'Metadata' }),
+  acoustid: i18nT('library.page.trackTableColumnLabels.acoustid', { defaultValue: 'Check' }),
+  file_size: i18nT('library.page.trackTableColumnLabels.fileSize', { defaultValue: 'File size' }),
+  file_path: i18nT('library.page.trackTableColumnLabels.filePath', { defaultValue: 'File path' }),
+  play: i18nT('library.page.trackTableColumnLabels.play', { defaultValue: 'Play button' }),
 };
 
 const TRACK_TABLE_LOCKED_COLUMNS: ReadonlySet<keyof LibraryV2TrackTableColumns> = new Set([
@@ -11806,6 +14325,7 @@ function ResizableHeaderCell({
   className?: string;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   const drag = useRef<{
     pointerId: number;
     startX: number;
@@ -11827,7 +14347,10 @@ function ResizableHeaderCell({
       {resizable ? (
         <span
           role="separator"
-          aria-label={`Resize ${resizeLabel} column`}
+          aria-label={t('library.page.resizableHeaderCell.resizeAria', {
+            defaultValue: 'Resize {{label}} column',
+            label: resizeLabel,
+          })}
           aria-orientation="vertical"
           className={`${styles.columnResizeHandle} ${
             handleSide === 'left' ? styles.columnResizeHandleLeft : ''
@@ -11861,7 +14384,9 @@ function ResizableHeaderCell({
             event.preventDefault();
             onKeyboardResize(resizeKey, event.key === 'ArrowRight' ? 1 : -1);
           }}
-          title="Drag to resize adjacent columns · double-click to reset layout"
+          title={t('library.page.resizableHeaderCell.resizeHint', {
+            defaultValue: 'Drag to resize adjacent columns · double-click to reset layout',
+          })}
         />
       ) : null}
     </th>
@@ -11947,7 +14472,13 @@ function useUiPreferencesMutation() {
       );
     },
     mutationFn: async (patch: Parameters<typeof updateLibraryV2UiPreferences>[0]) => {
-      if (refused(patch)) throw new Error('Library changes require the admin profile');
+      if (refused(patch)) {
+        throw new Error(
+          i18nT('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
+      }
       const sequence = ++sequenceRef.current;
       const preferences = await updateLibraryV2UiPreferences(patch);
       return { sequence, preferences };
@@ -11969,7 +14500,12 @@ function useUiPreferencesMutation() {
      * showing a value that only exists on this client.
      */
     onError: (error) => {
-      const message = mutationErrorMessage(error, 'Could not save your view preferences');
+      const message = mutationErrorMessage(
+        error,
+        i18nT('library.page.uiPreferences.saveFailed', {
+          defaultValue: 'Could not save your view preferences',
+        }),
+      );
       if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
         window.showToast(message, 'error');
       } else {
@@ -12038,6 +14574,7 @@ function ColumnsOptionsMenu<K extends string>({
   /** Opened from elsewhere (Tools → View Settings): no gear, open until closed. */
   onClose?: () => void;
 }) {
+  const { t } = useTranslation();
   const [gearOpen, setOpen] = useState(false);
   const [pane, setPane] = useState<'first' | 'second'>('first');
   const open = Boolean(onClose) || gearOpen;
@@ -12083,7 +14620,9 @@ function ColumnsOptionsMenu<K extends string>({
             {panes ? (
               <div className={ls.band}>
                 <SettingsPills
-                  label="What to change"
+                  label={t('library.page.columnsOptionsMenu.whatToChange', {
+                    defaultValue: 'What to change',
+                  })}
                   pills={[
                     { key: 'first', ...panes.first },
                     { key: 'second', ...panes.second },
@@ -12091,7 +14630,11 @@ function ColumnsOptionsMenu<K extends string>({
                   value={pane}
                   onChange={setPane}
                 />
-                <span className={ls.bandNote}>Each pick saves at once.</span>
+                <span className={ls.bandNote}>
+                  {t('library.page.columnsOptionsMenu.eachPickSaves', {
+                    defaultValue: 'Each pick saves at once.',
+                  })}
+                </span>
               </div>
             ) : null}
             {panes && pane === 'second' ? (
@@ -12103,10 +14646,14 @@ function ColumnsOptionsMenu<K extends string>({
                 {preview}
                 <div className={beside ? ls.cols2 : undefined}>
                   <SettingsGroup
-                    title="Visible columns"
+                    title={t('library.page.columnsOptionsMenu.visibleColumns', {
+                      defaultValue: 'Visible columns',
+                    })}
                     hint={
                       reorderable
-                        ? 'Drag a row to change the column order, left to right.'
+                        ? t('library.page.columnsOptionsMenu.reorderHint', {
+                            defaultValue: 'Drag a row to change the column order, left to right.',
+                          })
                         : undefined
                     }
                   >
@@ -12148,8 +14695,13 @@ function ColumnsOptionsMenu<K extends string>({
                             {reorderable ? (
                               <span
                                 className={ls.grip}
-                                title="Drag to reorder"
-                                aria-label={`Drag to reorder ${columnLabels[key]}`}
+                                title={t('library.page.columnsOptionsMenu.dragToReorder', {
+                                  defaultValue: 'Drag to reorder',
+                                })}
+                                aria-label={t('library.page.columnsOptionsMenu.dragToReorderAria', {
+                                  defaultValue: 'Drag to reorder {{column}}',
+                                  column: columnLabels[key],
+                                })}
                               >
                                 ⠿
                               </span>
@@ -12158,8 +14710,13 @@ function ColumnsOptionsMenu<K extends string>({
                               <div className={ls.move}>
                                 <button
                                   type="button"
-                                  title="Move up"
-                                  aria-label={`Move ${columnLabels[key]} up`}
+                                  title={t('library.page.columnsOptionsMenu.moveUp', {
+                                    defaultValue: 'Move up',
+                                  })}
+                                  aria-label={t('library.page.columnsOptionsMenu.moveUpAria', {
+                                    defaultValue: 'Move {{column}} up',
+                                    column: columnLabels[key],
+                                  })}
                                   disabled={index === 0}
                                   onClick={() => onReorder!(moved(columnOrder!, key, index - 1))}
                                   className={ls.moveBtn}
@@ -12168,8 +14725,13 @@ function ColumnsOptionsMenu<K extends string>({
                                 </button>
                                 <button
                                   type="button"
-                                  title="Move down"
-                                  aria-label={`Move ${columnLabels[key]} down`}
+                                  title={t('library.page.columnsOptionsMenu.moveDown', {
+                                    defaultValue: 'Move down',
+                                  })}
+                                  aria-label={t('library.page.columnsOptionsMenu.moveDownAria', {
+                                    defaultValue: 'Move {{column}} down',
+                                    column: columnLabels[key],
+                                  })}
                                   disabled={index === columnKeys.length - 1}
                                   onClick={() => onReorder!(moved(columnOrder!, key, index + 1))}
                                   className={ls.moveBtn}
@@ -12180,10 +14742,23 @@ function ColumnsOptionsMenu<K extends string>({
                             ) : null}
                             <label
                               className={ls.rowLabel}
-                              title={locked ? `${columnLabels[key]} is always visible` : undefined}
+                              title={
+                                locked
+                                  ? t('library.page.columnsOptionsMenu.alwaysVisibleTitle', {
+                                      defaultValue: '{{column}} is always visible',
+                                      column: columnLabels[key],
+                                    })
+                                  : undefined
+                              }
                             >
                               <span className={ls.rowText}>{columnLabels[key]}</span>
-                              {locked ? <span className={ls.rowNote}>Always visible</span> : null}
+                              {locked ? (
+                                <span className={ls.rowNote}>
+                                  {t('library.page.columnsOptionsMenu.alwaysVisible', {
+                                    defaultValue: 'Always visible',
+                                  })}
+                                </span>
+                              ) : null}
                               <input
                                 type="checkbox"
                                 className={ls.switch}
@@ -12226,6 +14801,7 @@ function TrackTableOptionsMenu({
   onResetColumnWidths: () => void;
   onClose?: () => void;
 }) {
+  const { t } = useTranslation();
   const mutation = useUiPreferencesMutation();
   const prefsQuery = useQuery(libraryV2UiPreferencesQueryOptions());
   const visibleProviders = prefsQuery.data?.track_table.visible_match_providers ?? {};
@@ -12240,8 +14816,11 @@ function TrackTableOptionsMenu({
 
   return (
     <ColumnsOptionsMenu
-      title="View Settings"
-      description="Applies across the whole Library, on every artist and album. The table layout is shared by all profiles, the artist page settings are this profile's own."
+      title={t('library.page.viewSettings.title', { defaultValue: 'View Settings' })}
+      description={t('library.page.trackTableOptionsMenu.description', {
+        defaultValue:
+          "Applies across the whole Library, on every artist and album. The table layout is shared by all profiles, the artist page settings are this profile's own.",
+      })}
       onClose={onClose}
       columnLabels={TRACK_TABLE_COLUMN_LABELS}
       columns={columns}
@@ -12254,8 +14833,22 @@ function TrackTableOptionsMenu({
       lockedColumns={TRACK_TABLE_LOCKED_COLUMNS}
       workspace
       panes={{
-        first: { label: 'Track table', note: 'all profiles' },
-        second: { label: 'Artist page', note: 'this profile' },
+        first: {
+          label: t('library.page.trackTableOptionsMenu.trackTable', {
+            defaultValue: 'Track table',
+          }),
+          note: t('library.page.trackTableOptionsMenu.allProfiles', {
+            defaultValue: 'all profiles',
+          }),
+        },
+        second: {
+          label: t('library.page.trackTableOptionsMenu.artistPage', {
+            defaultValue: 'Artist page',
+          }),
+          note: t('library.page.trackTableOptionsMenu.thisProfile', {
+            defaultValue: 'this profile',
+          }),
+        },
         // the artist page's own part, kept per profile
         content: <ArtistPageOptions prefs={prefsQuery.data} />,
       }}
@@ -12284,18 +14877,44 @@ function TrackTableOptionsMenu({
           disabled={!Object.values(columnWidths).some((width) => width != null)}
           onClick={onResetColumnWidths}
         >
-          Reset column widths
+          {t('library.page.trackTableOptionsMenu.resetColumnWidths', {
+            defaultValue: 'Reset column widths',
+          })}
         </button>
       }
       beside={
         <div className={ls.stack}>
-          <SettingsGroup title="Quality column" hint="What the Quality badge of each file shows.">
+          <SettingsGroup
+            title={t('library.page.trackTableOptionsMenu.qualityColumn', {
+              defaultValue: 'Quality column',
+            })}
+            hint={t('library.page.trackTableOptionsMenu.qualityColumnHint', {
+              defaultValue: 'What the Quality badge of each file shows.',
+            })}
+          >
             <div className={ls.rows}>
               {(
                 [
-                  ['quality_show_format', qualityShowFormat, 'Format', 'FLAC, MP3, Opus'],
-                  ['quality_show_resolution', qualityShowResolution, 'Resolution', '16bit/44.1kHz'],
-                  ['quality_show_bitrate', qualityShowBitrate, 'Bitrate', '1411 kbps'],
+                  [
+                    'quality_show_format',
+                    qualityShowFormat,
+                    t('library.page.trackTableOptionsMenu.format', { defaultValue: 'Format' }),
+                    'FLAC, MP3, Opus',
+                  ],
+                  [
+                    'quality_show_resolution',
+                    qualityShowResolution,
+                    t('library.page.trackTableOptionsMenu.resolution', {
+                      defaultValue: 'Resolution',
+                    }),
+                    '16bit/44.1kHz',
+                  ],
+                  [
+                    'quality_show_bitrate',
+                    qualityShowBitrate,
+                    t('library.page.trackTableOptionsMenu.bitrate', { defaultValue: 'Bitrate' }),
+                    '1411 kbps',
+                  ],
                 ] as const
               ).map(([key, checked, label, example]) => (
                 <SwitchRow
@@ -12310,23 +14929,43 @@ function TrackTableOptionsMenu({
           </SettingsGroup>
 
           <SettingsGroup
-            title="Track editor"
-            hint="How a track's metadata, tags, lyrics and quality profile open."
+            title={t('library.page.trackTableOptionsMenu.trackEditor', {
+              defaultValue: 'Track editor',
+            })}
+            hint={t('library.page.trackTableOptionsMenu.trackEditorHint', {
+              defaultValue: "How a track's metadata, tags, lyrics and quality profile open.",
+            })}
           >
-            <div className={ls.choices} role="radiogroup" aria-label="Track editor">
+            <div
+              className={ls.choices}
+              role="radiogroup"
+              aria-label={t('library.page.trackTableOptionsMenu.trackEditor', {
+                defaultValue: 'Track editor',
+              })}
+            >
               {(
                 [
                   [
                     true,
                     'title',
-                    'Click the title (default)',
-                    'The underlined track title opens the editor. The Actions column stays narrow.',
+                    t('library.page.trackTableOptionsMenu.editViaTitle', {
+                      defaultValue: 'Click the title (default)',
+                    }),
+                    t('library.page.trackTableOptionsMenu.editViaTitleHint', {
+                      defaultValue:
+                        'The underlined track title opens the editor. The Actions column stays narrow.',
+                    }),
                   ],
                   [
                     false,
                     'pencil',
-                    'Pencil button',
-                    'An edit button in the Actions column, next to search and add to playlist.',
+                    t('library.page.trackTableOptionsMenu.editViaPencil', {
+                      defaultValue: 'Pencil button',
+                    }),
+                    t('library.page.trackTableOptionsMenu.editViaPencilHint', {
+                      defaultValue:
+                        'An edit button in the Actions column, next to search and add to playlist.',
+                    }),
                   ],
                 ] as const
               ).map(([viaTitle, picture, label, text]) => (
@@ -12344,12 +14983,18 @@ function TrackTableOptionsMenu({
           </SettingsGroup>
 
           <SettingsGroup
-            title="Match providers"
-            hint="Which provider chips the Match column shows."
+            title={t('library.page.trackTableOptionsMenu.matchProviders', {
+              defaultValue: 'Match providers',
+            })}
+            hint={t('library.page.trackTableOptionsMenu.matchProvidersHint', {
+              defaultValue: 'Which provider chips the Match column shows.',
+            })}
           >
             <div className={ls.rows}>
               <SwitchRow
-                label="Show every provider"
+                label={t('library.page.trackTableOptionsMenu.showEveryProvider', {
+                  defaultValue: 'Show every provider',
+                })}
                 checked={showAllProviders}
                 onChange={() =>
                   mutation.mutate({
@@ -12391,10 +15036,12 @@ function TrackTableOptionsMenu({
 /** Round 5 (deep-dive D6): same gear pattern for the artist-overview table's
  *  optional Quality Profile/Genre/Added columns. */
 const ARTIST_TABLE_COLUMN_LABELS: Record<keyof LibraryV2ArtistTableColumns, string> = {
-  quality_profile: 'Quality Profile',
-  genres: 'Genre',
-  added: 'Added',
-  size: 'Size',
+  quality_profile: i18nT('library.page.artistTable.colQualityProfile', {
+    defaultValue: 'Quality Profile',
+  }),
+  genres: i18nT('library.page.artistTable.colGenre', { defaultValue: 'Genre' }),
+  added: i18nT('library.page.artistTable.colAdded', { defaultValue: 'Added' }),
+  size: i18nT('library.page.artistTable.colSize', { defaultValue: 'Size' }),
 };
 
 function ArtistTableOptionsMenu({
@@ -12404,10 +15051,13 @@ function ArtistTableOptionsMenu({
   columns: LibraryV2ArtistTableColumns;
   columnOrder: (keyof LibraryV2ArtistTableColumns)[];
 }) {
+  const { t } = useTranslation();
   const mutation = useUiPreferencesMutation();
   return (
     <ColumnsOptionsMenu
-      title="Table options — columns"
+      title={t('library.page.artistTableOptionsMenu.title', {
+        defaultValue: 'Table options — columns',
+      })}
       columnLabels={ARTIST_TABLE_COLUMN_LABELS}
       columns={columns}
       onToggle={(key) => mutation.mutate({ artist_table: { columns: { [key]: !columns[key] } } })}
@@ -12432,6 +15082,7 @@ export function TrackTableBulkBar({
   tracks: LibraryV2Track[];
   onClear: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const canWish = useLibraryV2CanWish();
@@ -12454,6 +15105,39 @@ export function TrackTableBulkBar({
   const fileIds = tracks.map((t) => t.file?.file_id).filter((id): id is number => id != null);
   const bulkProfilesQuery = useQuery(libraryV2QualityProfilesQueryOptions());
 
+  // The busy/retry labels are action identities (the retry gate tests them),
+  // so they stay English and only the text shown to the user is translated.
+  const bulkActionTitles: Record<string, string> = {
+    'Add to Wishlist': t('library.page.trackTableBulkBar.addToWishlist', {
+      defaultValue: 'Add to Wishlist',
+    }),
+    'Remove from Wishlist': t('library.page.trackTableBulkBar.removeFromWishlist', {
+      defaultValue: 'Remove from Wishlist',
+    }),
+    'Quality profile': t('library.page.trackTableBulkBar.qualityProfile', {
+      defaultValue: 'Quality profile',
+    }),
+  };
+
+  function bulkActionTitle(label: string): string {
+    const title = bulkActionTitles[label];
+    if (title) return title;
+    if (label.startsWith('Retry ')) {
+      return t('library.page.trackTableBulkBar.retryAction', {
+        defaultValue: 'Retry {{action}}',
+        action: bulkActionTitle(label.slice('Retry '.length)),
+      });
+    }
+    return label;
+  }
+
+  function actionFailedMessage(label: string): string {
+    return t('library.page.trackTableBulkBar.actionFailed', {
+      defaultValue: '{{action}} failed',
+      action: bulkActionTitle(label),
+    });
+  }
+
   type Settled = {
     succeeded: number[];
     failed: Array<{ id: number; error: string }>;
@@ -12472,13 +15156,18 @@ export function TrackTableBulkBar({
       if (result?.failed.length) {
         const failedIds = result.failed.map(({ id }) => id);
         setError(
-          `${result.succeeded.length} succeeded; ${failedIds.length} failed (track IDs: ${failedIds.join(', ')}).`,
+          t('library.page.trackTableBulkBar.partialFailure', {
+            defaultValue: '{{succeeded}} succeeded; {{failed}} failed (track IDs: {{ids}}).',
+            succeeded: result.succeeded.length,
+            failed: failedIds.length,
+            ids: failedIds.join(', '),
+          }),
         );
       } else {
         setRetry(null);
       }
     } catch (e) {
-      setError(mutationErrorMessage(e, `${label} failed`));
+      setError(mutationErrorMessage(e, actionFailedMessage(label)));
     } finally {
       setBusy(null);
     }
@@ -12510,7 +15199,12 @@ export function TrackTableBulkBar({
         ? [
             {
               id: ids[index]!,
-              error: mutationErrorMessage(outcome.reason, 'unknown error'),
+              error: mutationErrorMessage(
+                outcome.reason,
+                t('library.page.trackTableBulkBar.unknownError', {
+                  defaultValue: 'unknown error',
+                }),
+              ),
             },
           ]
         : [],
@@ -12522,7 +15216,13 @@ export function TrackTableBulkBar({
 
   return (
     <div className={styles.bulkBar}>
-      <span className={styles.bulkBarCount}>{tracks.length} selected</span>
+      <span className={styles.bulkBarCount}>
+        {t('library.page.trackTableBulkBar.selectedCount', {
+          count: tracks.length,
+          defaultValue_one: '{{count}} selected',
+          defaultValue_other: '{{count}} selected',
+        })}
+      </span>
       <button
         type="button"
         className={styles.bulkBarButton}
@@ -12534,7 +15234,11 @@ export function TrackTableBulkBar({
           )
         }
       >
-        {busy === 'Add to Wishlist' ? 'Adding…' : 'Add to Wishlist'}
+        {busy === 'Add to Wishlist'
+          ? t('library.page.trackTableBulkBar.adding', { defaultValue: 'Adding…' })
+          : t('library.page.trackTableBulkBar.addToWishlist', {
+              defaultValue: 'Add to Wishlist',
+            })}
       </button>
       <button
         type="button"
@@ -12549,7 +15253,11 @@ export function TrackTableBulkBar({
           )
         }
       >
-        {busy === 'Remove from Wishlist' ? 'Removing…' : 'Remove from Wishlist'}
+        {busy === 'Remove from Wishlist'
+          ? t('library.page.trackTableBulkBar.removing', { defaultValue: 'Removing…' })
+          : t('library.page.trackTableBulkBar.removeFromWishlist', {
+              defaultValue: 'Remove from Wishlist',
+            })}
       </button>
       {canTag ? (
         <button
@@ -12558,14 +15266,18 @@ export function TrackTableBulkBar({
           disabled={busy !== null || trackIds.length === 0}
           onClick={() => setShowTagPreview(true)}
         >
-          Write Tags
+          {t('library.page.trackTableBulkBar.writeTags', { defaultValue: 'Write Tags' })}
         </button>
       ) : null}
       {showTagPreview ? (
         <RetagModal
           entity="albums"
           id={albumId}
-          title={`${trackIds.length} selected track${trackIds.length === 1 ? '' : 's'}`}
+          title={t('library.page.trackTableBulkBar.selectedTracksTitle', {
+            count: trackIds.length,
+            defaultValue_one: '{{count}} selected track',
+            defaultValue_other: '{{count}} selected tracks',
+          })}
           trackIds={trackIds}
           onClose={() => setShowTagPreview(false)}
         />
@@ -12581,7 +15293,9 @@ export function TrackTableBulkBar({
             )
           }
         >
-          {busy === 'ReplayGain' ? 'Analyzing…' : 'ReplayGain'}
+          {busy === 'ReplayGain'
+            ? t('library.page.trackTableBulkBar.analyzing', { defaultValue: 'Analyzing…' })
+            : 'ReplayGain'}
         </button>
       ) : null}
       {/* UI-04 / iss29-C08: bulk quality-profile assignment. The backend and
@@ -12591,9 +15305,15 @@ export function TrackTableBulkBar({
           the same payload the picker's inherit option sends. */}
       {canWrite ? (
         <label className={styles.bulkBarSelect}>
-          <span className={styles.srOnly}>Quality profile</span>
+          <span className={styles.srOnly}>
+            {t('library.page.trackTableBulkBar.qualityProfile', {
+              defaultValue: 'Quality profile',
+            })}
+          </span>
           <select
-            aria-label="Quality profile for the selected tracks"
+            aria-label={t('library.page.trackTableBulkBar.qualityProfileAria', {
+              defaultValue: 'Quality profile for the selected tracks',
+            })}
             disabled={busy !== null || trackIds.length === 0}
             value=""
             onChange={(event) => {
@@ -12611,9 +15331,17 @@ export function TrackTableBulkBar({
             }}
           >
             <option value="">
-              {busy === 'Quality profile' ? 'Applying…' : 'Quality profile…'}
+              {busy === 'Quality profile'
+                ? t('library.page.trackTableBulkBar.applying', { defaultValue: 'Applying…' })
+                : t('library.page.trackTableBulkBar.qualityProfileOption', {
+                    defaultValue: 'Quality profile…',
+                  })}
             </option>
-            <option value="inherit">Inherit from album</option>
+            <option value="inherit">
+              {t('library.page.trackTableBulkBar.inheritFromAlbum', {
+                defaultValue: 'Inherit from album',
+              })}
+            </option>
             {(bulkProfilesQuery.data ?? []).map((profile) => (
               <option key={profile.id} value={profile.id}>
                 {profile.name}
@@ -12630,7 +15358,7 @@ export function TrackTableBulkBar({
             disabled={busy !== null || trackIds.length === 0}
             onClick={() => setShowBulkEdit(true)}
           >
-            Bulk edit…
+            {t('library.page.trackTableBulkBar.bulkEdit', { defaultValue: 'Bulk edit…' })}
           </button>
           <button
             type="button"
@@ -12638,12 +15366,12 @@ export function TrackTableBulkBar({
             disabled={busy !== null || fileIds.length === 0}
             onClick={() => setConfirmingDelete(true)}
           >
-            Delete files…
+            {t('library.page.trackTableBulkBar.deleteFiles', { defaultValue: 'Delete files…' })}
           </button>
         </>
       ) : null}
       <button type="button" className={styles.bulkBarClear} onClick={onClear}>
-        Clear
+        {t('library.page.trackTableBulkBar.clear', { defaultValue: 'Clear' })}
       </button>
       {error ? (
         <span className={styles.bulkBarError} role="alert">
@@ -12665,7 +15393,10 @@ export function TrackTableBulkBar({
                 void run(`Retry ${retry.label}`, () => fanOut(retry.label, retry.ids, retry.apply))
               }
             >
-              Retry failed {retry.ids.length}
+              {t('library.page.trackTableBulkBar.retryFailed', {
+                defaultValue: 'Retry failed {{count}}',
+                count: retry.ids.length,
+              })}
             </button>
           ) : null}
         </span>
@@ -12715,6 +15446,7 @@ export function BulkEditTracksModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const [applyStyle, setApplyStyle] = useState(false);
@@ -12756,7 +15488,14 @@ export function BulkEditTracksModal({
     if (failedIds.length) {
       setPendingTrackIds(failedIds);
       setError(
-        `Updated ${succeededIds.length} track(s)${succeededIds.length ? ` (${succeededIds.join(', ')})` : ''}; failed ${failedIds.length} (${failedIds.join(', ')}). Retry only sends the failed tracks.`,
+        t('library.page.bulkEditTracksModal.partialFailure', {
+          defaultValue:
+            'Updated {{succeeded}} track(s){{succeededIds}}; failed {{failed}} ({{failedIds}}). Retry only sends the failed tracks.',
+          succeeded: succeededIds.length,
+          succeededIds: succeededIds.length ? ` (${succeededIds.join(', ')})` : '',
+          failed: failedIds.length,
+          failedIds: failedIds.join(', '),
+        }),
       );
       setBusy(false);
       return;
@@ -12766,7 +15505,11 @@ export function BulkEditTracksModal({
 
   return (
     <ModalShell
-      title={`Bulk edit — ${trackIds.length} track${trackIds.length === 1 ? '' : 's'}`}
+      title={t('library.page.bulkEditTracksModal.title', {
+        count: trackIds.length,
+        defaultValue_one: 'Bulk edit — {{count}} track',
+        defaultValue_other: 'Bulk edit — {{count}} tracks',
+      })}
       onClose={onClose}
     >
       <div className={styles.editRow}>
@@ -12777,11 +15520,13 @@ export function BulkEditTracksModal({
             disabled={busy}
             onChange={(e) => setApplyStyle(e.target.checked)}
           />{' '}
-          Style
+          {t('library.page.bulkEditTracksModal.style', { defaultValue: 'Style' })}
         </label>
         <input
           className={styles.searchInput}
-          aria-label="Style value"
+          aria-label={t('library.page.bulkEditTracksModal.styleValue', {
+            defaultValue: 'Style value',
+          })}
           value={style}
           disabled={busy || !applyStyle}
           onChange={(event) => setStyle(event.target.value)}
@@ -12795,11 +15540,13 @@ export function BulkEditTracksModal({
             disabled={busy}
             onChange={(e) => setApplyMood(e.target.checked)}
           />{' '}
-          Mood
+          {t('library.page.bulkEditTracksModal.mood', { defaultValue: 'Mood' })}
         </label>
         <input
           className={styles.searchInput}
-          aria-label="Mood value"
+          aria-label={t('library.page.bulkEditTracksModal.moodValue', {
+            defaultValue: 'Mood value',
+          })}
           value={mood}
           disabled={busy || !applyMood}
           onChange={(event) => setMood(event.target.value)}
@@ -12817,7 +15564,9 @@ export function BulkEditTracksModal({
         </label>
         <input
           className={styles.searchInput}
-          aria-label="BPM value"
+          aria-label={t('library.page.bulkEditTracksModal.bpmValue', {
+            defaultValue: 'BPM value',
+          })}
           type="number"
           min={0}
           step="0.1"
@@ -12834,17 +15583,23 @@ export function BulkEditTracksModal({
             disabled={busy}
             onChange={(e) => setApplyExplicit(e.target.checked)}
           />{' '}
-          Explicit
+          {t('library.page.metadataForm.explicit', { defaultValue: 'Explicit' })}
         </label>
         <select
           className={styles.select}
-          aria-label="Explicit value"
+          aria-label={t('library.page.bulkEditTracksModal.explicitValue', {
+            defaultValue: 'Explicit value',
+          })}
           value={explicitFlag}
           disabled={busy || !applyExplicit}
           onChange={(e) => setExplicitFlag(e.target.value as 'yes' | 'no')}
         >
-          <option value="yes">Explicit</option>
-          <option value="no">Clean</option>
+          <option value="yes">
+            {t('library.page.metadataForm.explicit', { defaultValue: 'Explicit' })}
+          </option>
+          <option value="no">
+            {t('library.page.metadataForm.clean', { defaultValue: 'Clean' })}
+          </option>
         </select>
       </div>
       {error ? (
@@ -12854,7 +15609,7 @@ export function BulkEditTracksModal({
       ) : null}
       <div className={styles.modalActions}>
         <button type="button" className={styles.btnGhost} disabled={busy} onClick={onClose}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           type="button"
@@ -12864,8 +15619,18 @@ export function BulkEditTracksModal({
           onClick={() => void save()}
         >
           {busy
-            ? 'Saving…'
-            : `${pendingTrackIds.length < trackIds.length ? 'Retry' : 'Apply to'} ${pendingTrackIds.length} track${pendingTrackIds.length === 1 ? '' : 's'}`}
+            ? t('library.page.bulkEditTracksModal.saving', { defaultValue: 'Saving…' })
+            : pendingTrackIds.length < trackIds.length
+              ? t('library.page.bulkEditTracksModal.retryCount', {
+                  count: pendingTrackIds.length,
+                  defaultValue_one: 'Retry {{count}} track',
+                  defaultValue_other: 'Retry {{count}} tracks',
+                })
+              : t('library.page.bulkEditTracksModal.applyToCount', {
+                  count: pendingTrackIds.length,
+                  defaultValue_one: 'Apply to {{count}} track',
+                  defaultValue_other: 'Apply to {{count}} tracks',
+                })}
         </button>
       </div>
     </ModalShell>
@@ -12921,6 +15686,7 @@ export function AlbumTrackTable({
   /** #2141: tracks whose file Preview rename would move (the artist page's check) */
   renameTrackIds?: ReadonlySet<number>;
 }) {
+  const { t } = useTranslation();
   const canWrite = useLibraryV2CanWrite();
   const albumQuery = useQuery(libraryV2AlbumQueryOptions(albumId, { resolve }));
   const matchQuery = useQuery(libraryV2AlbumMatchStatusQueryOptions(albumId));
@@ -13057,12 +15823,21 @@ export function AlbumTrackTable({
     // retry is spent and `album` stays undefined.
     return (
       <div className={styles.inlineLoading}>
-        {mutationErrorMessage(albumQuery.error, 'Tracks could not be loaded.')}
+        {mutationErrorMessage(
+          albumQuery.error,
+          t('library.page.albumTrackTable.loadFailed', {
+            defaultValue: 'Tracks could not be loaded.',
+          }),
+        )}
       </div>
     );
   }
   if (albumQuery.isLoading || !album) {
-    return <div className={styles.inlineLoading}>Loading tracks…</div>;
+    return (
+      <div className={styles.inlineLoading}>
+        {t('library.page.albumTrackTable.loadingTracks', { defaultValue: 'Loading tracks…' })}
+      </div>
+    );
   }
   const albumMatch = matchQuery.data?.album ?? [];
   const trackMatch = matchQuery.data?.tracks ?? {};
@@ -13188,7 +15963,7 @@ export function AlbumTrackTable({
         return (
           <SortableHeader
             key="title"
-            label="Title"
+            label={t('library.page.trackTableColumnLabels.title', { defaultValue: 'Title' })}
             sortKey="title"
             sort={sort}
             onSort={toggleSort}
@@ -13203,13 +15978,13 @@ export function AlbumTrackTable({
             {...headerResizeProps('disc')}
             className={styles.colDisc}
           >
-            Disc
+            {t('library.page.albumTrackTable.discColumn', { defaultValue: 'Disc' })}
           </ResizableHeaderCell>
         );
       case 'artists':
         return (
           <ResizableHeaderCell key="artists" columnKey="artists" {...headerResizeProps('artists')}>
-            Artists
+            {t('library.page.trackTableColumnLabels.artists', { defaultValue: 'Artists' })}
           </ResizableHeaderCell>
         );
       case 'duration':
@@ -13217,7 +15992,9 @@ export function AlbumTrackTable({
           <SortableHeader
             key="duration"
             className={styles.colDuration}
-            label="Duration"
+            label={t('library.page.trackTableColumnLabels.duration', {
+              defaultValue: 'Duration',
+            })}
             sortKey="duration"
             sort={sort}
             onSort={toggleSort}
@@ -13229,7 +16006,7 @@ export function AlbumTrackTable({
           <SortableHeader
             key="bpm"
             className={styles.colBpm}
-            label="BPM"
+            label={t('library.page.trackTableColumnLabels.bpm', { defaultValue: 'BPM' })}
             sortKey="bpm"
             sort={sort}
             onSort={toggleSort}
@@ -13239,7 +16016,7 @@ export function AlbumTrackTable({
       case 'match':
         return (
           <ResizableHeaderCell key="match" columnKey="match" {...headerResizeProps('match')}>
-            Match
+            {t('library.page.trackTableColumnLabels.match', { defaultValue: 'Match' })}
           </ResizableHeaderCell>
         );
       case 'media_server':
@@ -13249,19 +16026,19 @@ export function AlbumTrackTable({
             columnKey="media_server"
             {...headerResizeProps('media_server')}
           >
-            Media server
+            {t('library.page.trackTableColumnLabels.mediaServer', { defaultValue: 'Media server' })}
           </ResizableHeaderCell>
         );
       case 'quality':
         return (
           <ResizableHeaderCell key="quality" columnKey="quality" {...headerResizeProps('quality')}>
-            Quality
+            {t('library.page.trackTableColumnLabels.quality', { defaultValue: 'Quality' })}
           </ResizableHeaderCell>
         );
       case 'profile':
         return (
           <ResizableHeaderCell key="profile" columnKey="profile" {...headerResizeProps('profile')}>
-            Profile
+            {t('library.page.trackTableColumnLabels.profile', { defaultValue: 'Profile' })}
           </ResizableHeaderCell>
         );
       case 'features':
@@ -13272,7 +16049,7 @@ export function AlbumTrackTable({
             {...headerResizeProps('features')}
             className={styles.colFeatures}
           >
-            Features
+            {t('library.page.trackTableColumnLabels.features', { defaultValue: 'Features' })}
           </ResizableHeaderCell>
         );
       case 'metadata':
@@ -13282,7 +16059,7 @@ export function AlbumTrackTable({
             columnKey="metadata"
             {...headerResizeProps('metadata')}
           >
-            Metadata
+            {t('library.page.trackTableColumnLabels.metadata', { defaultValue: 'Metadata' })}
           </ResizableHeaderCell>
         );
       case 'acoustid':
@@ -13290,17 +16067,19 @@ export function AlbumTrackTable({
           <ResizableHeaderCell
             key="acoustid"
             columnKey="acoustid"
-            resizeLabel="Check"
+            resizeLabel={t('library.page.trackTableColumnLabels.acoustid', {
+              defaultValue: 'Check',
+            })}
             {...headerResizeProps('acoustid')}
           >
-            Check
+            {t('library.page.trackTableColumnLabels.acoustid', { defaultValue: 'Check' })}
           </ResizableHeaderCell>
         );
       case 'file_size':
         return (
           <SortableHeader
             key="file_size"
-            label="File size"
+            label={t('library.page.trackTableColumnLabels.fileSize', { defaultValue: 'File size' })}
             sortKey="file_size"
             sort={sort}
             onSort={toggleSort}
@@ -13314,7 +16093,7 @@ export function AlbumTrackTable({
             columnKey="file_path"
             {...headerResizeProps('file_path')}
           >
-            File
+            {t('library.page.albumTrackTable.fileColumn', { defaultValue: 'File' })}
           </ResizableHeaderCell>
         );
       case 'play':
@@ -13325,7 +16104,9 @@ export function AlbumTrackTable({
             {...headerResizeProps('play')}
             className={styles.colPlay}
           >
-            <span className={styles.srOnly}>Play</span>
+            <span className={styles.srOnly}>
+              {t('library.page.albumTrackTable.playColumn', { defaultValue: 'Play' })}
+            </span>
           </ResizableHeaderCell>
         );
       default:
@@ -13339,14 +16120,28 @@ export function AlbumTrackTable({
       {/* the provider tracklist is fetched in the background; the table polls
           and fills in as soon as it lands, without reopening the album */}
       {tracklistStatus === 'pending' ? (
-        <StatusNotice tone="busy" text={`Loading the tracklist of ${album.title}…`} />
+        <StatusNotice
+          tone="busy"
+          text={t('library.page.albumTrackTable.loadingTracklist', {
+            defaultValue: 'Loading the tracklist of {{title}}…',
+            title: album.title,
+          })}
+        />
       ) : tracklistStatus === 'failed' && album.tracks.every((t) => !t.title) ? (
-        <StatusNotice tone="err" text={`No source had the tracklist of ${album.title}.`} />
+        <StatusNotice
+          tone="err"
+          text={t('library.page.albumTrackTable.noSourceTracklist', {
+            defaultValue: 'No source had the tracklist of {{title}}.',
+            title: album.title,
+          })}
+        />
       ) : null}
       <div className={styles.trackTableToolbar}>
         {albumMatch.length > 0 ? (
           <div className={styles.albumMatchRow}>
-            <span className={styles.albumMatchLabel}>Matched via</span>
+            <span className={styles.albumMatchLabel}>
+              {t('library.page.albumTrackTable.matchedVia', { defaultValue: 'Matched via' })}
+            </span>
             <MatchChips
               entityType="album"
               entityName={album.title}
@@ -13382,7 +16177,9 @@ export function AlbumTrackTable({
               checked={allSelected}
               onChange={() => setSelected(allSelected ? new Set() : new Set(selectableIds))}
             />
-            Select all tracks
+            {t('library.page.albumTrackTable.selectAllTracks', {
+              defaultValue: 'Select all tracks',
+            })}
           </label>
         </div>
       ) : null}
@@ -13415,7 +16212,9 @@ export function AlbumTrackTable({
                 type="checkbox"
                 checked={allSelected}
                 disabled={selectableIds.length === 0}
-                aria-label="Select all tracks"
+                aria-label={t('library.page.albumTrackTable.selectAllTracks', {
+                  defaultValue: 'Select all tracks',
+                })}
                 onChange={() => setSelected(allSelected ? new Set() : new Set(selectableIds))}
               />
             </th>
@@ -13433,7 +16232,9 @@ export function AlbumTrackTable({
               resizable={false}
             />
             {orderedKeys.map(renderHeaderCell)}
-            <th className={styles.colActions}>Actions</th>
+            <th className={styles.colActions}>
+              {t('library.page.albumTrackTable.actions', { defaultValue: 'Actions' })}
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -13493,15 +16294,17 @@ function useRefreshLibraryWhenQueueDrains(activeCount: number) {
 
 /** Mirrors core/library2/status.py EXPECTED_TAGS (order = display order). */
 const METADATA_TAG_LABELS: Record<string, string> = {
-  title: 'Title',
-  artist: 'Artist',
-  album: 'Album',
-  albumartist: 'Album Artist',
-  track_number: 'Track #',
-  disc_number: 'Disc #',
-  year: 'Year',
-  genre: 'Genre',
-  cover: 'Cover Art',
+  title: i18nT('library.page.metadataTagLabels.title', { defaultValue: 'Title' }),
+  artist: i18nT('library.page.metadataTagLabels.artist', { defaultValue: 'Artist' }),
+  album: i18nT('library.page.metadataTagLabels.album', { defaultValue: 'Album' }),
+  albumartist: i18nT('library.page.metadataTagLabels.albumArtist', {
+    defaultValue: 'Album Artist',
+  }),
+  track_number: i18nT('library.page.metadataTagLabels.trackNumber', { defaultValue: 'Track #' }),
+  disc_number: i18nT('library.page.metadataTagLabels.discNumber', { defaultValue: 'Disc #' }),
+  year: i18nT('library.page.metadataTagLabels.year', { defaultValue: 'Year' }),
+  genre: i18nT('library.page.metadataTagLabels.genre', { defaultValue: 'Genre' }),
+  cover: i18nT('library.page.metadataTagLabels.coverArt', { defaultValue: 'Cover Art' }),
 };
 const METADATA_TAG_ORDER = Object.keys(METADATA_TAG_LABELS);
 
@@ -13522,6 +16325,7 @@ function MetadataTagsTooltip({
   hint: string;
   checks?: Record<string, string>;
 }) {
+  const { t } = useTranslation();
   const { present, missing } = metadataTagBreakdown(gaps);
   return (
     <Tooltip.Portal>
@@ -13533,7 +16337,9 @@ function MetadataTagsTooltip({
         <Tooltip.Popup role="tooltip" className={styles.metadataTagsTooltip}>
           {checks ? (
             <div className={styles.metadataTagsTooltipGroup}>
-              <strong>Metadata checks</strong>
+              <strong>
+                {t('library.page.metadataTagsTooltip.checks', { defaultValue: 'Metadata checks' })}
+              </strong>
               <span>
                 {Object.entries(checks)
                   .map(([key, status]) => `${METADATA_TAG_LABELS[key] ?? key}: ${status}`)
@@ -13543,7 +16349,11 @@ function MetadataTagsTooltip({
           ) : null}
           {!checks && present.length > 0 ? (
             <div className={styles.metadataTagsTooltipGroup}>
-              <strong>Present tags</strong>
+              <strong>
+                {t('library.page.metadataTagsTooltip.presentTags', {
+                  defaultValue: 'Present tags',
+                })}
+              </strong>
               <span className={styles.metadataTagsPresent}>
                 {present.map((label) => `✓ ${label}`).join(' · ')}
               </span>
@@ -13551,7 +16361,9 @@ function MetadataTagsTooltip({
           ) : null}
           {missing.length > 0 ? (
             <div className={styles.metadataTagsTooltipGroup}>
-              <strong>Metadata issues</strong>
+              <strong>
+                {t('library.page.metadataTagsTooltip.issues', { defaultValue: 'Metadata issues' })}
+              </strong>
               <span className={styles.metadataTagsMissing}>
                 {missing.map((label) => `✗ ${label}`).join(' · ')}
               </span>
@@ -13580,6 +16392,7 @@ export function TrackMetadataGapsCell({
   onOpenTags: () => void;
 }) {
   const queryClient = useQueryClient();
+  const { t } = useTranslation();
   // the repair writes the file: a profile without write access only reads the gaps
   const canWrite = useLibraryV2CanWrite();
   const mutation = useMutation({
@@ -13604,16 +16417,34 @@ export function TrackMetadataGapsCell({
       if (written > 0) {
         window.showToast?.(
           enrichedFrom
-            ? `Refetched from ${enrichedFrom} and wrote tags to file.`
-            : 'Tags written to file.',
+            ? t('library.page.trackMetadataGapsCell.refetchedAndWroteTags', {
+                defaultValue: 'Refetched from {{source}} and wrote tags to file.',
+                source: enrichedFrom,
+              })
+            : t('library.page.trackMetadataGapsCell.tagsWritten', {
+                defaultValue: 'Tags written to file.',
+              }),
           'success',
         );
       } else {
-        window.showToast?.('Nothing to write — no configured provider has these tags yet.', 'info');
+        window.showToast?.(
+          t('library.page.trackMetadataGapsCell.nothingToWrite', {
+            defaultValue: 'Nothing to write — no configured provider has these tags yet.',
+          }),
+          'info',
+        );
       }
     },
     onError: (error) => {
-      window.showToast?.(mutationErrorMessage(error, 'Fill tag gaps failed'), 'error');
+      window.showToast?.(
+        mutationErrorMessage(
+          error,
+          t('library.page.trackMetadataGapsCell.fillGapsFailed', {
+            defaultValue: 'Fill tag gaps failed',
+          }),
+        ),
+        'error',
+      );
     },
   });
 
@@ -13621,8 +16452,13 @@ export function TrackMetadataGapsCell({
   const checks = track.metadata_validation?.checks;
   if (scanStatus === 'pending') {
     return (
-      <span className={styles.muted} title="File not yet scanned for tags — run Refresh &amp; Scan">
-        scan pending
+      <span
+        className={styles.muted}
+        title={t('library.page.trackMetadataGapsCell.scanPendingTitle', {
+          defaultValue: 'File not yet scanned for tags — run Refresh & Scan',
+        })}
+      >
+        {t('library.page.trackMetadataGapsCell.scanPending', { defaultValue: 'scan pending' })}
       </span>
     );
   }
@@ -13630,9 +16466,11 @@ export function TrackMetadataGapsCell({
     return (
       <span
         className={styles.statusWarn}
-        title="The file's tags could not be read on the last scan"
+        title={t('library.page.trackMetadataGapsCell.unreadableTitle', {
+          defaultValue: "The file's tags could not be read on the last scan",
+        })}
       >
-        unreadable
+        {t('library.page.trackMetadataGapsCell.unreadable', { defaultValue: 'unreadable' })}
       </span>
     );
   }
@@ -13650,23 +16488,41 @@ export function TrackMetadataGapsCell({
             onOpenTags();
           }}
         >
-          {track.metadata_validation?.status !== 'correct' ? 'partly checked' : 'Metadata ✓'}
+          {track.metadata_validation?.status !== 'correct'
+            ? t('library.page.trackMetadataGapsCell.partlyChecked', {
+                defaultValue: 'partly checked',
+              })
+            : t('library.page.trackMetadataGapsCell.metadataOk', { defaultValue: 'Metadata ✓' })}
         </Tooltip.Trigger>
         <MetadataTagsTooltip
           gaps={track.metadata_gaps}
           checks={checks}
-          hint="Click to inspect the file tags."
+          hint={t('library.page.trackMetadataGapsCell.inspectHint', {
+            defaultValue: 'Click to inspect the file tags.',
+          })}
         />
       </Tooltip.Root>
     );
   }
   const hint = mutation.isError
-    ? mutationErrorMessage(mutation.error, 'Write tags failed')
+    ? mutationErrorMessage(
+        mutation.error,
+        t('library.page.trackMetadataGapsCell.writeTagsFailed', {
+          defaultValue: 'Write tags failed',
+        }),
+      )
     : !canWrite
-      ? 'Click to inspect the file tags.'
+      ? t('library.page.trackMetadataGapsCell.inspectHint', {
+          defaultValue: 'Click to inspect the file tags.',
+        })
       : checks?.edition === 'unknown'
-        ? 'More than one edition of this release is on record, so track numbers can’t be repaired yet. Pick the release with Re-identify, in this track’s ⋯ menu.'
-        : 'Click to repair the stored metadata findings and verify the file again.';
+        ? t('library.page.trackMetadataGapsCell.editionUnknownHint', {
+            defaultValue:
+              'More than one edition of this release is on record, so track numbers can’t be repaired yet. Pick the release with Re-identify, in this track’s ⋯ menu.',
+          })
+        : t('library.page.trackMetadataGapsCell.repairHint', {
+            defaultValue: 'Click to repair the stored metadata findings and verify the file again.',
+          });
   return (
     <Tooltip.Root>
       <Tooltip.Trigger
@@ -13680,7 +16536,12 @@ export function TrackMetadataGapsCell({
           else mutation.mutate();
         }}
       >
-        {mutation.isPending ? '…' : `${track.metadata_gaps.length} issues`}
+        {mutation.isPending
+          ? '…'
+          : t('library.page.trackMetadataGapsCell.issuesCount', {
+              count: track.metadata_gaps.length,
+              defaultValue: '{{count}} issues',
+            })}
       </Tooltip.Trigger>
       <MetadataTagsTooltip gaps={track.metadata_gaps} checks={checks} hint={hint} />
     </Tooltip.Root>
@@ -13763,12 +16624,16 @@ function TrackArtistLink({
   currentArtistName?: string;
   onOpenArtist?: OpenTrackArtist;
 }) {
+  const { t } = useTranslation();
   if (currentArtistId === artist.id || !onOpenArtist) return <>{artist.name}</>;
   return (
     <button
       type="button"
       className={`${styles.linkButton} ${styles.titleEditLink}`}
-      title={`Open ${artist.name} in the library`}
+      title={t('library.page.trackArtistLink.openInLibrary', {
+        defaultValue: 'Open {{artist}} in the library',
+        artist: artist.name,
+      })}
       onClick={(e) => {
         e.stopPropagation();
         void onOpenArtist(artist, currentArtistName);
@@ -13791,6 +16656,7 @@ const TRACK_LEVEL_COLUMNS = new Set<keyof LibraryV2TrackTableColumns>([
 
 function TrackRow(props: TrackRowProps) {
   // #2210: a member opens the track to read it, not to edit it
+  const { t } = useTranslation();
   const canWrite = useLibraryV2CanWrite();
   const {
     track,
@@ -13862,8 +16728,14 @@ function TrackRow(props: TrackRowProps) {
                   className={`${styles.linkButton} ${styles.titleEditLink} ${missing ? styles.muted : ''}`}
                   title={
                     canWrite
-                      ? 'Edit track — overview, metadata & tags, lyrics and history'
-                      : 'Track details — overview, metadata & tags, lyrics and history'
+                      ? t('library.page.trackRow.editTitle', {
+                          defaultValue:
+                            'Edit track — overview, metadata & tags, lyrics and history',
+                        })
+                      : t('library.page.trackRow.detailsTitle', {
+                          defaultValue:
+                            'Track details — overview, metadata & tags, lyrics and history',
+                        })
                   }
                   onClick={() => setDetailTab('overview')}
                 >
@@ -13879,9 +16751,12 @@ function TrackRow(props: TrackRowProps) {
                 <span
                   className={styles.inlineDuplicate}
                   data-not-wanted=""
-                  title="Not on your Wishlist, so SoulSync won't get it. Its heart wants it again"
+                  title={t('library.page.trackRow.notWantedHint', {
+                    defaultValue:
+                      "Not on your Wishlist, so SoulSync won't get it. Its heart wants it again",
+                  })}
                 >
-                  not wanted
+                  {t('library.page.trackRow.notWanted', { defaultValue: 'not wanted' })}
                 </span>
               ) : null}
               {(track.file_count ?? 0) > 1 ? (
@@ -13891,12 +16766,21 @@ function TrackRow(props: TrackRowProps) {
                   aria-expanded={showVersions}
                   title={
                     showVersions
-                      ? 'Hide the versions'
-                      : 'Show every file of this track — play, check, edit or delete each one'
+                      ? t('library.page.trackRow.hideVersions', {
+                          defaultValue: 'Hide the versions',
+                        })
+                      : t('library.page.trackRow.showVersions', {
+                          defaultValue:
+                            'Show every file of this track — play, check, edit or delete each one',
+                        })
                   }
                   onClick={() => setShowVersions((open) => !open)}
                 >
-                  {track.file_count} versions {showVersions ? '▴' : '▾'}
+                  {t('library.page.trackRow.versionsCount', {
+                    n: track.file_count,
+                    defaultValue: '{{n}} versions',
+                  })}{' '}
+                  {showVersions ? '▴' : '▾'}
                 </button>
               ) : null}
               <QueueStatusBadge status={queueStatus} />
@@ -14043,14 +16927,31 @@ function TrackRow(props: TrackRowProps) {
                 }`}
                 title={
                   track.quality_issue === 'format_not_targeted'
-                    ? `Quality profile: ${label} · Format not targeted`
+                    ? t('library.page.trackRow.qualityFormatNotTargeted', {
+                        label,
+                        defaultValue: 'Quality profile: {{label}} · Format not targeted',
+                      })
                     : track.meets_profile === false
-                      ? `Quality profile: ${label} · Below profile`
+                      ? t('library.page.trackRow.qualityBelowProfile', {
+                          label,
+                          defaultValue: 'Quality profile: {{label}} · Below profile',
+                        })
                       : track.upgrade_candidate === true
-                        ? `Quality profile: ${label} · Upgrade candidate available`
+                        ? t('library.page.trackRow.qualityUpgradeCandidate', {
+                            label,
+                            defaultValue:
+                              'Quality profile: {{label}} · Upgrade candidate available',
+                          })
                         : track.meets_profile === null && track.file
-                          ? `Quality profile: ${label} · Quality unknown - scan to evaluate`
-                          : `Quality profile: ${label} · Meets profile`
+                          ? t('library.page.trackRow.qualityUnknown', {
+                              label,
+                              defaultValue:
+                                'Quality profile: {{label}} · Quality unknown - scan to evaluate',
+                            })
+                          : t('library.page.trackRow.qualityMeetsProfile', {
+                              label,
+                              defaultValue: 'Quality profile: {{label}} · Meets profile',
+                            })
                 }
               >
                 <SvgIcon name="star" />
@@ -14123,16 +17024,28 @@ function TrackRow(props: TrackRowProps) {
             {track.file?.playlists?.length || wouldRename ? (
               <div className={styles.fileVersionBadges}>
                 {track.file?.playlists?.map((name) => (
-                  <span key={name} className={styles.fileRoleBadge} title="Saved for this playlist">
-                    Playlist: {name}
+                  <span
+                    key={name}
+                    className={styles.fileRoleBadge}
+                    title={t('library.page.trackRow.savedForPlaylist', {
+                      defaultValue: 'Saved for this playlist',
+                    })}
+                  >
+                    {t('library.page.trackRow.playlistName', {
+                      name,
+                      defaultValue: 'Playlist: {{name}}',
+                    })}
                   </span>
                 ))}
                 {wouldRename ? (
                   <span
                     className={styles.albumRenameBadge}
-                    title="This file is not where your naming template puts it. Preview Rename / Organize on the album shows where it goes."
+                    title={t('library.page.trackRow.toRenameHint', {
+                      defaultValue:
+                        'This file is not where your naming template puts it. Preview Rename / Organize on the album shows where it goes.',
+                    })}
                   >
-                    To rename
+                    {t('library.page.trackRow.toRename', { defaultValue: 'To rename' })}
                   </span>
                 ) : null}
               </div>
@@ -14216,7 +17129,10 @@ function TrackRow(props: TrackRowProps) {
             <input
               type="checkbox"
               checked={selected}
-              aria-label={`Select ${label}`}
+              aria-label={t('library.page.trackRow.selectTrack', {
+                label,
+                defaultValue: 'Select {{label}}',
+              })}
               onChange={onToggleSelect}
             />
           ) : null}
@@ -14238,7 +17154,9 @@ function TrackRow(props: TrackRowProps) {
         <td className={styles.trackActions}>
           <IconActionButton
             icon="automatic"
-            title="Automatic Search — search missing/upgradable for this track"
+            title={t('library.page.trackRow.automaticSearchHint', {
+              defaultValue: 'Automatic Search — search missing/upgradable for this track',
+            })}
             requiresWish
             requiresDownload="search"
             disabled={!track.id}
@@ -14246,7 +17164,9 @@ function TrackRow(props: TrackRowProps) {
           />
           <IconActionButton
             icon="interactive"
-            title="Interactive Search — pick the source yourself"
+            title={t('library.page.trackRow.interactiveSearchHint', {
+              defaultValue: 'Interactive Search — pick the source yourself',
+            })}
             requiresWish
             requiresDownload="grab"
             disabled={!track.id}
@@ -14286,6 +17206,7 @@ function TrackRow(props: TrackRowProps) {
 /** The rows a track's "N versions" label expands into: every file shown as
  *  the track itself, so each can be played, checked, edited or deleted. */
 function TrackVersionRows({ rowProps }: { rowProps: TrackRowProps }) {
+  const { t } = useTranslation();
   const trackId = rowProps.track.id as number;
   const query = useQuery({
     queryKey: [...LIBRARY_V2_QUERY_KEY, 'track-versions', trackId],
@@ -14299,11 +17220,17 @@ function TrackVersionRows({ rowProps }: { rowProps: TrackRowProps }) {
           {query.isError ? (
             <QueryFailure
               error={query.error}
-              fallback="Could not load the versions."
+              fallback={t('library.page.trackVersionRows.loadFailed', {
+                defaultValue: 'Could not load the versions.',
+              })}
               retry={() => void query.refetch()}
             />
           ) : (
-            <span className={styles.inlineLoading}>Loading versions…</span>
+            <span className={styles.inlineLoading}>
+              {t('library.page.trackVersionRows.loading', {
+                defaultValue: 'Loading versions…',
+              })}
+            </span>
           )}
         </td>
       </tr>
@@ -14327,6 +17254,7 @@ function TrackVersionRows({ rowProps }: { rowProps: TrackRowProps }) {
 
 /** A version row's title: what the file is to the track, and the switch. */
 function TrackVersionLabel({ track }: { track: LibraryV2Track }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const file = track.file;
@@ -14334,7 +17262,15 @@ function TrackVersionLabel({ track }: { track: LibraryV2Track }) {
     mutationFn: () => setLibraryV2PrimaryTrackFile(track.id as number, file?.file_id as number),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY }),
     onError: (error) =>
-      window.showToast?.(mutationErrorMessage(error, 'Primary file could not be changed'), 'error'),
+      window.showToast?.(
+        mutationErrorMessage(
+          error,
+          t('library.page.trackVersionLabel.primaryChangeFailed', {
+            defaultValue: 'Primary file could not be changed',
+          }),
+        ),
+        'error',
+      ),
   });
   if (!file) return null;
   return (
@@ -14344,17 +17280,23 @@ function TrackVersionLabel({ track }: { track: LibraryV2Track }) {
       </span>
       {file.is_primary ? (
         <span className={styles.filePrimaryBadge}>
-          {file.primary_manual ? 'primary · manual' : 'primary'}
+          {file.primary_manual
+            ? t('library.page.trackVersionLabel.primaryManual', {
+                defaultValue: 'primary · manual',
+              })
+            : t('library.page.trackVersionLabel.primary', { defaultValue: 'primary' })}
         </span>
       ) : file.file_state === 'active' && canWrite ? (
         <button
           type="button"
           className={styles.fileMakePrimary}
           disabled={primary.isPending}
-          title="Use this file for playback, the quality profile and the track editor"
+          title={t('library.page.trackVersionLabel.makePrimaryHint', {
+            defaultValue: 'Use this file for playback, the quality profile and the track editor',
+          })}
           onClick={() => primary.mutate()}
         >
-          Make primary
+          {t('library.page.trackVersionLabel.makePrimary', { defaultValue: 'Make primary' })}
         </button>
       ) : null}
       <InlineFileStatus status={track.file_status} />
@@ -14377,13 +17319,18 @@ export function TrackPlayButton({
   albumImageUrl?: string | null;
   artistName: string;
 }) {
+  const { t } = useTranslation();
   const trackId = track.id;
   const filePath = track.file?.path ?? null;
   const canPlay = trackId != null && filePath != null;
   return (
     <IconActionButton
       icon="play"
-      title={canPlay ? 'Play track' : 'No file available'}
+      title={
+        canPlay
+          ? t('library.page.trackPlayButton.play', { defaultValue: 'Play track' })
+          : t('library.page.trackPlayButton.noFile', { defaultValue: 'No file available' })
+      }
       disabled={!canPlay}
       onClick={() => {
         if (trackId == null || filePath == null) return;
@@ -14393,7 +17340,9 @@ export function TrackPlayButton({
             lib2_track_id: trackId,
             legacy_track_id: track.legacy_track_id ?? null,
             server_track_id: track.server_track_id ?? null,
-            title: track.title ?? 'Unknown Track',
+            title:
+              track.title ??
+              t('library.page.trackPlayButton.unknownTrack', { defaultValue: 'Unknown Track' }),
             file_path: filePath,
             bitrate: track.file?.bitrate ?? null,
             artist_id: null,
@@ -14441,13 +17390,23 @@ export function AlbumPlayButton({
   artistName: string;
   tracksPresent: number;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
   const canPlay = tracksPresent > 0;
   return (
     <IconActionButton
       icon="play"
-      title={canPlay ? `Play ${albumTitle}` : 'No files in the library for this release'}
+      title={
+        canPlay
+          ? t('library.page.albumPlayButton.playAlbum', {
+              album: albumTitle,
+              defaultValue: 'Play {{album}}',
+            })
+          : t('library.page.albumPlayButton.noFiles', {
+              defaultValue: 'No files in the library for this release',
+            })
+      }
       disabled={!canPlay || pending}
       onClick={() => {
         if (!canPlay || pending) return;
@@ -14457,13 +17416,28 @@ export function AlbumPlayButton({
             const album = await queryClient.fetchQuery(libraryV2AlbumQueryOptions(albumId));
             const rows = queueableRows(albumQueueRows(album, artistName));
             if (!rows.length) {
-              window.showToast?.('Nothing on this release is on disk yet', 'info');
+              window.showToast?.(
+                t('library.page.albumPlayButton.nothingOnDisk', {
+                  defaultValue: 'Nothing on this release is on disk yet',
+                }),
+                'info',
+              );
               return;
             }
-            await window.playTrackList?.(rows, albumTitle || 'Album');
+            await window.playTrackList?.(
+              rows,
+              albumTitle ||
+                t('library.page.albumPlayButton.albumFallback', { defaultValue: 'Album' }),
+            );
           } catch (error) {
             window.showToast?.(
-              mutationErrorMessage(error, `Could not play ${albumTitle}`),
+              mutationErrorMessage(
+                error,
+                t('library.page.albumPlayButton.playFailed', {
+                  album: albumTitle,
+                  defaultValue: 'Could not play {{album}}',
+                }),
+              ),
               'error',
             );
           } finally {
@@ -14491,13 +17465,21 @@ export function ArtistPlayButton({
   artistName: string;
   primary?: boolean;
 }) {
+  const { t } = useTranslation();
   const [pending, setPending] = useState(false);
   return (
     <ActionButton
       icon="play"
       primary={primary}
-      label={pending ? 'Loading…' : 'Play'}
-      title={`Play everything by ${artistName}`}
+      label={
+        pending
+          ? t('library.page.artistPlayButton.loading', { defaultValue: 'Loading…' })
+          : t('library.page.artistPlayButton.play', { defaultValue: 'Play' })
+      }
+      title={t('library.page.artistPlayButton.playAll', {
+        artist: artistName,
+        defaultValue: 'Play everything by {{artist}}',
+      })}
       busy={pending}
       // Playing is not a write: a read-only profile may listen to the library.
       requiresWrite={false}
@@ -14516,13 +17498,25 @@ export function ArtistPlayButton({
             }
             const rows = queueableRows(artistQueueRows(collected, artistName));
             if (!rows.length) {
-              window.showToast?.(`Nothing by ${artistName} is on disk yet`, 'info');
+              window.showToast?.(
+                t('library.page.artistPlayButton.nothingOnDisk', {
+                  artist: artistName,
+                  defaultValue: 'Nothing by {{artist}} is on disk yet',
+                }),
+                'info',
+              );
               return;
             }
             await window.playTrackList?.(rows, artistName);
           } catch (error) {
             window.showToast?.(
-              mutationErrorMessage(error, `Could not play ${artistName}`),
+              mutationErrorMessage(
+                error,
+                t('library.page.artistPlayButton.playFailed', {
+                  artist: artistName,
+                  defaultValue: 'Could not play {{artist}}',
+                }),
+              ),
               'error',
             );
           } finally {
@@ -14539,6 +17533,7 @@ export function ArtistPlayButton({
  *  separate ReplayGain action button; a `mutation.isError` note surfaces
  *  inline instead of a silent failed icon. */
 export function TrackReplayGainBadge({ track }: { track: LibraryV2Track }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const hasRg = Boolean(track.file?.has_replaygain);
@@ -14547,17 +17542,33 @@ export function TrackReplayGainBadge({ track }: { track: LibraryV2Track }) {
     onSuccess: (gainDb) => {
       void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       const gainStr = gainDb != null ? ` (${gainDb > 0 ? '+' : ''}${gainDb.toFixed(1)} dB)` : '';
-      window.showToast?.(`ReplayGain analyzed and written${gainStr}.`, 'success');
+      window.showToast?.(
+        t('library.page.trackReplayGainBadge.analyzedToast', {
+          gain: gainStr,
+          defaultValue: 'ReplayGain analyzed and written{{gain}}.',
+        }),
+        'success',
+      );
     },
     onError: (error) => {
-      window.showToast?.(mutationErrorMessage(error, 'ReplayGain analysis failed'), 'error');
+      window.showToast?.(
+        mutationErrorMessage(
+          error,
+          t('library.page.trackReplayGainBadge.analysisFailed', {
+            defaultValue: 'ReplayGain analysis failed',
+          }),
+        ),
+        'error',
+      );
     },
   });
   if (hasRg) {
     return (
       <span
         className={`${styles.featureTag} ${styles.featureRg}`}
-        title="ReplayGain is written to this track"
+        title={t('library.page.trackReplayGainBadge.writtenHint', {
+          defaultValue: 'ReplayGain is written to this track',
+        })}
       >
         RG
       </span>
@@ -14568,7 +17579,9 @@ export function TrackReplayGainBadge({ track }: { track: LibraryV2Track }) {
     return (
       <span
         className={`${styles.featureTag} ${styles.featureMissing}`}
-        title="No ReplayGain in this track"
+        title={t('library.page.trackReplayGainBadge.missingHint', {
+          defaultValue: 'No ReplayGain in this track',
+        })}
       >
         RG
       </span>
@@ -14581,8 +17594,15 @@ export function TrackReplayGainBadge({ track }: { track: LibraryV2Track }) {
       disabled={mutation.isPending || !track.id}
       title={
         mutation.isError
-          ? mutationErrorMessage(mutation.error, 'ReplayGain analysis failed')
-          : 'Analyze + write ReplayGain for this track'
+          ? mutationErrorMessage(
+              mutation.error,
+              t('library.page.trackReplayGainBadge.analysisFailed', {
+                defaultValue: 'ReplayGain analysis failed',
+              }),
+            )
+          : t('library.page.trackReplayGainBadge.analyzeHint', {
+              defaultValue: 'Analyze + write ReplayGain for this track',
+            })
       }
       onClick={(e) => {
         e.stopPropagation();
@@ -14603,6 +17623,7 @@ export function TrackLyricsBadge({
   track: LibraryV2Track;
   onOpenLyrics: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const hasLyrics = Boolean(track.file?.has_lyrics);
@@ -14610,10 +17631,21 @@ export function TrackLyricsBadge({
     mutationFn: () => fetchLibraryV2TrackLyrics(track.id as number),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
-      window.showToast?.('Lyrics fetched and embedded.', 'success');
+      window.showToast?.(
+        t('library.page.trackLyricsBadge.fetchedToast', {
+          defaultValue: 'Lyrics fetched and embedded.',
+        }),
+        'success',
+      );
     },
     onError: (error) => {
-      window.showToast?.(mutationErrorMessage(error, 'Lyrics fetch failed'), 'error');
+      window.showToast?.(
+        mutationErrorMessage(
+          error,
+          t('library.page.trackLyricsBadge.fetchFailed', { defaultValue: 'Lyrics fetch failed' }),
+        ),
+        'error',
+      );
     },
   });
   if (hasLyrics) {
@@ -14621,7 +17653,9 @@ export function TrackLyricsBadge({
       <button
         type="button"
         className={`${styles.featureTag} ${styles.featureLr}`}
-        title="Lyrics are embedded in this track — click to view"
+        title={t('library.page.trackLyricsBadge.embeddedHint', {
+          defaultValue: 'Lyrics are embedded in this track — click to view',
+        })}
         onClick={(e) => {
           e.stopPropagation();
           onOpenLyrics();
@@ -14635,7 +17669,9 @@ export function TrackLyricsBadge({
     return (
       <span
         className={`${styles.featureTag} ${styles.featureMissing}`}
-        title="No lyrics in this track"
+        title={t('library.page.trackLyricsBadge.missingHint', {
+          defaultValue: 'No lyrics in this track',
+        })}
       >
         LR
       </span>
@@ -14648,8 +17684,15 @@ export function TrackLyricsBadge({
       disabled={mutation.isPending || !track.id}
       title={
         mutation.isError
-          ? mutationErrorMessage(mutation.error, 'Lyrics fetch failed')
-          : 'Fetch lyrics from LRClib for this track'
+          ? mutationErrorMessage(
+              mutation.error,
+              t('library.page.trackLyricsBadge.fetchFailed', {
+                defaultValue: 'Lyrics fetch failed',
+              }),
+            )
+          : t('library.page.trackLyricsBadge.fetchHint', {
+              defaultValue: 'Fetch lyrics from LRClib for this track',
+            })
       }
       onClick={(e) => {
         e.stopPropagation();
@@ -14666,9 +17709,10 @@ export function TrackLyricsBadge({
  *  ranked inside the album by the server; listenbrainz listens when last.fm
  *  knows too little). */
 export function PopularMark({ source }: { source?: 'lastfm' | 'listenbrainz' | null }) {
-  const text = `Popular: one of the most played tracks on this album (${
-    source === 'listenbrainz' ? 'ListenBrainz' : 'Last.fm'
-  })`;
+  const text = i18nT('library.page.popularMark.label', {
+    source: source === 'listenbrainz' ? 'ListenBrainz' : 'Last.fm',
+    defaultValue: 'Popular: one of the most played tracks on this album ({{source}})',
+  });
   return (
     <span className={styles.popularMark} role="img" aria-label={text} title={text}>
       <LineIcon name="flame" size={13} />
@@ -14683,6 +17727,10 @@ function InlineFileStatus({
   status: LibraryV2Track['file_status'];
   linkedFrom?: LibraryV2Track['linked_from'];
 }) {
+  const { t } = useTranslation();
+  const linkedAlbum =
+    linkedFrom?.album_title ??
+    t('library.page.inlineFileStatus.anotherRelease', { defaultValue: 'another release' });
   // §49.6(c): the row has no file of its own, but the same recording sits on
   // disk under another release. Naming that release is the whole point — the
   // user has to know where the audio is before deleting or replacing it.
@@ -14690,20 +17738,34 @@ function InlineFileStatus({
     return (
       <span
         className={styles.inlineDuplicate}
-        title={`Same recording as “${linkedFrom.album_title ?? 'another release'}”. One file: ${linkedFrom.path}`}
+        title={t('library.page.inlineFileStatus.linkedHint', {
+          album: linkedAlbum,
+          path: linkedFrom.path,
+          defaultValue: 'Same recording as “{{album}}”. One file: {{path}}',
+        })}
       >
-        on “{linkedFrom.album_title ?? 'another release'}”
+        {t('library.page.inlineFileStatus.onRelease', {
+          album: linkedAlbum,
+          defaultValue: 'on “{{album}}”',
+        })}
       </span>
     );
   if (status === 'duplicate_single')
-    return <span className={styles.inlineDuplicate}>also on album</span>;
+    return (
+      <span className={styles.inlineDuplicate}>
+        {t('library.page.inlineFileStatus.alsoOnAlbum', { defaultValue: 'also on album' })}
+      </span>
+    );
   if (status === 'missing_suspected')
     return (
       <span
         className={styles.inlineMissingSuspected}
-        title="The file was absent during one healthy storage scan. A second scan is required before it is treated as missing."
+        title={t('library.page.inlineFileStatus.checkingMissingHint', {
+          defaultValue:
+            'The file was absent during one healthy storage scan. A second scan is required before it is treated as missing.',
+        })}
       >
-        checking missing
+        {t('library.page.inlineFileStatus.checkingMissing', { defaultValue: 'checking missing' })}
       </span>
     );
   return null;
@@ -14714,10 +17776,10 @@ function InlineFileStatus({
  *  existing quality/verification badges that already cover completed and
  *  failed outcomes. */
 const QUEUE_STATUS_LABELS: Record<LibraryV2QueueStatusEntry['status'], string> = {
-  queued: 'Queued',
-  searching: 'Searching',
-  downloading: 'Downloading',
-  processing: 'Processing',
+  queued: i18nT('library.page.queueStatusBadge.queued', { defaultValue: 'Queued' }),
+  searching: i18nT('library.page.queueStatusBadge.searching', { defaultValue: 'Searching' }),
+  downloading: i18nT('library.page.queueStatusBadge.downloading', { defaultValue: 'Downloading' }),
+  processing: i18nT('library.page.queueStatusBadge.processing', { defaultValue: 'Processing' }),
 };
 
 /** Pipeline order, so a mixed album reads "1 downloading · 3 queued" the same
@@ -14820,6 +17882,7 @@ function QueuePill({
  *  behind a closed release looked completely idle. Built from the `tracks` map the header already
  *  polls, so it costs no extra request. */
 function ArtistQueueSummary({ tracks }: { tracks: Record<number, LibraryV2QueueStatusEntry> }) {
+  const { t } = useTranslation();
   const entries = Object.values(tracks);
   if (entries.length === 0) return null;
 
@@ -14838,18 +17901,26 @@ function ArtistQueueSummary({ tracks }: { tracks: Record<number, LibraryV2QueueS
     <QueuePill
       counts={counts}
       progressPct={progress}
-      title={`${entries.length} track(s) in this artist's download pipeline`}
+      title={t('library.page.artistQueueSummary.title', {
+        n: entries.length,
+        defaultValue: "{{n}} track(s) in this artist's download pipeline",
+      })}
     />
   );
 }
 
 function AlbumQueuePill({ rollup }: { rollup: LibraryV2QueueStatusAlbum | undefined }) {
+  const { t } = useTranslation();
   if (!rollup || rollup.active <= 0) return null;
   return (
     <QueuePill
       counts={rollup}
       progressPct={rollup.progress_pct}
-      title={`${rollup.progress_pct}% across ${rollup.active} active track(s)`}
+      title={t('library.page.albumQueuePill.title', {
+        percent: rollup.progress_pct,
+        active: rollup.active,
+        defaultValue: '{{percent}}% across {{active}} active track(s)',
+      })}
     />
   );
 }
@@ -14878,6 +17949,7 @@ function TrackDetailButton({
   onClose: () => void;
   showButton?: boolean;
 }) {
+  const { t } = useTranslation();
   const canWrite = useLibraryV2CanWrite();
   if (!track.id) return null;
   return (
@@ -14887,8 +17959,12 @@ function TrackDetailButton({
           icon={canWrite ? 'edit' : 'info'}
           title={
             canWrite
-              ? 'Edit track — overview, metadata & tags, lyrics and history'
-              : 'Track details — overview, metadata & tags, lyrics and history'
+              ? t('library.page.trackDetailButton.editTitle', {
+                  defaultValue: 'Edit track — overview, metadata & tags, lyrics and history',
+                })
+              : t('library.page.trackDetailButton.detailsTitle', {
+                  defaultValue: 'Track details — overview, metadata & tags, lyrics and history',
+                })
           }
           onClick={() => onOpenTab('overview')}
         />
@@ -14911,10 +17987,10 @@ function TrackDetailButton({
 type TrackDetailTab = 'overview' | 'history' | 'tags' | 'lyrics';
 
 const TRACK_DETAIL_TAB_LABELS: Record<TrackDetailTab, string> = {
-  overview: 'Overview',
-  history: 'History',
-  tags: 'Metadata & Tags',
-  lyrics: 'Lyrics',
+  overview: i18nT('library.page.trackDetailModal.tabOverview', { defaultValue: 'Overview' }),
+  history: i18nT('library.page.trackDetailModal.tabHistory', { defaultValue: 'History' }),
+  tags: i18nT('library.page.trackDetailModal.tabTags', { defaultValue: 'Metadata & Tags' }),
+  lyrics: i18nT('library.page.trackDetailModal.tabLyrics', { defaultValue: 'Lyrics' }),
 };
 
 function TrackDetailModal({
@@ -14932,6 +18008,7 @@ function TrackDetailModal({
   initialTab?: TrackDetailTab;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<TrackDetailTab>(initialTab);
   // #2210: a member reads the track; editing it is the admin's
   const canWrite = useLibraryV2CanWrite();
@@ -14942,25 +18019,36 @@ function TrackDetailModal({
     libraryV2TrackFileTagsQueryOptions(trackId, tab === 'tags' || tab === 'lyrics', fileId),
   );
   const versionNote =
-    fileId != null ? ` · ${(track.file?.format ?? '').toUpperCase() || 'this'} version` : '';
+    fileId != null
+      ? ` · ${t('library.page.trackDetailModal.versionNote', {
+          format:
+            (track.file?.format ?? '').toUpperCase() ||
+            t('library.page.trackDetailModal.thisFormat', { defaultValue: 'this' }),
+          defaultValue: '{{format}} version',
+        })}`
+      : '';
   return (
     <ModalShell
-      title={`${canWrite ? 'Edit Track' : 'Track'} — ${track.title ?? albumTitle}`}
+      title={`${
+        canWrite
+          ? t('library.page.trackDetailModal.titleEdit', { defaultValue: 'Edit Track' })
+          : t('library.page.trackDetailModal.titleTrack', { defaultValue: 'Track' })
+      } — ${track.title ?? albumTitle}`}
       description={`${track.artists.map((artist) => artist.name).join(', ')} · ${albumTitle}${versionNote}`}
       className={styles.metadataEditorDialog}
       detail
       onClose={onClose}
     >
       <div className={styles.detailTabs}>
-        {(['overview', 'history', 'tags', 'lyrics'] as const).map((t) => (
+        {(['overview', 'history', 'tags', 'lyrics'] as const).map((tabId) => (
           <button
-            key={t}
+            key={tabId}
             type="button"
-            className={`${styles.detailTab} ${tab === t ? styles.detailTabActive : ''}`}
-            aria-pressed={tab === t}
-            onClick={() => setTab(t)}
+            className={`${styles.detailTab} ${tab === tabId ? styles.detailTabActive : ''}`}
+            aria-pressed={tab === tabId}
+            onClick={() => setTab(tabId)}
           >
-            {TRACK_DETAIL_TAB_LABELS[t]}
+            {TRACK_DETAIL_TAB_LABELS[tabId]}
           </button>
         ))}
         {/* the issue names this Library v2 track, which api/issues snapshots */}
@@ -14978,7 +18066,7 @@ function TrackDetailModal({
             );
           }}
         >
-          Report a Problem…
+          {t('library.page.trackDetailModal.reportProblem', { defaultValue: 'Report a Problem…' })}
         </button>
       </div>
       <div className={styles.tabBody}>
@@ -14999,26 +18087,60 @@ function TrackDetailModal({
                 what is in it now -- one page, so the two can be compared */}
             <section>
               <h4 className={styles.fileTagGroupTitle}>
-                {canWrite ? 'Library metadata — written into the file' : 'Library metadata'}
+                {canWrite
+                  ? t('library.page.trackDetailModal.libraryMetadataWritten', {
+                      defaultValue: 'Library metadata — written into the file',
+                    })
+                  : t('library.page.trackDetailModal.libraryMetadata', {
+                      defaultValue: 'Library metadata',
+                    })}
               </h4>
               {canWrite ? (
                 <TrackMetadataForm track={track} onSaved={onClose} />
               ) : (
                 <ReadOnlyFields
                   fields={[
-                    ['Title', track.title],
-                    ['Track number', track.track_number],
-                    ['Disc number', track.disc_number],
+                    [
+                      t('library.page.trackMetadataForm.title', { defaultValue: 'Title' }),
+                      track.title,
+                    ],
+                    [
+                      t('library.page.trackMetadataForm.trackNumber', {
+                        defaultValue: 'Track number',
+                      }),
+                      track.track_number,
+                    ],
+                    [
+                      t('library.page.trackMetadataForm.discNumber', {
+                        defaultValue: 'Disc number',
+                      }),
+                      track.disc_number,
+                    ],
                     ['BPM', track.bpm],
-                    ['Explicit', explicitText(track.explicit)],
-                    ['Style', track.style],
-                    ['Mood', track.mood],
+                    [
+                      t('library.page.trackDetailModal.fieldExplicit', {
+                        defaultValue: 'Explicit',
+                      }),
+                      explicitText(track.explicit),
+                    ],
+                    [
+                      t('library.page.trackMetadataForm.style', { defaultValue: 'Style' }),
+                      track.style,
+                    ],
+                    [
+                      t('library.page.trackMetadataForm.mood', { defaultValue: 'Mood' }),
+                      track.mood,
+                    ],
                   ]}
                 />
               )}
             </section>
             <section>
-              <h4 className={styles.fileTagGroupTitle}>File tags — in the file now</h4>
+              <h4 className={styles.fileTagGroupTitle}>
+                {t('library.page.trackDetailModal.fileTagsNow', {
+                  defaultValue: 'File tags — in the file now',
+                })}
+              </h4>
               <TrackTagsPanel query={fileTagsQuery} trackId={trackId} fileId={fileId} />
             </section>
           </div>
@@ -15030,6 +18152,7 @@ function TrackDetailModal({
 }
 
 function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved: () => void }) {
+  const { t } = useTranslation();
   const { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock } =
     useOverrideSave('track', track.id, onSaved);
   const [title, setTitle] = useState(track.title ?? '');
@@ -15073,7 +18196,7 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
     <div className={`${styles.metadataEditGrid} ${styles.metadataEditCompact}`}>
       <EditInput
         id="lib2-track-title"
-        label="Title"
+        label={t('library.page.trackMetadataForm.title', { defaultValue: 'Title' })}
         width="full"
         value={title}
         disabled={busy}
@@ -15081,7 +18204,7 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
       />
       <EditInput
         id="lib2-track-number"
-        label="Track number"
+        label={t('library.page.trackMetadataForm.trackNumber', { defaultValue: 'Track number' })}
         type="number"
         min={0}
         value={trackNumber}
@@ -15090,7 +18213,7 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
       />
       <EditInput
         id="lib2-track-disc"
-        label="Disc number"
+        label={t('library.page.trackMetadataForm.discNumber', { defaultValue: 'Disc number' })}
         type="number"
         min={0}
         value={discNumber}
@@ -15115,7 +18238,7 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
       />
       <EditInput
         id="lib2-track-style"
-        label="Style"
+        label={t('library.page.trackMetadataForm.style', { defaultValue: 'Style' })}
         width="half"
         value={style}
         disabled={busy}
@@ -15123,7 +18246,7 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
       />
       <EditInput
         id="lib2-track-mood"
-        label="Mood"
+        label={t('library.page.trackMetadataForm.mood', { defaultValue: 'Mood' })}
         width="half"
         value={mood}
         disabled={busy}
@@ -15147,7 +18270,9 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
             disabled={busy}
             onClick={() => void save({}, resettable)}
           >
-            Restore provider values
+            {t('library.page.trackMetadataForm.restoreProviderValues', {
+              defaultValue: 'Restore provider values',
+            })}
           </button>
         ) : null}
         <button
@@ -15156,7 +18281,9 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
           disabled={busy || !valid || Object.keys(values).length === 0}
           onClick={() => void save(values)}
         >
-          {busy ? 'Saving…' : 'Save'}
+          {busy
+            ? t('library.page.trackMetadataForm.saving', { defaultValue: 'Saving…' })
+            : t('common.action.save', { defaultValue: 'Save' })}
         </button>
       </div>
       {track.id != null ? <HolidayFlag entity="track" id={track.id} disabled={busy} /> : null}
@@ -15168,17 +18295,27 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
  *  (legacy `col-writetag` parity). Reuses the same bulk write endpoint +
  *  polling helper as RetagModal, scoped to a single track. */
 function TrackWriteTagsButton({ trackId }: { trackId: number }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [message, setMessage] = useState<string | null>(null);
   const mutation = useMutation({
     mutationFn: async () => {
-      setMessage('Writing tags…');
+      setMessage(t('library.page.trackWriteTagsButton.writing', { defaultValue: 'Writing tags…' }));
       const jobId = await writeLibraryV2Tags([trackId]);
       const jobError = await awaitBulkJob(queryClient, jobId);
       if (jobError) throw new Error(jobError);
     },
-    onSuccess: () => setMessage('Tags written to file.'),
-    onError: (err) => setMessage(mutationErrorMessage(err, 'Write failed')),
+    onSuccess: () =>
+      setMessage(
+        t('library.page.trackWriteTagsButton.written', { defaultValue: 'Tags written to file.' }),
+      ),
+    onError: (err) =>
+      setMessage(
+        mutationErrorMessage(
+          err,
+          t('library.page.trackWriteTagsButton.writeFailed', { defaultValue: 'Write failed' }),
+        ),
+      ),
   });
   return (
     <>
@@ -15187,8 +18324,16 @@ function TrackWriteTagsButton({ trackId }: { trackId: number }) {
       ) : null}
       <ActionButton
         icon="retag"
-        label={mutation.isPending ? 'Writing…' : 'Write Tags to File'}
-        title="Write this track's library metadata into the audio file's tags"
+        label={
+          mutation.isPending
+            ? t('library.page.trackWriteTagsButton.writingBusy', { defaultValue: 'Writing…' })
+            : t('library.page.trackWriteTagsButton.writeButton', {
+                defaultValue: 'Write Tags to File',
+              })
+        }
+        title={t('library.page.trackWriteTagsButton.writeButtonHint', {
+          defaultValue: "Write this track's library metadata into the audio file's tags",
+        })}
         busy={mutation.isPending}
         onClick={() => mutation.mutate()}
       />
@@ -15201,43 +18346,54 @@ function TrackWriteTagsButton({ trackId }: { trackId: number }) {
 // (webui/static/wishlist-tools.js: _renderEmbeddedTagsGrid / _renderLyricsBody)
 // against the same `read_embedded_tags` shape, ported to React.
 
-const FILE_TAG_LABELS: Record<string, string> = {
-  title: 'Title',
-  artist: 'Artist',
-  artists: 'All Artists',
-  albumartist: 'Album Artist',
-  album_artist: 'Album Artist',
-  album: 'Album',
-  date: 'Date',
-  year: 'Year',
-  originaldate: 'Original Date',
-  genre: 'Genre',
-  mood: 'Mood',
-  style: 'Style',
-  tracknumber: 'Track #',
-  tracktotal: 'Total Tracks',
-  discnumber: 'Disc #',
-  totaldiscs: 'Total Discs',
+const FILE_TAG_LABELS: Record<string, string | (() => string)> = {
+  title: () => i18nT('library.page.fileTagLabel.title', { defaultValue: 'Title' }),
+  artist: () => i18nT('library.page.fileTagLabel.artist', { defaultValue: 'Artist' }),
+  artists: () => i18nT('library.page.fileTagLabel.allArtists', { defaultValue: 'All Artists' }),
+  albumartist: () =>
+    i18nT('library.page.fileTagLabel.albumArtist', { defaultValue: 'Album Artist' }),
+  album_artist: () =>
+    i18nT('library.page.fileTagLabel.albumArtist', { defaultValue: 'Album Artist' }),
+  album: () => i18nT('library.page.fileTagLabel.album', { defaultValue: 'Album' }),
+  date: () => i18nT('library.page.fileTagLabel.date', { defaultValue: 'Date' }),
+  year: () => i18nT('library.page.fileTagLabel.year', { defaultValue: 'Year' }),
+  originaldate: () =>
+    i18nT('library.page.fileTagLabel.originalDate', { defaultValue: 'Original Date' }),
+  genre: () => i18nT('library.page.fileTagLabel.genre', { defaultValue: 'Genre' }),
+  mood: () => i18nT('library.page.fileTagLabel.mood', { defaultValue: 'Mood' }),
+  style: () => i18nT('library.page.fileTagLabel.style', { defaultValue: 'Style' }),
+  tracknumber: () => i18nT('library.page.fileTagLabel.trackNumber', { defaultValue: 'Track #' }),
+  tracktotal: () =>
+    i18nT('library.page.fileTagLabel.totalTracks', { defaultValue: 'Total Tracks' }),
+  discnumber: () => i18nT('library.page.fileTagLabel.discNumber', { defaultValue: 'Disc #' }),
+  totaldiscs: () => i18nT('library.page.fileTagLabel.totalDiscs', { defaultValue: 'Total Discs' }),
   bpm: 'BPM',
   isrc: 'ISRC',
-  barcode: 'Barcode',
-  catalognumber: 'Catalog #',
+  barcode: () => i18nT('library.page.fileTagLabel.barcode', { defaultValue: 'Barcode' }),
+  catalognumber: () =>
+    i18nT('library.page.fileTagLabel.catalogNumber', { defaultValue: 'Catalog #' }),
   asin: 'ASIN',
-  copyright: 'Copyright',
-  publisher: 'Publisher',
-  language: 'Language',
-  script: 'Script',
-  media: 'Media',
-  releasetype: 'Release Type',
-  releasestatus: 'Release Status',
-  releasecountry: 'Country',
-  composer: 'Composer',
-  performer: 'Performer',
-  quality: 'Quality',
-  replaygain_track_gain: 'Track Gain',
-  replaygain_track_peak: 'Track Peak',
-  replaygain_album_gain: 'Album Gain',
-  replaygain_album_peak: 'Album Peak',
+  copyright: () => i18nT('library.page.fileTagLabel.copyright', { defaultValue: 'Copyright' }),
+  publisher: () => i18nT('library.page.fileTagLabel.publisher', { defaultValue: 'Publisher' }),
+  language: () => i18nT('library.page.fileTagLabel.language', { defaultValue: 'Language' }),
+  script: () => i18nT('library.page.fileTagLabel.script', { defaultValue: 'Script' }),
+  media: () => i18nT('library.page.fileTagLabel.media', { defaultValue: 'Media' }),
+  releasetype: () =>
+    i18nT('library.page.fileTagLabel.releaseType', { defaultValue: 'Release Type' }),
+  releasestatus: () =>
+    i18nT('library.page.fileTagLabel.releaseStatus', { defaultValue: 'Release Status' }),
+  releasecountry: () => i18nT('library.page.fileTagLabel.country', { defaultValue: 'Country' }),
+  composer: () => i18nT('library.page.fileTagLabel.composer', { defaultValue: 'Composer' }),
+  performer: () => i18nT('library.page.fileTagLabel.performer', { defaultValue: 'Performer' }),
+  quality: () => i18nT('library.page.fileTagLabel.quality', { defaultValue: 'Quality' }),
+  replaygain_track_gain: () =>
+    i18nT('library.page.fileTagLabel.trackGain', { defaultValue: 'Track Gain' }),
+  replaygain_track_peak: () =>
+    i18nT('library.page.fileTagLabel.trackPeak', { defaultValue: 'Track Peak' }),
+  replaygain_album_gain: () =>
+    i18nT('library.page.fileTagLabel.albumGain', { defaultValue: 'Album Gain' }),
+  replaygain_album_peak: () =>
+    i18nT('library.page.fileTagLabel.albumPeak', { defaultValue: 'Album Peak' }),
 };
 
 const FILE_TAG_TRACK_KEYS = [
@@ -15295,7 +18451,9 @@ const FILE_TAG_SOURCE_SERVICES = [
 ];
 
 function fileTagLabel(key: string): string {
-  if (FILE_TAG_LABELS[key]) return FILE_TAG_LABELS[key];
+  const label = FILE_TAG_LABELS[key];
+  if (typeof label === 'string') return label;
+  if (label) return label();
   return key
     .split('_')
     .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
@@ -15356,6 +18514,7 @@ function TrackTagsPanel({
   trackId: number;
   fileId?: number;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   // tags are read by everyone, written by a profile that may change the library
   const canWrite = useLibraryV2CanWrite();
@@ -15393,7 +18552,11 @@ function TrackTagsPanel({
       setError(null);
     },
     onError: (err) => {
-      setError(err instanceof Error ? err.message : 'Failed to save tag');
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('library.page.trackTagsPanel.saveTagFailed', { defaultValue: 'Failed to save tag' }),
+      );
     },
   });
 
@@ -15407,23 +18570,44 @@ function TrackTagsPanel({
       setError(null);
     },
     onError: (err) => {
-      setError(err instanceof Error ? err.message : 'Failed to update tag lock');
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('library.page.trackTagsPanel.updateLockFailed', {
+              defaultValue: 'Failed to update tag lock',
+            }),
+      );
     },
   });
 
   if (query.isLoading) {
-    return <div className={styles.inlineLoading}>Reading tags from file…</div>;
+    return (
+      <div className={styles.inlineLoading}>
+        {t('library.page.trackTagsPanel.readingTags', { defaultValue: 'Reading tags from file…' })}
+      </div>
+    );
   }
   if (query.isError) {
     return (
       <p className={styles.sourceInfoError}>
-        {query.error instanceof Error ? query.error.message : 'Could not read file tags.'}
+        {query.error instanceof Error
+          ? query.error.message
+          : t('library.page.trackTagsPanel.readFailed', {
+              defaultValue: 'Could not read file tags.',
+            })}
       </p>
     );
   }
   const data = query.data;
   if (!data || data.available === false) {
-    return <p>{data?.reason || 'File tags not available.'}</p>;
+    return (
+      <p>
+        {data?.reason ||
+          t('library.page.trackTagsPanel.tagsUnavailable', {
+            defaultValue: 'File tags not available.',
+          })}
+      </p>
+    );
   }
   const tags = data.tags ?? {};
   const provenance = data.provenance ?? {};
@@ -15440,7 +18624,9 @@ function TrackTagsPanel({
   const handleSave = (key: string, value: string) => {
     const k = key.trim();
     if (!k) {
-      setError('Tag key cannot be empty');
+      setError(
+        t('library.page.trackTagsPanel.emptyKey', { defaultValue: 'Tag key cannot be empty' }),
+      );
       return;
     }
     editMutation.mutate({ key: k, value, overrideLock: lockedSet.has(k.toLowerCase()) });
@@ -15475,7 +18661,9 @@ function TrackTagsPanel({
                         disabled={editMutation.isPending}
                         onClick={() => handleSave(key, editingValue)}
                       >
-                        {editMutation.isPending ? 'Saving…' : 'Save'}
+                        {editMutation.isPending
+                          ? t('common.state.saving', { defaultValue: 'Saving…' })
+                          : t('common.action.save', { defaultValue: 'Save' })}
                       </button>
                       <button
                         type="button"
@@ -15483,7 +18671,7 @@ function TrackTagsPanel({
                         disabled={editMutation.isPending}
                         onClick={() => setEditingKey(null)}
                       >
-                        Cancel
+                        {t('common.action.cancel', { defaultValue: 'Cancel' })}
                       </button>
                       <button
                         type="button"
@@ -15491,7 +18679,7 @@ function TrackTagsPanel({
                         disabled={editMutation.isPending}
                         onClick={() => handleSave(key, '')}
                       >
-                        Delete
+                        {t('common.action.delete', { defaultValue: 'Delete' })}
                       </button>
                     </div>
                   </div>
@@ -15506,7 +18694,13 @@ function TrackTagsPanel({
                 className={
                   canWrite ? `${styles.fileTagRow} ${styles.tagRowClickable}` : styles.fileTagRow
                 }
-                title={canWrite ? 'Click to edit tag' : undefined}
+                title={
+                  canWrite
+                    ? t('library.page.trackTagsPanel.editHint', {
+                        defaultValue: 'Click to edit tag',
+                      })
+                    : undefined
+                }
                 onClick={canWrite ? () => handleStartEdit(key, value) : undefined}
               >
                 <span className={styles.fileTagKey}>
@@ -15514,9 +18708,11 @@ function TrackTagsPanel({
                   {isLocked ? (
                     <span
                       className={`${styles.fileTagChip} ${styles.fileTagChipInline}`}
-                      title="Locked against overwrites"
+                      title={t('library.page.trackTagsPanel.lockedTitle', {
+                        defaultValue: 'Locked against overwrites',
+                      })}
                     >
-                      Locked
+                      {t('library.page.trackTagsPanel.locked', { defaultValue: 'Locked' })}
                     </span>
                   ) : null}
                 </span>
@@ -15525,7 +18721,11 @@ function TrackTagsPanel({
                   {prov?.summary || (prov?.sources?.length ? prov.sources.join(' + ') : '') ? (
                     <span
                       className={`${styles.fileTagChip} ${styles.fileTagChipInline}`}
-                      title={`Sources: ${(prov.sources ?? []).join(', ')} (${Math.round((prov.confidence ?? 0) * 100)}%)`}
+                      title={t('library.page.trackTagsPanel.sourcesTitle', {
+                        defaultValue: 'Sources: {{sources}} ({{confidence}}%)',
+                        sources: (prov.sources ?? []).join(', '),
+                        confidence: Math.round((prov.confidence ?? 0) * 100),
+                      })}
                     >
                       {prov.summary || prov.sources.join(' + ')}
                     </span>
@@ -15536,14 +18736,24 @@ function TrackTagsPanel({
                       className={`${styles.btnGhost} ${styles.fileTagLockBtn}`}
                       disabled={lockMutation.isPending}
                       aria-label={
-                        isLocked ? `Unlock ${fileTagLabel(key)}` : `Lock ${fileTagLabel(key)}`
+                        isLocked
+                          ? t('library.page.trackTagsPanel.unlockAria', {
+                              defaultValue: 'Unlock {{label}}',
+                              label: fileTagLabel(key),
+                            })
+                          : t('library.page.trackTagsPanel.lockAria', {
+                              defaultValue: 'Lock {{label}}',
+                              label: fileTagLabel(key),
+                            })
                       }
                       onClick={(e) => {
                         e.stopPropagation();
                         lockMutation.mutate({ key, action: isLocked ? 'unlock' : 'lock' });
                       }}
                     >
-                      {isLocked ? 'Unlock' : 'Lock'}
+                      {isLocked
+                        ? t('library.page.trackTagsPanel.unlock', { defaultValue: 'Unlock' })
+                        : t('library.page.trackTagsPanel.lock', { defaultValue: 'Lock' })}
                     </button>
                   ) : null}
                   {canWrite ? (
@@ -15560,7 +18770,15 @@ function TrackTagsPanel({
     );
 
   const sourceSections = [...FILE_TAG_SOURCE_SERVICES.map((s) => s.name), 'Other Sources']
-    .map((name) => section(name, buckets.source[name] ?? [], true))
+    .map((name) =>
+      section(
+        name === 'Other Sources'
+          ? t('library.page.trackTagsPanel.otherSources', { defaultValue: 'Other Sources' })
+          : name,
+        buckets.source[name] ?? [],
+        true,
+      ),
+    )
     .filter(Boolean);
 
   return (
@@ -15570,7 +18788,12 @@ function TrackTagsPanel({
           {error}
         </div>
       ) : null}
-      <div className={styles.fileTagChips} aria-label="File properties">
+      <div
+        className={styles.fileTagChips}
+        aria-label={t('library.page.trackTagsPanel.fileProperties', {
+          defaultValue: 'File properties',
+        })}
+      >
         {data.format ? <span className={styles.fileTagChip}>{data.format}</span> : null}
         {data.bitrate ? (
           <span className={styles.fileTagChip}>{Math.round(data.bitrate / 1000)} kbps</span>
@@ -15581,17 +18804,31 @@ function TrackTagsPanel({
             {String(Math.round(data.duration % 60)).padStart(2, '0')}
           </span>
         ) : null}
-        <span className={styles.fileTagChip}>Cover {data.has_picture ? '✓' : '—'}</span>
+        <span className={styles.fileTagChip}>
+          {t('library.page.trackTagsPanel.cover', { defaultValue: 'Cover' })}{' '}
+          {data.has_picture ? '✓' : '—'}
+        </span>
       </div>
       <div className={styles.fileTagGrid}>
-        {section('Track', buckets.track)}
-        {section('Album', buckets.album)}
+        {section(
+          t('library.page.trackTagsPanel.sectionTrack', { defaultValue: 'Track' }),
+          buckets.track,
+        )}
+        {section(
+          t('library.page.trackTagsPanel.sectionAlbum', { defaultValue: 'Album' }),
+          buckets.album,
+        )}
         {section('ReplayGain', buckets.replaygain)}
-        {section('Other', buckets.other)}
+        {section(
+          t('library.page.trackTagsPanel.sectionOther', { defaultValue: 'Other' }),
+          buckets.other,
+        )}
       </div>
       {sourceSections.length > 0 ? (
         <section className={`${styles.fileTagGroup} ${styles.fileTagSources}`}>
-          <h4 className={styles.fileTagGroupTitle}>Source IDs</h4>
+          <h4 className={styles.fileTagGroupTitle}>
+            {t('library.page.trackTagsPanel.sourceIds', { defaultValue: 'Source IDs' })}
+          </h4>
           <div className={styles.fileTagSourceGrid}>{sourceSections}</div>
         </section>
       ) : null}
@@ -15600,16 +18837,24 @@ function TrackTagsPanel({
         buckets.replaygain.length +
         buckets.other.length ===
         0 && Object.keys(buckets.source).length === 0 ? (
-        <p className={styles.muted}>No readable tags embedded in this file.</p>
+        <p className={styles.muted}>
+          {t('library.page.trackTagsPanel.noTags', {
+            defaultValue: 'No readable tags embedded in this file.',
+          })}
+        </p>
       ) : null}
 
       {isAdding ? (
         <div className={styles.tagAddPanel}>
-          <div className={styles.tagAddTitle}>Add Custom Tag</div>
+          <div className={styles.tagAddTitle}>
+            {t('library.page.trackTagsPanel.addCustomTag', { defaultValue: 'Add Custom Tag' })}
+          </div>
           <div className={styles.tagAddInputs}>
             <input
               type="text"
-              placeholder="Tag name (e.g. genre, bpm)"
+              placeholder={t('library.page.trackTagsPanel.tagNamePlaceholder', {
+                defaultValue: 'Tag name (e.g. genre, bpm)',
+              })}
               className={`${styles.tagEditInput} ${styles.tagAddInputKey}`}
               value={newKey}
               onChange={(e) => setNewKey(e.target.value)}
@@ -15617,7 +18862,9 @@ function TrackTagsPanel({
             />
             <input
               type="text"
-              placeholder="Value"
+              placeholder={t('library.page.trackTagsPanel.valuePlaceholder', {
+                defaultValue: 'Value',
+              })}
               className={`${styles.tagEditInput} ${styles.tagAddInputValue}`}
               value={newValue}
               onChange={(e) => setNewValue(e.target.value)}
@@ -15634,7 +18881,9 @@ function TrackTagsPanel({
               disabled={editMutation.isPending || !newKey.trim() || !newValue.trim()}
               onClick={() => handleSave(newKey, newValue)}
             >
-              {editMutation.isPending ? 'Adding…' : 'Add Tag'}
+              {editMutation.isPending
+                ? t('library.page.trackTagsPanel.adding', { defaultValue: 'Adding…' })
+                : t('library.page.trackTagsPanel.addTag', { defaultValue: 'Add Tag' })}
             </button>
             <button
               type="button"
@@ -15645,7 +18894,7 @@ function TrackTagsPanel({
                 setError(null);
               }}
             >
-              Cancel
+              {t('common.action.cancel', { defaultValue: 'Cancel' })}
             </button>
           </div>
         </div>
@@ -15659,7 +18908,8 @@ function TrackTagsPanel({
               setError(null);
             }}
           >
-            <span>+</span> Add Custom Tag
+            <span>+</span>{' '}
+            {t('library.page.trackTagsPanel.addCustomTag', { defaultValue: 'Add Custom Tag' })}
           </button>
         </div>
       )}
@@ -15668,6 +18918,7 @@ function TrackTagsPanel({
 }
 
 function TrackLyricsPanel({ query, trackId }: { query: FileTagsQuery; trackId: number | null }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -15678,10 +18929,18 @@ function TrackLyricsPanel({ query, trackId }: { query: FileTagsQuery; trackId: n
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       void query.refetch();
-      window.showToast?.('Lyrics fetched and embedded.', 'success');
+      window.showToast?.(
+        t('library.page.trackLyricsPanel.lyricsFetched', {
+          defaultValue: 'Lyrics fetched and embedded.',
+        }),
+        'success',
+      );
     },
     onError: (error) => {
-      const msg = mutationErrorMessage(error, 'Lyrics fetch failed');
+      const msg = mutationErrorMessage(
+        error,
+        t('library.page.trackLyricsPanel.fetchFailed', { defaultValue: 'Lyrics fetch failed' }),
+      );
       setActionError(msg);
       window.showToast?.(msg, 'error');
     },
@@ -15696,33 +18955,65 @@ function TrackLyricsPanel({ query, trackId }: { query: FileTagsQuery; trackId: n
       const suffix = res.model ? ` (${res.model})` : '';
       if (res.embedded === false) {
         window.showToast?.(
-          `Synced lyrics saved as .lrc with Whisper${suffix}, but embedding into the audio tag failed.`,
+          t('library.page.trackLyricsPanel.whisperEmbedFailed', {
+            defaultValue:
+              'Synced lyrics saved as .lrc with Whisper{{suffix}}, but embedding into the audio tag failed.',
+            suffix,
+          }),
           'warning',
         );
       } else {
-        window.showToast?.(`Synced lyrics generated with Whisper${suffix}.`, 'success');
+        window.showToast?.(
+          t('library.page.trackLyricsPanel.whisperDone', {
+            defaultValue: 'Synced lyrics generated with Whisper{{suffix}}.',
+            suffix,
+          }),
+          'success',
+        );
       }
     },
     onError: (error) => {
-      const msg = mutationErrorMessage(error, 'Whisper lyrics generation failed');
+      const msg = mutationErrorMessage(
+        error,
+        t('library.page.trackLyricsPanel.whisperFailed', {
+          defaultValue: 'Whisper lyrics generation failed',
+        }),
+      );
       setActionError(msg);
       window.showToast?.(msg, 'error');
     },
   });
 
   if (query.isLoading) {
-    return <div className={styles.inlineLoading}>Reading lyrics from file…</div>;
+    return (
+      <div className={styles.inlineLoading}>
+        {t('library.page.trackLyricsPanel.readingLyrics', {
+          defaultValue: 'Reading lyrics from file…',
+        })}
+      </div>
+    );
   }
   if (query.isError) {
     return (
       <p className={styles.sourceInfoError}>
-        {query.error instanceof Error ? query.error.message : 'Could not read file tags.'}
+        {query.error instanceof Error
+          ? query.error.message
+          : t('library.page.trackTagsPanel.readFailed', {
+              defaultValue: 'Could not read file tags.',
+            })}
       </p>
     );
   }
   const data = query.data;
   if (!data || data.available === false) {
-    return <p>{data?.reason || 'File tags not available.'}</p>;
+    return (
+      <p>
+        {data?.reason ||
+          t('library.page.trackTagsPanel.tagsUnavailable', {
+            defaultValue: 'File tags not available.',
+          })}
+      </p>
+    );
   }
   const text = data.tags?.lyrics || data.tags?.unsyncedlyrics || '';
   const hasLyrics = Boolean(text.trim());
@@ -15739,7 +19030,13 @@ function TrackLyricsPanel({ query, trackId }: { query: FileTagsQuery; trackId: n
               disabled={busy}
               onClick={() => fetchMutation.mutate()}
             >
-              {fetchMutation.isPending ? 'Fetching from LRClib…' : 'Fetch from LRClib'}
+              {fetchMutation.isPending
+                ? t('library.page.trackLyricsPanel.fetchingFromLrclib', {
+                    defaultValue: 'Fetching from LRClib…',
+                  })
+                : t('library.page.trackLyricsPanel.fetchFromLrclib', {
+                    defaultValue: 'Fetch from LRClib',
+                  })}
             </button>
           ) : null}
           <button
@@ -15749,10 +19046,16 @@ function TrackLyricsPanel({ query, trackId }: { query: FileTagsQuery; trackId: n
             onClick={() => whisperMutation.mutate()}
           >
             {whisperMutation.isPending
-              ? 'Transcribing with Whisper…'
+              ? t('library.page.trackLyricsPanel.transcribing', {
+                  defaultValue: 'Transcribing with Whisper…',
+                })
               : hasLyrics
-                ? 'Regenerate with Whisper'
-                : 'Generate with Whisper'}
+                ? t('library.page.trackLyricsPanel.regenerate', {
+                    defaultValue: 'Regenerate with Whisper',
+                  })
+                : t('library.page.trackLyricsPanel.generate', {
+                    defaultValue: 'Generate with Whisper',
+                  })}
           </button>
         </div>
       ) : null}
@@ -15760,7 +19063,11 @@ function TrackLyricsPanel({ query, trackId }: { query: FileTagsQuery; trackId: n
       {hasLyrics ? (
         <div className={styles.lyricsText}>{text}</div>
       ) : (
-        <p className={styles.muted}>No lyrics embedded in this file.</p>
+        <p className={styles.muted}>
+          {t('library.page.trackLyricsPanel.noLyrics', {
+            defaultValue: 'No lyrics embedded in this file.',
+          })}
+        </p>
       )}
     </div>
   );
@@ -15776,19 +19083,23 @@ const SOURCE_SERVICE_LABELS: Record<string, string> = {
   lidarr: 'Lidarr',
   amazon: 'Amazon Music',
   soundcloud: 'SoundCloud',
-  auto_import: 'Auto-Import',
-  staging: 'Staging',
-  torrent: 'Torrent',
   usenet: 'Usenet',
 };
 
 function sourceServiceLabel(service: string | null): string {
-  if (!service) return 'Unknown';
+  if (!service)
+    return i18nT('library.page.sourceServiceLabel.unknown', { defaultValue: 'Unknown' });
+  if (service === 'auto_import')
+    return i18nT('library.page.sourceServiceLabel.autoImport', { defaultValue: 'Auto-Import' });
+  if (service === 'staging')
+    return i18nT('library.page.sourceServiceLabel.staging', { defaultValue: 'Staging' });
+  if (service === 'torrent')
+    return i18nT('library.page.sourceServiceLabel.torrent', { defaultValue: 'Torrent' });
   return SOURCE_SERVICE_LABELS[service] ?? service;
 }
 
 function baseFileName(name: string | null): string {
-  if (!name) return 'Unknown';
+  if (!name) return i18nT('library.page.sourceServiceLabel.unknown', { defaultValue: 'Unknown' });
   return name.replace(/\\/g, '/').split('/').pop() || name;
 }
 
@@ -15816,10 +19127,14 @@ function SourceInfoRow({
   );
 }
 
-const MANUAL_SKIP_CHECK_LABELS: Record<string, string> = {
-  acoustid: 'AcoustID',
-  quality: 'Quality gate',
-};
+function manualSkipCheckLabel(check: string): string {
+  if (check === 'acoustid') return 'AcoustID';
+  if (check === 'quality')
+    return i18nT('library.page.trackLifecycleSection.qualityGate', {
+      defaultValue: 'Quality gate',
+    });
+  return check;
+}
 
 /** §18.3: what checks this file went through — the Check badge's own tooltip
  *  already spells out the AcoustID pass/skip/bypass result, so this panel
@@ -15832,24 +19147,42 @@ function TrackLifecycleSection({
   file: LibraryV2TrackFile | null | undefined;
   manualSkips: LibraryV2ManualSkip[];
 }) {
+  const { t } = useTranslation();
   const fallbacks = file?.pipeline_result?.quality_fallback ?? [];
   if (!file && manualSkips.length === 0 && fallbacks.length === 0) {
     return null;
   }
   return (
     <div className={styles.sourceInfoBody}>
-      {file ? <SourceInfoRow label="Check" value={<TrackCheckBadge file={file} />} /> : null}
+      {file ? (
+        <SourceInfoRow
+          label={t('library.page.trackLifecycleSection.check', { defaultValue: 'Check' })}
+          value={<TrackCheckBadge file={file} />}
+        />
+      ) : null}
       {fallbacks.length > 0 ? (
         <SourceInfoRow
-          label="Quality gate"
+          label={t('library.page.trackLifecycleSection.qualityGate', {
+            defaultValue: 'Quality gate',
+          })}
           value={fallbacks.map((f) => QUALITY_FALLBACK_LABELS[f] ?? f).join(', ')}
         />
       ) : null}
       {manualSkips.map((skip) => (
         <SourceInfoRow
           key={skip.id}
-          label="Manual override"
-          value={`${skip.skipped_checks.map((c) => MANUAL_SKIP_CHECK_LABELS[c] ?? c).join(', ') || 'unknown check'} skipped${skip.created_at ? ` — ${skip.created_at.slice(0, 16).replace('T', ' ')}` : ''}`}
+          label={t('library.page.trackLifecycleSection.manualOverride', {
+            defaultValue: 'Manual override',
+          })}
+          value={t('library.page.trackLifecycleSection.manualOverrideValue', {
+            defaultValue: '{{checks}} skipped{{when}}',
+            checks:
+              skip.skipped_checks.map((c) => manualSkipCheckLabel(c)).join(', ') ||
+              t('library.page.trackLifecycleSection.unknownCheck', {
+                defaultValue: 'unknown check',
+              }),
+            when: skip.created_at ? ` — ${skip.created_at.slice(0, 16).replace('T', ' ')}` : '',
+          })}
         />
       ))}
     </div>
@@ -15864,19 +19197,28 @@ function TrackLifecycleSection({
  *  quarantined or failed before ever producing a `lib2_track_files` row, and a
  *  file this track lost to a delete. */
 export function TrackPipelineTimeline({ trackId }: { trackId: number }) {
+  const { t } = useTranslation();
   const query = useQuery({
     queryKey: [...LIBRARY_V2_QUERY_KEY, 'track-history', trackId],
     queryFn: () => fetchLibraryV2TrackHistory(trackId),
   });
   const rows = query.data ?? [];
   if (query.isLoading) {
-    return <div className={styles.inlineLoading}>Loading pipeline history…</div>;
+    return (
+      <div className={styles.inlineLoading}>
+        {t('library.page.trackPipelineTimeline.loadingPipeline', {
+          defaultValue: 'Loading pipeline history…',
+        })}
+      </div>
+    );
   }
   if (query.isError) {
     return (
       <QueryFailure
         error={query.error}
-        fallback="Could not load pipeline history."
+        fallback={t('library.page.trackPipelineTimeline.loadFailed', {
+          defaultValue: 'Could not load pipeline history.',
+        })}
         retry={() => void query.refetch()}
       />
     );
@@ -15885,8 +19227,11 @@ export function TrackPipelineTimeline({ trackId }: { trackId: number }) {
   return (
     <div className={styles.trackHistoryWrap}>
       <p className={styles.sourceInfoHistory}>
-        Pipeline — {rows.length} event
-        {rows.length === 1 ? '' : 's'}
+        {t('library.page.trackPipelineTimeline.events', {
+          count: rows.length,
+          defaultValue_one: 'Pipeline — {{count}} event',
+          defaultValue_other: 'Pipeline — {{count}} events',
+        })}
       </p>
       <HistorySteps steps={historySteps(rows)} />
       <div className={styles.historyList}>
@@ -15915,13 +19260,16 @@ function TrackOverviewPanel({
   onClose: () => void;
   onShowHistory: () => void;
 }) {
+  const { t } = useTranslation();
   const trackId = track.id as number;
   const deleteFileId = track.file?.file_id;
   const canWrite = useLibraryV2CanWrite();
   return (
     <div className={styles.trackOverview}>
       <section className={styles.fileTagGroup}>
-        <h4 className={styles.fileTagGroupTitle}>File &amp; source</h4>
+        <h4 className={styles.fileTagGroupTitle}>
+          {t('library.page.trackOverviewPanel.fileAndSource', { defaultValue: 'File & source' })}
+        </h4>
         <div className={styles.trackOverviewBody}>
           <TrackInfoPanel
             trackId={trackId}
@@ -15939,7 +19287,11 @@ function TrackOverviewPanel({
       </section>
       <div className={styles.trackOverviewSide}>
         <section className={styles.fileTagGroup}>
-          <h4 className={styles.fileTagGroupTitle}>Quality profile</h4>
+          <h4 className={styles.fileTagGroupTitle}>
+            {t('library.page.trackOverviewPanel.qualityProfile', {
+              defaultValue: 'Quality profile',
+            })}
+          </h4>
           <div className={styles.trackOverviewBody}>
             <QualityProfilePicker
               entity="tracks"
@@ -15953,7 +19305,11 @@ function TrackOverviewPanel({
           </div>
         </section>
         <section className={styles.fileTagGroup}>
-          <h4 className={styles.fileTagGroupTitle}>Recent activity</h4>
+          <h4 className={styles.fileTagGroupTitle}>
+            {t('library.page.trackOverviewPanel.recentActivity', {
+              defaultValue: 'Recent activity',
+            })}
+          </h4>
           <div className={styles.trackOverviewBody}>
             <TrackRecentActivity trackId={trackId} onShowAll={onShowHistory} />
           </div>
@@ -15976,6 +19332,7 @@ function TrackFileDeleteButton({
   compact?: boolean;
   onDone: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   return (
@@ -15984,7 +19341,9 @@ function TrackFileDeleteButton({
         <IconActionButton
           icon="delete"
           tone="danger"
-          title="Delete this version — from the library, or from disk too"
+          title={t('library.page.trackFileDeleteButton.deleteVersionTitle', {
+            defaultValue: 'Delete this version — from the library, or from disk too',
+          })}
           requiresWrite
           onClick={() => setConfirming(true)}
         />
@@ -15992,8 +19351,12 @@ function TrackFileDeleteButton({
         <ActionButton
           icon="delete"
           tone="danger"
-          label="Delete File…"
-          title="Remove this track's file from the library, or from disk too"
+          label={t('library.page.trackFileDeleteButton.deleteFile', {
+            defaultValue: 'Delete File…',
+          })}
+          title={t('library.page.trackFileDeleteButton.deleteFileTitle', {
+            defaultValue: "Remove this track's file from the library, or from disk too",
+          })}
           onClick={() => setConfirming(true)}
         />
       )}
@@ -16016,22 +19379,35 @@ function TrackFileDeleteButton({
 
 /** Newest first, a run of one event folded into a line ("Search failed 10×"). */
 function TrackRecentActivity({ trackId, onShowAll }: { trackId: number; onShowAll: () => void }) {
+  const { t } = useTranslation();
   const query = useQuery({
     queryKey: [...LIBRARY_V2_QUERY_KEY, 'track-history', trackId],
     queryFn: () => fetchLibraryV2TrackHistory(trackId),
   });
-  if (query.isLoading) return <div className={styles.inlineLoading}>Loading history…</div>;
+  if (query.isLoading)
+    return (
+      <div className={styles.inlineLoading}>
+        {t('library.page.history.loadingHistory', { defaultValue: 'Loading history…' })}
+      </div>
+    );
   if (query.isError) {
     return (
       <QueryFailure
         error={query.error}
-        fallback="Could not load history."
+        fallback={t('library.page.trackRecentActivity.loadFailed', {
+          defaultValue: 'Could not load history.',
+        })}
         retry={() => void query.refetch()}
       />
     );
   }
   const lines = summarizeRecentHistory(query.data ?? []);
-  if (lines.length === 0) return <p className={styles.muted}>Nothing recorded yet.</p>;
+  if (lines.length === 0)
+    return (
+      <p className={styles.muted}>
+        {t('library.page.trackRecentActivity.empty', { defaultValue: 'Nothing recorded yet.' })}
+      </p>
+    );
   return (
     <div className={styles.sourceInfoBody}>
       {lines.map((line, i) => (
@@ -16046,13 +19422,15 @@ function TrackRecentActivity({ trackId, onShowAll }: { trackId: number; onShowAl
           ) : null}
           {line.count > 1 ? <strong>{line.count}×</strong> : null}
           <span className={styles.muted}>
-            {line.count > 1 ? 'last ' : ''}
+            {line.count > 1
+              ? `${t('library.page.trackRecentActivity.last', { defaultValue: 'last' })} `
+              : ''}
             {line.last ? line.last.slice(0, 16).replace('T', ' ') : '—'}
           </span>
         </div>
       ))}
       <button type="button" className={styles.linkButton} onClick={onShowAll}>
-        Full history →
+        {t('library.page.trackRecentActivity.fullHistory', { defaultValue: 'Full history →' })}
       </button>
     </div>
   );
@@ -16078,6 +19456,7 @@ export function TrackInfoPanel({
   /** Shown beside "Blacklist This Source" (the Overview's Delete File). */
   actions?: ReactNode;
 }) {
+  const { t } = useTranslation();
   const query = useQuery(libraryV2TrackSourceInfoQueryOptions(trackId, true, fileId));
   const rows = query.data?.downloads ?? [];
   const manualSkips = query.data?.manual_skips ?? [];
@@ -16106,8 +19485,16 @@ export function TrackInfoPanel({
             tone="danger"
             busy={blacklist.isPending}
             disabled={blacklist.isSuccess}
-            label={blacklist.isSuccess ? 'Blacklisted' : 'Blacklist This Source'}
-            title="Skip this source in future downloads"
+            label={
+              blacklist.isSuccess
+                ? t('library.page.trackInfoPanel.blacklisted', { defaultValue: 'Blacklisted' })
+                : t('library.page.trackInfoPanel.blacklistSource', {
+                    defaultValue: 'Blacklist This Source',
+                  })
+            }
+            title={t('library.page.trackInfoPanel.blacklistTitle', {
+              defaultValue: 'Skip this source in future downloads',
+            })}
             onClick={() => blacklist.mutate()}
           />
         ) : null}
@@ -16118,7 +19505,9 @@ export function TrackInfoPanel({
     return (
       <>
         {lifecycle}
-        <div className={styles.inlineLoading}>Loading source info…</div>
+        <div className={styles.inlineLoading}>
+          {t('library.page.trackInfoPanel.loadingSource', { defaultValue: 'Loading source info…' })}
+        </div>
         {actionRow}
       </>
     );
@@ -16129,7 +19518,9 @@ export function TrackInfoPanel({
         {lifecycle}
         <QueryFailure
           error={query.error}
-          fallback="Could not load download source data."
+          fallback={t('library.page.trackInfoPanel.loadFailed', {
+            defaultValue: 'Could not load download source data.',
+          })}
           retry={() => void query.refetch()}
         />
         {actionRow}
@@ -16141,7 +19532,10 @@ export function TrackInfoPanel({
       <>
         {lifecycle}
         <p>
-          No download source data for this track yet. Source tracking starts with new downloads.
+          {t('library.page.trackInfoPanel.noSourceData', {
+            defaultValue:
+              'No download source data for this track yet. Source tracking starts with new downloads.',
+          })}
         </p>
         {actionRow}
       </>
@@ -16157,26 +19551,62 @@ export function TrackInfoPanel({
   return (
     <div className={styles.sourceInfoBody}>
       {lifecycle}
-      <SourceInfoRow label="Service" value={sourceServiceLabel(dl.source_service)} />
+      <SourceInfoRow
+        label={t('library.page.trackInfoPanel.service', { defaultValue: 'Service' })}
+        value={sourceServiceLabel(dl.source_service)}
+      />
       {dl.source_service === 'soulseek' && dl.source_username ? (
-        <SourceInfoRow label="User" value={dl.source_username} mono />
+        <SourceInfoRow
+          label={t('library.page.trackInfoPanel.user', { defaultValue: 'User' })}
+          value={dl.source_username}
+          mono
+        />
       ) : null}
-      <SourceInfoRow label="Original File" value={baseFileName(dl.source_filename)} mono />
+      <SourceInfoRow
+        label={t('library.page.trackInfoPanel.originalFile', { defaultValue: 'Original File' })}
+        value={baseFileName(dl.source_filename)}
+        mono
+      />
       {dl.source_size ? (
-        <SourceInfoRow label="Size" value={`${(dl.source_size / 1048576).toFixed(1)} MB`} />
+        <SourceInfoRow
+          label={t('library.page.trackInfoPanel.size', { defaultValue: 'Size' })}
+          value={`${(dl.source_size / 1048576).toFixed(1)} MB`}
+        />
       ) : null}
-      {dl.audio_quality ? <SourceInfoRow label="Quality" value={dl.audio_quality} /> : null}
-      {audioParts.length ? <SourceInfoRow label="Audio" value={audioParts.join(' · ')} /> : null}
+      {dl.audio_quality ? (
+        <SourceInfoRow
+          label={t('library.page.trackInfoPanel.quality', { defaultValue: 'Quality' })}
+          value={dl.audio_quality}
+        />
+      ) : null}
+      {audioParts.length ? (
+        <SourceInfoRow
+          label={t('library.page.trackInfoPanel.audio', { defaultValue: 'Audio' })}
+          value={audioParts.join(' · ')}
+        />
+      ) : null}
       {dl.created_at ? (
-        <SourceInfoRow label="Downloaded" value={dl.created_at.slice(0, 16).replace('T', ' ')} />
+        <SourceInfoRow
+          label={t('library.page.trackInfoPanel.downloaded', { defaultValue: 'Downloaded' })}
+          value={dl.created_at.slice(0, 16).replace('T', ' ')}
+        />
       ) : null}
       {dl.status && dl.status !== 'completed' ? (
-        <SourceInfoRow label="Status" value={dl.status} danger />
+        <SourceInfoRow
+          label={t('library.page.trackInfoPanel.status', { defaultValue: 'Status' })}
+          value={dl.status}
+          danger
+        />
       ) : null}
       {actionRow}
       {blacklist.isError ? (
         <p className={styles.sourceInfoError} role="alert">
-          {mutationErrorMessage(blacklist.error, 'Failed to blacklist source')}
+          {mutationErrorMessage(
+            blacklist.error,
+            t('library.page.trackInfoPanel.blacklistFailed', {
+              defaultValue: 'Failed to blacklist source',
+            }),
+          )}
         </p>
       ) : null}
     </div>
@@ -16189,35 +19619,54 @@ export function TrackInfoPanel({
  *  history reads the same way the album/artist History does, with room to
  *  actually show it instead of being squeezed under the source snapshot. */
 export function TrackHistoryPanel({ trackId }: { trackId: number }) {
+  const { t } = useTranslation();
   const query = useQuery(libraryV2TrackSourceInfoQueryOptions(trackId, true));
   const rows = query.data?.downloads ?? [];
   return (
     <div className={styles.trackHistoryBody}>
       <TrackPipelineTimeline trackId={trackId} />
       {query.isLoading ? (
-        <div className={styles.inlineLoading}>Loading download history…</div>
+        <div className={styles.inlineLoading}>
+          {t('library.page.trackHistoryPanel.loadingHistory', {
+            defaultValue: 'Loading download history…',
+          })}
+        </div>
       ) : query.isError ? (
         <QueryFailure
           error={query.error}
-          fallback="Could not load download history."
+          fallback={t('library.page.trackHistoryPanel.loadFailed', {
+            defaultValue: 'Could not load download history.',
+          })}
           retry={() => void query.refetch()}
         />
       ) : rows.length === 0 ? (
-        <p>No download records for this track yet.</p>
+        <p>
+          {t('library.page.trackHistoryPanel.noRecords', {
+            defaultValue: 'No download records for this track yet.',
+          })}
+        </p>
       ) : (
         <div className={styles.trackHistoryWrap}>
           <p className={styles.sourceInfoHistory}>
-            Downloads — {rows.length} record{rows.length === 1 ? '' : 's'}
+            {t('library.page.trackHistoryPanel.downloadsCount', {
+              count: rows.length,
+              defaultValue_one: 'Downloads — {{count}} record',
+              defaultValue_other: 'Downloads — {{count}} records',
+            })}
           </p>
           <table className={styles.trackTable}>
             <thead>
               <tr>
-                <th>Date</th>
-                <th>Service</th>
-                <th>User</th>
-                <th>File</th>
-                <th>Quality</th>
-                <th>Status</th>
+                <th>{t('library.page.trackHistoryPanel.colDate', { defaultValue: 'Date' })}</th>
+                <th>
+                  {t('library.page.trackHistoryPanel.colService', { defaultValue: 'Service' })}
+                </th>
+                <th>{t('library.page.trackHistoryPanel.colUser', { defaultValue: 'User' })}</th>
+                <th>{t('library.page.trackHistoryPanel.colFile', { defaultValue: 'File' })}</th>
+                <th>
+                  {t('library.page.trackHistoryPanel.colQuality', { defaultValue: 'Quality' })}
+                </th>
+                <th>{t('library.page.trackHistoryPanel.colStatus', { defaultValue: 'Status' })}</th>
               </tr>
             </thead>
             <tbody>
@@ -16250,25 +19699,35 @@ export function TrackHistoryPanel({ trackId }: { trackId: number }) {
 }
 
 export function TrackQualityProfileBadge({ track }: { track: LibraryV2Track }) {
+  const { t } = useTranslation();
   if (!track.file) return null;
   if (track.quality_issue === 'format_not_targeted') {
     return (
       <span
         className={styles.qualityStatusDotBlue}
-        title="Format not targeted by the effective quality profile"
+        title={t('library.page.trackQualityProfileBadge.formatNotTargeted', {
+          defaultValue: 'Format not targeted by the effective quality profile',
+        })}
       />
     );
   }
   if (track.meets_profile === false) {
     return (
-      <span className={styles.qualityStatusDotRed} title="Below the album's quality profile" />
+      <span
+        className={styles.qualityStatusDotRed}
+        title={t('library.page.trackQualityProfileBadge.belowProfile', {
+          defaultValue: "Below the album's quality profile",
+        })}
+      />
     );
   }
   if (track.upgrade_candidate === true) {
     return (
       <span
         className={styles.qualityStatusDotOrange}
-        title="A higher-quality version may be available (upgrade candidate)"
+        title={t('library.page.trackQualityProfileBadge.upgradeCandidate', {
+          defaultValue: 'A higher-quality version may be available (upgrade candidate)',
+        })}
       />
     );
   }
@@ -16276,7 +19735,9 @@ export function TrackQualityProfileBadge({ track }: { track: LibraryV2Track }) {
     return (
       <span
         className={styles.qualityStatusDotBlue}
-        title="Quality unknown (scan the file to evaluate)"
+        title={t('library.page.trackQualityProfileBadge.qualityUnknown', {
+          defaultValue: 'Quality unknown (scan the file to evaluate)',
+        })}
       />
     );
   }
@@ -16294,39 +19755,70 @@ function BackLink({ children, onClick }: { children: ReactNode; onClick: () => v
   );
 }
 
-const IMPORT_STAGE_LABELS: Record<string, string> = {
-  starting: 'Starting import',
-  artists: 'Importing artists',
-  albums: 'Importing albums',
-  tracks: 'Importing tracks',
-  tracklists: 'Resolving tracklists',
-  tags: 'Reading file tags',
-  artwork: 'Caching artwork',
-  done: 'Finishing import',
+const IMPORT_STAGE_LABELS: Record<string, () => string> = {
+  starting: () =>
+    i18nT('library.page.importProgress.stageStarting', { defaultValue: 'Starting import' }),
+  artists: () =>
+    i18nT('library.page.importProgress.stageArtists', { defaultValue: 'Importing artists' }),
+  albums: () =>
+    i18nT('library.page.importProgress.stageAlbums', { defaultValue: 'Importing albums' }),
+  tracks: () =>
+    i18nT('library.page.importProgress.stageTracks', { defaultValue: 'Importing tracks' }),
+  tracklists: () =>
+    i18nT('library.page.importProgress.stageTracklists', { defaultValue: 'Resolving tracklists' }),
+  tags: () => i18nT('library.page.importProgress.stageTags', { defaultValue: 'Reading file tags' }),
+  artwork: () =>
+    i18nT('library.page.importProgress.stageArtwork', { defaultValue: 'Caching artwork' }),
+  done: () => i18nT('library.page.importProgress.stageDone', { defaultValue: 'Finishing import' }),
 };
 
 export function describeLibraryV2ImportProgress(state: LibraryV2ImportState): string {
-  const label = IMPORT_STAGE_LABELS[state.stage ?? ''] ?? 'Importing library';
-  if (!Number.isFinite(state.total) || state.total <= 0) return `${label}…`;
+  const stageLabel = IMPORT_STAGE_LABELS[state.stage ?? ''];
+  const label = stageLabel
+    ? stageLabel()
+    : i18nT('library.page.importProgress.importingLibrary', { defaultValue: 'Importing library' });
+  if (!Number.isFinite(state.total) || state.total <= 0)
+    return i18nT('library.page.importProgress.stageOnly', { defaultValue: '{{label}}…', label });
   const total = Math.max(0, Math.round(state.total));
   const current = Math.min(total, Math.max(0, Math.round(state.current)));
   const percent = clampPercent((current / total) * 100);
-  return `${label} · ${current}/${total} · ${percent}%`;
+  return i18nT('library.page.importProgress.stageWithProgress', {
+    defaultValue: '{{label}} · {{current}}/{{total}} · {{percent}}%',
+    label,
+    current,
+    total,
+    percent,
+  });
 }
 
 export function describeLibraryV2ImportCompletion(state: LibraryV2ImportState): string {
   const stats = state.stats;
-  if (!stats) return 'Import complete.';
-  const counts = [
-    ['artist', 'artists', stats.artists],
-    ['album', 'albums', stats.albums],
-    ['track', 'tracks', stats.tracks],
-  ] as const;
-  if (counts.some(([, , value]) => typeof value !== 'number')) return 'Import complete.';
-  const summary = counts
-    .map(([singular, plural, value]) => `${value} ${value === 1 ? singular : plural}`)
-    .join(' · ');
-  return `Import complete — ${summary}.`;
+  if (!stats)
+    return i18nT('library.page.importCompletion.complete', { defaultValue: 'Import complete.' });
+  const counts = [stats.artists, stats.albums, stats.tracks] as const;
+  if (counts.some((value) => typeof value !== 'number'))
+    return i18nT('library.page.importCompletion.complete', { defaultValue: 'Import complete.' });
+  const summary = [
+    i18nT('library.page.importCompletion.artistsCount', {
+      count: stats.artists,
+      defaultValue_one: '{{count}} artist',
+      defaultValue_other: '{{count}} artists',
+    }),
+    i18nT('library.page.importCompletion.albumsCount', {
+      count: stats.albums,
+      defaultValue_one: '{{count}} album',
+      defaultValue_other: '{{count}} albums',
+    }),
+    i18nT('library.page.importCompletion.tracksCount', {
+      count: stats.tracks,
+      defaultValue_one: '{{count}} track',
+      defaultValue_other: '{{count}} tracks',
+    }),
+  ].join(' · ');
+  return i18nT('library.page.importCompletion.completeWithSummary', {
+    defaultValue: 'Import complete — {{summary}}.',
+    summary,
+  });
 }
 
 /** How the automatic migration is doing, or null when it has nothing to say.
@@ -16341,22 +19833,44 @@ export function describeLibraryV2Migration(
   const bootstrap = state?.bootstrap;
   if (!bootstrap) return null;
   if (bootstrap.status === 'running') {
-    const label = IMPORT_STAGE_LABELS[bootstrap.stage ?? ''] ?? 'Migrating your library';
+    const stageLabel = IMPORT_STAGE_LABELS[bootstrap.stage ?? ''];
+    const label = stageLabel
+      ? stageLabel()
+      : i18nT('library.page.libraryMigration.migratingLibrary', {
+          defaultValue: 'Migrating your library',
+        });
     const total = Math.max(0, Math.round(bootstrap.total));
-    if (total <= 0) return { tone: 'busy', text: `${label}…` };
+    if (total <= 0)
+      return {
+        tone: 'busy',
+        text: i18nT('library.page.libraryMigration.migrating', {
+          defaultValue: '{{label}}…',
+          label,
+        }),
+      };
     const current = Math.min(total, Math.max(0, Math.round(bootstrap.current)));
     const percent = clampPercent((current / total) * 100);
     return {
       tone: 'busy',
-      text: `Migrating your library · ${label} · ${current}/${total} · ${percent}%`,
+      text: i18nT('library.page.libraryMigration.migratingWithProgress', {
+        defaultValue: 'Migrating your library · {{label}} · {{current}}/{{total}} · {{percent}}%',
+        label,
+        current,
+        total,
+        percent,
+      }),
     };
   }
   if (bootstrap.status === 'failed') {
     return {
       tone: 'error',
-      text:
-        `Migrating your library failed: ${bootstrap.last_error || 'unknown error'}. ` +
-        'It retries on its own; you can also start it here.',
+      text: i18nT('library.page.libraryMigration.failed', {
+        defaultValue:
+          'Migrating your library failed: {{error}}. It retries on its own; you can also start it here.',
+        error:
+          bootstrap.last_error ||
+          i18nT('library.page.libraryMigration.unknownError', { defaultValue: 'unknown error' }),
+      }),
     };
   }
   return null;
@@ -16365,12 +19879,20 @@ export function describeLibraryV2Migration(
 export function describeLibraryV2ArtworkCacheProgress(state: LibraryV2ImportState): string {
   const cache = state.artwork_cache;
   if (!Number.isFinite(cache.total) || cache.total <= 0) {
-    return 'Library ready to browse · Caching artwork in the background…';
+    return i18nT('library.page.artworkCacheProgress.caching', {
+      defaultValue: 'Library ready to browse · Caching artwork in the background…',
+    });
   }
   const total = Math.max(0, Math.round(cache.total));
   const current = Math.min(total, Math.max(0, Math.round(cache.current)));
   const percent = clampPercent((current / total) * 100);
-  return `Library ready to browse · Caching artwork in the background · ${current}/${total} · ${percent}%`;
+  return i18nT('library.page.artworkCacheProgress.cachingWithProgress', {
+    defaultValue:
+      'Library ready to browse · Caching artwork in the background · {{current}}/{{total}} · {{percent}}%',
+    current,
+    total,
+    percent,
+  });
 }
 
 /** F-13 global Automatic Search action. Upgrade candidates must be mirrored first,
@@ -16380,6 +19902,7 @@ export function describeLibraryV2ArtworkCacheProgress(state: LibraryV2ImportStat
 /** the global Automatic Search run, shared by its button and the header's
  *  More menu (#1909), so both show the same progress line. */
 function useGlobalAutomaticSearch() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const [busy, setBusy] = useState(false);
@@ -16388,23 +19911,42 @@ function useGlobalAutomaticSearch() {
   async function run() {
     if (!canWrite) return;
     setBusy(true);
-    setMessage('Finding missing tracks and quality upgrades…');
+    setMessage(
+      t('library.page.automaticSearch.finding', {
+        defaultValue: 'Finding missing tracks and quality upgrades…',
+      }),
+    );
     let upgradesQueued = false;
     try {
       const jobId = await startLibraryV2UpgradeScan();
       const error = await awaitBulkJob(queryClient, jobId);
       if (error) throw new Error(error);
       upgradesQueued = true;
-      setMessage('Upgrades queued · starting Wishlist processing…');
+      setMessage(
+        t('library.page.automaticSearch.upgradesQueued', {
+          defaultValue: 'Upgrades queued · starting Wishlist processing…',
+        }),
+      );
       await processWishlist();
       setMessage(
-        'Missing tracks and quality upgrades are queued; Wishlist processing has started.',
+        t('library.page.automaticSearch.queued', {
+          defaultValue:
+            'Missing tracks and quality upgrades are queued; Wishlist processing has started.',
+        }),
       );
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
     } catch (e) {
-      const detail = e instanceof Error ? e.message : 'Automatic Search failed';
+      const detail =
+        e instanceof Error
+          ? e.message
+          : t('library.page.automaticSearch.failed', { defaultValue: 'Automatic Search failed' });
       setMessage(
-        upgradesQueued ? `Upgrades queued, but Wishlist processing failed: ${detail}` : detail,
+        upgradesQueued
+          ? t('library.page.automaticSearch.upgradesQueuedFailed', {
+              defaultValue: 'Upgrades queued, but Wishlist processing failed: {{detail}}',
+              detail,
+            })
+          : detail,
       );
     } finally {
       setBusy(false);
@@ -16415,6 +19957,7 @@ function useGlobalAutomaticSearch() {
 }
 
 export function GlobalAutomaticSearchButton() {
+  const { t } = useTranslation();
   const { canWrite, busy, message, run } = useGlobalAutomaticSearch();
   // the library-wide search is the admin's: a member never sees it (#2173)
   if (!canWrite) return null;
@@ -16425,11 +19968,14 @@ export function GlobalAutomaticSearchButton() {
         className={`${styles.btnGhost} ${styles.automaticSearchButton}`}
         data-requires-write=""
         disabled={busy || !canWrite}
-        title="Search every missing Wishlist track and every file below its quality-profile cutoff"
+        title={t('library.page.automaticSearch.title', {
+          defaultValue:
+            'Search every missing Wishlist track and every file below its quality-profile cutoff',
+        })}
         onClick={() => void run()}
       >
         <SvgIcon name="automatic" />
-        Automatic Search
+        {t('library.page.automaticSearch.label', { defaultValue: 'Automatic Search' })}
       </button>
       {message ? (
         <span className={styles.automaticSearchMessage} role="status">
@@ -16444,6 +19990,7 @@ export function GlobalAutomaticSearchButton() {
  *  open your library for; the three library-wide jobs live here with a line
  *  each, instead of four equal buttons a new user had to decode. */
 export function LibraryMoreMenu() {
+  const { t } = useTranslation();
   const search = useGlobalAutomaticSearch();
   // Watch All adds to the caller's own watchlist: anyone who may wish, not
   // only the admin (a household member watches in the shared library)
@@ -16467,15 +20014,21 @@ export function LibraryMoreMenu() {
           <button
             type="button"
             className={`${styles.btnGhost} ${styles.automaticSearchButton} library-more-btn`}
-            aria-label="More library actions"
+            aria-label={t('library.page.libraryMoreMenu.actionsAria', {
+              defaultValue: 'More library actions',
+            })}
             title={
               search.canWrite
-                ? 'Automatic Search, Watch All, Export and file tag values'
-                : 'Watch All and Export'
+                ? t('library.page.libraryMoreMenu.actionsTitleAdmin', {
+                    defaultValue: 'Automatic Search, Watch All, Export and file tag values',
+                  })
+                : t('library.page.libraryMoreMenu.actionsTitle', {
+                    defaultValue: 'Watch All and Export',
+                  })
             }
             {...props}
           >
-            More
+            {t('library.page.libraryMoreMenu.more', { defaultValue: 'More' })}
             <svg
               viewBox="0 0 24 24"
               width="14"
@@ -16499,12 +20052,16 @@ export function LibraryMoreMenu() {
                   key: 'automatic-search',
                   label: item(
                     'automatic-search',
-                    'Automatic Search',
-                    'Find missing tracks and better copies of what you have.',
+                    t('library.page.automaticSearch.label', { defaultValue: 'Automatic Search' }),
+                    t('library.page.automaticSearch.menuDesc', {
+                      defaultValue: 'Find missing tracks and better copies of what you have.',
+                    }),
                   ),
                   disabled: search.busy,
-                  title:
-                    'Search every missing Wishlist track and every file below its quality-profile cutoff',
+                  title: t('library.page.automaticSearch.title', {
+                    defaultValue:
+                      'Search every missing Wishlist track and every file below its quality-profile cutoff',
+                  }),
                   onSelect: () => void search.run(),
                 },
               ]
@@ -16515,8 +20072,10 @@ export function LibraryMoreMenu() {
                   key: 'watch-all',
                   label: item(
                     'watch-all',
-                    'Watch All',
-                    'Add every artist in your library to your Watchlist.',
+                    t('library.page.libraryMoreMenu.watchAll', { defaultValue: 'Watch All' }),
+                    t('library.page.libraryMoreMenu.watchAllDesc', {
+                      defaultValue: 'Add every artist in your library to your Watchlist.',
+                    }),
                   ),
                   onSelect: () => setWatching(true),
                 },
@@ -16524,7 +20083,13 @@ export function LibraryMoreMenu() {
             : []),
           {
             key: 'export',
-            label: item('export', 'Export artists', 'Save your artist list as JSON, CSV or text.'),
+            label: item(
+              'export',
+              t('library.page.libraryMoreMenu.exportArtists', { defaultValue: 'Export artists' }),
+              t('library.page.libraryMoreMenu.exportArtistsDesc', {
+                defaultValue: 'Save your artist list as JSON, CSV or text.',
+              }),
+            ),
             onSelect: () => setExporting(true),
           },
           {
@@ -16533,8 +20098,12 @@ export function LibraryMoreMenu() {
             key: 'release-file-tags',
             label: item(
               'release-file-tags',
-              'Release file tag values',
-              'Let metadata sources and repairs update what Use File Tags saved.',
+              t('library.page.libraryMoreMenu.releaseFileTagValues', {
+                defaultValue: 'Release file tag values',
+              }),
+              t('library.page.libraryMoreMenu.releaseFileTagValuesDesc', {
+                defaultValue: 'Let metadata sources and repairs update what Use File Tags saved.',
+              }),
             ),
             disabled: !search.canWrite,
             onSelect: () => void releaseLibraryFileTagValues(moreQueryClient),
@@ -16563,6 +20132,7 @@ export function LibraryMoreMenu() {
  * gets the call to action.
  */
 export function LibraryEmptyState({ pollIntervalMs = 1000 }: { pollIntervalMs?: number }) {
+  const { t } = useTranslation();
   const importQuery = useQuery(libraryV2ImportStatusQueryOptions(pollIntervalMs));
   const bootstrap = importQuery.data?.bootstrap;
   const migrating = bootstrap?.status === 'running';
@@ -16574,10 +20144,16 @@ export function LibraryEmptyState({ pollIntervalMs = 1000 }: { pollIntervalMs?: 
   if (importQuery.data?.has_legacy_source === false && !migrating) {
     return (
       <div className={styles.emptyState}>
-        <h2>Your library is empty</h2>
+        <h2>
+          {t('library.page.libraryEmptyState.emptyTitle', {
+            defaultValue: 'Your library is empty',
+          })}
+        </h2>
         <p>
-          Find music in Search and download it, or bring in files you already have from the Import
-          page. Both show up here.
+          {t('library.page.libraryEmptyState.emptyBody', {
+            defaultValue:
+              'Find music in Search and download it, or bring in files you already have from the Import page. Both show up here.',
+          })}
         </p>
         <span className={styles.importWrap}>
           <button
@@ -16585,14 +20161,14 @@ export function LibraryEmptyState({ pollIntervalMs = 1000 }: { pollIntervalMs?: 
             className={styles.btnPrimary}
             onClick={() => void window.navigateToPage?.('search')}
           >
-            Open Search
+            {t('library.page.libraryEmptyState.openSearch', { defaultValue: 'Open Search' })}
           </button>
           <button
             type="button"
             className={styles.btnGhost}
             onClick={() => void window.navigateToPage?.('import')}
           >
-            Open Import
+            {t('library.page.libraryEmptyState.openImport', { defaultValue: 'Open Import' })}
           </button>
         </span>
       </div>
@@ -16603,19 +20179,31 @@ export function LibraryEmptyState({ pollIntervalMs = 1000 }: { pollIntervalMs?: 
     <div className={styles.emptyState}>
       <h2>
         {migrating
-          ? 'Migrating your library…'
+          ? t('library.page.libraryEmptyState.migratingTitle', {
+              defaultValue: 'Migrating your library…',
+            })
           : failed
-            ? 'Your library could not be migrated'
-            : 'Your library is empty'}
+            ? t('library.page.libraryEmptyState.failedTitle', {
+                defaultValue: 'Your library could not be migrated',
+              })
+            : t('library.page.libraryEmptyState.emptyTitle', {
+                defaultValue: 'Your library is empty',
+              })}
       </h2>
       <p>
         {migrating
-          ? 'This runs by itself and continues where it left off after a restart. ' +
-            'Artists appear here as they are migrated.'
+          ? t('library.page.libraryEmptyState.migratingBody', {
+              defaultValue:
+                'This runs by itself and continues where it left off after a restart. Artists appear here as they are migrated.',
+            })
           : failed
-            ? 'It retries on its own, and continues from where it stopped rather ' +
-              'than starting over. You can also start it here.'
-            : 'Import your existing library to populate the manager.'}
+            ? t('library.page.libraryEmptyState.failedBody', {
+                defaultValue:
+                  'It retries on its own, and continues from where it stopped rather than starting over. You can also start it here.',
+              })
+            : t('library.page.libraryEmptyState.defaultBody', {
+                defaultValue: 'Import your existing library to populate the manager.',
+              })}
       </p>
       <ImportButton hasArtists={false} prominent />
     </div>
@@ -16631,6 +20219,7 @@ export function ImportButton({
   prominent?: boolean;
   pollIntervalMs?: number;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const importQuery = useQuery(libraryV2ImportStatusQueryOptions(pollIntervalMs));
@@ -16644,7 +20233,12 @@ export function ImportButton({
   const [canForce, setCanForce] = useState(false);
   const startImport = useMutation({
     mutationFn: ({ force }: { force: boolean } = { force: false }) => {
-      if (!canWrite) throw new Error('Library changes require the admin profile');
+      if (!canWrite)
+        throw new Error(
+          t('library.page.errors.adminProfile', {
+            defaultValue: 'Library changes require the admin profile',
+          }),
+        );
       return startLibraryV2Import(false, force);
     },
     onMutate: () => setMessage(null),
@@ -16657,7 +20251,12 @@ export function ImportButton({
     },
     onError: (error) => {
       setCanForce(isLibraryV2ImportAlreadyCompleted(error));
-      setMessage(mutationErrorMessage(error, 'Import failed'));
+      setMessage(
+        mutationErrorMessage(
+          error,
+          t('library.page.importButton.importFailed', { defaultValue: 'Import failed' }),
+        ),
+      );
     },
   });
 
@@ -16688,7 +20287,14 @@ export function ImportButton({
     if (!observedRunning.current) return;
     observedRunning.current = false;
     if (importState.error || importState.stage === 'failed') {
-      setMessage(`Failed: ${importState.error || 'Import failed'}`);
+      setMessage(
+        t('library.page.importButton.failedWithError', {
+          defaultValue: 'Failed: {{error}}',
+          error:
+            importState.error ||
+            t('library.page.importButton.importFailed', { defaultValue: 'Import failed' }),
+        }),
+      );
       return;
     }
     if (importState.bootstrap?.status === 'failed') {
@@ -16704,13 +20310,13 @@ export function ImportButton({
   const statusMessage = running
     ? describeLibraryV2ImportProgress(importState)
     : startImport.isPending
-      ? 'Starting import…'
+      ? t('library.page.importButton.startingImport', { defaultValue: 'Starting import…' })
       : migration
         ? migration.text
         : artworkRunning && importState
           ? `${message ? `${message} ` : ''}${describeLibraryV2ArtworkCacheProgress(importState)}`
           : importState?.artwork_cache?.error
-            ? `${message ? `${message} ` : 'Library ready to browse. '}Artwork caching failed; covers will load on demand.`
+            ? `${message ? `${message} ` : `${t('library.page.importButton.libraryReady', { defaultValue: 'Library ready to browse.' })} `}${t('library.page.importButton.artworkFailed', { defaultValue: 'Artwork caching failed; covers will load on demand.' })}`
             : message;
   const progress =
     running && importState.total > 0
@@ -16745,12 +20351,24 @@ export function ImportButton({
           className={prominent ? styles.btnPrimary : styles.btnGhost}
           data-requires-write=""
           disabled={busy || artworkRunning || !canWrite}
-          title={migrating ? 'Your library is being migrated in the background' : undefined}
+          title={
+            migrating
+              ? t('library.page.importButton.migratingTitle', {
+                  defaultValue: 'Your library is being migrated in the background',
+                })
+              : undefined
+          }
           onClick={() => {
             if (canWrite) startImport.mutate({ force: false });
           }}
         >
-          {migrating ? 'Migrating…' : busy ? 'Importing…' : failed ? 'Retry now' : 'Import library'}
+          {migrating
+            ? t('library.page.importButton.migrating', { defaultValue: 'Migrating…' })
+            : busy
+              ? t('library.page.importButton.importing', { defaultValue: 'Importing…' })
+              : failed
+                ? t('library.page.importButton.retryNow', { defaultValue: 'Retry now' })
+                : t('library.page.importButton.importLibrary', { defaultValue: 'Import library' })}
         </button>
       ) : null}
       {canForce && !hideImportAction ? (
@@ -16759,12 +20377,15 @@ export function ImportButton({
           className={styles.btnGhost}
           data-requires-write=""
           disabled={busy || artworkRunning || !canWrite}
-          title="Runs the migration again over the existing catalogue. A re-run only fills gaps; it never overwrites what the library has learned since."
+          title={t('library.page.importButton.forceTitle', {
+            defaultValue:
+              'Runs the migration again over the existing catalogue. A re-run only fills gaps; it never overwrites what the library has learned since.',
+          })}
           onClick={() => {
             if (canWrite) startImport.mutate({ force: true });
           }}
         >
-          Import anyway
+          {t('library.page.importButton.importAnyway', { defaultValue: 'Import anyway' })}
         </button>
       ) : null}
       {statusMessage ? (
@@ -16779,7 +20400,11 @@ export function ImportButton({
             />
           ) : null}
           {(running || artworkRunning) && importQuery.isError ? (
-            <span className={styles.importPollError}>Status unavailable; retrying…</span>
+            <span className={styles.importPollError}>
+              {t('library.page.importButton.statusUnavailable', {
+                defaultValue: 'Status unavailable; retrying…',
+              })}
+            </span>
           ) : null}
         </span>
       ) : null}

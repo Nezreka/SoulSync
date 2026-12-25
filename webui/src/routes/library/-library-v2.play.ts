@@ -22,6 +22,8 @@
 
 import type { UserPlaylistTrack } from '@/features/playlists/user-playlists';
 
+import { t as i18nT } from '@/i18n';
+
 import type { LibraryV2ArtistPlaybackFile } from './-library-v2.api';
 import type { LibraryV2AlbumDetail, LibraryV2Track } from './-library-v2.types';
 
@@ -84,7 +86,8 @@ export function albumQueueRows(
     .sort(byPosition)
     .map((track) => {
       const credit = primaryArtist(track);
-      const title = track.title || 'Unknown Track';
+      const title =
+        track.title || i18nT('library.play.unknownTrack', { defaultValue: 'Unknown Track' });
       const file = isPlayable(track.file) ? track.file : null;
       return {
         id: track.server_track_id ?? track.legacy_track_id ?? null,
@@ -97,7 +100,7 @@ export function albumQueueRows(
         title,
         name: title,
         artist: credit?.name || fallbackArtistName,
-        album: album.title || 'Unknown Album',
+        album: album.title || i18nT('library.play.unknownAlbum', { defaultValue: 'Unknown Album' }),
         file_path: file?.path ?? '',
         is_library: Boolean(file),
         image_url: album.image_url ?? null,
@@ -141,7 +144,8 @@ export function artistQueueRows(
   return [...perTrack.values()]
     .sort((a, b) => a.album_id - b.album_id || byPosition(a, b))
     .map((file) => {
-      const title = file.track_title || 'Unknown Track';
+      const title =
+        file.track_title || i18nT('library.play.unknownTrack', { defaultValue: 'Unknown Track' });
       return {
         // The flat file list carries no server/legacy id — a v2 id must never
         // be sent as one, so this stays null and the typed id below addresses
@@ -155,7 +159,8 @@ export function artistQueueRows(
         title,
         name: title,
         artist: file.artist_name || artistName,
-        album: file.album_title || 'Unknown Album',
+        album:
+          file.album_title || i18nT('library.play.unknownAlbum', { defaultValue: 'Unknown Album' }),
         file_path: file.path,
         is_library: isPlayable(file),
         image_url: file.album_image_url ?? null,
@@ -176,7 +181,11 @@ export function queueableRows(rows: PlayQueueRow[]): PlayQueueRow[] {
   const left = rows.length - onDisk.length;
   if (left && onDisk.length) {
     window.showToast?.(
-      `${left} missing track${left === 1 ? '' : 's'} left out: queue auto-download is off`,
+      i18nT('library.play.missingLeftOut', {
+        count: left,
+        defaultValue_one: '{{count}} missing track left out: queue auto-download is off',
+        defaultValue_other: '{{count}} missing tracks left out: queue auto-download is off',
+      }),
       'info',
     );
   }

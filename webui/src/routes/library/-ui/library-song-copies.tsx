@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import type { LibrarySong } from '../-library-v2.songs';
 
@@ -37,6 +38,7 @@ export function SongCopiesDialog({
   /** after copies were removed */
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const query = useQuery({
     queryKey: ['library', 'song-copies', String(song.id)],
     queryFn: () => fetchSongCopies(song.id),
@@ -66,10 +68,31 @@ export function SongCopiesDialog({
     }
     window.showToast?.(
       failed
-        ? `Removed ${others.length - failed} of ${others.length} copies; ${failed} couldn't be${
-            reason ? ` (${reason})` : ''
-          }`
-        : `Kept the ${keep.album_title || 'chosen'} copy, removed ${others.length}`,
+        ? reason
+          ? t('library.songCopies.removedSomeReason', {
+              defaultValue:
+                "Removed {{done}} of {{total}} copies; {{failed}} couldn't be ({{reason}})",
+              done: others.length - failed,
+              total: others.length,
+              failed,
+              reason,
+            })
+          : t('library.songCopies.removedSome', {
+              defaultValue: "Removed {{done}} of {{total}} copies; {{failed}} couldn't be",
+              done: others.length - failed,
+              total: others.length,
+              failed,
+            })
+        : keep.album_title
+          ? t('library.songCopies.keptCopy', {
+              defaultValue: 'Kept the {{album}} copy, removed {{removed}}',
+              album: keep.album_title,
+              removed: others.length,
+            })
+          : t('library.songCopies.keptChosenCopy', {
+              defaultValue: 'Kept the chosen copy, removed {{removed}}',
+              removed: others.length,
+            }),
       failed ? 'warning' : 'success',
     );
     onChanged();
@@ -85,23 +108,39 @@ export function SongCopiesDialog({
         }}
         viewportClassName="modal-overlay"
         className={styles.copiesDialog}
-        aria-label={`Copies of ${song.title}`}
+        aria-label={t('library.songCopies.dialogAria', {
+          defaultValue: 'Copies of {{title}}',
+          title: song.title,
+        })}
       >
         <header className={styles.copiesHead}>
           <div>
             <h3>
-              {copies.length || song.copies} copies of {song.title}
+              {t('library.songCopies.copiesOf', {
+                defaultValue: '{{count}} copies of {{title}}',
+                count: copies.length || song.copies,
+                title: song.title,
+              })}
             </h3>
             <p>{song.artist_name}</p>
           </div>
-          <button type="button" className={styles.iconBtn} aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            className={styles.iconBtn}
+            aria-label={t('common.action.close', { defaultValue: 'Close' })}
+            onClick={onClose}
+          >
             ×
           </button>
         </header>
         {query.isPending ? (
-          <p className={styles.copiesNote}>Loading the copies…</p>
+          <p className={styles.copiesNote}>
+            {t('library.songCopies.loading', { defaultValue: 'Loading the copies…' })}
+          </p>
         ) : query.isError ? (
-          <p className={styles.copiesNote}>Couldn&apos;t load the copies.</p>
+          <p className={styles.copiesNote}>
+            {t('library.songCopies.loadFailed', { defaultValue: "Couldn't load the copies." })}
+          </p>
         ) : (
           <ul className={styles.copiesList}>
             {copies.map((copy, index) => (
@@ -111,15 +150,18 @@ export function SongCopiesDialog({
                 </span>
                 <div className={styles.copyText}>
                   <div className={styles.copyAlbum}>
-                    {copy.album_title || 'Unknown album'}
+                    {copy.album_title ||
+                      t('library.songCopies.unknownAlbum', { defaultValue: 'Unknown album' })}
                     {copy.year ? <span className={styles.dot}>·</span> : null}
                     {copy.year ?? ''}
                     {index === 0 && copies.length > 1 ? (
                       <span
                         className={styles.best}
-                        title="Lossless before lossy, then the higher bitrate"
+                        title={t('library.songCopies.bestFileHint', {
+                          defaultValue: 'Lossless before lossy, then the higher bitrate',
+                        })}
                       >
-                        Best file
+                        {t('library.songCopies.bestFile', { defaultValue: 'Best file' })}
                       </span>
                     ) : null}
                   </div>
@@ -141,7 +183,7 @@ export function SongCopiesDialog({
                     disabled={!copy.file_path}
                     onClick={() => void window.playTrackList?.([songQueueTrack(copy)], song.title)}
                   >
-                    ▶ Play
+                    {t('library.songCopies.play', { defaultValue: '▶ Play' })}
                   </button>
                   {isAdmin && copies.length > 1 ? (
                     <button
@@ -149,7 +191,7 @@ export function SongCopiesDialog({
                       className={styles.barBtn}
                       onClick={() => setKeeping(copy)}
                     >
-                      Keep this one
+                      {t('library.songCopies.keepThisOne', { defaultValue: 'Keep this one' })}
                     </button>
                   ) : null}
                 </div>
@@ -162,11 +204,28 @@ export function SongCopiesDialog({
         <SmartDeleteDialog
           copy={{
             ...TRACK_DELETE_COPY,
-            title: `Keep the ${keeping.album_title || 'chosen'} copy`,
-            noun: copies.length - 1 === 1 ? 'other copy' : `${copies.length - 1} other copies`,
-            keepDesc: 'Remove the other copies from the library. Their files stay on disk.',
-            deleteTitle: 'Delete Their Files Too',
-            deleteDesc: 'Remove the other copies and delete their audio files from disk.',
+            title: keeping.album_title
+              ? t('library.songCopies.keepDialogTitle', {
+                  defaultValue: 'Keep the {{album}} copy',
+                  album: keeping.album_title,
+                })
+              : t('library.songCopies.keepDialogChosenTitle', {
+                  defaultValue: 'Keep the chosen copy',
+                }),
+            noun: t('library.songCopies.otherCopies', {
+              count: copies.length - 1,
+              defaultValue_one: 'other copy',
+              defaultValue_other: '{{count}} other copies',
+            }),
+            keepDesc: t('library.songCopies.keepDesc', {
+              defaultValue: 'Remove the other copies from the library. Their files stay on disk.',
+            }),
+            deleteTitle: t('library.songCopies.deleteTitle', {
+              defaultValue: 'Delete Their Files Too',
+            }),
+            deleteDesc: t('library.songCopies.deleteDesc', {
+              defaultValue: 'Remove the other copies and delete their audio files from disk.',
+            }),
           }}
           onChoose={(choice) => void keepOnly(keeping, choice)}
           onClose={() => setKeeping(null)}

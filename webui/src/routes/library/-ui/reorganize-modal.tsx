@@ -2,6 +2,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { HTTPError } from 'ky';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type {
   LibraryV2ReorganizeQueueItem,
   LibraryV2ReorganizeTrackPreview,
@@ -78,9 +80,16 @@ function releaseFiles(album: { tracks_present: number; own_files_present?: numbe
 
 /** Compact status line for a polled queue item — queued/running/done/failed. */
 function ReorganizeQueueStatusLine({ item }: { item: LibraryV2ReorganizeQueueItem | null }) {
+  const { t } = useTranslation();
   if (!item) return null;
   if (item.status === 'queued') {
-    return <div className={styles.inlineLoading}>Waiting in the rename / organize queue…</div>;
+    return (
+      <div className={styles.inlineLoading}>
+        {t('library.reorganize.queueWaiting', {
+          defaultValue: 'Waiting in the rename / organize queue…',
+        })}
+      </div>
+    );
   }
   if (item.status === 'running') {
     const total = item.progressTotal || 0;
@@ -88,7 +97,8 @@ function ReorganizeQueueStatusLine({ item }: { item: LibraryV2ReorganizeQueueIte
     const pct = total > 0 ? Math.round((done / total) * 100) : 0;
     return (
       <div className={styles.inlineLoading}>
-        Renaming / organizing{total > 0 ? ` (${done}/${total} · ${pct}%)` : '…'}
+        {t('library.reorganize.renamingOrganizing', { defaultValue: 'Renaming / organizing' })}
+        {total > 0 ? ` (${done}/${total} · ${pct}%)` : '…'}
         {item.currentTrack ? ` — ${item.currentTrack}` : ''}
       </div>
     );
@@ -96,16 +106,26 @@ function ReorganizeQueueStatusLine({ item }: { item: LibraryV2ReorganizeQueueIte
   if (item.status === 'done') {
     return (
       <div className={`${styles.grabBanner} ${styles.grab_ok}`}>
-        Rename / Organize finished{item.resultStatus ? ` (${item.resultStatus})` : ''}.
+        {t('library.reorganize.finished', {
+          defaultValue: 'Rename / Organize finished{{status}}.',
+          status: item.resultStatus ? ` (${item.resultStatus})` : '',
+        })}
       </div>
     );
   }
   if (item.status === 'cancelled') {
-    return <div className={styles.searchError}>Rename / Organize cancelled.</div>;
+    return (
+      <div className={styles.searchError}>
+        {t('library.reorganize.cancelled', { defaultValue: 'Rename / Organize cancelled.' })}
+      </div>
+    );
   }
   return (
     <div className={styles.searchError}>
-      Rename / Organize failed{item.resultStatus ? ` (${item.resultStatus})` : ''}.
+      {t('library.reorganize.failed', {
+        defaultValue: 'Rename / Organize failed{{status}}.',
+        status: item.resultStatus ? ` (${item.resultStatus})` : '',
+      })}
     </div>
   );
 }
@@ -132,6 +152,7 @@ export function AlbumReorganizeModal({
     albums: Array<{ id: number; title: string }>;
   };
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -199,7 +220,17 @@ export function AlbumReorganizeModal({
       if (allReleases) {
         const result = await applyLibraryV2ArtistReorganizeAll(allReleases.artistId, {});
         setBulkResult(
-          `${result.enqueued} releases queued${result.alreadyQueued ? ` · ${result.alreadyQueued} already queued` : ''}.`,
+          t('library.reorganize.releasesQueued', {
+            count: result.enqueued,
+            extra: result.alreadyQueued
+              ? t('library.reorganize.alreadyQueuedSuffix', {
+                  defaultValue: ' · {{n}} already queued',
+                  n: result.alreadyQueued,
+                })
+              : '',
+            defaultValue_one: '{{count}} release queued{{extra}}.',
+            defaultValue_other: '{{count}} releases queued{{extra}}.',
+          }),
         );
         setWatchingBulk(result.enqueued > 0);
         await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
@@ -211,13 +242,18 @@ export function AlbumReorganizeModal({
       } else {
         setNotQueuedReason(
           result.reason === 'already_queued'
-            ? 'already queued'
-            : (result.reason ?? 'unknown reason'),
+            ? t('library.reorganize.alreadyQueued', { defaultValue: 'already queued' })
+            : (result.reason ??
+                t('library.reorganize.unknownReason', { defaultValue: 'unknown reason' })),
         );
       }
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Rename / Organize failed');
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : t('library.reorganize.failedShort', { defaultValue: 'Rename / Organize failed' }),
+      );
     } finally {
       setBusy(false);
     }
@@ -235,18 +271,39 @@ export function AlbumReorganizeModal({
 
   return (
     <LibraryToolDialog
-      title={`Preview Rename / Organize — ${albumTitle}`}
-      description="File and folder names follow your organization template. Tags are left alone."
+      title={t('library.reorganize.previewTitle', {
+        defaultValue: 'Preview Rename / Organize — {{album}}',
+        album: albumTitle,
+      })}
+      description={t('library.reorganize.description', {
+        defaultValue:
+          'File and folder names follow your organization template. Tags are left alone.',
+      })}
       onClose={onClose}
       footer={
         <div className={styles.modalActions}>
           {bulkAction}
           <span className={styles.modalActionsText}>
-            {moving.length} ready · {unchangedCount} unchanged
-            {blockedCount ? ` · ${blockedCount} skipped (see status)` : ''}
+            {t('library.reorganize.readyCount', {
+              defaultValue: '{{n}} ready',
+              n: moving.length,
+            })}{' '}
+            ·{' '}
+            {t('library.reorganize.unchangedCount', {
+              defaultValue: '{{n}} unchanged',
+              n: unchangedCount,
+            })}
+            {blockedCount
+              ? t('library.reorganize.skippedSuffix', {
+                  defaultValue: ' · {{n}} skipped (see status)',
+                  n: blockedCount,
+                })
+              : ''}
           </span>
           <button type="button" className={styles.btnGhost} onClick={onClose}>
-            {applied ? 'Close' : 'Cancel'}
+            {applied
+              ? t('common.action.close', { defaultValue: 'Close' })
+              : t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="button"
@@ -254,7 +311,12 @@ export function AlbumReorganizeModal({
             disabled={busy || moving.length === 0 || previewQuery.isError || applied}
             onClick={() => void apply()}
           >
-            {busy ? 'Queueing…' : `Rename / Organize (${moving.length})`}
+            {busy
+              ? t('library.reorganize.queueing', { defaultValue: 'Queueing…' })
+              : t('library.reorganize.renameOrganizeCount', {
+                  defaultValue: 'Rename / Organize ({{n}})',
+                  n: moving.length,
+                })}
           </button>
         </div>
       }
@@ -263,12 +325,20 @@ export function AlbumReorganizeModal({
         {releasePicker || (
           <span>
             {previewQuery.isLoading
-              ? 'Computing paths…'
+              ? t('library.reorganize.computingPaths', { defaultValue: 'Computing paths…' })
               : moving.length
-                ? `${moving.length} files will move`
+                ? t('library.reorganize.filesWillMove', {
+                    count: moving.length,
+                    defaultValue_one: '{{count}} file will move',
+                    defaultValue_other: '{{count}} files will move',
+                  })
                 : blockedCount
-                  ? 'No files ready — review the status column'
-                  : 'No path changes needed'}
+                  ? t('library.reorganize.noFilesReady', {
+                      defaultValue: 'No files ready — review the status column',
+                    })
+                  : t('library.reorganize.noPathChanges', {
+                      defaultValue: 'No path changes needed',
+                    })}
           </span>
         )}
         <label className={styles.checkOption}>
@@ -277,79 +347,120 @@ export function AlbumReorganizeModal({
             checked={showUnchanged}
             onChange={(e) => setShowUnchanged(e.target.checked)}
           />
-          Show unchanged
+          {t('library.reorganize.showUnchanged', { defaultValue: 'Show unchanged' })}
         </label>
       </div>
 
       {notQueuedReason ? (
-        <div className={styles.searchError}>Not queued ({notQueuedReason}).</div>
+        <div className={styles.searchError}>
+          {t('library.reorganize.notQueued', {
+            defaultValue: 'Not queued ({{reason}}).',
+            reason: notQueuedReason,
+          })}
+        </div>
       ) : null}
       {queueId ? <ReorganizeQueueStatusLine item={queueItem} /> : null}
       {bulkResult ? <div className={styles.grabBanner}>{bulkResult}</div> : null}
       {watchingBulk && bulkProgress ? (
         <div className={styles.previewQuiet}>
           {bulkProgress.running || bulkProgress.queued
-            ? `${bulkProgress.running ? 'Renaming / organizing' : 'Waiting'} · ${bulkProgress.queued} queued`
-            : 'No queued or running releases remain for this artist.'}
+            ? t('library.reorganize.bulkState', {
+                defaultValue: '{{state}} · {{queued}} queued',
+                state: bulkProgress.running
+                  ? t('library.reorganize.renamingOrganizing', {
+                      defaultValue: 'Renaming / organizing',
+                    })
+                  : t('library.reorganize.waiting', { defaultValue: 'Waiting' }),
+                queued: bulkProgress.queued,
+              })
+            : t('library.reorganize.noReleasesRemain', {
+                defaultValue: 'No queued or running releases remain for this artist.',
+              })}
         </div>
       ) : null}
       {error ? <div className={styles.searchError}>{error}</div> : null}
       {skippedReleases.length ? (
         <div className={styles.previewQuiet}>
-          Skipped{' '}
-          {skippedReleases.length === 1 ? 'a release' : `${skippedReleases.length} releases`} with
-          no files left to rename: {skippedReleases.join(', ')}
+          {t('library.reorganize.skippedReleases', {
+            count: skippedReleases.length,
+            names: skippedReleases.join(', '),
+            defaultValue_one: 'Skipped a release with no files left to rename: {{names}}',
+            defaultValue_other:
+              'Skipped {{count}} releases with no files left to rename: {{names}}',
+          })}
         </div>
       ) : null}
 
       <div className={styles.resultsWrap}>
         {previewQuery.isLoading ? (
-          <div className={styles.inlineLoading}>Computing preview…</div>
+          <div className={styles.inlineLoading}>
+            {t('library.reorganize.computingPreview', { defaultValue: 'Computing preview…' })}
+          </div>
         ) : previewQuery.isError ? (
           <div className={styles.searchError}>
-            {previewQuery.error instanceof Error ? previewQuery.error.message : 'Preview failed'}
+            {previewQuery.error instanceof Error
+              ? previewQuery.error.message
+              : t('library.reorganize.previewFailed', { defaultValue: 'Preview failed' })}
           </div>
         ) : tracks.length === 0 ? (
-          <div className={styles.inlineLoading}>No tracks found.</div>
+          <div className={styles.inlineLoading}>
+            {t('library.reorganize.noTracks', { defaultValue: 'No tracks found.' })}
+          </div>
         ) : (
           <table className={`${styles.trackTable} ${styles.reorganizeTable}`}>
             <thead>
               <tr>
                 <th className={styles.colNum}>#</th>
-                <th>Title</th>
-                <th>Current path</th>
-                <th>After rename / organize</th>
-                <th>Status</th>
+                <th>{t('library.reorganize.titleColumn', { defaultValue: 'Title' })}</th>
+                <th>{t('library.reorganize.currentPath', { defaultValue: 'Current path' })}</th>
+                <th>
+                  {t('library.reorganize.afterRename', {
+                    defaultValue: 'After rename / organize',
+                  })}
+                </th>
+                <th>{t('library.reorganize.status', { defaultValue: 'Status' })}</th>
               </tr>
             </thead>
             <tbody>
-              {visibleTracks.map((t, i) => (
-                <tr key={t.track_id ?? i}>
-                  <td className={styles.colNum}>{t.track_number ?? '—'}</td>
+              {visibleTracks.map((track, i) => (
+                <tr key={track.track_id ?? i}>
+                  <td className={styles.colNum}>{track.track_number ?? '—'}</td>
                   <td>
-                    {t.title || '—'}
-                    {t.release_title ? (
-                      <small className={styles.renameReleaseTitle}>{t.release_title}</small>
+                    {track.title || '—'}
+                    {track.release_title ? (
+                      <small className={styles.renameReleaseTitle}>{track.release_title}</small>
                     ) : null}
                   </td>
                   <td className={styles.pathComparison}>
                     <FilePathCellBody
-                      path={t.current_path_abs || t.current_path}
-                      display={t.current_path}
+                      path={track.current_path_abs || track.current_path}
+                      display={track.current_path}
                     />
                   </td>
                   <td className={styles.pathComparison}>
-                    <FilePathCellBody path={t.new_path_abs || t.new_path} display={t.new_path} />
+                    <FilePathCellBody
+                      path={track.new_path_abs || track.new_path}
+                      display={track.new_path}
+                    />
                   </td>
                   <td className={styles.qualityText}>
-                    {t.collision ? (
-                      <span className={styles.statusWarn}>Path conflict</span>
-                    ) : t.unchanged ? (
-                      <span className={styles.statusOk}>unchanged</span>
-                    ) : t.matched && (t.new_path_abs || t.new_path) ? (
-                      <span className={styles.statusWarn}>will move</span>
+                    {track.collision ? (
+                      <span className={styles.statusWarn}>
+                        {t('library.reorganize.pathConflict', { defaultValue: 'Path conflict' })}
+                      </span>
+                    ) : track.unchanged ? (
+                      <span className={styles.statusOk}>
+                        {t('library.reorganize.unchanged', { defaultValue: 'unchanged' })}
+                      </span>
+                    ) : track.matched && (track.new_path_abs || track.new_path) ? (
+                      <span className={styles.statusWarn}>
+                        {t('library.reorganize.willMove', { defaultValue: 'will move' })}
+                      </span>
                     ) : (
-                      <span className={styles.statusWarn}>{t.reason ?? 'not matched'}</span>
+                      <span className={styles.statusWarn}>
+                        {track.reason ??
+                          t('library.reorganize.notMatched', { defaultValue: 'not matched' })}
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -421,6 +532,7 @@ export function ArtistReorganizeAllModal({
    *  one. Without it the footer's Cancel is the only exit and closes. */
   onBack?: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -440,14 +552,26 @@ export function ArtistReorganizeAllModal({
     try {
       const r = await applyLibraryV2ArtistReorganizeAll(artistId, {});
       setResult(
-        `${r.enqueued} of ${r.totalAlbums} album(s) queued` +
-          (r.alreadyQueued ? ` (${r.alreadyQueued} already queued)` : '') +
-          '.',
+        t('library.reorganize.queuedSummary', {
+          defaultValue: '{{enqueued}} of {{total}} album(s) queued{{extra}}.',
+          enqueued: r.enqueued,
+          total: r.totalAlbums,
+          extra: r.alreadyQueued
+            ? t('library.reorganize.alreadyQueuedParen', {
+                defaultValue: ' ({{n}} already queued)',
+                n: r.alreadyQueued,
+              })
+            : '',
+        }),
       );
       if (r.enqueued > 0) setWatching(true);
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Rename / Organize failed');
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : t('library.reorganize.failedShort', { defaultValue: 'Rename / Organize failed' }),
+      );
     } finally {
       setBusy(false);
     }
@@ -455,8 +579,13 @@ export function ArtistReorganizeAllModal({
 
   return (
     <LibraryToolDialog
-      title={`Rename / Organize All — ${artistName}`}
-      description="Review individual releases, then queue the artist’s full library."
+      title={t('library.reorganize.renameAllTitle', {
+        defaultValue: 'Rename / Organize All — {{artist}}',
+        artist: artistName,
+      })}
+      description={t('library.reorganize.renameAllDescription', {
+        defaultValue: 'Review individual releases, then queue the artist’s full library.',
+      })}
       onClose={onClose}
       footer={
         <div className={styles.modalActions}>
@@ -469,7 +598,11 @@ export function ArtistReorganizeAllModal({
             className={styles.btnGhost}
             onClick={result || !onBack ? onClose : onBack}
           >
-            {result ? 'Close' : onBack ? 'Back' : 'Cancel'}
+            {result
+              ? t('common.action.close', { defaultValue: 'Close' })
+              : onBack
+                ? t('library.reorganize.back', { defaultValue: 'Back' })
+                : t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="button"
@@ -477,14 +610,20 @@ export function ArtistReorganizeAllModal({
             disabled={busy || Boolean(result)}
             onClick={() => void apply()}
           >
-            {busy ? 'Queueing…' : 'Rename / Organize All Releases'}
+            {busy
+              ? t('library.reorganize.queueing', { defaultValue: 'Queueing…' })
+              : t('library.reorganize.renameAllButton', {
+                  defaultValue: 'Rename / Organize All Releases',
+                })}
           </button>
         </div>
       }
     >
       <p className={styles.subtitle}>
-        Each release is queued individually. Preview a release below to review its proposed paths
-        before starting the full operation.
+        {t('library.reorganize.renameAllNote', {
+          defaultValue:
+            'Each release is queued individually. Preview a release below to review its proposed paths before starting the full operation.',
+        })}
       </p>
 
       {releasesWithFiles.length ? (
@@ -493,33 +632,55 @@ export function ArtistReorganizeAllModal({
             <div key={album.id} className={styles.reorganizeRelease}>
               <div>
                 <strong>{album.title}</strong>
-                <span className={styles.previewQuiet}>{releaseFiles(album)} tracks with files</span>
+                <span className={styles.previewQuiet}>
+                  {t('library.reorganize.tracksWithFiles', {
+                    count: releaseFiles(album),
+                    defaultValue_one: '{{count}} track with files',
+                    defaultValue_other: '{{count}} tracks with files',
+                  })}
+                </span>
               </div>
               <button
                 type="button"
                 className={styles.btnGhost}
                 onClick={() => setPreviewAlbum(album)}
               >
-                Preview paths
+                {t('library.reorganize.previewPaths', { defaultValue: 'Preview paths' })}
               </button>
             </div>
           ))}
         </div>
       ) : (
-        <p className={styles.previewQuiet}>No release previews available in this view.</p>
+        <p className={styles.previewQuiet}>
+          {t('library.reorganize.noPreviews', {
+            defaultValue: 'No release previews available in this view.',
+          })}
+        </p>
       )}
 
       {result ? <div className={`${styles.grabBanner} ${styles.grab_ok}`}>{result}</div> : null}
       {watching ? (
         progress && progress.queued === 0 && !progress.running ? (
           <div className={`${styles.grabBanner} ${styles.grab_ok}`}>
-            No queued or running releases remain for this artist.
+            {t('library.reorganize.noReleasesRemain', {
+              defaultValue: 'No queued or running releases remain for this artist.',
+            })}
           </div>
         ) : (
           <div className={styles.inlineLoading}>
             {progress
-              ? `${progress.running ? 'Renaming / organizing now' : 'Waiting in queue'} — ${progress.queued} more queued for this artist…`
-              : 'Checking queue…'}
+              ? t('library.reorganize.moreQueued', {
+                  defaultValue: '{{state}} — {{n}} more queued for this artist…',
+                  state: progress.running
+                    ? t('library.reorganize.renamingNow', {
+                        defaultValue: 'Renaming / organizing now',
+                      })
+                    : t('library.reorganize.waitingInQueue', {
+                        defaultValue: 'Waiting in queue',
+                      }),
+                  n: progress.queued,
+                })
+              : t('library.reorganize.checkingQueue', { defaultValue: 'Checking queue…' })}
           </div>
         )
       ) : null}
@@ -554,35 +715,62 @@ export function ArtistRenamePreviewModal({
   }>;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const releases = albums.filter((album) => releaseFiles(album) > 0);
   const [selectedId, setSelectedId] = useState('all');
   const selected = releases.find((album) => String(album.id) === selectedId);
   if (!releases.length)
     return (
-      <LibraryToolDialog title={`Preview Rename / Organize — ${artistName}`} onClose={onClose}>
-        <div className={styles.inlineLoading}>No releases with files to rename or organize.</div>
+      <LibraryToolDialog
+        title={t('library.reorganize.previewTitle', {
+          defaultValue: 'Preview Rename / Organize — {{album}}',
+          album: artistName,
+        })}
+        onClose={onClose}
+      >
+        <div className={styles.inlineLoading}>
+          {t('library.reorganize.noReleases', {
+            defaultValue: 'No releases with files to rename or organize.',
+          })}
+        </div>
       </LibraryToolDialog>
     );
   return (
     <AlbumReorganizeModal
       key={selectedId}
       albumId={selected?.id ?? releases[0]!.id}
-      albumTitle={selected?.title ?? `${artistName} · All releases`}
+      albumTitle={
+        selected?.title ??
+        t('library.reorganize.allReleasesTitle', {
+          defaultValue: '{{artist}} · All releases',
+          artist: artistName,
+        })
+      }
       allReleases={selected ? undefined : { artistId, artistName, albums: releases }}
       onClose={onClose}
       releasePicker={
         <label className={styles.checkOption}>
-          Scope
+          {t('library.reorganize.scope', { defaultValue: 'Scope' })}
           <select
             className={styles.select}
-            aria-label="Preview release"
+            aria-label={t('library.reorganize.previewRelease', { defaultValue: 'Preview release' })}
             value={selectedId}
             onChange={(e) => setSelectedId(e.target.value)}
           >
-            <option value="all">All releases · {releases.length} releases</option>
+            <option value="all">
+              {t('library.reorganize.allReleasesOption', {
+                count: releases.length,
+                defaultValue: 'All releases · {{count}} releases',
+              })}
+            </option>
             {releases.map((album) => (
               <option key={album.id} value={album.id}>
-                {album.title} · {releaseFiles(album)} {releaseFiles(album) === 1 ? 'file' : 'files'}
+                {album.title} ·{' '}
+                {t('library.reorganize.fileCount', {
+                  count: releaseFiles(album),
+                  defaultValue_one: '{{count}} file',
+                  defaultValue_other: '{{count}} files',
+                })}
               </option>
             ))}
           </select>

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { useMusicGet } from '@/platform/shell/download-rights';
 
 import {
@@ -27,6 +28,7 @@ export function AlbumUpgradeButton({
   albumId: number;
   albumTitle: string;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const search = useSearch({ strict: false }) as { artist?: number };
   const artistId = typeof search.artist === 'number' ? search.artist : null;
@@ -46,7 +48,7 @@ export function AlbumUpgradeButton({
     enabled: canUpgrade,
   });
   const tracks = (enhance.data?.tracks ?? []).filter(
-    (t) => artistId == null || t.album_id === albumId,
+    (track) => artistId == null || track.album_id === albumId,
   );
   if (!canUpgrade || tracks.length === 0) return null;
   return (
@@ -54,14 +56,19 @@ export function AlbumUpgradeButton({
       <button
         type="button"
         className={styles.btnGhost}
-        title="Files on this album below their quality profile — pick which to upgrade"
+        title={t('library.albumUpgrade.upgradeHint', {
+          defaultValue: 'Files on this album below their quality profile — pick which to upgrade',
+        })}
         disabled={busy}
         onClick={(e) => {
           e.stopPropagation();
           setOpen(true);
         }}
       >
-        Upgrade {tracks.length}
+        {t('library.albumUpgrade.upgradeCount', {
+          defaultValue: 'Upgrade {{n}}',
+          n: tracks.length,
+        })}
       </button>
       {open ? (
         <EnhanceQualityModal
@@ -80,13 +87,21 @@ export function AlbumUpgradeButton({
             void startLibraryV2Enhance('albums', albumId, trackIds, targetProfileId)
               .then(() => {
                 window.showToast?.(
-                  `Upgrading ${trackIds.length} track(s) on ${albumTitle}`,
+                  t('library.albumUpgrade.upgrading', {
+                    defaultValue: 'Upgrading {{n}} track(s) on {{album}}',
+                    n: trackIds.length,
+                    album: albumTitle,
+                  }),
                   'success',
                 );
                 void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
               })
               .catch((error: Error) =>
-                window.showToast?.(error.message || 'Upgrade failed', 'error'),
+                window.showToast?.(
+                  error.message ||
+                    t('library.albumUpgrade.upgradeFailed', { defaultValue: 'Upgrade failed' }),
+                  'error',
+                ),
               )
               .finally(() => setBusy(false));
           }}

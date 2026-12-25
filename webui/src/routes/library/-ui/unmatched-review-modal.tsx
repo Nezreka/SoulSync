@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useAccessibleModal } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import type { LibrarySong } from '../-library-v2.songs';
 
@@ -88,10 +89,22 @@ function releaseLine(candidate: LibraryV2UnmatchedCandidate): string {
 }
 
 function Confidence({ value }: { value: number }) {
+  const { t } = useTranslation();
   const tone = value >= CONFIDENT ? styles.sure : value >= 0.6 ? styles.likely : styles.unsure;
-  const word = value >= CONFIDENT ? 'Strong match' : value >= 0.6 ? 'Likely' : 'Weak match';
+  const word =
+    value >= CONFIDENT
+      ? t('library.unmatched.strongMatch', { defaultValue: 'Strong match' })
+      : value >= 0.6
+        ? t('library.unmatched.likely', { defaultValue: 'Likely' })
+        : t('library.unmatched.weakMatch', { defaultValue: 'Weak match' });
   return (
-    <span className={`${styles.confidence} ${tone}`} title={`${Math.round(value * 100)}% sure`}>
+    <span
+      className={`${styles.confidence} ${tone}`}
+      title={t('library.unmatched.sure', {
+        defaultValue: '{{percent}}% sure',
+        percent: Math.round(value * 100),
+      })}
+    >
       <span className={styles.dot} aria-hidden="true" />
       {word}
     </span>
@@ -132,6 +145,7 @@ function UnmatchedRow({
   onSearch: () => void;
   onRetry: (retryId: number) => void;
 }) {
+  const { t } = useTranslation();
   const [more, setMore] = useState(false);
   const [fileAnyway, setFileAnyway] = useState(false);
 
@@ -145,21 +159,32 @@ function UnmatchedRow({
           <i />
           <i />
         </span>
-        Listening to the file and looking it up…
+        {t('library.unmatched.listening', {
+          defaultValue: 'Listening to the file and looking it up…',
+        })}
       </div>
     );
   } else if (state.kind === 'filing') {
     panel = (
       <div className={`${styles.panel} ${styles.filing}`} aria-live="polite">
-        <span aria-hidden="true">✓</span> Filing under {state.album}. It leaves this list after the
-        next import pass.
+        <span aria-hidden="true">✓</span>{' '}
+        {t('library.unmatched.filingUnder', {
+          defaultValue: 'Filing under {{album}}. It leaves this list after the next import pass.',
+          album: state.album,
+        })}
       </div>
     );
   } else if (state.kind === 'stuck') {
     panel = (
       <div className={`${styles.panel} ${styles.duplicate}`}>
         <p>
-          <strong>Couldn’t file it under {state.album}.</strong> {state.reason}
+          <strong>
+            {t('library.unmatched.couldntFileUnder', {
+              defaultValue: 'Couldn’t file it under {{album}}.',
+              album: state.album,
+            })}
+          </strong>{' '}
+          {state.reason}
         </p>
         <div className={styles.panelActions}>
           {state.retryId !== null ? (
@@ -169,7 +194,9 @@ function UnmatchedRow({
               disabled={busy}
               onClick={() => onRetry(state.retryId as number)}
             >
-              {busy ? 'Trying…' : 'Try again'}
+              {busy
+                ? t('library.unmatched.trying', { defaultValue: 'Trying…' })
+                : t('library.unmatched.tryAgain', { defaultValue: 'Try again' })}
             </button>
           ) : null}
         </div>
@@ -181,7 +208,7 @@ function UnmatchedRow({
         <p>{state.message}</p>
         <div className={styles.panelActions}>
           <button type="button" className={styles.secondary} onClick={onSearch}>
-            Search
+            {t('common.action.search', { defaultValue: 'Search' })}
           </button>
         </div>
       </div>
@@ -194,14 +221,24 @@ function UnmatchedRow({
       panel = (
         <div className={`${styles.panel} ${styles.duplicate}`}>
           <p>
-            <strong>You already have this.</strong> “{already.title}” on {already.album_title} by{' '}
-            {already.artist_name}
-            {result.method === 'fingerprint' ? ' sounds the same.' : ' is in the same folder.'}
+            <strong>
+              {t('library.unmatched.alreadyHave', { defaultValue: 'You already have this.' })}
+            </strong>{' '}
+            {t('library.unmatched.duplicateLine', {
+              defaultValue: '“{{title}}” on {{album}} by {{artist}}{{suffix}}',
+              title: already.title,
+              album: already.album_title,
+              artist: already.artist_name,
+              suffix:
+                result.method === 'fingerprint'
+                  ? t('library.unmatched.soundsTheSame', { defaultValue: ' sounds the same.' })
+                  : t('library.unmatched.sameFolder', { defaultValue: ' is in the same folder.' }),
+            })}
           </p>
           <div className={styles.panelActions}>
             {best ? (
               <button type="button" className={styles.ghost} onClick={() => setFileAnyway(true)}>
-                Keep both
+                {t('library.unmatched.keepBoth', { defaultValue: 'Keep both' })}
               </button>
             ) : null}
             <button
@@ -210,7 +247,9 @@ function UnmatchedRow({
               disabled={busy}
               onClick={() => onRemove(already)}
             >
-              {busy ? 'Removing…' : 'Remove duplicate'}
+              {busy
+                ? t('library.unmatched.removing', { defaultValue: 'Removing…' })
+                : t('library.unmatched.removeDuplicate', { defaultValue: 'Remove duplicate' })}
             </button>
           </div>
         </div>
@@ -227,7 +266,10 @@ function UnmatchedRow({
               </div>
               <div className={styles.matchRelease}>{releaseLine(best)}</div>
               {best.reasons.length ? (
-                <ul className={styles.reasons} aria-label="Why">
+                <ul
+                  className={styles.reasons}
+                  aria-label={t('library.unmatched.why', { defaultValue: 'Why' })}
+                >
                   {best.reasons.map((reason) => (
                     <li key={reason}>{reason}</li>
                   ))}
@@ -244,12 +286,16 @@ function UnmatchedRow({
                 onClick={() => setMore((value) => !value)}
               >
                 {more
-                  ? 'Fewer'
-                  : `${others.length} other ${others.length === 1 ? 'match' : 'matches'}`}
+                  ? t('library.unmatched.fewer', { defaultValue: 'Fewer' })
+                  : t('library.unmatched.otherMatches', {
+                      count: others.length,
+                      defaultValue_one: '{{count}} other match',
+                      defaultValue_other: '{{count}} other matches',
+                    })}
               </button>
             ) : null}
             <button type="button" className={styles.ghost} onClick={onSearch}>
-              Search
+              {t('common.action.search', { defaultValue: 'Search' })}
             </button>
             <button
               type="button"
@@ -257,7 +303,9 @@ function UnmatchedRow({
               disabled={busy}
               onClick={() => onAccept(best)}
             >
-              {busy ? 'Filing…' : 'Accept'}
+              {busy
+                ? t('library.unmatched.filing', { defaultValue: 'Filing…' })
+                : t('library.unmatched.accept', { defaultValue: 'Accept' })}
             </button>
           </div>
           {more ? (
@@ -276,7 +324,7 @@ function UnmatchedRow({
                     disabled={busy}
                     onClick={() => onAccept(candidate)}
                   >
-                    Use this
+                    {t('library.unmatched.useThis', { defaultValue: 'Use this' })}
                   </button>
                 </li>
               ))}
@@ -290,7 +338,7 @@ function UnmatchedRow({
           <p>{result.message}</p>
           <div className={styles.panelActions}>
             <button type="button" className={styles.secondary} onClick={onSearch}>
-              Search
+              {t('common.action.search', { defaultValue: 'Search' })}
             </button>
           </div>
         </div>
@@ -304,8 +352,11 @@ function UnmatchedRow({
         <button
           type="button"
           className={styles.play}
-          aria-label={`Play ${track.file_name}`}
-          title="Play"
+          aria-label={t('library.unmatched.playTrack', {
+            defaultValue: 'Play {{name}}',
+            name: track.file_name,
+          })}
+          title={t('library.unmatched.play', { defaultValue: 'Play' })}
           onClick={() => play(track)}
         >
           <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
@@ -334,6 +385,7 @@ export function UnmatchedReviewModal({
   /** the review steps aside for the search; the banner brings it back */
   onFindMatch: (track: LibraryV2UnmatchedTrack) => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   // while the background matcher works, its answers land in the list
   const query = useQuery({
@@ -417,7 +469,9 @@ export function UnmatchedReviewModal({
       return {
         kind: 'failed',
         message:
-          lookup.error instanceof Error ? lookup.error.message : 'Could not look this file up.',
+          lookup.error instanceof Error
+            ? lookup.error.message
+            : t('library.unmatched.lookUpFailed', { defaultValue: 'Could not look this file up.' }),
       };
     }
     return { kind: 'identifying' };
@@ -442,7 +496,12 @@ export function UnmatchedReviewModal({
       setFiled((previous) => ({ ...previous, [track.file_id]: candidate.album_name }));
       return true;
     } catch (error) {
-      window.showToast?.(error instanceof Error ? error.message : 'Could not file it', 'error');
+      window.showToast?.(
+        error instanceof Error
+          ? error.message
+          : t('library.unmatched.fileFailed', { defaultValue: 'Could not file it' }),
+        'error',
+      );
       return false;
     } finally {
       mark(track.file_id, false);
@@ -453,10 +512,20 @@ export function UnmatchedReviewModal({
     mark(track.file_id, true);
     try {
       await retryUnmatchedFiling(retryId);
-      window.showToast?.('Trying again. It updates after the import pass.', 'success');
+      window.showToast?.(
+        t('library.unmatched.tryingAgainToast', {
+          defaultValue: 'Trying again. It updates after the import pass.',
+        }),
+        'success',
+      );
       void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
     } catch (error) {
-      window.showToast?.(error instanceof Error ? error.message : 'Could not try again', 'error');
+      window.showToast?.(
+        error instanceof Error
+          ? error.message
+          : t('library.unmatched.tryAgainFailed', { defaultValue: 'Could not try again' }),
+        'error',
+      );
     } finally {
       mark(track.file_id, false);
     }
@@ -476,7 +545,11 @@ export function UnmatchedReviewModal({
     }
     if (done) {
       window.showToast?.(
-        `Filing ${done} ${done === 1 ? 'track' : 'tracks'}. They update after the next import pass.`,
+        t('library.unmatched.filingTracks', {
+          count: done,
+          defaultValue_one: 'Filing {{count}} track. They update after the next import pass.',
+          defaultValue_other: 'Filing {{count}} tracks. They update after the next import pass.',
+        }),
         'success',
       );
     }
@@ -487,9 +560,16 @@ export function UnmatchedReviewModal({
     already: { title: string; album_title: string },
   ) => {
     const ok = await window.showConfirmDialog?.({
-      title: 'Remove the duplicate?',
-      message: `“${track.file_name}” is deleted from disk. “${already.title}” on ${already.album_title} stays as it is.`,
-      confirmText: 'Delete duplicate',
+      title: t('library.unmatched.removeDuplicateTitle', {
+        defaultValue: 'Remove the duplicate?',
+      }),
+      message: t('library.unmatched.removeDuplicateMessage', {
+        defaultValue: '“{{file}}” is deleted from disk. “{{title}}” on {{album}} stays as it is.',
+        file: track.file_name,
+        title: already.title,
+        album: already.album_title,
+      }),
+      confirmText: t('library.unmatched.deleteDuplicate', { defaultValue: 'Delete duplicate' }),
       destructive: true,
     });
     if (!ok) return;
@@ -500,13 +580,17 @@ export function UnmatchedReviewModal({
         'delete_file',
       );
       window.showToast?.(
-        result.tone === 'success' ? 'Duplicate removed' : result.message,
+        result.tone === 'success'
+          ? t('library.unmatched.duplicateRemoved', { defaultValue: 'Duplicate removed' })
+          : result.message,
         result.tone,
       );
       void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
     } catch (error) {
       window.showToast?.(
-        error instanceof Error ? error.message : 'Could not remove the duplicate',
+        error instanceof Error
+          ? error.message
+          : t('library.unmatched.removeFailed', { defaultValue: 'Could not remove the duplicate' }),
         'error',
       );
     } finally {
@@ -533,13 +617,23 @@ export function UnmatchedReviewModal({
       >
         <header className={styles.head}>
           <div>
-            <h3 id="unmatched-review-title">Tracks without a match</h3>
+            <h3 id="unmatched-review-title">
+              {t('library.unmatched.title', { defaultValue: 'Tracks without a match' })}
+            </h3>
             <p>
               {query.isSuccess
                 ? open === 0
-                  ? 'Everything here is sorted.'
-                  : `${open} ${open === 1 ? 'file' : 'files'} SoulSync couldn’t place from the tags. Each one is fingerprinted and looked up.`
-                : 'SoulSync couldn’t place these from the tags.'}
+                  ? t('library.unmatched.allSorted', { defaultValue: 'Everything here is sorted.' })
+                  : t('library.unmatched.filesUnplaced', {
+                      count: open,
+                      defaultValue_one:
+                        '{{count}} file SoulSync couldn’t place from the tags. Each one is fingerprinted and looked up.',
+                      defaultValue_other:
+                        '{{count}} files SoulSync couldn’t place from the tags. Each one is fingerprinted and looked up.',
+                    })
+                : t('library.unmatched.couldntPlaceThese', {
+                    defaultValue: 'SoulSync couldn’t place these from the tags.',
+                  })}
             </p>
           </div>
           <div className={styles.headActions}>
@@ -550,10 +644,18 @@ export function UnmatchedReviewModal({
                 disabled={busy.size > 0}
                 onClick={() => void acceptAll()}
               >
-                Accept {confident.length} strong matches
+                {t('library.unmatched.acceptStrong', {
+                  defaultValue: 'Accept {{n}} strong matches',
+                  n: confident.length,
+                })}
               </button>
             ) : null}
-            <button type="button" className={styles.close} aria-label="Close" onClick={close}>
+            <button
+              type="button"
+              className={styles.close}
+              aria-label={t('common.action.close', { defaultValue: 'Close' })}
+              onClick={close}
+            >
               &times;
             </button>
           </div>
@@ -562,8 +664,11 @@ export function UnmatchedReviewModal({
         {matcher?.running && matcher.total > 0 ? (
           <div className={styles.progress} role="status">
             <span>
-              Matching in the background · {Math.min(matcher.done, matcher.total)} of{' '}
-              {matcher.total}
+              {t('library.unmatched.matchingBackground', {
+                defaultValue: 'Matching in the background · {{done}} of {{total}}',
+                done: Math.min(matcher.done, matcher.total),
+                total: matcher.total,
+              })}
             </span>
             <span className={styles.progressTrack} aria-hidden="true">
               <span
@@ -576,11 +681,21 @@ export function UnmatchedReviewModal({
 
         <div className={styles.body} aria-busy={query.isLoading || undefined}>
           {query.isLoading ? (
-            <p className={styles.state}>Looking at the files…</p>
+            <p className={styles.state}>
+              {t('library.unmatched.lookingAtFiles', { defaultValue: 'Looking at the files…' })}
+            </p>
           ) : query.isError ? (
-            <p className={styles.state}>Couldn’t load them. Try again in a moment.</p>
+            <p className={styles.state}>
+              {t('library.unmatched.loadFailed', {
+                defaultValue: 'Couldn’t load them. Try again in a moment.',
+              })}
+            </p>
           ) : tracks.length === 0 ? (
-            <p className={styles.state}>All matched. Nothing left to review.</p>
+            <p className={styles.state}>
+              {t('library.unmatched.allMatched', {
+                defaultValue: 'All matched. Nothing left to review.',
+              })}
+            </p>
           ) : (
             <ul className={styles.list}>
               {tracks.map((track, n) => (
@@ -593,7 +708,11 @@ export function UnmatchedReviewModal({
                     void accept(track, candidate).then((ok) => {
                       if (ok) {
                         window.showToast?.(
-                          `Filing under “${candidate.album_name}”. It updates after the next import pass.`,
+                          t('library.unmatched.filingUnderToast', {
+                            defaultValue:
+                              'Filing under “{{album}}”. It updates after the next import pass.',
+                            album: candidate.album_name,
+                          }),
                           'success',
                         );
                       }

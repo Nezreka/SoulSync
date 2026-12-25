@@ -5,6 +5,8 @@
  * with any of those ids is added.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface WatchAllArtist {
   id?: unknown;
   name: string;
@@ -69,7 +71,11 @@ export async function loadUnwatchedArtists(
     });
     const response = await fetch(`/api/library/artists?${params}`);
     const data = await response.json();
-    if (!data.success) throw new Error(data.error || 'Failed to load artists');
+    if (!data.success)
+      throw new Error(
+        data.error ||
+          i18nT('library.watchAll.loadFailed', { defaultValue: 'Failed to load artists' }),
+      );
     for (const artist of data.artists || []) {
       if (!hasWatchlistId(artist)) ineligible.push(artist);
       else {
@@ -95,7 +101,10 @@ export async function watchAllUnwatchedRequest(): Promise<WatchAllResult> {
     headers: { 'Content-Type': 'application/json' },
   });
   const data = await response.json();
-  if (!data.success) throw new Error(data.error || 'Failed to add artists');
+  if (!data.success)
+    throw new Error(
+      data.error || i18nT('library.watchAll.addFailed', { defaultValue: 'Failed to add artists' }),
+    );
   return {
     added: data.added || 0,
     skipped_already: data.skipped_already || 0,

@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type {
   LibraryV2AlbumMergeCandidate,
   LibraryV2AlbumVersion,
@@ -29,15 +31,38 @@ import { LibraryToolDialog } from './tool-dialog';
  * through the manual album match, after a preview and a confirm.
  */
 
-const trackCount = (n: number) => `${n} ${n === 1 ? 'track' : 'tracks'}`;
+const trackCount = (n: number) =>
+  i18nT('library.albumVersions.trackCount', {
+    count: n,
+    defaultValue_one: '{{count}} track',
+    defaultValue_other: '{{count}} tracks',
+  });
+
+const fileCount = (n: number) =>
+  i18nT('library.albumVersions.fileCount', {
+    count: n,
+    defaultValue_one: '{{count}} file',
+    defaultValue_other: '{{count}} files',
+  });
 
 /** "17 tracks · 2008 · US · CD · Arista Nashville · deluxe", with whose it is
  *  in front when it isn't this album's artist's (#2978) */
 export function versionFacts(v: LibraryV2AlbumVersion): string {
   return [
-    v.by ? `by ${v.by}` : null,
-    v.songs ? `has ${v.songs} of your songs` : null,
-    v.track_count ? trackCount(v.track_count) : 'track count unknown',
+    v.by
+      ? i18nT('library.albumVersions.factsBy', { defaultValue: 'by {{artist}}', artist: v.by })
+      : null,
+    v.songs
+      ? i18nT('library.albumVersions.factsSongs', {
+          defaultValue: 'has {{songs}} of your songs',
+          songs: v.songs,
+        })
+      : null,
+    v.track_count
+      ? trackCount(v.track_count)
+      : i18nT('library.albumVersions.trackCountUnknown', {
+          defaultValue: 'track count unknown',
+        }),
     v.date || (v.year ? String(v.year) : null),
     v.country,
     v.format,
@@ -52,14 +77,47 @@ export function versionFacts(v: LibraryV2AlbumVersion): string {
 /** What switching changes, in one line. */
 export function describeVersionPreview(p: LibraryV2AlbumVersionPreview): string {
   const before = p.track_count_before
-    ? `${trackCount(p.track_count_before)} now`
-    : 'tracklist unknown now';
-  const counts = `${before}, ${p.track_count_after} on this version.`;
-  if (!p.owned_count) return `${counts} You don't have files for this album yet.`;
+    ? i18nT('library.albumVersions.previewNow', {
+        defaultValue: '{{tracks}} now',
+        tracks: trackCount(p.track_count_before),
+      })
+    : i18nT('library.albumVersions.tracklistUnknownNow', {
+        defaultValue: 'tracklist unknown now',
+      });
+  const counts = i18nT('library.albumVersions.previewCounts', {
+    defaultValue: '{{before}}, {{after}} on this version.',
+    before,
+    after: p.track_count_after,
+  });
+  if (!p.owned_count)
+    return i18nT('library.albumVersions.previewNoFiles', {
+      defaultValue: "{{counts}} You don't have files for this album yet.",
+      counts,
+    });
   if (p.owned_count === 1)
-    return `${counts} Your file ${p.unmapped_count ? 'has no place on it' : 'has a place on it'}.`;
-  if (!p.unmapped_count) return `${counts} All ${p.owned_count} of your files have a place on it.`;
-  return `${counts} ${p.mapped_count} of your ${p.owned_count} files have a place on it, ${p.unmapped_count} don't.`;
+    return p.unmapped_count
+      ? i18nT('library.albumVersions.previewSingleUnmapped', {
+          defaultValue: '{{counts}} Your file has no place on it.',
+          counts,
+        })
+      : i18nT('library.albumVersions.previewSingleMapped', {
+          defaultValue: '{{counts}} Your file has a place on it.',
+          counts,
+        });
+  if (!p.unmapped_count)
+    return i18nT('library.albumVersions.previewAllPlaced', {
+      defaultValue: '{{counts}} All {{owned}} of your files have a place on it.',
+      counts,
+      owned: p.owned_count,
+    });
+  return i18nT('library.albumVersions.previewSomePlaced', {
+    defaultValue:
+      "{{counts}} {{mapped}} of your {{owned}} files have a place on it, {{unmapped}} don't.",
+    counts,
+    mapped: p.mapped_count,
+    owned: p.owned_count,
+    unmapped: p.unmapped_count,
+  });
 }
 
 function VersionGroup({
@@ -71,8 +129,15 @@ function VersionGroup({
   busy: boolean;
   onPick: (v: LibraryV2AlbumVersion) => void;
 }) {
+  const { t } = useTranslation();
   return (
-    <section className={styles.resultGroup} aria-label={`${group.label} versions`}>
+    <section
+      className={styles.resultGroup}
+      aria-label={t('library.albumVersions.groupAria', {
+        defaultValue: '{{label}} versions',
+        label: group.label,
+      })}
+    >
       <div className={styles.currentMatchEyebrow}>
         {group.label}
         {group.versions.length ? ` · ${group.versions.length}` : ''}
@@ -81,7 +146,10 @@ function VersionGroup({
       {group.hint ? <div className={styles.matchResultExtra}>{group.hint}</div> : null}
       {!group.error && !group.versions.length ? (
         <div className={styles.matchResultExtra}>
-          {group.note || 'No other versions found here.'}
+          {group.note ||
+            t('library.albumVersions.noVersions', {
+              defaultValue: 'No other versions found here.',
+            })}
         </div>
       ) : null}
       {group.versions.map((v) => (
@@ -91,8 +159,14 @@ function VersionGroup({
         >
           <div className={styles.matchResultInfo}>
             <span className={styles.matchResultHeading}>
-              <span className={styles.matchResultName}>{v.title || 'Untitled'}</span>
-              {v.current ? <span className={styles.matchCurrentPill}>Current</span> : null}
+              <span className={styles.matchResultName}>
+                {v.title || t('library.albumVersions.untitled', { defaultValue: 'Untitled' })}
+              </span>
+              {v.current ? (
+                <span className={styles.matchCurrentPill}>
+                  {t('library.albumVersions.current', { defaultValue: 'Current' })}
+                </span>
+              ) : null}
             </span>
             <span className={styles.matchResultExtra}>{versionFacts(v)}</span>
           </div>
@@ -105,7 +179,7 @@ function VersionGroup({
             disabled={busy}
             onClick={() => onPick(v)}
           >
-            Preview
+            {t('library.albumVersions.previewButton', { defaultValue: 'Preview' })}
           </button>
         </div>
       ))}
@@ -126,40 +200,94 @@ export interface EditionRetagOutcome {
 /** "Wrote 12 files. 1 left alone: changed since the preview." */
 export function describeEditionOutcome(r: EditionRetagOutcome): string {
   const written = r.written ?? 0;
-  const parts = [`Wrote ${written} ${written === 1 ? 'file' : 'files'}.`];
+  const parts = [
+    i18nT('library.albumVersions.outcomeWrote', {
+      count: written,
+      defaultValue_one: 'Wrote {{count}} file.',
+      defaultValue_other: 'Wrote {{count}} files.',
+    }),
+  ];
   const skipped = r.skipped ?? [];
   if (skipped.length) {
     const why = [...new Set(skipped.map((s) => s.why))].join(', ');
-    parts.push(`${skipped.length} left alone: ${why}.`);
+    parts.push(
+      i18nT('library.albumVersions.outcomeLeftAlone', {
+        defaultValue: '{{n}} left alone: {{why}}.',
+        n: skipped.length,
+        why,
+      }),
+    );
   }
   if (r.failed)
-    parts.push(`${r.failed} couldn't be written: ${r.errors?.[0]?.error ?? 'tag write failed'}.`);
+    parts.push(
+      i18nT('library.albumVersions.outcomeFailed', {
+        defaultValue: "{{failed}} couldn't be written: {{reason}}.",
+        failed: r.failed,
+        reason:
+          r.errors?.[0]?.error ??
+          i18nT('library.albumVersions.tagWriteFailed', { defaultValue: 'tag write failed' }),
+      }),
+    );
   return parts.join(' ');
 }
 
 /** #2178: what a merge with one album does, in one line. */
 export function describeMerge(albumTitle: string, c: LibraryV2AlbumMergeCandidate): string {
-  const files = `${c.owned_count} ${c.owned_count === 1 ? 'file' : 'files'}`;
+  const files = fileCount(c.owned_count);
   const name = mergeName(c);
-  if (c.locked) return `${name} is this version too (${files}). It's locked, unlock it to merge.`;
+  if (c.locked)
+    return i18nT('library.albumVersions.mergeLocked', {
+      defaultValue: "{{name}} is this version too ({{files}}). It's locked, unlock it to merge.",
+      name,
+      files,
+    });
   if (c.holds)
-    return `${name} already is this version (${files}). Merging moves this album's tracks into it.`;
+    return i18nT('library.albumVersions.mergeHolds', {
+      defaultValue:
+        "{{name}} already is this version ({{files}}). Merging moves this album's tracks into it.",
+      name,
+      files,
+    });
   return c.artist
-    ? `${name} is this version too (${files}). Merging moves this album's tracks into it.`
-    : `${name} is this version too (${files}). Merging moves its tracks into ${albumTitle}.`;
+    ? i18nT('library.albumVersions.mergeWithMove', {
+        defaultValue:
+          "{{name}} is this version too ({{files}}). Merging moves this album's tracks into it.",
+        name,
+        files,
+      })
+    : i18nT('library.albumVersions.mergeIntoAlbum', {
+        defaultValue:
+          '{{name}} is this version too ({{files}}). Merging moves its tracks into {{album}}.',
+        name,
+        files,
+        album: albumTitle,
+      });
 }
 
 /** #2978: with the artist, when it is another one's */
 function mergeName(c: LibraryV2AlbumMergeCandidate): string {
-  return c.artist ? `${c.title} by ${c.artist}` : c.title;
+  return c.artist
+    ? i18nT('library.albumVersions.mergeByName', {
+        defaultValue: '{{title}} by {{artist}}',
+        title: c.title,
+        artist: c.artist,
+      })
+    : c.title;
 }
 
 /** #2978: the album goes to the artist the picked version is by. */
 export function describeMove(p: LibraryV2AlbumVersionPreview): string | null {
   if (!p.moves_to) return null;
   return p.by && p.by !== p.moves_to
-    ? `This version is by ${p.by}. The album moves to ${p.moves_to}.`
-    : `This version is by ${p.moves_to}. The album moves there.`;
+    ? i18nT('library.albumVersions.moveByOther', {
+        defaultValue: 'This version is by {{by}}. The album moves to {{to}}.',
+        by: p.by,
+        to: p.moves_to,
+      })
+    : i18nT('library.albumVersions.moveSame', {
+        defaultValue: 'This version is by {{to}}. The album moves there.',
+        to: p.moves_to,
+      });
 }
 
 export function AlbumVersionsModal({
@@ -177,6 +305,7 @@ export function AlbumVersionsModal({
    *  its new artist had a piece of it already */
   onMerged?: (keptId: number) => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState('');
   const [searched, setSearched] = useState<string | null>(null);
@@ -224,22 +353,45 @@ export function AlbumVersionsModal({
     const plan = retagPlan.data;
     if (!picked || !plan || !plan.files.length) return;
     const switching = !preview.data?.already_current;
-    const files = `${plan.files.length} ${plan.files.length === 1 ? 'file' : 'files'}`;
+    const files = t('library.albumVersions.fileCount', {
+      count: plan.files.length,
+      defaultValue_one: '{{count}} file',
+      defaultValue_other: '{{count}} files',
+    });
     const message = [
       switching
-        ? `Point ${albumTitle} at ${picked.title} (${versionFacts(picked)}) and write it into ${files}?`
-        : `Write ${picked.title} into ${files}?`,
+        ? t('library.albumVersions.confirmRetagSwitch', {
+            defaultValue: 'Point {{album}} at {{version}} ({{facts}}) and write it into {{files}}?',
+            album: albumTitle,
+            version: picked.title,
+            facts: versionFacts(picked),
+            files,
+          })
+        : t('library.albumVersions.confirmRetagWrite', {
+            defaultValue: 'Write {{version}} into {{files}}?',
+            version: picked.title,
+            files,
+          }),
       (preview.data && describeMove(preview.data)) || '',
-      "Track numbers, disc count, date and release tags change as listed. Files that can't be placed stay as they are.",
-      'You can undo the tags here or from Tools, Filled tags.',
+      t('library.albumVersions.confirmRetagChanges', {
+        defaultValue:
+          "Track numbers, disc count, date and release tags change as listed. Files that can't be placed stay as they are.",
+      }),
+      t('library.albumVersions.confirmRetagUndo', {
+        defaultValue: 'You can undo the tags here or from Tools, Filled tags.',
+      }),
     ]
       .filter(Boolean)
       .join(' ');
     const ok = window.showConfirmDialog
       ? await window.showConfirmDialog({
-          title: switching ? 'Switch and retag' : 'Retag files',
+          title: switching
+            ? t('library.albumVersions.switchAndRetag', { defaultValue: 'Switch and retag' })
+            : t('library.albumVersions.retagFiles', { defaultValue: 'Retag files' }),
           message,
-          confirmText: switching ? 'Switch and retag' : 'Retag',
+          confirmText: switching
+            ? t('library.albumVersions.switchAndRetag', { defaultValue: 'Switch and retag' })
+            : t('library.albumVersions.retagButton', { defaultValue: 'Retag' }),
         })
       : false;
     if (!ok) return;
@@ -263,9 +415,13 @@ export function AlbumVersionsModal({
     if (!outcome?.batch_id) return;
     const ok = window.showConfirmDialog
       ? await window.showConfirmDialog({
-          title: 'Undo retag',
-          message: `Put the tags of the ${outcome.written ?? 0} files back the way they were? The album keeps this version.`,
-          confirmText: 'Undo',
+          title: t('library.albumVersions.undoRetagTitle', { defaultValue: 'Undo retag' }),
+          message: t('library.albumVersions.undoRetagMessage', {
+            defaultValue:
+              'Put the tags of the {{files}} files back the way they were? The album keeps this version.',
+            files: outcome.written ?? 0,
+          }),
+          confirmText: t('library.albumVersions.undo', { defaultValue: 'Undo' }),
         })
       : false;
     if (!ok) return;
@@ -273,7 +429,9 @@ export function AlbumVersionsModal({
       await undoLibraryV2EditionRetag(outcome.batch_id);
       setUndone(true);
       window.showToast?.(
-        'Putting the old tags back. Tools, Filled tags shows how far it got.',
+        t('library.albumVersions.undoStartedToast', {
+          defaultValue: 'Putting the old tags back. Tools, Filled tags shows how far it got.',
+        }),
         'success',
       );
     } catch (e) {
@@ -287,10 +445,23 @@ export function AlbumVersionsModal({
     onSuccess: async (result, merge) => {
       window.showToast?.(
         merge
-          ? `${albumTitle} and ${merge.title} are one album now. Rename / Organize puts the files in one folder.`
-          : `${albumTitle} now follows that version${
-              result.filed_under ? ` and is filed under ${result.filed_under}` : ''
-            }. Its files keep their tags: Other versions, Retag files writes it into them.`,
+          ? t('library.albumVersions.mergeToast', {
+              defaultValue:
+                '{{album}} and {{other}} are one album now. Rename / Organize puts the files in one folder.',
+              album: albumTitle,
+              other: merge.title,
+            })
+          : t('library.albumVersions.followsVersionToast', {
+              defaultValue:
+                '{{album}} now follows that version{{filedUnder}}. Its files keep their tags: Other versions, Retag files writes it into them.',
+              album: albumTitle,
+              filedUnder: result.filed_under
+                ? t('library.albumVersions.filedUnderSuffix', {
+                    defaultValue: ' and is filed under {{name}}',
+                    name: result.filed_under,
+                  })
+                : '',
+            }),
         'success',
       );
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
@@ -303,14 +474,33 @@ export function AlbumVersionsModal({
   const confirmMerge = async (c: LibraryV2AlbumMergeCandidate) => {
     if (!picked || c.locked) return;
     const message = [
-      `Make ${albumTitle} and ${mergeName(c)} one album, as ${picked.title} (${versionFacts(picked)})?`,
+      t('library.albumVersions.confirmMergeQuestion', {
+        defaultValue: 'Make {{album}} and {{name}} one album, as {{version}} ({{facts}})?',
+        album: albumTitle,
+        name: mergeName(c),
+        version: picked.title,
+        facts: versionFacts(picked),
+      }),
       c.holds || c.artist
-        ? `This album's tracks move into ${mergeName(c)}.`
-        : `${c.title}'s tracks move into this album.`,
-      'A song both have becomes one track with both files. Your files stay where they are.',
+        ? t('library.albumVersions.confirmMergeIntoOther', {
+            defaultValue: "This album's tracks move into {{name}}.",
+            name: mergeName(c),
+          })
+        : t('library.albumVersions.confirmMergeIntoThis', {
+            defaultValue: "{{title}}'s tracks move into this album.",
+            title: c.title,
+          }),
+      t('library.albumVersions.confirmMergeNote', {
+        defaultValue:
+          'A song both have becomes one track with both files. Your files stay where they are.',
+      }),
     ].join(' ');
     const ok = window.showConfirmDialog
-      ? await window.showConfirmDialog({ title: 'Merge albums', message, confirmText: 'Merge' })
+      ? await window.showConfirmDialog({
+          title: t('library.albumVersions.mergeAlbums', { defaultValue: 'Merge albums' }),
+          message,
+          confirmText: t('library.albumVersions.merge', { defaultValue: 'Merge' }),
+        })
       : false;
     if (ok) apply.mutate(c);
   };
@@ -319,18 +509,33 @@ export function AlbumVersionsModal({
     if (!picked || !preview.data) return;
     const held = preview.data.held_by;
     const message = [
-      `Point ${albumTitle} at ${picked.title} (${versionFacts(picked)})?`,
+      t('library.albumVersions.confirmSwitchQuestion', {
+        defaultValue: 'Point {{album}} at {{version}} ({{facts}})?',
+        album: albumTitle,
+        version: picked.title,
+        facts: versionFacts(picked),
+      }),
       describeMove(preview.data) ?? '',
-      'The tracklist and missing tracks follow the new version. Your files stay as they are.',
-      held ? `It is the match of ${held.title || 'another album'} now, which loses it.` : '',
+      t('library.albumVersions.confirmSwitchNote', {
+        defaultValue:
+          'The tracklist and missing tracks follow the new version. Your files stay as they are.',
+      }),
+      held
+        ? t('library.albumVersions.confirmSwitchHeld', {
+            defaultValue: 'It is the match of {{held}} now, which loses it.',
+            held:
+              held.title ||
+              t('library.albumVersions.anotherAlbum', { defaultValue: 'another album' }),
+          })
+        : '',
     ]
       .filter(Boolean)
       .join(' ');
     const ok = window.showConfirmDialog
       ? await window.showConfirmDialog({
-          title: 'Switch version',
+          title: t('library.albumVersions.switchVersion', { defaultValue: 'Switch version' }),
           message,
-          confirmText: 'Switch',
+          confirmText: t('library.albumVersions.switch', { defaultValue: 'Switch' }),
           destructive: Boolean(held),
         })
       : false;
@@ -341,9 +546,17 @@ export function AlbumVersionsModal({
   const current = versions.data?.album;
   const description = picked
     ? `${picked.title} · ${versionFacts(picked)}`
-    : `${albumTitle} by ${artistName}${
-        current?.track_count ? `, ${current.track_count} tracks now` : ''
-      }. Pick the edition your files are.`;
+    : t('library.albumVersions.descriptionPick', {
+        defaultValue: '{{album}} by {{artist}}{{tracks}}. Pick the edition your files are.',
+        album: albumTitle,
+        artist: artistName,
+        tracks: current?.track_count
+          ? t('library.albumVersions.tracksNow', {
+              defaultValue: ', {{n}} tracks now',
+              n: current.track_count,
+            })
+          : '',
+      });
 
   const mergeWith = preview.data?.merge_with ?? [];
   const retagFiles = retagPlan.data?.files.length ?? 0;
@@ -356,7 +569,7 @@ export function AlbumVersionsModal({
           data-requires-write=""
           onClick={() => void undoRetag()}
         >
-          Undo
+          {t('library.albumVersions.undo', { defaultValue: 'Undo' })}
         </button>
       ) : null}
       <button
@@ -368,7 +581,7 @@ export function AlbumVersionsModal({
           onClose();
         }}
       >
-        Done
+        {t('library.albumVersions.done', { defaultValue: 'Done' })}
       </button>
     </div>
   ) : picked ? (
@@ -379,7 +592,7 @@ export function AlbumVersionsModal({
         disabled={apply.isPending}
         onClick={() => setPicked(null)}
       >
-        Back
+        {t('library.albumVersions.back', { defaultValue: 'Back' })}
       </button>
       <button
         type="button"
@@ -389,10 +602,14 @@ export function AlbumVersionsModal({
         onClick={() => void confirmSwitch()}
       >
         {apply.isPending
-          ? 'Switching…'
+          ? t('library.albumVersions.switching', { defaultValue: 'Switching…' })
           : preview.data?.already_current
-            ? "Use this version's details"
-            : 'Switch to this version'}
+            ? t('library.albumVersions.useVersionDetails', {
+                defaultValue: "Use this version's details",
+              })
+            : t('library.albumVersions.switchToVersion', {
+                defaultValue: 'Switch to this version',
+              })}
       </button>
       {retagFiles && !mergeWith.length ? (
         <button
@@ -403,10 +620,12 @@ export function AlbumVersionsModal({
           onClick={() => void confirmRetag()}
         >
           {retagBusy
-            ? 'Starting…'
+            ? t('library.albumVersions.starting', { defaultValue: 'Starting…' })
             : preview.data?.already_current
-              ? 'Retag files'
-              : 'Switch and retag files'}
+              ? t('library.albumVersions.retagFiles', { defaultValue: 'Retag files' })
+              : t('library.albumVersions.switchAndRetagFiles', {
+                  defaultValue: 'Switch and retag files',
+                })}
         </button>
       ) : null}
       {mergeWith.map((c) => (
@@ -418,7 +637,10 @@ export function AlbumVersionsModal({
           disabled={c.locked || apply.isPending}
           onClick={() => void confirmMerge(c)}
         >
-          Merge with {mergeName(c)}
+          {t('library.albumVersions.mergeWith', {
+            defaultValue: 'Merge with {{name}}',
+            name: mergeName(c),
+          })}
         </button>
       ))}
     </div>
@@ -426,7 +648,7 @@ export function AlbumVersionsModal({
 
   return (
     <LibraryToolDialog
-      title="Other versions"
+      title={t('library.albumVersions.title', { defaultValue: 'Other versions' })}
       description={description}
       footer={footer}
       onClose={onClose}
@@ -437,7 +659,16 @@ export function AlbumVersionsModal({
             <div className={styles.inlineLoading}>
               {job.data?.waiting
                 ? `${job.data.waiting}…`
-                : `Writing tags… ${job.data ? `${job.data.current} of ${job.data.total}` : ''}`}
+                : t('library.albumVersions.writingTagsProgress', {
+                    defaultValue: 'Writing tags… {{progress}}',
+                    progress: job.data
+                      ? t('library.albumVersions.progressOf', {
+                          defaultValue: '{{current}} of {{total}}',
+                          current: job.data.current,
+                          total: job.data.total,
+                        })
+                      : '',
+                  })}
             </div>
           ) : null}
           {jobDone && job.data?.error ? (
@@ -448,7 +679,9 @@ export function AlbumVersionsModal({
           ) : null}
           {undone ? (
             <div className={styles.matchResultExtra}>
-              Undo started. The old tags are going back.
+              {t('library.albumVersions.undoStarted', {
+                defaultValue: 'Undo started. The old tags are going back.',
+              })}
             </div>
           ) : null}
           {retagError ? <div className={styles.searchError}>{retagError}</div> : null}
@@ -456,7 +689,9 @@ export function AlbumVersionsModal({
       ) : picked ? (
         <div className={styles.matchResults}>
           {preview.isLoading ? (
-            <div className={styles.inlineLoading}>Reading that version…</div>
+            <div className={styles.inlineLoading}>
+              {t('library.albumVersions.readingVersion', { defaultValue: 'Reading that version…' })}
+            </div>
           ) : null}
           {preview.isError ? (
             <div className={styles.searchError}>{(preview.error as Error).message}</div>
@@ -478,12 +713,19 @@ export function AlbumVersionsModal({
               {preview.data.held_by &&
               !mergeWith.some((c) => c.id === preview.data?.held_by?.id) ? (
                 <div className={styles.searchError}>
-                  This version is the match of {preview.data.held_by.title || 'another album'} in
-                  your library. Switching moves it here.
+                  {t('library.albumVersions.versionHeldBy', {
+                    defaultValue:
+                      'This version is the match of {{held}} in your library. Switching moves it here.',
+                    held:
+                      preview.data.held_by.title ||
+                      t('library.albumVersions.anotherAlbum', { defaultValue: 'another album' }),
+                  })}
                 </div>
               ) : null}
               {retagPlan.isLoading ? (
-                <div className={styles.inlineLoading}>Reading your files…</div>
+                <div className={styles.inlineLoading}>
+                  {t('library.albumVersions.readingFiles', { defaultValue: 'Reading your files…' })}
+                </div>
               ) : null}
               {retagPlan.isError ? (
                 <div className={styles.searchError}>{(retagPlan.error as Error).message}</div>
@@ -502,12 +744,17 @@ export function AlbumVersionsModal({
                   <span className={styles.matchResultExtra}>
                     {p.mapped
                       ? `→ ${p.target_track_number ? `${p.target_track_number}. ` : ''}${p.target_title}`
-                      : 'no place on this version'}
+                      : t('library.albumVersions.noPlaceOnVersion', {
+                          defaultValue: 'no place on this version',
+                        })}
                   </span>
                 </div>
               ))}
               <div className={styles.currentMatchEyebrow}>
-                Tracklist · {preview.data.track_count_after}
+                {t('library.albumVersions.tracklistCount', {
+                  defaultValue: 'Tracklist · {{n}}',
+                  n: preview.data.track_count_after,
+                })}
               </div>
               {preview.data.tracks.map((t, index) => (
                 <span
@@ -527,7 +774,9 @@ export function AlbumVersionsModal({
             <input
               className={styles.searchInput}
               value={query}
-              placeholder="Search by title or artist, or paste a release link…"
+              placeholder={t('library.albumVersions.searchPlaceholder', {
+                defaultValue: 'Search by title or artist, or paste a release link…',
+              })}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && query.trim()) setSearched(query.trim());
@@ -539,7 +788,7 @@ export function AlbumVersionsModal({
               disabled={!query.trim() || versions.isFetching}
               onClick={() => setSearched(query.trim())}
             >
-              Search
+              {t('common.action.search', { defaultValue: 'Search' })}
             </button>
             {searched !== null ? (
               <button
@@ -550,12 +799,16 @@ export function AlbumVersionsModal({
                   setQuery('');
                 }}
               >
-                All versions
+                {t('library.albumVersions.allVersions', { defaultValue: 'All versions' })}
               </button>
             ) : null}
           </div>
           {versions.isLoading ? (
-            <div className={styles.inlineLoading}>Looking up this album&apos;s versions…</div>
+            <div className={styles.inlineLoading}>
+              {t('library.albumVersions.lookingUp', {
+                defaultValue: "Looking up this album's versions…",
+              })}
+            </div>
           ) : null}
           {versions.isError ? (
             <div className={styles.searchError}>{(versions.error as Error).message}</div>

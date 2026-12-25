@@ -14,6 +14,8 @@ import { useQuery } from '@tanstack/react-query';
 import { getRouteApi } from '@tanstack/react-router';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type {
   LibraryV2ArtistSummary,
   LibraryV2Completion,
@@ -45,21 +47,42 @@ export function completionPercent(present: number, total: number): number | null
   return Math.min(100, (present * 100) / total);
 }
 
-const STATE_COPY: Record<LibraryV2Completion, string> = {
-  complete: 'Complete',
-  incomplete: 'Missing tracks',
-  unchecked: 'Not checked',
-  unknown: 'Nothing expected yet',
-};
+function stateCopy(state: LibraryV2Completion): string {
+  switch (state) {
+    case 'complete':
+      return i18nT('library.collection.stateComplete', { defaultValue: 'Complete' });
+    case 'incomplete':
+      return i18nT('library.collection.stateIncomplete', { defaultValue: 'Missing tracks' });
+    case 'unchecked':
+      return i18nT('library.collection.stateUnchecked', { defaultValue: 'Not checked' });
+    default:
+      return i18nT('library.collection.stateUnknown', { defaultValue: 'Nothing expected yet' });
+  }
+}
 
-const STATE_TITLE: Record<LibraryV2Completion, string> = {
-  complete: 'Every track of the albums you have is here (a Watchlist artist: every wanted track)',
-  incomplete:
-    'Some tracks of the albums you have (a Watchlist artist: wanted tracks) are not here yet',
-  unchecked:
-    'Everything known is here, but a release’s size has not been looked up yet, so this may not be all of it',
-  unknown: 'Nothing is expected for this artist yet',
-};
+function stateTitle(state: LibraryV2Completion): string {
+  switch (state) {
+    case 'complete':
+      return i18nT('library.collection.stateTitleComplete', {
+        defaultValue:
+          'Every track of the albums you have is here (a Watchlist artist: every wanted track)',
+      });
+    case 'incomplete':
+      return i18nT('library.collection.stateTitleIncomplete', {
+        defaultValue:
+          'Some tracks of the albums you have (a Watchlist artist: wanted tracks) are not here yet',
+      });
+    case 'unchecked':
+      return i18nT('library.collection.stateTitleUnchecked', {
+        defaultValue:
+          'Everything known is here, but a release’s size has not been looked up yet, so this may not be all of it',
+      });
+    default:
+      return i18nT('library.collection.stateTitleUnknown', {
+        defaultValue: 'Nothing is expected for this artist yet',
+      });
+  }
+}
 
 type ShowMissing = (
   artist: Pick<LibraryV2ArtistSummary, 'id' | 'name' | 'completeness_basis'>,
@@ -122,6 +145,7 @@ export function CollectionMeter({
   artist: LibraryV2ArtistSummary;
   variant: 'card' | 'row';
 }) {
+  const { t } = useTranslation();
   const showMissing = useContext(ShowMissingContext);
   // a card says only whether there is anything you still want: songs you
   // un-hearted (deleted on purpose, bonus tracks you never wanted) aren't gaps.
@@ -138,17 +162,26 @@ export function CollectionMeter({
     total > 0 ? (
       <span className={css.counts}>
         {variant === 'card'
-          ? `${present.toLocaleString()} / ${total.toLocaleString()} tracks`
+          ? t('library.collection.countsCard', {
+              count: total,
+              formatted: `${present.toLocaleString()} / ${total.toLocaleString()}`,
+              defaultValue_one: '{{formatted}} track',
+              defaultValue_other: '{{formatted}} tracks',
+            })
           : `${present.toLocaleString()}/${total.toLocaleString()}`}
       </span>
     ) : (
-      <span className={css.counts}>{variant === 'card' ? 'No tracks expected' : '—'}</span>
+      <span className={css.counts}>
+        {variant === 'card'
+          ? t('library.collection.noTracksExpected', { defaultValue: 'No tracks expected' })
+          : '—'}
+      </span>
     );
   return (
     <div
       className={`${css.meter} ${variant === 'card' ? css.card : css.row}`}
       data-completion={state}
-      title={STATE_TITLE[state]}
+      title={stateTitle(state)}
     >
       <div className={css.top}>
         {counts}
@@ -159,7 +192,12 @@ export function CollectionMeter({
       <span
         className={css.bar}
         role="progressbar"
-        aria-label={`${artist.name}: ${present} of ${total} tracks`}
+        aria-label={t('library.collection.meterAria', {
+          name: artist.name,
+          present,
+          total,
+          defaultValue: '{{name}}: {{present}} of {{total}} tracks',
+        })}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent === null ? undefined : Math.floor(percent)}
@@ -167,26 +205,39 @@ export function CollectionMeter({
         <span className={css.fill} style={{ width: `${percent ?? 0}%` }} />
       </span>
       {missing > 0 && !showMissing ? (
-        <span className={css.missing}>{missing.toLocaleString()} missing</span>
+        <span className={css.missing}>
+          {t('library.collection.missingCount', {
+            formatted: missing.toLocaleString(),
+            defaultValue: '{{formatted}} missing',
+          })}
+        </span>
       ) : missing > 0 && showMissing ? (
         <button
           type="button"
           className={css.missing}
-          title={`Show ${artist.name}’s missing tracks`}
+          title={t('library.collection.showMissingTracks', {
+            name: artist.name,
+            defaultValue: 'Show {{name}}’s missing tracks',
+          })}
           onClick={(event) => {
             event.stopPropagation();
             showMissing(artist);
           }}
         >
-          {missing.toLocaleString()} missing
+          {t('library.collection.missingCount', {
+            formatted: missing.toLocaleString(),
+            defaultValue: '{{formatted}} missing',
+          })}
         </button>
       ) : variant === 'card' ? (
         <span className={css.state}>
           {state === 'complete' ? '✓ ' : ''}
-          {STATE_COPY[state]}
+          {stateCopy(state)}
         </span>
       ) : state === 'unchecked' ? (
-        <span className={css.state}>Not checked</span>
+        <span className={css.state}>
+          {t('library.collection.stateUnchecked', { defaultValue: 'Not checked' })}
+        </span>
       ) : null}
     </div>
   );
@@ -200,17 +251,24 @@ function WantedChip({
   artist: LibraryV2ArtistSummary;
   showMissing: ShowMissing | null;
 }) {
+  const { t } = useTranslation();
   const wanted = artist.tracks_wanted_missing ?? 0;
   const state = artistCompletion(artist);
   if (wanted > 0) {
-    const words = `${wanted.toLocaleString()} wanted`;
+    const words = t('library.collection.wantedCount', {
+      formatted: wanted.toLocaleString(),
+      defaultValue: '{{formatted}} wanted',
+    });
     return (
       <div className={`${css.meter} ${css.card}`} data-completion="incomplete">
         {showMissing ? (
           <button
             type="button"
             className={css.missing}
-            title={`Show the songs by ${artist.name} you still want`}
+            title={t('library.collection.showWantedSongs', {
+              name: artist.name,
+              defaultValue: 'Show the songs by {{name}} you still want',
+            })}
             onClick={(event) => {
               event.stopPropagation();
               showMissing(artist);
@@ -230,7 +288,9 @@ function WantedChip({
       data-completion={state === 'unchecked' ? state : 'complete'}
     >
       <span className={css.state}>
-        {state === 'unchecked' ? STATE_COPY.unchecked : '✓ Nothing wanted'}
+        {state === 'unchecked'
+          ? stateCopy('unchecked')
+          : t('library.collection.nothingWanted', { defaultValue: '✓ Nothing wanted' })}
       </span>
     </div>
   );
@@ -238,16 +298,28 @@ function WantedChip({
 
 // --- sorting -----------------------------------------------------------------
 
-export const ARTIST_SORT_LABELS: Record<LibraryV2Sort, string> = {
-  name: 'Name',
-  added: 'Recently added',
-  albums: 'Album count',
-  tracks: 'Track count',
-  completion: 'Completion',
-  missing: 'Missing tracks',
-  upgrades: 'Could be better',
-  incomplete_albums: 'Incomplete albums',
-};
+export function artistSortLabel(sort: LibraryV2Sort): string {
+  switch (sort) {
+    case 'name':
+      return i18nT('library.collection.sortName', { defaultValue: 'Name' });
+    case 'added':
+      return i18nT('library.collection.sortAdded', { defaultValue: 'Recently added' });
+    case 'albums':
+      return i18nT('library.collection.sortAlbums', { defaultValue: 'Album count' });
+    case 'tracks':
+      return i18nT('library.collection.sortTracks', { defaultValue: 'Track count' });
+    case 'completion':
+      return i18nT('library.collection.sortCompletion', { defaultValue: 'Completion' });
+    case 'missing':
+      return i18nT('library.collection.sortMissing', { defaultValue: 'Missing tracks' });
+    case 'upgrades':
+      return i18nT('library.collection.sortUpgrades', { defaultValue: 'Could be better' });
+    default:
+      return i18nT('library.collection.sortIncompleteAlbums', {
+        defaultValue: 'Incomplete albums',
+      });
+  }
+}
 
 /** which way each sort runs when nobody turned it */
 const NATURAL_DESC: Record<LibraryV2Sort, boolean> = {
@@ -269,13 +341,14 @@ export function sortIsDescending(sort: LibraryV2Sort, dir: string): boolean {
 
 /** the artist sort with a button that turns it around (#2107) */
 export function ArtistSortControl() {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const descending = sortIsDescending(search.sort, search.dir);
   return (
     <div className={css.sort}>
       <select
-        aria-label="Sort artists"
+        aria-label={t('library.collection.sortAria', { defaultValue: 'Sort artists' })}
         id="library-sort"
         className={styles.select}
         value={search.sort}
@@ -290,17 +363,19 @@ export function ArtistSortControl() {
           })
         }
       >
-        <optgroup label="Library">
+        <optgroup label={t('library.collection.optgroupLibrary', { defaultValue: 'Library' })}>
           {(['name', 'added', 'albums', 'tracks'] as const).map((value) => (
             <option key={value} value={value}>
-              {ARTIST_SORT_LABELS[value]}
+              {artistSortLabel(value)}
             </option>
           ))}
         </optgroup>
-        <optgroup label="Collection">
+        <optgroup
+          label={t('library.collection.optgroupCollection', { defaultValue: 'Collection' })}
+        >
           {(['completion', 'missing', 'incomplete_albums', 'upgrades'] as const).map((value) => (
             <option key={value} value={value}>
-              {ARTIST_SORT_LABELS[value]}
+              {artistSortLabel(value)}
             </option>
           ))}
         </optgroup>
@@ -309,9 +384,19 @@ export function ArtistSortControl() {
         type="button"
         className={`${styles.btnGhost} ${css.dirButton}`}
         aria-label={
-          descending ? 'Sorted high to low, turn around' : 'Sorted low to high, turn around'
+          descending
+            ? t('library.collection.sortDirHighAria', {
+                defaultValue: 'Sorted high to low, turn around',
+              })
+            : t('library.collection.sortDirLowAria', {
+                defaultValue: 'Sorted low to high, turn around',
+              })
         }
-        title={descending ? 'High to low (Z to A)' : 'Low to high (A to Z)'}
+        title={
+          descending
+            ? t('library.collection.sortDirHighTitle', { defaultValue: 'High to low (Z to A)' })
+            : t('library.collection.sortDirLowTitle', { defaultValue: 'Low to high (A to Z)' })
+        }
         onClick={() =>
           void navigate({
             search: (p: LibraryV2Search) => ({
@@ -373,6 +458,7 @@ export function useOverviewOpen(): [boolean, (on: boolean) => void] {
 }
 
 export function OverviewToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const { t } = useTranslation();
   return (
     <button
       type="button"
@@ -381,7 +467,7 @@ export function OverviewToggle({ open, onToggle }: { open: boolean; onToggle: ()
       aria-controls="library-overview"
       onClick={onToggle}
     >
-      Overview
+      {t('library.collection.overviewToggle', { defaultValue: 'Overview' })}
     </button>
   );
 }
@@ -420,6 +506,7 @@ const n = (value: number | undefined) => (value === undefined ? '…' : value.to
 
 /** #2107: the library at a glance. each number that is a filter applies it */
 export function LibraryOverview() {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const overview = useQuery(libraryV2OverviewQueryOptions());
@@ -430,38 +517,61 @@ export function LibraryOverview() {
   if (overview.isError) {
     return (
       <div id="library-overview" className={css.overview} role="status">
-        <span className={css.note}>Could not load the overview.</span>
+        <span className={css.note}>
+          {t('library.collection.overviewLoadFailed', {
+            defaultValue: 'Could not load the overview.',
+          })}
+        </span>
       </div>
     );
   }
   return (
-    <div id="library-overview" className={css.overview} aria-label="Library overview">
-      <Stat label="Artists" value={n(data?.artists)} />
-      <Stat label="Tracks owned" value={n(data?.owned_tracks)} />
+    <div
+      id="library-overview"
+      className={css.overview}
+      aria-label={t('library.collection.overviewAria', { defaultValue: 'Library overview' })}
+    >
       <Stat
-        label="Complete"
+        label={t('library.collection.overviewArtists', { defaultValue: 'Artists' })}
+        value={n(data?.artists)}
+      />
+      <Stat
+        label={t('library.collection.overviewTracksOwned', { defaultValue: 'Tracks owned' })}
+        value={n(data?.owned_tracks)}
+      />
+      <Stat
+        label={t('library.collection.overviewComplete', { defaultValue: 'Complete' })}
         tone="good"
         value={n(data?.complete_artists)}
-        title="Show only complete artists"
+        title={t('library.collection.overviewCompleteTitle', {
+          defaultValue: 'Show only complete artists',
+        })}
         onClick={() => set({ completion: 'complete' })}
       />
       <Stat
-        label="Missing tracks"
+        label={t('library.collection.overviewMissingTracks', { defaultValue: 'Missing tracks' })}
         tone="warn"
         value={n(data?.incomplete_artists)}
-        title="Show only artists with missing tracks"
+        title={t('library.collection.overviewMissingTracksTitle', {
+          defaultValue: 'Show only artists with missing tracks',
+        })}
         onClick={() => set({ completion: 'incomplete' })}
       />
       <Stat
-        label="Not checked"
+        label={t('library.collection.overviewNotChecked', { defaultValue: 'Not checked' })}
         value={n(data?.unchecked_artists)}
-        title="Artists with nothing expected yet, or a release whose size was never looked up"
+        title={t('library.collection.overviewNotCheckedTitle', {
+          defaultValue:
+            'Artists with nothing expected yet, or a release whose size was never looked up',
+        })}
         onClick={() => set({ completion: 'unchecked' })}
       />
       <Stat
-        label="Tracks missing"
+        label={t('library.collection.overviewTracksMissing', { defaultValue: 'Tracks missing' })}
         value={n(data?.missing_tracks)}
-        title="Show every missing track"
+        title={t('library.collection.overviewTracksMissingTitle', {
+          defaultValue: 'Show every missing track',
+        })}
         onClick={() =>
           set({
             section: 'wanted',
@@ -473,15 +583,19 @@ export function LibraryOverview() {
         }
       />
       <Stat
-        label="Could be better"
+        label={t('library.collection.overviewCouldBeBetter', { defaultValue: 'Could be better' })}
         value={upgrades.isError ? '—' : n(upgrades.data?.upgrade_artists)}
-        title="Artists with tracks below their quality profile"
+        title={t('library.collection.overviewCouldBeBetterTitle', {
+          defaultValue: 'Artists with tracks below their quality profile',
+        })}
         onClick={() => set({ quality: search.quality === 'upgradable' ? '' : 'upgradable' })}
       />
       <Stat
-        label="On Watchlist"
+        label={t('library.collection.overviewOnWatchlist', { defaultValue: 'On Watchlist' })}
         value={n(data?.watchlist_artists)}
-        title="Show only artists on your Watchlist"
+        title={t('library.collection.overviewOnWatchlistTitle', {
+          defaultValue: 'Show only artists on your Watchlist',
+        })}
         onClick={() => set({ monitored: 'monitored' })}
       />
     </div>

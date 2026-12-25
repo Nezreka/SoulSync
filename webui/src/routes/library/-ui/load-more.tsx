@@ -10,6 +10,8 @@
  */
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 /** how far past the screen the next page starts loading */
 export const LOAD_MORE_MARGIN = '800px 0px';
 
@@ -132,6 +134,7 @@ export function LoadMore({
   buttonClassName?: string;
 }) {
   const sentinel = useRef<HTMLDivElement>(null);
+  const { t } = useTranslation();
   const next = direction === 'next';
   const has = next ? query.hasNextPage : query.hasPreviousPage;
   const loading = next ? query.isFetchingNextPage : query.isFetchingPreviousPage;
@@ -158,17 +161,30 @@ export function LoadMore({
   const count = `${total.toLocaleString()}${capped ? '+' : ''}`;
   const where =
     first !== undefined && last !== undefined && last >= first
-      ? `${first.toLocaleString()} to ${last.toLocaleString()} of ${count} ${noun}`
-      : `${count} ${noun}`;
+      ? t('library.loadMore.range', {
+          defaultValue: '{{first}} to {{last}} of {{count}} {{noun}}',
+          first: first.toLocaleString(),
+          last: last.toLocaleString(),
+          count,
+          noun,
+        })
+      : t('library.loadMore.total', {
+          defaultValue: '{{count}} {{noun}}',
+          count,
+          noun,
+        });
   return (
     <div ref={sentinel} className={className} data-load-more={direction}>
       <span aria-live="polite">
         {loading
           ? next
-            ? 'Loading more…'
-            : 'Loading earlier…'
+            ? t('library.loadMore.loadingMore', { defaultValue: 'Loading more…' })
+            : t('library.loadMore.loadingEarlier', { defaultValue: 'Loading earlier…' })
           : failed
-            ? `Couldn't load more ${noun}`
+            ? t('library.loadMore.loadMoreFailed', {
+                defaultValue: "Couldn't load more {{noun}}",
+                noun,
+              })
             : where}
       </span>
       {loading ? null : (
@@ -178,7 +194,11 @@ export function LoadMore({
           disabled={query.isFetching && !failed}
           onClick={() => void fetchMore({ cancelRefetch: false })}
         >
-          {failed ? 'Try again' : next ? 'Load more' : 'Load earlier'}
+          {failed
+            ? t('library.loadMore.tryAgain', { defaultValue: 'Try again' })
+            : next
+              ? t('library.loadMore.loadMore', { defaultValue: 'Load more' })
+              : t('library.loadMore.loadEarlier', { defaultValue: 'Load earlier' })}
         </button>
       )}
     </div>

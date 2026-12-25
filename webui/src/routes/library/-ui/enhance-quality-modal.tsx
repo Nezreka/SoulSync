@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { LibraryV2EnhanceTrack } from '../-library-v2.types';
 
@@ -68,11 +69,12 @@ function groupReleases(tracks: LibraryV2EnhanceTrack[]): Release[] {
     release.tracks.push(track);
   }
   for (const release of byId.values()) {
+    const unknown = i18nT('library.enhanceQuality.unknown', { defaultValue: 'Unknown' });
     const first = release.tracks[0];
-    const current = first.current ?? 'Unknown';
+    const current = first.current ?? unknown;
     const target = targetOf(first);
     const same = release.tracks.every(
-      (t) => (t.current ?? 'Unknown') === current && targetOf(t) === target,
+      (t) => (t.current ?? unknown) === current && targetOf(t) === target,
     );
     release.jump = same ? { current, target } : null;
   }
@@ -97,18 +99,23 @@ function mostCommon(values: string[]): string | null {
 function releaseMeta(release: Release): string {
   const raw = (release.type ?? '').toLowerCase();
   const type = raw === 'ep' ? 'EP' : raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : null;
-  const count = `${release.tracks.length} ${release.tracks.length === 1 ? 'track' : 'tracks'}`;
+  const count = i18nT('library.enhanceQuality.trackCount', {
+    count: release.tracks.length,
+    defaultValue_one: '{{count}} track',
+    defaultValue_other: '{{count}} tracks',
+  });
   return [release.year, type, count].filter(Boolean).join(' · ');
 }
 
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
 function QualityJump({ current, target }: { current: string; target: string }) {
+  const { t } = useTranslation();
   return (
     <span className={styles.jump}>
-      <span className={styles.chip} data-tier={qualityTier(current)} title="The file you have">
+      <span
+        className={styles.chip}
+        data-tier={qualityTier(current)}
+        title={t('library.enhanceQuality.fileYouHave', { defaultValue: 'The file you have' })}
+      >
         {current}
       </span>
       <svg className={styles.arrow} viewBox="0 0 16 16" aria-hidden="true">
@@ -124,7 +131,9 @@ function QualityJump({ current, target }: { current: string; target: string }) {
       <span
         className={`${styles.chip} ${styles.chipTarget}`}
         data-tier={qualityTier(target)}
-        title="What the quality profile asks for"
+        title={t('library.enhanceQuality.profileAsksFor', {
+          defaultValue: 'What the quality profile asks for',
+        })}
       >
         {target}
       </span>
@@ -192,6 +201,7 @@ export function EnhanceQualityModal({
   /** the admin may aim one run at another profile (3.6.1's tier picker) */
   canChooseTarget?: boolean;
 }) {
+  const { t } = useTranslation();
   const choosing = Boolean(scope) && canChooseTarget;
   const [target, setTarget] = useState<number | null>(null);
   const profiles = useQuery({ ...libraryV2QualityProfilesQueryOptions(), enabled: choosing });
@@ -217,7 +227,16 @@ export function EnhanceQualityModal({
   const setSelected = (next: Set<number>) => setPicks((prev) => ({ ...prev, [pickKey]: next }));
   const releases = useMemo(() => groupReleases(tracks), [tracks]);
   const goal = useMemo(() => mostCommon(tracks.map(targetOf)), [tracks]);
-  const from = useMemo(() => mostCommon(tracks.map((t) => t.current ?? 'Unknown')), [tracks]);
+  const from = useMemo(
+    () =>
+      mostCommon(
+        tracks.map(
+          (item) =>
+            item.current ?? i18nT('library.enhanceQuality.unknown', { defaultValue: 'Unknown' }),
+        ),
+      ),
+    [tracks],
+  );
   const allPicked = tracks.length > 0 && selected.size === tracks.length;
 
   function toggle(ids: number[], on: boolean) {
@@ -234,7 +253,10 @@ export function EnhanceQualityModal({
   return (
     <DialogFrame
       open
-      aria-label={`Enhance Quality — ${title}`}
+      aria-label={t('library.enhanceQuality.modalAria', {
+        defaultValue: 'Enhance Quality — {{title}}',
+        title,
+      })}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -272,32 +294,57 @@ export function EnhanceQualityModal({
                 fill="currentColor"
               />
             </svg>
-            Enhance Quality
+            {t('library.enhanceQuality.enhanceQuality', { defaultValue: 'Enhance Quality' })}
           </span>
           <h2 className={styles.title}>{title}</h2>
           <p className={styles.summary}>
             {loadingTarget
-              ? 'Checking what that profile would upgrade…'
+              ? t('library.enhanceQuality.checkingProfile', {
+                  defaultValue: 'Checking what that profile would upgrade…',
+                })
               : targetFailed
-                ? 'Couldn’t check that profile.'
+                ? t('library.enhanceQuality.checkProfileFailed', {
+                    defaultValue: 'Couldn’t check that profile.',
+                  })
                 : tracks.length
-                  ? `${plural(tracks.length, 'track')} on ${plural(releases.length, 'release')} can sound better.`
+                  ? t('library.enhanceQuality.canSoundBetter', {
+                      defaultValue: '{{tracks}} on {{releases}} can sound better.',
+                      tracks: t('library.enhanceQuality.trackCount', {
+                        count: tracks.length,
+                        defaultValue_one: '{{count}} track',
+                        defaultValue_other: '{{count}} tracks',
+                      }),
+                      releases: t('library.enhanceQuality.releaseCount', {
+                        count: releases.length,
+                        defaultValue_one: '{{count}} release',
+                        defaultValue_other: '{{count}} releases',
+                      }),
+                    })
                   : target != null
-                    ? 'Everything here already meets that profile.'
-                    : 'Everything here already meets its quality profile.'}
+                    ? t('library.enhanceQuality.meetsThatProfile', {
+                        defaultValue: 'Everything here already meets that profile.',
+                      })
+                    : t('library.enhanceQuality.meetsQualityProfile', {
+                        defaultValue: 'Everything here already meets its quality profile.',
+                      })}
             {targetFailed ? (
               <button
                 type="button"
                 className={styles.ghost}
                 onClick={() => void targeted.refetch()}
               >
-                Try again
+                {t('library.enhanceQuality.tryAgain', { defaultValue: 'Try again' })}
               </button>
             ) : null}
           </p>
           {from && goal ? <QualityJump current={from} target={goal} /> : null}
         </div>
-        <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
+        <button
+          type="button"
+          className={styles.close}
+          aria-label={t('common.action.close', { defaultValue: 'Close' })}
+          onClick={onClose}
+        >
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path
               d="M4 4l8 8M12 4l-8 8"
@@ -314,22 +361,34 @@ export function EnhanceQualityModal({
           <Check
             checked={allPicked}
             mixed={selected.size > 0 && !allPicked}
-            label={allPicked ? 'Deselect all' : 'Select all'}
+            label={
+              allPicked
+                ? t('library.enhanceQuality.deselectAll', { defaultValue: 'Deselect all' })
+                : t('library.enhanceQuality.selectAll', { defaultValue: 'Select all' })
+            }
             onChange={() =>
               setSelected(allPicked ? new Set() : new Set(tracks.map((t) => t.track_id)))
             }
           />
-          <span>{allPicked ? 'Deselect all' : 'Select all'}</span>
+          <span>
+            {allPicked
+              ? t('library.enhanceQuality.deselectAll', { defaultValue: 'Deselect all' })
+              : t('library.enhanceQuality.selectAll', { defaultValue: 'Select all' })}
+          </span>
         </label>
         {choosing && upgrading.length ? (
           <label className={styles.target}>
-            <span>Upgrade to</span>
+            <span>{t('library.enhanceQuality.upgradeTo', { defaultValue: 'Upgrade to' })}</span>
             <select
-              aria-label="Upgrade to"
+              aria-label={t('library.enhanceQuality.upgradeTo', { defaultValue: 'Upgrade to' })}
               value={target ?? ''}
               onChange={(e) => setTarget(e.target.value ? Number(e.target.value) : null)}
             >
-              <option value="">Each track&apos;s own profile</option>
+              <option value="">
+                {t('library.enhanceQuality.eachTrackProfile', {
+                  defaultValue: "Each track's own profile",
+                })}
+              </option>
               {upgrading.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -339,7 +398,11 @@ export function EnhanceQualityModal({
           </label>
         ) : null}
         <span className={styles.picked}>
-          {selected.size} of {tracks.length} picked
+          {t('library.enhanceQuality.pickedCount', {
+            defaultValue: '{{selected}} of {{total}} picked',
+            selected: selected.size,
+            total: tracks.length,
+          })}
         </span>
       </div>
 
@@ -353,7 +416,10 @@ export function EnhanceQualityModal({
                 <Check
                   checked={picked === ids.length}
                   mixed={picked > 0 && picked < ids.length}
-                  label={`Enhance all of ${release.title}`}
+                  label={t('library.enhanceQuality.enhanceAllOf', {
+                    defaultValue: 'Enhance all of {{title}}',
+                    title: release.title,
+                  })}
                   onChange={() => toggle(ids, picked !== ids.length)}
                 />
                 <LibraryCover
@@ -369,26 +435,44 @@ export function EnhanceQualityModal({
                 {release.jump ? <QualityJump {...release.jump} /> : null}
               </div>
               <ol className={styles.tracks}>
-                {release.tracks.map((t) => {
-                  const on = selected.has(t.track_id);
+                {release.tracks.map((track) => {
+                  const on = selected.has(track.track_id);
                   return (
-                    <li key={t.track_id}>
+                    <li key={track.track_id}>
                       <label className={styles.track} data-on={on}>
                         <Check
                           checked={on}
-                          label={`Enhance ${t.title}`}
-                          onChange={() => toggle([t.track_id], !on)}
+                          label={t('library.enhanceQuality.enhanceTrack', {
+                            defaultValue: 'Enhance {{title}}',
+                            title: track.title,
+                          })}
+                          onChange={() => toggle([track.track_id], !on)}
                         />
-                        <span className={styles.num}>{t.track_number ?? '·'}</span>
-                        <span className={styles.trackTitle}>{t.title}</span>
-                        {t.monitored ? (
-                          <span className={styles.listed} title="On Wishlist">
+                        <span className={styles.num}>{track.track_number ?? '·'}</span>
+                        <span className={styles.trackTitle}>{track.title}</span>
+                        {track.monitored ? (
+                          <span
+                            className={styles.listed}
+                            title={t('library.enhanceQuality.onWishlist', {
+                              defaultValue: 'On Wishlist',
+                            })}
+                          >
                             <WishlistIcon on size={14} />
-                            <span className={styles.srOnly}>On Wishlist</span>
+                            <span className={styles.srOnly}>
+                              {t('library.enhanceQuality.onWishlist', {
+                                defaultValue: 'On Wishlist',
+                              })}
+                            </span>
                           </span>
                         ) : null}
                         {release.jump ? null : (
-                          <QualityJump current={t.current ?? 'Unknown'} target={targetOf(t)} />
+                          <QualityJump
+                            current={
+                              track.current ??
+                              i18nT('library.enhanceQuality.unknown', { defaultValue: 'Unknown' })
+                            }
+                            target={targetOf(track)}
+                          />
                         )}
                       </label>
                     </li>
@@ -404,13 +488,21 @@ export function EnhanceQualityModal({
         <p className={styles.footNote}>
           {selected.size
             ? target != null
-              ? 'Picked tracks move to this profile, go on your Wishlist and are searched now. If no better copy turns up, the Wishlist keeps looking.'
-              : 'Picked tracks go on your Wishlist and are searched now. If no better copy turns up, the Wishlist keeps looking.'
-            : 'Pick the tracks to upgrade.'}
+              ? t('library.enhanceQuality.pickedMoved', {
+                  defaultValue:
+                    'Picked tracks move to this profile, go on your Wishlist and are searched now. If no better copy turns up, the Wishlist keeps looking.',
+                })
+              : t('library.enhanceQuality.pickedSearched', {
+                  defaultValue:
+                    'Picked tracks go on your Wishlist and are searched now. If no better copy turns up, the Wishlist keeps looking.',
+                })
+            : t('library.enhanceQuality.pickTracks', {
+                defaultValue: 'Pick the tracks to upgrade.',
+              })}
         </p>
         <div className={styles.footActions}>
           <button type="button" className={styles.ghost} onClick={onClose}>
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="button"
@@ -424,7 +516,10 @@ export function EnhanceQualityModal({
                 fill="currentColor"
               />
             </svg>
-            {`Enhance (${selected.size})`}
+            {t('library.enhanceQuality.enhanceButton', {
+              defaultValue: 'Enhance ({{n}})',
+              n: selected.size,
+            })}
           </button>
         </div>
       </footer>

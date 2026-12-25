@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 
 import { InteractiveSearchModal } from './interactive-search';
@@ -81,7 +82,9 @@ export async function openWishlistSearch(track: {
     openLibrarySearch({
       kind: 'wishlist',
       wishlistTrackId: track.id,
-      label: [track.artist, track.track].filter(Boolean).join(' ') || 'Unknown track',
+      label:
+        [track.artist, track.track].filter(Boolean).join(' ') ||
+        i18nT('library.searchHost.unknownTrack', { defaultValue: 'Unknown track' }),
     });
     return;
   }
@@ -111,7 +114,9 @@ export async function openDownloadTaskSearch(
   openLibrarySearch({
     kind: 'task',
     taskId,
-    label: [track.artist, track.name].filter(Boolean).join(' ') || 'Unknown track',
+    label:
+      [track.artist, track.name].filter(Boolean).join(' ') ||
+      i18nT('library.searchHost.unknownTrack', { defaultValue: 'Unknown track' }),
   });
 }
 
@@ -126,7 +131,9 @@ export function openWrongSongSearch(track: {
   openLibrarySearch({
     kind: 'wishlist',
     wishlistTrackId: track.id,
-    label: [track.artist, track.name].filter(Boolean).join(' ') || 'Unknown track',
+    label:
+      [track.artist, track.name].filter(Boolean).join(' ') ||
+      i18nT('library.searchHost.unknownTrack', { defaultValue: 'Unknown track' }),
   });
 }
 
@@ -142,7 +149,9 @@ export function openRequestPickSearch(track: {
     kind: 'request',
     profileId: track.profileId,
     trackId: track.trackId,
-    label: [track.artist, track.name].filter(Boolean).join(' ') || 'Unknown track',
+    label:
+      [track.artist, track.name].filter(Boolean).join(' ') ||
+      i18nT('library.searchHost.unknownTrack', { defaultValue: 'Unknown track' }),
     onPicked: track.onPicked,
   });
 }

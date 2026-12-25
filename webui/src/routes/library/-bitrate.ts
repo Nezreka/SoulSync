@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type { LibraryV2UiPreferences } from './-library-v2.types';
 
 /**
@@ -107,7 +109,10 @@ export function formatBitrate(
   const kbps = bitrateKbps(bitrate, format);
   if (kbps === null) return { label: null, title: undefined };
   if (isVariableBitrate(format)) {
-    return { label: `~${kbps} kbps`, title: 'Average bitrate (VBR)' };
+    return {
+      label: `~${kbps} kbps`,
+      title: i18nT('library.bitrate.vbrTitle', { defaultValue: 'Average bitrate (VBR)' }),
+    };
   }
   return { label: `${kbps} kbps`, title: undefined };
 }

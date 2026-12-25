@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   fetchLibraryV2JobStatus,
   fetchLibraryV2TagBatches,
@@ -18,8 +20,15 @@ export function offersServerSync(serverType: string | null): boolean {
   return Boolean(serverType && serverType !== 'navidrome');
 }
 
+function serverSyncName(serverType: string | null): string {
+  return serverType === 'plex' ? 'Plex' : serverType === 'emby' ? 'Emby' : 'Jellyfin';
+}
+
 export function serverSyncLabel(serverType: string | null): string {
-  return `Sync to ${serverType === 'plex' ? 'Plex' : serverType === 'emby' ? 'Emby' : 'Jellyfin'}`;
+  return i18nT('library.retag.syncTo', {
+    defaultValue: 'Sync to {{server}}',
+    server: serverSyncName(serverType),
+  });
 }
 
 export interface ServerSyncResult {
@@ -33,14 +42,35 @@ export interface ServerSyncResult {
 /** G15-5: what "Sync to Plex/Jellyfin" did, after the write's own counts */
 export function serverSyncNote(sync: ServerSyncResult | undefined): string {
   if (!sync) return '';
-  if (!sync.server) return ' No media server was connected to sync.';
-  const name = serverSyncLabel(sync.server).replace('Sync to ', '');
+  if (!sync.server)
+    return i18nT('library.retag.noServer', {
+      defaultValue: ' No media server was connected to sync.',
+    });
+  const name = serverSyncName(sync.server);
   if (sync.server !== 'plex') {
-    return sync.failed ? ` ${name} scan failed.` : ` ${name} is rescanning.`;
+    return sync.failed
+      ? i18nT('library.retag.scanFailed', { defaultValue: ' {{name}} scan failed.', name })
+      : i18nT('library.retag.rescanning', { defaultValue: ' {{name}} is rescanning.', name });
   }
-  const parts = [`${sync.synced} updated on ${name}`];
-  if (sync.failed) parts.push(`${sync.failed} failed`);
-  if (sync.skipped) parts.push(`${sync.skipped} not on ${name}`);
+  const parts = [
+    i18nT('library.retag.updatedOn', {
+      defaultValue: '{{n}} updated on {{name}}',
+      n: sync.synced,
+      name,
+    }),
+  ];
+  if (sync.failed)
+    parts.push(
+      i18nT('library.retag.syncFailedCount', { defaultValue: '{{n}} failed', n: sync.failed }),
+    );
+  if (sync.skipped)
+    parts.push(
+      i18nT('library.retag.notOn', {
+        defaultValue: '{{n}} not on {{name}}',
+        n: sync.skipped,
+        name,
+      }),
+    );
   return ` ${parts.join(', ')}.`;
 }
 
@@ -54,6 +84,7 @@ function fieldValue(v: unknown): string {
 }
 
 function TagChanges({ track }: { track: LibraryV2TagPreviewTrack }) {
+  const { t } = useTranslation();
   return (
     <div className={styles.tagChanges}>
       {track.diff
@@ -62,7 +93,10 @@ function TagChanges({ track }: { track: LibraryV2TagPreviewTrack }) {
           <div className={styles.tagChange} key={d.field}>
             <span className={styles.tagField}>{d.field}</span>
             <span className={styles.tagBefore}>{fieldValue(d.file_value)}</span>
-            <span className={styles.tagArrow} aria-label="changes to">
+            <span
+              className={styles.tagArrow}
+              aria-label={t('library.retag.changesTo', { defaultValue: 'changes to' })}
+            >
               →
             </span>
             <span className={styles.tagAfter}>{fieldValue(d.db_value)}</span>
@@ -74,6 +108,7 @@ function TagChanges({ track }: { track: LibraryV2TagPreviewTrack }) {
 
 /** What re-tag leaves alone on purpose, and why. */
 export function KeptNote({ track }: { track: LibraryV2TagPreviewTrack }) {
+  const { t } = useTranslation();
   const kept = (track.kept ?? []).filter((d) => d.reason === 'version_word');
   if (!kept.length) return null;
   return (
@@ -82,8 +117,10 @@ export function KeptNote({ track }: { track: LibraryV2TagPreviewTrack }) {
         <div className={styles.tagChange} key={d.field}>
           <span className={styles.tagField}>{d.field}</span>
           <span className={styles.tagBefore}>
-            kept as {fieldValue(d.file_value)}: it names a version the library&apos;s title leaves
-            out
+            {t('library.retag.keptAs', {
+              defaultValue: "kept as {{value}}: it names a version the library's title leaves out",
+              value: fieldValue(d.file_value),
+            })}
           </span>
         </div>
       ))}
@@ -117,15 +154,20 @@ function ManualFieldChoice({
   onToggle: () => void;
   disabled: boolean;
 }) {
+  const { t } = useTranslation();
   const provider = fieldValue(row.provider_value);
   return (
     <div className={styles.retagManualRow}>
       <span className={styles.retagManualField}>
         {row.field}
-        <small className={styles.retagManualNote}>set by hand</small>
+        <small className={styles.retagManualNote}>
+          {t('library.retag.setByHand', { defaultValue: 'set by hand' })}
+        </small>
       </span>
       <span className={styles.retagManualFile}>
-        <span className={styles.retagChoiceLabel}>Current file</span>
+        <span className={styles.retagChoiceLabel}>
+          {t('library.retag.currentFile', { defaultValue: 'Current file' })}
+        </span>
         <strong>{fieldValue(row.file_value)}</strong>
       </span>
       <span className={styles.tagArrow} aria-hidden="true">
@@ -136,11 +178,15 @@ function ManualFieldChoice({
         className={released ? styles.retagChoice : styles.retagChoiceActive}
         disabled={disabled}
         aria-pressed={!released}
-        aria-label={`Keep mine (${fieldValue(row.db_value)})`}
+        aria-label={t('library.retag.keepMineAria', {
+          defaultValue: 'Keep mine ({{value}})',
+          value: fieldValue(row.db_value),
+        })}
         onClick={() => released && onToggle()}
       >
         <span className={styles.retagChoiceLabel}>
-          <span aria-hidden="true">{!released ? '●' : '○'}</span> Your manual edit · Keep mine
+          <span aria-hidden="true">{!released ? '●' : '○'}</span>{' '}
+          {t('library.retag.yourManualEdit', { defaultValue: 'Your manual edit · Keep mine' })}
         </span>
         <strong>{fieldValue(row.db_value)}</strong>
       </button>
@@ -149,11 +195,15 @@ function ManualFieldChoice({
         className={released ? styles.retagChoiceActive : styles.retagChoice}
         disabled={disabled}
         aria-pressed={released}
-        aria-label={`Use "${provider}" from discovery / provider`}
+        aria-label={t('library.retag.useProviderAria', {
+          defaultValue: 'Use "{{provider}}" from discovery / provider',
+          provider,
+        })}
         onClick={() => !released && onToggle()}
       >
         <span className={styles.retagChoiceLabel}>
-          <span aria-hidden="true">{released ? '●' : '○'}</span> Discovery / provider
+          <span aria-hidden="true">{released ? '●' : '○'}</span>{' '}
+          {t('library.retag.discoveryProvider', { defaultValue: 'Discovery / provider' })}
         </span>
         <strong>{provider}</strong>
       </button>
@@ -164,10 +214,11 @@ function ManualFieldChoice({
 function releaseTypeLabel(albumType: string | null | undefined): string {
   const normalized = albumType?.trim().toLowerCase();
   if (normalized === 'ep') return 'EP';
-  if (normalized === 'single') return 'Single';
-  if (normalized === 'compilation') return 'Compilation';
-  if (normalized === 'live') return 'Live';
-  return 'Album';
+  if (normalized === 'single') return i18nT('library.retag.typeSingle', { defaultValue: 'Single' });
+  if (normalized === 'compilation')
+    return i18nT('library.retag.typeCompilation', { defaultValue: 'Compilation' });
+  if (normalized === 'live') return i18nT('library.retag.typeLive', { defaultValue: 'Live' });
+  return i18nT('library.retag.typeAlbum', { defaultValue: 'Album' });
 }
 
 /** Lidarr-style "Preview Retag": show, per track, exactly which tag fields
@@ -187,6 +238,7 @@ export function RetagModal({
   /** the bulk bar's selection: preview and write only these tracks */
   trackIds?: number[];
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [depth, setDepth] = useState<'light' | 'full'>('light');
   const [policy, setPolicy] = useState<LibraryV2RetagPolicy>({
@@ -238,7 +290,8 @@ export function RetagModal({
       if (!group) {
         group = {
           albumId: t.album_id,
-          albumTitle: t.album_title ?? 'Unknown Album',
+          albumTitle:
+            t.album_title ?? i18nT('library.retag.unknownAlbum', { defaultValue: 'Unknown Album' }),
           albumType: t.album_type,
           tracks: [],
         };
@@ -274,14 +327,24 @@ export function RetagModal({
       const res = await undoLibraryV2TagBatch(batchId);
       setUndoNotice(
         res.already_undone
-          ? 'That batch was already undone.'
-          : `Undid tag batch: restored ${res.restored_files} ${res.restored_files === 1 ? 'file' : 'files'}.`,
+          ? t('library.retag.batchAlreadyUndone', {
+              defaultValue: 'That batch was already undone.',
+            })
+          : t('library.retag.undidBatch', {
+              count: res.restored_files,
+              defaultValue_one: 'Undid tag batch: restored {{count}} file.',
+              defaultValue_other: 'Undid tag batch: restored {{count}} files.',
+            }),
       );
       void batchesQuery.refetch();
       void previewQuery.refetch();
       void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
     } catch (err) {
-      setUndoNotice(err instanceof Error ? err.message : 'Could not undo tag batch.');
+      setUndoNotice(
+        err instanceof Error
+          ? err.message
+          : t('library.retag.undoBatchFailed', { defaultValue: 'Could not undo tag batch.' }),
+      );
     } finally {
       setUndoingBatchId(null);
     }
@@ -318,7 +381,12 @@ export function RetagModal({
     const ids = [...selected];
     if (ids.length === 0) return;
     setPhase('writing');
-    setMessage(`Writing tags to ${ids.length} file(s)…`);
+    setMessage(
+      t('library.retag.writingToFiles', {
+        defaultValue: 'Writing tags to {{n}} file(s)…',
+        n: ids.length,
+      }),
+    );
     try {
       const chosen = new Set(ids);
       const overwrite: [number, string][] = [];
@@ -339,36 +407,60 @@ export function RetagModal({
           const r = state.result ?? {};
           setPhase('done');
           setMessage(
-            `Done: ${r.written ?? 0} written, ${r.skipped ?? 0} already correct, ${r.failed ?? 0} failed.` +
-              serverSyncNote(r.server_sync as unknown as ServerSyncResult | undefined),
+            t('library.retag.doneSummary', {
+              defaultValue:
+                'Done: {{written}} written, {{skipped}} already correct, {{failed}} failed.',
+              written: r.written ?? 0,
+              skipped: r.skipped ?? 0,
+              failed: r.failed ?? 0,
+            }) + serverSyncNote(r.server_sync as unknown as ServerSyncResult | undefined),
           );
           await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
           return;
         }
         setMessage(
-          state.waiting ? `${state.waiting}…` : `Writing tags… ${state.current}/${state.total}`,
+          state.waiting
+            ? `${state.waiting}…`
+            : t('library.retag.writingProgress', {
+                defaultValue: 'Writing tags… {{current}}/{{total}}',
+                current: state.current,
+                total: state.total,
+              }),
         );
         await new Promise((res) => setTimeout(res, 1000));
       }
-      throw new Error('Timed out waiting for the tag writer');
+      throw new Error(
+        t('library.retag.timeout', { defaultValue: 'Timed out waiting for the tag writer' }),
+      );
     } catch (e) {
       setPhase('error');
-      setMessage(e instanceof Error ? e.message : 'Write failed');
+      setMessage(
+        e instanceof Error
+          ? e.message
+          : t('library.retag.writeFailed', { defaultValue: 'Write failed' }),
+      );
     }
   }
 
   return (
     <LibraryToolDialog
-      title={`Preview Retag — ${title}`}
+      title={t('library.retag.title', { defaultValue: 'Preview Retag — {{title}}', title })}
       onClose={onClose}
-      description="File tags → library values. Manual edits are kept unless you explicitly choose the discovery / provider value."
+      description={t('library.retag.description', {
+        defaultValue:
+          'File tags → library values. Manual edits are kept unless you explicitly choose the discovery / provider value.',
+      })}
       footer={
         <div className={styles.modalActions}>
           {previewQuery.data?.truncated ? (
-            <span className={styles.modalActionsText}>Showing the first 500 tracks.</span>
+            <span className={styles.modalActionsText}>
+              {t('library.retag.showingFirst', { defaultValue: 'Showing the first 500 tracks.' })}
+            </span>
           ) : null}
           <button type="button" className={styles.btnGhost} onClick={onClose}>
-            {phase === 'done' ? 'Close' : 'Cancel'}
+            {phase === 'done'
+              ? t('common.action.close', { defaultValue: 'Close' })
+              : t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="button"
@@ -381,7 +473,12 @@ export function RetagModal({
             }
             onClick={() => void write()}
           >
-            {phase === 'writing' ? 'Writing…' : `Write tags (${selected.size})`}
+            {phase === 'writing'
+              ? t('library.retag.writing', { defaultValue: 'Writing…' })
+              : t('library.retag.writeTagsCount', {
+                  defaultValue: 'Write tags ({{n}})',
+                  n: selected.size,
+                })}
           </button>
         </div>
       }
@@ -391,32 +488,46 @@ export function RetagModal({
           [
             [
               'mode',
-              'Tag values',
+              t('library.retag.optionTagValues', { defaultValue: 'Tag values' }),
               [
-                ['overwrite', 'Use library values'],
-                ['fill_missing', 'Fill empty tags only'],
+                [
+                  'overwrite',
+                  t('library.retag.optionUseLibraryValues', {
+                    defaultValue: 'Use library values',
+                  }),
+                ],
+                [
+                  'fill_missing',
+                  t('library.retag.optionFillEmpty', { defaultValue: 'Fill empty tags only' }),
+                ],
               ],
             ],
             [
               'cover_art',
-              'Cover art',
+              t('library.retag.optionCoverArt', { defaultValue: 'Cover art' }),
               [
-                ['replace', 'Replace'],
-                ['fill_missing', 'Fill missing'],
-                ['skip', 'Skip'],
+                ['replace', t('library.retag.optionReplace', { defaultValue: 'Replace' })],
+                [
+                  'fill_missing',
+                  t('library.retag.optionFillMissing', { defaultValue: 'Fill missing' }),
+                ],
+                ['skip', t('library.retag.optionSkip', { defaultValue: 'Skip' })],
               ],
             ],
             [
               'lyrics',
-              'Lyrics',
+              t('library.retag.optionLyrics', { defaultValue: 'Lyrics' }),
               [
-                ['skip', 'Skip'],
-                ['fetch', 'Fetch missing lyrics'],
+                ['skip', t('library.retag.optionSkip', { defaultValue: 'Skip' })],
+                [
+                  'fetch',
+                  t('library.retag.optionFetchLyrics', { defaultValue: 'Fetch missing lyrics' }),
+                ],
               ],
             ],
             [
               'source',
-              'Provider',
+              t('library.retag.optionProvider', { defaultValue: 'Provider' }),
               [
                 'auto',
                 'spotify',
@@ -427,7 +538,14 @@ export function RetagModal({
                 'qobuz',
                 'discogs',
                 'bandcamp',
-              ].map((source) => [source, source === 'auto' ? 'Configured providers' : source]),
+              ].map((source) => [
+                source,
+                source === 'auto'
+                  ? t('library.retag.optionConfiguredProviders', {
+                      defaultValue: 'Configured providers',
+                    })
+                  : source,
+              ]),
             ],
           ] as const
         ).map(([key, label, choices]) => (
@@ -461,22 +579,44 @@ export function RetagModal({
           }}
         >
           {previewQuery.isFetching && depth === 'full'
-            ? 'Refreshing providers…'
-            : 'Refresh providers · Full Retag'}
+            ? t('library.retag.refreshingProviders', {
+                defaultValue: 'Refreshing providers…',
+              })
+            : t('library.retag.refreshProviders', {
+                defaultValue: 'Refresh providers · Full Retag',
+              })}
         </button>
         {depth === 'full' && !previewQuery.isFetching && !previewQuery.error ? (
           <span className={styles.previewQuiet}>
             {previewQuery.data?.refresh?.refreshed
-              ? `Provider metadata refreshed (${previewQuery.data.refresh.refreshed}) · manual edits kept`
-              : 'No fresh provider metadata available · manual edits kept'}
+              ? t('library.retag.refreshedMetadata', {
+                  defaultValue: 'Provider metadata refreshed ({{n}}) · manual edits kept',
+                  n: previewQuery.data.refresh.refreshed,
+                })
+              : t('library.retag.noFreshMetadata', {
+                  defaultValue: 'No fresh provider metadata available · manual edits kept',
+                })}
             {previewQuery.data?.refresh?.errors.length
-              ? ` · ${previewQuery.data.refresh.errors.length} refresh errors`
+              ? t('library.retag.refreshErrors', {
+                  defaultValue: ' · {{n}} refresh errors',
+                  n: previewQuery.data.refresh.errors.length,
+                })
               : ''}
           </span>
         ) : null}
         <span>
-          <strong>{changed.length}</strong> files with changes{' '}
-          <span className={styles.previewQuiet}>of {tracks.length} files</span>
+          <strong>{changed.length}</strong>{' '}
+          {t('library.retag.filesWithChanges', {
+            count: changed.length,
+            defaultValue_one: 'file with changes',
+            defaultValue_other: 'files with changes',
+          })}{' '}
+          <span className={styles.previewQuiet}>
+            {t('library.retag.ofFiles', {
+              defaultValue: 'of {{n}} files',
+              n: tracks.length,
+            })}
+          </span>
         </span>
         <div className={styles.previewControls}>
           {manualCount > 0 ? (
@@ -487,7 +627,10 @@ export function RetagModal({
               aria-pressed={released.size === 0}
               onClick={() => setReleased(new Set())}
             >
-              Keep mine for all ({manualCount})
+              {t('library.retag.keepMineAll', {
+                defaultValue: 'Keep mine for all ({{n}})',
+                n: manualCount,
+              })}
             </button>
           ) : null}
           {offersServerSync(serverType) ? (
@@ -507,7 +650,7 @@ export function RetagModal({
               checked={showUnchanged}
               onChange={(e) => setShowUnchanged(e.target.checked)}
             />
-            Show unchanged
+            {t('library.retag.showUnchanged', { defaultValue: 'Show unchanged' })}
           </label>
           <button
             className={styles.btnGhost}
@@ -521,7 +664,9 @@ export function RetagModal({
               )
             }
           >
-            {selected.size === changed.length ? 'Deselect all' : 'Select all changes'}
+            {selected.size === changed.length
+              ? t('library.retag.deselectAll', { defaultValue: 'Deselect all' })
+              : t('library.retag.selectAllChanges', { defaultValue: 'Select all changes' })}
           </button>
         </div>
       </div>
@@ -538,19 +683,30 @@ export function RetagModal({
       ) : null}
 
       {undoableBatches.length > 0 || undoNotice ? (
-        <div className={styles.previewBar} role="region" aria-label="Recent tag batches">
+        <div
+          className={styles.previewBar}
+          role="region"
+          aria-label={t('library.retag.recentBatches', { defaultValue: 'Recent tag batches' })}
+        >
           {undoNotice ? <span className={styles.statusOk}>{undoNotice}</span> : null}
           {undoableBatches.slice(0, 3).map((batch) => (
             <span key={batch.batch_id} className={styles.previewQuiet}>
-              <strong>{batch.label}</strong> ({batch.file_count}{' '}
-              {batch.file_count === 1 ? 'file' : 'files'}){' '}
+              <strong>{batch.label}</strong> (
+              {t('library.retag.fileCount', {
+                count: batch.file_count,
+                defaultValue_one: '{{count}} file',
+                defaultValue_other: '{{count}} files',
+              })}
+              ){' '}
               <button
                 type="button"
                 className={styles.btnGhost}
                 disabled={undoingBatchId !== null || phase === 'writing'}
                 onClick={() => void handleUndoBatch(batch.batch_id)}
               >
-                {undoingBatchId === batch.batch_id ? 'Undoing…' : 'Undo'}
+                {undoingBatchId === batch.batch_id
+                  ? t('library.retag.undoing', { defaultValue: 'Undoing…' })
+                  : t('library.retag.undo', { defaultValue: 'Undo' })}
               </button>
             </span>
           ))}
@@ -559,16 +715,25 @@ export function RetagModal({
 
       <div className={styles.resultsWrap}>
         {previewQuery.isLoading ? (
-          <div className={styles.inlineLoading}>Reading file tags…</div>
+          <div className={styles.inlineLoading}>
+            {t('library.retag.readingTags', { defaultValue: 'Reading file tags…' })}
+          </div>
         ) : previewQuery.isError ? (
           <div className={styles.searchError}>
-            {previewQuery.error instanceof Error ? previewQuery.error.message : 'Preview failed'}
+            {previewQuery.error instanceof Error
+              ? previewQuery.error.message
+              : t('library.retag.previewFailed', { defaultValue: 'Preview failed' })}
           </div>
         ) : tracks.length === 0 ? (
-          <div className={styles.inlineLoading}>No tracks with files.</div>
+          <div className={styles.inlineLoading}>
+            {t('library.retag.noTracks', { defaultValue: 'No tracks with files.' })}
+          </div>
         ) : visibleTracks.length === 0 ? (
           <div className={styles.inlineLoading}>
-            All file tags match your library. Enable “Show unchanged” to review them.
+            {t('library.retag.allMatch', {
+              defaultValue:
+                'All file tags match your library. Enable “Show unchanged” to review them.',
+            })}
           </div>
         ) : (
           <table className={`${styles.trackTable} ${styles.retagTable}`}>
@@ -576,8 +741,12 @@ export function RetagModal({
               <tr>
                 <th className={styles.colMonitor}></th>
                 <th className={styles.colNum}>#</th>
-                <th>Title</th>
-                <th>Tag changes · current file → library value</th>
+                <th>{t('library.retag.titleColumn', { defaultValue: 'Title' })}</th>
+                <th>
+                  {t('library.retag.tagChangesHeader', {
+                    defaultValue: 'Tag changes · current file → library value',
+                  })}
+                </th>
               </tr>
             </thead>
             {grouped.map((group) => {
@@ -592,53 +761,73 @@ export function RetagModal({
                           {releaseTypeLabel(group.albumType)}
                         </span>
                         <span className={styles.retagAlbumCount}>
-                          {changedInGroup} of{' '}
-                          {tracks.filter((t) => t.album_id === group.albumId).length} changing
+                          {t('library.retag.changingOf', {
+                            defaultValue: '{{changed}} of {{total}} changing',
+                            changed: changedInGroup,
+                            total: tracks.filter((track) => track.album_id === group.albumId)
+                              .length,
+                          })}
                         </span>
                       </span>
                     </td>
                   </tr>
-                  {group.tracks.map((t) => (
-                    <tr key={t.track_id} className={t.has_changes ? '' : styles.staticRow}>
+                  {group.tracks.map((track) => (
+                    <tr key={track.track_id} className={track.has_changes ? '' : styles.staticRow}>
                       <td>
-                        {t.has_changes ? (
+                        {track.has_changes ? (
                           <input
                             type="checkbox"
-                            aria-label={`Retag ${t.title || `track ${t.track_id}`}`}
-                            checked={selected.has(t.track_id)}
+                            aria-label={t('library.retag.retagTrackAria', {
+                              defaultValue: 'Retag {{track}}',
+                              track:
+                                track.title ||
+                                t('library.retag.trackN', {
+                                  defaultValue: 'track {{id}}',
+                                  id: track.track_id,
+                                }),
+                            })}
+                            checked={selected.has(track.track_id)}
                             disabled={phase === 'writing' || phase === 'done'}
-                            onChange={() => toggle(t.track_id)}
+                            onChange={() => toggle(track.track_id)}
                           />
                         ) : null}
                       </td>
-                      <td className={styles.colNum}>{t.track_number ?? '—'}</td>
-                      <td title={t.file_path ?? undefined}>{t.title ?? '—'}</td>
+                      <td className={styles.colNum}>{track.track_number ?? '—'}</td>
+                      <td title={track.file_path ?? undefined}>{track.title ?? '—'}</td>
                       <td className={styles.diffCell}>
-                        {t.error ? (
-                          <span className={styles.statusWarn}>{t.error}</span>
-                        ) : t.protected ? (
-                          <span className={styles.statusWarn}>Hand-tagged file protected</span>
-                        ) : t.has_changes ? (
+                        {track.error ? (
+                          <span className={styles.statusWarn}>{track.error}</span>
+                        ) : track.protected ? (
+                          <span className={styles.statusWarn}>
+                            {t('library.retag.protected', {
+                              defaultValue: 'Hand-tagged file protected',
+                            })}
+                          </span>
+                        ) : track.has_changes ? (
                           <>
-                            <TagChanges track={t} />
-                            {t.diff
+                            <TagChanges track={track} />
+                            {track.diff
                               .filter((d) => d.manual && d.manual_key)
                               .map((d) => (
                                 <ManualFieldChoice
                                   key={d.manual_key}
                                   row={d}
                                   released={released.has(
-                                    releaseKey(t.track_id, d.manual_key as string),
+                                    releaseKey(track.track_id, d.manual_key as string),
                                   )}
-                                  onToggle={() => toggleRelease(t.track_id, d.manual_key as string)}
+                                  onToggle={() =>
+                                    toggleRelease(track.track_id, d.manual_key as string)
+                                  }
                                   disabled={phase === 'writing' || phase === 'done'}
                                 />
                               ))}
                           </>
                         ) : (
-                          <span className={styles.statusOk}>tags match</span>
+                          <span className={styles.statusOk}>
+                            {t('library.retag.tagsMatch', { defaultValue: 'tags match' })}
+                          </span>
                         )}
-                        {!t.error && !t.protected ? <KeptNote track={t} /> : null}
+                        {!track.error && !track.protected ? <KeptNote track={track} /> : null}
                       </td>
                     </tr>
                   ))}
