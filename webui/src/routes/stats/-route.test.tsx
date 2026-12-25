@@ -125,6 +125,16 @@ describe('stats route', () => {
     expect(screen.getByLabelText('Sync listening stats').tagName).toBe('BUTTON');
   });
 
+  it('is there while the server still checks its media server', async () => {
+    // every page waited for /status, and it asks the media server first
+    server.use(http.get('/status', () => new Promise<never>(() => {})));
+
+    renderStatsRoute();
+
+    await waitFor(() => expect(screen.getByTestId('stats-page')).toBeInTheDocument());
+    expect(screen.getByText('24')).toBeInTheDocument();
+  });
+
   it('shows an explicit standalone notice instead of the sync button', async () => {
     server.use(
       http.get('/status', () =>
@@ -136,7 +146,7 @@ describe('stats route', () => {
 
     await waitFor(() => expect(screen.getByTestId('stats-page')).toBeInTheDocument());
     expect(await screen.findByRole('heading', { name: 'Stats' })).toBeInTheDocument();
-    expect(screen.getByText('Standalone mode: manual sync unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('Standalone mode: manual sync unavailable')).toBeInTheDocument();
     expect(screen.queryByLabelText('Sync listening stats')).not.toBeInTheDocument();
   });
 

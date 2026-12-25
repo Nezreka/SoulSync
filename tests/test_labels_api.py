@@ -110,6 +110,28 @@ class TestCatalog:
         assert "mbid-x" in labels_api._catalog_cache
         assert labels_api._catalog_cache["mbid-x"]["at"] == first["mbid-x"]["at"]
 
+    def test_a_list_that_ended_early_is_not_kept(self, client, monkeypatch):
+        """musicbrainz not answering looked like the end of the catalog, for
+        the next half hour"""
+        down = [True]
+
+        class _Flaky(_FakeMB):
+            def browse_label_releases_strict(self, mbid, limit=100, offset=0):
+                if down[0]:
+                    raise ConnectionError("musicbrainz is down")
+                return self.browse_label_releases(mbid, limit, offset)
+        labels_api.configure(db_getter=lambda: client._db, mb_getter=lambda: _Flaky())
+
+        def total():
+            return client.get("/api/labels/mbid-y/catalog").get_json()["total"]
+        assert total() == 0 and "mbid-y" not in labels_api._catalog_cache
+        down[0] = False
+        assert total() == 3
+        # the kept list ran out and musicbrainz is down again: still the whole one
+        labels_api._catalog_cache["mbid-y"]["at"] -= labels_api._CATALOG_TTL_S + 1
+        down[0] = True
+        assert total() == 3
+
 
 class TestWatchlistToggles:
     def test_add_check_remove_cycle(self, client):

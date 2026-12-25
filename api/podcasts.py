@@ -856,7 +856,13 @@ def create_podcasts_blueprint() -> Blueprint:
         shows = client.search_podcasts(term, limit=limit)
         results = [show_to_dict(s, include_episodes=False) for s in shows]
 
-        _featured_cache[cache_key] = {"timestamp": now, "results": results}
+        # a topic is never really empty: nothing means the search failed, and
+        # keeping that showed an empty topic for the next hour. what it had
+        # before is better than nothing, and the next visit asks again
+        if results:
+            _featured_cache[cache_key] = {"timestamp": now, "results": results}
+        elif cached:
+            results = cached["results"]
         return jsonify({"success": True, "category": category, "results": results})
 
     @bp.route("/show", methods=["GET"])

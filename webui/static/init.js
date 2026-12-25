@@ -5256,7 +5256,8 @@ function navigateToPage(pageId, options = {}) {
     navigationEpoch += 1;
 
     const navTarget = _normalizeNavPath(_navGuardPath(pageId, options));
-    if (!options.forceReload
+    // a query asks for one list of a page, also when that page is open already
+    if (!options.forceReload && !options.query
         && (navTarget === _normalizeNavPath(window.location.pathname) || _isNavEcho(navTarget))) return;
     _noteNavTarget(navTarget);
 
@@ -5295,6 +5296,7 @@ function navigateToPage(pageId, options = {}) {
         }
         return router.navigateToPage(pageId, {
             replace: options.replace === true,
+            query: options.query,
             artistId: options.artistId,
             artistSource: options.artistSource,
             artistName: options.artistName,

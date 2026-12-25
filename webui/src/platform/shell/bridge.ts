@@ -2,8 +2,6 @@ import type { AnyRouter } from '@tanstack/react-router';
 
 import { appURL } from '@/platform/url-base';
 
-import type { ShellStatusPayload } from './status';
-
 import {
   getShellRouteByPageId,
   normalizeShellPath,
@@ -24,7 +22,6 @@ export interface ShellProfileContext {
 export interface ShellContext {
   bridge: ShellBridge;
   profile: ShellProfileContext;
-  status?: ShellStatusPayload | null;
 }
 
 export type ShellBridge = NonNullable<typeof window.SoulSyncWebShellBridge>;

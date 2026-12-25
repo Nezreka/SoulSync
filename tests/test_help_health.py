@@ -291,6 +291,9 @@ def test_workers(tmp_path):
 def test_review_queue():
     health.configure(review_counts=lambda: {"quarantine": 3, "unverified": 1})
     [f] = health.check_review_queue()
+    assert f["fix"][0]["path"] == "/active-downloads?open=review"
+    health.configure(review_counts=lambda: {"quarantine": 3, "unverified": 0})
+    assert health.check_review_queue()[0]["fix"][0]["path"] == "/active-downloads?open=quarantine"
     assert_shape(f)
     assert f["severity"] == "warning" and f["title"] == "4 downloads are waiting for you"
     health.configure(review_counts=lambda: {"quarantine": 0, "unverified": 0})

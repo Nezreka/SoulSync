@@ -107,6 +107,28 @@ def test_featured_returns_cached_or_fetched_shows(client):
         assert len(data["results"]) >= 1
 
 
+def test_a_topic_that_failed_once_is_asked_for_again(client, monkeypatch):
+    """the search answers [] when apple didn't: kept, that was an empty topic
+    for an hour"""
+    import api.podcasts as api
+    monkeypatch.setattr(api, "_featured_cache", {})
+    clock = [1000.0]
+    monkeypatch.setattr(api.time, "time", lambda: clock[0])
+    answers = [[], [_sample_show(title="Back Again")], []]
+    asked = []
+    with patch("api.podcasts.get_podcast_client") as mock_get_client:
+        mock_get_client.return_value.search_podcasts.side_effect = (
+            lambda term, limit: asked.append(term) or answers.pop(0))
+
+        def titles():
+            return [r["title"] for r in client.get("/api/podcasts/featured?category=Comedy").get_json()["results"]]
+        assert titles() == []
+        assert titles() == ["Back Again"]
+        assert titles() == ["Back Again"] and len(asked) == 2    # this one is kept
+        clock[0] += api._CACHE_TTL + 1
+        assert titles() == ["Back Again"] and len(asked) == 3    # failed again: what it had
+
+
 # ---------------------------------------------------------------------------
 # Show Detail Tests
 # ---------------------------------------------------------------------------
