@@ -479,6 +479,11 @@ def extract_title(release_name: Any) -> str:
     return _spaces(t[:cut])
 
 
+_VIDEO_EXT = re.compile(r"(?i)\.(?:mkv|mp4|avi|m4v|mov|ts|wmv|mpe?g|webm)$")
+_DASH_NUMBER_END = re.compile(
+    r"(?<!\d)\s+[-\u2013]\s+(?!(?:19|20)\d\d(?!\d))(\d{1,4})(?:v\d+)?(?:\s*\[[^\]]*\])*\s*$")
+
+
 def has_absolute_episode(release_name: Any, absolute: Any) -> bool:
     """True when the release carries this ABSOLUTE episode number as a standalone
     token in its title region — anime naming ('[SubsPlease] One Piece - 1071
@@ -493,6 +498,12 @@ def has_absolute_episode(release_name: Any, absolute: Any) -> bool:
     if n <= 0:
         return False
     t = str(release_name or "")
+    # '[DragonMax] Kids On The Slope - 1080p - 06.mkv': the number after the
+    # quality, on its own at the very end (#3010). never a range ('01 - 12')
+    # or a year
+    tail = _DASH_NUMBER_END.search(_VIDEO_EXT.sub("", t))
+    if tail and int(tail.group(1)) == n:
+        return True
     m = _META_BOUNDARY.search(t)
     head = _spaces(t[:m.start()] if m else t)
     return bool(re.search(r"(?<!\w)[Ee]?0*%d(?:v\d+)?(?!\w)" % n, head))

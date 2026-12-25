@@ -681,7 +681,7 @@ def _make_pack_importer(db, organize):
     Returns None when the job is not a folder, so a 'pack' that turned out to be a
     single file falls back to the normal single-file path."""
     from core.video.client_download import find_content_dir
-    from core.video.season_pack import map_pack, want_season_of
+    from core.video.season_pack import want_season_of
 
     def import_pack(dl, root, name):
         folder = find_content_dir(root, name)
@@ -692,14 +692,8 @@ def _make_pack_importer(db, organize):
         show = _pack_show_context(db, dl)
         several = want is not None and not by_hand and _names_several_seasons(dl)
         files = pack_file_list(folder)
-        # absolute numbers are an anime's naming. a pack that names its
-        # episodes SxxEyy is read by those: a small number in a movie's or a
-        # special's name ('Show 2 (2003)') is not episode 2 (#2764)
-        use_absolute = show.get("anime") or not _any_sxxeyy(files)
-        out = map_pack(files, want_season=None if several else want,
-                       root=folder, air_dates=show.get("air_dates") or None,
-                       absolute_map=(show.get("absolute_map") or None) if use_absolute else None,
-                       numbering=show.get("numbering") or None)
+        out = _read_pack(db, dl, files, show, want=None if several else want, root=folder,
+                         by_hand=by_hand)
         claimed, skipped = out["claimed"], out["skipped"]
         movies, extras = out.get("movies") or [], out.get("extras") or []
         # 'South Park - S01 à S28 + Films + Bonus' grabbed from season 1's
@@ -740,9 +734,14 @@ def _make_pack_importer(db, organize):
             logger.info("pack %s: skipped %s — %s", dl.get("id"),
                         os.path.basename(s["path"]), s["why"])
         if not claimed and not movies:
+            checked = "%d file%s checked" % (len(skipped) + len(extras),
+                                             "" if len(skipped) + len(extras) == 1 else "s")
+            if want is None and _only_season_missing(skipped):
+                return {"status": "import_failed", "progress": 100.0,
+                        "error": "The files in this pack have a number but no season (%s). "
+                                 "Place it again and fill in the season" % checked}
             return {"status": "import_failed", "progress": 100.0,
-                    "error": "Nothing in this pack looked like an episode (%d file%s checked)"
-                             % (len(skipped) + len(extras), "" if len(skipped) + len(extras) == 1 else "s")}
+                    "error": "Nothing in this pack looked like an episode (%s)" % checked}
 
         # Settings + fs for the per-episode subtitle fetch above (loaded once
         # per pack; the organize closure keeps its own copies).
@@ -914,6 +913,131 @@ def _pack_show_context(db, dl) -> dict:
     except Exception:   # noqa: BLE001 - without it the pack keeps to its own season
         logger.debug("pack show context failed for %s", dl.get("id"), exc_info=True)
     return out
+
+
+def _read_pack(db, dl, files, show, *, want=None, root=None, by_hand=False) -> dict:
+    """map_pack with what is known of the show. a show the library doesn't
+    have yet has no episode list there, so when a file stays unread its list
+    is asked from TMDB, and the pack is read again (#3010). ``by_hand`` with a
+    season: you said which one, so when nothing else reads, a number counts
+    within it"""
+    from core.video.season_pack import map_pack
+    # absolute numbers are an anime's naming. a pack that names its
+    # episodes SxxEyy is read by those: a small number in a movie's or a
+    # special's name ('Show 2 (2003)') is not episode 2 (#2764)
+    by_name = _any_sxxeyy(files)
+
+    def read(known):
+        use_absolute = known.get("anime") or not by_name
+        return map_pack(files, want_season=want, root=root,
+                        air_dates=known.get("air_dates") or None,
+                        absolute_map=(known.get("absolute_map") or None) if use_absolute else None,
+                        numbering=known.get("numbering") or None)
+
+    out = read(show)
+    if by_name or not (out.get("movies") or any(s.get("unplaced") for s in out["skipped"])):
+        return out
+    if not show.get("absolute_map"):
+        listed = _tmdb_episode_list(db, dl, files)
+        if listed:
+            show = {**show, **listed}
+            out = read(show)
+    if by_hand and want is not None and not out["claimed"]:
+        size = _season_size(db, dl, show, want)
+        within = read({**show, "absolute_map": {n: (want, n) for n in range(1, size + 1)}}) if size else {}
+        if within.get("claimed"):
+            return within
+    return out
+
+
+def _season_size(db, dl, show, season) -> int:
+    """how many episodes a season has, by the show's list or TMDB. 0 when
+    neither knows"""
+    known = sum(1 for s, _e in (show.get("absolute_map") or {}).values() if s == season)
+    if known:
+        return known
+    try:
+        _kind, tmdb_id, _s, _e, _ctx = _wishlist_ids(db, dl)
+        if not _as_int(tmdb_id):
+            return 0
+        from core.video.enrichment.engine import get_video_enrichment_engine
+        got = get_video_enrichment_engine().tmdb_season(_as_int(tmdb_id), season) or {}
+        return max([_as_int(e.get("episode_number")) or 0 for e in got.get("episodes") or []], default=0)
+    except Exception:   # noqa: BLE001 - then the pack stays as it was read
+        logger.debug("season size lookup failed for %s", dl.get("id"), exc_info=True)
+        return 0
+
+
+def read_names(db, dl, files, *, want=None) -> dict:
+    """{(season, episode): the file} for a show's files known only by name (a
+    folder of soulseek transfers), read the way a finished pack is"""
+    clean = [{"path": str(f.get("filename") or "").replace("\\", "/"),
+              "size_bytes": f.get("size") or None, "file": f} for f in files or []]
+    by_path = {c["path"]: c["file"] for c in clean}
+    out = _read_pack(db, dl, clean, _pack_show_context(db, dl), want=want, by_hand=True)
+    return {key: by_path[info["path"]] for key, info in sorted(out["claimed"].items())}
+
+
+def _tmdb_episode_list(db, dl, files) -> dict:
+    """{air_dates, absolute_map} of a show that isn't in the library, from
+    TMDB. only where a number alone can say the episode: the show has one
+    season, or it's an anime, whose files count through every season. and for
+    files named by date. {} otherwise; never raises"""
+    try:
+        _kind, tmdb_id, _s, _e, _ctx = _wishlist_ids(db, dl)
+        tmdb_id = _as_int(tmdb_id)
+        if not tmdb_id:
+            return {}
+        from core.video.enrichment.engine import get_video_enrichment_engine
+        engine = get_video_enrichment_engine()
+        detail = engine.tmdb_detail("show", tmdb_id) or {}
+        seasons = sorted({n for n in (_as_int(s.get("season_number"))
+                                      for s in detail.get("seasons") or []) if n and n > 0})
+        if not seasons:
+            return {}
+        counts_through = len(seasons) == 1
+        if not counts_through and hasattr(db, "show_type_hint"):
+            from core.video.anime_hint import ensure_show_type_hint
+            counts_through = ensure_show_type_hint(db, tmdb_id) == "anime"
+        if not counts_through and not _any_dated(files):
+            return {}
+        out = {"air_dates": {}, "absolute_map": {}}
+        n = 0
+        for season in seasons:
+            got = engine.tmdb_season(tmdb_id, season)
+            if not got:
+                # a season missing from the count would shift every one after it
+                counts_through = False
+                continue
+            for ep in sorted(got.get("episodes") or [], key=lambda e: _as_int(e.get("episode_number")) or 0):
+                number = _as_int(ep.get("episode_number"))
+                if not number:
+                    continue
+                n += 1
+                out["absolute_map"][n] = (season, number)
+                if ep.get("air_date"):
+                    out["air_dates"].setdefault(str(ep["air_date"])[:10], (season, number))
+        if not counts_through:
+            out["absolute_map"] = {}
+        logger.info("pack %s: read by TMDB's episode list, %d season(s)", dl.get("id"), len(seasons))
+        return out
+    except Exception:   # noqa: BLE001 - without it the pack is read by its names alone
+        logger.warning("pack %s: TMDB's episode list couldn't be read", dl.get("id"), exc_info=True)
+        return {}
+
+
+def _any_dated(files) -> bool:
+    """is any file in the pack named by its air date ('Show.2026.07.08')"""
+    from core.video.release_parse import parse_release
+    return any(parse_release(os.path.basename(str((f or {}).get("path") or ""))).get("air_date")
+               for f in files or [])
+
+
+def _only_season_missing(skipped) -> bool:
+    """would the files a pack left out be episodes if only their season were
+    known? (#3010)"""
+    from core.video.season_pack import episode_keys_for
+    return any(s.get("unplaced") and episode_keys_for(s["path"], want_season=1) for s in skipped)
 
 
 def _any_sxxeyy(files) -> bool:
