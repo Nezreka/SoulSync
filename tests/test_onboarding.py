@@ -759,7 +759,8 @@ def test_one_song_ends_the_first_day(first_day):
 
 
 def test_an_older_library_that_is_not_moved_over_yet_is_not_empty(first_day):
-    """a new install has no `tracks` table, one from before has all its songs there"""
+    """a new install has no `tracks` table, one from before has all its songs
+    there until they are moved over"""
     with first_day.db._get_connection() as conn:
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'tracks'").fetchone()
         conn.execute("CREATE TABLE tracks (id TEXT PRIMARY KEY, title TEXT)")
@@ -767,7 +768,7 @@ def test_an_older_library_that_is_not_moved_over_yet_is_not_empty(first_day):
         assert first_day.ask() == YES
         conn.execute("INSERT INTO tracks VALUES ('t', 'T')")
         conn.commit()
-    assert first_day.ask() == NO
+    assert first_day.ask() == WAIT
 
 
 def test_a_media_server_is_scanned_first(first_day):
