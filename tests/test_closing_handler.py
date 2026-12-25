@@ -94,7 +94,7 @@ def test_both_servers_werkzeug_runs_use_it():
     from core.connect import rendezvous
     server = rendezvous._make_connect_https_server("127.0.0.1", 0, lambda *_: [], ssl_context=None)
     try:
-        assert server.RequestHandlerClass is ClosingRequestHandler
+        assert issubclass(server.RequestHandlerClass, ClosingRequestHandler)
     finally:
         server.server_close()
     direct = (Path(__file__).resolve().parent.parent / "web_server.py").read_text(encoding="utf-8")

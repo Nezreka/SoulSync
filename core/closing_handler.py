@@ -13,6 +13,8 @@ and the Connect port (core/connect/rendezvous.py).
 
 from __future__ import annotations
 
+import contextlib
+
 from werkzeug.serving import WSGIRequestHandler
 
 
@@ -40,4 +42,39 @@ class ClosingRequestHandler(WSGIRequestHandler):
         return environ
 
 
-__all__ = ["ClosingRequestHandler"]
+class _Writer:
+    """the socket's writer, with a patience of its own"""
+
+    def __init__(self, writer, connection, seconds: float):
+        self._writer, self._connection, self._seconds = writer, connection, seconds
+
+    def write(self, data):
+        usual = self._connection.gettimeout()
+        self._connection.settimeout(self._seconds)
+        try:
+            return self._writer.write(data)
+        finally:
+            with contextlib.suppress(OSError):  # it may be closed by now
+                self._connection.settimeout(usual)
+
+    def __getattr__(self, name):
+        return getattr(self._writer, name)
+
+
+class PatientRequestHandler(ClosingRequestHandler):
+    """For a server whose connections time out: a paused player reads nothing,
+    and that isn't a client that's gone. Cut off, it asks for the rest of a
+    file, but a film the server converts can only start over.
+
+    Only what's played gets the patience. Everything else is read at once, and
+    who doesn't is holding a thread."""
+
+    patience = 30 * 60.0
+
+    def send_header(self, keyword, value):
+        if keyword.lower() == "content-type" and value.startswith(("video/", "audio/")):
+            self.wfile = _Writer(self.wfile, self.connection, self.patience)
+        super().send_header(keyword, value)
+
+
+__all__ = ["ClosingRequestHandler", "PatientRequestHandler"]
