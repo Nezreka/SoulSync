@@ -622,10 +622,29 @@ export class PlayerEngine {
     else this.jump(to);
   }
 
-  remove(index: number) {
-    const item = this.state.queue.items[index];
-    if (item && this.taken({ kind: 'remove', item })) return;
-    this.set({ queue: Q.remove(this.state.queue, index) });
+  /** take a row out; what puts it back, or null when a room does it */
+  remove(index: number): (() => void) | null {
+    const was = this.state.queue;
+    const item = was.items[index];
+    if (!item || this.taken({ kind: 'remove', item })) return null;
+    this.set({ queue: Q.remove(was, index) });
+    return () => this.set({ queue: Q.putBack(this.state.queue, item, was) });
+  }
+
+  /** nothing after what plays; what brings it back. not in a room: its songs
+   *  are everybody's */
+  clearUpcoming(): (() => void) | null {
+    if (this.room) return null;
+    const was = this.state.queue;
+    this.set({ queue: Q.clearUpcoming(was) });
+    return () => this.queueBack(was);
+  }
+
+  /** the queue's order as it was before a clear or a flow */
+  queueBack(was: Queue) {
+    this.set({ queue: Q.backTo(this.state.queue, was) });
+    this.lastAnalysisKey = null;
+    this.refreshTransitionPlan();
   }
 
   move(from: number, to: number) {

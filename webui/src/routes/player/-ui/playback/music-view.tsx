@@ -56,7 +56,7 @@ import { MarkButton, useMarks } from './marks';
 import s from './music-view.module.css';
 import { OutputMenu } from './output-menu';
 import { PlayOnMenu } from './play-on-menu';
-import { startsSimilar } from './queue-panel';
+import { QueueActions, QueueList } from './queue-list';
 import { RepeatButton } from './repeat-button';
 import { SeekBar } from './seek-bar';
 import { StatsOverlay } from './stats';
@@ -68,74 +68,20 @@ import { cycleVisual, stepMilkdrop, Visuals, VisualsMenu } from './visuals';
 type Tab = 'lyrics' | 'queue' | 'chapters';
 
 function UpNextList({ state }: { state: PlayerState }) {
-  const engine = getEngine();
   const ahead = upcoming(state.queue);
-  const [flowing, setFlowing] = useState(false);
-  const [flowNote, setFlowNote] = useState<string | null>(null);
-  const musicAhead = ahead.filter((a) => a.item.type === 'track').length;
-
-  async function onFlow() {
-    setFlowing(true);
-    setFlowNote(null);
-    try {
-      const ok = await engine.flowQueue();
-      setFlowNote(ok ? 'Flow ordered' : 'Not enough analysed tracks yet');
-    } catch {
-      setFlowNote('Could not reorder queue');
-    } finally {
-      setFlowing(false);
-    }
-  }
-
-  const flows = musicAhead >= 2 && !state.room;
-  const header =
-    state.item?.type === 'track' && !visiting() ? (
-      <div className={s.upNextHeader}>
-        {flows ? (
-          <button
-            type="button"
-            className={s.flowBtn}
-            disabled={flowing}
-            onClick={() => void onFlow()}
-          >
-            {flowing ? 'Ordering…' : 'Flow order'}
-          </button>
-        ) : null}
-        <ListenTogetherButton />
-        {flowNote ? <span className={s.flowNote}>{flowNote}</span> : null}
-      </div>
-    ) : null;
-  if (!ahead.length)
-    return (
-      <div className={s.upNextWrap}>
-        {header}
-        <div className={s.lyricsEmpty}>Nothing after this.</div>
-      </div>
-    );
   return (
     <div className={s.upNextWrap}>
-      {header}
-      <ol className={s.upNext}>
-        {ahead.slice(0, 200).map(({ item, index }, n) => {
-          return [
-            startsSimilar(ahead, n) ? (
-              <li key="similar" className={s.upNextLabel}>
-                More like this
-              </li>
-            ) : null,
-            <li key={`${item.type}:${item.id}:${index}`}>
-              <button type="button" className={s.upNextRow} onClick={() => engine.jump(index)}>
-                {item.artwork ? <RetryImg src={item.artwork} alt="" loading="lazy" /> : <span />}
-                <span className={s.upNextText}>
-                  <span className={s.upNextTitle}>{item.title}</span>
-                  {itemLine(item) ? <span className={s.upNextSub}>{itemLine(item)}</span> : null}
-                </span>
-                <span className={s.upNextTime}>{item.duration ? clock(item.duration) : ''}</span>
-              </button>
-            </li>,
-          ];
-        })}
-      </ol>
+      {state.item?.type === 'track' && !visiting() ? (
+        <div className={s.upNextHeader}>
+          <QueueActions state={state} />
+          <ListenTogetherButton />
+        </div>
+      ) : null}
+      {ahead.length ? (
+        <QueueList state={state} times />
+      ) : (
+        <div className={s.lyricsEmpty}>Nothing after this.</div>
+      )}
     </div>
   );
 }

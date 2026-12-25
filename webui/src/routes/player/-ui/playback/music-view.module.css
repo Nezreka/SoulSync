@@ -647,7 +647,6 @@ a.fromName:hover {
   padding: 0 0 calc(var(--u) * 0.6);
 }
 
-.flowBtn,
 .autoMixPill {
   padding: calc(var(--u) * 0.28) calc(var(--u) * 0.78);
   border: 1px solid var(--line-a15);
@@ -661,7 +660,6 @@ a.fromName:hover {
   cursor: pointer;
 }
 
-.flowBtn:hover,
 .autoMixPill:hover {
   color: var(--pl-text);
   border-color: var(--line-a25);
@@ -673,11 +671,6 @@ a.fromName:hover {
   border-color: var(--accent);
 }
 
-.flowNote {
-  color: var(--pl-text-3);
-  font-size: calc(var(--u) * 0.74);
-}
-
 .upNext {
   flex: 1 1 auto;
   height: 100%;
@@ -685,16 +678,6 @@ a.fromName:hover {
   padding: 0;
   overflow-y: auto;
   list-style: none;
-}
-
-/* where the songs you picked end and the ones like them begin */
-.upNextLabel {
-  padding: calc(var(--u) * 0.8) calc(var(--u) * 0.6) calc(var(--u) * 0.3);
-  color: var(--pl-text-3);
-  font-size: calc(var(--u) * 0.72);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .upNextRow {
@@ -748,20 +731,11 @@ a.fromName:hover {
   min-width: 0;
 }
 
-.upNextTitle,
-.upNextSub {
+.upNextTitle {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.upNextTitle {
   font-weight: 650;
-}
-
-.upNextSub {
-  color: var(--pl-text-3);
-  font-size: calc(var(--u) * 0.8);
+  white-space: nowrap;
 }
 
 .upNextTime {

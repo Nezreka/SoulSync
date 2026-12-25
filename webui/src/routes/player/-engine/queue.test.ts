@@ -4,13 +4,16 @@ import type { PlayItem } from './types';
 
 import {
   append,
+  backTo,
   current,
   EMPTY_QUEUE,
+  goTo,
   move,
   nextIndex,
   play,
   playNext,
   previousIndex,
+  putBack,
   remove,
   replaceUpcoming,
   setRepeat,
@@ -86,5 +89,25 @@ describe('queue', () => {
     expect(r.unshuffled).toBeNull();
     // nothing playing: the radio is the queue
     expect(ids(replaceUpcoming(EMPTY_QUEUE, [t('x')]).items)).toEqual(['x']);
+  });
+
+  it('an undone remove goes back in its place, in the shuffled order and the own one', () => {
+    const q = { ...play(EMPTY_QUEUE, ['a', 'b', 'c', 'd'].map(t)), shuffle: true };
+    const was = { ...q, unshuffled: [q.items[2], q.items[0], q.items[1], q.items[3]] };
+    const less = remove(was, 2);
+    const back = putBack(less, was.items[2], was);
+    expect(back.items.map((x) => x.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(back.unshuffled?.map((x) => x.id)).toEqual(['c', 'a', 'b', 'd']);
+    // its place has been played since: right after what plays
+    expect(putBack(goTo(less, 2), was.items[2], was).items.map((x) => x.id)).toEqual([
+      'a',
+      'b',
+      'd',
+      'c',
+    ]);
+    // another queue altogether: it stays out of it
+    const other = play(EMPTY_QUEUE, [t('x')]);
+    expect(putBack(other, was.items[2], was)).toBe(other);
+    expect(backTo(other, was)).toBe(other);
   });
 });
