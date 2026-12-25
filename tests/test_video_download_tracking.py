@@ -126,7 +126,7 @@ def test_season_grab_lights_rows_and_resumes_on_reopen():
     # season grab gives immediate per-row feedback (not headless), and reopening the
     # modal resumes tracking in-flight episodes
     assert 'function epSearching(' in _VIEW
-    assert 'eps.forEach(function (en) { epSearching(' in _VIEW       # rows light up at once
+    assert 'rows(epSearching);   // immediate feedback' in _VIEW     # rows light up at once
     assert 'function resumeEpisodeTracking(' in _VIEW
     assert "/api/video/downloads/active" in _VIEW
     assert 'resumeEpisodeTracking(container, st)' in _VIEW           # called when rows build

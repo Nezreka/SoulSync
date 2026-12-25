@@ -98,7 +98,8 @@ def test_nonsense_is_an_answer_not_an_error(ask):
     assert ask(missing="x", tmdb_id="abc", media_id="--", media_source="library") == EPISODES_FIRST
 
 
-# ── both buttons, driven in node ─────────────────────────────────────────────
+# ── the show page's button, driven in node (the get modal's is clicked in
+# webui/src/test/video-grab-show-3006.test.ts) ──────────────────────────────
 
 def _node():
     for candidate in ("node", "/mnt/c/Program Files/nodejs/node.exe"):
@@ -189,61 +190,3 @@ def test_without_an_answer_the_page_does_what_it_did():
     assert d["res"]["pack"], "the episodes first, then the pack (#2368)"
     assert d["calls"][1].startswith("episode:")
 
-
-_MODAL = r"""
-const src = require('fs').readFileSync('webui/static/video/video-download-view.js', 'utf8');
-const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
-const body = cut('function grabSeasonPack(', 'function grabSeasonPackFrom(') + cut('function grabSeason(', '// is this download for the show');
-async function run(plan, has) {
-  const calls = [], rows = {};
-  const btn = { disabled: false, textContent: 'Grab season' };
-  let asked = null;
-  const env = {
-    SRC_META: { soulseek: 1, usenet: 1, torrent: 1 }, toast: (t) => calls.push('say ' + t),
-    epSearching: (el) => { rows[el] = 'searching'; }, epTrack: (el, id) => { rows[el] = 'track ' + id; },
-    epNoRelease: (el) => { rows[el] = 'none'; }, _epEl: (c, sn, en) => en,
-    grabSeasonPackFrom: (c, st, sn, s) => { calls.push('season:' + s); return Promise.resolve(has.includes('season:' + s) ? { ok: true, id: 9 } : { ok: false }); },
-    autoGrabEpisode: (c, st, sn, en, s) => { calls.push('episode'); const ok = has.includes('episode'); rows[en] = ok ? 'track 1' : 'none'; return Promise.resolve({ ok }); },
-    wishlistMissed: (st, sn, m) => { calls.push('wish ' + m.join()); return Promise.resolve(m.length > 0); },
-    document: { dispatchEvent() {} }, CustomEvent: function () {},
-    window: { VideoGrab: { seasonPlan: (o) => { asked = o; return Promise.resolve(plan); } } },
-  };
-  const f = new Function(...Object.keys(env), body + '; return grabSeason;')(...Object.values(env));
-  const st = { title: 'Show', tvId: 77, mediaId: 5, mediaSource: 'library', year: 2019, sources: ['soulseek', 'usenet', 'torrent'],
-    epMeta: { '1_1': { state: 'missing', air_date: '2019-04-01' }, '1_2': { state: 'missing', air_date: '2019-05-01' }, '2_1': { state: 'owned', air_date: '2024-01-01' } } };
-  f({ querySelector: (q) => q.includes('season-grab') ? btn : null }, st, 1);
-  await new Promise((r) => setTimeout(r, 60));
-  return { calls, rows, btn, asked };
-}
-(async () => console.log(JSON.stringify(await run(%s))))();
-"""
-
-
-def _modal(plan, has):
-    d = _run(_MODAL % ", ".join(json.dumps(x) for x in (plan, has)))
-    assert d["btn"] == {"disabled": False, "textContent": "Grab season"}, "the button came back"
-    return d
-
-
-@needs_node
-def test_the_modal_follows_the_same_plan():
-    d = _modal(PACK_FIRST, ["season:torrent", "episode"])
-    assert d["asked"] == {"title": "Show", "missing": 2, "lastAir": "2019-05-01", "mediaId": 5,
-                          "mediaSource": "library", "tmdbId": 77, "year": 2019}
-    assert d["calls"] == ["season:usenet", "season:torrent", "say Grabbing season 1 as one pack"]
-    assert d["rows"] == {"1": "track 9", "2": "track 9"}
-
-    d = _modal(PACK_FIRST, [])
-    assert d["calls"].count("season:usenet") == 1 and d["calls"].count("episode") == 2
-    assert "wish 1,2" in d["calls"]
-
-    d = _modal(["pack"], ["episode"])
-    assert "episode" not in d["calls"] and "wish 1,2" in d["calls"]
-    assert d["rows"] == {"1": "none", "2": "none"}
-
-    d = _modal(["episodes"], ["season:usenet"])
-    assert "season:usenet" not in d["calls"] and "wish 1,2" in d["calls"]
-
-    d = _modal(EPISODES_FIRST, ["season:usenet"])
-    assert d["calls"].index("episode") < d["calls"].index("season:usenet")
-    assert d["rows"] == {"1": "track 9", "2": "track 9"}

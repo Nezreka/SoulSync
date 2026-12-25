@@ -158,14 +158,14 @@ def test_grab_season_never_picks_a_pack_on_its_own():
     says so (#3005), which has "Prefer episodes" for exactly that."""
     fn = _grab_season()
     assert "VideoGrab.seasonPlan(" in fn
-    assert fn.index("VideoGrab.seasonPlan(") < fn.index("tryPack('Looking for a season pack…')")
+    assert fn.index("VideoGrab.seasonPlan(") < fn.index("tryPack('Looking for a season pack…'")
 
 
 def test_the_per_episode_fallback_survives():
     """A half-owned season has no useful pack — the episode path must still run."""
     fn = _grab_season()
     assert "autoGrabEpisode(container, st, sn," in fn
-    assert "perEpisode();" in fn, "no pack found → fall back, not give up"
+    assert "return perEpisode()" in fn, "no pack found → fall back, not give up"
 
 
 def test_the_fallback_spreads_episodes_across_sources():
@@ -183,7 +183,7 @@ def test_the_season_search_button_still_finds_packs():
 
 def test_the_button_is_re_enabled_when_the_season_is_done():
     fn = _grab_season()
-    assert fn.count("btn.textContent = 'Grab season'") >= 1
+    assert "label('Grab season');" in fn
 
 
 @pytest.mark.skipif(_node() is None, reason="node not available")

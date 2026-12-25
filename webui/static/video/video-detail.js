@@ -5207,7 +5207,8 @@
             var missed = res.missed || [];
             // what no source had goes on the wishlist, which keeps searching (#2369)
             if (!missed.length || !data.tmdb_id) {
-                toast(said, res.grabbed ? 'success' : 'info');
+                toast(said + (missed.length ? '. This show has no TMDB match, so the wishlist can’t keep looking for the rest' : ''),
+                    res.grabbed ? 'success' : 'info');
                 return;
             }
             return VideoGrab.wishlistEpisodes(_showIdentity(), missed.map(_epMeta)).then(function (ok) {
