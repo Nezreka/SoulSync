@@ -850,14 +850,15 @@ export class PlayerEngine {
     const target = Math.max(0, Math.min(to, this.state.duration || to));
     const { index, offset } = locate(this.state.parts, target);
     if (this.playable?.transcode) {
+      this.dropRestart();
       // a converted stream seeks inside what's arrived; past it, a new one starts there
       const inside = target >= this.streamOffset && target <= this.state.buffered;
       if (inside) el.currentTime = target - this.streamOffset;
       else {
         // past it: a new stream. held arrow keys send a burst of these, and each
         // one started a transcode on the server; only the settled one does now
-        if (this.pendingRestart) clearTimeout(this.pendingRestart);
         const play = !el.paused;
+        this.awaited = true;
         this.pendingRestart = setTimeout(() => {
           this.pendingRestart = null;
           void this.loadPart(0, target, play);
@@ -1159,6 +1160,19 @@ export class PlayerEngine {
   private delaySave: ReturnType<typeof setTimeout> | null = null;
   /** a converted stream's restart waiting for a burst of seeks to settle */
   private pendingRestart: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * the restart is on its way and the old stream plays until it's there. its time
+   * isn't the film's any more: it took the place back, and a second skip was lost
+   */
+  private awaited = false;
+
+  /** a newer seek, another item or stop: the restart that was on its way isn't wanted */
+  private dropRestart() {
+    if (this.pendingRestart) clearTimeout(this.pendingRestart);
+    this.pendingRestart = null;
+    if (this.awaited) this.partSeq++;
+    this.awaited = false;
+  }
 
   /** the delay saved for this subtitle file, when the server has one */
   private delayFor(id: string | null): number | null {
@@ -1291,6 +1305,7 @@ export class PlayerEngine {
     this.taken({ kind: 'stop' });
     if (options.save !== false) this.saveNow();
     this.loadToken++;
+    this.dropRestart();
     this.closeEndless();
     this.cancelCrossfade?.();
     this.cancelCrossfade = null;
@@ -1354,6 +1369,7 @@ export class PlayerEngine {
   private async load(options: PlayOptions = {}) {
     const item = Q.current(this.state.queue);
     const token = ++this.loadToken;
+    this.dropRestart();
     this.closeEndless();
     if (!item) {
       this.stop();
@@ -1599,6 +1615,7 @@ export class PlayerEngine {
       }
       this.armedToken = token;
       this.streamOffset = start;
+      this.awaited = false;
       this.pendingSeek = null;
       el.src = withParam(playable.url, 't', seek > 0 ? seek.toFixed(2) : null);
     } else {
@@ -1641,7 +1658,7 @@ export class PlayerEngine {
       if (real && (!this.state.duration || direct)) this.set({ duration: el.duration });
     });
     el.addEventListener('timeupdate', () => {
-      if (!mine()) return;
+      if (!mine() || this.awaited) return;
       const sound = this.fromMemory;
       const position =
         this.streamOffset +

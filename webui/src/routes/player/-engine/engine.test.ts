@@ -320,6 +320,51 @@ describe('converted video', () => {
     expect(t.engine.getState().position).toBe(3001);
   });
 
+  it('two quick skips past what has arrived are two skips', async () => {
+    const t = setup({ playable: () => converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(1200);
+    t.engine.skip(30);
+    el.tick(1200.2); // the old stream plays until the new one is there
+    expect(t.engine.getState().position).toBe(1230);
+    t.engine.skip(30);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7&t=1260.30');
+    el.tick(1);
+    expect(t.engine.getState().position).toBe(1261);
+  });
+
+  it('back to what has arrived before the restart: it stays with the stream it has', async () => {
+    const t = setup({ playable: () => converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.buffered = { length: 1, end: () => 120 };
+    el.emit('progress');
+    t.engine.seek(3000);
+    t.engine.seek(60);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7');
+    el.tick(61);
+    expect(t.engine.getState().position).toBe(61);
+  });
+
+  it('a skip just before the next item does not move the next item', async () => {
+    const t = setup({ playable: (item) => ({ ...converted, url: `/t/movie/${item.id}` }) });
+    t.engine.playItems([movie('1'), movie('2')]);
+    await t.flush();
+    t.engine.seek(3000);
+    t.engine.next();
+    await t.flush();
+    await settle();
+    await t.flush();
+    expect(t.media.video!.src).toBe('/t/movie/2');
+  });
+
   it('a maybe file the browser cannot play switches to the converted stream at the same spot', async () => {
     const t = setup({
       playable: () => ({
