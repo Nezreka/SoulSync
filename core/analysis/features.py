@@ -304,6 +304,17 @@ def _rhythm_pattern(onset: np.ndarray, fps: float) -> np.ndarray:
     return np.interp(lags, np.arange(ac.size), ac, right=0.0)
 
 
+def _hpss(S: np.ndarray, width: int) -> Tuple[np.ndarray, np.ndarray]:
+    """what holds on (harmony) and what hits (drums): librosa.decompose.hpss,
+    whose module loads all of scikit-learn for something else"""
+    from librosa.util import softmask
+    from scipy.ndimage import median_filter
+    along = median_filter(S, size=(1, width), mode="reflect")
+    across = median_filter(S, size=(width, 1), mode="reflect")
+    return (S * softmask(along, across, power=2.0, split_zeros=True),
+            S * softmask(across, along, power=2.0, split_zeros=True))
+
+
 def fingerprint(slices: List[np.ndarray], sr: int, bpm: Optional[float], conf: float,
                 chroma: np.ndarray, key: str) -> List[float]:
     import librosa
@@ -330,7 +341,7 @@ def fingerprint(slices: List[np.ndarray], sr: int, bpm: Optional[float], conf: f
     freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
     sub = power[freqs < 80].sum() / max(power.sum(), 1e-9)
     # drums against everything else
-    harm, perc = librosa.decompose.hpss(mel, kernel_size=17)  # on 64 bands: 16x cheaper
+    harm, perc = _hpss(mel, 17)  # on 64 bands: 16x cheaper
     perc_share = float((perc ** 2).sum() / max((harm ** 2).sum() + (perc ** 2).sum(), 1e-9))
     onset = librosa.onset.onset_strength(S=mel_db, sr=sr)
     fps = sr / 512.0
