@@ -55,6 +55,7 @@ import { useStagePads, useAsPlayStation } from '@/routes/games/-ui/use-stage-pad
 import { useStagePcTools } from '@/routes/games/-ui/use-stage-pc-tools';
 import { useStagePs5Tools } from '@/routes/games/-ui/use-stage-ps5-tools';
 import { useStageScreen } from '@/routes/games/-ui/use-stage-screen';
+import { useStageWords } from '@/routes/games/-ui/use-stage-words';
 import { useTwice } from '@/routes/games/-ui/use-twice';
 
 import { profilesQuery } from '../-player.api';
@@ -105,6 +106,7 @@ function PlayerGamePlayPage() {
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [padModalOpen, setPadModalOpen] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [words, sayOnPicture] = useStageWords();
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
 
   const stageRef = useRef<HTMLDivElement>(null);
@@ -270,7 +272,7 @@ function PlayerGamePlayPage() {
       connect: connectDualSense,
       disconnect: disconnectDualSense,
     },
-    say: (message) => flash(message),
+    say: (message, _failed, inFullscreen) => flash(message, inFullscreen),
   });
   const {
     latencyTestOn,
@@ -337,8 +339,9 @@ function PlayerGamePlayPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const flash = (msg: string) => {
+  const flash = (msg: string, inFullscreen = msg) => {
     setBannerMsg(msg);
+    sayOnPicture(inFullscreen);
     window.setTimeout(() => setBannerMsg((cur) => (cur === msg ? null : cur)), 4500);
   };
 
@@ -606,7 +609,7 @@ function PlayerGamePlayPage() {
     ...(isPcRemote
       ? [{ id: 'mouse', label: 'Lock mouse', onPress: togglePcPointerLock, on: pcPointerLocked }]
       : []),
-    ...(pads.choice ? [{ id: 'pad', label: pads.choice.label, onPress: pads.choice.press }] : []),
+    ...pads.actions,
     { id: 'hud', label: 'Stats', onPress: () => setHudOpen((v) => !v), on: hudOpen },
     { id: 'window', label: 'Exit fullscreen', onPress: toggleFullscreen },
     ...(remote
@@ -921,6 +924,7 @@ function PlayerGamePlayPage() {
                 ? "The game's own save isn't reaching the server's disk"
                 : null
             }
+            words={words}
             actions={stageActions}
           />
 

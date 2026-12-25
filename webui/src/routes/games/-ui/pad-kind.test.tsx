@@ -61,7 +61,7 @@ describe('which kind it is', () => {
 
 function Buttons(props: Partial<Parameters<typeof useStagePads>[0]>) {
   const [on, toggle] = useAsPlayStation();
-  const { choice, hid } = useStagePads({
+  const { choice, hid, actions } = useStagePads({
     isPlayStationRemote: false,
     isPcRemote: true,
     padKinds: true,
@@ -83,6 +83,7 @@ function Buttons(props: Partial<Parameters<typeof useStagePads>[0]>) {
     <>
       {choice ? <button onClick={choice.press}>{choice.label}</button> : null}
       {hid ? <button onClick={hid.press}>{hid.label}</button> : null}
+      <p data-testid="fullscreen">{actions.map((a) => a.label).join(', ')}</p>
     </>
   );
 }
@@ -153,7 +154,12 @@ describe('a DualSense this browser cannot shake', () => {
     cleanup();
     render(<Buttons {...game} say={say} />);
     expect(buttons()).toEqual(['Connect DualSense for rumble']);
-    expect(say.mock.calls).toEqual([[expect.stringContaining('This game rumbles')]]); // once, not in every game
+    expect(say).toHaveBeenCalledTimes(1); // told once, not in every game
+    expect(say).toHaveBeenLastCalledWith(
+      expect.stringContaining('This game rumbles'),
+      false,
+      expect.any(String),
+    );
     fireEvent.click(screen.getByRole('button'));
     await vi.waitFor(() => expect(say).toHaveBeenLastCalledWith('DualSense connected: rumble on.'));
     // over Bluetooth it also says what that does to everything else
@@ -163,6 +169,30 @@ describe('a DualSense this browser cannot shake', () => {
     await vi.waitFor(() =>
       expect(say).toHaveBeenLastCalledWith(expect.stringMatching(/rumble on\. .*off and on/)),
     );
+  });
+
+  it('is found in fullscreen too, where the bar above the picture is not', () => {
+    const say = vi.fn();
+    const bar = () => screen.getByTestId('fullscreen').textContent;
+    const hint = (how: string) =>
+      `This game rumbles. For a DualSense, ${how} Connect DualSense for rumble once.`;
+    render(<Buttons rumbleMissed say={say} />);
+    expect(bar()).toBe('Controller: Xbox, Connect DualSense for rumble');
+    // over a PC's picture the controls wait at the top edge
+    const atTheTop = hint('move the mouse to the top edge and press');
+    expect(say.mock.lastCall).toEqual([hint('press'), false, atTheTop]);
+    cleanup();
+    localStorage.clear();
+    render(<Buttons {...game} say={say} />);
+    expect(bar()).toBe('Connect DualSense for rumble');
+    expect(say.mock.lastCall).toEqual([hint('press'), false, hint('move the mouse and press')]);
+    cleanup();
+    // connected: nothing to do there, and nothing to press by accident
+    const ways = { connect: async () => true, disconnect: async () => {} };
+    const dualSense = { supported: true, connected: true, name: 'DualSense', ...ways };
+    render(<Buttons {...game} dualSense={dualSense} />);
+    expect(buttons()).toEqual(['DualSense HID ✓']);
+    expect(bar()).toBe('');
   });
 
   it('has nothing to say to somebody whose DualSense connects by itself', () => {
