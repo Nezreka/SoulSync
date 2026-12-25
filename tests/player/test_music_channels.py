@@ -62,7 +62,7 @@ def test_a_tracks_own_mood_comes_before_its_album():
     tracks = {1: [[1, "a", "A", 200, 1], [2, "b", "A", 200, 1], [3, "c", "A", 200, 1]]}
     filled = mc.fill(planned, tracks, track_vibe={1: "High energy", 2: "Chill"})
     # a chill track stays off the high energy channel; one with no mood rides along
-    assert [t[0] for t in filled[0]["tracks"]] == sorted([1, 3], key=mc._spread)
+    assert [t[0] for t in filled[0]["tracks"]] == sorted([1, 3], key=mc.spread)
 
 
 def test_vibe_lookup():
@@ -95,6 +95,27 @@ def test_read_runs_on_the_real_schema_and_only_airs_owned_tracks(tmp_path):
     assert len(out["music-vibe-high-energy"]["tracks"]) == 22
     assert out["music-genre-jazz"]["count"] == 26
     assert len(out["music-genre-jazz"]["tracks"]) == 25
+
+
+def test_a_christmas_tag_on_the_artist_keeps_their_songs_on_air(tmp_path, monkeypatch):
+    from datetime import date
+
+    from core import holiday_music as H
+    from core.library2.schema import ensure_library_v2_schema
+    from tests import lib2_seed
+
+    conn = lib2_seed.row_conn(str(tmp_path / "m.db"))
+    ensure_library_v2_schema(conn)
+    lib2_seed.artist(conn, "Weezer", genres=json.dumps(["Holiday"]))
+    for i in range(25):
+        lib2_seed.track(conn, "Weezer", "Green", f"song {i}", duration=200_000,
+                        album_cols={"genres": json.dumps(["Rock"])})
+    lib2_seed.track(conn, "Weezer", "Green", "Silent Night", duration=200_000)
+    conn.commit()
+    monkeypatch.setattr(H, "policy", lambda *a, **k: H.Policy(today=date(2026, 7, 4)))
+    (rock,) = mc.read(conn)
+    assert rock["id"] == "music-genre-rock"
+    assert {t[1] for t in rock["tracks"]} == {f"song {i}" for i in range(25)}
 
 
 def test_a_profile_that_hides_explicit_music_gets_channels_without_it(tmp_path):

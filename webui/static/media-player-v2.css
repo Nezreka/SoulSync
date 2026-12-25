@@ -149,6 +149,20 @@
     row-gap: 8px;
 }
 
+/* the minimize arrow stands in this corner: the last button lay under it.
+   narrow windows have the picture up here, the visuals have the row below */
+@media (min-width: 861px) {
+    #np-modal-overlay .np-modal:not(.npv2-visuals-on) .np-util-row {
+        gap: 6px;
+        padding-right: 46px;
+    }
+
+    /* all nine in one row beside the arrow, at the window's full width */
+    #np-modal-overlay .np-modal:not(.npv2-visuals-on) .np-util-btn {
+        padding-inline: 9px;
+    }
+}
+
 .np-util-btn.active {
     background: rgba(var(--np-ambient-r, 60), var(--np-ambient-g, 120), var(--np-ambient-b, 255), 0.28);
     border-color: rgba(255, 255, 255, 0.28);

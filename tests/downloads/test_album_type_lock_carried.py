@@ -12,8 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 REBUILDS = {
-    "core/downloads/candidates.py": 2,
-    "core/downloads/staging.py": 2,
+    # both ways a file comes in: a transfer, and one that lies in staging
+    "core/downloads/album_context.py": 2,
     "core/downloads/master.py": 1,
     "core/wishlist/album_grouping.py": 1,
 }

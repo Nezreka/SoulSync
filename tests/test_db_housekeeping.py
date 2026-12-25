@@ -336,3 +336,12 @@ def test_vacuum_refuses_without_room_for_the_copy(monkeypatch):
     resp = _admin_client().post("/api/database/maintenance/vacuum", json={})
     assert resp.status_code == 409
     assert "free disk space" in resp.get_json()["error"]
+
+
+def test_the_server_folds_both_libraries_in_on_a_timer():
+    """the video database keeps connections open too, so its wal doesn't go away
+    with the last one any more"""
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "web_server.py").read_text(encoding="utf-8")
+    assert "start_checkpoint_thread(str(get_database().database_path))" in source
+    assert "start_checkpoint_thread(video_db_path())" in source

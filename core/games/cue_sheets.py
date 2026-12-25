@@ -14,6 +14,8 @@ loads the sheet, not track 1 of it).
 from __future__ import annotations
 
 import re
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
@@ -22,14 +24,21 @@ STATUS_SHEET = "sheet"
 MAX_CUE_BYTES = 64 * 1024
 _FILE_LINE = re.compile(r'^(\s*FILE\s+)(?:"([^"]+)"|(\S+))(\s+\S+\s*)$', re.IGNORECASE)
 
+# "3 45000 4 2352 track03.bin 0": track, start, type, sector size, file, offset
+_GDI_LINE = re.compile(r'^\s*\d+\s+\d+\s+[04]\s+\d+\s+(?:"([^"]+)"|(\S+))\s+\d+\s*$')
+SHEET_EXTS = (".cue", ".gdi")
+
 
 def read_text(path: Path) -> Optional[str]:
     try:
         if path.stat().st_size > MAX_CUE_BYTES:
             return None
-        raw = path.read_bytes()
+        return decode(path.read_bytes())
     except OSError:
         return None
+
+
+def decode(raw: bytes) -> Optional[str]:
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             return raw.decode(enc)
@@ -39,8 +48,10 @@ def read_text(path: Path) -> Optional[str]:
 
 
 def track_names(text: str) -> List[str]:
-    """The files a cue sheet names, in order."""
-    out: List[str] = []
+    """The files a cue sheet (or a Dreamcast .gdi) names, in order."""
+    out: List[str] = [m.group(1) or m.group(2) for m in map(_GDI_LINE.match, (text or "").splitlines()) if m]
+    if out:
+        return out
     for line in (text or "").splitlines():
         m = _FILE_LINE.match(line)
         if m:
@@ -68,31 +79,69 @@ def _resolve(cue: Path, name: str) -> Optional[Path]:
     return None
 
 
+def place(result) -> tuple:
+    """one scanned content: a file, or one member of an archive"""
+    return (result.path, result.entry_index, result.archive_member)
+
+
+def _packed_name(result) -> Optional[str]:
+    """the content's name inside its archive, None for a loose file"""
+    if result.archive_member:
+        return str(result.archive_member)
+    return str(result.entry_name) if result.entry_index is not None else None
+
+
+def _packed_text(result) -> Optional[str]:
+    """a sheet's text out of the zip or 7z it's in"""
+    if result.hashes is not None and result.hashes.size > MAX_CUE_BYTES:
+        return None
+    try:
+        if result.entry_index is not None:
+            with zipfile.ZipFile(result.path) as archive:
+                return decode(archive.read(archive.infolist()[result.entry_index]))
+        from core.games.hashing import extract_7z_member
+
+        with tempfile.TemporaryDirectory(prefix="soulsync_sheet_") as tmp:
+            out = Path(tmp) / "sheet"
+            extract_7z_member(result.path, str(result.archive_member), out)
+            return read_text(out)
+    except Exception:  # noqa: BLE001 - a sheet that can't be read is no sheet
+        return None
+
+
 def attach(results: Iterable, verified_status: str = "verified") -> None:
-    """Mark each loose .cue whose every track verified as one game, in place:
-    status 'sheet', the game's ids, and ``sheet_tracks`` (the track results,
-    in the sheet's order)."""
+    """Mark each .cue or .gdi whose every track verified as one game, in place:
+    status 'sheet', the game's ids, ``sheet_text`` and ``sheet_tracks`` (the
+    track results, in the sheet's order). Its tracks are beside it: in its
+    folder, or in the same folder of the same archive."""
     results = list(results)
-    tracks: Dict[Path, object] = {}
+    tracks: Dict[object, object] = {}
     for r in results:
-        if (r.status == verified_status and r.entry_index is None and not r.archive_member
-                and not r.container_format):
-            try:
-                tracks[r.path.resolve()] = r
-            except OSError:
-                continue
-    for r in results:
-        if (r.path.suffix.lower() != ".cue" or r.status == verified_status
-                or r.entry_index is not None or r.archive_member):
+        if r.status != verified_status or r.container_format in ("chd", "rvz"):
             continue
-        text = read_text(r.path)
+        packed = _packed_name(r)
+        try:
+            tracks[r.path.resolve() if packed is None else (r.path, packed.lower())] = r
+        except OSError:
+            continue
+    for r in results:
+        packed = _packed_name(r)
+        name = packed or r.path.name
+        if Path(name).suffix.lower() not in SHEET_EXTS or r.status == verified_status:
+            continue
+        text = read_text(r.path) if packed is None else _packed_text(r)
         names = track_names(text) if text else []
         if not names:
             continue
         found = []
         for n in names:
-            p = _resolve(r.path, n)
-            t = tracks.get(p.resolve()) if p is not None else None
+            if packed is None:
+                p = _resolve(r.path, n)
+                t = tracks.get(p.resolve()) if p is not None else None
+            else:
+                folder = packed.replace("\\", "/").rpartition("/")[0]
+                member = n.replace("\\", "/")
+                t = tracks.get((r.path, (f"{folder}/{member}" if folder else member).lower()))
             if t is None:
                 break
             found.append(t)
@@ -104,6 +153,7 @@ def attach(results: Iterable, verified_status: str = "verified") -> None:
         r.system = first.system
         r.region, r.revision = first.region, first.revision
         r.sheet_tracks = found
+        r.sheet_text = text
         n = len(found)
         r.reason = (f"Cue sheet for {first.game_name}: "
                     f"{'its track' if n == 1 else f'all {n} of its tracks'} verified.")
@@ -114,6 +164,15 @@ def rewrite(text: str, renames: Dict[str, str]) -> str:
     maps a FILE line's name (lowercased) to the filed file name."""
     out = []
     for line in text.splitlines():
+        g = _GDI_LINE.match(line)
+        if g:
+            which = 1 if g.group(1) else 2
+            new = renames.get(g.group(which).replace("\\", "/").rsplit("/", 1)[-1].lower())
+            if new:
+                a, b = (g.start(1) - 1, g.end(1) + 1) if which == 1 else g.span(2)
+                line = f'{line[:a]}"{new}"{line[b:]}'
+            out.append(line)
+            continue
         m = _FILE_LINE.match(line)
         if m:
             name = m.group(2) or m.group(3)
@@ -124,18 +183,22 @@ def rewrite(text: str, renames: Dict[str, str]) -> str:
     return "\r\n".join(out) + "\r\n"
 
 
+def names_track(text: Optional[str], track_name: str) -> bool:
+    want = track_name.lower()
+    return bool(text) and any(n.replace("\\", "/").rsplit("/", 1)[-1].lower() == want
+                              for n in track_names(text or ""))
+
+
 def sheet_for(track: Path) -> Optional[Path]:
-    """A .cue beside ``track`` that names it, or None: for a disc the library
-    holds as tracks with its sheet next to them (filed before sheets were
-    imported, or by hand)."""
+    """A .cue or .gdi beside ``track`` that names it, or None: for a disc the
+    library holds as tracks with its sheet next to them (filed before sheets
+    were imported, or by hand)."""
     try:
-        cues = sorted(p for p in track.parent.iterdir() if p.suffix.lower() == ".cue")
+        sheets = [p for p in track.parent.iterdir() if p.suffix.lower() in SHEET_EXTS]
     except OSError:
         return None
-    want = track.name.lower()
-    for cue in cues[:50]:
-        text = read_text(cue)
-        if text and any(n.replace("\\", "/").rsplit("/", 1)[-1].lower() == want
-                        for n in track_names(text)):
-            return cue
-    return None
+    stem = track.stem.lower()
+    # one folder may hold a whole console: the sheet called what the track is
+    # called ("Game.cue", "Game (Track 1).bin") is read before any other
+    sheets.sort(key=lambda p: (not stem.startswith(p.stem.lower()), -len(p.stem), p.name.lower()))
+    return next((sheet for sheet in sheets if names_track(read_text(sheet), track.name)), None)

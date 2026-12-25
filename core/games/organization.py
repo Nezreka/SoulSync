@@ -22,16 +22,20 @@ written.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from core.games.hashing import KEPT_CONTAINERS, SNES_HEADER_SIZE, extract_7z_member, hash_stream
+from core.games.cue_sheets import MAX_CUE_BYTES, SHEET_EXTS, names_track, sheet_for, track_names
+from core.games.cue_sheets import decode as decode_sheet
+from core.games.hashing import KEPT_CONTAINERS, SNES_HEADER_SIZE, extract_7z_all, extract_7z_member, hash_stream
 from core.games.scanner import STATUS_VERIFIED, ScanResult
 from core.games.systems import get_system_spec, is_disc_system
 from core.text.colons import replace_colons
@@ -241,30 +245,121 @@ def _extract_result_to(result: ScanResult, dest: Path) -> None:
 _LAUNCH_EXT_ORDER = (".m3u", ".cue", ".gdi", ".chd", ".iso", ".rvz", ".gcz", ".cso", ".pbp", ".img", ".bin")
 
 
+# a game nobody played in a month gives its unpacked copy's room back
+_UNPACKED_KEEP_S = 30 * 86400
+_UNPACKED_DIR = re.compile(r"[0-9a-f]{16}")
+# files that belong to one disc and are read together
+_DISC_PART_EXTS = (".bin", ".img", ".iso", ".raw", ".wav", ".cue", ".gdi")
+_unpack_locks: dict[str, threading.Lock] = {}
+_unpack_locks_guard = threading.Lock()
+
+
+def _member_place(member: str) -> Path:
+    """where an archive's member goes under the archive's own folder: the same
+    path it has inside, with nothing that could lead out of it"""
+    parts = [p for p in member.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+    if os.name == "nt":
+        parts = [re.sub(r'[<>:"|?*]', "_", p).rstrip(". ") or "_" for p in parts]
+    return Path(*parts) if parts else Path("rom")
+
+
+def _disc_members(archive: zipfile.ZipFile, member: str) -> list[str]:
+    """the member, and when it's part of a disc everything that disc's sheet
+    names: a .cue is no use without its tracks, nor a track without its .cue"""
+    folder, _, name = member.rpartition("/")
+    if Path(name).suffix.lower() not in _DISC_PART_EXTS:
+        return [member]
+    beside = {i.filename.rpartition("/")[2].lower(): i for i in archive.infolist()
+              if not i.is_dir() and i.filename.rpartition("/")[0] == folder}
+    for info in beside.values():
+        if Path(info.filename).suffix.lower() not in SHEET_EXTS or info.file_size > MAX_CUE_BYTES:
+            continue
+        text = decode_sheet(archive.read(info))
+        if info.filename != member and not names_track(text, name):
+            continue
+        tracks = [beside.get(n.replace("\\", "/").rsplit("/", 1)[-1].lower()) for n in track_names(text or "")]
+        return list(dict.fromkeys([member, info.filename, *(t.filename for t in tracks if t is not None)]))
+    return [member]
+
+
+def _room_for(folder: Path, size: int, name: str) -> None:
+    free = shutil.disk_usage(folder).free
+    if size > free - 256 * 1024 * 1024:
+        raise ValueError(f"There isn't enough room on the server to unpack {name}: it needs "
+                         f"{size / 1e9:.1f} GB and {free / 1e9:.1f} GB is free.")
+
+
+def _drop_old_unpacked(cache_dir: Path, keep: str) -> None:
+    """only what was unpacked here (its folders have names nothing else has)"""
+    cutoff = time.time() - _UNPACKED_KEEP_S
+    try:
+        for home in cache_dir.iterdir():
+            if home.name != keep and _UNPACKED_DIR.fullmatch(home.name) and home.stat().st_mtime < cutoff:
+                shutil.rmtree(home, ignore_errors=True)
+    except OSError as exc:
+        logger.info("old unpacked games weren't cleared: %s", exc)
+
+
 def external_launch_file(row: dict, cache_dir: Path) -> Path:
     """the file to load for an owned row: itself, or (a rom indexed inside a
     zip / 7z of a read-only collection, #2739) the rom unpacked into
-    soulsync's own cache. the collection is only ever read"""
+    soulsync's own cache. the collection is only ever read. everything out of
+    one archive goes to one folder, so a disc's sheet finds its tracks"""
     path = Path(row["path"])
     member = row.get("archive_member")
     if not member:
         return path
-    import hashlib
-
     st = path.stat()
-    tag = hashlib.sha1(f"{path}|{member}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
-    dest = Path(cache_dir) / tag / Path(member).name
-    if dest.is_file():
-        return dest
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(dest.name + ".part")
-    if zipfile.is_zipfile(path):
-        with zipfile.ZipFile(path) as archive, archive.open(member) as src, tmp.open("wb") as out:
-            shutil.copyfileobj(src, out)
-    else:
-        extract_7z_member(path, member, tmp)
-    tmp.replace(dest)
+    cache_dir = Path(cache_dir)
+    tag = hashlib.sha1(f"{path}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    home = cache_dir / tag
+    dest = home / _member_place(member)
+    with _unpack_locks_guard:
+        lock = _unpack_locks.setdefault(tag, threading.Lock())
+    with lock:
+        if not dest.is_file():
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            _drop_old_unpacked(cache_dir, tag)
+            if zipfile.is_zipfile(path):
+                _unpack_zip(path, member, home)
+            else:
+                _unpack_7z(path, member, home)
+        os.utime(home)  # played today
     return dest
+
+
+def _unpack_zip(path: Path, member: str, home: Path) -> None:
+    with zipfile.ZipFile(path) as archive:
+        wanted = [(archive.getinfo(m), home / _member_place(m)) for m in _disc_members(archive, member)]
+        wanted = [(info, to) for info, to in wanted if not to.is_file()]
+        _room_for(home.parent, sum(info.file_size for info, _ in wanted), path.name)
+        for info, to in wanted:
+            to.parent.mkdir(parents=True, exist_ok=True)
+            tmp = to.with_name(to.name + ".part")
+            try:
+                with archive.open(info) as src, tmp.open("wb") as out:
+                    shutil.copyfileobj(src, out, 1024 * 1024)
+                tmp.replace(to)
+            finally:
+                tmp.unlink(missing_ok=True)
+
+
+def _unpack_7z(path: Path, member: str, home: Path) -> None:
+    """a 7z is packed as one piece: getting at any of it unpacks all of it, so
+    all of it is kept and the disc's other tracks don't do it again"""
+    _room_for(home.parent, path.stat().st_size, path.name)
+    work = home.with_name(f"{home.name}.part")
+    shutil.rmtree(work, ignore_errors=True)
+    try:
+        work.mkdir(parents=True)
+        extract_7z_all(path, work)
+        source = (work / member).resolve()
+        if not source.is_relative_to(work.resolve()) or not source.is_file():
+            raise FileNotFoundError(f"{member} isn't in {path.name}")
+        shutil.rmtree(home, ignore_errors=True)
+        work.replace(home)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def launch_files_by_disc(db: GamesDatabase, game_id: int, *, cache_dir: Path | None = None) -> list[Path]:
@@ -291,7 +386,6 @@ def launch_files_by_disc(db: GamesDatabase, game_id: int, *, cache_dir: Path | N
         if pick.suffix.lower() in (".bin", ".img"):
             # a disc owned as its tracks: the sheet beside them, when one
             # names them, is what a core loads (core.games.cue_sheets)
-            from core.games.cue_sheets import sheet_for
             pick = sheet_for(pick) or pick
         picks.append(pick)
     return picks

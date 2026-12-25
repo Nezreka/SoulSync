@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core import child_processes
 from core.games.xenia_profiles import Roster
 from utils.logging_config import get_logger
 
@@ -72,8 +73,10 @@ def compute_drc_audio_ratio(
 # the host's own folder in the repo; a built Windows host sits in
 # bin/windows-x86_64 with the DLLs it needs beside it
 _HOST_DIR = Path(__file__).resolve().parents[2] / "services" / "emu_host"
-# how long the host may take to load a core and a game and say it's ready
-HOST_READY_TIMEOUT_S = 20.0
+# how long the host may take to load a core and a game and say it's ready. one
+# that can't says so at once, so this is for a slow start: the first one after a
+# restart reads 150 MB of libraries, from a disk that may be busy
+HOST_READY_TIMEOUT_S = 60.0
 
 
 def _host_names() -> tuple[str, ...]:
@@ -137,6 +140,13 @@ class EmuHostHandle:
     # ("" when it is): no host on this server, no core file, or the host's
     # own start error
     unavailable_reason: str = ""
+    # the file the game's own save is in while it runs (saves.ready_save)
+    save_file: Path | None = None
+    # what tells whether somebody saved since this game was left: that file, or
+    # the memory all games share that a save state brings back with it
+    saved_in: Path | None = None
+    # when its Instant Resume state went in (time.monotonic), None without one
+    resumed_at: float | None = None
     _rpc_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _stderr_tail: deque = field(default_factory=lambda: deque(maxlen=40), repr=False)
     # the host's answers, read by one thread so a request can stop waiting
@@ -160,10 +170,31 @@ class EmuHostHandle:
     active_disc_index: int = 0
     last_rumble: dict[str, Any] | None = None
     _state_counter: int = 0
+    # stop() was called: its end is no crash
+    _ended_here: bool = False
+    _stderr_drain: threading.Thread | None = None
 
     @property
     def is_native(self) -> bool:
         return self.native_proc is not None and self.native_proc.poll() is None
+
+    @property
+    def has_stopped(self) -> bool:
+        """there was a real host behind this session, and it went down by itself"""
+        return self.native_proc is not None and not self._ended_here and self.native_proc.poll() is not None
+
+    def why_unavailable(self) -> str:
+        """why there's no game to stream, in words. a host that crashed under its
+        session says that: it can go down between two requests, and the player
+        read that the game host isn't installed"""
+        if self._ended_here:
+            return self.unavailable_reason or "This game has ended."
+        if not self.unavailable_reason and self.has_stopped:
+            if self._stderr_drain is not None:
+                self._stderr_drain.join(1.0)  # its last words, before they're quoted
+            self.unavailable_reason = _host_exit_reason(self.native_proc, self._stderr_tail)
+            logger.warning("emu-host for %s stopped: %s", self.session_id[:8], self.unavailable_reason)
+        return self.unavailable_reason or NO_HOST_REASON
 
     @property
     def core_hz(self) -> float:
@@ -263,12 +294,14 @@ class EmuHostHandle:
                     self._answers.put(None)  # its output ended: every later request sees that too
                 except Exception as exc:
                     logger.warning("Native emu-host RPC %s failed for %s: %s", cmd, self.session_id, exc)
-            # the host stopped under a running session: say so once, with its last words
-            if self.native_proc is not None and self.native_proc.poll() is not None and not self.unavailable_reason:
-                self.unavailable_reason = _host_exit_reason(self.native_proc, self._stderr_tail)
-                logger.warning("emu-host for %s stopped: %s", self.session_id[:8], self.unavailable_reason)
+            if self.has_stopped:
+                self.why_unavailable()  # said once, with its last words
         finally:
             self._rpc_lock.release()
+        if self.native_proc is not None:
+            # never "ok" for a host that's gone: a disc said to be swapped, a
+            # state said to be loaded, in a game that isn't running
+            return {"ok": False, "stopped": True, "error": self.unavailable_reason or "The game host stopped."}
         return {"ok": True, "simulated": True}
 
     def native_stats(self) -> dict[str, Any]:
@@ -300,8 +333,8 @@ class EmuHostHandle:
             return {
                 "ok": False,
                 "simulated": True,
-                "error": self.unavailable_reason or NO_HOST_REASON,
-                "reason": reason_code(self.unavailable_reason),
+                "error": self.why_unavailable(),
+                "reason": reason_code(self.why_unavailable()),
             }
         return self.send_rpc(
             "webrtc_offer",
@@ -322,13 +355,15 @@ class EmuHostHandle:
             return {"ok": True, "simulated": True}
         return self.send_rpc("webrtc_ice", candidate=candidate, mid=mid)
 
-    def pause(self) -> None:
-        self.paused = True
-        self.send_rpc("pause")
+    def pause(self) -> bool:
+        ok = bool(self.send_rpc("pause").get("ok"))
+        self.paused = self.paused or ok
+        return ok
 
-    def resume(self) -> None:
-        self.paused = False
-        self.send_rpc("resume")
+    def resume(self) -> bool:
+        ok = bool(self.send_rpc("resume").get("ok"))
+        self.paused = self.paused and not ok
+        return ok
 
     def save_sram(self) -> dict[str, Any]:
         return self.send_rpc("save_sram")
@@ -404,7 +439,7 @@ class EmuHostHandle:
         return event
 
     def capture_state_bytes(self) -> bytes:
-        """Serialize core state (real libretro bytes when native, tagged bytes in simulator)."""
+        """Serialize core state (real libretro bytes when native, tagged bytes without a host: tests)."""
         if self.is_native:
             # through a file, not the pipe: a GameCube state is 160 MB, 213 MB
             # of base64 on one line, and reading it hung End on Zelda
@@ -428,6 +463,8 @@ class EmuHostHandle:
             # no state from a real host: nothing, never placeholder bytes
             # that would replace the last real Instant Resume
             return b""
+        if self.native_proc is not None or self.unavailable_reason:
+            return b""  # the same for a host that has stopped, or never started
         self._state_counter += 1
         return json.dumps({
             "session_id": self.session_id,
@@ -452,7 +489,7 @@ class EmuHostHandle:
                 return False
             finally:
                 path.unlink(missing_ok=True)
-        return True
+        return self.native_proc is None
 
     def _state_file(self, what: str) -> Path | None:
         """a file in the session's own folder to pass a state through"""
@@ -460,9 +497,15 @@ class EmuHostHandle:
             return None
         return self.hls_dir / f"state_{what}_{time.monotonic_ns()}.bin"
 
-    def swap_disc(self, disc_index: int) -> None:
-        self.active_disc_index = max(0, int(disc_index))
-        self.send_rpc("swap_disc", disc_index=self.active_disc_index)
+    def swap_disc(self, disc_index: int) -> bool:
+        """False: the core didn't take the disc, and the old one is still in"""
+        disc = max(0, int(disc_index))
+        res = self.send_rpc("swap_disc", disc_index=disc)
+        if res.get("ok"):
+            self.active_disc_index = disc
+        else:
+            logger.warning("emu-host for %s: disc %d not swapped in: %s", self.session_id[:8], disc + 1, res.get("error"))
+        return bool(res.get("ok"))
 
     def hls_playlist_m3u8(self, timeout: float = 5.0) -> str | None:
         """Wait for the muxer's first complete segment without inventing sequence numbers."""
@@ -521,6 +564,7 @@ class EmuHostHandle:
         return candidate
 
     def stop(self) -> None:
+        self._ended_here = True
         # a host that isn't answering won't answer stop either: end it
         if self.hung_since is None:
             self.send_rpc("stop")
@@ -602,6 +646,10 @@ def _drain_stderr(proc: subprocess.Popen, tail: deque, session_id: str) -> None:
         pass
 
 
+# the host's own code for a game that was closed from inside, by its "Quit" for
+# one, and what it says then (kClosedItself in services/emu_host/src/main.cpp)
+CLOSED_ITSELF, CLOSED_WORDS = 40, "the game closed itself:"
+
 _WINDOWS_EXIT = {
     0xC0000135: "a DLL it needs is missing (rebuild with build-windows.ps1, or reinstall the game host)",
     0xC000007B: "a DLL it loaded is the wrong kind (32-bit beside 64-bit)",
@@ -661,10 +709,12 @@ def host_vulkan_cached() -> bool:
         key = (str(binary), binary.stat().st_mtime)
     except OSError:
         return False
-    if key not in _VULKAN_CACHE:
+    known = _VULKAN_CACHE.get(key)
+    if known is None:
+        known = host_has_vulkan()
         _VULKAN_CACHE.clear()
-        _VULKAN_CACHE[key] = host_has_vulkan()
-    return _VULKAN_CACHE[key]
+        _VULKAN_CACHE[key] = known
+    return known
 
 
 def _host_has_3d(first_line: str) -> bool:
@@ -684,13 +734,17 @@ def _host_exit_reason(proc: subprocess.Popen, tail: deque, first_line: str = "")
     if not detail and tail:
         detail = tail[-1]
     code = proc.poll()
+    if code == CLOSED_ITSELF:
+        # and what its emulator told the player, if it did
+        said = next((line.partition(CLOSED_WORDS)[2].strip() for line in reversed(tail) if CLOSED_WORDS in line), "")
+        return f"The game closed itself: {said}" if said else "The game closed itself."
     msg = "The game host stopped"
     if code is not None:
         msg += f" (exit {code})"
         # Windows' own codes, in words (unsigned, as Popen reports them)
-        known = _WINDOWS_EXIT.get(code & 0xFFFFFFFF)
-        if known and not detail:
-            detail = known
+        # before its last line: a crash writes none, and that one is about
+        # something that went well
+        detail = _WINDOWS_EXIT.get(code & 0xFFFFFFFF, detail)
     return f"{msg}: {detail}" if detail else msg + "."
 
 
@@ -736,6 +790,7 @@ def spawn_emu_host(
     high_quality: bool = False,
     core_options: dict[str, str] | None = None,
     roster: Roster | None = None,
+    runs_ahead_itself: bool = False,
 ) -> EmuHostHandle:
     """Spawn a per-session native emu-host binary when available, else control simulator."""
     proc: subprocess.Popen | None = None
@@ -768,7 +823,11 @@ def spawn_emu_host(
                 "--core", _whole(core_path),
                 "--rom", _whole(rom_launch_path),
                 "--hls-dir", str(hls_dir),
-                "--run-ahead", str(max(0, int(requested_run_ahead))),
+                # a core that runs ahead by itself is never saved and loaded
+                # around its frames: that leaves the game black. a host too old
+                # to know the word skips it, and the game runs without
+                "--own-run-ahead" if runs_ahead_itself else "--run-ahead",
+                str(max(0, int(requested_run_ahead))),
             ]
             if system_dir:
                 cmd.extend(["--system-dir", _whole(system_dir)])
@@ -798,8 +857,13 @@ def spawn_emu_host(
                     errors="replace",
                     bufsize=1,
                     cwd=str(work_dir),
+                    # one that hangs when its server is killed ends with the next
+                    env=child_processes.env(),
                     # no console window flashing up on a Windows server
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    # Ctrl+C in the server's terminal is the server's: it puts
+                    # its games away itself (sessions.keep_places)
+                    start_new_session=os.name != "nt",
                 )
             except OSError as exc:
                 logger.warning("Could not spawn native emu-host (%s); using control handle", exc)
@@ -862,4 +926,5 @@ def spawn_emu_host(
         roster=roster if proc is not None else None,
         unavailable_reason=reason if proc is None else "",
         _stderr_tail=tail,
+        _stderr_drain=drain if proc is not None else None,
     )

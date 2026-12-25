@@ -255,9 +255,10 @@ const ALBUM_MORE = (
     there is more than one disc, and replaces the automatic disc folder from Multi-disc folder
     label. Lidarr&apos;s multi-disc folder <code>{'{Medium Format} {medium:00}'}</code> is{' '}
     <code>$media $disc</code> (CD 01). <code>$quality</code> works in a folder too, where it is the
-    album&apos;s quality so one album stays in one folder. <code>$disambiguation</code> is the
-    release&apos;s edition note (like &ldquo;baby punk version&rdquo;) and{' '}
-    <code>$track_disambiguation</code> the recording&apos;s version note (like
+    album&apos;s quality so one album stays in one folder. <code>$date</code> is the whole release
+    date, like 2019-05-17, or as much of it as the source knows (2019-05, or only 2019).{' '}
+    <code>$disambiguation</code> is the release&apos;s edition note (like &ldquo;baby punk
+    version&rdquo;) and <code>$track_disambiguation</code> the recording&apos;s version note (like
     &ldquo;acoustic&rdquo;); each is added on its own when the template leaves it out, unless
     Automatically add disambiguation is off. <code>$explicit</code> gives [E] on explicit tracks,{' '}
     <code>$contentrating</code> [E] or [C], <code>$contentratingfull</code> [Explicit] or [Clean];

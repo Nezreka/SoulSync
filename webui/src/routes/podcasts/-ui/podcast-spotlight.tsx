@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { PodcastShowSummary } from '../-podcasts.types';
 
 import { usePodcastContext } from './podcast-context';
@@ -11,6 +13,7 @@ interface PodcastSpotlightProps {
 }
 
 export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps) {
+  const { t } = useTranslation();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -45,10 +48,14 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
 
   if (!activeShow) return null;
 
-  const cat = activeShow.categories?.[0] || 'Top Pick';
+  const cat =
+    activeShow.categories?.[0] || t('podcasts.spotlight.topPick', { defaultValue: 'Top Pick' });
   const displayDesc =
     activeShow.description?.trim() ||
-    `Explore episodes, investigative stories, and audio insights from ${activeShow.author || activeShow.title}.`;
+    t('podcasts.spotlight.emptyDesc', {
+      author: activeShow.author || activeShow.title,
+      defaultValue: 'Explore episodes, investigative stories, and audio insights from {{author}}.',
+    });
 
   const handlePrev = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -112,18 +119,38 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
       {/* Foreground Center-Left: Show Info */}
       <div className={styles.spotlightContent}>
         <div className={styles.spotlightBadgeRow}>
-          <span className={styles.spotlightBadge}>★ FEATURED PODCAST</span>
+          <span className={styles.spotlightBadge}>
+            {t('podcasts.spotlight.featured', { defaultValue: '★ FEATURED PODCAST' })}
+          </span>
           <span className={styles.spotlightCategoryChip}>{cat}</span>
-          {activeShow.explicit && <span className={styles.kickerExplicitBadge}>E</span>}
+          {activeShow.explicit && (
+            <span
+              className={styles.kickerExplicitBadge}
+              title={t('podcasts.common.explicitContent', { defaultValue: 'Explicit content' })}
+            >
+              E
+            </span>
+          )}
           {totalShows > 1 && (
             <span className={styles.spotlightIndexBadge}>
-              {currentIndex + 1} of {totalShows}
+              {t('podcasts.spotlight.index', {
+                current: currentIndex + 1,
+                total: totalShows,
+                defaultValue: '{{current}} of {{total}}',
+              })}
             </span>
           )}
         </div>
 
         <h2 className={styles.spotlightTitle}>{activeShow.title}</h2>
-        <p className={styles.spotlightAuthor}>By {activeShow.author || 'Featured Publisher'}</p>
+        <p className={styles.spotlightAuthor}>
+          {t('podcasts.common.by', {
+            author:
+              activeShow.author ||
+              t('podcasts.spotlight.featuredPublisher', { defaultValue: 'Featured Publisher' }),
+            defaultValue: 'By {{author}}',
+          })}
+        </p>
 
         <p className={styles.spotlightDesc}>
           {displayDesc.length > 240 ? `${displayDesc.slice(0, 240)}…` : displayDesc}
@@ -138,7 +165,9 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
               <polygon points="5 3 19 12 5 21 5 3" />
             </svg>
-            <span>Explore Episodes</span>
+            <span>
+              {t('podcasts.spotlight.exploreEpisodes', { defaultValue: 'Explore Episodes' })}
+            </span>
           </button>
 
           <button
@@ -153,8 +182,14 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
             disabled={isWatchlistBusy(activeShow)}
             aria-label={
               isWatchingShow(activeShow)
-                ? `Remove "${activeShow.title}" from Watchlist`
-                : `Add "${activeShow.title}" to Watchlist`
+                ? t('podcasts.common.watchRemove', {
+                    title: activeShow.title,
+                    defaultValue: 'Remove "{{title}}" from Watchlist',
+                  })
+                : t('podcasts.common.watchAdd', {
+                    title: activeShow.title,
+                    defaultValue: 'Add "{{title}}" to Watchlist',
+                  })
             }
           >
             {isWatchingShow(activeShow) ? (
@@ -172,7 +207,7 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
                   <circle cx="12" cy="12" r="3" fill="currentColor" />
                 </svg>
-                <span>Watching</span>
+                <span>{t('podcasts.common.watching', { defaultValue: 'Watching' })}</span>
                 <span className={styles.spotlightWatchlistCheck}>✓</span>
               </>
             ) : (
@@ -190,7 +225,9 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
                   <circle cx="12" cy="12" r="3" />
                 </svg>
-                <span>Add to Watchlist</span>
+                <span>
+                  {t('podcasts.common.addToWatchlist', { defaultValue: 'Add to Watchlist' })}
+                </span>
               </>
             )}
           </button>
@@ -202,9 +239,16 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
         <div className={styles.spotlightMetaItem}>
           <span className={styles.spotlightMetaIcon}>🎙️</span>
           <div className={styles.spotlightMetaTextGroup}>
-            <span className={styles.spotlightMetaLabel}>Available Content</span>
+            <span className={styles.spotlightMetaLabel}>
+              {t('podcasts.spotlight.availableContent', { defaultValue: 'Available Content' })}
+            </span>
             <span className={styles.spotlightMetaValue}>
-              {activeShow.episode_count ? `${activeShow.episode_count} Episodes` : 'Full Archive'}
+              {activeShow.episode_count
+                ? t('podcasts.spotlight.episodeCount', {
+                    count: activeShow.episode_count,
+                    defaultValue: '{{count}} Episodes',
+                  })
+                : t('podcasts.spotlight.fullArchive', { defaultValue: 'Full Archive' })}
             </span>
           </div>
         </div>
@@ -212,16 +256,27 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
         <div className={styles.spotlightMetaItem}>
           <span className={styles.spotlightMetaIcon}>🔥</span>
           <div className={styles.spotlightMetaTextGroup}>
-            <span className={styles.spotlightMetaLabel}>Curator Pick</span>
-            <span className={styles.spotlightMetaValue}>Top in {cat}</span>
+            <span className={styles.spotlightMetaLabel}>
+              {t('podcasts.spotlight.curatorPick', { defaultValue: 'Curator Pick' })}
+            </span>
+            <span className={styles.spotlightMetaValue}>
+              {t('podcasts.spotlight.topIn', {
+                category: cat,
+                defaultValue: 'Top in {{category}}',
+              })}
+            </span>
           </div>
         </div>
 
         <div className={styles.spotlightMetaItem}>
           <span className={styles.spotlightMetaIcon}>⚡</span>
           <div className={styles.spotlightMetaTextGroup}>
-            <span className={styles.spotlightMetaLabel}>Audio Format</span>
-            <span className={styles.spotlightMetaValue}>Direct RSS Audio</span>
+            <span className={styles.spotlightMetaLabel}>
+              {t('podcasts.spotlight.audioFormat', { defaultValue: 'Audio Format' })}
+            </span>
+            <span className={styles.spotlightMetaValue}>
+              {t('podcasts.spotlight.directRssAudio', { defaultValue: 'Direct RSS Audio' })}
+            </span>
           </div>
         </div>
       </div>
@@ -233,7 +288,7 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
             type="button"
             className={styles.carouselArrowBtn}
             onClick={handlePrev}
-            aria-label="Previous featured podcast"
+            aria-label={t('podcasts.spotlight.prev', { defaultValue: 'Previous featured podcast' })}
           >
             <svg
               width="14"
@@ -256,7 +311,11 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
                 type="button"
                 className={`${styles.carouselDot} ${idx === currentIndex ? styles.carouselDotActive : ''}`}
                 onClick={(e) => handleDotClick(e, idx)}
-                aria-label={`Go to slide ${idx + 1}: ${show.title}`}
+                aria-label={t('podcasts.spotlight.goToSlide', {
+                  index: idx + 1,
+                  title: show.title,
+                  defaultValue: 'Go to slide {{index}}: {{title}}',
+                })}
               >
                 {idx === currentIndex && (
                   <span
@@ -272,7 +331,7 @@ export function PodcastSpotlight({ shows, onSelectShow }: PodcastSpotlightProps)
             type="button"
             className={styles.carouselArrowBtn}
             onClick={handleNext}
-            aria-label="Next featured podcast"
+            aria-label={t('podcasts.spotlight.next', { defaultValue: 'Next featured podcast' })}
           >
             <svg
               width="14"

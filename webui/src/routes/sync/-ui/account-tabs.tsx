@@ -16,6 +16,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { AccountPlaylistRow } from '../-sync.accounts';
 import type { AccountPlaylistTracks } from '../-sync.api';
 import type { ImportSpec } from '../-sync.importer';
@@ -53,7 +55,7 @@ export function accountRowImportSpec(
   return {
     source,
     sourceId: String(row.id),
-    name: row.name ?? 'Playlist',
+    name: row.name ?? i18nT('sync.tabs.playlistFallback', { defaultValue: 'Playlist' }),
     owner: row.owner,
     imageUrl: row.image_url,
     description: row.description,
@@ -87,28 +89,41 @@ function AccountRowsTab({
   fetchRows: () => Promise<unknown>;
   fetchTracks: (id: string) => Promise<AccountPlaylistTracks>;
 }) {
+  const { t } = useTranslation();
   const [rows, setRows] = useState<AccountPlaylistRow[] | null>(null);
-  const [placeholder, setPlaceholder] = useState('🔄 Loading playlists...');
+  const [placeholder, setPlaceholder] = useState<
+    { kind: 'loading' } | { kind: 'empty' } | { kind: 'error'; message: string }
+  >({ kind: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const importer = useImporter();
 
   const load = useCallback(async () => {
-    setPlaceholder('🔄 Loading playlists...');
+    setPlaceholder({ kind: 'loading' });
     setRows(null);
     setRefreshing(true);
     try {
       const list = (await fetchRows()) as AccountPlaylistRow[];
       setRows(list);
-      if (list.length === 0) setPlaceholder(`No ${noun} playlists found.`);
+      if (list.length === 0) setPlaceholder({ kind: 'empty' });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'unknown error';
-      setPlaceholder(`❌ Error: ${message}`);
-      window.showToast?.(`Error loading ${noun} playlists: ${message}`, 'error');
+      const message =
+        error instanceof Error
+          ? error.message
+          : t('sync.tabs.unknownError', { defaultValue: 'unknown error' });
+      setPlaceholder({ kind: 'error', message });
+      window.showToast?.(
+        t('sync.tabs.errorLoadingService', {
+          defaultValue: 'Error loading {{service}} playlists: {{message}}',
+          service: noun,
+          message,
+        }),
+        'error',
+      );
     } finally {
       setRefreshing(false);
     }
-  }, [fetchRows, noun]);
+  }, [fetchRows, noun, t]);
 
   useEffect(() => {
     void load();
@@ -119,6 +134,18 @@ function AccountRowsTab({
   const remaining = (rows ?? []).filter(
     (row) => importer.statusOf(source, String(row.id)) === 'new',
   );
+  const placeholderText =
+    placeholder.kind === 'loading'
+      ? t('sync.tabs.loadingPlaylists', { defaultValue: '🔄 Loading playlists...' })
+      : placeholder.kind === 'empty'
+        ? t('sync.tabs.noServicePlaylists', {
+            defaultValue: 'No {{service}} playlists found.',
+            service: noun,
+          })
+        : t('sync.tabs.errorWithMessage', {
+            defaultValue: '❌ Error: {{message}}',
+            message: placeholder.message,
+          });
 
   return (
     <div>
@@ -132,12 +159,14 @@ function AccountRowsTab({
           disabled={refreshing}
           onClick={() => void load()}
         >
-          {refreshing ? '🔄 Loading...' : '🔄 Refresh'}
+          {refreshing
+            ? t('sync.tabs.loading', { defaultValue: '🔄 Loading...' })
+            : t('sync.tabs.refresh', { defaultValue: '🔄 Refresh' })}
         </button>
       </div>
       <div className="playlist-scroll-container" id={containerId}>
         {rows === null || rows.length === 0 ? (
-          <div className="playlist-placeholder">{placeholder}</div>
+          <div className="playlist-placeholder">{placeholderText}</div>
         ) : shown.length === 0 ? (
           <div className="playlist-placeholder">{noMatchText(query)}</div>
         ) : (
@@ -151,12 +180,17 @@ function AccountRowsTab({
               {shown.map((row) => {
                 const id = String(row.id);
                 const count = row.track_count ?? 0;
+                const tracksText = t('sync.tabs.trackCount', {
+                  count,
+                  defaultValue_one: '{{count}} track',
+                  defaultValue_other: '{{count}} tracks',
+                });
                 return (
                   <ImportCard
                     key={id}
                     id={`${cardIdPrefix}-${id}`}
-                    name={row.name ?? 'Playlist'}
-                    meta={`${count} track${count === 1 ? '' : 's'}${row.owner ? ` · ${row.owner}` : ''}`}
+                    name={row.name ?? t('sync.tabs.playlistFallback', { defaultValue: 'Playlist' })}
+                    meta={`${tracksText}${row.owner ? ` · ${row.owner}` : ''}`}
                     artUrl={row.image_url}
                     status={importer.statusOf(source, id)}
                     onAction={(to) => void importer.importOrOpen(spec(row), to)}
@@ -176,10 +210,14 @@ function AccountRowsTab({
 }
 
 export function SpotifyTab() {
+  const { t } = useTranslation();
   return (
     <AccountRowsTab
       source="spotify"
-      title="Your Spotify Playlists"
+      title={t('sync.tabs.yourServicePlaylists', {
+        defaultValue: 'Your {{service}} Playlists',
+        service: 'Spotify',
+      })}
       refreshBtnId="spotify-refresh-btn"
       containerId="spotify-playlist-container"
       cardIdPrefix="spotify-card"
@@ -191,10 +229,14 @@ export function SpotifyTab() {
 }
 
 export function DeezerArlTab() {
+  const { t } = useTranslation();
   return (
     <AccountRowsTab
       source="deezer"
-      title="Your Deezer Playlists"
+      title={t('sync.tabs.yourServicePlaylists', {
+        defaultValue: 'Your {{service}} Playlists',
+        service: 'Deezer',
+      })}
       refreshBtnId="deezer-arl-refresh-btn"
       containerId="deezer-arl-playlist-container"
       cardIdPrefix="deezer-arl-card"

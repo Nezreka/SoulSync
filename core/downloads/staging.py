@@ -41,6 +41,7 @@ from typing import Any, Callable
 # `shutil` and `SequenceMatcher` are imported inline inside try_staging_match()
 # to keep the lift byte-identical with the original web_server.py function body.
 
+from core.downloads.album_context import download_contexts
 from core.runtime_state import (
     download_tasks,
     matched_context_lock,
@@ -710,65 +711,14 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
         # Build spotify_artist / spotify_album context so post-processing can apply
         # the path template. Without these, _post_process_matched_download returns
         # early and the file stays at the transfer root with its original filename.
-        # Mirror the context-building logic from the sync modal worker.
-        has_explicit_context = track_info.get('_is_explicit_album_download', False)
-
+        # The same answer a transfer gets (core/downloads/album_context.py).
+        spotify_artist_ctx, spotify_album_ctx, has_explicit_context = download_contexts(
+            track, track_info, placeholder='staging')
         if has_explicit_context:
-            explicit_artist = track_info.get('_explicit_artist_context', {})
-            if isinstance(explicit_artist, str):
-                explicit_artist = {'name': explicit_artist}
-            elif not isinstance(explicit_artist, dict):
-                explicit_artist = {}
-            spotify_artist_ctx = {
-                'id': explicit_artist.get('id', 'staging'),
-                'name': explicit_artist.get('name', track_artist),
-                'genres': explicit_artist.get('genres', [])
-            }
-            explicit_album = track_info.get('_explicit_album_context', {})
-            if not isinstance(explicit_album, dict):
-                explicit_album = {}
-            _album_image_url = explicit_album.get('image_url')
-            if not _album_image_url and explicit_album.get('images'):
-                _imgs = explicit_album['images']
-                if isinstance(_imgs, list) and _imgs:
-                    _album_image_url = _imgs[0].get('url') if isinstance(_imgs[0], dict) else None
-            spotify_album_ctx = {
-                'id': explicit_album.get('id', 'staging'),
-                'name': explicit_album.get('name', getattr(track, 'album', '') or ''),
-                'release_date': explicit_album.get('release_date', ''),
-                'image_url': _album_image_url,
-                'album_type': explicit_album.get('album_type', 'album'),
-                'album_type_locked': bool(explicit_album.get('album_type_locked')),
-                'duration_ms': explicit_album.get('duration_ms') or 0,
-                'total_tracks': explicit_album.get('total_tracks', 0),
-                'total_discs': explicit_album.get('total_discs', 1),
-                'artists': explicit_album.get('artists') or [{'name': track_info.get('_fallback_album_artist') or spotify_artist_ctx.get('name', '')}]
-            }
             is_album_ctx = True
             has_clean_data = True
         else:
-            fallback_album = track_info.get('album', {})
-            if isinstance(fallback_album, str):
-                fallback_album = {'name': fallback_album}
-            elif not isinstance(fallback_album, dict):
-                fallback_album = {}
-            track_album_name = getattr(track, 'album', '') or fallback_album.get('name', '') or ''
-            spotify_artist_ctx = {
-                'id': 'staging',
-                'name': track_artist or 'Unknown',
-                'genres': []
-            }
-            spotify_album_ctx = {
-                'id': 'staging',
-                'name': track_album_name,
-                'release_date': fallback_album.get('release_date', ''),
-                'image_url': fallback_album.get('image_url'),
-                'album_type': fallback_album.get('album_type', 'album'),
-                'album_type_locked': bool(fallback_album.get('album_type_locked')),
-                'total_tracks': fallback_album.get('total_tracks', 0),
-                'total_discs': fallback_album.get('total_discs', 1),
-                'artists': [{'name': track_artist}] if track_artist else []
-            }
+            track_album_name = spotify_album_ctx['name']
             is_album_ctx = bool(
                 track_album_name and
                 track_album_name.strip() and

@@ -2583,6 +2583,22 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_remote_starting",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/remote/hosts/<host_id>/starting",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_remote_host_wake",
    "marks": {
     "_soulsync_access": [
@@ -2908,6 +2924,36 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_service_status",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/service-status",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_service_status_test",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/service-status/test",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_sessions_list",
    "marks": {
     "_soulsync_access": [
@@ -3221,6 +3267,22 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_session_resume",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/sessions/<session_id>/resume",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_session_return_control",
    "marks": {
     "_soulsync_access": [
@@ -3527,6 +3589,23 @@
     "GET"
    ],
    "rule": "/api/games/tools/duplicates",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_tools_file_check",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "DELETE",
+    "GET",
+    "POST"
+   ],
+   "rule": "/api/games/tools/file-check",
    "strict_slashes": true
   },
   {

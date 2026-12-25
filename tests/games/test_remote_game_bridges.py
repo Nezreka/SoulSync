@@ -383,11 +383,28 @@ def test_remote_routes_admin_only_and_watch_only_spectators(tmp_path, monkeypatc
     assert client.post(f"/api/games/remote/hosts/{pc_id}/pair", json={"pin": "1234"}).status_code == 200
 
     # Admin starts a PC remote session (no bridge binary installed -> honest simulated session).
+    # nothing to watch there, so it isn't in the list
     started = client.post(f"/api/games/remote/hosts/{pc_id}/sessions", json={})
     assert started.status_code == 201
     sid = started.get_json()["session"]["session_id"]
     assert started.get_json()["session"]["can_request_control"] is False
     assert started.get_json()["session"]["can_join_coop"] is False
+    assert client.get("/api/games/remote/sessions").get_json()["sessions"] == []
+
+    class _Running:
+        stdin = stdout = stderr = None
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+    sess = lib.remote_hosts.get_session(sid)
+    sess.native_bridge, sess.proc = True, _Running()
 
     # Switch to a NON-ADMIN profile (profile 9): every config/host/launch/driver route is 403!
     who["profile"] = 9
@@ -529,7 +546,7 @@ def test_moonlight_spawn_args_lan_vs_wan_and_hevc(tmp_path, monkeypatch):
 
     monkeypatch.setattr(RH.subprocess, "Popen", lambda argv, **kw: _FakeProc(argv))
 
-    # 1. LAN with HEVC preference -> 1392B packets, real versions, --prefer-hevc, no --remote
+    # 1. LAN with HEVC preference -> real versions, --prefer-hevc
     s_lan = lib.remote_hosts.start_session(
         host["id"],
         host_profile_id=1,
@@ -540,16 +557,14 @@ def test_moonlight_spawn_args_lan_vs_wan_and_hevc(tmp_path, monkeypatch):
     )
     assert s_lan["bitrate_kbps"] == 20000
     lan_argv = captured[-1]
-    assert "--packet-size" in lan_argv and lan_argv[lan_argv.index("--packet-size") + 1] == "1392"
     assert "--app-version" in lan_argv and lan_argv[lan_argv.index("--app-version") + 1] == "7.1.446.0"
     assert "--gfe-version" in lan_argv and lan_argv[lan_argv.index("--gfe-version") + 1] == "3.28.0.100"
     assert "--rtsp-url" in lan_argv and lan_argv[lan_argv.index("--rtsp-url") + 1] == "rtsp://192.168.1.50:48010"
     assert "--server-codec-support" in lan_argv and lan_argv[lan_argv.index("--server-codec-support") + 1] == "257"
     assert "--prefer-hevc" in lan_argv
-    assert "--remote" not in lan_argv
     lib.remote_hosts.end_session(s_lan["session_id"])
 
-    # 2. WAN (client_is_lan=False) -> capped to hwaccel.remote_cap_kbps(), 1024B packets, --remote
+    # 2. WAN (client_is_lan=False) -> capped to hwaccel.remote_cap_kbps()
     from core.player import hwaccel
 
     monkeypatch.setattr(hwaccel, "remote_cap_kbps", lambda: 6500)
@@ -563,8 +578,9 @@ def test_moonlight_spawn_args_lan_vs_wan_and_hevc(tmp_path, monkeypatch):
     )
     assert s_wan["bitrate_kbps"] == 6500
     wan_argv = captured[-1]
-    assert "--packet-size" in wan_argv and wan_argv[wan_argv.index("--packet-size") + 1] == "1024"
-    assert "--remote" in wan_argv
+    # how big its packets are is up to the way to the PC, which the bridge knows:
+    # a phone far away made them smaller, a PC behind a VPN got ones too big for it
+    assert not {"--packet-size", "--remote"} & {*lan_argv, *wan_argv}
     assert "--prefer-hevc" not in wan_argv
     lib.remote_hosts.end_session(s_wan["session_id"])
 

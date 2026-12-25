@@ -10,6 +10,7 @@ fps (CPU dav1d decode, measured on the real files)."""
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -400,6 +401,60 @@ def test_the_converter_makes_hevc_only_when_its_address_says_so(hevc_server):
     with app.test_request_context("/x?q=original&vout=hevc" + DECLARED):
         PS.g.video_out = ("h264", False)  # playable's own word wins
         assert PS._plan_for(_source(), "original").out_codec == "h264"
+
+
+def test_a_device_that_stops_at_1080p_gets_no_4k_conversion(hevc_server):
+    from flask import Flask
+    PS = hevc_server
+    app = Flask(__name__)
+    with app.test_request_context("/x?q=original&max_h=1080&dec_h=1080&hdr=0" + DECLARED):
+        PS.g.video_out = PS._playable_out()
+        p = PS._plan_for(_source(hdr="DV"), "original")
+        assert (p.out_codec, p.height) == ("hevc", 1080)
+        said = PS._out_query(p)
+        assert said == "&vout=hevc&vh=1080", "the converter's address carries it"
+    with app.test_request_context("/x?q=original" + said + DECLARED):
+        assert PS._plan_for(_source(hdr="DV"), "original").height == 1080, "and the converter keeps to it"
+    # one that takes 4k, or doesn't say, gets it as before
+    for more in ("&dec_h=2160", ""):
+        with app.test_request_context("/x?q=original&max_h=1080" + more + DECLARED):
+            PS.g.video_out = PS._playable_out()
+            p = PS._plan_for(_source(hdr="DV"), "original")
+            assert p.height == 2160 and "vh=" not in PS._out_query(p)
+
+
+def test_a_copied_hevc_picture_stays_hevc_where_copying_stops(hevc_server):
+    """the stream changed to H.264 in the middle and a roku's picture stood
+    still for eight seconds; an HDR one also lost its HDR there"""
+    from flask import Flask
+    PS = hevc_server
+    app = Flask(__name__)
+    with app.test_request_context("/x?q=original" + DECLARED + "&hdr=1"):
+        PS.g.video_out = PS._playable_out()  # playable's side: the address carries it
+        p = PS._plan_for(_source("hevc", 2160, "HDR10"), "original")
+        assert p.copy_video and p.instead.copy_video is False
+        assert (p.instead.out_codec, p.instead.keep_hdr, p.instead.height) == ("hevc", True, 2160)
+        assert PS._out_query(p) == "&vout=hevc&hdr=1"
+        # H.264 being copied stays H.264 there, as it always did
+        h = PS._plan_for(_source("h264", 1080), "original")
+        assert h.copy_video and h.instead is None and PS._out_query(h) == ""
+    with app.test_request_context("/x?q=original&vout=hevc&hdr=1" + DECLARED):
+        assert PS._plan_for(_source("hevc", 2160, "HDR10"), "original").instead.keep_hdr, "the converter's side"
+    with app.test_request_context("/x?q=original" + DECLARED):
+        assert PS._plan_for(_source("hevc", 1080), "original").instead is None, "an old address: H.264 as before"
+
+
+def test_a_copy_that_goes_on_as_a_slow_4k_conversion_steps_down_too(hevc_server):
+    from flask import Flask
+    PS = hevc_server
+    with Flask(__name__).test_request_context("/x?q=original&vout=hevc" + DECLARED):
+        p = PS._plan_for(_source("hevc", 2160), "original")
+    down = p.stepped_down()
+    assert down.copy_video and (p.instead.height, down.instead.height) == (2160, 1080)
+    from core.player import hls_cast as HC
+    sig = [HC.plan_signature("x.mkv", q, H.CPU, True, "ffmpeg")
+           for q in (p, down, replace(p, instead=None))]
+    assert len(set(sig)) == 3, "stored segments of one are never served for another"
 
 
 def test_a_slow_kind_of_source_plans_1080p_on_the_converter(hevc_server):

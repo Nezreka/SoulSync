@@ -125,6 +125,16 @@ describe('stats route', () => {
     expect(screen.getByLabelText('Sync listening stats').tagName).toBe('BUTTON');
   });
 
+  it('is there while the server still checks its media server', async () => {
+    // every page waited for /status, and it asks the media server first
+    server.use(http.get('/status', () => new Promise<never>(() => {})));
+
+    renderStatsRoute();
+
+    await waitFor(() => expect(screen.getByTestId('stats-page')).toBeInTheDocument());
+    expect(screen.getByText('24')).toBeInTheDocument();
+  });
+
   it('shows an explicit standalone notice instead of the sync button', async () => {
     server.use(
       http.get('/status', () =>
@@ -136,7 +146,7 @@ describe('stats route', () => {
 
     await waitFor(() => expect(screen.getByTestId('stats-page')).toBeInTheDocument());
     expect(await screen.findByRole('heading', { name: 'Stats' })).toBeInTheDocument();
-    expect(screen.getByText('Standalone mode: manual sync unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('Standalone mode: manual sync unavailable')).toBeInTheDocument();
     expect(screen.queryByLabelText('Sync listening stats')).not.toBeInTheDocument();
   });
 
@@ -414,6 +424,24 @@ describe('stats route', () => {
     expect(screen.getByText('Database storage')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Library health' })).toBeTruthy();
     expect(screen.queryByText('Top artists')).toBeNull();
+  });
+
+  it('the database size is bytes also where its tables are counted in rows', async () => {
+    server.use(
+      http.get('/api/stats/db-storage', () =>
+        HttpResponse.json({
+          success: true,
+          tables: [{ name: 'tracks', size: 97_000 }],
+          total_file_size: 11_272_155_136,
+          method: 'rowcount',
+        }),
+      ),
+    );
+    renderStatsRoute(['/stats?tab=library']);
+    const card = (await screen.findByText('Database storage')).closest('section')!;
+    await waitFor(() => expect(card.textContent).toContain('10.5 GB'));
+    expect(card.textContent).toContain('97,000 rows');
+    expect(card.textContent).not.toContain('11,272,155,136');
   });
 
   it('hides the range picker on the library tab', async () => {

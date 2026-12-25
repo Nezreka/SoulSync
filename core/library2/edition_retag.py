@@ -766,8 +766,8 @@ def bind_edition(database, album_id: int, result: Dict[str, Any]) -> int:
 
 def apply(database, album_id: int, *, release_token_: str, tokens: Iterable[str], config=None,
           fetch=None, progress: Optional[Callable[[int, int], None]] = None,
-          should_stop: Optional[Callable[[], bool]] = None, batch_id: Optional[str] = None
-          ) -> Dict[str, Any]:
+          should_stop: Optional[Callable[[], bool]] = None, batch_id: Optional[str] = None,
+          say: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
     """Write the pinned release into the files the admin confirmed.
 
     Plans again from the album's pin: a release that changed since the
@@ -799,6 +799,10 @@ def apply(database, album_id: int, *, release_token_: str, tokens: Iterable[str]
     working = _working_folders(config)
     keys = hand_tagged_path_keys(database)
     files = result["files"]
+    # #2978: files that just moved: Navidrome finds them at their new place first
+    from core.library import server_look
+    server_look.before_tags([resolve_lib2_path(item["path"], config) for item in files],
+                            say=say, stop=should_stop)
     for index, item in enumerate(files):
         if should_stop and should_stop():
             out["stopped"] = True

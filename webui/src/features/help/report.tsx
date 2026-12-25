@@ -13,7 +13,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { copyText } from '@/platform/copy-text';
+import { putOnClipboard } from '@/platform/copy-text';
 
 import type { Bundle, BundlePart } from './api';
 import type { ViewProps } from './view-props';
@@ -224,7 +224,7 @@ export function ReportView({ isAdmin, page }: ViewProps) {
       setSent({ tone: 'err', text: "Couldn't build the summary. Nothing was copied." });
       return;
     }
-    if (await copyText(bundle.discord)) {
+    if (await putOnClipboard(bundle.discord)) {
       setSent({
         tone: 'ok',
         text: 'Copied. It fits one Discord message; if someone asks for more, send the bundle file.',

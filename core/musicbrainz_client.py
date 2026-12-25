@@ -848,7 +848,8 @@ class MusicBrainzClient:
                 'limit': min(limit, 100),
                 'offset': offset,
                 # media: the format and disc count, to pick a standard edition
-                'inc': 'release-groups+artist-credits+media',
+                # labels: Other versions shows them (#2978)
+                'inc': 'release-groups+artist-credits+media+labels',
             }
             response = self._get("/release", params=params)
             response.raise_for_status()
@@ -896,17 +897,22 @@ class MusicBrainzClient:
         carries `artist-credit` (the REAL artist — never the label) and a
         `release-group` (the logical album, for collapsing editions). The
         caller collapses by release-group id to get distinct albums."""
+        try:
+            return self.browse_label_releases_strict(label_mbid, limit, offset)
+        except Exception as e:
+            logger.error(f"Error browsing releases for label {label_mbid}: {e}")
+            return []
+
+    def browse_label_releases_strict(self, label_mbid: str, limit: int = 100,
+                                     offset: int = 0) -> List[Dict[str, Any]]:
+        """the same, and a failure raises: an empty page then means the end"""
         mbid = str(label_mbid or '').strip()
         if not mbid:
             return []
-        try:
-            response = self._get("/release", params={'label': mbid, 'fmt': 'json', 'limit': min(limit, 100),
-                        'offset': offset, 'inc': 'artist-credits+release-groups'})
-            response.raise_for_status()
-            return response.json().get('releases', [])
-        except Exception as e:
-            logger.error(f"Error browsing releases for label {mbid}: {e}")
-            return []
+        response = self._get("/release", params={'label': mbid, 'fmt': 'json', 'limit': min(limit, 100),
+                    'offset': offset, 'inc': 'artist-credits+release-groups'})
+        response.raise_for_status()
+        return response.json().get('releases', [])
 
     def search_recordings_by_artist_mbid(self, artist_mbid: str,
                                          limit: int = 100) -> List[Dict[str, Any]]:

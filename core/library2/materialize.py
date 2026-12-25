@@ -107,7 +107,7 @@ def materialize_track_intent(
     album_id = find_or_create_album(
         conn, release_artist_id, album_title or track_title,
         album_type=album_type, spotify_album_id=album_identity,
-        source=source, monitored=0, album_type_said=album_type_said)
+        source=source, monitored=0, album_type_said=album_type_said, song_id=track_identity)
 
     track_id = find_or_create_track(
         conn, album_id, artist_id, track_title,

@@ -90,6 +90,14 @@ def test_save_states_and_backups_are_their_owners(tmp_path, monkeypatch):
     assert client.delete(f"/api/games/saves/states/{st['id']}").status_code == 200
 
 
+def _running(lib, sid: str) -> None:
+    """the control stand-in behind a session's row"""
+    from core.games.emu_host import EmuHostHandle
+
+    lib.sessions._hosts[sid] = EmuHostHandle(
+        session_id=sid, system_code="snes", core_id="bsnes", core_path="", rom_launch_path="")
+
+
 def test_a_session_loads_only_its_own_players_state_of_its_game(tmp_path, monkeypatch):
     client, lib, games, who = _app(tmp_path, monkeypatch)
     names = list(games)
@@ -102,7 +110,40 @@ def test_a_session_loads_only_its_own_players_state_of_its_game(tmp_path, monkey
     for st in (theirs, other_game):
         res = client.post("/api/games/sessions/s3/load-state", json={"state_id": st["id"]}).get_json()
         assert res["loaded"] is False and res["error"] == "save state not found"
+    # a game that isn't running loads nothing, and says so
+    res = client.post("/api/games/sessions/s3/load-state", json={"state_id": mine["id"]}).get_json()
+    assert res["loaded"] is False and "running" in res["error"]
+    _running(lib, "s3")
     assert client.post("/api/games/sessions/s3/load-state", json={"state_id": mine["id"]}).get_json()["loaded"] is True
+
+
+def test_a_slot_loads_what_was_saved_in_it(tmp_path, monkeypatch):
+    """the app asks for the slot, and the route knew only state ids: Load on
+    a TV said nothing was saved, whatever was"""
+    client, lib, games, who = _app(tmp_path, monkeypatch)
+    names = list(games)
+    kirby, other = games[names[0]], games[names[1]]
+    _session(lib, kirby, "s5", host=7)
+    _running(lib, "s5")
+    who["profile"] = 7
+    load = lambda **body: client.post("/api/games/sessions/s5/load-state", json=body)  # noqa: E731
+    _state(lib, 8, kirby)  # another player's slot 0, and this player's of another game
+    _state(lib, 7, other)
+    lib.saves.save_state(profile_id=7, game_id=kirby, core_id="bsnes", core_version_hash="v1",
+                         payload=b"left off", kind="instant_resume")
+    assert load(slot=0).status_code == 404  # none of those is this slot
+    taken = []
+    monkeypatch.setattr(lib.sessions._hosts["s5"].__class__, "load_state_bytes",
+                        lambda _self, payload: taken.append(payload) or True)
+    assert client.post("/api/games/sessions/s5/save-state", json={"slot": 0}).status_code == 201
+    res = load(slot=0)
+    assert res.status_code == 200 and res.get_json()["loaded"] is True
+    assert len(taken) == 1
+    # saved with another version of the emulator: refused, and in words
+    _state(lib, 7, kirby, ver="v2")
+    res = load(slot=0)
+    assert res.status_code == 409 and res.get_json()["loaded"] is False and res.get_json()["error"]
+    assert load(slot="x").status_code == 400 and load().status_code == 400
 
 
 def test_saving_a_state_is_for_the_host_or_driver(tmp_path, monkeypatch):
@@ -112,7 +153,35 @@ def test_saving_a_state_is_for_the_host_or_driver(tmp_path, monkeypatch):
     res = client.post("/api/games/sessions/s4/save-state", json={"slot": 1})
     assert res.status_code == 403 and res.get_json()["code"] == "not_your_session"
     who["profile"] = 7
+    # with nothing running there's nothing to save (it wrote five bytes as a state)
+    res = client.post("/api/games/sessions/s4/save-state", json={"slot": 1})
+    assert res.status_code == 409 and res.get_json()["code"] == "not_running"
+    assert lib.saves.list_states(7, games["Kirby Super Star (USA)"]) == []
+    _running(lib, "s4")
+    assert client.post("/api/games/sessions/s4/save-state", json={"slot": "one"}).status_code == 400
     assert client.post("/api/games/sessions/s4/save-state", json={"slot": 1}).status_code == 201
+
+
+def test_a_paused_game_is_resumed_by_whoever_may_pause_it(tmp_path, monkeypatch):
+    client, lib, games, who = _app(tmp_path, monkeypatch)
+    _session(lib, games["Kirby Super Star (USA)"], "s5", host=7)
+    who["profile"] = 7
+    assert client.post("/api/games/sessions/s5/resume", json={}).get_json()["code"] == "not_running"
+    _running(lib, "s5")
+    assert client.post("/api/games/sessions/s5/pause", json={}).get_json()["session"]["state"] == "paused"
+    who["profile"] = 9
+    assert client.post("/api/games/sessions/s5/resume", json={}).status_code == 403
+    who["profile"] = 7
+    assert client.post("/api/games/sessions/s5/resume", json={}).get_json()["session"]["state"] == "playing"
+    assert client.post("/api/games/sessions/nope/resume", json={}).status_code == 404
+
+
+def test_input_with_words_for_numbers_is_refused(tmp_path, monkeypatch):
+    client, lib, games, who = _app(tmp_path, monkeypatch)
+    _session(lib, games["Kirby Super Star (USA)"], "s6", host=7)
+    who["profile"] = 7
+    for body in ({"axes": ["left"]}, {"seq": None}, {"slot": "two"}, {"axes": 5}):
+        assert client.post("/api/games/sessions/s6/input", json=body).status_code == 400, body
 
 
 def test_games_off_closes_the_whole_side_but_watching(tmp_path, monkeypatch):
@@ -152,7 +221,7 @@ def test_controller_signaling_follows_server_owned_seats(tmp_path, monkeypatch):
     client, lib, games, who = _app(tmp_path, monkeypatch)
     _session(lib, games["Kirby Super Star (USA)"], "multi", host=7, driver=9)
     _coop(lib, "multi", 8)
-    host = Mock(player_rtc=True, is_native=False)
+    host = Mock(player_rtc=True, is_native=False, has_stopped=False)
     host.encode_config.return_value = {}
     host.send_rpc.return_value = {"ok": True}
     host.negotiate_webrtc_offer.return_value = {"ok": True}
@@ -191,6 +260,8 @@ def test_controller_signaling_follows_server_owned_seats(tmp_path, monkeypatch):
 
 
 def test_controller_monitor_reclaims_and_releases_disconnected_seat(tmp_path, monkeypatch):
+    import threading
+    import time
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -213,8 +284,12 @@ def test_controller_monitor_reclaims_and_releases_disconnected_seat(tmp_path, mo
     tasks = []
     monkeypatch.setattr(sessions, "threading", SimpleNamespace(
         Thread=lambda **kw: SimpleNamespace(start=lambda: tasks.append(kw["target"]))))
-    ticks = iter([0, 4])
-    monkeypatch.setattr(sessions, "time", SimpleNamespace(sleep=lambda _: None, monotonic=lambda: next(ticks)))
+    # this thread's own clock: the idle check of another test's game took a tick
+    # from it now and then, and the seat was never let go
+    ticks, here = iter([0, 4]), threading.current_thread()
+    monkeypatch.setattr(sessions, "time", SimpleNamespace(
+        sleep=lambda s: None if threading.current_thread() is here else time.sleep(s),
+        monotonic=lambda: next(ticks) if threading.current_thread() is here else time.monotonic()))
     lib.sessions._monitor_players("seats", host)
     tasks[0]()
     assert lib.sessions.get_session("seats")["driver_profile_id"] == 7

@@ -34,17 +34,33 @@ ifeq ($(HAS_CHIAKI),1)
   LDFLAGS += -lchiaki
 endif
 
+# surround sound mixed to stereo for a viewer who can't play it
+HAS_OPUS := $(shell (test -f $(PREFIX_INC)/opus/opus.h || test -f /usr/local/include/opus/opus.h || test -f /usr/include/opus/opus.h) && echo 1 || echo 0)
+ifeq ($(HAS_OPUS),1)
+  CXXFLAGS += -DSOULSYNC_WITH_OPUS=1
+  LDFLAGS += -lopus
+endif
+
 TARGET := soulsync-remote-bridge$(EXE)
 
-.PHONY: all clean info
+UNIT_TEST := tests/bridge_core_test$(EXE)
+
+.PHONY: all clean info test
 
 all: $(TARGET)
 
 info:
-	@echo "WINDOWS=$(WINDOWS) HAS_WEBRTC=$(HAS_WEBRTC) HAS_MOONLIGHT=$(HAS_MOONLIGHT) HAS_CHIAKI=$(HAS_CHIAKI) TARGET=$(TARGET)"
+	@echo "WINDOWS=$(WINDOWS) HAS_WEBRTC=$(HAS_WEBRTC) HAS_MOONLIGHT=$(HAS_MOONLIGHT) HAS_CHIAKI=$(HAS_CHIAKI) HAS_OPUS=$(HAS_OPUS) TARGET=$(TARGET)"
 
-$(TARGET): src/main.cpp
+$(TARGET): src/main.cpp src/bridge_core.hpp src/opus_red.hpp src/stereo_mix.hpp
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)
 
+# the parts that need no streaming library
+test: $(UNIT_TEST)
+	./$(UNIT_TEST)
+
+$(UNIT_TEST): tests/bridge_core_test.cpp src/bridge_core.hpp src/opus_red.hpp src/stereo_mix.hpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -o $@ tests/bridge_core_test.cpp -lpthread
+
 clean:
-	rm -f $(TARGET)
+	rm -f $(TARGET) $(UNIT_TEST)

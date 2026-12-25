@@ -11,6 +11,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation, t as i18nT } from '@/i18n';
+
 import type { LibrarySearchTrack, MirroredMatch, PresyncTrack } from '../-sync.server';
 
 import {
@@ -44,14 +46,30 @@ export function presyncFilterLabel(
   filter: PresyncFilter,
   stats: { matched: number; missing: number; total: number },
 ): string {
-  if (filter === 'matched') return `In your library (${stats.matched})`;
-  if (filter === 'missing') return `Will download (${stats.missing})`;
-  return `All (${stats.total})`;
+  if (filter === 'matched')
+    return i18nT('sync.mirrorDetail.filterInLibrary', {
+      count: stats.matched,
+      defaultValue: 'In your library ({{count}})',
+    });
+  if (filter === 'missing')
+    return i18nT('sync.mirrorDetail.filterWillDownload', {
+      count: stats.missing,
+      defaultValue: 'Will download ({{count}})',
+    });
+  return i18nT('sync.mirrorDetail.filterAll', {
+    count: stats.total,
+    defaultValue: 'All ({{count}})',
+  });
 }
 
 export function presyncFooterText(stats: { matched: number; missing: number }): string {
   const total = stats.matched + stats.missing;
-  return `${stats.matched}/${total} already in your library · ${stats.missing} to download on sync`;
+  return i18nT('sync.mirrorDetail.footerCounts', {
+    defaultValue: '{{matched}}/{{total}} already in your library · {{missing}} to download on sync',
+    matched: stats.matched,
+    total,
+    missing: stats.missing,
+  });
 }
 
 export function MirrorMatchEditor({
@@ -61,9 +79,10 @@ export function MirrorMatchEditor({
   mirrored: MirroredMatch;
   onBack: () => void;
 }) {
+  const { t } = useTranslation();
   const [tracks, setTracks] = useState<PresyncTrack[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [meta, setMeta] = useState('Loading…');
+  const [meta, setMeta] = useState(t('sync.mirrorDetail.loading', { defaultValue: 'Loading…' }));
   const [filter, setFilter] = useState<PresyncFilter>('all');
   const [highlighted, setHighlighted] = useState<number | null>(null);
   const [search, setSearch] = useState<number | null>(null);
@@ -75,31 +94,51 @@ export function MirrorMatchEditor({
   const load = useCallback(async () => {
     const id = ++runId.current;
     setLoaded(false);
-    setMeta('Loading…');
+    setMeta(t('sync.mirrorDetail.loading', { defaultValue: 'Loading…' }));
     try {
       let response = await fetchPresyncMatches(mirrored.id);
       // songs the background check hasn't reached: check them now, so every
       // row says what the sync will really do
       for (let i = 0; i < MAX_CHECK_SLICES && (response.unchecked ?? 0) > 0; i++) {
         if (runId.current !== id) return;
-        setMeta(`Checking your library… ${response.unchecked} left`);
+        setMeta(
+          t('sync.mirrorDetail.checkingLibrary', {
+            defaultValue: 'Checking your library… {{count}} left',
+            count: response.unchecked ?? 0,
+          }),
+        );
         const slice = await checkMirrorLibrarySlice(mirrored.id);
         if (!slice.success) break;
         response = await fetchPresyncMatches(mirrored.id);
       }
       if (runId.current !== id) return;
       if (!response.success) {
-        setMeta(response.error || 'Failed to load');
+        setMeta(
+          response.error || t('sync.mirrorDetail.failedToLoad', { defaultValue: 'Failed to load' }),
+        );
         return;
       }
       setTracks(response.tracks ?? []);
       setLoaded(true);
-      setMeta(`${response.source_track_count ?? 0} songs · not on your server yet`);
+      setMeta(
+        t('sync.mirrorDetail.songsNotOnServer', {
+          defaultValue: '{{count}} songs · not on your server yet',
+          count: response.source_track_count ?? 0,
+        }),
+      );
     } catch (error) {
       if (runId.current !== id) return;
-      setMeta(`Error: ${error instanceof Error ? error.message : 'unknown error'}`);
+      setMeta(
+        t('sync.mirrorDetail.errorLine', {
+          defaultValue: 'Error: {{message}}',
+          message:
+            error instanceof Error
+              ? error.message
+              : t('sync.mirrorDetail.unknownError', { defaultValue: 'unknown error' }),
+        }),
+      );
     }
-  }, [mirrored.id]);
+  }, [mirrored.id, t]);
 
   useEffect(() => {
     void load();
@@ -142,10 +181,19 @@ export function MirrorMatchEditor({
           picked?.title || '',
         );
         if (!response.success) {
-          window.showToast?.(response.error || 'Could not save the match', 'error');
+          window.showToast?.(
+            response.error ||
+              t('sync.mirrorDetail.couldNotSaveMatch', {
+                defaultValue: 'Could not save the match',
+              }),
+            'error',
+          );
           return false;
         }
-        window.showToast?.(response.message || 'Match saved', 'success');
+        window.showToast?.(
+          response.message || t('sync.mirrorDetail.matchSaved', { defaultValue: 'Match saved' }),
+          'success',
+        );
         const index = search;
         setSearch(null);
         if (picked) {
@@ -158,13 +206,19 @@ export function MirrorMatchEditor({
         return true;
       } catch (error) {
         window.showToast?.(
-          `Error: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.mirrorDetail.errorLine', {
+            defaultValue: 'Error: {{message}}',
+            message:
+              error instanceof Error
+                ? error.message
+                : t('sync.mirrorDetail.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
         return false;
       }
     },
-    [load, mirrored.id, search, tracks],
+    [load, mirrored.id, search, tracks, t],
   );
 
   const unmatch = useCallback(
@@ -178,10 +232,21 @@ export function MirrorMatchEditor({
           track.server_track?.id ?? '',
         );
         if (!response.success) {
-          window.showToast?.(response.error || 'Could not remove the match', 'error');
+          window.showToast?.(
+            response.error ||
+              t('sync.mirrorDetail.couldNotRemoveMatch', {
+                defaultValue: 'Could not remove the match',
+              }),
+            'error',
+          );
           return;
         }
-        window.showToast?.('Match removed. The sync downloads this song instead.', 'success');
+        window.showToast?.(
+          t('sync.mirrorDetail.matchRemoved', {
+            defaultValue: 'Match removed. The sync downloads this song instead.',
+          }),
+          'success',
+        );
         setTracks((current) =>
           current.map((row, i) =>
             i === index ? { ...row, server_track: null, match_status: 'missing' } : row,
@@ -189,12 +254,18 @@ export function MirrorMatchEditor({
         );
       } catch (error) {
         window.showToast?.(
-          `Error: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('sync.mirrorDetail.errorLine', {
+            defaultValue: 'Error: {{message}}',
+            message:
+              error instanceof Error
+                ? error.message
+                : t('sync.mirrorDetail.unknownError', { defaultValue: 'unknown error' }),
+          }),
           'error',
         );
       }
     },
-    [mirrored.id, tracks],
+    [mirrored.id, tracks, t],
   );
 
   const stats = compareStats(tracks);
@@ -204,7 +275,7 @@ export function MirrorMatchEditor({
     <div id="server-editor">
       <div className="server-editor-header">
         <button type="button" className="server-editor-back" onClick={onBack}>
-          ← Back
+          {t('sync.mirrorDetail.back', { defaultValue: '← Back' })}
         </button>
         <div className="server-editor-info">
           <h4 className="server-editor-name">{title}</h4>
@@ -213,17 +284,21 @@ export function MirrorMatchEditor({
         <div className="server-editor-stats">
           <div className="server-editor-stat">
             <div className="server-editor-stat-num matched">{stats.matched}</div>
-            <div className="server-editor-stat-label">In library</div>
+            <div className="server-editor-stat-label">
+              {t('sync.mirrorDetail.inLibrary', { defaultValue: 'In library' })}
+            </div>
           </div>
           <div className="server-editor-stat">
             <div className="server-editor-stat-num missing">{stats.missing}</div>
-            <div className="server-editor-stat-label">To download</div>
+            <div className="server-editor-stat-label">
+              {t('sync.mirrorDetail.toDownload', { defaultValue: 'To download' })}
+            </div>
           </div>
         </div>
         <button
           type="button"
           className="server-editor-refresh"
-          title="Check again"
+          title={t('sync.mirrorDetail.checkAgain', { defaultValue: 'Check again' })}
           onClick={() => void load()}
         >
           <svg
@@ -243,9 +318,10 @@ export function MirrorMatchEditor({
 
       <div className="server-no-source-banner">
         <span>
-          Not on your server yet. This is what each song will sync as: swap any of them for a
-          different version you have, or pick one the check missed. Your picks are used when you
-          sync.
+          {t('sync.mirrorDetail.notOnServerBanner', {
+            defaultValue:
+              'Not on your server yet. This is what each song will sync as: swap any of them for a different version you have, or pick one the check missed. Your picks are used when you sync.',
+          })}
         </span>
       </div>
 
@@ -268,7 +344,12 @@ export function MirrorMatchEditor({
           <div className="server-col-header">
             <span className="server-col-icon">{compareSourceIcon(mirrored.source)}</span>
             <span className="server-col-label">{compareSourceLabel(mirrored.source, true)}</span>
-            <span className="server-col-count">{tracks.length} tracks</span>
+            <span className="server-col-count">
+              {t('sync.mirrorDetail.tracksCount', {
+                count: tracks.length,
+                defaultValue: '{{count}} tracks',
+              })}
+            </span>
           </div>
           <div
             className="server-col-scroll"
@@ -295,8 +376,15 @@ export function MirrorMatchEditor({
         <div className="server-compare-col server">
           <div className="server-col-header">
             <span className="server-col-icon">📚</span>
-            <span className="server-col-label">Your library</span>
-            <span className="server-col-count">{stats.matched} found</span>
+            <span className="server-col-label">
+              {t('sync.mirrorDetail.yourLibrary', { defaultValue: 'Your library' })}
+            </span>
+            <span className="server-col-count">
+              {t('sync.mirrorDetail.foundCount', {
+                count: stats.matched,
+                defaultValue: '{{count}} found',
+              })}
+            </span>
           </div>
           <div
             className="server-col-scroll"
@@ -332,8 +420,12 @@ export function MirrorMatchEditor({
           key={tracks[search].mirror_track_id}
           track={tracks[search]}
           mode="replace"
-          title="Pick a version from your library"
-          note="Saved as this song's match. The sync uses it."
+          title={t('sync.mirrorDetail.pickVersionTitle', {
+            defaultValue: 'Pick a version from your library',
+          })}
+          note={t('sync.mirrorDetail.pickVersionNote', {
+            defaultValue: "Saved as this song's match. The sync uses it.",
+          })}
           onClose={() => setSearch(null)}
           onSelect={pick}
         />

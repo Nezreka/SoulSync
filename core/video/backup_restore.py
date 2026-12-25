@@ -21,6 +21,7 @@ import re
 import os
 import shutil
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from utils.logging_config import get_logger
@@ -197,6 +198,11 @@ def apply_pending_restore(db_path: str) -> bool:
         logger.error("video restore NOT applied: the staged file failed its integrity check "
                      "(kept as %s). the current database is untouched.", os.path.basename(bad))
         return False
+    # a connection kept from before still holds the file (connection_pool):
+    # windows refuses the move then, and the last changes stay in its wal.
+    # closing the last one folds them in, so what's set aside is one whole file
+    from database import connection_pool
+    connection_pool.discard(Path(db_path))
     moved = []      # (from, to) of everything set aside, to put back if the swap fails
     try:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")

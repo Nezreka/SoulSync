@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from flask import jsonify
 
+from core.games.saves import save_kind
 from core.permissions import signed_in
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
@@ -94,11 +95,13 @@ def register_routes(bp):
             pid, game_id, current_core_id=cur_core_id, current_core_version_hash=cur_core_hash
         )
         backups = lib.saves.list_backups(pid, game_id)
+        kind, note = save_kind(str(game["system"]))
         return jsonify({
+            "kind": kind,
             "sram": _public_sram(sram),
             "states": [_public_state(s) for s in states],
             "backups": [_public_backup(b) for b in backups],
-            "note": "Battery saves (SRAM) are durable across core updates; save states are core-version-specific.",
+            "note": note,
         })
 
     @bp.route("/saves/<int:game_id>/backup", methods=["POST"])
@@ -118,6 +121,8 @@ def register_routes(bp):
     @bp.route("/saves/backups/<int:backup_id>/restore", methods=["POST"])
     @signed_in
     def games_save_backup_restore(backup_id: int):
+        from core.games.saves import SaveInUseError
+
         from . import get_games_library, setup_gate
 
         lib = get_games_library()
@@ -127,6 +132,8 @@ def register_routes(bp):
         try:
             # your own backups only (an admin may restore anyone's)
             sram = lib.saves.restore_backup(backup_id, profile_id=_owner_scope())
+        except SaveInUseError as exc:
+            return jsonify({"error": str(exc), "code": "save_in_use"}), 409
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
         return jsonify({"sram": _public_sram(sram)})

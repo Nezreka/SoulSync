@@ -37,6 +37,62 @@ afterEach(() => {
   act(() => useOnboarding.getState().close());
 });
 
+describe('a server set to music only (#2973)', () => {
+  afterEach(() => {
+    delete window.SOULSYNC_MUSIC_ONLY;
+  });
+
+  it('is welcomed to a home for music', () => {
+    const lead = () => {
+      useOnboarding.getState().begin({});
+      const { container, unmount } = render(<Onboarding />);
+      const said = within(container).getByText(/^One home for your music/).textContent;
+      unmount();
+      return said;
+    };
+    expect(lead()).toContain('music, movies, TV and YouTube. Setup takes');
+    window.SOULSYNC_MUSIC_ONLY = true;
+    expect(lead()).toContain('One home for your music. Setup takes');
+  });
+
+  it("isn't asked what it's for", async () => {
+    window.SOULSYNC_MUSIC_ONLY = true;
+    const st = useOnboarding.getState();
+    st.begin({ startAt: 'account' });
+    st.update((d) => {
+      d.account = { ...d.account, name: 'Boulder', pin: '1234' };
+    });
+    const view = within(render(<Onboarding />).container);
+    const steps = view.getByRole('navigation', { name: 'Setup steps' });
+    expect(within(steps).queryByText("What it's for")).toBeNull();
+    expect(view.getByText('Step 1 of 7')).toBeInTheDocument();
+    fireEvent.click(view.getByRole('button', { name: 'Continue' }));
+    expect(useOnboarding.getState().step).toBe('server');
+    fireEvent.click(view.getByRole('button', { name: 'Back' }));
+    expect(useOnboarding.getState().step).toBe('account');
+    await waitFor(() => expect(useOnboarding.getState().env).not.toBeNull());
+  });
+
+  it('a setup left open before it was set goes on with music alone', () => {
+    const st = useOnboarding.getState();
+    st.begin({ startAt: 'purpose' });
+    st.update((d) => {
+      d.purposes = ['music', 'video', 'games'];
+      d.folders.library = '/music';
+    });
+    st.go('games');
+    st.close();
+    window.SOULSYNC_MUSIC_ONLY = true;
+    st.begin({});
+    const now = useOnboarding.getState();
+    expect(now.draft.purposes).toEqual(['music']);
+    expect(now.draft.folders.library).toBe('/music');
+    // not on a step that's gone, with no way on or back
+    expect(now.step).toBe('welcome');
+    expect(neighbours('account', now.draft)).toEqual({ prev: 'welcome', next: 'server' });
+  });
+});
+
 describe('the saved draft', () => {
   it('keeps unfinished sign-ins across Continue and Back only in the open wizard (#2859)', async () => {
     const st = useOnboarding.getState();

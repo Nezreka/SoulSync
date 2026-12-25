@@ -17,9 +17,7 @@
  * despite being in the below-fold loader list. Nothing to port.
  */
 
-import { t as i18nT } from '@/i18n';
-
-import { dateLocale } from './-discover.locale';
+import { dateLocale, t as i18nT } from '@/i18n';
 
 export const BLACKLIST_URL = '/api/discover/artist-blacklist';
 export const BLACKLIST_SEARCH_URL = '/api/enhanced-search';

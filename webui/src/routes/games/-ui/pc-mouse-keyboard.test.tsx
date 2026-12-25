@@ -3,9 +3,9 @@
  * mouse & keyboard passthrough helpers and stage hook.
  */
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ML_BUTTON_LEFT,
@@ -17,7 +17,10 @@ import {
   ML_MOD_CTRL,
   ML_MOD_EXTENDED,
   ML_MOD_SHIFT,
+  MouseMoves,
   type PcKeyPayload,
+  type InputMessage,
+  pressLog,
   pressSender,
   type PcMousePayload,
   buildPcModifiers,
@@ -120,7 +123,7 @@ describe('typing in an emulated game', () => {
 });
 
 describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)', () => {
-  it('forwards mouse clicks/moves/wheel, blocks right-click menu, and releases stuck keys on blur', () => {
+  it('forwards mouse clicks/moves/wheel, blocks right-click menu, and releases stuck keys on blur', async () => {
     const sentMouse: PcMousePayload[] = [];
     const sentKeys: PcKeyPayload[] = [];
     const onPress = vi.fn();
@@ -162,7 +165,10 @@ describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)',
     });
 
     // Absolute right-click sends mouse_pos then mouse_btn(RIGHT, down/up) and blocks context menu
-    fireEvent.pointerDown(video, { button: 2, clientX: 960, clientY: 540 });
+    const capture = vi.fn();
+    video.setPointerCapture = capture;
+    fireEvent.pointerDown(video, { button: 2, clientX: 960, clientY: 540, pointerId: 5 });
+    expect(capture).toHaveBeenCalledWith(5); // let go of anywhere, it's heard here
     fireEvent.pointerUp(video, { button: 2, clientX: 960, clientY: 540 });
     const ctxEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     video.dispatchEvent(ctxEv);
@@ -175,7 +181,8 @@ describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)',
 
     // Wheel sends high-res scroll
     sentMouse.length = 0;
-    fireEvent.wheel(video, { deltaY: -100, deltaX: 0, deltaMode: 0 });
+    // (and the page stays where it is)
+    expect(fireEvent.wheel(video, { deltaY: -100, deltaX: 0, deltaMode: 0 })).toBe(false);
     expect(sentMouse).toEqual([{ type: 'mouse_wheel', dx: 0, dy: 120 }]);
 
     // Relative mouse movement when Pointer Lock is active on the video
@@ -185,7 +192,15 @@ describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)',
     Object.defineProperty(moveEv, 'movementX', { value: 14 });
     Object.defineProperty(moveEv, 'movementY', { value: -9 });
     video.dispatchEvent(moveEv);
-    expect(sentMouse).toEqual([{ type: 'mouse_move', dx: 14, dy: -9 }]);
+    await waitFor(() => expect(sentMouse).toEqual([{ type: 'mouse_move', dx: 14, dy: -9 }]));
+    // a browser with the raw moves: those count, and the later copy doesn't
+    sentMouse.length = 0;
+    for (const type of ['pointerrawupdate', 'pointermove']) {
+      const e = Object.assign(new Event(type, { bubbles: true }), { movementX: 3, movementY: 0 });
+      video.dispatchEvent(e);
+    }
+    await new Promise((done) => setTimeout(done, 20));
+    expect(sentMouse).toEqual([{ type: 'mouse_move', dx: 3, dy: 0 }]);
     Object.defineProperty(document, 'pointerLockElement', { configurable: true, value: null });
 
     // Keyboard passthrough forwards KeyW, skips F9, skips typing in <input>
@@ -201,6 +216,43 @@ describe('useStagePcTools (PC mouse/wheel/pointer-lock & keyboard passthrough)',
       { type: 'key', vk: 0x57, down: true, mods: 0 },
       { type: 'key', vk: 0x57, down: false, mods: 0 },
     ]);
+  });
+});
+
+describe('MouseMoves', () => {
+  it('adds up what a fast mouse says and always sends where it stopped', () => {
+    vi.useFakeTimers();
+    try {
+      const sent: PcMousePayload[] = [];
+      const moves = new MouseMoves((m) => sent.push(m), 4);
+      for (let i = 0; i < 8; i++) moves.by(1.25, 0); // 8 kHz: all inside one wait
+      expect(sent).toEqual([{ type: 'mouse_move', dx: 1, dy: 0 }]);
+      vi.advanceTimersByTime(4);
+      vi.advanceTimersByTime(4);
+      expect(sent.slice(1)).toEqual([{ type: 'mouse_move', dx: 9, dy: 0 }]); // 10 in all
+      sent.length = 0;
+      vi.advanceTimersByTime(50);
+      const at = (x: number): PcMousePayload => ({
+        type: 'mouse_pos',
+        x,
+        y: 0,
+        ref_w: 100,
+        ref_h: 100,
+      });
+      moves.to(at(1));
+      moves.to(at(2));
+      moves.to(at(3));
+      vi.advanceTimersByTime(10);
+      expect(sent).toEqual([at(1), at(3)]);
+      moves.to(at(4));
+      moves.to(at(5));
+      moves.flush(); // a press goes after the move it was made at
+      expect(sent.at(-1)).toEqual(at(5));
+      vi.advanceTimersByTime(50);
+      expect(sent).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -226,5 +278,141 @@ describe('pressSender', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('pressLog', () => {
+  type Said = { type: string; log?: { n: number; vk?: number; down?: boolean }[] };
+  const key = (vk: number, down: boolean): InputMessage => ({ type: 'key', vk, down, mods: 0 });
+  const short = (m: Said) => m.log?.map((p) => `${p.n}${p.down ? 'v' : '^'}${p.vk}`).join(' ');
+
+  function player(lost: (nth: number) => boolean = () => false) {
+    const sent: Said[] = [];
+    const heard: string[] = [];
+    let last = 0;
+    let nth = 0;
+    const press = pressLog((msg) => {
+      sent.push(msg as Said);
+      if (lost(nth++)) return;
+      // what a host does with it (services/emu_host, services/remote_bridge)
+      for (const p of (msg as Said).log ?? []) {
+        if (p.n <= last) continue;
+        last = p.n;
+        heard.push(`${p.down ? 'v' : '^'}${p.vk}`);
+      }
+    });
+    return { sent, heard, press };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('numbers each press and says it again with the next', () => {
+    const { sent, press } = player();
+    press(key(87, true));
+    press(key(87, false));
+    expect(sent.map(short)).toEqual(['1v87', '1v87 2^87']);
+    expect(sent[0]).toEqual({
+      type: 'presses',
+      log: [{ n: 1, type: 'key', vk: 87, down: true, mods: 0 }],
+    });
+  });
+
+  it('gets every press through when most of what it says is lost', () => {
+    const { heard, press } = player((nth) => nth % 4 !== 3);
+    for (const letter of 'HELLO') {
+      press(key(letter.charCodeAt(0), true));
+      vi.advanceTimersByTime(60);
+      press(key(letter.charCodeAt(0), false));
+      vi.advanceTimersByTime(60);
+    }
+    vi.advanceTimersByTime(1000);
+    expect(heard).toEqual(['v72', '^72', 'v69', '^69', 'v76', '^76', 'v76', '^76', 'v79', '^79']);
+  });
+
+  it('lets go of a key after a second and a half without a connection', () => {
+    let gone = false;
+    const { heard, press } = player(() => gone);
+    press(key(87, true));
+    vi.advanceTimersByTime(5000);
+    gone = true;
+    press(key(74, true)); // a jump from back then would only surprise
+    press(key(74, false));
+    press(key(87, false));
+    vi.advanceTimersByTime(1400);
+    gone = false;
+    vi.advanceTimersByTime(200);
+    expect(heard).toEqual(['v87', '^74', '^87']);
+  });
+
+  it('goes quiet, and never grows with a key that stays held', () => {
+    const { sent, press } = player();
+    for (let i = 0; i < 50; i++) {
+      press(key(87, true));
+      vi.advanceTimersByTime(33);
+    }
+    expect(short(sent.at(-1)!)).toBe('50v87');
+    vi.advanceTimersByTime(10_000);
+    const before = sent.length;
+    expect(before).toBeLessThan(110); // each once, once more in between, and a last few
+    vi.advanceTimersByTime(60_000);
+    expect(sent.length).toBe(before);
+  });
+
+  it('stays one packet, however fast the typing is', () => {
+    const { sent, heard, press } = player();
+    for (let vk = 65; vk < 91; vk++) {
+      press(key(vk, true));
+      press(key(vk, false));
+    }
+    expect(heard).toHaveLength(52);
+    expect(Math.max(...sent.map((m) => JSON.stringify(m).length))).toBeLessThan(1000);
+  });
+
+  it('puts a click where it was made, and moves and the wheel straight through', () => {
+    const { sent, press } = player();
+    press({ type: 'mouse_pos', x: 40, y: 50, ref_w: 1920, ref_h: 1080 });
+    press({ type: 'mouse_btn', button: 1, down: true });
+    press({ type: 'mouse_move', dx: 3, dy: 0 });
+    press({ type: 'mouse_btn', button: 1, down: false });
+    press({ type: 'mouse_wheel', dx: 0, dy: 120 });
+    expect(sent.map((m) => m.type)).toEqual([
+      'mouse_pos',
+      'presses',
+      'mouse_move',
+      'presses',
+      'mouse_wheel',
+    ]);
+    const at = { x: 40, y: 50, ref_w: 1920, ref_h: 1080 };
+    expect(sent[3].log).toEqual([
+      { n: 1, type: 'mouse_btn', button: 1, down: true, ...at },
+      { n: 2, type: 'mouse_btn', button: 1, down: false },
+    ]);
+  });
+
+  it("says a touchpad's fingers and clicks again too", () => {
+    const { sent, press } = player();
+    const touch = { type: 'touchpad' as const, pointer_id: 1, x: 5, y: 6 };
+    press({ ...touch, action: 'down' });
+    press({ ...touch, action: 'move', x: 9 });
+    press({ ...touch, action: 'click', pressed: true });
+    press({ ...touch, action: 'click', pressed: false });
+    press({ ...touch, action: 'up' });
+    expect(sent.map((m) => m.type)).toEqual([
+      'presses',
+      'touchpad',
+      'presses',
+      'presses',
+      'presses',
+    ]);
+    vi.advanceTimersByTime(1500); // only the last word on each now
+    expect(sent.at(-1)!.log).toEqual([
+      { n: 3, ...touch, action: 'click', pressed: false },
+      { n: 4, ...touch, action: 'up' },
+    ]);
   });
 });

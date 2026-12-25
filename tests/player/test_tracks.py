@@ -103,6 +103,7 @@ def test_track_routes(client):
     body = client.get("/api/player/tracks/movie/1").get_json()
     assert [a["language"] for a in body["audio"]] == ["eng", "jpn"]
     assert "/secret" not in str(body)
+    assert "file_id" in body, "a player that got another copy reads that one's tracks"
     sub = client.get("/api/player/subtitle/movie/1?sub=s0")
     assert sub.status_code == 200 and sub.mimetype == "text/vtt"
     assert client.get("/api/player/subtitle/movie/1?sub=x0").status_code == 200

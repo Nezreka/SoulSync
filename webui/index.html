@@ -118,6 +118,7 @@
         // it down.
         // the sides off for the whole server (#2783)
         window.SOULSYNC_SIDES_OFF = {{ (sides_off or []) | tojson }};
+        window.SOULSYNC_MUSIC_ONLY = {{ (music_only_server or false) | tojson }};
         window.SOULSYNC_BOOT_PROFILE = {{ boot_profile | tojson }};
         (function (p) {
             if (!p || !(p.is_admin || String(p.id) === '1')) document.documentElement.classList.add('nav-pending');
@@ -1304,6 +1305,29 @@
                         <span class="status-name" id="video-download-name">Download Source</span>
                     </div>
                 </div>
+                <!-- Status Section (games side) — its own sources: IGDB/ScreenScraper, the game host,
+                 the download order. Filled, clicked and tested by src/shell/games-service-status.ts -->
+                <div class="status-section status-section--clickable" data-games-only
+                    title="See what the games side uses" role="button" tabindex="0">
+                    <h4 class="status-title">Service Status</h4>
+                    <div class="status-indicator" data-games-service="metadata" data-status-ready="false">
+                        <span class="status-dot disconnected"></span>
+                        <span class="status-name">IGDB / ScreenScraper</span>
+                        <button class="status-test-btn" data-games-test title="Test connection"><svg width="11"
+                                height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" stroke-linejoin="round">
+                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                            </svg></button>
+                    </div>
+                    <div class="status-indicator" data-games-service="host" data-status-ready="false">
+                        <span class="status-dot disconnected"></span>
+                        <span class="status-name">Game host</span>
+                    </div>
+                    <div class="status-indicator" data-games-service="download" data-status-ready="false">
+                        <span class="status-dot disconnected"></span>
+                        <span class="status-name">Download Source</span>
+                    </div>
+                </div>
             </div>
         </div>
 
@@ -1538,8 +1562,10 @@
                         <div class="vdsc-empty hidden" data-vdsc-empty>
                             <div class="vdsc-empty-ic">&#127909;</div>
                             <div class="vdsc-empty-title">Discover needs TMDB</div>
-                            <div class="vdsc-empty-sub">Add a free TMDB API key in <strong>Settings &rarr;
-                                    Enrichment</strong> to browse movies &amp; shows you don&rsquo;t own yet.</div>
+                            <div class="vdsc-empty-sub">A free TMDB API key lets you browse movies &amp; shows you
+                                don&rsquo;t own yet.</div>
+                            <button class="vdsc-btn vdsc-btn--ghost vdsc-empty-go hidden" type="button" data-vdsc-add-key>Add
+                                the TMDB key</button>
                         </div>
                         <div class="vdsc-grid-wrap hidden" data-vdsc-grid-wrap>
                             <div class="vdsc-grid-head">

@@ -38,7 +38,8 @@ jobs:
           cache-from: |
             type=gha,scope=library2
             type=gha,scope=foundation
-          cache-to: type=gha,mode=max,scope=library2
+          # the image is what counts: a cache github couldn't save makes the next build slower, not this one wrong
+          cache-to: type=gha,mode=max,scope=library2,ignore-error=true
       - name: Verify compilation and Library regressions in the image
         # tests/ is in .dockerignore since upstream 929646829: mount it.
         run: >-

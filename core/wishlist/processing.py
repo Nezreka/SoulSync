@@ -775,6 +775,9 @@ def build_wishlist_source_context(batch: Dict[str, Any], current_time: datetime 
     # track whose own playlist wins drops these again (the resolver below)
     if batch.get('is_album_download'):
         context['is_album_download'] = True
+        from core.wishlist.library_match import asks_for_its_edition
+        if asks_for_its_edition(batch):
+            context['this_edition'] = True
         album_ctx = batch.get('album_context')
         if isinstance(album_ctx, dict):
             context['album_context'] = album_ctx
@@ -904,6 +907,11 @@ def resolve_failed_track_requeue_provenance(
         context = dict(batch_context)
     else:
         context = build_wishlist_source_context(batch, current_time=current_time)
+    # the wishlist's own batch forces nothing: a wish that named its edition
+    # keeps saying so when it fails again (#2974)
+    from core.wishlist.library_match import names_its_edition
+    if isinstance(track_data, dict) and names_its_edition(track_data):
+        context['this_edition'] = True
     # names are stored stripped, the next cycle groups by the exact text
     if isinstance(context.get('playlist_name'), str):
         context['playlist_name'] = context['playlist_name'].strip()
@@ -977,6 +985,7 @@ def resolve_failed_track_requeue_provenance(
     # track. registration finds the track's playlist by its ref or name
     context.pop('mirrored_playlist_id', None)
     context.pop('is_album_download', None)
+    context.pop('this_edition', None)
     context.pop('album_context', None)
     context.pop('artist_context', None)
     return 'playlist', context
@@ -1654,7 +1663,7 @@ def _check_one_owned(wishlist_service, music_database, _mlm, profile_id, track, 
         match = find_owned_match(
             music_database, track_name, artists, track_album, active_server,
             strict_identity=True, require_album=wishlist_row_requires_album(track),
-            log=logger, log_prefix=log_prefix)
+            duration_ms=track.get('duration_ms'), log=logger, log_prefix=log_prefix)
     except Exception as check_error:  # noqa: BLE001 - one row must not stop the sweep
         logger.warning(f"{log_prefix} Library check failed for '{track_name}': {check_error}")
         return 'error'

@@ -206,6 +206,7 @@ async function tracks(item: PlayItem): Promise<Tracks> {
     })),
     // the skip markers (intro, credits, recap) the server picked
     markers: body.markers ?? [],
+    file_id: body.file_id ?? null,
   };
 }
 

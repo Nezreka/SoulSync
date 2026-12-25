@@ -13,6 +13,7 @@ import { HttpResponse, http, server } from '@/test/msw';
 import type { HealthFinding, HealthReport } from './api';
 import type { ViewProps } from './view-props';
 
+import { openPage } from './fixes';
 import { HealthView, summarize, withCode } from './health';
 import { useHelpStore } from './store';
 
@@ -410,6 +411,10 @@ describe('each fix kind', () => {
     await screen.findByText('4 downloads are waiting for you');
     fireEvent.click(screen.getByRole('button', { name: 'Open review' }));
     expect(window.navigateToPage).toHaveBeenCalledWith('active-downloads', undefined);
+    openPage('/active-downloads?open=review');
+    expect(window.navigateToPage).toHaveBeenLastCalledWith('active-downloads', {
+      query: { open: 'review' },
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Tools' }));
     expect(window._switchAppSide).toHaveBeenCalledWith('video');

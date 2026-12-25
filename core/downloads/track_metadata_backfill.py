@@ -22,6 +22,7 @@ isn't paid twice.
 
 from __future__ import annotations
 
+from core.metadata.release_type import SONGS_SAY_ALBUM
 from utils.logging_config import get_logger
 from typing import Any, Dict, NamedTuple, Optional
 
@@ -108,6 +109,8 @@ def _backfill_album_context(
     for key in ('release_date', 'album_type', 'total_tracks', 'id', 'upc', 'barcode'):
         if not album_context.get(key) and dt_album.get(key):
             album_context[key] = dt_album[key]
+            if key == 'album_type':
+                album_context['_album_type_known'] = True
 
     # the album's own credit, when the caller had none. a playlist track's
     # album often arrives without artists, and the album is filed under its
@@ -134,6 +137,14 @@ def _one_track_guess(album_context: Dict[str, Any]) -> bool:
         return False
 
 
+def _take_type(album_context: Dict[str, Any], album: Dict[str, Any]) -> None:
+    """what the release itself says it is, over anything but the section it was
+    picked from"""
+    if album.get('album_type') and not album_context.get('album_type_locked'):
+        album_context['album_type'] = album['album_type']
+        album_context['_album_type_known'] = True
+
+
 def _replace_one_track_guess(album_context: Dict[str, Any], album: Dict[str, Any]) -> None:
     """the real album over a context built from one song of it: its credit,
     its track count, its type and genres. only when the album has more than
@@ -145,9 +156,7 @@ def _replace_one_track_guess(album_context: Dict[str, Any], album: Dict[str, Any
     if total <= 1:
         return
     album_context['total_tracks'] = total
-    if album.get('album_type') and not album_context.get('album_type_locked'):
-        album_context['album_type'] = album['album_type']
-        album_context.pop('_album_type_known', None)
+    _take_type(album_context, album)
     artists = album.get('artists')
     if isinstance(artists, list) and artists and not _various_off(artists):
         album_context['artists'] = artists
@@ -172,7 +181,7 @@ def _various_off(artists: list) -> bool:
 _SENTINEL_ALBUM_IDS = {'explicit_album', 'from_sync_modal', ''}
 
 
-def _album_id_source(source: Any) -> str:
+def album_id_source(source: Any) -> str:
     """the track's own metadata source, when it names one. anything else
     (a download source, a stray label) is ignored so the primary is used."""
     from core.metadata.registry import METADATA_SOURCE_PRIORITY
@@ -219,7 +228,7 @@ def backfill_album_context_from_source(
     # the album id belongs to the source the track came from. a deezer search
     # result on a spotify-primary install carries a deezer album id, asking the
     # primary with it finds nothing (#1605)
-    source = _album_id_source(album_source) or primary_source
+    source = album_id_source(album_source) or primary_source
     if not source or source == 'spotify':
         return False
     album_id = album_context.get('id')
@@ -235,6 +244,9 @@ def backfill_album_context_from_source(
     before = album_context.get('release_date')
     if one_track_guess:
         _replace_one_track_guess(album_context, album)
+    elif source in SONGS_SAY_ALBUM and album_context.get('album_type') == 'album' and not _one_track_guess(album):
+        # the "album" came with the song. this is the release's own word
+        _take_type(album_context, album)
     _backfill_album_context(album_context, {'album': album})
     if album_context.get('release_date') and album_context.get('release_date') != before:
         logger.info(
@@ -323,6 +335,7 @@ def hydrate_download_metadata(
 
 __all__ = [
     'ResolvedTrackMetadata',
+    'album_id_source',
     'hydrate_download_metadata',
     'backfill_album_context_from_source',
 ]

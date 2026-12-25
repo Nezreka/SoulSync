@@ -1338,7 +1338,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     anchor: heading('Show only what you use'),
     file: 'appearance-tab.tsx',
     hint: 'hide pages you never open',
-    keywords: 'customize sidebar hide features pages',
+    keywords: 'customize sidebar hide features pages music only lightweight turn off video games',
   },
 
   // ── System ──

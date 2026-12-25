@@ -342,6 +342,7 @@ def fill_file(database, file_id: int, *, mode: Optional[str] = None, config=None
 
     Returns ``{'written': n_fields, 'cover': bool, 'fill_id': id}`` or
     ``{'skip': reason}`` / ``{'error': ...}``. Never raises."""
+    from core.library import server_look
     from core.library2 import locks, retag
     from core.library2.status import _coerce_tags
     from core.metadata.common import get_file_lock
@@ -350,6 +351,10 @@ def fill_file(database, file_id: int, *, mode: Optional[str] = None, config=None
     mode = mode or fill_mode(config)
     try:
         plan = plan_file(database, file_id, mode, config)
+        # #2978: a file that just moved. asked before its lock is taken, so nobody
+        # waits for that during a scan, and planned again when it took a while
+        if not plan.get('skip') and server_look.before_tags([plan['path']]) is not None:
+            plan = plan_file(database, file_id, mode, config)
     except Exception as exc:  # noqa: BLE001
         logger.debug("fill plan failed for file %s: %s", file_id, exc, exc_info=True)
         return {'error': str(exc)}

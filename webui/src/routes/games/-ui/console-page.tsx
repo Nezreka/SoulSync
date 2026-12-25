@@ -35,13 +35,14 @@ import {
   gameGetMessage,
   installGamesCore,
   searchGamesCatalog,
-  startGameSession,
   wishlistGameTitle,
 } from '../-games.api';
-import { ownedLabel } from '../-games.format';
+import { ownedLabel, initialsFor } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleWordmark } from './console-logos';
 import styles from './console-page.module.css';
+import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
+import { useStartGame } from './use-start-game';
 
 type SortKey = 'rating' | 'newest' | 'oldest' | 'title';
 
@@ -90,13 +91,6 @@ function yearOf(dateStr: string | null | undefined): string | null {
   if (!dateStr) return null;
   const match = /^(\d{4})/.exec(dateStr);
   return match ? match[1] : null;
-}
-
-function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  return (
-    words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? '?').slice(0, 2)
-  ).toUpperCase();
 }
 
 function fromIgdbHit(hit: GamesIgdbSearchHit): ConsoleGameCard {
@@ -234,9 +228,7 @@ function ConsolePosterCard({
         }
       : card.wishlisted
         ? { label: 'Wishlisted', cls: styles.chipWish }
-        : card.catalogGameId != null
-          ? { label: 'In DAT', cls: '' }
-          : null;
+        : null;
 
   const metaParts = [card.releaseYear, card.developer || card.genres[0] || null].filter(Boolean);
   const actionLabel = card.owned ? `Open ${card.name}` : `Get ${card.name}`;
@@ -266,7 +258,7 @@ function ConsolePosterCard({
           />
         ) : (
           <div className={styles.posterPh} aria-hidden="true">
-            {initials(card.name)}
+            {initialsFor(card.name)}
           </div>
         )}
 
@@ -338,6 +330,7 @@ export function GameConsolePage({ system }: { system: string }) {
     setCoopOnly(false);
     setOwnedOnly(false);
     setSortBy('rating');
+    setGetModalTarget(null);
   }, [system]);
 
   useEffect(() => {
@@ -414,22 +407,7 @@ export function GameConsolePage({ system }: { system: string }) {
     },
   });
 
-  const playMut = useMutation({
-    mutationFn: (gameId: number) =>
-      startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true }),
-    onSuccess: (res) => {
-      void navigate({
-        to: '/games/play/$sessionId',
-        params: { sessionId: res.session.id },
-      });
-    },
-    onError: (err) => {
-      window.showToast?.(
-        err instanceof Error ? err.message : 'Could not start play session.',
-        'error',
-      );
-    },
-  });
+  const { play, starting, label } = useStartGame();
 
   const installCoreMut = useMutation({
     mutationFn: (coreId: string) => {
@@ -517,7 +495,9 @@ export function GameConsolePage({ system }: { system: string }) {
     !coopOnly &&
     !ownedOnly &&
     sortBy === 'rating' &&
-    filteredCards.length >= 4;
+    filteredCards.length >= 4 &&
+    // without ratings the "highest rated" were the first three of the alphabet
+    filteredCards.slice(0, 3).every((c) => c.rating != null);
 
   const spotlightCards = showSpotlight ? filteredCards.slice(0, 3) : [];
   const gridCards = showSpotlight ? filteredCards.slice(3) : filteredCards;
@@ -668,7 +648,7 @@ export function GameConsolePage({ system }: { system: string }) {
                   </div>
                   <div className={styles.kpi}>
                     <span className={styles.kpiVal}>{hub.data.stats.catalog_games}</span>
-                    <span className={styles.kpiKey}>In DAT</span>
+                    <span className={styles.kpiKey}>In catalog</span>
                   </div>
                   <div className={styles.kpi}>
                     <span className={styles.kpiVal}>{hub.data.stats.wishlisted_count}</span>
@@ -748,11 +728,12 @@ export function GameConsolePage({ system }: { system: string }) {
                         params={{ system: canonicalCode, titleId: String(item.id) }}
                         className={styles.ownedThumb}
                       >
-                        {item.boxart_url ? (
-                          <img src={appURL(item.boxart_url)} alt="" loading="lazy" />
-                        ) : (
-                          <span>{initials(item.name)}</span>
-                        )}
+                        <CoverImg
+                          src={item.boxart_url ? appURL(item.boxart_url) : null}
+                          alt=""
+                          loading="lazy"
+                          fallback={<span>{initialsFor(item.name)}</span>}
+                        />
                       </Link>
                       <div className={styles.ownedBody}>
                         <Link
@@ -765,10 +746,10 @@ export function GameConsolePage({ system }: { system: string }) {
                         <div className={styles.ownedActions}>
                           <Button
                             variant="primary"
-                            disabled={playMut.isPending}
-                            onClick={() => playMut.mutate(item.id)}
+                            disabled={starting}
+                            onClick={() => play(item.id)}
                           >
-                            ▶ Play
+                            {label('▶ Play', item.id)}
                           </Button>
                         </div>
                       </div>
@@ -812,11 +793,12 @@ export function GameConsolePage({ system }: { system: string }) {
                         />
                       ) : null}
                       <div className={styles.spotCover}>
-                        {card.coverUrl ? (
-                          <img src={card.coverUrl} alt="" loading="lazy" />
-                        ) : (
-                          <span>{initials(card.name)}</span>
-                        )}
+                        <CoverImg
+                          src={card.coverUrl}
+                          alt=""
+                          loading="lazy"
+                          fallback={<span>{initialsFor(card.name)}</span>}
+                        />
                         <span className={styles.spotRank}>#{idx + 1}</span>
                       </div>
                       <div className={styles.spotBody}>
@@ -847,8 +829,8 @@ export function GameConsolePage({ system }: { system: string }) {
 
               {hub.data.igdb_error && !debouncedQuery ? (
                 <Notice tone="warning">
-                  IGDB catalog browse unavailable ({hub.data.igdb_error}) — showing local DAT
-                  catalog titles.
+                  {hub.data.igdb_error}, so ratings and some covers are missing. These are the games
+                  in your catalog.
                 </Notice>
               ) : null}
 
@@ -915,6 +897,12 @@ export function GameConsolePage({ system }: { system: string }) {
                     <Skeleton key={i} style={{ height: 255, borderRadius: 12 }} />
                   ))}
                 </div>
+              ) : debouncedQuery && scopedSearch.isError ? (
+                <Notice tone="danger">
+                  {scopedSearch.error instanceof Error
+                    ? scopedSearch.error.message
+                    : 'The search did not work.'}
+                </Notice>
               ) : gridCards.length === 0 ? (
                 <div className={styles.empty}>
                   <h3 className={styles.emptyTitle}>No matching titles</h3>

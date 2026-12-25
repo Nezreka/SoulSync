@@ -310,6 +310,13 @@ function _handleShellLinkClick(event) {
         // event one that is already on screen.
         window.__soulsyncFreshNav = navPageId;
         window.dispatchEvent(new CustomEvent('soulsync:fresh-nav', { detail: { pageId: navPageId } }));
+        // the mouse press has opened it already (the pointerdown listener at the
+        // end of this file). opening it again was a second history entry on every
+        // page that writes its state into its address: Back from Settings had to
+        // be pressed twice. (a click made with the keyboard has detail 0)
+        const pressOpened = _pressOpenedPage === navPageId && event.detail > 0;
+        _pressOpenedPage = null;
+        if (pressOpened) return;
         // iss29-B01: `navigateToPage` early-returns on `pageId === currentPage`
         // (init.js:3175), and every Library V2 sub-view keeps currentPage at
         // 'library' — so from /library?artist=42 the sidebar's own "Library"
@@ -451,7 +458,9 @@ window.addEventListener('popstate', syncActivePageFromLocation);
 document.addEventListener('click', _handleShellLinkClick, true);
 
 // Fire nav on pointerdown (fires on press, 100-200ms before click) for instant sidebar response.
-// The click-phase call is absorbed by navigateToPage's echo token, so this never double-navigates.
+// _pressOpenedPage tells the click of the same press that the page is open, so one click never
+// navigates twice. It stays null when navigateToPage did nothing (already on that page), and the
+// click then does its own work: back to the page's plain address (iss29-B01).
 //
 // MOUSE AND PEN ONLY. With a mouse, pressing is unambiguous: you don't scroll
 // by pressing, so acting on pointerdown is pure latency win. On touch it is the
@@ -462,13 +471,15 @@ document.addEventListener('click', _handleShellLinkClick, true);
 // arbitrates the click, and the click came long after this had already
 // navigated. Touch now falls through to the normal click path, where that
 // guard sees the movement and swallows the tap.
+let _pressOpenedPage = null;
 document.addEventListener('pointerdown', (event) => {
+    _pressOpenedPage = null;
     if (event.pointerType === 'touch') return;
     if (event.button !== 0 || _isModifiedLinkClick(event)) return;
     const btn = event.target?.closest?.('.nav-button[data-page]');
     if (!btn) return;
     const pageId = btn.getAttribute('data-page');
-    if (pageId) void navigateToPage(pageId);
+    if (pageId && navigateToPage(pageId)) _pressOpenedPage = pageId;
 }, true);
 
 window.dispatchEvent(new CustomEvent(SHELL_BRIDGE_READY_EVENT));

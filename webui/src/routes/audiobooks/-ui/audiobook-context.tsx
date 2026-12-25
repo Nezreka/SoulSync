@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { t as i18nT } from '@/i18n';
 import { loadAdminName, myPermissions, offTitle, permMode } from '@/platform/shell/my-permissions';
 
 import type {
@@ -129,12 +130,26 @@ export function AudiobookProvider({ children }: { children: ReactNode }) {
         const admin = await loadAdminName();
         window.showToast?.(
           res.already
-            ? `You already asked for "${book.title}"`
-            : `Asked ${admin || 'your admin'} for "${book.title}". You'll hear when it's approved`,
+            ? i18nT('audiobooks.context.alreadyAsked', {
+                title: book.title,
+                defaultValue: 'You already asked for "{{title}}"',
+              })
+            : i18nT('audiobooks.context.askedAdmin', {
+                admin:
+                  admin || i18nT('audiobooks.context.yourAdmin', { defaultValue: 'your admin' }),
+                title: book.title,
+                defaultValue: 'Asked {{admin}} for "{{title}}". You\'ll hear when it\'s approved',
+              }),
           'success',
         );
       } else {
-        window.showToast?.(res.error || 'Could not send that request', 'error');
+        window.showToast?.(
+          res.error ||
+            i18nT('audiobooks.context.couldNotSendRequest', {
+              defaultValue: 'Could not send that request',
+            }),
+          'error',
+        );
       }
       return false;
     },
@@ -153,7 +168,9 @@ export function AudiobookProvider({ children }: { children: ReactNode }) {
       // instead of 403ing, and the refusal isn't kept as a notification
       if (wanted && permMode('books') !== 'download') {
         window.showToast?.(
-          `${offTitle(myPermissions(), 'books')}. Ask your admin if you'd like it.`,
+          `${offTitle(myPermissions(), 'books')}. ${i18nT('audiobooks.context.askYourAdmin', {
+            defaultValue: "Ask your admin if you'd like it.",
+          })}`,
           'info',
           null,
           { history: false },

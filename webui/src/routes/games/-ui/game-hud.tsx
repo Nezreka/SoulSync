@@ -6,6 +6,8 @@
  * browser receives, drops and freezes on). each line says which.
  */
 
+import type { RemoteStreamStats } from '@/features/settings/tabs/remote-bridge.api';
+
 import type { LiveTelemetry } from './use-games-webrtc';
 
 const ms = (v: number | null | undefined) => (v == null ? '–' : `${Number(v).toFixed(1)} ms`);
@@ -14,12 +16,15 @@ const fps = (v: number | null | undefined) => (v == null ? '–' : `${Number(v).
 export function GameHudLines({
   telemetry,
   fallback,
+  remote,
   latencyTestOn,
   onToggleLatencyTest,
 }: {
   telemetry: LiveTelemetry | null;
   /** what the session last stored, before the first live sample */
   fallback: { rtt_ms?: number; decode_ms?: number; jitter_ms?: number; packet_loss_pct?: number };
+  /** a PC or PlayStation's own half of the way */
+  remote?: RemoteStreamStats | null;
   latencyTestOn?: boolean;
   onToggleLatencyTest?: () => void;
 }) {
@@ -63,9 +68,27 @@ export function GameHudLines({
               {host.intra_refresh ? ' (intra refresh)' : ''}
             </span>
           ) : null}
+          {host.frame_late_ms != null ? (
+            <span data-hud="late">
+              Frames {ms(host.frame_late_ms)} late
+              {host.frame_late_max_ms != null ? ` (worst ${ms(host.frame_late_max_ms)})` : ''}
+            </span>
+          ) : null}
           {host.waiting_for_viewer ? <span>Waiting for the stream</span> : null}
           {host.paused ? <span>Paused</span> : null}
         </>
+      ) : null}
+      {remote ? (
+        <span data-hud="remote">
+          {(remote.video_codec || 'h264').toUpperCase()}
+          {remote.width && remote.height ? ` · ${remote.width}×${remote.height}` : ''}
+          {remote.hdr ? ' HDR' : ''}
+          {remote.channels && remote.channels > 2 ? ` · ${remote.channels - 1}.1 sound` : ''}
+          {remote.upstream_rtt_ms != null ? ` · server to it ${ms(remote.upstream_rtt_ms)}` : ''}
+          {remote.host_latency_ms != null ? ` · it encodes in ${ms(remote.host_latency_ms)}` : ''}
+          {remote.sent_kbps ? ` · ${(remote.sent_kbps / 1000).toFixed(1)} Mbps` : ''}
+          {remote.upstream_frames_lost ? ` · ${remote.upstream_frames_lost} frames lost` : ''}
+        </span>
       ) : null}
       {telemetry?.inputLatencyMs != null ? (
         <span data-hud="input">
@@ -83,6 +106,9 @@ export function GameHudLines({
       {telemetry?.audioBufferMs != null || telemetry?.videoBufferMs != null ? (
         <span data-hud="buffers">
           Buffered: sound {ms(telemetry?.audioBufferMs)} · picture {ms(telemetry?.videoBufferMs)}
+          {telemetry?.audioConcealedPct
+            ? ` · ${telemetry.audioConcealedPct}% of sound made up`
+            : ''}
         </span>
       ) : null}
       <span data-hud="received">

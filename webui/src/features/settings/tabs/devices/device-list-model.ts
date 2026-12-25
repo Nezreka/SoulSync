@@ -5,9 +5,9 @@
  * and every rule has a test.
  */
 
-import type { Device } from './api';
+import { parseUtc } from '@/lib/server-time';
 
-import { parseUtc } from '../people/model';
+import type { Device } from './api';
 
 /** a device nobody has used for this long is worth a look */
 export const STALE_DAYS = 90;

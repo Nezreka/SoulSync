@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: 'Version tag (e.g. 3.7.4)'
+        description: 'Version tag (e.g. 3.7.5)'
         required: true
-        default: '3.7.4'
+        default: '3.7.5'
 
 jobs:
   build-and-push:
@@ -56,7 +56,8 @@ jobs:
           push: true
           pull: true
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # the image is what counts: a cache github couldn't save makes the next build slower, not this one wrong
+          cache-to: type=gha,mode=max,ignore-error=true
           build-args: |
             COMMIT_SHA=${{ github.sha }}
           tags: |

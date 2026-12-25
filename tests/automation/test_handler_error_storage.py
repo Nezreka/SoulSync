@@ -167,3 +167,28 @@ def test_guarded_scheduled_skip_retries_soon() -> None:
     next_run = datetime.strptime(kwargs['next_run'], '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
     delay = (next_run - datetime.now(timezone.utc)).total_seconds()
     assert 0 < delay <= 360
+
+
+@pytest.mark.parametrize("how", ["raised", "returned"])
+def test_a_key_in_the_failed_address_is_never_kept(engine_with_handler, how) -> None:
+    """requests puts the address that failed in its text, key included. it was
+    saved in last_error and the history, and sent on by the notifications"""
+    engine, db_mock, set_handler = engine_with_handler
+    text = "403 Client Error for url: https://ws.example.com/2.0/?method=x&api_key=0123456789abcdef&page=1"
+
+    def handler(config):
+        if how == "raised":
+            raise RuntimeError(text)
+        return {'status': 'error', 'error': text, 'tries': [{'why': text}], 'count': 3}
+    set_handler(handler)
+    history, sent = [], []
+    engine._history_record_fn = lambda automation_id, result: history.append(result)
+    engine._execute_then_actions = lambda auto, result, chain_depth=0: sent.append(result)
+    engine.run_automation(1, skip_delay=True)
+    kwargs = db_mock.update_automation_run.call_args.kwargs
+    assert "403 Client Error" in kwargs["error"] and "page=1" in kwargs["error"]
+    assert history and sent
+    for kept in (kwargs["error"], kwargs["last_result"], str(history), str(sent)):
+        assert "0123456789abcdef" not in kept
+    if how == "returned":
+        assert history[0]["count"] == 3

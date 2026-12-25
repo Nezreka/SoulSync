@@ -183,6 +183,14 @@ from flask_socketio import SocketIO, join_room, leave_room
 # passed alone and failed together.
 import core.settings  # noqa: E402,F401
 
+# the server ends programs that a killed one left running, whatever computer
+# it's on. in the tests it sees none at all: a mistake in it, made on purpose
+# to see a test fail, ended nearly every program on Boulder's PC. its own tests
+# name the ones they started (tests/test_child_processes_2980.py).
+import core.child_processes  # noqa: E402
+
+core.child_processes._programs = lambda: []
+
 
 @pytest.fixture(autouse=True)
 def _games_saves_in_a_temp_folder(tmp_path_factory, monkeypatch):
@@ -1213,6 +1221,14 @@ def _no_cover_art_archive_probe(monkeypatch):
     check set their own answer"""
     from core.library2 import provider_adapters
     monkeypatch.setattr(provider_adapters, "_caa_has_front", lambda scope, mbid: True)
+
+
+@pytest.fixture(autouse=True)
+def _no_scan_after_moves(monkeypatch):
+    """a file that moves has the media server scan a little later, on a timer.
+    in tests nobody is asked; the tests for that bring their own server"""
+    from core.library import after_moves
+    monkeypatch.setattr(after_moves, "_of_the_server", lambda name: None)
 
 
 @pytest.fixture(autouse=True)

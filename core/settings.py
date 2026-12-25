@@ -1153,7 +1153,7 @@ class ConfigManager:
                 # as "<name> Backup" playlists most people never asked for
                 "create_backup": False,
                 # How a re-sync writes to the server playlist:
-                #   replace   — delete + recreate (default; today's behavior)
+                #   replace   — exactly the source's songs, in its order (default)
                 #   reconcile — edit in place (add/remove delta), preserving the
                 #               playlist's custom image, description, and identity (#792)
                 #   append    — only add new tracks, never remove
@@ -1583,6 +1583,12 @@ class ConfigManager:
         # No config.json either - use defaults
         logger.info("No existing configuration found (DB or File) - using defaults")
         config_data = self._get_default_config()
+        # but not a download source: a stored one is what says somebody has set
+        # SoulSync up (web_server._setup_finished), so writing the default one
+        # here hid the setup guide from every install without a config.json.
+        # the shipped config.json leaves it out for the same reason, and what
+        # reads it has its own default until the guide or Settings saves one
+        config_data.get('download_source', {}).pop('mode', None)
 
         # Try to save defaults to database
         if self._save_to_database(config_data):

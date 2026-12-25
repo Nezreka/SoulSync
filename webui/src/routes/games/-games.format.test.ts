@@ -5,10 +5,13 @@ import type { GamesMetadata } from './-games.types';
 import {
   completenessPct,
   formatBytes,
+  initialsFor,
   ownedLabel,
   ownedState,
   parseGenres,
   playersLabel,
+  saveName,
+  saveText,
 } from './-games.format';
 
 describe('ownedState / ownedLabel', () => {
@@ -99,12 +102,51 @@ describe('playersLabel', () => {
   });
 });
 
+describe("a game's own save", () => {
+  const sram = {
+    id: 1,
+    profile_id: 1,
+    game_id: 7,
+    size: 8192,
+    sha256: null,
+    updated_at: '2026-12-23 19:44:01',
+  };
+
+  it('is called what the console calls it', () => {
+    expect(saveName({ kind: 'battery' })).toBe('Battery save');
+    expect(saveName({ kind: 'card' })).toBe('Memory card');
+    expect(saveName({ kind: 'console' })).toBe('In-game saves');
+  });
+
+  it('says when it was written, or how to get one', () => {
+    expect(saveText({ kind: 'card', note: '', sram })).toMatch(/^Last saved .+ · 8(\.0)? KB$/);
+    expect(saveText({ kind: 'battery', note: '', sram: null })).toMatch(/Save inside the game/);
+  });
+
+  it("never says there's nothing on a console that keeps them itself", () => {
+    const note = "Kept on the console's memory card, with its other games'.";
+    expect(saveText({ kind: 'console', note, sram: null })).toBe(note);
+  });
+});
+
 describe('formatBytes', () => {
   it('formats the rom sizes', () => {
     expect(formatBytes(null)).toBe('—');
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(1536)).toBe('1.5 KB');
     expect(formatBytes(4 * 1024 * 1024)).toBe('4.0 MB');
+  });
+});
+
+describe('initialsFor', () => {
+  it('takes them from the title, not from what a DAT adds to it', () => {
+    expect(initialsFor('Super Mario World (USA)')).toBe('SM');
+    expect(initialsFor('BioShock (World) (En,Fr,De,Es,It)')).toBe('BI');
+    expect(initialsFor('BioShock 2 (USA, Europe)')).toBe('B2');
+    expect(initialsFor('Castlevania - Aria of Sorrow (USA)')).toBe('CA');
+    expect(initialsFor('!Clik! (World) (Proto 1)')).toBe('CL');
+    expect(initialsFor('(untitled)')).toBe('(U');
+    expect(initialsFor('')).toBe('?');
   });
 });
 

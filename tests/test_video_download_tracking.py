@@ -142,7 +142,8 @@ def test_episode_grab_uses_the_shared_single_grab_path():
 
 def test_video_side_handles_navigate_event():
     assert "'soulsync:video-navigate'" in _SIDE
-    assert 'navigate(pageId, undefined, job || undefined)' in _SIDE
+    # a job on Tools, or a place in Settings
+    assert 'navigate(pageId, undefined, d.job || d.at || undefined)' in _SIDE
 
 
 def test_a_rejected_release_says_why_once():

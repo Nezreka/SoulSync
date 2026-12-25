@@ -1,7 +1,8 @@
 /**
  * The games section's frame: the page guard, left-sidebar active sync, and
  * the finish-setup gate — until the required setup exists, every games path
- * renders the checklist pointing to SoulSync's shared /settings page.
+ * renders the checklist pointing to SoulSync's shared /settings page. A PC
+ * or PS5 being played is the one thing that doesn't wait for it.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -15,7 +16,7 @@ import { Skeleton } from '@/components/primitives';
 import { useSideOff } from '@/platform/features';
 import { guardPageAccess } from '@/platform/shell/route-guard';
 
-import { fetchGamesSetup } from './-games.api';
+import { fetchGamesSetup, isRemoteGameSession } from './-games.api';
 import { GamesSetupScreen } from './-ui/games-setup-screen';
 import styles from './-ui/games.module.css';
 
@@ -64,6 +65,9 @@ function GamesRouteComponent() {
       </PageFrame>
     );
   }
+
+  // a PC or PS5 needs none of the accounts and games the rest waits for
+  if (isRemoteGameSession(href.match(/^\/games\/play\/([^/?#]+)/)?.[1] ?? '')) return <Outlet />;
 
   if (setup.isPending) {
     return (

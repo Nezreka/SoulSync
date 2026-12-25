@@ -1066,6 +1066,8 @@ function showLaunchPinScreen() {
             const data = await res.json();
 
             if (data.success) {
+                // signed out elsewhere meanwhile: the page picks a profile again
+                if (data.profile_required) { window.location.reload(); return; }
                 // Server session flag set by verify endpoint — consumed on next /api/profiles/current call
                 overlay.style.display = 'none';
                 initApp(); // Now safe to load the full app
@@ -4968,6 +4970,15 @@ function initializeMobileNavigation() {
         });
     });
 
+    // The drawer lies on top of every window, so the ones Service Status and
+    // Support open came up behind it. In the capture phase: the rows stop
+    // their click from travelling up.
+    document.querySelectorAll('.status-section, .support-button').forEach(el => {
+        el.addEventListener('click', (event) => {
+            if (!event.target.closest('.status-test-btn')) closeMobileNav();
+        }, true);
+    });
+
     restoreNavSections();
     initSidebarCollapse();
 }
@@ -5245,7 +5256,8 @@ function navigateToPage(pageId, options = {}) {
     navigationEpoch += 1;
 
     const navTarget = _normalizeNavPath(_navGuardPath(pageId, options));
-    if (!options.forceReload
+    // a query asks for one list of a page, also when that page is open already
+    if (!options.forceReload && !options.query
         && (navTarget === _normalizeNavPath(window.location.pathname) || _isNavEcho(navTarget))) return;
     _noteNavTarget(navTarget);
 
@@ -5284,6 +5296,7 @@ function navigateToPage(pageId, options = {}) {
         }
         return router.navigateToPage(pageId, {
             replace: options.replace === true,
+            query: options.query,
             artistId: options.artistId,
             artistSource: options.artistSource,
             artistName: options.artistName,

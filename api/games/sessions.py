@@ -2,18 +2,33 @@
 
 from __future__ import annotations
 
-from flask import Response, jsonify, request, send_file
+import re
+import secrets
+
+from flask import Response, after_this_request, current_app, g, jsonify, request, send_file, session
 
 from core.games.bios import BiosNotReadyError
 from core.games.clients import ClientCapabilityError
 from core.games.cores import CoreNotInstalledError
-from core.games.sessions import QUICK_ACTIONS, ConcurrencyLimitError, SessionPermissionError
+from core.games.sessions import (
+    QUICK_ACTIONS,
+    ConcurrencyLimitError,
+    GameDidNotStartError,
+    ServerStoppingError,
+    SessionNotRunningError,
+    SessionPermissionError,
+)
 from core.permissions import signed_in
 from core.connect.device_access import device_playback
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
 
 logger = get_logger("games_api.sessions")
+
+# a browser that never had to sign in, told apart from the others (_screen). a
+# cookie of its own: flask's session is written back whole by every request, so
+# one that was already on its way would lose it
+SCREEN_COOKIE = "soulsync_games_screen"
 
 
 def _request_net_context() -> tuple[str, str, bool, bool]:
@@ -51,6 +66,37 @@ def _profile_id(body: dict | None = None) -> int:
         except (TypeError, ValueError):
             return own
     return own
+
+
+def _screen(*, name_it: bool = False) -> str | None:
+    """the device or browser asking, told apart from the others on its profile
+    (every kid on "Kids"). A paired device has a row of its own and so has a
+    browser that signed in; one that never had to is given a cookie when it
+    starts or joins a game (name_it). None: it can't be told apart"""
+    device = g.get("device")
+    if device:
+        return f"device:{device['id']}"
+    # a script with a key keeps no cookies: it would be somebody new each time
+    if g.get("device_auth") or request.headers.get("X-API-Key") or request.headers.get("Authorization"):
+        return None
+    if session.get("device_id"):
+        return f"browser:{session['device_id']}"
+    mark = g.get("games_screen") or request.cookies.get(SCREEN_COOKIE, "")
+    if not re.fullmatch(r"[0-9a-f]{32}", mark):
+        if not name_it:
+            return None
+        mark = g.games_screen = secrets.token_hex(16)
+
+        @after_this_request
+        def _keep(response):
+            response.set_cookie(
+                SCREEN_COOKIE, mark, httponly=True, samesite="Lax",
+                path=current_app.config.get("SESSION_COOKIE_PATH") or "/",
+                secure=bool(current_app.config.get("SESSION_COOKIE_SECURE")),
+            )
+            return response
+
+    return f"browser:{mark}"
 
 
 def _control_denied(lib, session_id: str, *, allow_driver: bool = False):
@@ -93,10 +139,18 @@ def _stream_denied(lib, session_id: str):
         return jsonify({"error": "session not found"}), 404
     if _central_admin() is not False or _plays_in(sess, _profile_id()):
         return None
-    return jsonify({
-        "error": "This is someone else's game session.",
-        "code": "not_your_session",
-    }), 403
+    return _not_yours("This is someone else's game session.")
+
+
+def _not_yours(why: str):
+    return jsonify({"error": why, "code": "not_your_session"}), 403
+
+
+def _connect_denied(lib, session_id: str):
+    """_stream_denied for a connection being made: a co-op player who dropped
+    out has its seat again first"""
+    lib.sessions.seat_back(session_id, profile_id=_profile_id(), screen=_screen())
+    return _stream_denied(lib, session_id)
 
 
 def _watch_stream_denied(lib, session_id: str):
@@ -118,12 +172,23 @@ def _watch_stream_denied(lib, session_id: str):
 
 
 def public_session(sess: dict | None) -> dict | None:
+    """a session as anyone may see it. which devices are in it stays here: each
+    seat only says whether it's the one asking (here)"""
     from . import art_url
 
     if sess is None:
         return None
     out = dict(sess)
     out["boxart_url"] = art_url(out.pop("boxart_path", None))
+    mine = _screen()
+    seats = {}
+    for n, player in (out.get("slots") or {}).items():
+        screen = player.get("screen")
+        seats[n] = {k: v for k, v in player.items() if k != "screen"}
+        if screen and mine:
+            seats[n]["here"] = screen == mine
+    out["slots"] = seats
+    out["viewers"] = [{k: v for k, v in w.items() if k != "screen"} for w in out.get("viewers") or []]
     return out
 
 
@@ -202,6 +267,7 @@ def register_routes(bp):
                 host_profile_id=_profile_id(body),
                 client_kind=str(body.get("client_kind") or "desktop"),
                 instant_resume=bool(body.get("instant_resume", True)),
+                screen=_screen(name_it=True),
             )
         except ClientCapabilityError as exc:
             return jsonify({"error": str(exc), "code": "client_excluded"}), 403
@@ -225,6 +291,13 @@ def register_routes(bp):
                 for s in lib.sessions.list_sessions(active_only=True)
             ]
             return jsonify({"error": str(exc), "code": "concurrency_limit", "sessions": running}), 429
+        except SessionNotRunningError as exc:
+            return jsonify({"error": str(exc), "code": "not_running"}), 409
+        except GameDidNotStartError as exc:
+            return jsonify({"error": str(exc), "code": exc.code}), 503
+        except ServerStoppingError as exc:
+            # like the server that's still starting: come back in a moment
+            return jsonify({"error": str(exc)}), 503, {"Retry-After": "2"}
         except CoreNotInstalledError as exc:
             return jsonify({
                 "error": str(exc),
@@ -294,21 +367,46 @@ def register_routes(bp):
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
 
-    @bp.route("/sessions/<session_id>/park", methods=["POST"])
+    @bp.route("/sessions/<session_id>/resume", methods=["POST"])
     @device_playback
     @signed_in
-    def games_session_park(session_id: str):
+    def games_session_resume(session_id: str):
+        """a paused game goes on where it stopped"""
         from . import get_games_library, setup_gate
 
         lib = get_games_library()
         gate = setup_gate(lib)
         if gate is not None:
             return gate
+        denied = _control_denied(lib, session_id, allow_driver=True)
+        if denied is not None:
+            return denied
+        try:
+            return jsonify({"session": public_session(lib.sessions.resume_session(session_id))})
+        except SessionNotRunningError as exc:
+            return jsonify({"error": str(exc), "code": "not_running"}), 409
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+
+    @bp.route("/sessions/<session_id>/park", methods=["POST"])
+    @device_playback
+    @signed_in
+    def games_session_park(session_id: str):
+        from . import get_games_library, json_object_body, setup_gate
+
+        lib = get_games_library()
+        gate = setup_gate(lib)
+        if gate is not None:
+            return gate
+        body, err = json_object_body()
+        if err is not None:
+            return err
         denied = _control_denied(lib, session_id)
         if denied is not None:
             return denied
         try:
-            return jsonify({"session": public_session(lib.sessions.pause_or_park(session_id, park=True))})
+            return jsonify({"session": public_session(lib.sessions.pause_or_park(
+                session_id, park=True, left_early=body.get("left_early") is True))})
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
 
@@ -360,18 +458,16 @@ def register_routes(bp):
         body, err = json_object_body()
         if err is not None:
             return err
-        raw_axes = body.get("axes") or [0, 0, 0, 0]
-        axes = tuple(int(raw_axes[i]) if i < len(raw_axes) else 0 for i in range(4))
+        try:
+            raw_axes = list(body.get("axes") or ())[:4]
+            axes = tuple(max(-32768, min(32767, int(a))) for a in raw_axes + [0] * (4 - len(raw_axes)))
+            numbers = {k: int(body.get(k, d)) for k, d in (
+                ("slot", 1), ("buttons_mask", 0), ("axis_held_ms", 0), ("seq", 1), ("epoch", 1))}
+        except (TypeError, ValueError):
+            return jsonify({"error": "slot, buttons_mask, axes, seq and epoch must be numbers"}), 400
         try:
             res = get_games_library().sessions.process_input_packet(
-                session_id,
-                profile_id=_profile_id(body),
-                slot=int(body.get("slot", 1)),
-                buttons_mask=int(body.get("buttons_mask", 0)),
-                axes=axes,
-                axis_held_ms=int(body.get("axis_held_ms", 0)),
-                seq=int(body.get("seq", 1)),
-                epoch=int(body.get("epoch", 1)),
+                session_id, profile_id=_profile_id(body), axes=axes, **numbers,
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
@@ -399,8 +495,14 @@ def register_routes(bp):
         denied = _control_denied(lib, session_id, allow_driver=True)
         if denied is not None:
             return denied
+        try:
+            slot = int(body.get("slot", 0))
+        except (TypeError, ValueError):
+            return jsonify({"error": "slot must be a number"}), 400
         host = lib.sessions.get_host(session_id)
-        payload = host.capture_state_bytes() if host else b"state"
+        if host is None or host.has_stopped:
+            return jsonify({"error": "This game isn't running any more.", "code": "not_running"}), 409
+        payload = host.capture_state_bytes()
         if not payload:
             return jsonify({"error": "No save state available. Save in game before exiting."}), 409
         saved = lib.saves.save_state(
@@ -410,9 +512,9 @@ def register_routes(bp):
             core_version_hash=sess["core_version_hash"],
             payload=payload,
             kind="manual",
-            slot=int(body.get("slot", 0)),
+            slot=slot,
             session_id=session_id,
-            label=str(body.get("label") or f"Slot {body.get('slot', 0)}"),
+            label=str(body.get("label") or f"Slot {slot}"),
         )
         return jsonify({
             "state": {
@@ -445,22 +547,29 @@ def register_routes(bp):
         sess = lib.sessions.get_session(session_id)
         if sess is None:
             return jsonify({"error": "session not found"}), 404
+        # the app loads "what's in the slot", the web player one state of its list
+        by_slot = "slot" in body
         try:
-            state_id = int(body.get("state_id"))
+            state_id = int(body["slot"] if by_slot else body.get("state_id"))
         except (TypeError, ValueError):
-            return jsonify({"error": "numeric state_id required"}), 400
+            return jsonify({"error": "a numeric slot or state_id is required"}), 400
+        pid, gid = int(sess["host_profile_id"]), int(sess["game_id"])
+        if by_slot:
+            state_id = lib.saves.state_in_slot(pid, gid, state_id)
+            if state_id is None:
+                return jsonify({"error": "Nothing is saved in this slot yet."}), 404
         res = lib.saves.load_state_checked(
             state_id,
             current_core_id=sess["core_id"],
             current_core_version_hash=sess["core_version_hash"],
-            profile_id=int(sess["host_profile_id"]),
-            game_id=int(sess["game_id"]),
+            profile_id=pid,
+            game_id=gid,
         )
-        if res.get("loaded") and res.get("payload"):
-            host = lib.sessions.get_host(session_id)
-            if host is not None:
-                host.load_state_bytes(res["payload"])
-        return jsonify({k: v for k, v in res.items() if k not in ("payload", "state")})
+        res = lib.sessions.load_into_host(session_id, res)
+        if by_slot and not res["loaded"]:
+            # app 1.0.20 and older read only the status
+            return jsonify({**res, "error": res.get("error") or res.get("toast")}), 409
+        return jsonify(res)
 
     @bp.route("/sessions/<session_id>/telemetry", methods=["POST"])
     @device_playback
@@ -648,6 +757,7 @@ def register_routes(bp):
                 slot=int(body["slot"]) if body.get("slot") is not None else None,
                 client_kind=str(body.get("client_kind") or "desktop"),
                 local=bool(body.get("local", False)),
+                screen=_screen(name_it=True),
             )
         except (ClientCapabilityError, SessionPermissionError) as exc:
             return jsonify({"error": str(exc)}), 403
@@ -673,6 +783,7 @@ def register_routes(bp):
                 session_id,
                 slot=int(body.get("slot", 2)),
                 actor_profile_id=_profile_id(body),
+                screen=_screen(),
             )
         except SessionPermissionError as exc:
             return jsonify({"error": str(exc)}), 403
@@ -707,6 +818,7 @@ def register_routes(bp):
                 client_kind=str(body.get("client_kind") or "desktop"),
                 prefer_rtc=body.get("prefer_rtc") is True,
                 client_is_lan=client_is_lan,
+                screen=_screen(name_it=True),
             )
         except SessionPermissionError as exc:
             return jsonify({"error": str(exc)}), 403
@@ -739,10 +851,11 @@ def register_routes(bp):
         sess = lib.sessions.get_session(session_id)
         if (not sess or not lib.sessions.get_permissions(pid).get("can_watch")
                 or not _watch_rating_ok(lib, sess)
-                or not any(v["profile_id"] == pid and v.get("transport") == "webrtc"
-                           for v in sess["viewers"])):
+                or not any(v["profile_id"] == pid and v.get("screen") == _screen()
+                           and v.get("transport") == "webrtc" for v in sess["viewers"])):
             host.send_rpc("watch_rtc", viewer=viewer, action="close")
             return jsonify({"error": "Watching this game is not allowed."}), 403
+        lib.sessions.watcher_seen(session_id, pid, screen=_screen())
         if action == "renew":
             return jsonify(host.send_rpc("watch_rtc", viewer=viewer, action="renew"))
         if action == "ice":
@@ -781,7 +894,7 @@ def register_routes(bp):
             return err
         try:
             sess = get_games_library().sessions.leave_watcher(
-                session_id, profile_id=_profile_id(body)
+                session_id, profile_id=_profile_id(body), screen=_screen()
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
@@ -793,7 +906,7 @@ def register_routes(bp):
     def games_session_webrtc_config(session_id: str):
         from . import get_games_library
 
-        denied = _stream_denied(get_games_library(), session_id)
+        denied = _connect_denied(get_games_library(), session_id)
         if denied is not None:
             return denied
         try:
@@ -809,7 +922,7 @@ def register_routes(bp):
     def games_session_webrtc_offer(session_id: str):
         from . import get_games_library, json_object_body
 
-        denied = _stream_denied(get_games_library(), session_id)
+        denied = _connect_denied(get_games_library(), session_id)
         if denied is not None:
             return denied
         body, err = json_object_body()
@@ -835,7 +948,10 @@ def register_routes(bp):
                 host_header=host_header,
                 client_ip=client_ip,
                 via_cloudflare=via_cf,
+                screen=_screen(),
             )
+        except SessionPermissionError as exc:
+            return _not_yours(str(exc))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
         status_code = 200 if res.get("ok") else (503 if res.get("simulated") else 400)
@@ -859,7 +975,10 @@ def register_routes(bp):
                 profile_id=_profile_id(),
                 candidate=str(body.get("candidate") or ""),
                 mid=str(body.get("sdpMid") or body.get("mid") or ""),
+                screen=_screen(),
             )
+        except SessionPermissionError as exc:
+            return _not_yours(str(exc))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
         return jsonify(res)
@@ -876,6 +995,7 @@ def register_routes(bp):
         host = get_games_library().sessions.get_host(session_id)
         if host is None:
             return jsonify({"error": "no live stream for this session"}), 404
+        get_games_library().sessions.watcher_seen(session_id, _profile_id(), hls=True, screen=_screen())
         playlist = host.hls_playlist_m3u8()
         if playlist is None:
             return jsonify({"error": "Stream starting"}), 503, {"Retry-After": "1", "Cache-Control": "no-store"}

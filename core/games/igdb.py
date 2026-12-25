@@ -536,6 +536,20 @@ def _scope_to_platform(candidate: dict, platform_id: int | None) -> dict:
     return candidate
 
 
+def plain_error(error: Exception) -> str:
+    """Why IGDB gave nothing, for a page: a person's words, never a request's address and traceback."""
+    if isinstance(error, AuthError):
+        return "IGDB refused the client ID or secret"
+    if isinstance(error, NetworkError):
+        return "IGDB couldn't be reached"
+    if isinstance(error, HttpError):
+        status = getattr(error, "status", None)
+        return f"IGDB answered with an error ({status})" if status else "IGDB answered with an error"
+    if isinstance(error, NotConfiguredError):
+        return "IGDB isn't set up"
+    return "IGDB didn't answer"
+
+
 class IGDBClient:
     """IGDB lookups over the user's Twitch app credentials."""
 
@@ -566,6 +580,12 @@ class IGDBClient:
     @property
     def enabled(self) -> bool:
         return bool(self.client_id and self.client_secret)
+
+    def check(self) -> None:
+        """one small request with the saved keys. raises what's wrong with them"""
+        if not self.enabled:
+            raise NotConfiguredError("IGDB credentials are not configured")
+        self._igdb_post(API_URL, "fields id; limit 1;")
 
     # ── transport ───────────────────────────────────────────────────────
     def _throttle(self) -> None:

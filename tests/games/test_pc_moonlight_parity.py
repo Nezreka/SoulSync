@@ -192,9 +192,9 @@ class TestMoonlightBridgeSourceWiring:
         assert "cl.rumble =" in src
         assert '{"source", "moonlight"}' in src
 
-        # Guide / Steam overlay button + Misc button mapped
+        # Guide / Steam overlay button. the touchpad's press is a playstation controller's own, an xbox one's Misc button
         assert "if (buttons & BIT_PS) btn |= SPECIAL_FLAG;" in src
-        assert "if (buttons & BIT_TOUCHPAD) btn |= MISC_FLAG;" in src
+        assert "if (buttons & BIT_TOUCHPAD) btn |= now.kind ? TOUCHPAD_FLAG : MISC_FLAG;" in src
 
         # Stage failure & connection termination populate quit_reason
         assert "cl.stageFailed =" in src

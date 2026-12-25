@@ -232,6 +232,20 @@ Opus files get their gain as R128 tags (RFC 7845), which Opus players read; olde
 
 **The sidebar player levels too.** **Volume levelling** in its settings plays every song at the gain your library measured, with the target you set above. **Compression** beside it is a different thing: it evens out the quiet and loud parts inside a song, handy late at night, and it's off until you turn it on.
 
+## Volume on a TV, a phone and a Roku
+
+The volume goes from 0 to **150%**, for the quiet film at night and the loud room at noon. Video and music each keep their own, on that device.
+
+- **The app on a TV**: **Audio & Subs** while a video plays, **More**, **Volume** while music does. Left and right change it, OK mutes and brings the sound back.
+- **The app on a phone**: **Audio & Subs** while a video plays, **EQ** while music does.
+- **Roku**: **Audio** while something plays. It's the first row.
+
+100% is the file's own sound. Above it, loud moments are eased off before they'd distort. Dolby and DTS go to your receiver or soundbar as they are at 100%, and no app can turn them up or down on the way. So at any other volume your server sends the sound converted and leaves the picture alone, and back at 100% it's the original again. A change like that takes a few seconds.
+
+A Roku lets an app mute, and nothing else. There your server makes the sound at the volume you pick: about three seconds for a film, under a second for a song. Live TV from a tuner and podcasts can only be muted on a Roku.
+
+A mute ends when you close the player. While it lasts, the small player says **Muted**.
+
 ## Headphones or speakers
 
 **The headphones button** by the volume in \`/player\`, and **Output** in the sidebar player's settings, pick what this browser plays through. One choice counts for both and is kept for your next visit. Unplug the headphones and the default plays, plug them in again and it goes back. The equalizer in \`/player\` remembers which profile each one was last heard with. It needs https (or localhost) and a browser that can do it, else it isn't shown; Chrome may ask for the microphone first, that's how it names your outputs.
@@ -247,6 +261,8 @@ SoulSync prepares a lot in the background: it finds intros and credits, measures
 **Smart** (the default) watches the machine rather than waiting for nobody to be playing. A conversion running on the CPU, a player that starts buffering, low memory or a busy CPU pause the heavy work on the spot, mid-file, and it carries on where it was once there has been room for a while. A song playing or a direct play doesn't stop it, and a conversion on the GPU leaves the CPU free. A library scan or a playlist sync holds it too.
 
 The other choices: **When nobody is playing** (waits until every screen has stopped), **Nights only** (1 to 7 am) and **Always** (never steps aside, for a machine with room to spare). Pick one in player setup's **Extras** step, or Settings, System, Tasks, where **Song analysis** can also be turned off for good (a pause there only lasts until a restart).
+
+Analysing a song takes about 500 MB of memory. On a small server, or in a container with a low memory limit, it waits until that much is free, and the strip says how much is missing.
 
 Song analysis skips a song whose file can't be found and tries it again on a later pass; files the library scan already found missing are not asked for at all. It only waits with "the music files aren't reachable right now" when the library folder those files live in can't be reached, like a NAS that is off.
 
@@ -370,6 +386,21 @@ Clips play the file as it is. One that would need converting is skipped (the pic
 `
         },
         {
+            id: 'player-screensaver',
+            title: 'The Screensaver',
+            lede: 'Leave the player alone for a while and it drives through a city, or along a shelf of toys.',
+            body: `
+It starts by itself after 5 minutes without a key, a click or the mouse, or at once with the moon at the top of the web player. It never covers a video. Any key, a click on the picture or a button on a controller takes it away again.
+
+- **SoulSync City** (Soul City on the TVs): a drive through six districts, with a harbour, a steam railway, lit windows and what you're watching on its billboards. It has your local daylight, the real moon, and your weather when it's set up for the sidebar. Snow and autumn leaves come with the season, and Halloween, Thanksgiving, Christmas and New Year get two weeks each.
+- **Toybox '98**: a ride at the height of a toy, along the shelves of a handmade bedroom. About eight minutes, with a marble run, a puppet duet and a tiny arcade.
+
+Move the mouse for its bar at the bottom. The arrows change the scene, the speaker turns its sound on (it's off to start with), the note picks the music or **Rotate all**, and the moon says how soon it starts by itself: 2, 5, 10 or 15 minutes, or **Never**. Each browser keeps its own choice.
+
+**On a TV**: the Android TV app has both scenes, under **Settings, Screensaver**. The Roku app has Soul City, in its own settings, and the Roku itself can use it everywhere: **Settings, Theme, Screensavers, SoulSync Soul City**. On a phone it's off until you turn it on.
+`
+        },
+        {
             id: 'player-favorite-channels',
             title: 'Favorite Channels on Home',
             lede: 'What is on the guide channels you starred, right under On Live TV right now.',
@@ -411,7 +442,9 @@ The row only shows while you have favorites and the video side is on. It is a no
             title: 'Seasonal Channels',
             lede: 'Holiday channels made from your own library, on the guide around each holiday.',
             body: `
-When a holiday comes up, its channels appear at the top of the guide under **In season**, and leave again after it. For Christmas that is every Christmas movie, every Christmas episode from every show, **Hallmark Christmas**, Christmas romance, cartoons and classics, and one for kids. You get the ones you have enough for.
+When a holiday comes up, its channels appear at the top of the guide under **In season**, and leave again after it. For Christmas that is every Christmas movie, every Christmas episode from every show, **Hallmark Christmas**, Christmas romance, cartoons and classics, and **Christmas music**: nothing but the Christmas songs you own. You get the ones you have enough for.
+
+The movie channels have a version **for kids**: the same movies without the ones rated above PG. Movies with no rating are left out of those too. They are on the **Kids** tab as well.
 
 | Holiday | On the guide |
 |---|---|

@@ -43,6 +43,16 @@ def test_monitor_scopes_use_one_serialized_kind():
     assert exc.value.state["job_id"] == monitor["job_id"]
 
 
+def test_a_job_can_say_what_it_waits_for():
+    registry = JobRegistry()
+    job = registry.start("retag", total=3)
+    assert job["waiting"] is None
+    registry.update(job["job_id"], waiting="Waiting for Navidrome")
+    assert registry.get(job["job_id"])["waiting"] == "Waiting for Navidrome"
+    registry.update(job["job_id"], current=1, waiting=None)
+    assert registry.get(job["job_id"])["waiting"] is None
+
+
 def test_unknown_job_and_invalid_updates_are_explicit():
     registry = JobRegistry()
     state = registry.start("upgrade-scan")

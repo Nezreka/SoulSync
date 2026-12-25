@@ -86,6 +86,15 @@ def _iter_set_entries(
 
     files = list(iter_rom_files(source_path))
     for path in files:
+        try:
+            broken = zipfile.is_zipfile(path) and zipfile.ZipFile(path).close()
+        except (zipfile.BadZipFile, NotImplementedError, OSError) as exc:
+            # one bad zip of a thousand: the others may hold the game
+            broken = str(exc) or "damaged"
+        if broken:
+            yield ScanResult(path=path, entry_name=path.name, status="unknown",
+                             reason=f"could not open the zip: {broken}")
+            continue
         if zipfile.is_zipfile(path):
             with zipfile.ZipFile(path) as outer:
                 infos = [i for i in outer.infolist() if not i.is_dir()]
@@ -212,6 +221,8 @@ def extract_wanted_from_set(
                         "entry": result.entry_name,
                         "status": "failed",
                         "reason": str(exc),
+                        "game_id": result.game_id,
+                        "filing": True,  # verified, only not written to the library
                     })
                     db.record_download_job(
                         download_id=download_id,

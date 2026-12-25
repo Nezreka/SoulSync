@@ -6,6 +6,7 @@
  * module's footer derivation too rather than restating the same strings.
  */
 
+import { t as i18nT } from '@/i18n';
 import { discogFooter } from '@/routes/artist-detail/-artist-detail.discography-modal';
 
 import type { ExplorerAlbum, ExplorerArtistSection } from './-explorer.types';
@@ -130,5 +131,8 @@ export function groupWishlistByArtist(
 
 /** The closing line under the progress list (:870). */
 export function explorerWishlistDoneText(totalAdded: number): string {
-  return `Done — ${totalAdded} tracks added to wishlist`;
+  return i18nT('sync.explorer.wishlistDoneText', {
+    defaultValue: 'Done — {{count}} tracks added to wishlist',
+    count: totalAdded,
+  });
 }

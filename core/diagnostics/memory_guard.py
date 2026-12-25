@@ -10,7 +10,7 @@ container, or on a host that doesn't say, there's no limit and nothing trips.
 from __future__ import annotations
 
 import os
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Tuple
 
 # cgroup v2, then v1. module level so a test can point them elsewhere
 LIMIT_FILES = ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
@@ -59,6 +59,39 @@ def anon_bytes() -> Optional[int]:
         for key in ("anon", "total_rss", "rss"):
             if key in fields:
                 return fields[key]
+    return None
+
+
+def spaces() -> List[Tuple[int, int]]:
+    """(free, all of it) in bytes: the computer's memory, and the container's
+    when it has a limit. whichever runs out first ends a program. empty when
+    neither says"""
+    out = []
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        out.append((int(vm.available), int(vm.total)))
+    except Exception:  # noqa: BLE001, S110 - no psutil, the container may still say
+        pass
+    limit = limit_bytes()
+    used = anon_bytes() if limit else None
+    if used is not None:
+        out.append((max(0, limit - used), limit))
+    return [(free, total) for free, total in out if total > 0]
+
+
+def free_share() -> float:
+    """how much of the memory is free, where it's scarcest; 1.0 when nothing says"""
+    return min((free / total for free, total in spaces()), default=1.0)
+
+
+def short_of(more: int, keep: float = 0.0) -> Optional[Tuple[int, int]]:
+    """(needed, free) in bytes when a program that takes ``more`` doesn't fit
+    and leave the share ``keep`` free, None when it does"""
+    for free, total in spaces():
+        needed = int(more + keep * total)
+        if free < needed:
+            return needed, free
     return None
 
 

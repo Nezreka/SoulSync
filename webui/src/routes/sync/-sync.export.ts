@@ -20,6 +20,8 @@
 
 /* ── Destinations (the four .pl-export-choice buttons, 669-684) ───────────── */
 
+import { t as i18nT } from '@/i18n';
+
 export type ExportMode = 'push' | 'download' | 'spotify' | 'deezer' | 'm3u';
 
 export interface ExportDestination {
@@ -33,31 +35,62 @@ export interface ExportDestination {
 export const EXPORT_DESTINATIONS: readonly ExportDestination[] = [
   {
     mode: 'm3u',
-    title: 'Download .m3u file',
-    detail:
-      'Export local library file paths. No media server needed; unavailable tracks are marked as missing.',
+    get title() {
+      return i18nT('sync.export.destM3uTitle', { defaultValue: 'Download .m3u file' });
+    },
+    get detail() {
+      return i18nT('sync.export.destM3uDetail', {
+        defaultValue:
+          'Export local library file paths. No media server needed; unavailable tracks are marked as missing.',
+      });
+    },
   },
   {
     mode: 'push',
-    title: 'Sync to ListenBrainz',
-    detail: 'Create the playlist directly on your ListenBrainz account (needs your LB token).',
+    get title() {
+      return i18nT('sync.export.destPushTitle', { defaultValue: 'Sync to ListenBrainz' });
+    },
+    get detail() {
+      return i18nT('sync.export.destPushDetail', {
+        defaultValue:
+          'Create the playlist directly on your ListenBrainz account (needs your LB token).',
+      });
+    },
     primary: true,
   },
   {
     mode: 'download',
-    title: 'Download .jspf file',
-    detail: 'Save a JSPF playlist you can upload to ListenBrainz manually.',
+    get title() {
+      return i18nT('sync.export.destDownloadTitle', { defaultValue: 'Download .jspf file' });
+    },
+    get detail() {
+      return i18nT('sync.export.destDownloadDetail', {
+        defaultValue: 'Save a JSPF playlist you can upload to ListenBrainz manually.',
+      });
+    },
   },
   {
     mode: 'spotify',
-    title: 'Sync to Spotify',
-    detail:
-      "Create a Spotify playlist in your account (the first time, you'll grant permission to create playlists).",
+    get title() {
+      return i18nT('sync.export.destSpotifyTitle', { defaultValue: 'Sync to Spotify' });
+    },
+    get detail() {
+      return i18nT('sync.export.destSpotifyDetail', {
+        defaultValue:
+          "Create a Spotify playlist in your account (the first time, you'll grant permission to create playlists).",
+      });
+    },
   },
   {
     mode: 'deezer',
-    title: 'Sync to Deezer',
-    detail: 'Create a Deezer playlist from this list (uses your Deezer login).',
+    get title() {
+      return i18nT('sync.export.destDeezerTitle', { defaultValue: 'Sync to Deezer' });
+    },
+    get detail() {
+      return i18nT('sync.export.destDeezerDetail', {
+        defaultValue: 'Create a Deezer playlist from this list (uses your Deezer login).',
+      });
+    },
   },
 ];
 
@@ -113,20 +146,27 @@ export const EXPORT_LINK_COLOR = '#38bdf8';
 
 /** Painted before the start POST goes out (733). */
 export const EXPORT_STARTING_STATUS: ExportStatusLine = {
-  text: 'Starting export…',
+  get text() {
+    return i18nT('sync.export.startingStatus', { defaultValue: 'Starting export…' });
+  },
   color: '#a78bfa',
 };
 
 /** The start POST threw — network or bad JSON (753). */
 export const EXPORT_START_ERROR_STATUS: ExportStatusLine = {
-  text: 'Export error',
+  get text() {
+    return i18nT('sync.export.startError', { defaultValue: 'Export error' });
+  },
   color: '#ef4444',
 };
 
 /** Clicking a greyed-out service choice (697-700). */
 export function exportNotConnectedStatus(mode: string): ExportStatusLine {
   return {
-    text: `Connect ${exportServiceLabel(mode)} in Settings → Connections to export here`,
+    text: i18nT('sync.export.notConnectedNudge', {
+      defaultValue: 'Connect {{service}} in Settings → Connections to export here',
+      service: exportServiceLabel(mode),
+    }),
     color: '#f59e0b',
     autoHideMs: 9000,
   };
@@ -158,16 +198,31 @@ export function exportStartOutcome(data: ExportStartResponse): ExportStartOutcom
   if (data.needs_auth && data.auth_url) {
     return {
       status: {
-        text: 'Spotify needs permission to create playlists —',
-        link: { url: data.auth_url, label: 'authorize', underline: true },
-        suffix: ', then click Export again.',
+        text: i18nT('sync.export.spotifyNeedsAuth', {
+          defaultValue: 'Spotify needs permission to create playlists —',
+        }),
+        link: {
+          url: data.auth_url,
+          label: i18nT('sync.export.authorizeLink', { defaultValue: 'authorize' }),
+          underline: true,
+        },
+        suffix: i18nT('sync.export.spotifyNeedsAuthSuffix', {
+          defaultValue: ', then click Export again.',
+        }),
         color: '#f59e0b',
         autoHideMs: 20000,
       },
     };
   }
   if (!data.success || !data.job_id) {
-    return { status: { text: data.error || 'Export failed to start', color: '#ef4444' } };
+    return {
+      status: {
+        text:
+          data.error ||
+          i18nT('sync.export.failedToStart', { defaultValue: 'Export failed to start' }),
+        color: '#ef4444',
+      },
+    };
   }
   return { status: null, jobId: data.job_id };
 }
@@ -210,12 +265,26 @@ export function exportPollOutcome(
   const st = job.stats || {};
 
   if (job.phase === 'resolving') {
-    const pct = job.total ? Math.round((100 * (job.done || 0)) / job.total) : 0;
+    const done = job.done || 0;
+    const total = job.total || 0;
+    const pct = total ? Math.round((100 * done) / total) : 0;
     return {
       status: {
         text:
-          `Matching ${job.done || 0}/${job.total || 0} (${pct}%)` +
-          (st.resolved != null ? ` · ${st.resolved} matched` : ''),
+          st.resolved != null
+            ? i18nT('sync.export.matchingWithResolved', {
+                defaultValue: 'Matching {{done}}/{{total}} ({{pct}}%) · {{resolved}} matched',
+                done,
+                total,
+                pct,
+                resolved: st.resolved,
+              })
+            : i18nT('sync.export.matching', {
+                defaultValue: 'Matching {{done}}/{{total}} ({{pct}}%)',
+                done,
+                total,
+                pct,
+              }),
         color: EXPORT_LINK_COLOR,
       },
       terminal: false,
@@ -224,7 +293,13 @@ export function exportPollOutcome(
 
   if (job.phase === 'pushing') {
     return {
-      status: { text: `Pushing to ${exportDestinationLabel(mode)}…`, color: '#a78bfa' },
+      status: {
+        text: i18nT('sync.export.pushing', {
+          defaultValue: 'Pushing to {{destination}}…',
+          destination: exportDestinationLabel(mode),
+        }),
+        color: '#a78bfa',
+      },
       terminal: false,
     };
   }
@@ -233,30 +308,80 @@ export function exportPollOutcome(
     if (isServiceExport(mode)) {
       const dest = exportServiceLabel(mode);
       const push = job.push || {};
-      const cov =
-        `${st.resolved || 0} added` +
-        (st.from_search ? ` (${st.from_search} matched live)` : '') +
-        (st.unmatched ? ` · ${st.unmatched} not on ${dest}` : '');
+      const added = i18nT('sync.export.addedCount', {
+        defaultValue: '{{count}} added',
+        count: st.resolved || 0,
+        hasCount: true,
+      });
+      const live = st.from_search
+        ? i18nT('sync.export.matchedLive', {
+            defaultValue: ' ({{count}} matched live)',
+            count: st.from_search,
+            hasCount: true,
+          })
+        : '';
+      const notOn = st.unmatched
+        ? i18nT('sync.export.notOnDestination', {
+            defaultValue: ' · {{count}} not on {{dest}}',
+            count: st.unmatched,
+            dest,
+            hasCount: true,
+          })
+        : '';
+      const cov = `${added}${live}${notOn}`;
       return {
         status: {
-          text: `Exported to ${dest} · ${cov}`,
+          text: i18nT('sync.export.exportedTo', {
+            defaultValue: 'Exported to {{dest}} · {{cov}}',
+            dest,
+            cov,
+          }),
           color: '#22c55e',
-          link: push.url ? { url: push.url, label: 'open' } : undefined,
+          link: push.url
+            ? {
+                url: push.url,
+                label: i18nT('sync.export.linkOpen', { defaultValue: 'open' }),
+              }
+            : undefined,
           autoHideMs: 12000,
         },
         terminal: true,
-        toast: { message: `Playlist exported to ${dest} (${cov})`, type: 'success' },
+        toast: {
+          message: i18nT('sync.export.toastExported', {
+            defaultValue: 'Playlist exported to {{dest}} ({{cov}})',
+            dest,
+            cov,
+          }),
+          type: 'success',
+        },
       };
     }
 
     const sum = job.summary || {};
-    const cov =
-      `${sum.included || 0}/${sum.total || 0} matched` +
-      (sum.skipped ? ` · ${sum.skipped} unmatched` : '');
+    const matched = i18nT('sync.export.coverageMatched', {
+      defaultValue: '{{included}}/{{total}} matched',
+      included: sum.included || 0,
+      total: sum.total || 0,
+    });
+    const unmatched = sum.skipped
+      ? i18nT('sync.export.coverageUnmatched', {
+          defaultValue: ' · {{count}} unmatched',
+          count: sum.skipped,
+          hasCount: true,
+        })
+      : '';
+    const cov = `${matched}${unmatched}`;
 
     if (mode === 'download') {
       return {
-        status: { text: `Downloaded · ${cov}`, color: '#22c55e', autoHideMs: 8000 },
+        status: {
+          text: i18nT('sync.export.downloadedStatus', {
+            defaultValue: 'Downloaded · {{cov}}',
+            cov,
+          }),
+          color: '#22c55e',
+          autoHideMs: 8000,
+        },
         terminal: true,
         downloadUrl: exportDownloadUrl(jobId),
       };
@@ -265,19 +390,34 @@ export function exportPollOutcome(
     const url = (job.push && job.push.playlist_url) || '';
     return {
       status: {
-        text: `Synced to ListenBrainz · ${cov}`,
+        text: i18nT('sync.export.syncedToListenbrainz', {
+          defaultValue: 'Synced to ListenBrainz · {{cov}}',
+          cov,
+        }),
         color: '#22c55e',
-        link: url ? { url, label: 'view' } : undefined,
+        link: url
+          ? { url, label: i18nT('sync.export.linkView', { defaultValue: 'view' }) }
+          : undefined,
         autoHideMs: 12000,
       },
       terminal: true,
-      toast: { message: `Playlist synced to ListenBrainz (${cov})`, type: 'success' },
+      toast: {
+        message: i18nT('sync.export.toastSynced', {
+          defaultValue: 'Playlist synced to ListenBrainz ({{cov}})',
+          cov,
+        }),
+        type: 'success',
+      },
     };
   }
 
   if (job.phase === 'error') {
     return {
-      status: { text: job.error || 'Export failed', color: '#ef4444', autoHideMs: 10000 },
+      status: {
+        text: job.error || i18nT('sync.export.exportFailed', { defaultValue: 'Export failed' }),
+        color: '#ef4444',
+        autoHideMs: 10000,
+      },
       terminal: true,
     };
   }

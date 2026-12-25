@@ -135,6 +135,23 @@ def test_illegal_characters_in_metadata_are_made_safe():
     assert "/" not in render_audiobook_path("$title", book)[0]
 
 
+def test_slash_in_a_title_does_not_make_folders():
+    book = {"title": "11/22/63", "author_names": ["Stephen King"]}
+    assert render_audiobook_path(DEFAULT_TEMPLATE, book) == ["Stephen King", "11_22_63"]
+
+
+def test_a_long_title_fits_the_filesystem_in_bytes():
+    title = "Преступление и наказание / Братья Карамазовы. " * 6
+    folder = render_audiobook_path("$title", {"title": title})[0]
+    chapter = chapter_filename(1, Path(folder + ".flac"), 120) + ".tmp.12345678"
+    assert len(folder.encode("utf-8")) > 150
+    assert len(chapter.encode("utf-8")) <= 255
+    # two long titles that start the same stay two books
+    assert render_audiobook_path("$title", {"title": title + "2"})[0] != folder
+    # a long english title keeps the name it always had
+    assert render_audiobook_path("$title", {"title": "A" * 300}) == ["A" * 180]
+
+
 def test_an_empty_template_falls_back_to_the_default():
     assert render_audiobook_path("", BOOK) == render_audiobook_path(DEFAULT_TEMPLATE, BOOK)
 

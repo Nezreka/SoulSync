@@ -37,6 +37,7 @@ import { installBuildCheck } from './build-check';
 import { refreshDiscoverInboxBadge, startDiscoverInboxBadge } from './discover-inbox-badge';
 import { installFeatures } from './features';
 import { askForSeekableFlac } from './flac-seek';
+import { startGamesServiceStatus } from './games-service-status';
 import { initGuestSignIn } from './guest-signin';
 import {
   _handoffLibrarySearchToEnhancedSearch,
@@ -214,6 +215,7 @@ startDiscoverInboxBadge();
 installNavBadges();
 initSidebarWeather();
 const onReady = () => {
+  startGamesServiceStatus();
   initWeatherPreviewSettings();
   void initPlexSignIn();
   void initGuestSignIn();

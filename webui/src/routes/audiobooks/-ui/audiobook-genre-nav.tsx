@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { AudiobookCategory } from '../-audiobooks.types';
 
 import styles from './audiobooks-page.module.css';
@@ -23,6 +25,7 @@ interface AudiobookGenreNavProps {
  * got cut off.
  */
 export function AudiobookGenreNav({ categories, active, onSelect }: AudiobookGenreNavProps) {
+  const { t } = useTranslation();
   const { ref, canScrollLeft, canScrollRight, sync, scrollByPage, onWheel } =
     useEdgeScroll<HTMLDivElement>(categories.length);
 
@@ -39,7 +42,7 @@ export function AudiobookGenreNav({ categories, active, onSelect }: AudiobookGen
         className={`${styles.genreArrow} ${styles.genreArrowLeft}`}
         onClick={() => scrollByPage(-1)}
         hidden={!canScrollLeft}
-        aria-label="Scroll genres left"
+        aria-label={t('audiobooks.genres.scrollLeft', { defaultValue: 'Scroll genres left' })}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
@@ -57,14 +60,14 @@ export function AudiobookGenreNav({ categories, active, onSelect }: AudiobookGen
         ref={ref}
         onScroll={sync}
         onWheel={onWheel}
-        aria-label="Audiobook genres"
+        aria-label={t('audiobooks.genres.navLabel', { defaultValue: 'Audiobook genres' })}
       >
         <button
           type="button"
           className={`${styles.genrePill} ${!active ? styles.genrePillActive : ''}`}
           onClick={() => onSelect('')}
         >
-          For you
+          {t('audiobooks.genres.forYou', { defaultValue: 'For you' })}
         </button>
         {categories.map((category) => (
           <button
@@ -85,7 +88,7 @@ export function AudiobookGenreNav({ categories, active, onSelect }: AudiobookGen
         className={`${styles.genreArrow} ${styles.genreArrowRight}`}
         onClick={() => scrollByPage(1)}
         hidden={!canScrollRight}
-        aria-label="Scroll genres right"
+        aria-label={t('audiobooks.genres.scrollRight', { defaultValue: 'Scroll genres right' })}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path

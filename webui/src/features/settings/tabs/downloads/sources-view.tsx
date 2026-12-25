@@ -11,9 +11,12 @@
 
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 
+import { useSidesOff } from '@/platform/features';
+
 import type { SettingsTabProps } from '../../host';
 import type { SettingsStore } from '../../settings-store';
 
+import { KindSwitch, shownKinds } from '../../kinds';
 import { nav } from '../../nav';
 import {
   Btn,
@@ -27,7 +30,6 @@ import {
   type PoolItem,
   Row,
   SectionLabel,
-  Segmented,
   Sheet,
   SheetFootSay,
   StatusWords,
@@ -93,6 +95,10 @@ const KIND_OPTIONS = (Object.keys(CHAIN_KINDS) as ChainKind[]).map((kind) => ({
   value: kind,
   label: CHAIN_KINDS[kind].label,
 }));
+
+/** the orders of the sides this server runs (a chain is labelled as its side) */
+const chainsOn = <T extends { label: string }>(chains: T[], off: string[]) =>
+  chains.filter((chain) => !off.includes(chain.label.toLowerCase()));
 
 const ORDER_HINT: Record<ChainKind, string> = {
   music: 'Tried from the top. The next one only runs when the one above finds nothing.',
@@ -196,7 +202,8 @@ export function SourceSheet({
     setTesting(false);
   }
 
-  const uses = id ? chainUses(id, model.chains()) : [];
+  const off = useSidesOff();
+  const uses = id ? chainUses(id, chainsOn(model.chains(), off)) : [];
   const sub = !id
     ? ''
     : id === 'prowlarr'
@@ -307,7 +314,8 @@ export function SourcesView({
   const grouped = [...DLCHAIN_GROUPS.flatMap((group) => group.ids), ...all];
   const unused = [...new Set(grouped)].filter((id) => all.includes(id) && !order.includes(id));
   const unready = kind === 'music' ? state.unready : {};
-  const chains = model.chains();
+  const off = useSidesOff();
+  const chains = chainsOn(model.chains(), off);
   const hasPanel = (id: string) => !!SOURCE_CONFIG_ID_BY_SRC[id];
 
   function change(next: string[], what: OrderChange) {
@@ -436,7 +444,7 @@ export function SourcesView({
     <>
       <div id="download-chain-widget" data-kind={kind}>
         <KindBar>
-          <Segmented
+          <KindSwitch
             id="dlchain-tabs"
             label="Which downloads this order is for"
             value={kind}
@@ -444,7 +452,11 @@ export function SourcesView({
             panel="dlchain-panel"
             onChange={(next) => model.switchChain(next)}
           />
-          <KindSay>Each has its own order. Accounts and clients are shared.</KindSay>
+          <KindSay>
+            {shownKinds(KIND_OPTIONS, kind, off).length > 1
+              ? 'Each has its own order. Accounts and clients are shared.'
+              : null}
+          </KindSay>
           <Btn
             id="test-all-sources-btn"
             icon="refresh"

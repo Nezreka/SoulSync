@@ -24,6 +24,7 @@ export type FeatureId =
   | 'podcasts'
   | 'audiobooks'
   | 'video'
+  | 'games'
   | 'video_discover'
   | 'video_calendar'
   | 'chat'

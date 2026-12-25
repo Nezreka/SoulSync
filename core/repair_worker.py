@@ -127,11 +127,16 @@ def _retag_difference_flags(settings) -> tuple:
 # a tag-scan finding a bulk run has something to do with: at least one tag
 # blank in the file. (a re-tag job's own finding carries a reviewed diff or
 # its options and is not judged here.) see RepairWorker._fix_library_retag
-# a photo found by name alone can be a namesake's: never applied by a run
-# nobody looks at (#2888)
-_NOT_A_NAME_ONLY_PHOTO = (
+# a guess is never applied by a run nobody looks at: a photo found by name
+# alone can be a namesake's (#2888), and a split release whose artist only the
+# files' majority names is filed under them as a whole (#2072; a finding from
+# before that was marked counts as one)
+_NOT_A_GUESS = (
     "NOT (finding_type = 'missing_artist_art'"
-    " AND COALESCE(json_extract(details_json, '$.by_name_only'), 0) = 1)")
+    " AND COALESCE(json_extract(details_json, '$.by_name_only'), 0) = 1)"
+    " AND NOT (finding_type = 'album_tag_inconsistency'"
+    " AND COALESCE(json_extract(details_json, '$.guessed_owner'),"
+    " json_extract(details_json, '$.folder_split'), 0) = 1)")
 
 _RETAG_HAS_A_BLANK = (
     "NOT (finding_type = 'library_retag' AND json_valid(COALESCE(details_json, '')) "
@@ -181,7 +186,8 @@ FINDING_TYPE_META = {
     'native_duplicate_tracks':  {'label': 'Duplicate Tracks', 'verb': 'Keep Best',
                                 'confirm': 'Redundant files move to recoverable quarantine; protected copies stay. Weak matches need individual recording confirmation.'},
     'native_duplicate_releases': {'label': 'Duplicate Releases', 'verb': 'Review Merge',
-                                  'confirm': 'Select the release group to keep; provider editions and physical files are preserved.'},
+                                  'confirm': 'Merges every pair proven to be one release into the recommended entry. '
+                                             'Provider editions and all files stay. The rest stays open for you.'},
     'single_album_redundant':   {'label': 'Redundant Singles', 'verb': 'Remove Single'},
     'mbid_mismatch':            {'label': 'MBID Mismatch', 'verb': 'Apply Tags'},
     'album_mbid_mismatch':      {'label': 'Album MBID Mismatch', 'verb': 'Apply Tags'},
@@ -1032,12 +1038,20 @@ def _findings_put_back():
         pass
 
 
+#: one release repair at a time: a job ending on the side lane asks for one
+#: while the worker's own idle pass may be at it
+_REHOME_TURN = threading.Lock()
+
+
 class RepairWorker:
     """Multi-job background maintenance worker.
 
     Rotates through enabled repair jobs using staleness-priority scheduling.
     Deactivated by default — user must enable via the management modal.
     """
+
+    #: a job's end waits for the release repair: an idle pass at it gives way
+    _rehome_wanted = False
 
     def __init__(self, database, transfer_folder: str = None):
         self.db = database
@@ -1102,6 +1116,12 @@ class RepairWorker:
         # request_split): they wait out the maintenance pause and are no
         # manual runs. A Run Now click on the same job makes it one again.
         self._background_runs: set = set()
+        # queued by an automation timer, not by a person: a long pass kept
+        # waiting goes before these (_overdue_pass_first)
+        self._scheduled_runs: set = set()
+        # the last turn went to a long pass while runs were waiting: the next
+        # one is theirs (_overdue_pass_first)
+        self._pass_went_first = False
 
         # Automation-engine emit hook (set by web_server to engine.emit).
         # Fire-and-forget: repair events power the 'Maintenance Finding
@@ -1793,6 +1813,8 @@ class RepairWorker:
                     continue
                 self._force_run_queue.remove(job_id)
                 self._background_runs.discard(job_id)
+                getattr(self, '_scheduled_runs', set()).discard(job_id)
+                self._pass_went_first = False
                 return job_id, background, self._force_run_scopes.pop(job_id, None)
         return None
 
@@ -1958,6 +1980,16 @@ class RepairWorker:
                         break
                     continue
 
+                # a long pass kept waiting an hour goes before the scheduled
+                # runs: the hourly ones (catalogue backfill, wishlist
+                # reconcile) take 15-40 min each with musicbrainz shedding
+                # load, so the queue was never empty and the passes never
+                # got a turn (3+ hours)
+                if self._overdue_pass_first():
+                    if self._sleep_or_stop(2):
+                        break
+                    continue
+
                 # Check force-run queue even when disabled (user explicitly requested)
                 queued = self._take_queued()
                 if queued:
@@ -1978,6 +2010,9 @@ class RepairWorker:
                 # staleness picker anymore.
                 self._current_job_id = None
                 self._current_job_name = None
+                # idle: heal newly observed track-lead split releases before
+                # filling blank tags or draining follow-up projection runs
+                self._maybe_rehome_releases()
                 # idle: fill the blank tags the open tag findings point at,
                 # a small batch every few minutes (core/library2/tag_fill)
                 self._maybe_fill_tags()
@@ -2275,6 +2310,12 @@ class RepairWorker:
             elif job_id == 'dead_file_cleaner':
                 self.retire_resolved_dead_file_findings()
                 self.retire_unreachable_finding()
+            # If this job persisted newly read tag snapshots (e.g. Library
+            # Re-tag discovering albumartist = Various Artists or a duo name
+            # on a track-lead split album), heal the catalogue before finish
+            # notifications or _apply_safe_after_scan see stale findings.
+            if (self._maybe_rehome_releases(force=True) or {}).get('files_followed_up'):
+                self._maybe_queue_findings_followups()
 
         duration = time.time() - start_time
 
@@ -2339,7 +2380,50 @@ class RepairWorker:
             if getattr(self._jobs.get(job_id), 'runs_in_slices', False):
                 self._unfinished.setdefault(job_id, (time.monotonic() + 300, None))
 
-    def _maybe_continue_pass(self) -> bool:
+    # how long a long pass may wait for its turn behind scheduled runs
+    OVERDUE_PASS_SECONDS = 60 * 60
+
+    def _overdue_pass(self) -> Optional[str]:
+        """this lane's long pass that has been due for an hour, if any"""
+        now = time.monotonic()
+        for job_id, (when, _changes) in list(self._unfinished.items()):
+            if when <= now - self.OVERDUE_PASS_SECONDS and self._mine(job_id):
+                return job_id
+        return None
+
+    def _overdue_pass_first(self) -> bool:
+        """give an overdue pass its turn ahead of the queued scheduled runs.
+        A Run Now someone asked for still goes first, and the runs get every
+        second turn: a pass works 45 minutes, so with three of them one had
+        always waited its hour again and no scheduled run ever started.
+        Never raises."""
+        try:
+            if not self.enabled or self._held or self.db is None:
+                return False
+            if not self._unfinished_loaded:
+                # a queue that never empties after a restart must still see
+                # the passes the restart cut short
+                self._unfinished_loaded = True
+                self._load_unfinished_passes()
+            if self._overdue_pass() is None:
+                return False
+            with self._force_run_lock:
+                waiting = [j for j in self._force_run_queue if self._mine(j)]
+                asked = [j for j in waiting
+                         if j not in self._background_runs
+                         and j not in getattr(self, '_scheduled_runs', ())]
+            if asked or (waiting and getattr(self, '_pass_went_first', False)):
+                return False
+            job_id = self._overdue_pass()
+            self._pass_went_first = bool(waiting)
+            logger.info("Long pass %s waited over %d min: its turn before the "
+                        "scheduled runs", job_id, self.OVERDUE_PASS_SECONDS // 60)
+            return self._maybe_continue_pass(only=job_id)
+        except Exception as exc:  # noqa: BLE001 - the queue goes on as before
+            logger.debug("overdue pass check skipped: %s", exc)
+            return False
+
+    def _maybe_continue_pass(self, only: Optional[str] = None) -> bool:
         """Give the next unfinished long pass another turn. Runs on the worker
         thread when nothing is queued; the passes take turns. Never raises."""
         try:
@@ -2350,7 +2434,7 @@ class RepairWorker:
                 self._load_unfinished_passes()
             now = time.monotonic()
             for job_id, (when, _changes) in list(self._unfinished.items()):
-                if when > now or not self._mine(job_id):
+                if when > now or not self._mine(job_id) or (only and job_id != only):
                     continue
                 if not self.get_job_config(job_id).get('enabled', False):
                     self._unfinished.pop(job_id, None)
@@ -2388,6 +2472,63 @@ class RepairWorker:
         except Exception as exc:  # noqa: BLE001 - the next pass tries again
             logger.warning("Fill empty tags pass failed: %s", exc, exc_info=True)
             return None
+
+    def _maybe_rehome_releases(self, *, force: bool = False) -> Optional[dict]:
+        """The release healer at runtime: tag snapshots and tracklists keep
+        arriving while the app runs, and a release filed under the wrong
+        artist waited for a restart while Re-tag filed findings about it. Two
+        index reads when nothing changed.
+
+        On its own (once a minute) it runs only while the worker is on, asks
+        the providers of albums still waiting for one, and gives way the
+        moment a job is queued, like ``_maybe_fill_tags``. With ``force``,
+        right after a job, it asks nobody and runs to its end: that job's safe
+        fixes are applied next and must not see the findings it settles. It
+        never runs beside the start's own passes. Never raises."""
+        now = time.monotonic()
+        if getattr(self, '_rehome_next', None) is None:
+            # not in the rush of a start: the start's pass goes first
+            self._rehome_next = now + 120
+        if not force and now < self._rehome_next:
+            return None
+        self._rehome_next = now + 60
+        if self._held or self.db is None or not (force or self.enabled):
+            return None
+        from core.library2.migration_gate import local_migration_active
+
+        def stop() -> bool:
+            if self._stop_event.is_set() or self._held or local_migration_active():
+                return True
+            if force:
+                return False
+            with self._force_run_lock:
+                return bool(self._force_run_queue) or not self.enabled or self._rehome_wanted
+
+        if force:
+            self._rehome_wanted = True   # the idle pass may be asking a slow provider
+        if not _REHOME_TURN.acquire(blocking=force):
+            return None
+        self._rehome_wanted = False
+        try:
+            from core.library2.bootstrap import _rehome_track_lead_releases
+            from core.library2.release_credit import MAX_LOOKUPS
+            if local_migration_active():
+                return None
+            conn = self.db._get_connection()
+            try:
+                stats = _rehome_track_lead_releases(
+                    self.db, conn, changed_only=True, lookups=0 if force else MAX_LOOKUPS, should_stop=stop)
+            finally:
+                conn.close()
+            if stats.get('files_followed_up'):
+                self._followups_next = 0.0   # hand the files on now, not in a minute
+                _findings_put_back()
+            return stats
+        except Exception as exc:  # noqa: BLE001 - the next tick tries again
+            logger.warning("Release artist repair failed: %s", exc)
+            return None
+        finally:
+            _REHOME_TURN.release()
 
     def _maybe_queue_findings_followups(self) -> int:
         """Files a library repair changed the catalogue under (#2229), handed
@@ -2460,7 +2601,7 @@ class RepairWorker:
 
     def run_job_now(self, job_id: str, scope: Optional[dict] = None,
                     respect_enabled: bool = False, background: bool = False,
-                    then_fix_safe: bool = False) -> bool:
+                    then_fix_safe: bool = False, scheduled: bool = False) -> bool:
         """Queue a job for immediate execution by the main worker loop.
 
         Uses a thread-safe queue instead of spawning a separate thread
@@ -2523,6 +2664,8 @@ class RepairWorker:
 
         with self._force_run_lock:
             queued = job_id in self._force_run_queue
+            asked_for = queued and job_id not in self._background_runs \
+                and job_id not in getattr(self, '_scheduled_runs', ())
             merged = _merge_scope(self._force_run_scopes.get(job_id), scope, queued)
             if merged:
                 self._force_run_scopes[job_id] = merged
@@ -2532,6 +2675,13 @@ class RepairWorker:
                 self._background_runs.discard(job_id)
             elif not queued:
                 self._background_runs.add(job_id)
+            marked = getattr(self, '_scheduled_runs', None)
+            if marked is None:
+                marked = self._scheduled_runs = set()
+            if scheduled and not asked_for:
+                marked.add(job_id)
+            elif not scheduled and not background:
+                marked.discard(job_id)
             if then_fix_safe:
                 self._fix_safe_after.add(job_id)
             if job_id not in self._force_run_queue:
@@ -4687,6 +4837,15 @@ class RepairWorker:
             if native_id not in {int(a['album_id']) for a in details['albums']}:
                 raise ValueError('Finding subject is outside this review')
             action = str(details.get('_fix_action') or '')
+            if action == 'merge-proven':
+                # many at once: nobody looked at this pair, so only one the
+                # catalogue proves today, whatever the finding was filed with
+                from core.library2.catalogue_duplicates import find_catalogue_duplicates
+                now = find_catalogue_duplicates(self.db, album_ids=sorted(int(a['album_id']) for a in details['albums']))
+                if not now or not now[0]['auto_merge_eligible']:
+                    return {'success': False, 'skipped_by_design': True, 'needs_you': 'unproven_release',
+                            'error': 'Not proven to be one release. Review it on its own.'}
+                return merge_catalogue_duplicate(self.db, now[0], now[0]['recommended_album_id'], automatic=True)
             if not action.startswith('merge-'):
                 raise ValueError('Select the release group to keep in the individual review')
             keeper = int(action.removeprefix('merge-'))
@@ -7856,8 +8015,12 @@ class RepairWorker:
 
     def _fix_album_tag_inconsistency(self, entity_type, entity_id, file_path, details):
         """Files of an album that differ from the library: Re-tag's writer
-        puts the library's album tags into them. A release the library holds
-        as several albums keeps #2072's fix (``_fix_server_split_tags``)."""
+        puts the library's album tags into them. A release filed once per
+        performer is filed as one first (``_fix_folder_split``); one the
+        library holds as several albums of an artist keeps #2072's fix
+        (``_fix_server_split_tags``)."""
+        if details.get('folder_split'):
+            return self._fix_folder_split(details)
         if details.get('server_split'):
             return self._fix_server_split_tags(entity_type, entity_id, file_path, details)
         if details.get('sibling_fill'):
@@ -7886,6 +8049,53 @@ class RepairWorker:
         return {'success': True, 'action': 'normalized_tags',
                 'message': f"Wrote the library's {', '.join(fields)} into {stats['written']} file(s)"
                            + follow_note(followed)}
+
+    def _fix_folder_split(self, details):
+        """A release filed once per performer (#2072): filed under its one
+        artist in the library, then Re-tag's writer puts what the library says
+        into the files, so no later run writes the performers back. The
+        folders are Reorganize's own finding: this run moves no file."""
+        from core.library2.autolink import _adopt_release_mbid
+        from core.library2.release_artist_repair import file_under
+        from core.library2.various_artists_guard import queue_findings_followup
+        from core.repair_jobs.album_tag_consistency import RETAG_FIELDS, split_catalogue_state
+        from core.repair_jobs.follow import follow_approved, follow_note
+        values = {i.get('field'): i.get('canonical') for i in details.get('inconsistencies') or []}
+        owner = details.get('owner') or {'name': values.get('albumartist')}
+        album_ids = details.get('album_ids') or []
+        if not owner.get('name') or not album_ids:
+            return {'success': False, 'error': 'No inconsistency data in finding'}
+        conn = self.db._get_connection()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                state = split_catalogue_state(conn, album_ids)
+            except ValueError as exc:
+                # an album of the split is gone: nothing left to repair (#2624)
+                return {'success': False, 'stale': True, 'error': str(exc)}
+            if state != details.get('split_catalogue_state'):
+                return {'success': False, 'retryable': True,
+                        'error': 'Reviewed releases changed; rerun Album Tag Consistency'}
+            track_ids = file_under(conn, album_ids, owner)
+            if values.get('musicbrainz_albumid'):
+                # the release id the finding showed, where the library has none
+                for album_id in {r[0] for r in conn.execute(
+                        'SELECT DISTINCT album_id FROM lib2_tracks WHERE id IN (SELECT value FROM json_each(?))',
+                        (json.dumps(track_ids),))}:
+                    _adopt_release_mbid(conn, album_id, values['musicbrainz_albumid'])
+            queue_findings_followup(conn, track_ids, reason='release_back_under_album_artist')
+            conn.commit()
+        except ValueError as exc:
+            return {'success': False, 'retryable': True, 'error': str(exc)}
+        finally:
+            conn.rollback()
+            conn.close()
+        followed = follow_approved(self, track_ids, sorted(RETAG_FIELDS[f] for f in values if f in RETAG_FIELDS),
+                                   reorganize=False, config_manager=self._config_manager)
+        return {'success': True, 'action': 'normalized_tags',
+                'message': f"Filed under {owner['name']}, {(followed.get('tags') or {}).get('written', 0)} "
+                           f"file(s) written{follow_note(followed)}",
+                'library_v2_recompute_wanted': True}
 
     def _fix_release_id_gap(self, details):
         """An album whose tracks agree on a MusicBrainz release id that some of
@@ -7941,9 +8151,9 @@ class RepairWorker:
                            f"{(outcome.get('release_mbids') or [''])[0]}"}
 
     def _fix_server_split_tags(self, entity_type, entity_id, file_path, details):
-        """A release the library holds as several albums (#2072): the files of
-        all of them get the same album tags (the majority's), so a media
-        server shows one album. Unchanged from #2072 and the one tag write
+        """A release the library holds as several albums of one artist (#2072):
+        the files of all of them get the same album tags (the majority's), so
+        a media server shows one album. Unchanged from #2072 and the one tag write
         left outside Re-tag: the library still holds several albums, so
         Re-tag has nothing to write here. Settling it in the library (which
         release they are) is its own change."""
@@ -8466,7 +8676,7 @@ class RepairWorker:
             return {'success': True, 'action': 'nothing_to_change',
                     'message': 'The album has no files left to read'}
         done = tags_to_library.apply(
-            self.db, track_ids, profile_id=int((details or {}).get('library_owner_id') or 1))
+            self.db, track_ids, profile_id=int((details or {}).get('library_owner_id') or 1), like_retag=True)
         failed = done.get('failed') or []
         parts = []
         if done.get('albums_renamed'):
@@ -8675,6 +8885,22 @@ class RepairWorker:
             return {'result': stale_reply}
         return {'src_root': src_root, 'dst_root': dst_root}
 
+    def _fix_run_stops(self) -> bool:
+        """the bulk run this fix belongs to was stopped. a fix on its own has no run"""
+        return (threading.current_thread() is self._bulk_fix_thread
+                and (self._bulk_fix_stop_event.is_set() or bool(self.should_stop)))
+
+    def _fix_run_says(self, words: Optional[str]) -> None:
+        """what the bulk run this fix belongs to waits for. None: nothing any more"""
+        if threading.current_thread() is self._bulk_fix_thread:
+            self._bulk_fix_state['waiting'] = words
+
+    def _files_move_last(self, ids: List[int], types: Optional[Dict[int, str]] = None) -> List[int]:
+        """#2978: a run that writes tags and moves files writes all the tags first.
+        so Navidrome looks once in between, not again for every file"""
+        types = self._types_for_findings(ids) if types is None else types
+        return sorted(ids, key=lambda fid: types.get(fid) == 'path_mismatch')
+
     def _fix_path_mismatch(self, entity_type, entity_id, file_path, details):
         """Move a file from its current location to the expected template path."""
         # A `path_mismatch` names a catalogue row, so it earns the same
@@ -8722,6 +8948,21 @@ class RepairWorker:
         checked = self._path_mismatch_check(entity_id, details, src, dst)
         if checked.get('result') is not None:
             return checked['result']
+        # #2978: a file whose tags just changed and that moves too is a new song
+        # to Navidrome, without its plays: it gets to see the tags first
+        from core.library import path_moves, server_look
+        looked = server_look.before_move([src], say=self._fix_run_says, stop=self._fix_run_stops)
+        if looked is not None:
+            self._fix_run_says(None)
+            if not looked and (server_look.in_a_request() or self._fix_run_stops()):
+                return {'success': False, 'skipped_by_design': True, 'error': (
+                    "Navidrome is still reading this file's new tags. Moved now, the song would "
+                    'lose its plays and stars there. Try again in a minute.')}
+            # minutes may have passed, so today's plan is looked up again
+            path_moves.forget_plans()
+            checked = self._path_mismatch_check(entity_id, details, src, dst)
+            if checked.get('result') is not None:
+                return checked['result']
         src_root, dst_root = checked.get('src_root'), checked.get('dst_root')
 
         logger.info("Path mismatch fix: src=%s dst=%s", src, dst)
@@ -8742,6 +8983,7 @@ class RepairWorker:
                 shutil.move(tmp, dst)
             else:
                 shutil.move(src, dst)
+            server_look.moved(dst, src)
 
             # Move sidecar files (.lrc, cover art, etc.)
             src_dir = os.path.dirname(src)
@@ -9212,7 +9454,7 @@ class RepairWorker:
             if not replace_tags:
                 where_parts.append(_RETAG_HAS_A_BLANK)
             if safe_only:
-                where_parts.append(_NOT_A_NAME_ONLY_PHOTO)
+                where_parts.append(_NOT_A_GUESS)
 
             where = f"WHERE {' AND '.join(where_parts)}"
             cursor.execute(f"SELECT id FROM repair_findings {where}", params)
@@ -9244,7 +9486,7 @@ class RepairWorker:
             other_artist_skipped = 0
             needs_you: Dict[str, int] = {}
             errors = []
-            for fid in ids_to_fix:
+            for fid in self._files_move_last(ids_to_fix):
                 try:
                     result = self.fix_finding(fid, fix_action=fix_action)
                 except Exception as e:  # noqa: BLE001
@@ -9387,6 +9629,8 @@ class RepairWorker:
                 'per_type': {},
                 # the journal batch this run's file moves went into (#2829)
                 'move_batch': None,
+                # what it waits for right now, shown beside the count (#2978)
+                'waiting': None,
             }
             # the library the ids were picked from: a thread starts without it
             # and would look for every file in the shared one
@@ -9426,7 +9670,7 @@ class RepairWorker:
                 auto = sorted(self.auto_fix_types())
                 where.append(f"finding_type IN ({','.join('?' for _ in auto) or 'NULL'})")
                 params.extend(auto)
-                where.append(_NOT_A_NAME_ONLY_PHOTO)
+                where.append(_NOT_A_GUESS)
             library = _findings_library_clause()
             if library:
                 where.append(library)
@@ -9496,6 +9740,7 @@ class RepairWorker:
     def _run_bulk_fix(self, ids: List[int], fix_action: str = None):
         state = self._bulk_fix_state
         types = self._types_for_findings(ids)
+        ids = self._files_move_last(ids, types)
         # LRCLib circuit breaker (#1879): the Lyrics Filler scan stops
         # after 5 consecutive transient unknowns; a Fix All over
         # thousands of lyrics findings must do the same instead of

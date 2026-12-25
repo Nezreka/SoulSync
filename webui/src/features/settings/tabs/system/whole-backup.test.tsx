@@ -233,6 +233,77 @@ describe('everything in one file', () => {
     );
   });
 
+  it('says what happens to the in-game saves', async () => {
+    const games = {
+      name: 'games',
+      label: 'Games',
+      incoming: { size: 1024, schema_version: 24 },
+      current: null,
+    };
+    const saves = {
+      name: 'game_saves',
+      label: 'In-game saves',
+      incoming: 12,
+      current: 3,
+      note: 'They go in /data/games_saves: the folder picked in the backup (/nas) is not on this server.',
+    };
+    const upload = (plan: BundlePlan) => ({
+      id: 'up1',
+      state: 'ready' as const,
+      size: 10,
+      received: 10,
+      filename: 'b.zip',
+      stage: 'Checked',
+      done: 10,
+      total: 10,
+      error: null,
+      plan,
+    });
+    const plan = { ...PLAN, databases: [...PLAN.databases, games], saves };
+    expect(confirmText(plan)).toMatch(/games, in-game saves, profile pictures\./);
+    const state = base();
+    state.upload = upload(plan);
+    serve(state);
+    const page = render(<WholeBackup shown />);
+    expect(await screen.findByText('backup 12 files · now 3')).toBeInTheDocument();
+    // "they" are the saves: right under them, not under the pictures
+    const note = screen.getByText(/They go in \/data\/games_saves/);
+    const after = (el: HTMLElement) =>
+      note.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(after(screen.getByText('In-game saves'))).toBeFalsy();
+    expect(after(screen.getByText('Profile pictures'))).toBeTruthy();
+    expect(screen.queryByText(/The ones on this server stay/)).toBeNull();
+    page.unmount();
+
+    // one whose saves couldn't be read, and one from before games were in it
+    state.upload = upload({ ...plan, saves: null });
+    const without = render(<WholeBackup shown />);
+    expect(await screen.findByText(/The ones on this server stay as they are/)).toBeInTheDocument();
+    without.unmount();
+    state.upload = upload(PLAN);
+    render(<WholeBackup shown />);
+    expect(await screen.findByText('backup 2 files · now 1')).toBeInTheDocument();
+    expect(screen.queryByText(/in-game saves\. The ones/)).toBeNull();
+  });
+
+  it('a download says which saves are not in it', async () => {
+    const state = base();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    state.export = {
+      id: 'abc',
+      state: 'ready',
+      stage: 'Ready',
+      done: 1,
+      total: 1,
+      error: null,
+      size: 100,
+      note: "The in-game saves aren't in it: the games saves folder (/nas) can't be reached.",
+    };
+    serve(state);
+    render(<WholeBackup shown />);
+    expect(await screen.findByText(/The in-game saves aren't in it/)).toBeInTheDocument();
+  });
+
   it('nothing is put back when the answer is no', async () => {
     const state = base();
     state.upload = {

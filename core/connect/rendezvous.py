@@ -454,6 +454,7 @@ def mark_connect(app):
 CONNECT_MAX_WORKERS = 32
 CONNECT_MAX_INFLIGHT = 64
 CONNECT_SOCKET_TIMEOUT = 30.0
+CONNECT_HANDSHAKE_TIMEOUT = 10.0
 
 
 def _connect_max_workers() -> int:
@@ -473,6 +474,8 @@ def _make_connect_https_server(host: str, port: int, wsgi_app, ssl_context: ssl.
     from concurrent.futures import ThreadPoolExecutor
     from werkzeug.serving import ThreadedWSGIServer
 
+    from core.closing_handler import PatientRequestHandler
+
     max_workers = _connect_max_workers()
     max_inflight = max(max_workers, CONNECT_MAX_INFLIGHT)
 
@@ -485,6 +488,28 @@ def _make_connect_https_server(host: str, port: int, wsgi_app, ssl_context: ssl.
             self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ConnectHttps")
             self._inflight = threading.BoundedSemaphore(max_inflight)
             super().__init__(*args, **kwargs)
+            if isinstance(self.socket, ssl.SSLSocket):
+                # in the worker, not in accept(): see shake_hands
+                self.socket.do_handshake_on_connect = False
+
+        def shake_hands(self, request, client_address) -> bool:
+            """The TLS handshake, on the thread that serves the connection.
+            accept() did it for all of them, and one client that connected and
+            said nothing kept everybody else waiting. It also clears what the
+            last client left behind: OpenSSL keeps its errors per thread, the
+            threads here serve many clients, and Python forgot to clear the
+            one of a client that hung up (gh-158313, never fixed in 3.11). The
+            next phone on that thread was cut off for it."""
+            if not isinstance(request, ssl.SSLSocket):
+                return True
+            try:
+                request.settimeout(CONNECT_HANDSHAKE_TIMEOUT)
+                request.do_handshake()
+                request.settimeout(CONNECT_SOCKET_TIMEOUT)
+            except OSError as exc:  # gone, silent, or not tls at all
+                log.debug("connect https: no handshake with %s: %s", client_address[0], exc)
+                return False
+            return True
 
         def process_request(self, request, client_address):
             if not self._inflight.acquire(blocking=False):
@@ -499,7 +524,10 @@ def _make_connect_https_server(host: str, port: int, wsgi_app, ssl_context: ssl.
 
             def _run():
                 try:
-                    self.process_request_thread(request, client_address)
+                    if self.shake_hands(request, client_address):
+                        self.process_request_thread(request, client_address)
+                    else:
+                        self.shutdown_request(request)
                 finally:
                     self._inflight.release()
 
@@ -515,7 +543,7 @@ def _make_connect_https_server(host: str, port: int, wsgi_app, ssl_context: ssl.
             finally:
                 self._pool.shutdown(wait=False, cancel_futures=True)
 
-    return _BoundedConnectHTTPSServer(host, port, wsgi_app, ssl_context=ssl_context)
+    return _BoundedConnectHTTPSServer(host, port, wsgi_app, handler=PatientRequestHandler, ssl_context=ssl_context)
 
 
 def _start_https_listener(app, store: CertificateStore, host: str, port: int) -> None:

@@ -389,8 +389,8 @@ def album_matches(current: Rules, *, artist: Any = "", album: Any = "",
                     break
         if flagged is True:
             return True, "holiday"
-        if flagged is None and H.album_says_holiday(album_text, genres, artist=artist,
-                                                    artist_genres=main):
+        # the album's own genres, not the artist's (core/holiday_music.py)
+        if flagged is None and H.album_says_holiday(album_text, genres, artist=artist):
             return True, "holiday"
     if current.genres:
         if current.roll_up:
@@ -1446,7 +1446,7 @@ def moving_root(context: Dict[str, Any], database: Any = None) -> Optional[str]:
 
 def move_owned(apply: bool = False, database: Any = None,
                album_ids: Optional[Iterable[int]] = None, library: Any = None,
-               progress: Any = None) -> Dict[str, Any]:
+               progress: Any = None, say: Any = None) -> Dict[str, Any]:
     """preview (default) or move the owned albums ``library`` (an id, the
     secondary library by default) matches. a move needs the ``album_ids``
     a preview showed, and refuses (NotPreviewed) when any of them is not
@@ -1455,7 +1455,7 @@ def move_owned(apply: bool = False, database: Any = None,
     audiobook route's move (core/audiobook_routing.py). nothing is
     overwritten or deleted, except artist folders the move left empty. a
     media server scan is asked for after. ``progress(done, total)`` is
-    called after each album"""
+    called after each album, ``say(words)`` when it waits before the first"""
     plan = plan_move(database, library)
     result: Dict[str, Any] = {**plan, "applied": bool(apply), "moved": 0, "skipped": 0,
                               "failed": 0}
@@ -1471,6 +1471,11 @@ def move_owned(apply: bool = False, database: Any = None,
     result["skipped"] = len(plan.get("items", [])) - len(todo)
     result["left"] = 0
     result["pending"] = 0
+    if apply:
+        # #2978: Navidrome sees tags that just changed before the albums move
+        from core.library import server_look
+        server_look.before_move([f for item in todo for f in server_look.files_under(item["src"])],
+                                say=say)
     for done, item in enumerate(todo, 1):
         if not apply:
             continue
@@ -1483,6 +1488,8 @@ def move_owned(apply: bool = False, database: Any = None,
                                          album_id=album_id, library_root=plan["folder"])
             item["action"] = "moved"
             result["moved"] += 1
+            for path in server_look.files_under(item["dst"]):
+                server_look.moved(path)
             # the album is in its new folder now: a decision cached for it
             # (None, "already in the main library") must not send a missing
             # track or an upgrade back to the old one for the rest of the job
@@ -1560,18 +1567,24 @@ def start_move_job(album_ids: Iterable[int], library: Any = None, database: Any 
             raise RuntimeError("a move is already running")
         _job.clear()
         _job.update(id=f"{int(time.time() * 1000)}", library=plan.get("id"),
-                    name=plan.get("name"), state="running", done=0, total=len(ids), result=None)
+                    name=plan.get("name"), state="running", done=0, total=len(ids), waiting=None,
+                    result=None)
         job_id = _job["id"]
 
     def step(done: int, total: int) -> None:
         with _job_lock:
             if _job.get("id") == job_id:
-                _job.update(done=done, total=total)
+                _job.update(done=done, total=total, waiting=None)
+
+    def say(words: str) -> None:
+        with _job_lock:
+            if _job.get("id") == job_id:
+                _job.update(waiting=words)
 
     def run() -> None:
         try:
             result = move_owned(apply=True, database=database, album_ids=ids,
-                                library=library, progress=step)
+                                library=library, progress=step, say=say)
             state = "done"
         except Exception as exc:  # noqa: BLE001 - said on the job, never lost
             result, state = {"error": str(exc)}, "failed"

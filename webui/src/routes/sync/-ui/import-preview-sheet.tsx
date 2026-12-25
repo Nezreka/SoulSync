@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useAccessibleModal } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import { formatDuration } from '../-sync.core';
 import styles from './import-preview-sheet.module.css';
@@ -21,7 +22,9 @@ export interface PreviewTrack {
   durationMs: number | null;
 }
 
-const UNTITLED = 'Untitled';
+function untitled(): string {
+  return i18nT('sync.import.untitled', { defaultValue: 'Untitled' });
+}
 
 /** one row from whatever shape a source's tracks come in */
 export function previewTrack(raw: unknown): PreviewTrack {
@@ -34,7 +37,7 @@ export function previewTrack(raw: unknown): PreviewTrack {
     : text(t.artists);
   const duration = Number(t.duration_ms);
   return {
-    name: text(t.track_name) || text(t.name) || text(t.title) || UNTITLED,
+    name: text(t.track_name) || text(t.name) || text(t.title) || untitled(),
     artist: text(t.artist_name) || artists || text(t.artist),
     album: text(t.album_name) || named(t.album),
     durationMs: Number.isFinite(duration) && duration > 0 ? duration : null,
@@ -64,12 +67,15 @@ function PlayCell({
   track: PreviewTrack;
   heard: ReturnType<typeof useSongPreview>;
 }) {
+  const { t } = useTranslation();
   // nothing to look it up by
-  if (!track.artist || track.name === UNTITLED)
+  if (!track.artist || track.name === untitled())
     return <span className={styles.num}>{index + 1}</span>;
   const finding = heard.finding === index;
   const sounding = heard.on === index && heard.playing;
-  const label = `${sounding ? 'Pause' : 'Play'} ${track.name}`;
+  const label = sounding
+    ? t('sync.import.pauseTrack', { defaultValue: 'Pause {{title}}', title: track.name })
+    : t('sync.import.playTrack', { defaultValue: 'Play {{title}}', title: track.name });
   return (
     <span className={styles.num}>
       <span className={styles.numText} aria-hidden="true">
@@ -83,7 +89,7 @@ function PlayCell({
         disabled={heard.finding !== null}
         aria-busy={finding || undefined}
         aria-label={label}
-        title={finding ? 'Looking for it…' : label}
+        title={finding ? t('sync.import.lookingForIt', { defaultValue: 'Looking for it…' }) : label}
         onClick={() => void heard.press(index, track)}
       >
         {finding ? (
@@ -109,6 +115,7 @@ export function ImportPreviewSheet({
   preferCopy = false,
   onClose,
 }: ImportPreviewSheetProps) {
+  const { t } = useTranslation();
   const [tracks, setTracks] = useState<PreviewTrack[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const close = useCallback(() => onClose(), [onClose]);
@@ -123,7 +130,14 @@ export function ImportPreviewSheet({
       .current()
       .then((rows) => alive && setTracks(rows))
       .catch((err: unknown) => {
-        if (alive) setError(err instanceof Error ? err.message : "Couldn't load the songs");
+        if (alive)
+          setError(
+            err instanceof Error
+              ? err.message
+              : i18nT('sync.import.couldntLoadSongs', {
+                  defaultValue: "Couldn't load the songs",
+                }),
+          );
       });
     return () => {
       alive = false;
@@ -154,9 +168,22 @@ export function ImportPreviewSheet({
           </span>
           <div className={styles.titles}>
             <h3 id="import-preview-title">{name}</h3>
-            <p>{tracks ? `${tracks.length} ${tracks.length === 1 ? 'song' : 'songs'}` : meta}</p>
+            <p>
+              {tracks
+                ? t('sync.import.songCount', {
+                    count: tracks.length,
+                    defaultValue_one: '{{count}} song',
+                    defaultValue_other: '{{count}} songs',
+                  })
+                : meta}
+            </p>
           </div>
-          <button type="button" className={styles.close} aria-label="Close" onClick={close}>
+          <button
+            type="button"
+            className={styles.close}
+            aria-label={t('sync.import.close', { defaultValue: 'Close' })}
+            onClick={close}
+          >
             &times;
           </button>
         </header>
@@ -167,23 +194,25 @@ export function ImportPreviewSheet({
           ) : tracks === null ? (
             <p className={styles.state}>
               <span className={styles.spinner} aria-hidden="true" />
-              Loading the songs…
+              {t('sync.import.loadingSongs', { defaultValue: 'Loading the songs…' })}
             </p>
           ) : tracks.length === 0 ? (
-            <p className={styles.state}>This playlist is empty.</p>
+            <p className={styles.state}>
+              {t('sync.import.playlistEmpty', { defaultValue: 'This playlist is empty.' })}
+            </p>
           ) : (
             <ol className={styles.list}>
-              {tracks.map((t, i) => (
+              {tracks.map((track, i) => (
                 <li key={i} className={styles.row} data-on={heard.on === i || undefined}>
-                  <PlayCell index={i} track={t} heard={heard} />
+                  <PlayCell index={i} track={track} heard={heard} />
                   <span className={styles.track}>
-                    <span className={styles.trackName}>{t.name}</span>
+                    <span className={styles.trackName}>{track.name}</span>
                     <span className={styles.trackSub}>
-                      {[t.artist, t.album].filter(Boolean).join(' · ')}
+                      {[track.artist, track.album].filter(Boolean).join(' · ')}
                     </span>
                   </span>
                   <span className={styles.time}>
-                    {t.durationMs ? formatDuration(t.durationMs) : ''}
+                    {track.durationMs ? formatDuration(track.durationMs) : ''}
                   </span>
                 </li>
               ))}
@@ -196,25 +225,32 @@ export function ImportPreviewSheet({
             <button
               type="button"
               className={preferCopy ? styles.primary : styles.secondary}
-              title="Your own copy in My Playlists. It won't refresh from the source, so it's yours to edit."
+              title={t('sync.import.ownCopyTitle', {
+                defaultValue:
+                  "Your own copy in My Playlists. It won't refresh from the source, so it's yours to edit.",
+              })}
               onClick={() => {
                 onCopy();
                 onClose();
               }}
             >
-              Add to My Playlists
+              {t('sync.import.addToMyPlaylistsBtn', { defaultValue: 'Add to My Playlists' })}
             </button>
           ) : null}
           <button
             type="button"
             className={onCopy && preferCopy ? styles.secondary : styles.primary}
-            title="Under Mirrored. It follows its source."
+            title={t('sync.import.mirroredTitle', {
+              defaultValue: 'Under Mirrored. It follows its source.',
+            })}
             onClick={() => {
               onImport();
               onClose();
             }}
           >
-            {onCopy ? 'Import as a mirror' : 'Import'}
+            {onCopy
+              ? t('sync.import.importAsMirror', { defaultValue: 'Import as a mirror' })
+              : t('sync.import.import', { defaultValue: 'Import' })}
           </button>
         </footer>
       </div>

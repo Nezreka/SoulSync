@@ -198,7 +198,7 @@ def _env_mb(name: str, default: int) -> int:
 # grew it to, forever, and every reader maps that index.
 DB_JOURNAL_SIZE_LIMIT_MB = _env_mb("SOULSYNC_DB_WAL_LIMIT_MB", 64)
 # page cache per connection. sqlite's default is 2 MB; a big library's indexes
-# don't fit. kept modest: the pool holds up to 16 idle connections on a NAS
+# don't fit. kept modest: the pool keeps up to 8 of these idle, on a NAS too
 DB_CACHE_MB = _env_mb("SOULSYNC_DB_CACHE_MB", 8)
 # memory-mapped reads, off unless asked: some docker/NAS volumes (network
 # shares, some fuse mounts) don't map safely
@@ -13293,6 +13293,30 @@ class MusicDatabase:
             logger.error(f"Error counting album tracks for {server_source}: {e}")
             return {}
 
+    def server_track_ids_not_held(self, server_ids, server_source: str) -> set:
+        """the ones of these server song ids no song of the library carries.
+
+        track_exists_by_server for a whole listing. a failed read raises: "I
+        couldn't look" must not read as "they are all known"."""
+        wanted = sorted({str(i) for i in server_ids or () if i is not None and str(i).strip()})
+        held: set = set()
+        if not wanted:
+            return held
+        conn = self._get_connection()
+        try:
+            for start in range(0, len(wanted), self._SCOPE_CHUNK):
+                chunk = wanted[start:start + self._SCOPE_CHUNK]
+                marks = ",".join("?" * len(chunk))
+                held.update(str(row[0]) for row in conn.execute(
+                    "SELECT server_id FROM lib2_media_server_mappings "
+                    f"WHERE server_source=? AND entity_type='track' AND server_id IN ({marks}) "
+                    "UNION SELECT server_id FROM lib2_tracks "
+                    f"WHERE server_source=? AND server_id IN ({marks})",
+                    [server_source, *chunk, server_source, *chunk]))
+        finally:
+            conn.close()
+        return set(wanted) - held
+
     def track_exists_by_server(self, track_id, server_source: str) -> bool:
         """Check if a track exists in the database by ID and server source"""
         try:
@@ -19892,6 +19916,73 @@ class MusicDatabase:
         except Exception as e:
             logger.error(f"Error clearing wishlist: {e}")
             return False
+
+    def queued_wishlist_twin(self, track_data: Dict[str, Any], profile_id: int = 1):
+        """The queued row the cycle's duplicate sweep (remove_wishlist_duplicates)
+        would keep in place of ``track_data``: same song, first artist and album
+        name under another track id. None when there is none, when duplicates
+        are off (the add itself refuses those) or for an exact SoundCloud id.
+
+        A caller that asks for the same track every run checks this first: a
+        row added next to its twin is deleted by the next sweep and asked for
+        again by the next run, every hour."""
+        try:
+            from core.settings import config_manager
+            from core.wishlist.identity import wishlist_key_from_payload
+            from core.wishlist.soundcloud_exact import is_exact_id
+            if not config_manager.get('wishlist.allow_duplicate_tracks', True):
+                return None
+            if not isinstance(track_data, dict) or is_exact_id(str(track_data.get('id') or '')):
+                return None
+            key = _wishlist_duplicate_key(json.dumps(track_data), True)
+            if key is None:
+                return None
+            # the row this payload would refresh in place is no twin
+            own = wishlist_key_from_payload(track_data, allow_duplicates=True) \
+                or str(track_data.get('id') or '')
+            with self._get_connection() as conn:
+                ids = self._queued_names(conn, profile_id).get(hash(key), ())
+                rows = [conn.execute("SELECT id, spotify_track_id, spotify_data, date_added "
+                                     "FROM wishlist_tracks WHERE id = ?", (row_id,)).fetchone()
+                        for row_id in tuple(ids)]
+            twins = [row for row in rows if row is not None
+                     and str(row['spotify_track_id'] or '') != own
+                     and _wishlist_duplicate_key(row['spotify_data'], True) == key]
+            # the sweep keeps the oldest
+            return dict(min(twins, key=lambda row: (str(row['date_added'] or ''), row['id']))) if twins else None
+        except Exception as e:  # noqa: BLE001 - unknown: the add goes ahead as before
+            logger.debug("Wishlist twin check skipped: %s", e)
+            return None
+
+    # one read of the queued songs' names serves the twin check this long
+    _QUEUED_NAMES_SECONDS = 600
+    _queued_names_lock = threading.Lock()
+
+    def _queued_names(self, conn, profile_id: int) -> Dict[int, List[int]]:
+        """{hash of (song, first artist, album): [row ids]} of a profile's
+        wishlist, the names folded the way the sweep folds them.
+
+        A scheduled run asks about hundreds of songs in a row. Reading the
+        whole wishlist for each took a quarter second a song at 13,600 rows,
+        and a click on the wishlist waits on the same queue. So it is read
+        once, and after that only the rows added since. A row that went or
+        changed meanwhile stays in here: a hit is checked against its row."""
+        from core.wishlist.soundcloud_exact import is_exact_id
+        with self._queued_names_lock:
+            books = self.__dict__.setdefault('_queued_names_kept', {})
+            now = time.monotonic()
+            book = books.get(profile_id)
+            if book is None or now - book['since'] > self._QUEUED_NAMES_SECONDS:
+                book = books[profile_id] = {'since': now, 'last_id': 0, 'ids': {}}
+            for row_id, track_id, data in conn.execute(
+                    "SELECT id, spotify_track_id, spotify_data FROM wishlist_tracks "
+                    "WHERE profile_id = ? AND id > ? ORDER BY id", (profile_id, book['last_id'])):
+                book['last_id'] = row_id
+                # an exact soundcloud upload is only a duplicate of itself
+                key = None if is_exact_id(track_id) else _wishlist_duplicate_key(data, True)
+                if key is not None:
+                    book['ids'].setdefault(hash(key), []).append(row_id)
+            return book['ids']
 
     def remove_wishlist_duplicates(self, profile_id: int = 1) -> int:
         """Remove duplicate tracks from wishlist.
@@ -27709,7 +27800,7 @@ class MusicDatabase:
             if entity_type == "tracks":
                 from core.library2.sql_util import owned_sql, owner_clause
                 from core.library2.track_files import primary_order
-                owned = owned_sql('track', 'e')
+                owned = owned_sql('track', 'e', one_by_one=True)
                 # the newest ids first, then the projection for just those.
                 # ORDER BY COALESCE(added_at, updated_at) matched no index, so
                 # every owned track got its file subquery and was sorted: 6 s

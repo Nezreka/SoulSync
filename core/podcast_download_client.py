@@ -51,6 +51,10 @@ _DEFAULT_TIMEOUT = 30
 # Illegal filename characters on Windows (superset of POSIX restrictions).
 _ILLEGAL_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
+# Linux allows 255 BYTES per name, not characters. The rest is room for the
+# collision counter, the extension and sidecar suffixes like "-thumb.jpeg".
+_NAME_MAX_BYTES = 230
+
 # MIME type -> file extension for common podcast formats.
 _MIME_TO_EXT: Dict[str, str] = {
     "audio/mpeg":     ".mp3",
@@ -97,7 +101,10 @@ def sanitize_filename(name: str) -> str:
     if not name:
         return "podcast_episode"
     # OS path-length safety: leave room for directory path + counter + extension.
-    return name[:180]
+    # The byte limit is what counts for Korean, Japanese or Cyrillic titles: 180
+    # Korean characters are 540 bytes. "ignore" drops a character cut in half.
+    name = name[:180].encode("utf-8")[:_NAME_MAX_BYTES].decode("utf-8", "ignore")
+    return name.rstrip("_. ")
 
 
 def detect_extension(url: str, mime_type: str = "") -> str:
@@ -202,6 +209,8 @@ def render_podcast_path_template(
     effective_template = template or "$show/Season $season/$title"
     result = effective_template
     for var_name, val in var_map:
+        # only the template's own slashes make folders: "Remembering 9/11" is one name
+        val = re.sub(r"[/\\]", "_", val)
         result = result.replace("${" + var_name + "}", val)
         result = result.replace("$" + var_name, val)
 

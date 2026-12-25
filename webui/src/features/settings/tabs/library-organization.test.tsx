@@ -156,6 +156,16 @@ describe('the rules', () => {
     ]);
   });
 
+  it('an album or a single may be named by its whole release date with $date (#3001)', () => {
+    const errors = (key: string, value: string) =>
+      templateErrors({ file_organization: { templates: { [key]: value } } });
+    expect(errors('album_path', '$albumartist/($date) $album/$track - $title')).toEqual([]);
+    expect(errors('single_path', '$albumartist/${date} $title')).toEqual([]);
+    expect(errors('album_path', '$albumartist/$Date $album/$title')).toEqual([
+      'Variable "$Date" should be lowercase: "$date"',
+    ]);
+  });
+
   it('the playlist file naming rule: a file name with $title, empty is off', () => {
     const err = (playlist_item: string) =>
       playlistItemError({ file_organization: { templates: { playlist_item } } });

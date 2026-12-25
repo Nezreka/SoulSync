@@ -58,6 +58,12 @@ interface CompanionList {
 
 const toast = (message: string, type = 'info') => window.showToast?.(message, type);
 
+const Empty = ({ children }: { children: string }) => (
+  <div className={s.cardPad}>
+    <p className={s.listEmpty}>{children}</p>
+  </div>
+);
+
 /** "music_library.db.backup_20261125_043000" -> "25 Nov 2026, 04:30" */
 export function stampOf(filename: string): string {
   const m = /(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})$/.exec(filename);
@@ -599,7 +605,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
             </Row>
           ))
         ) : (
-          <div className={s.listEmpty}>No backups yet.</div>
+          <Empty>No backups yet.</Empty>
         )}
       </Card>
 
@@ -622,9 +628,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
               </Row>
             ))
           ) : (
-            <div className={s.listEmpty}>
-              No backups yet. The next music backup makes the first one.
-            </div>
+            <Empty>No backups yet. The next music backup makes the first one.</Empty>
           )}
         </Card>
       ))}
@@ -666,7 +670,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
             </Row>
           ))
         ) : (
-          <div className={s.listEmpty}>No backups yet.</div>
+          <Empty>No backups yet.</Empty>
         )}
       </Card>
 
@@ -702,9 +706,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
             </a>
           </Row>
         ) : (
-          <div className={s.listEmpty}>
-            There is no key yet. It is made the first time a credential is saved.
-          </div>
+          <Empty>There is no key yet. It is made the first time a credential is saved.</Empty>
         )}
         <Note info>
           Treat it like a password: anyone with the key and a backup can read the credentials in it.

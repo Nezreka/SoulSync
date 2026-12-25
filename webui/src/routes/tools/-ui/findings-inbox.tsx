@@ -59,6 +59,8 @@ export interface FindingsInboxProps {
   onSetAutoFix?: (findingType: string, on: boolean) => void;
   /** True while a background bulk run owns the fix buttons. */
   busy: boolean;
+  /** Nothing has arrived yet: no groups says nothing about the library then. */
+  loading?: boolean;
   /** The scoped finding list, rendered under the type that is open. */
   children?: ReactNode;
 }
@@ -106,6 +108,7 @@ export function FindingsInbox({
   onReopenGroup,
   onSetAutoFix,
   busy,
+  loading = false,
   children,
 }: FindingsInboxProps) {
   const media = useToolsMedia();
@@ -113,6 +116,14 @@ export function FindingsInbox({
   const ordered = sortInboxGroups(groups, (findingType) =>
     Boolean(typeInfo(findingType)?.destructive),
   );
+
+  if (loading && ordered.length === 0) {
+    return (
+      <div className="repair-loading" role="status">
+        Loading findings…
+      </div>
+    );
+  }
 
   if (ordered.length === 0) {
     return (

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import type { Candidate } from '@/features/collection-move/move-job';
 
 import { many, MovePanel } from '@/features/collection-move/move-panel';
-import { copyText } from '@/platform/copy-text';
+import { putOnClipboard } from '@/platform/copy-text';
 
 import type { PlexCollection, Report } from './analysis';
 
@@ -67,7 +67,7 @@ function KometaFiles({
             For Kometa’s own packs, add these lines to the same packs in <b>config.yml</b>:
           </p>
           <pre className={styles.yaml}>{yaml}</pre>
-          <button type="button" onClick={() => void copyText(yaml).then(setCopied)}>
+          <button type="button" onClick={() => void putOnClipboard(yaml).then(setCopied)}>
             {copied ? 'Copied' : 'Copy the lines'}
           </button>
         </>

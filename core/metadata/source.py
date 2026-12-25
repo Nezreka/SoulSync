@@ -407,6 +407,13 @@ def _length_ms(audio) -> Optional[int]:
     return None
 
 
+def _file_probe(pp: dict, audio_file) -> tuple:
+    """``_audio_file_probes``, read once however many sources ask for it"""
+    if "_file_probe" not in pp:
+        pp["_file_probe"] = _audio_file_probes(audio_file)
+    return pp["_file_probe"]
+
+
 def _audio_file_probes(audio_file):
     """(isrc, duration_ms) for the MusicBrainz pass from ONE parse.
 
@@ -597,7 +604,7 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
     track_isrc = None
     file_duration_ms = None
     if not pinned_release:
-        file_isrc, file_duration_ms = _audio_file_probes(audio_file)
+        file_isrc, file_duration_ms = _file_probe(pp, audio_file)
         track_isrc = (
             file_isrc
             or metadata.get("isrc")
@@ -852,6 +859,7 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
     if not pp["mb_genres"] and pp.get("artist_mbid"):
         artist_detail = _cached_mb_artist_details(mb_service, pp["artist_mbid"])
         if artist_detail:
+            pp["mb_genres_from_artist"] = True
             pp["mb_genres"] = [
                 g["name"] for g in sorted(
                     artist_detail.get("genres", []), key=lambda x: x.get("count", 0), reverse=True,
@@ -1168,7 +1176,33 @@ def _process_audiodb_source(pp: dict, metadata: dict, cfg, runtime, track_title:
         pp["audiodb_genre"] = adb_result.get("strGenre") or None
 
 
-def _process_tidal_source(pp: dict, metadata: dict, cfg, runtime, track_title: str, artist_name: str) -> None:
+def _own_song(pp: dict, metadata: dict, label: str, track_title: str, artist_name: str, audio_file,
+              search, by_isrc=None) -> Optional[dict]:
+    """What a service has for this song, None when it has nothing of it.
+
+    A search answers with whatever is called the same, its best title first:
+    another artist's song one time in three, and that one's isrc and copyright
+    went into the file (#2974). ``search`` gets an artist and a title,
+    ``by_isrc`` an isrc."""
+    from core.library2.ours import Ours
+    from core.library2.whose import real_names
+    names = real_names((artist_name, metadata.get("artist")))
+    if not names:
+        return None
+    isrc, length = _file_probe(pp, audio_file)
+    codes = [code for code in (isrc, metadata.get("isrc")) if code]
+    ours = Ours.named(label.lower(), names, codes=codes, length=length)
+
+    def pick(answer):
+        return ours.pick(track_title, answer, lambda title: _names_match(title, track_title))
+
+    code = next(iter(codes), pp.get("isrc"))
+    found = pick(_call_source_lookup(f"{label} track by isrc", by_isrc, str(code))) if by_isrc and code else None
+    return found or pick(_call_source_lookup(f"{label} track", search, names[0], track_title))
+
+
+def _process_tidal_source(pp: dict, metadata: dict, cfg, runtime, track_title: str, artist_name: str,
+                          audio_file=None) -> None:
     if cfg.get("tidal.embed_tags", True) is False:
         return
     if not track_title or not artist_name:
@@ -1177,36 +1211,28 @@ def _process_tidal_source(pp: dict, metadata: dict, cfg, runtime, track_title: s
     tidal_client = getattr(runtime, "tidal_client", None)
     if not (tidal_client and tidal_client.is_authenticated()):
         return
-    td_result = _call_source_lookup("Tidal track", tidal_client.search_track, artist_name, track_title)
-    if td_result and _names_match(td_result.get("title", ""), track_title):
-        td_track_id = td_result.get("id")
-        if td_track_id:
-            pp["id_tags"]["TIDAL_TRACK_ID"] = str(td_track_id)
-        td_artist = td_result.get("artist", {})
-        if isinstance(td_artist, dict) and td_artist.get("id"):
-            pp["id_tags"]["TIDAL_ARTIST_ID"] = str(td_artist["id"])
-            _note_id_tag_name(pp, "TIDAL_ARTIST_ID", td_artist.get("name"))
-        if td_track_id:
-            td_details = _call_source_lookup("Tidal track details", tidal_client.get_track, str(td_track_id))
-            if td_details:
-                pp["tidal_isrc"] = td_details.get("isrc")
-                td_bpm = td_details.get("bpm")
-                if td_bpm and td_bpm > 0:
-                    pp["tidal_bpm"] = td_bpm
-                td_copyright = td_details.get("copyright")
-                if isinstance(td_copyright, dict):
-                    td_copyright = td_copyright.get("text", td_copyright.get("name", ""))
-                pp["tidal_copyright"] = td_copyright or None
-        if not pp["release_year"]:
-            td_album = td_result.get("album", {})
-            td_release = ""
-            if isinstance(td_album, dict):
-                td_release = str(td_album.get("release_date", "") or td_album.get("releaseDate", "") or "")
-            if len(td_release) >= 4 and td_release[:4].isdigit():
-                pp["release_year"] = td_release[:4]
+    song = _own_song(pp, metadata, "Tidal", track_title, artist_name, audio_file,
+                     tidal_client.find_tracks, tidal_client.tracks_by_isrc)
+    if not song:
+        return
+    pp["id_tags"]["TIDAL_TRACK_ID"] = str(song["id"])
+    artists = [(artist["id"], artist["name"]) for artist in song.get("artists") or []]
+    if artists:
+        pp["id_tags"]["TIDAL_ARTIST_ID"] = artists[0][0]
+        _note_id_tag_name(pp, "TIDAL_ARTIST_ID", artists[0][1])
+        pp.setdefault("id_tag_choices", {})["TIDAL_ARTIST_ID"] = artists
+    pp["tidal_isrc"] = song.get("isrc")
+    td_bpm = song.get("bpm")
+    if td_bpm and td_bpm > 0:
+        pp["tidal_bpm"] = td_bpm
+    td_copyright = song.get("copyright")
+    if isinstance(td_copyright, dict):
+        td_copyright = td_copyright.get("text", td_copyright.get("name", ""))
+    pp["tidal_copyright"] = td_copyright or None
 
 
-def _process_hifi_source(pp: dict, metadata: dict, cfg, runtime, track_title: str, artist_name: str) -> None:
+def _process_hifi_source(pp: dict, metadata: dict, cfg, runtime, track_title: str, artist_name: str,
+                         audio_file=None) -> None:
     if cfg.get("hifi.embed_tags", True) is False:
         return
     if not track_title or not artist_name:
@@ -1215,40 +1241,41 @@ def _process_hifi_source(pp: dict, metadata: dict, cfg, runtime, track_title: st
     hifi_client = getattr(runtime, "hifi_client", None)
     if not hifi_client:
         return
-    hifi_results = _call_source_lookup("HiFi track", hifi_client.search_tracks, track_title, artist_name)
-    if hifi_results and len(hifi_results) > 0:
-        hifi_track = hifi_results[0]
-        if _names_match(hifi_track.get("title", ""), track_title):
-            hifi_track_id = hifi_track.get("id")
-            if hifi_track_id:
-                pp["id_tags"]["HIFI_TRACK_ID"] = str(hifi_track_id)
-            hifi_artist_id = hifi_track.get("artist_id")
-            if hifi_artist_id:
-                pp["id_tags"]["HIFI_ARTIST_ID"] = str(hifi_artist_id)
-                _note_id_tag_name(pp, "HIFI_ARTIST_ID", hifi_track.get("artist"))
-            if hifi_track_id:
-                hifi_details = _call_source_lookup("HiFi track details", hifi_client.get_track_info, hifi_track_id)
-                if hifi_details:
-                    hifi_isrc = hifi_details.get("isrc")
-                    if hifi_isrc:
-                        pp["hifi_isrc"] = hifi_isrc
-                    hifi_bpm = hifi_details.get("bpm")
-                    if hifi_bpm and hifi_bpm > 0:
-                        pp["hifi_bpm"] = hifi_bpm
-                    hifi_copyright = hifi_details.get("copyright")
-                    if hifi_copyright:
-                        pp["hifi_copyright"] = hifi_copyright
-            if not pp["release_year"]:
-                hifi_album_id = hifi_track.get("album_id")
-                if hifi_album_id:
-                    hifi_album = _call_source_lookup("HiFi album", hifi_client.get_album, hifi_album_id)
-                    if hifi_album:
-                        hifi_release = str(hifi_album.get("release_date", "") or "")
-                        if len(hifi_release) >= 4 and hifi_release[:4].isdigit():
-                            pp["release_year"] = hifi_release[:4]
+    hifi_track = _own_song(pp, metadata, "HiFi", track_title, artist_name, audio_file,
+                           lambda artist, title: hifi_client.search_tracks(title, artist))
+    if not hifi_track:
+        return
+    hifi_track_id = hifi_track.get("id")
+    if hifi_track_id:
+        pp["id_tags"]["HIFI_TRACK_ID"] = str(hifi_track_id)
+    hifi_artist_id = hifi_track.get("artist_id")
+    if hifi_artist_id:
+        pp["id_tags"]["HIFI_ARTIST_ID"] = str(hifi_artist_id)
+        _note_id_tag_name(pp, "HIFI_ARTIST_ID", hifi_track.get("artist"))
+    if hifi_track_id:
+        hifi_details = _call_source_lookup("HiFi track details", hifi_client.get_track_info, hifi_track_id)
+        if hifi_details:
+            hifi_isrc = hifi_details.get("isrc")
+            if hifi_isrc:
+                pp["hifi_isrc"] = hifi_isrc
+            hifi_bpm = hifi_details.get("bpm")
+            if hifi_bpm and hifi_bpm > 0:
+                pp["hifi_bpm"] = hifi_bpm
+            hifi_copyright = hifi_details.get("copyright")
+            if hifi_copyright:
+                pp["hifi_copyright"] = hifi_copyright
+    if not pp["release_year"]:
+        hifi_album_id = hifi_track.get("album_id")
+        if hifi_album_id:
+            hifi_album = _call_source_lookup("HiFi album", hifi_client.get_album, hifi_album_id)
+            if hifi_album:
+                hifi_release = str(hifi_album.get("release_date", "") or "")
+                if len(hifi_release) >= 4 and hifi_release[:4].isdigit():
+                    pp["release_year"] = hifi_release[:4]
 
 
-def _process_qobuz_source(pp: dict, metadata: dict, cfg, runtime, track_title: str, artist_name: str) -> None:
+def _process_qobuz_source(pp: dict, metadata: dict, cfg, runtime, track_title: str, artist_name: str,
+                          audio_file=None) -> None:
     if cfg.get("qobuz.embed_tags", True) is False:
         return
     if not track_title or not artist_name:
@@ -1258,44 +1285,43 @@ def _process_qobuz_source(pp: dict, metadata: dict, cfg, runtime, track_title: s
     qz_client = qobuz_worker.client if qobuz_worker else None
     if not (qz_client and qz_client.is_authenticated()):
         return
-    qz_result = _call_source_lookup("Qobuz track", qz_client.search_track, artist_name, track_title)
-    if qz_result:
-        qz_performer = qz_result.get("performer") or {}
-        if not isinstance(qz_performer, dict):
-            qz_performer = {}
-        qz_artist_name = qz_performer.get("name", "")
-        if _names_match(qz_result.get("title", ""), track_title) and _names_match(qz_artist_name, artist_name):
-            qz_track_id = qz_result.get("id")
-            if qz_track_id:
-                pp["id_tags"]["QOBUZ_TRACK_ID"] = str(qz_track_id)
-            if qz_performer.get("id"):
-                pp["id_tags"]["QOBUZ_ARTIST_ID"] = str(qz_performer["id"])
-                _note_id_tag_name(pp, "QOBUZ_ARTIST_ID", qz_artist_name)
-            qz_isrc = qz_result.get("isrc")
-            if isinstance(qz_isrc, dict):
-                qz_isrc = qz_isrc.get("value", qz_isrc.get("id", ""))
-            if qz_isrc:
-                pp["qobuz_isrc"] = qz_isrc
-            qz_copyright = qz_result.get("copyright")
-            if isinstance(qz_copyright, dict):
-                qz_copyright = qz_copyright.get("text", qz_copyright.get("name", ""))
-            if isinstance(qz_copyright, str):
-                pp["qobuz_copyright"] = qz_copyright
-            qz_album = qz_result.get("album", {})
-            if isinstance(qz_album, dict):
-                qz_label_info = qz_album.get("label", {})
-                if isinstance(qz_label_info, dict) and qz_label_info.get("name"):
-                    pp["qobuz_label"] = qz_label_info["name"]
-                if not pp["release_year"]:
-                    qz_release = str(qz_album.get("release_date_original", "") or "")
-                    if not qz_release:
-                        qz_ts = qz_album.get("released_at")
-                        if qz_ts and isinstance(qz_ts, (int, float)) and qz_ts > 0:
-                            import datetime as _dt
+    qz_result = _own_song(pp, metadata, "Qobuz", track_title, artist_name, audio_file, qz_client.find_tracks)
+    if not qz_result:
+        return
+    qz_performer = qz_result.get("performer") or {}
+    if not isinstance(qz_performer, dict):
+        qz_performer = {}
+    qz_track_id = qz_result.get("id")
+    if qz_track_id:
+        pp["id_tags"]["QOBUZ_TRACK_ID"] = str(qz_track_id)
+    if qz_performer.get("id"):
+        pp["id_tags"]["QOBUZ_ARTIST_ID"] = str(qz_performer["id"])
+        _note_id_tag_name(pp, "QOBUZ_ARTIST_ID", qz_performer.get("name"))
+    qz_isrc = qz_result.get("isrc")
+    if isinstance(qz_isrc, dict):
+        qz_isrc = qz_isrc.get("value", qz_isrc.get("id", ""))
+    if qz_isrc:
+        pp["qobuz_isrc"] = qz_isrc
+    qz_copyright = qz_result.get("copyright")
+    if isinstance(qz_copyright, dict):
+        qz_copyright = qz_copyright.get("text", qz_copyright.get("name", ""))
+    if isinstance(qz_copyright, str):
+        pp["qobuz_copyright"] = qz_copyright
+    qz_album = qz_result.get("album", {})
+    if isinstance(qz_album, dict):
+        qz_label_info = qz_album.get("label", {})
+        if isinstance(qz_label_info, dict) and qz_label_info.get("name"):
+            pp["qobuz_label"] = qz_label_info["name"]
+        if not pp["release_year"]:
+            qz_release = str(qz_album.get("release_date_original", "") or "")
+            if not qz_release:
+                qz_ts = qz_album.get("released_at")
+                if qz_ts and isinstance(qz_ts, (int, float)) and qz_ts > 0:
+                    import datetime as _dt
 
-                            qz_release = str(_dt.datetime.utcfromtimestamp(qz_ts).year)
-                    if len(qz_release) >= 4 and qz_release[:4].isdigit():
-                        pp["release_year"] = qz_release[:4]
+                    qz_release = str(_dt.datetime.utcfromtimestamp(qz_ts).year)
+            if len(qz_release) >= 4 and qz_release[:4].isdigit():
+                pp["release_year"] = qz_release[:4]
 
 
 def _process_lastfm_source(pp: dict, metadata: dict, cfg, runtime, track_title: str, artist_name: str) -> None:
@@ -1437,11 +1463,11 @@ def _process_source_enrichment(source_name: str, pp: dict, metadata: dict, cfg, 
     elif source_name == "jiosaavn":
         _process_jiosaavn_source(pp, metadata, cfg, runtime, track_title, artist_name)
     elif source_name == "tidal":
-        _process_tidal_source(pp, metadata, cfg, runtime, track_title, artist_name)
+        _process_tidal_source(pp, metadata, cfg, runtime, track_title, artist_name, audio_file=audio_file)
     elif source_name == "hifi":
-        _process_hifi_source(pp, metadata, cfg, runtime, track_title, artist_name)
+        _process_hifi_source(pp, metadata, cfg, runtime, track_title, artist_name, audio_file=audio_file)
     elif source_name == "qobuz":
-        _process_qobuz_source(pp, metadata, cfg, runtime, track_title, artist_name)
+        _process_qobuz_source(pp, metadata, cfg, runtime, track_title, artist_name, audio_file=audio_file)
     elif source_name == "lastfm":
         _process_lastfm_source(pp, metadata, cfg, runtime, track_title, _track_artist)
     elif source_name == "genius":
@@ -1906,13 +1932,16 @@ def _max_genres(cfg) -> int:
     return max_genres(cfg)
 
 
-def _with_holiday_genre(genres: list[str], metadata: dict) -> list[str]:
+def _with_holiday_genre(genres: list[str], metadata: dict, own: list[str]) -> list[str]:
     """#2332: "Holiday" added when the setting is on and this is holiday
-    music, so Navidrome and AudioMuse can filter it too. off: unchanged"""
+    music, so Navidrome and AudioMuse can filter it too. off: unchanged.
+    ``own``: the song's and the album's genres. the list to write also holds
+    the artist's, and those don't say what this song is"""
     from core.holiday_music import tag_genres
     meta = metadata if isinstance(metadata, dict) else {}
     return tag_genres(list(genres), {"title": meta.get("title"), "album": meta.get("album"),
-                                     "artist": meta.get("album_artist") or meta.get("artist")})
+                                     "artist": meta.get("album_artist") or meta.get("artist"),
+                                     "genres": own}, borrowed=True)
 
 
 def _write_genre_frame(audio_file, genres: list[str], cfg, symbols, source: str = "merged") -> None:
@@ -2246,6 +2275,8 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
         enrichment_genres = []
         if _tag_enabled(cfg, "musicbrainz.tags.genres"):
             enrichment_genres += pp["mb_genres"]
+        # musicbrainz only knew the artist's: those don't say it's holiday music
+        borrowed = len(enrichment_genres) if pp.get("mb_genres_from_artist") else 0
         if pp.get("depot_genres"):
             # Depot genres cleared §8's floor one by one in
             # _process_metasync_depot_source; they merge like any
@@ -2263,12 +2294,12 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
             from core.genre_filter import filter_genres as _filter_genres
             from core.genre_filter import _normalize_for_match
 
-            enrichment_genres = _filter_genres(
-                enrichment_genres,
-                cfg,
-                artist_names=[metadata.get("artist"), metadata.get("album_artist")],
-            )
+            names = [metadata.get("artist"), metadata.get("album_artist")]
+            own_genres = _filter_genres(enrichment_genres[borrowed:], cfg, artist_names=names)
+            enrichment_genres = _filter_genres(enrichment_genres, cfg, artist_names=names)
             source_genres = [g.strip() for g in str(metadata.get("genre", "")).split(",") if g.strip()]
+            if not metadata.get("_genre_from_artist"):
+                own_genres = [*source_genres, *own_genres]
             seen = set()
             merged = []
             for genre in source_genres + enrichment_genres:
@@ -2286,7 +2317,7 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
                 # before Holiday so the limit never cuts it
                 if len(merged) >= _max_genres(cfg):
                     break
-            merged = _with_holiday_genre(merged, metadata)
+            merged = _with_holiday_genre(merged, metadata, own_genres)
             if merged:
                 _write_genre_frame(audio_file, merged, cfg, symbols)
         elif cfg.get("lastfm.tags.artist_genre_fallback", False):
@@ -2311,7 +2342,8 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
                         merged_fallback.append(_genre_case(genre))
                     if len(merged_fallback) >= _max_genres(cfg):
                         break
-                merged_fallback = _with_holiday_genre(merged_fallback, metadata)
+                merged_fallback = _with_holiday_genre(
+                    merged_fallback, metadata, [] if metadata.get("_genre_from_artist") else source_genres)
                 if merged_fallback:
                     _write_genre_frame(audio_file, merged_fallback, cfg, symbols, source="fallback")
 
@@ -3224,7 +3256,11 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
             # (wire 3 fired: quarantine below overrides raw_album_artist)
         else:
             raw_album_artist = explicit_name
-            album_artists_for_collab = (
+            # the release's own list when it starts with this artist: a page
+            # and a wish hand over one name, and a retry that dropped the
+            # second album artist from the tags split the album in a media
+            # server that groups by them (#2974)
+            album_artists_for_collab = own_album_artists or (
                 [explicit_artist] if isinstance(explicit_artist, dict)
                 else [{"name": explicit_artist}]
             )
@@ -3427,6 +3463,8 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
         )
         if filtered:
             metadata["genre"] = ", ".join(filtered[:_max_genres(cfg)])
+            if not _ctx_album_genres and artist_dict.get("genres"):
+                metadata["_genre_from_artist"] = True
 
     if batch_album_distrusted:
         # m1 (#1567): never take artwork from the poisoned batch — neither the
@@ -3497,7 +3535,8 @@ def known_source_id_tags(metadata: dict, cfg=None) -> dict:
     tags = _collect_source_ids(metadata, cfg)
     if cfg.get('musicbrainz.embed_tags', True) is not False:
         for key, tag in [('musicbrainz_recording_id', 'MUSICBRAINZ_RECORDING_ID'),
-                         ('musicbrainz_release_id', 'MUSICBRAINZ_RELEASE_ID')]:
+                         ('musicbrainz_release_id', 'MUSICBRAINZ_RELEASE_ID'),
+                         ('musicbrainz_release_group_id', 'MUSICBRAINZ_RELEASEGROUPID')]:
             if metadata.get(key):
                 tags[tag] = metadata[key]
     return {tag: value for tag, value in tags.items()
@@ -3510,7 +3549,8 @@ def embed_known_source_ids(audio_file, metadata: dict) -> list:
     For the library re-tag / "Write Tags" paths: ``metadata`` carries flat id
     keys already stored in the DB (``spotify_track_id``, ``spotify_album_id``,
     ``itunes_track_id``, ``itunes_album_id``, ``musicbrainz_recording_id``,
-    ``musicbrainz_release_id``, …). Reuses the SAME canonical, format-specific,
+    ``musicbrainz_release_id``, ``musicbrainz_release_group_id``, …). Reuses
+    the SAME canonical, format-specific,
     Picard-compatible frame writer as the import post-process
     (``_write_embedded_metadata``) so the frames never diverge — it just skips
     the heavy multi-source re-search that ``embed_source_ids`` does.
@@ -3524,6 +3564,13 @@ def embed_known_source_ids(audio_file, metadata: dict) -> list:
         return []
     try:
         id_tags = known_source_id_tags(metadata, cfg)
+        from core.metadata.musicbrainz_tags import (RELEASE_GROUP_TAG, RELEASE_ID_TAG,
+                                                    group_goes_in, read_tag)
+        if RELEASE_GROUP_TAG in id_tags:
+            # the one id that never replaces the file's own (#2979)
+            held = {tag: read_tag(audio_file, tag, symbols) for tag in (RELEASE_ID_TAG, RELEASE_GROUP_TAG)}
+            if not group_goes_in(held, id_tags, metadata.get('musicbrainz_release_id')):
+                id_tags.pop(RELEASE_GROUP_TAG)
         if not id_tags:
             return []
         pp = _blank_post_process_state()
@@ -3549,6 +3596,46 @@ def _blank_post_process_state() -> dict:
         "lastfm_url": None, "genius_url": None, "release_year": None,
         "bandcamp_url": None, "bandcamp_tags": [], "bandcamp_label": None, "beatport": None,
     }
+
+
+def source_release_type(context: Any, metadata: dict) -> str:
+    """"single", "ep", "album" or "compilation": what the source of a download
+    calls its release, for a file musicbrainz has no type for (#2982). "" when
+    the source didn't say.
+
+    an "album" alone isn't an answer, it's what stands there until somebody
+    looks. a folder has to be called something. a tag doesn't, so it's never
+    a guess."""
+    from core.imports.paths import get_album_type_display
+    from core.metadata.release_type import SONGS_SAY_ALBUM
+
+    context = context if isinstance(context, dict) else {}
+    if context.get("_batch_album_distrusted"):
+        return ""               # another song's album is in there (#1567)
+    album = get_import_context_album(context)
+    said = str(album.get("album_type") or "").strip().lower()
+    locked = bool(album.get("album_type_locked"))
+    source = str(metadata.get("source") or "").strip().lower()
+    release = metadata.get("source_album_id")
+    if not locked:
+        if not is_real_provider_album_id(release):
+            return ""
+        if said in ("", "album") and source in SONGS_SAY_ALBUM:
+            from core.metadata.registry import get_client_for_source
+            client = get_client_for_source(source)
+            own = (client.get_album(str(release), include_tracks=False) if client else None) or {}
+            if source == "deezer" and not (own.get("_raw_data") or {}).get("record_type"):
+                own = {}        # a search result's leftovers, they don't say
+            if own.get("album_type"):
+                said, locked = str(own["album_type"]).strip().lower(), True
+    try:
+        count = int(album.get("total_tracks") or 0)
+    except (TypeError, ValueError):
+        count = 0
+    if said not in ("single", "ep", "album", "compilation") or (said == "album" and not locked and count <= 6):
+        return ""
+    # spotify has no ep, it calls one a single: the number of songs tells
+    return get_album_type_display(said, count, source, locked).lower()
 
 
 def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=None, on_resolved=None):
@@ -3725,6 +3812,17 @@ def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=N
         drop_misfit_artist_id_tags(pp, metadata, context)
     except Exception as exc:  # noqa: BLE001 - a check that fails leaves the tags as they were
         logger.debug("artist id tag check failed: %s", exc)
+
+    try:
+        # musicbrainz's own wins, it knows more kinds (live, soundtrack). with its
+        # tags switched off, the settings say that none of them is written
+        if (not pp["id_tags"].get("RELEASETYPE") and cfg.get("musicbrainz.embed_tags", True) is not False
+                and _tag_enabled(cfg, SOURCE_TAG_CONFIG["RELEASETYPE"])):
+            kind = source_release_type(context, metadata)
+            if kind:
+                pp["id_tags"]["RELEASETYPE"] = kind
+    except Exception as exc:  # noqa: BLE001 - one tag less, never no tags
+        logger.debug("no release type from the source: %s", exc)
 
     try:
         # Skip the early return when the genre fallback is on — there may be

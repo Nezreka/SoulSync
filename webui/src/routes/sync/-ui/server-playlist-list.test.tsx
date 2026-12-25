@@ -113,6 +113,36 @@ describe('ServerPlaylistList', () => {
     await waitFor(() => expect(screen.getByText('Plex unreachable')).toBeInTheDocument());
   });
 
+  it('says which server is not connected, and an admin gets the way to its settings', async () => {
+    responder = (url) =>
+      url === '/api/server/playlists'
+        ? { success: false, not_connected: true, error: "Plex isn't connected." }
+        : [];
+    window.getCurrentProfileContext = () => ({ profileId: 1, isAdmin: true }) as never;
+    const { unmount } = render(<ServerPlaylistList onOpenCompare={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText(/Plex isn't connected\./)).toBeInTheDocument());
+    expect(document.querySelector('#server-tab-title')?.textContent).toBe('Server Playlists');
+    expect(screen.getByRole('link', { name: 'Media server settings' })).toHaveAttribute(
+      'href',
+      '/settings?tab=connections&view=services',
+    );
+    unmount();
+    // the settings are closed to everyone else
+    window.getCurrentProfileContext = () => ({ profileId: 2, isAdmin: false }) as never;
+    render(<ServerPlaylistList onOpenCompare={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText(/Plex isn't connected\./)).toBeInTheDocument());
+    expect(screen.queryByRole('link')).toBeNull();
+    delete window.getCurrentProfileContext;
+  });
+
+  it('any other trouble has no link to the settings', async () => {
+    responder = (url) =>
+      url === '/api/server/playlists' ? { success: false, error: 'Plex is busy' } : [];
+    render(<ServerPlaylistList onOpenCompare={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText('Plex is busy')).toBeInTheDocument());
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
   it('has its own copy for an empty server (80-82)', async () => {
     responder = (url) => (url === '/api/server/playlists' ? { success: true, playlists: [] } : []);
     render(<ServerPlaylistList onOpenCompare={vi.fn()} />);

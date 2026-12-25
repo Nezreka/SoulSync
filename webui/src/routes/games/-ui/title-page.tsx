@@ -24,13 +24,16 @@ import type { CSSProperties } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { HTTPError } from 'ky';
 import { useEffect, useMemo, useState } from 'react';
 
 import { DialogFrame, DialogHeader } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
-import { useMyPermissions } from '@/platform/shell/my-permissions';
+import { stampText } from '@/lib/server-time';
+import { copyText } from '@/platform/copy-text';
+import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import type { GamesFileSearchCandidate } from '../-games.types';
@@ -51,16 +54,25 @@ import {
   restoreGameBackup,
   saveGameOverride,
   searchGamesFiles,
-  startGameSession,
   wishlistGameTitle,
 } from '../-games.api';
-import { formatBytes, initialsFor, ownedLabel, ownedState } from '../-games.format';
+import {
+  formatBytes,
+  initialsFor,
+  ownedLabel,
+  ownedState,
+  saveName,
+  saveText,
+  stateName,
+} from '../-games.format';
 import { GameAddons } from './addons';
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
 import { GameEmulator } from './core-manager';
+import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './game-title.module.css';
 import { MetadataFieldsPanel } from './metadata-fields-panel';
+import { useStartGame } from './use-start-game';
 
 interface MediaItem {
   kind: 'video' | 'screenshot' | 'artwork';
@@ -147,6 +159,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
     setPlayingVideoKey(null);
     setLightboxIdx(null);
     setFilesOpen(false);
+    setGetModalTarget(null); // back to another game: this one's window isn't its
   }, [system, titleId]);
 
   const detail = useQuery({
@@ -164,22 +177,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
     retry: false,
   });
 
-  const playMut = useMutation({
-    mutationFn: () =>
-      startGameSession({
-        game_id: catalogId as number,
-        client_kind: 'desktop',
-        instant_resume: true,
-      }),
-    onSuccess: (res) => {
-      if (res.toast) window.showToast?.(res.toast, 'info');
-      void navigate({ to: '/games/play/$sessionId', params: { sessionId: res.session.id } });
-    },
-    onError: (err) => {
-      const msg = err instanceof Error ? err.message : 'Could not launch game.';
-      window.showToast?.(msg, 'error');
-    },
-  });
+  const { play, starting, label } = useStartGame();
 
   const addWishMut = useMutation({
     mutationFn: (searchNow: boolean) =>
@@ -195,7 +193,11 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
         'success',
       );
     },
-    onError: () => window.showToast?.('Could not add game to wishlist.', 'error'),
+    onError: (err) =>
+      window.showToast?.(
+        err instanceof Error ? err.message : 'Could not add game to wishlist.',
+        'error',
+      ),
   });
 
   const removeWishMut = useMutation({
@@ -204,9 +206,12 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.('Removed from Games Wishlist.', 'info');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const { isAdmin } = useMyPermissions();
+  const picksReleases = usePermMode('games') === 'download';
   // an owned game: delete it (files and all) or get a fresh copy. saves stay
   const manageMut = useMutation({
     mutationFn: ({ action, gameId }: { action: 'delete' | 'redownload'; gameId: number }) =>
@@ -257,7 +262,11 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
       const msg = gameGetMessage(res, data?.name || 'this game');
       window.showToast?.(msg.text, msg.tone);
     },
-    onError: () => window.showToast?.('Could not add game to wishlist.', 'error'),
+    onError: (err) =>
+      window.showToast?.(
+        err instanceof Error ? err.message : 'Could not add game to wishlist.',
+        'error',
+      ),
   });
 
   const watchlistSeriesMut = useMutation({
@@ -323,22 +332,28 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
         outcome.state === 'failed' ? 'error' : 'success',
       );
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const backupMut = useMutation({
     mutationFn: () => backupGameSave(catalogId as number),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', catalogId] });
-      window.showToast?.('SRAM save backed up.', 'success');
+      window.showToast?.('Save backed up.', 'success');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const restoreMut = useMutation({
     mutationFn: (backupId: number) => restoreGameBackup(backupId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', catalogId] });
-      window.showToast?.('SRAM backup restored.', 'success');
+      window.showToast?.('Backup restored.', 'success');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const installCoreMut = useMutation({
@@ -500,8 +515,12 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
             </button>
           </div>
           <Notice tone="warning">
-            Could not find that title. Try returning to <Link to="/games/search">Games Search</Link>{' '}
-            or <Link to="/games/library">Games Library</Link>.
+            {detail.isError &&
+            !(detail.error instanceof HTTPError && detail.error.response.status === 404)
+              ? `This page could not be loaded: ${detail.error instanceof Error ? detail.error.message : 'no answer'}. `
+              : 'Could not find that title. '}
+            Try returning to <Link to="/games/search">Games Search</Link> or{' '}
+            <Link to="/games/library">Games Library</Link>.
           </Notice>
         </div>
       </PageFrame>
@@ -610,13 +629,15 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
           <div className={styles.heroInner}>
             <div className={styles.coverWrap}>
               <div className={styles.cover}>
-                {coverUrl ? (
-                  <img src={coverUrl} alt={data.name} />
-                ) : (
-                  <div className={styles.coverPh} aria-hidden="true">
-                    <span>{initialsFor(data.name)}</span>
-                  </div>
-                )}
+                <CoverImg
+                  src={coverUrl}
+                  alt={data.name}
+                  fallback={
+                    <div className={styles.coverPh} aria-hidden="true">
+                      <span>{initialsFor(data.name)}</span>
+                    </div>
+                  }
+                />
                 <Link
                   to="/games/$system"
                   params={{ system: data.system }}
@@ -762,10 +783,10 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                 {catalogId != null && (state === 'owned' || state === 'partial') ? (
                   <Button
                     variant="primary"
-                    disabled={playMut.isPending}
-                    onClick={() => playMut.mutate()}
+                    disabled={starting}
+                    onClick={() => play(catalogId as number)}
                   >
-                    {playMut.isPending ? 'Starting…' : hasSaveData ? '▶ Resume' : '▶ Play'}
+                    {label(hasSaveData ? '▶ Resume' : '▶ Play')}
                   </Button>
                 ) : null}
 
@@ -813,10 +834,11 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   ) : (
                     <Button
                       variant="secondary"
-                      disabled={addWishMut.isPending}
-                      onClick={() => addWishMut.mutate(false)}
+                      disabled={addWishMut.isPending || wishlistIgdbMut.isPending}
+                      // a member's goes by title: games.get decides (add, or ask)
+                      onClick={() => (isAdmin ? addWishMut : wishlistIgdbMut).mutate(false)}
                     >
-                      {addWishMut.isPending ? 'Adding…' : '+ Wishlist'}
+                      {addWishMut.isPending || wishlistIgdbMut.isPending ? 'Adding…' : '+ Wishlist'}
                     </Button>
                   )
                 ) : catalogId == null ? (
@@ -829,34 +851,36 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   </Button>
                 ) : null}
 
-                <Button
-                  variant="ghost"
-                  onClick={() =>
-                    setGetModalTarget({
-                      title: data.name,
-                      system: data.system,
-                      systemLabel: data.system_label,
-                      titleId,
-                      catalogGameId: catalogId,
-                      igdbId: data.igdb_id ?? null,
-                      coverUrl,
-                      summary: data.summary,
-                      releaseYear: year,
-                      developer: data.developer,
-                      genres: data.genres,
-                      rating: overallScore,
-                      owned: data.owned,
-                      romsOwned: data.roms_owned,
-                      romsTotal: data.roms_total,
-                      wishlisted: data.wishlisted,
-                      wishlistId: data.wishlist_id,
-                      startDownload: true,
-                      hideDetailsLink: true,
-                    })
-                  }
-                >
-                  Choose release
-                </Button>
+                {picksReleases ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() =>
+                      setGetModalTarget({
+                        title: data.name,
+                        system: data.system,
+                        systemLabel: data.system_label,
+                        titleId,
+                        catalogGameId: catalogId,
+                        igdbId: data.igdb_id ?? null,
+                        coverUrl,
+                        summary: data.summary,
+                        releaseYear: year,
+                        developer: data.developer,
+                        genres: data.genres,
+                        rating: overallScore,
+                        owned: data.owned,
+                        romsOwned: data.roms_owned,
+                        romsTotal: data.roms_total,
+                        wishlisted: data.wishlisted,
+                        wishlistId: data.wishlist_id,
+                        startDownload: true,
+                        hideDetailsLink: true,
+                      })
+                    }
+                  >
+                    Choose release
+                  </Button>
+                ) : null}
 
                 {primaryFranchise ? (
                   <Button
@@ -1114,8 +1138,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                           <Button
                             variant="ghost"
                             onClick={() => {
-                              void navigator.clipboard?.writeText(cand.release_title);
-                              window.showToast?.('Release title copied', 'success');
+                              copyText(cand.release_title, 'Release title copied');
                             }}
                           >
                             Copy
@@ -1319,13 +1342,16 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                         className={`${styles.simCard} ${isCurrent ? styles.simCardCurrent : ''}`}
                       >
                         <div className={styles.simPoster}>
-                          {entry.cover_url ? (
-                            <img src={entry.cover_url} alt="" loading="lazy" />
-                          ) : (
-                            <span className={styles.coverPh} style={{ fontSize: 20 }}>
-                              {initialsFor(entry.name)}
-                            </span>
-                          )}
+                          <CoverImg
+                            src={entry.cover_url}
+                            alt=""
+                            loading="lazy"
+                            fallback={
+                              <span className={styles.coverPh} style={{ fontSize: 20 }}>
+                                {initialsFor(entry.name)}
+                              </span>
+                            }
+                          />
                           {isCurrent ? <span className={styles.simChipLeft}>Viewing</span> : null}
                           {entry.rating != null ? (
                             <span className={styles.simChip}>★ {Math.round(entry.rating)}</span>
@@ -1396,8 +1422,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                               className={styles.hashBtn}
                               title="Copy SHA-1"
                               onClick={() => {
-                                void navigator.clipboard?.writeText(rom.sha1 as string);
-                                window.showToast?.('SHA-1 copied', 'success');
+                                copyText(rom.sha1 as string, 'SHA-1 copied');
                               }}
                             >
                               SHA1 {rom.sha1.slice(0, 12)}
@@ -1409,8 +1434,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                               className={styles.hashBtn}
                               title="Copy CRC32"
                               onClick={() => {
-                                void navigator.clipboard?.writeText(rom.crc32 as string);
-                                window.showToast?.('CRC32 copied', 'success');
+                                copyText(rom.crc32 as string, 'CRC32 copied');
                               }}
                             >
                               CRC {rom.crc32}
@@ -1429,24 +1453,43 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
             {isAdmin && catalogId != null ? (
               <section className={styles.section}>
                 <details className={styles.metaDetails}>
-                  <summary className={styles.sectionTitle}>Metadata &amp; locks</summary>
+                  <summary>
+                    <h2 className={styles.sectionTitle}>Metadata &amp; locks</h2>
+                    <span className={styles.metaHint}>
+                      Where each field came from, and which ones never change by themselves
+                    </span>
+                  </summary>
                   <MetadataFieldsPanel gameId={catalogId} />
                 </details>
               </section>
             ) : null}
 
-            {/* SRAM Saves, Save States & Backups */}
+            {/* the game's own save, save states & backups */}
             {catalogId != null && savesQuery.data ? (
               <section className={styles.section}>
                 <div className={styles.sectionHead}>
                   <h2 className={styles.sectionTitle}>Saves &amp; Checkpoints</h2>
-                  <Button
-                    variant="secondary"
-                    disabled={backupMut.isPending}
-                    onClick={() => backupMut.mutate()}
-                  >
-                    {backupMut.isPending ? 'Backing up…' : 'Back up save now'}
-                  </Button>
+                  {savesQuery.data.sram ? (
+                    <Button
+                      variant="secondary"
+                      disabled={backupMut.isPending}
+                      onClick={() => backupMut.mutate()}
+                    >
+                      {backupMut.isPending ? 'Backing up…' : 'Back up save now'}
+                    </Button>
+                  ) : null}
+                </div>
+
+                <div className={styles.listCard}>
+                  <div className={styles.listRow}>
+                    <Badge tone={savesQuery.data.sram ? 'success' : 'neutral'}>In the game</Badge>
+                    <div className={styles.rowMain}>
+                      <div className={styles.rowTitle}>{saveName(savesQuery.data)}</div>
+                      <div className={styles.rowSub}>
+                        <span>{saveText(savesQuery.data)}</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {savesQuery.data.states.length > 0 ? (
@@ -1454,16 +1497,18 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                     {savesQuery.data.states.map((st) => (
                       <div key={st.id} className={styles.listRow}>
                         <Badge tone={st.compatible ? 'success' : 'warning'}>
-                          {st.kind === 'instant_resume' ? 'Instant Resume' : `Slot ${st.slot}`}
+                          {st.kind === 'instant_resume'
+                            ? 'Where you left off'
+                            : st.kind === 'manual'
+                              ? 'Save state'
+                              : 'Checkpoint'}
                         </Badge>
                         <div className={styles.rowMain}>
-                          <div className={styles.rowTitle}>
-                            {st.label || `Save State #${st.slot}`}
-                          </div>
+                          <div className={styles.rowTitle}>{stateName(st)}</div>
                           <div className={styles.rowSub}>
                             <span>Core: {st.core_id}</span>
                             <span>{formatBytes(st.size)}</span>
-                            <span>{st.created_at}</span>
+                            <span>{stampText(st.created_at)}</span>
                           </div>
                         </div>
                         <Badge tone={st.compatible ? 'success' : 'danger'}>
@@ -1475,14 +1520,16 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                 ) : null}
 
                 {savesQuery.data.backups.length === 0 ? (
-                  <Notice tone="info">No SRAM backups recorded for this game yet.</Notice>
+                  savesQuery.data.sram ? (
+                    <Notice tone="info">No backups of this game&apos;s save yet.</Notice>
+                  ) : null
                 ) : (
                   <div className={styles.listCard}>
                     {savesQuery.data.backups.map((b) => (
                       <div key={b.id} className={styles.listRow}>
                         <Badge tone="neutral">{b.reason}</Badge>
                         <div className={styles.rowMain}>
-                          <div className={styles.rowTitle}>{b.created_at}</div>
+                          <div className={styles.rowTitle}>{stampText(b.created_at)}</div>
                           <div className={styles.rowSub}>
                             <span>{formatBytes(b.size)}</span>
                             {b.sha256 ? (
@@ -1519,13 +1566,16 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                       className={styles.simCard}
                     >
                       <div className={styles.simPoster}>
-                        {sim.cover_url ? (
-                          <img src={sim.cover_url} alt="" loading="lazy" />
-                        ) : (
-                          <span className={styles.coverPh} style={{ fontSize: 20 }}>
-                            {initialsFor(sim.name)}
-                          </span>
-                        )}
+                        <CoverImg
+                          src={sim.cover_url}
+                          alt=""
+                          loading="lazy"
+                          fallback={
+                            <span className={styles.coverPh} style={{ fontSize: 20 }}>
+                              {initialsFor(sim.name)}
+                            </span>
+                          }
+                        />
                         {sim.rating != null ? (
                           <span className={styles.simChip}>★ {Math.round(sim.rating)}</span>
                         ) : null}

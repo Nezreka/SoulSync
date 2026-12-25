@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { loadAdminName, myPermissions, offTitle, permMode } from '@/platform/shell/my-permissions';
 
 import type {
@@ -61,6 +62,7 @@ export function usePodcastContext(): PodcastContextValue {
 }
 
 export function PodcastProvider({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
   const [activePlayback, setActivePlayback] = useState<ActivePlaybackState | null>(null);
   const [downloads, setDownloads] = useState<Record<string, PodcastDownloadItem>>({});
   const [watchlist, setWatchlist] = useState<any[]>([]);
@@ -133,10 +135,21 @@ export function PodcastProvider({ children }: { children: ReactNode }) {
           );
           const res = await removePodcastFromWatchlist(show.feed_url, show.itunes_id);
           if (res.success || !res.isWatching) {
-            window.showToast?.(`Removed "${show.title}" from Watchlist`, 'info');
+            window.showToast?.(
+              t('podcasts.toasts.removed', {
+                title: show.title,
+                defaultValue: 'Removed "{{title}}" from Watchlist',
+              }),
+              'info',
+            );
           } else {
             await refreshWatchlist();
-            window.showToast?.('Could not remove from Watchlist', 'error');
+            window.showToast?.(
+              t('podcasts.toasts.removeFailed', {
+                defaultValue: 'Could not remove from Watchlist',
+              }),
+              'error',
+            );
           }
         } else {
           setWatchlist((prev) => [
@@ -158,13 +171,22 @@ export function PodcastProvider({ children }: { children: ReactNode }) {
           if (res.success || res.isWatching) {
             window.showToast?.(
               getsEpisodes
-                ? `Added "${show.title}" to Watchlist`
-                : `Following "${show.title}". New episodes show up here to play`,
+                ? t('podcasts.toasts.added', {
+                    title: show.title,
+                    defaultValue: 'Added "{{title}}" to Watchlist',
+                  })
+                : t('podcasts.toasts.following', {
+                    title: show.title,
+                    defaultValue: 'Following "{{title}}". New episodes show up here to play',
+                  }),
               'success',
             );
           } else {
             await refreshWatchlist();
-            window.showToast?.('Could not add to Watchlist', 'error');
+            window.showToast?.(
+              t('podcasts.toasts.addFailed', { defaultValue: 'Could not add to Watchlist' }),
+              'error',
+            );
           }
         }
 
@@ -176,7 +198,10 @@ export function PodcastProvider({ children }: { children: ReactNode }) {
         return true;
       } catch {
         await refreshWatchlist();
-        window.showToast?.('Failed to update Watchlist', 'error');
+        window.showToast?.(
+          t('podcasts.toasts.updateFailed', { defaultValue: 'Failed to update Watchlist' }),
+          'error',
+        );
         return false;
       } finally {
         setWatchlistBusyMap((prev) => {
@@ -186,7 +211,7 @@ export function PodcastProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [isWatchingShow, refreshWatchlist, watchlistBusyMap],
+    [isWatchingShow, refreshWatchlist, t, watchlistBusyMap],
   );
 
   // Poll downloads if any are active
@@ -250,12 +275,23 @@ export function PodcastProvider({ children }: { children: ReactNode }) {
         const admin = await loadAdminName();
         window.showToast?.(
           res.already
-            ? `You already asked for "${ep.title}"`
-            : `Asked ${admin || 'your admin'} for "${ep.title}". You'll hear when it's approved`,
+            ? t('podcasts.toasts.askedAlready', {
+                title: ep.title,
+                defaultValue: 'You already asked for "{{title}}"',
+              })
+            : t('podcasts.toasts.asked', {
+                admin: admin || t('podcasts.toasts.yourAdmin', { defaultValue: 'your admin' }),
+                title: ep.title,
+                defaultValue: 'Asked {{admin}} for "{{title}}". You\'ll hear when it\'s approved',
+              }),
           'success',
         );
       } else {
-        window.showToast?.(res.error || 'Could not send that request', 'error');
+        window.showToast?.(
+          res.error ||
+            t('podcasts.toasts.requestFailed', { defaultValue: 'Could not send that request' }),
+          'error',
+        );
       }
       return;
     }
@@ -264,7 +300,10 @@ export function PodcastProvider({ children }: { children: ReactNode }) {
     // refusal isn't kept as a notification
     if (permMode('podcasts') !== 'download') {
       window.showToast?.(
-        `${offTitle(myPermissions(), 'podcasts')}. Ask your admin if you'd like it.`,
+        t('podcasts.toasts.permissionOff', {
+          title: offTitle(myPermissions(), 'podcasts'),
+          defaultValue: "{{title}}. Ask your admin if you'd like it.",
+        }),
         'info',
         null,
         { history: false },
@@ -297,14 +336,24 @@ export function PodcastProvider({ children }: { children: ReactNode }) {
           next[res.download_id!] = queuedRecord(res.download_id!);
           return next;
         });
-        window.showToast?.(`Downloading "${ep.title}"`, 'info');
+        window.showToast?.(
+          t('podcasts.toasts.downloading', {
+            title: ep.title,
+            defaultValue: 'Downloading "{{title}}"',
+          }),
+          'info',
+        );
       } else {
         setDownloads((prev) => {
           const next = { ...prev };
           delete next[tempId];
           return next;
         });
-        window.showToast?.(res.error || 'Failed to start download', 'error');
+        window.showToast?.(
+          res.error ||
+            t('podcasts.toasts.downloadFailed', { defaultValue: 'Failed to start download' }),
+          'error',
+        );
       }
     } catch {
       setDownloads((prev) => {
@@ -312,7 +361,12 @@ export function PodcastProvider({ children }: { children: ReactNode }) {
         delete next[tempId];
         return next;
       });
-      window.showToast?.('Failed to start episode download', 'error');
+      window.showToast?.(
+        t('podcasts.toasts.downloadStartFailed', {
+          defaultValue: 'Failed to start episode download',
+        }),
+        'error',
+      );
     }
   };
 

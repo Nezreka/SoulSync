@@ -7,7 +7,7 @@
  *   + hot-plug controller switcher & tester modal) with keyboard fallback.
  * - Full-screen cinema stage, F9 Telemetry HUD, Quick Save States (Slots 0-3),
  *   Park & Instant Resume, Multi-Disc swap, Controller Handoff + Insurance Restore,
- *   IGDB-gated Co-op slots, and collapsible Live Chat + Quick Chat + Emoji Reactions.
+ *   more players on this screen (P2-P4), and collapsible Live Chat + Quick Chat + Emoji Reactions.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,12 +23,12 @@ import {
   fetchGameSession,
   isRemoteGameSession,
   installGamesCore,
-  joinGameCoop,
   leaveGameCoop,
   returnGameControl,
   openGameHelp,
   parkGameSession,
   pauseGameSession,
+  resumeGameSession,
   postGameChat,
   restoreGameInsurance,
   saveGameSessionState,
@@ -37,14 +37,26 @@ import {
   startGameSession,
   swapGameDisc,
 } from '@/routes/games/-games.api';
+import { stateName } from '@/routes/games/-games.format';
+import { playsAsGuest, seatNames, stillSeated } from '@/routes/games/-games.seats';
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 import { GameHudLines } from '@/routes/games/-ui/game-hud';
-import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
+import {
+  GameStageMessage,
+  GameStartingMessage,
+  gameStartTitle,
+} from '@/routes/games/-ui/game-stage-message';
 import { LatencyTestMarker } from '@/routes/games/-ui/latency-test-marker';
+import { type StageAction, StageOverlay } from '@/routes/games/-ui/stage-overlay';
 import { useEndedElsewhere } from '@/routes/games/-ui/use-ended-elsewhere';
+import { useExtraPlayers } from '@/routes/games/-ui/use-extra-players';
 import { useGamesWebRtc } from '@/routes/games/-ui/use-games-webrtc';
+import { useStagePads, useAsPlayStation } from '@/routes/games/-ui/use-stage-pads';
 import { useStagePcTools } from '@/routes/games/-ui/use-stage-pc-tools';
 import { useStagePs5Tools } from '@/routes/games/-ui/use-stage-ps5-tools';
+import { useStageScreen } from '@/routes/games/-ui/use-stage-screen';
+import { useStageWords } from '@/routes/games/-ui/use-stage-words';
+import { useTwice } from '@/routes/games/-ui/use-twice';
 
 import { profilesQuery } from '../-player.api';
 import { ControllerModal } from '../-ui/controller-modal';
@@ -56,7 +68,7 @@ import { Badge, Empty, PlayerLink, styles as k } from '../-ui/kit';
 import { NotPartOfProfile } from '../-ui/not-part';
 import { useSections } from '../-ui/sections';
 import { useGameControllers } from '../-ui/use-game-controllers';
-import { newestSlotState, slotLoadReason } from './-games-slots';
+import { keptStates, newestSlotState, QUICK_SLOTS, slotLoadReason } from './-games-slots';
 
 interface PlaySearch {
   session?: string;
@@ -70,6 +82,9 @@ export const Route = createFileRoute('/player/games/play/$gameId')({
   }),
   component: PlayerGamePlayPage,
 });
+
+/** a start that may well work the next time */
+const TRY_AGAIN = ['host_failed', 'not_running'];
 
 interface FloatingReaction {
   id: string;
@@ -91,6 +106,7 @@ function PlayerGamePlayPage() {
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [padModalOpen, setPadModalOpen] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [words, sayOnPicture] = useStageWords();
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
 
   const stageRef = useRef<HTMLDivElement>(null);
@@ -99,6 +115,7 @@ function PlayerGamePlayPage() {
   const startedForGame = useRef<number | null>(null);
   // a new launch after parking or ending what filled the cap
   const [launchNonce, setLaunchNonce] = useState(0);
+  const [serverAway, setServerAway] = useState(false);
   const relaunch = () => {
     startedForGame.current = null;
     setLaunchNonce((n) => n + 1);
@@ -128,7 +145,10 @@ function PlayerGamePlayPage() {
     startedForGame.current = gameId;
     setStarting(true);
     setStartError(null);
-    void startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true })
+    void startGameSession(
+      { game_id: gameId, client_kind: 'desktop', instant_resume: true },
+      { again: launchNonce > 0, onAway: setServerAway },
+    )
       .then((res) => {
         setSessionId(res.session.id);
         if (res.toast) setBannerMsg(res.toast);
@@ -155,7 +175,7 @@ function PlayerGamePlayPage() {
 
   const sess = sessionQ.data?.session ?? null;
   const profileId = sessionQ.data?.current_profile_id;
-  const remote = Boolean(initialSlot && initialSessionId && sess?.host_profile_id !== profileId);
+  const remote = Boolean(initialSessionId) && playsAsGuest(initialSlot, sess, profileId);
   // a PS5 or PC stream (remote play), on this same page: no states, discs,
   // pause or park of ours, and the console's own reason when it ends
   const remotePlay = !!sessionId && isRemoteGameSession(sessionId);
@@ -168,37 +188,34 @@ function PlayerGamePlayPage() {
       params: { sessionId: sessionId! },
       replace: true,
     });
-  // Reclaim and removal return a guest to the receive-only stream.
-  useEffect(() => {
-    if (
-      !remote ||
-      !sess ||
-      !profileId ||
-      !initialSlot ||
-      !sessionId ||
-      !sessionQ.isFetchedAfterMount
-    )
-      return;
-    const owner =
-      initialSlot === 1 ? sess.driver_profile_id : sess.slots[String(initialSlot)]?.profile_id;
-    if (owner !== profileId) {
-      void navigate({ to: '/player/games/watch/$sessionId', params: { sessionId }, replace: true });
-    }
-  }, [remote, sess, profileId, initialSlot, sessionId, sessionQ.isFetchedAfterMount, navigate]);
   const messages = useMemo(() => chatQ.data?.messages ?? [], [chatQ.data]);
   const quickActions = chatQ.data?.quick_actions ?? sessionQ.data?.quick_actions;
   const isPlayStationRemote =
     remotePlay && (sess?.system_code === 'ps5' || sess?.system_code === 'ps4');
   const isPcRemote = remotePlay && sess?.system_code === 'pc';
+  const padKinds = Boolean(sess?.remote_pad_kinds);
+  const [asPlayStation, toggleAsPlayStation] = useAsPlayStation();
   const [pcKeyboardOn, setPcKeyboardOn] = useState(true);
   const [typeInGame, setTypeInGame] = useState(false);
   const latencyFlashRef = useRef<() => void>(() => {});
 
+  const { takeSeat, freeSeat } = useExtraPlayers({
+    sessionId: sessionId ?? '',
+    session: sess,
+    guest: remote,
+    say: (message) => flash(message),
+  });
   const {
-    retryVideo,
+    retry,
+    dropSeat,
+    askSeats,
     streamState,
     statusMessage,
+    playStationPad,
+    rumbleMissed,
     liveTelemetry,
+    linkQuality,
+    eased,
     unavailable,
     sendTouchpad,
     sendTouchpadClick,
@@ -215,10 +232,48 @@ function PlayerGamePlayPage() {
     slot: initialSlot ?? 1,
     gamepadIndex: selectedIndex,
     disableRetroKeyboard: typeInGame || (isPcRemote && pcKeyboardOn),
+    asPlayStation: isPcRemote && padKinds && asPlayStation,
+    wholeDualSense: isPlayStationRemote || (isPcRemote && padKinds && asPlayStation),
     onInputPress: () => latencyFlashRef.current(),
+    onHungUp: async () => !(await sessionQ.refetch()).isError,
+    takeSeat,
+    freeSeat,
     videoRef,
   });
 
+  // Reclaim and removal return a guest to the receive-only stream. A co-op
+  // player whose connection went away lost the seat with it, and gets it back
+  // by connecting again: they're out once the server says no to that.
+  const out =
+    remote &&
+    !!sess &&
+    !!profileId &&
+    !!initialSlot &&
+    sessionQ.isFetchedAfterMount &&
+    !stillSeated(initialSlot, sess, profileId) &&
+    (initialSlot === 1 || streamState === 'error' || streamState === 'simulator');
+  useEffect(() => {
+    if (out && sessionId)
+      void navigate({ to: '/player/games/watch/$sessionId', params: { sessionId }, replace: true });
+  }, [out, sessionId, navigate]);
+
+  const pads = useStagePads({
+    isPlayStationRemote,
+    isPcRemote,
+    padKinds,
+    playStationPad,
+    rumbleMissed,
+    asPlayStation,
+    toggleAsPlayStation,
+    dualSense: {
+      supported: dualSenseSupported,
+      connected: dualSenseConnected,
+      name: dualSenseName,
+      connect: connectDualSense,
+      disconnect: disconnectDualSense,
+    },
+    say: (message, _failed, inFullscreen) => flash(message, inFullscreen),
+  });
   const {
     latencyTestOn,
     flashing,
@@ -249,6 +304,12 @@ function PlayerGamePlayPage() {
     onToggleKeyboard: () => setPcKeyboardOn((prev) => !prev),
   });
   latencyFlashRef.current = triggerLatencyFlash;
+  const { fullscreen, toggleFullscreen, controlsShown, pointerShown } = useStageScreen({
+    stageRef,
+    playing: streamState === 'live',
+    lockKeys: isPcRemote && pcKeyboardOn,
+    mouseIsTheGames: isPcRemote,
+  });
 
   // Spawn floating emoji bursts whenever a new reaction arrives in chat
   useEffect(() => {
@@ -278,17 +339,22 @@ function PlayerGamePlayPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const flash = (msg: string) => {
+  const flash = (msg: string, inFullscreen = msg) => {
     setBannerMsg(msg);
+    sayOnPicture(inFullscreen);
     window.setTimeout(() => setBannerMsg((cur) => (cur === msg ? null : cur)), 4500);
   };
 
+  // the answer is waited for, so the button never says the old thing
   const pauseMut = useMutation({
     mutationFn: () => pauseGameSession(sessionId!),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
-      flash('Session paused.');
-    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] }),
+    onError: (e) => flash(e instanceof Error ? e.message : "The game couldn't be paused."),
+  });
+  const resumeMut = useMutation({
+    mutationFn: () => resumeGameSession(sessionId!),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] }),
+    onError: (e) => flash(e instanceof Error ? e.message : "The game couldn't be resumed."),
   });
 
   const parkMut = useMutation({
@@ -297,17 +363,35 @@ function PlayerGamePlayPage() {
       void qc.invalidateQueries({ queryKey: ['player', 'games'] });
       void navigate({ to: '/player/games' });
     },
+    onError: (e) => flash(e instanceof Error ? e.message : "The game couldn't be parked."),
   });
 
   const endMut = useMutation({
-    mutationFn: () => endGameSession(sessionId!),
+    mutationFn: (rest: boolean) => endGameSession(sessionId!, rest),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['player', 'games'] });
       void navigate({ to: '/player/games' });
     },
   });
+  // a PlayStation, to sleep on the way out
+  const rest = useTwice(() => endMut.mutate(true));
 
-  useEndedElsewhere(sess?.state, endMut.isPending || endMut.isSuccess, () => {
+  // it crashed under us: the page stays, says why, and starts it again
+  const crashed = sess?.stopped ?? null;
+  const startAgain = () => {
+    setStarting(true);
+    setSessionId(null);
+    if (initialSessionId) {
+      void navigate({
+        to: '/player/games/play/$gameId',
+        params: { gameId: String(sess?.game_id ?? gameId) },
+        search: {},
+        replace: true,
+      });
+    }
+    relaunch();
+  };
+  useEndedElsewhere(sess?.state, endMut.isPending || endMut.isSuccess || !!crashed, () => {
     void qc.invalidateQueries({ queryKey: ['player', 'games'] });
     void navigate({ to: '/player/games' });
   });
@@ -365,18 +449,14 @@ function PlayerGamePlayPage() {
     },
   });
 
-  const coopJoinMut = useMutation({
-    mutationFn: () => joinGameCoop(sessionId!, undefined, true),
-    onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
-      flash(`Bound Co-op Slot P${res.slot}.`);
-    },
-    onError: (err) => flash(err instanceof Error ? err.message : 'Co-op unavailable.'),
-  });
-
   const coopLeaveMut = useMutation({
     mutationFn: (slot: number) => leaveGameCoop(sessionId!, slot),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] }),
+    onSuccess: (_res, slot) => {
+      dropSeat(slot);
+      void qc.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
+    },
+    onError: (err) =>
+      flash(err instanceof Error ? err.message : "That player couldn't be removed."),
   });
   const release = useMutation({
     mutationFn: async () => {
@@ -411,22 +491,16 @@ function PlayerGamePlayPage() {
     },
   });
 
-  const toggleFullscreen = () => {
-    const el = stageRef.current;
-    if (!el) return;
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {});
-    } else {
-      void el.requestFullscreen?.().catch(() => {});
-    }
-  };
-
   if (!sections.games) return <NotPartOfProfile what="Games" />;
 
   if (starting) {
     return (
       <div className={st.stagePage}>
-        <div className={k.skeleton} style={{ height: '66vh' }} />
+        <div className={st.viewportFrame} style={{ height: '66vh' }}>
+          <div className={st.viewportPlaceholder}>
+            <GameStartingMessage away={serverAway} />
+          </div>
+        </div>
       </div>
     );
   }
@@ -434,7 +508,7 @@ function PlayerGamePlayPage() {
   if (startError || !sessionId) {
     return (
       <div className={st.stagePage}>
-        <Empty title="Could not start game session">
+        <Empty title={gameStartTitle(startError?.code)}>
           <div
             style={{
               display: 'flex',
@@ -488,6 +562,11 @@ function PlayerGamePlayPage() {
             <div
               style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center' }}
             >
+              {!startError?.code || TRY_AGAIN.includes(startError.code) ? (
+                <button type="button" className={k.btnPrimary} onClick={relaunch} data-nav>
+                  Try again
+                </button>
+              ) : null}
               {startError?.coreId && sections.isAdmin ? (
                 <button
                   type="button"
@@ -498,7 +577,7 @@ function PlayerGamePlayPage() {
                   {installCoreMut.isPending ? 'Installing core…' : 'Install required core'}
                 </button>
               ) : null}
-              {sections.isAdmin ? (
+              {sections.isAdmin && !startError?.away ? (
                 <a
                   className={k.btn}
                   href={appURL('/settings?media=games&tab=library&view=emulation')}
@@ -516,10 +595,38 @@ function PlayerGamePlayPage() {
     );
   }
 
-  const recentToasts = !drawerOpen ? messages.slice(-3) : [];
+  const paused = sess?.state === 'paused';
+  const picture = !crashed && (streamState === 'live' || streamState === 'reconnecting');
+  const stageActions: StageAction[] = [
+    ...(remote || remotePlay
+      ? []
+      : [
+          paused
+            ? { id: 'resume', label: 'Resume', onPress: () => resumeMut.mutate() }
+            : { id: 'pause', label: 'Pause', onPress: () => pauseMut.mutate() },
+          { id: 'save', label: 'Save state', onPress: () => saveSlotMut.mutate(0) },
+        ]),
+    ...(isPcRemote
+      ? [{ id: 'mouse', label: 'Lock mouse', onPress: togglePcPointerLock, on: pcPointerLocked }]
+      : []),
+    ...pads.actions,
+    { id: 'hud', label: 'Stats', onPress: () => setHudOpen((v) => !v), on: hudOpen },
+    { id: 'window', label: 'Exit fullscreen', onPress: toggleFullscreen },
+    ...(remote
+      ? []
+      : [
+          ...(sess?.remote_can_rest
+            ? [{ id: 'rest', label: rest.armed ? 'Press again' : 'Rest mode', onPress: rest.press }]
+            : []),
+          { id: 'end', label: 'End game', onPress: () => endMut.mutate(false), danger: true },
+        ]),
+  ];
+  // in fullscreen the sidebar isn't on screen, open or not
+  const recentToasts = !drawerOpen || fullscreen ? messages.slice(-3) : [];
   const driverName = sess
     ? (profileNames.get(sess.driver_profile_id) ?? `Player ${sess.driver_profile_id}`)
     : 'Host';
+  const players = seatNames(sess?.slots, profileNames);
 
   return (
     <div className={st.stagePage}>
@@ -574,6 +681,19 @@ function PlayerGamePlayPage() {
             </>
           ) : null}
 
+          {pads.choice ? (
+            <button
+              type="button"
+              className={pads.choice.on ? k.btnPrimary : k.btn}
+              data-pc-pad-kind
+              title={pads.choice.title}
+              onClick={pads.choice.press}
+              data-nav
+            >
+              {pads.choice.label}
+            </button>
+          ) : null}
+
           {liveTelemetry?.host?.keyboard ? (
             <button
               type="button"
@@ -588,50 +708,28 @@ function PlayerGamePlayPage() {
           ) : null}
 
           {isPlayStationRemote ? (
-            <>
-              <button
-                type="button"
-                className={k.btn}
-                data-ps5-touchpad-click
-                title="Press or hold the PS5 touchpad button"
-                data-nav
-                {...touchpadClickButtonProps}
-              >
-                Touchpad click
-              </button>
-              {dualSenseSupported ? (
-                <button
-                  type="button"
-                  className={dualSenseConnected ? k.btnPrimary : k.btn}
-                  data-dualsense-webhid
-                  onClick={() => {
-                    if (dualSenseConnected) {
-                      void disconnectDualSense();
-                    } else {
-                      void connectDualSense()
-                        .then((ok) => {
-                          if (ok) {
-                            flash('DualSense connected — gyro & adaptive triggers active.');
-                          }
-                        })
-                        .catch((err) => {
-                          flash(
-                            err instanceof Error
-                              ? err.message
-                              : 'Could not open DualSense over WebHID.',
-                          );
-                        });
-                    }
-                  }}
-                  title="Use Chrome WebHID for DualSense gyro, accelerometer, and adaptive triggers"
-                  data-nav
-                >
-                  {dualSenseConnected
-                    ? `${dualSenseName ?? 'DualSense'} HID ✓`
-                    : 'Connect DualSense for full features'}
-                </button>
-              ) : null}
-            </>
+            <button
+              type="button"
+              className={k.btn}
+              data-ps5-touchpad-click
+              title="Press or hold the PS5 touchpad button"
+              data-nav
+              {...touchpadClickButtonProps}
+            >
+              Touchpad click
+            </button>
+          ) : null}
+          {pads.hid ? (
+            <button
+              type="button"
+              className={pads.hid.on ? k.btnPrimary : k.btn}
+              data-dualsense-webhid
+              title={pads.hid.title}
+              onClick={pads.hid.press}
+              data-nav
+            >
+              {pads.hid.label}
+            </button>
           ) : null}
 
           {/* a multi-disc game: the next disc in one press, whenever the game asks */}
@@ -647,8 +745,15 @@ function PlayerGamePlayPage() {
               {`Disc ${sess.active_disc_index + 1} of ${sess.disc_count} · Next disc`}
             </button>
           ) : null}
-          <button type="button" className={k.btn} onClick={() => setHudOpen((v) => !v)} data-nav>
-            {hudOpen ? 'Hide HUD' : 'HUD (F9)'}
+          <button
+            type="button"
+            className={k.btn}
+            aria-pressed={hudOpen}
+            title="Delay, frames and connection (F9)"
+            onClick={() => setHudOpen((v) => !v)}
+            data-nav
+          >
+            {hudOpen ? 'Hide stats' : 'Stats'}
           </button>
           <button type="button" className={k.btn} onClick={toggleFullscreen} data-nav>
             Fullscreen
@@ -673,25 +778,38 @@ function PlayerGamePlayPage() {
           ) : null}
           {!remote && (
             <>
-              {remotePlay ? null : (
+              {remotePlay || crashed ? null : (
                 <>
                   <button
                     type="button"
-                    className={k.btn}
-                    onClick={() => pauseMut.mutate()}
+                    className={paused ? k.btnPrimary : k.btn}
+                    disabled={pauseMut.isPending || resumeMut.isPending}
+                    onClick={() => (paused ? resumeMut : pauseMut).mutate()}
                     data-nav
                   >
-                    Pause
+                    {paused ? 'Resume' : 'Pause'}
                   </button>
                   <button type="button" className={k.btn} onClick={() => parkMut.mutate()} data-nav>
                     Park &amp; Resume later
                   </button>
                 </>
               )}
+              {sess?.remote_can_rest ? (
+                <button
+                  type="button"
+                  className={k.btn}
+                  data-remote-rest
+                  title="Stop streaming and put the console to sleep"
+                  onClick={rest.press}
+                  data-nav
+                >
+                  {rest.armed ? 'Press again to put it to sleep' : 'Rest mode'}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className={k.btnPrimary}
-                onClick={() => endMut.mutate()}
+                onClick={() => endMut.mutate(false)}
                 data-nav
               >
                 End
@@ -711,7 +829,12 @@ function PlayerGamePlayPage() {
       ) : null}
 
       <div className={st.stageGrid} data-drawer-closed={!drawerOpen ? 'true' : undefined}>
-        <div className={st.viewportFrame} ref={stageRef} data-games-player-viewport>
+        <div
+          className={st.viewportFrame}
+          ref={stageRef}
+          data-games-player-viewport
+          data-pointer-hidden={pointerShown ? undefined : 'true'}
+        >
           <video
             ref={videoRef}
             className={st.viewportVideo}
@@ -720,7 +843,7 @@ function PlayerGamePlayPage() {
             muted={false}
             {...(isPcRemote ? pcVideoProps : videoPointerProps)}
             style={
-              streamState === 'live'
+              picture
                 ? isPlayStationRemote
                   ? { touchAction: 'none', cursor: 'pointer' }
                   : isPcRemote
@@ -730,17 +853,12 @@ function PlayerGamePlayPage() {
             }
           />
           <LatencyTestMarker active={latencyTestOn} flashing={flashing} flashCount={flashCount} />
-          {streamState !== 'live' ? (
+          {!picture ? (
             <div className={st.viewportPlaceholder}>
-              {retryVideo && (
-                <button type="button" onClick={retryVideo}>
-                  Play
-                </button>
-              )}
               <GameStageMessage
-                state={streamState}
-                unavailable={unavailable}
-                message={remoteQuit ?? statusMessage}
+                state={crashed ? 'simulator' : streamState}
+                unavailable={crashed ? 'host_failed' : unavailable}
+                message={remoteQuit ?? crashed ?? statusMessage}
                 controller={
                   activeController
                     ? `${activeController.name} connected`
@@ -748,15 +866,28 @@ function PlayerGamePlayPage() {
                 }
                 settingsHref={appURL('/settings?media=games&tab=library&view=emulation')}
               />
+              {crashed && !remote ? (
+                <button type="button" className={k.btnPrimary} onClick={startAgain} data-nav>
+                  Start it again
+                </button>
+              ) : retry ? (
+                <button type="button" className={k.btnPrimary} onClick={retry.run} data-nav>
+                  {retry.label}
+                </button>
+              ) : null}
             </div>
           ) : null}
 
           <div className={st.overlayTopLeft}>
             {sess ? (
               <>
-                <span className={st.hudChip}>Driver: {driverName}</span>
-                {sess.handoff_state !== 'HOST_DRIVING' ? (
-                  <span className={st.hudChip}>{sess.handoff_state}</span>
+                {remote && initialSlot && initialSlot > 1 ? (
+                  <span className={st.hudChip}>You&apos;re player {initialSlot}</span>
+                ) : null}
+                {sess.driver_profile_id !== sess.host_profile_id ? (
+                  <span className={st.hudChip}>{driverName} has the controller</span>
+                ) : sess.handoff_state === 'HELP_OPEN' ? (
+                  <span className={st.hudChip}>Asking for help</span>
                 ) : null}
                 {sess.viewer_count > 0 ? (
                   <span className={st.hudChip}>● {sess.viewer_count} watching</span>
@@ -770,11 +901,32 @@ function PlayerGamePlayPage() {
               <GameHudLines
                 telemetry={liveTelemetry}
                 fallback={sess.telemetry}
+                remote={sess.remote_stream}
                 latencyTestOn={latencyTestOn}
                 onToggleLatencyTest={toggleLatencyTest}
               />
             </div>
           ) : null}
+
+          <StageOverlay
+            title={sess?.game_name ?? ''}
+            fullscreen={fullscreen}
+            shown={controlsShown}
+            atTop={isPcRemote}
+            reconnecting={streamState === 'reconnecting'}
+            linkQuality={picture && streamState === 'live' ? linkQuality : 'good'}
+            eased={picture ? eased : null}
+            paused={paused && picture}
+            onResume={remote ? undefined : () => resumeMut.mutate()}
+            resuming={resumeMut.isPending}
+            warning={
+              liveTelemetry?.host?.save_error
+                ? "The game's own save isn't reaching the server's disk"
+                : null
+            }
+            words={words}
+            actions={stageActions}
+          />
 
           <div className={st.reactionLayer} aria-hidden="true">
             {reactions.map((r) => (
@@ -809,14 +961,14 @@ function PlayerGamePlayPage() {
               placeholder="Reply to watchers…"
             />
 
-            {!remote && !remotePlay && (
+            {!remote && !remotePlay && !crashed && (
               <section className={st.drawerCard} aria-label="Quick save states">
                 <div className={st.drawerTitle}>
                   <span>Quick save states</span>
                   <span>Your profile</span>
                 </div>
                 <div className={st.slotGrid}>
-                  {[0, 1, 2, 3].map((slot) => (
+                  {QUICK_SLOTS.map((slot) => (
                     <button
                       key={slot}
                       type="button"
@@ -827,7 +979,7 @@ function PlayerGamePlayPage() {
                       Save #{slot + 1}
                     </button>
                   ))}
-                  {[0, 1, 2, 3].map((slot) => {
+                  {QUICK_SLOTS.map((slot) => {
                     const state = slotState(slot);
                     const why = slotLoadReason(state);
                     return (
@@ -845,6 +997,18 @@ function PlayerGamePlayPage() {
                     );
                   })}
                 </div>
+                {keptStates(savesQ.data?.states ?? []).map((state) => (
+                  <button
+                    key={state.id}
+                    type="button"
+                    className={st.slotBtn}
+                    title={slotLoadReason(state)}
+                    disabled={!state.compatible || loadSlotMut.isPending}
+                    onClick={() => loadSlotMut.mutate(state.id)}
+                  >
+                    Load “{stateName(state)}”
+                  </button>
+                ))}
                 {sess && sess.disc_count > 1 ? (
                   <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                     {Array.from({ length: sess.disc_count }, (_, idx) => (
@@ -863,7 +1027,7 @@ function PlayerGamePlayPage() {
               </section>
             )}
 
-            {!remote && !remotePlay && sess ? (
+            {!remote && !remotePlay && !crashed && sess ? (
               <section className={st.drawerCard} aria-label="Handoff and co-op">
                 <div className={st.drawerTitle}>
                   <span>Handoff &amp; Co-op</span>
@@ -884,10 +1048,12 @@ function PlayerGamePlayPage() {
                     <button
                       type="button"
                       className={k.btn}
-                      onClick={() => coopJoinMut.mutate()}
-                      disabled={coopJoinMut.isPending}
+                      onClick={() => {
+                        askSeats();
+                        flash('Press a button on the other controller.');
+                      }}
                     >
-                      Add Co-op Slot
+                      Add a player here
                     </button>
                   ) : null}
                 </div>
@@ -896,7 +1062,7 @@ function PlayerGamePlayPage() {
                   <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                     {Object.entries(sess.slots)
                       .filter(([slotKey]) => Number(slotKey) > 1)
-                      .map(([slotKey, info]) => {
+                      .map(([slotKey]) => {
                         const slotNum = Number(slotKey);
                         return (
                           <button
@@ -905,8 +1071,7 @@ function PlayerGamePlayPage() {
                             className={st.quickPill}
                             onClick={() => coopLeaveMut.mutate(slotNum)}
                           >
-                            P{slotNum}:{' '}
-                            {profileNames.get(info.profile_id) ?? `Player ${info.profile_id}`} ×
+                            P{slotNum}: {players[slotKey]} ×
                           </button>
                         );
                       })}

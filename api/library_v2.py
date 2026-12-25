@@ -2697,25 +2697,25 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         "monitored": monitor})
 
     def _holiday_names(conn, entity: str, eid: int) -> Optional[Dict[str, Any]]:
-        """the names (and genres) a holiday flag is keyed by, for one row"""
+        """the names (and the album's genres) a holiday flag is keyed by, for one
+        row. an artist has none: their genres never make their songs holiday music"""
         if entity == "artist":
-            row = conn.execute("SELECT name, genres, mood, style FROM lib2_artists WHERE id = ?",
-                               (eid,)).fetchone()
-            return row and {"artist": row[0], "genres": [row[1], row[2], row[3]]}
+            row = conn.execute("SELECT name FROM lib2_artists WHERE id = ?", (eid,)).fetchone()
+            return row and {"artist": row[0]}
         if entity == "album":
             row = conn.execute(
-                "SELECT ar.name, al.title, al.genres, ar.genres FROM lib2_albums al"
+                "SELECT ar.name, al.title, al.genres FROM lib2_albums al"
                 " JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE al.id = ?",
                 (eid,)).fetchone()
-            return row and {"artist": row[0], "album": row[1], "genres": [row[2], row[3]]}
+            return row and {"artist": row[0], "album": row[1], "genres": [row[2]]}
         if entity == "track":
             row = conn.execute(
-                "SELECT ar.name, al.title, t.title, al.genres, ar.genres FROM lib2_tracks t"
+                "SELECT ar.name, al.title, t.title, al.genres FROM lib2_tracks t"
                 " JOIN lib2_albums al ON al.id = t.album_id"
                 " JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE t.id = ?",
                 (eid,)).fetchone()
             return row and {"artist": row[0], "album": row[1], "title": row[2],
-                            "genres": [row[3], row[4]]}
+                            "genres": [row[3]]}
         return None
 
     @_route("/api/library/v2/holiday/<entity>/<int:eid>", methods=["GET", "POST"])
@@ -2832,10 +2832,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("alias_of must be an integer artist id")
         from core.library2.alias_filing import file_under_main
         from core.library2.artist_aliases import AliasLinkError, link_artist_alias
+        from core.library2.artist_merges import forget_apart
         moved = None
         with closing(_conn()) as conn:
             try:
                 link_artist_alias(conn, artist_id, alias_of)
+                forget_apart(conn, artist_id, alias_of)
                 if body.get("move_music") is True:
                     moved = file_under_main(conn, artist_id)["albums"]
             except AliasLinkError as exc:
@@ -2855,13 +2857,19 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @_route("/api/library/v2/artists/<int:artist_id>/link-alias", methods=["DELETE"])
     def lib2_unlink_artist_alias(artist_id):
         """§40: detach ``artist_id`` from its canonical artist, if any. Music
-        that was moved for it (#2948) comes back to it."""
+        that was moved for it (#2948) comes back to it. The pair stays apart:
+        a check at the next start made the same link again (#2974)."""
         from core.library2.artist_aliases import AliasLinkError, unlink_artist_alias
+        from core.library2.artist_merges import keep_apart
         with closing(_conn()) as conn:
+            main = conn.execute("SELECT canonical_artist_id FROM lib2_artists WHERE id=?",
+                                (artist_id,)).fetchone()
             try:
                 unlink_artist_alias(conn, artist_id)
             except AliasLinkError as exc:
                 return _fail(str(exc), exc.status)
+            if main and main[0] is not None:
+                keep_apart(conn, artist_id, main[0], "unlinked by hand")
             conn.commit()
         from core.imports.library_names import clear_cache
         clear_cache()
@@ -3518,7 +3526,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @_route("/api/library/v2/albums/<int:album_id>/versions")
     def lib2_album_versions(album_id):
         """#2145: the album's other versions (musicbrainz release group + the
-        primary source's same-title releases). ``?q=`` searches this artist."""
+        primary source's same-title releases). ``?q=`` searches: this artist's
+        releases first, then everybody else's (#2978)."""
         from core.library2 import album_versions
         query = request.args.get("q")
         if query is not None:
@@ -3542,7 +3551,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_album_version_apply(album_id):
         """Point the album at the picked version: the manual album match (#758).
         #2178: ``version`` (the picked row) puts its title, type and date on
-        the album; ``merge_album_id`` merges an album that is the same edition."""
+        the album; ``merge_album_id`` merges an album that is the same edition.
+        #2978: a release that isn't the album's artist's files the album under
+        its own (``filed_under``)."""
         from core.library2.album_versions import apply_version
         body = request.get_json(silent=True) or {}
         version = body.get("version") if isinstance(body.get("version"), dict) else None
@@ -3626,10 +3637,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             db = get_database()
             try:
                 def _progress(current, total):
-                    _job_registry.update(job_id, current=current, total=total)
+                    _job_registry.update(job_id, current=current, total=total, waiting=None)
                 with locks.user_action(), locks.doing("Edition retag"):
-                    result = edition_retag.apply(db, album_id, release_token_=release_token,
-                                                 tokens=tokens, progress=_progress)
+                    result = edition_retag.apply(
+                        db, album_id, release_token_=release_token, tokens=tokens, progress=_progress,
+                        say=lambda words: _job_registry.update(job_id, waiting=words))
                 if sync_to_server and result.get("track_ids"):
                     from core.library2.server_tag_sync import sync_tracks_to_server
                     result["server_sync"] = sync_tracks_to_server(db, result["track_ids"])
@@ -4224,8 +4236,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     def _run():
                         db = get_database()
                         try:
-                            def _progress(_stage, current, total):
-                                _job_registry.update(job_id, current=current, total=total)
+                            def _progress(stage, current, total):
+                                _job_registry.update(job_id, current=current, total=total,
+                                                     waiting=None if stage == "retag" else stage)
                             # the cover only: without options this took the
                             # Write Tags path and rewrote every text tag of
                             # every track for a cover pick
@@ -7551,8 +7564,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         def _run():
             db = get_database()
             try:
-                def _progress(_stage, current, total):
-                    _job_registry.update(job_id, current=current, total=total)
+                def _progress(stage, current, total):
+                    _job_registry.update(job_id, current=current, total=total,
+                                         waiting=None if stage == "retag" else stage)
                 stats = retag.write_tags(db, track_ids,
                                          embed_cover=embed_cover,
                                          overwrite_manual=overwrite_manual,
@@ -8162,12 +8176,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             **_import_state,
             "artwork_cache": _artwork_cache_snapshot(),
             "bootstrap": bootstrap_state,
-            "preparation": _preparation_snapshot(),
         })
-
-    def _preparation_snapshot():
-        from core.library2.post_import import preparation_state
-        return preparation_state()
 
     logger.info("Library routes registered (/api/library/v2/*)")
 

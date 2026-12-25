@@ -10,6 +10,7 @@ from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.amazon_client import AmazonClient, amazon_host_configured
 from core.worker_utils import idle_backoff_seconds, interruptible_sleep
+from core.library2.ours import Ours
 from core.library2.worker_support import MATCHED, honor_stored_match
 from core import outage
 from core.outage import is_paused_error, is_source_outage
@@ -305,12 +306,17 @@ class AmazonWorker:
     def _refresh_track_via_stored_id(self, track_id, stored_id, api_data):
         self._update_track(track_id, api_data, stored_id)
 
+    def _tracklist(self, asin: Any) -> list:
+        return (self.client.get_album_tracks(asin) or {}).get('items') or []
+
     def _process_album(self, album_id: int, album_name: str, artist_name: str, item: Dict[str, Any]):
+        ours = Ours.album(self.db, album_id, 'amazon', songs=self._tracklist)
         _stored = honor_stored_match(
             self.db, entity_type='album', entity_id=album_id, service='amazon',
             fetch=lambda asin: self.client.get_album(asin, include_tracks=False),
             on_match=self._refresh_album_via_stored_id,
             log_prefix='Amazon',
+            ours=ours,
         )
         if _stored:
             # L2-005: a stored ID the source could not confirm right now is
@@ -332,41 +338,38 @@ class AmazonWorker:
             return
 
         query = f"{artist_name} {album_name}"
-        results = self.client.search_albums(query, limit=10)
-        if results:
-            result = results[0]
-            if self._name_matches(album_name, result.name):
-                full_album = None
-                if result.id:
-                    try:
-                        full_album = self.client.get_album(result.id, include_tracks=False)
-                    except Exception as e:
-                        logger.warning(f"Failed to fetch full album '{album_name}' (ASIN: {result.id}): {e}")
+        result = ours.pick(album_name, self.client.search_albums(query, limit=10),
+                           lambda title: self._name_matches(album_name, title))
+        if result is not None:
+            full_album = None
+            if result.id:
+                try:
+                    full_album = self.client.get_album(result.id, include_tracks=False)
+                except Exception as e:
+                    logger.warning(f"Failed to fetch full album '{album_name}' (ASIN: {result.id}): {e}")
 
-                if full_album is None:
-                    self._mark_status('album', album_id, 'error')
-                    self.stats['errors'] += 1
-                    logger.warning(f"Album '{album_name}' matched but full details unavailable, will retry")
-                    return
+            if full_album is None:
+                self._mark_status('album', album_id, 'error')
+                self.stats['errors'] += 1
+                logger.warning(f"Album '{album_name}' matched but full details unavailable, will retry")
+                return
 
-                self._update_album(album_id, full_album, result.id)
-                self.stats['matched'] += 1
-                logger.info(f"Matched album '{album_name}' -> Amazon ASIN: {result.id}")
-            else:
-                self._mark_status('album', album_id, 'not_found')
-                self.stats['not_found'] += 1
-                logger.debug(f"Name mismatch for album '{album_name}' (got '{result.name}')")
+            self._update_album(album_id, full_album, result.id)
+            self.stats['matched'] += 1
+            logger.info(f"Matched album '{album_name}' -> Amazon ASIN: {result.id}")
         else:
             self._mark_status('album', album_id, 'not_found')
             self.stats['not_found'] += 1
             logger.debug(f"No match for album '{album_name}'")
 
     def _process_track(self, track_id: int, track_name: str, artist_name: str, item: Dict[str, Any]):
+        ours = Ours.song(self.db, track_id, 'amazon', songs=self._tracklist)
         _stored = honor_stored_match(
             self.db, entity_type='track', entity_id=track_id, service='amazon',
             fetch=self.client.get_track_details,
             on_match=self._refresh_track_via_stored_id,
             log_prefix='Amazon',
+            ours=ours,
         )
         if _stored:
             # L2-005: a stored ID the source could not confirm right now is
@@ -388,30 +391,25 @@ class AmazonWorker:
             return
 
         query = f"{artist_name} {track_name}"
-        results = self.client.search_tracks(query, limit=10)
-        if results:
-            result = results[0]
-            if self._name_matches(track_name, result.name):
-                full_track = None
-                if result.id:
-                    try:
-                        full_track = self.client.get_track_details(result.id)
-                    except Exception as e:
-                        logger.warning(f"Failed to fetch full track '{track_name}' (ASIN: {result.id}): {e}")
+        result = ours.pick(track_name, self.client.search_tracks(query, limit=10),
+                           lambda title: self._name_matches(track_name, title))
+        if result is not None:
+            full_track = None
+            if result.id:
+                try:
+                    full_track = self.client.get_track_details(result.id)
+                except Exception as e:
+                    logger.warning(f"Failed to fetch full track '{track_name}' (ASIN: {result.id}): {e}")
 
-                if full_track is None:
-                    self._mark_status('track', track_id, 'error')
-                    self.stats['errors'] += 1
-                    logger.warning(f"Track '{track_name}' matched but full details unavailable, will retry")
-                    return
+            if full_track is None:
+                self._mark_status('track', track_id, 'error')
+                self.stats['errors'] += 1
+                logger.warning(f"Track '{track_name}' matched but full details unavailable, will retry")
+                return
 
-                self._update_track(track_id, full_track, result.id)
-                self.stats['matched'] += 1
-                logger.info(f"Matched track '{track_name}' -> Amazon ASIN: {result.id}")
-            else:
-                self._mark_status('track', track_id, 'not_found')
-                self.stats['not_found'] += 1
-                logger.debug(f"Name mismatch for track '{track_name}' (got '{result.name}')")
+            self._update_track(track_id, full_track, result.id)
+            self.stats['matched'] += 1
+            logger.info(f"Matched track '{track_name}' -> Amazon ASIN: {result.id}")
         else:
             self._mark_status('track', track_id, 'not_found')
             self.stats['not_found'] += 1

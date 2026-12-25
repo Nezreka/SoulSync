@@ -71,6 +71,25 @@ def test_set_playlist_image_uploads_via_native_api(monkeypatch):
     assert not any(method == "PUT" for (method, _u, _k) in calls)
 
 
+def test_a_cover_soulsync_holds_itself_is_read_from_its_file(monkeypatch, tmp_path):
+    """its address answers a server that isn't signed in with a 401"""
+    sent = []
+
+    def post(url, **kw):
+        sent.append(kw.get("files"))
+        return _Resp(json_data={"token": "TKN"})
+    monkeypatch.setattr(ncmod.requests, "post", post)
+    asked = []
+    monkeypatch.setattr(ncmod.requests, "get", lambda url, **kw: asked.append(url) or _Resp(ok=False, status_code=401))
+    cover = tmp_path / "user-7.webp"
+    cover.write_bytes(b"RIFF\x00\x00\x00\x00WEBPVP8 ")
+    own = "http://127.0.0.1:8008/api/user-playlists/7/cover"
+    assert _client().set_playlist_image("My PL", own, local_path=str(cover)) is True
+    assert sent[-1]["image"][1:] == (cover.read_bytes(), "image/webp") and asked == []
+    assert _client().set_playlist_image("My PL", own, local_path=str(tmp_path / "gone")) is False
+    assert asked == [own]
+
+
 def test_set_playlist_image_returns_false_when_playlist_missing(monkeypatch):
     posted = []
     monkeypatch.setattr(ncmod.requests, "post", lambda url, **kw: posted.append(url) or _Resp())

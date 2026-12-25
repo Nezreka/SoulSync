@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { EmptyState, Spinner } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useMyPermissions } from '@/platform/shell/my-permissions';
 
 import type { AudiobookBlockedRelease, AudiobookRecycledBook } from '../-audiobooks.types';
@@ -22,9 +23,12 @@ type Pane = 'recycle' | 'blocklist';
 function when(seconds: number): string {
   if (!seconds) return '';
   const days = Math.floor((Date.now() / 1000 - seconds) / 86400);
-  if (days < 1) return 'today';
-  if (days === 1) return 'yesterday';
-  return `${days} days ago`;
+  if (days < 1) return i18nT('audiobooks.review.today', { defaultValue: 'today' });
+  if (days === 1) return i18nT('audiobooks.review.yesterday', { defaultValue: 'yesterday' });
+  return i18nT('audiobooks.review.daysAgo', {
+    defaultValue: '{{count}} days ago',
+    count: days,
+  });
 }
 
 /**
@@ -42,6 +46,7 @@ export function AudiobookReviewModal({
   onClose: () => void;
   initialPane?: Pane;
 }) {
+  const { t } = useTranslation();
   // the recycle bin is books deleted from shared storage: the admin's
   // (#2201). a member who gets books keeps their own blocklist
   const admin = useMyPermissions().isAdmin;
@@ -74,17 +79,28 @@ export function AudiobookReviewModal({
     setBusy('');
     if (result.ok) {
       setBin((prev) => prev.filter((e) => e.name !== entry.name));
-      setMessage(`"${entry.original}" is back in your library.`);
+      setMessage(
+        t('audiobooks.review.restored', {
+          defaultValue: '"{{title}}" is back in your library.',
+          title: entry.original,
+        }),
+      );
     } else {
-      setMessage(result.error || 'Could not put that book back.');
+      setMessage(
+        result.error ||
+          t('audiobooks.review.restoreFailed', { defaultValue: 'Could not put that book back.' }),
+      );
     }
   };
 
   const purge = async (entry: AudiobookRecycledBook) => {
     const ok = await window.showConfirmDialog?.({
-      title: 'Delete permanently',
-      message: `Erase "${entry.original}" for good? This cannot be undone.`,
-      confirmText: 'Delete',
+      title: t('audiobooks.review.purgeTitle', { defaultValue: 'Delete permanently' }),
+      message: t('audiobooks.review.purgeMessage', {
+        defaultValue: 'Erase "{{title}}" for good? This cannot be undone.',
+        title: entry.original,
+      }),
+      confirmText: t('audiobooks.review.purgeConfirm', { defaultValue: 'Delete' }),
       destructive: true,
     });
     if (ok === false) return;
@@ -96,9 +112,13 @@ export function AudiobookReviewModal({
 
   const emptyAll = async () => {
     const ok = await window.showConfirmDialog?.({
-      title: 'Empty the recycle bin',
-      message: `Permanently erase all ${bin.length} books? This frees the space now and cannot be undone.`,
-      confirmText: 'Empty bin',
+      title: t('audiobooks.review.emptyAllTitle', { defaultValue: 'Empty the recycle bin' }),
+      message: t('audiobooks.review.emptyAllMessage', {
+        defaultValue:
+          'Permanently erase all {{count}} books? This frees the space now and cannot be undone.',
+        count: bin.length,
+      }),
+      confirmText: t('audiobooks.review.emptyAllConfirm', { defaultValue: 'Empty bin' }),
       destructive: true,
     });
     if (ok === false) return;
@@ -113,9 +133,12 @@ export function AudiobookReviewModal({
 
   const clearAll = async () => {
     const ok = await window.showConfirmDialog?.({
-      title: 'Clear the blocklist',
-      message: `Unblock all ${blocked.length} releases? They can be found and grabbed again.`,
-      confirmText: 'Clear',
+      title: t('audiobooks.review.clearAllTitle', { defaultValue: 'Clear the blocklist' }),
+      message: t('audiobooks.review.clearAllMessage', {
+        defaultValue: 'Unblock all {{count}} releases? They can be found and grabbed again.',
+        count: blocked.length,
+      }),
+      confirmText: t('audiobooks.review.clearAllConfirm', { defaultValue: 'Clear' }),
       destructive: true,
     });
     if (ok === false) return;
@@ -124,14 +147,26 @@ export function AudiobookReviewModal({
   };
 
   return (
-    <AudiobookOverlay onClose={onClose} label="Recycle bin and blocklist">
+    <AudiobookOverlay
+      onClose={onClose}
+      label={t('audiobooks.review.overlayLabel', { defaultValue: 'Recycle bin and blocklist' })}
+    >
       <div className={styles.modal}>
         <header className={styles.modalHeader}>
           <div>
-            <span className={styles.modalEyebrow}>Review</span>
-            <h2 className={styles.modalTitle}>Removed &amp; refused</h2>
+            <span className={styles.modalEyebrow}>
+              {t('audiobooks.review.eyebrow', { defaultValue: 'Review' })}
+            </span>
+            <h2 className={styles.modalTitle}>
+              {t('audiobooks.review.title', { defaultValue: 'Removed & refused' })}
+            </h2>
           </div>
-          <button type="button" className={styles.modalClose} onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className={styles.modalClose}
+            onClick={onClose}
+            aria-label={t('audiobooks.review.close', { defaultValue: 'Close' })}
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path
                 d="M6 6l12 12M18 6L6 18"
@@ -150,7 +185,10 @@ export function AudiobookReviewModal({
               className={`${styles.reviewPill} ${pane === 'recycle' ? styles.reviewPillActive : ''}`}
               onClick={() => setPane('recycle')}
             >
-              🗑 Recycle bin ({bin.length})
+              {t('audiobooks.review.tabRecycle', {
+                defaultValue: '🗑 Recycle bin ({{count}})',
+                count: bin.length,
+              })}
             </button>
           )}
           <button
@@ -158,7 +196,10 @@ export function AudiobookReviewModal({
             className={`${styles.reviewPill} ${pane === 'blocklist' ? styles.reviewPillActive : ''}`}
             onClick={() => setPane('blocklist')}
           >
-            ⛔ Blocklist ({blocked.length})
+            {t('audiobooks.review.tabBlocklist', {
+              defaultValue: '⛔ Blocklist ({{count}})',
+              count: blocked.length,
+            })}
           </button>
         </div>
 
@@ -168,25 +209,38 @@ export function AudiobookReviewModal({
           {loading ? (
             <div className={styles.modalLoading}>
               <Spinner size={18} />
-              Loading…
+              {t('audiobooks.review.loading', { defaultValue: 'Loading…' })}
             </div>
           ) : pane === 'recycle' ? (
             bin.length === 0 ? (
               <EmptyState
                 className={styles.emptyState}
-                title="The bin is empty"
+                title={t('audiobooks.review.binEmptyTitle', { defaultValue: 'The bin is empty' })}
                 description={
                   keepDays > 0
-                    ? `Deleted books wait here for ${keepDays} days before being erased, so a mis-click can be undone.`
-                    : 'Recycling is turned off, so deleting a book erases it immediately.'
+                    ? t('audiobooks.review.binEmptyWait', {
+                        defaultValue:
+                          'Deleted books wait here for {{count}} days before being erased, so a mis-click can be undone.',
+                        count: keepDays,
+                      })
+                    : t('audiobooks.review.binEmptyOff', {
+                        defaultValue:
+                          'Recycling is turned off, so deleting a book erases it immediately.',
+                      })
                 }
               />
             ) : (
               <>
                 <p className={styles.blocklistNote}>
                   {keepDays > 0
-                    ? `Erased automatically after ${keepDays} days. Until then the space is still used — empty the bin to free it now.`
-                    : 'Recycling is turned off, so nothing new will arrive here.'}
+                    ? t('audiobooks.review.binNoteErased', {
+                        defaultValue:
+                          'Erased automatically after {{count}} days. Until then the space is still used — empty the bin to free it now.',
+                        count: keepDays,
+                      })
+                    : t('audiobooks.review.binNoteOff', {
+                        defaultValue: 'Recycling is turned off, so nothing new will arrive here.',
+                      })}
                 </p>
                 <ul className={styles.releaseList}>
                   {bin.map((entry) => (
@@ -195,11 +249,19 @@ export function AudiobookReviewModal({
                         <span className={styles.releaseTitle}>{entry.original}</span>
                         <div className={styles.releaseTags}>
                           <span className={styles.releaseTag}>
-                            {entry.age_days < 1 ? 'today' : `${entry.age_days} days ago`}
+                            {entry.age_days < 1
+                              ? t('audiobooks.review.today', { defaultValue: 'today' })
+                              : t('audiobooks.review.daysAgo', {
+                                  defaultValue: '{{count}} days ago',
+                                  count: entry.age_days,
+                                })}
                           </span>
                           {keepDays > 0 && (
                             <span className={styles.releaseTag}>
-                              {Math.max(0, Math.ceil(keepDays - entry.age_days))} days left
+                              {t('audiobooks.review.daysLeft', {
+                                defaultValue: '{{count}} days left',
+                                count: Math.max(0, Math.ceil(keepDays - entry.age_days)),
+                              })}
                             </span>
                           )}
                         </div>
@@ -216,7 +278,9 @@ export function AudiobookReviewModal({
                           onClick={() => void restore(entry)}
                           disabled={busy === entry.name}
                         >
-                          {busy === entry.name ? '…' : 'Restore'}
+                          {busy === entry.name
+                            ? '…'
+                            : t('audiobooks.review.restore', { defaultValue: 'Restore' })}
                         </button>
                         <button
                           type="button"
@@ -224,7 +288,7 @@ export function AudiobookReviewModal({
                           onClick={() => void purge(entry)}
                           disabled={busy === entry.name}
                         >
-                          Delete
+                          {t('audiobooks.review.delete', { defaultValue: 'Delete' })}
                         </button>
                       </div>
                     </li>
@@ -235,26 +299,34 @@ export function AudiobookReviewModal({
                   className={styles.blocklistClear}
                   onClick={() => void emptyAll()}
                 >
-                  Empty the bin and free the space
+                  {t('audiobooks.review.emptyBin', {
+                    defaultValue: 'Empty the bin and free the space',
+                  })}
                 </button>
               </>
             )
           ) : blocked.length === 0 ? (
             <EmptyState
               className={styles.emptyState}
-              title="Nothing is blocked"
+              title={t('audiobooks.review.nothingBlockedTitle', {
+                defaultValue: 'Nothing is blocked',
+              })}
               description={
                 <>
-                  A release lands here when its download fails, so the wishlist stops finding the
-                  same broken copy. You can also block one by hand from the releases list.
+                  {t('audiobooks.review.nothingBlockedNote', {
+                    defaultValue:
+                      'A release lands here when its download fails, so the wishlist stops finding the same broken copy. You can also block one by hand from the releases list.',
+                  })}
                 </>
               }
             />
           ) : (
             <>
               <p className={styles.blocklistNote}>
-                These are releases, not books. The books are still wanted — only these particular
-                copies are refused.
+                {t('audiobooks.review.blocklistNote', {
+                  defaultValue:
+                    'These are releases, not books. The books are still wanted — only these particular copies are refused.',
+                })}
               </p>
               <ul className={styles.releaseList}>
                 {blocked.map((row) => (
@@ -278,7 +350,7 @@ export function AudiobookReviewModal({
                       className={styles.releaseGrab}
                       onClick={() => void unblock(row.key)}
                     >
-                      Unblock
+                      {t('audiobooks.review.unblock', { defaultValue: 'Unblock' })}
                     </button>
                   </li>
                 ))}
@@ -288,7 +360,9 @@ export function AudiobookReviewModal({
                 className={styles.blocklistClear}
                 onClick={() => void clearAll()}
               >
-                Clear the whole blocklist
+                {t('audiobooks.review.clearWholeBlocklist', {
+                  defaultValue: 'Clear the whole blocklist',
+                })}
               </button>
             </>
           )}

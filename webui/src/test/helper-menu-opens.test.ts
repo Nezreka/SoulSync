@@ -147,7 +147,7 @@ describe('the help button', () => {
 });
 
 describe('the first launch pointer', () => {
-  async function bootFresh(setupComplete: boolean) {
+  async function bootFresh(setupComplete: boolean, ready = () => {}) {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () => ({
       ok: true,
@@ -156,6 +156,7 @@ describe('the first launch pointer', () => {
     vi.stubGlobal('fetch', fetchMock);
     const w = boot();
     installHelpApi();
+    ready();
     document.dispatchEvent(new Event('DOMContentLoaded'));
     await vi.advanceTimersByTimeAsync(2600);
     return { w, fetchMock };
@@ -173,6 +174,18 @@ describe('the first launch pointer', () => {
     expect(document.querySelector('.helper-first-launch-tip')).toBeNull();
     expect(document.getElementById('helper-float-btn')).not.toHaveClass('undiscovered');
     expect(localStorage.getItem('soulsync_setup_welcome_dismissed')).toBe('1');
+  });
+
+  it('waits until the setup guide is closed, its Continue is in that corner', async () => {
+    const guide = document.createElement('div');
+    guide.id = 'soulsync-onboarding-root';
+    guide.append(document.createElement('div'));
+    await bootFresh(false, () => document.body.append(guide));
+    expect(document.querySelector('.helper-first-launch-tip')).toBeNull();
+    guide.replaceChildren();
+    window.dispatchEvent(new Event('soulsync:onboarding-closed'));
+    expect(document.querySelector('.helper-first-launch-tip')).not.toBeNull();
+    guide.remove();
   });
 
   it('a set-up install gets no pointer', async () => {

@@ -1129,6 +1129,17 @@ def _scan_media_client(server_type):
     return media_server_engine.client(server_type)
 
 
+def _run_owns_state(run_epoch):
+    """a check, for the worker, that its run still owns db_update_state: a
+    run the stall watchdog gave up on must not take the scan hold back"""
+    epoch = run_epoch if run_epoch is not None else _active_task_epoch
+
+    def _current():
+        with db_update_lock:
+            return (db_update_state or {}).get("run_epoch", 0) == epoch
+    return _current
+
+
 def _run_db_update_task(full_refresh, server_type, run_epoch=None):
     """The actual function that runs in the background thread.
 
@@ -1181,6 +1192,7 @@ def _run_db_update_task(full_refresh, server_type, run_epoch=None):
     # 'finished' signal) so status stays 'running' through it — automations, the
     # dashboard card and the Tools page all treat it as part of the scan.
     db_update_worker.post_scan_hook = _post_scan_hook_with_own_libraries(server_type, deep=False)
+    db_update_worker.scan_hold_current = _run_owns_state(run_epoch)
 
     # This is a blocking call that runs the worker logic
     db_update_worker.run()
@@ -1231,6 +1243,7 @@ def _run_deep_scan_task(server_type, run_epoch=None):
 
     # Auto-reconcile runs as the FINAL scan phase (see _run_database_update_task).
     db_update_worker.post_scan_hook = _post_scan_hook_with_own_libraries(server_type, deep=True)
+    db_update_worker.scan_hold_current = _run_owns_state(run_epoch)
 
     # Run deep scan instead of normal run()
     db_update_worker.run_deep_scan()

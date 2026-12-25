@@ -35,7 +35,7 @@ def test_mixed_folder_moves_only_new_verified_files(library, inbox, tmp_path):
     assert len(list(inbox.iterdir())) == 3
     report = library.run_import(inbox, "auto")
     assert report["moved"] == 2
-    assert (tmp_path / "library/Wizard.iso").read_bytes() == b"ps2 bytes"
+    assert (tmp_path / "library/ps2/Wizard.iso").read_bytes() == b"ps2 bytes"
     assert list(inbox.iterdir()) == [inbox / "unknown.iso"]
     (inbox / "again.iso").write_bytes(b"ps2 bytes")
     assert library.run_import(inbox, "auto")["moved"] == 0
@@ -86,14 +86,15 @@ def test_partial_archive_and_failed_copy_survive(library, inbox, tmp_path):
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("good.sfc", rom_bytes_for("Alpha Quest (USA)"))
         z.writestr("unknown.sfc", b"not in dat")
-    target = tmp_path / "library"
-    target.mkdir()
+    target = tmp_path / "library/snes"
+    target.mkdir(parents=True)
     (target / "Gamma Kart (Japan).sfc").write_bytes(b"unrelated file")
     other = inbox / "kart.sfc"
     other.write_bytes(rom_bytes_for("Gamma Kart (Japan)"))
     report = library.run_import(inbox, "auto")
     assert report["counts"]["failed"] == 1 and report["moved"] == 0
     assert archive.exists() and other.exists()
+    assert (target / "Gamma Kart (Japan).sfc").read_bytes() == b"unrelated file"
 
 
 def test_ambiguous_hash_is_not_automatically_assigned(library, inbox):

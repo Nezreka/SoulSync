@@ -353,8 +353,9 @@ class MusicAnalysisWorker:
         if self._gate is not None:
             return self._gate()
         try:
+            from core.analysis import isolated
             from core.background_work import HEAVY, get_governor
-            return get_governor().gate(JOB, HEAVY)
+            return get_governor().gate(JOB, HEAVY) or isolated.no_room()
         except Exception:  # noqa: BLE001
             return None
 
@@ -509,8 +510,10 @@ class MusicAnalysisWorker:
                 self.stats["tags_written"] += 1
             self._miss_streak = self._fail_streak = 0
             _invalidate_index()
-        except InterruptedError:  # the server is stopping: not the song's fault
-            self._rest("the server is stopping", REST_S)
+        except InterruptedError as exc:
+            # the server is stopping, it was paused for too long, there's no
+            # memory for it: not the song's fault
+            self._rest(str(exc) or "the server is stopping", REST_S)
             return False
         except Exception as exc:  # noqa: BLE001 - one bad song never stops the job
             if not resolve(row["path"]):  # the drive went away mid song

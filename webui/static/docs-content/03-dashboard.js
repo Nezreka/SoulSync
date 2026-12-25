@@ -345,8 +345,8 @@ The bell sits bottom right on every page. The red count is notes you have not se
 
 - **Health** — a pill in the header counts what is down, what is a warning and what is fine. Click it for **System health**: one row per check, the worst first, with the facts of a healthy check as small labels. The **storage checks** really write, flush, read back, rename and delete a small hidden file in each music folder, and time it, so a network share that accepts writes but can't rename, or a slow or sleeping mount, shows up. They also say whether finished downloads move into the library instantly (one drive) or get copied (two drives: slower, and room for both while it runs).
 - **Filters** — **All**, **Problems**, **Warnings**, **Done** and **Info**, each with how many it holds. A kind with nothing in it is not offered.
-- **Running now** — a row for every long job (scans, automations, sync, imports, overlays, games indexing and catalog syncs, the backup download) with its progress and a link to its page. Three show; the rest fold under "and N more running". **See all** opens Activity.
-- **Needs you** — a job that is paused, or was stopped by a restart, with how long it ran. It waits for you to resume or cancel it in Activity; the bell does not ring for it.
+- **Running now** — a row for every long job (scans, automations, sync, imports, overlays, games indexing and catalog syncs, the library upgrade and the matching after it, the backup download) with its progress and a link to its page. Three show; the rest fold under "and N more running". **See all** opens Activity.
+- **Needs you** — a job that is paused, or was stopped by a restart, with how long it ran. It waits for you to resume or cancel it in Activity; the bell does not ring for it. One does mark the bell: a library upgrade that failed, because downloads, sync and automations wait for it. Its row says why, and an admin gets **Retry now**.
 - **Activity** — the list button in the header opens Activity (below). Its label says how many jobs are running.
 - **New** — notes that arrived since you last closed the panel, marked with a dot. They stay new until you close it, then move under **Earlier today**, **Yesterday** or **Older**.
 - **A note** — a file path is cut to the file's name in the sentence, with the whole path on its own line and **Copy path**. Three or more notes in a row that say the same thing about different things fold into one with "and N more like this". Point at a note to dismiss it.
@@ -356,7 +356,7 @@ The bell sits bottom right on every page. The red count is notes you have not se
 
 ## What a member sees
 
-The panel is everyone's, but what the server is doing is the admin's. A member's panel holds their own notes, their own downloads, their own automations and their listening imports. Health, the footer (downloads across the server, uptime, memory), library scans, repair jobs, the wishlist run and the video jobs are not there, and the server refuses those feeds to a member too.
+The panel is everyone's, but what the server is doing is the admin's. A member's panel holds their own notes, their own downloads, their own automations, their listening imports, and the library upgrade while it holds everybody up. Health, the footer (downloads across the server, uptime, memory), library scans, repair jobs, the wishlist run and the video jobs are not there, and the server refuses those feeds to a member too.
 
 The dashboards follow the same line. A member's hero shows the size of their own library, and under it a **Browse library** button when they may open the Library page (and **Repair** when an admin gave them Tools). The media server's name and state, when it was last scanned, the database's size, the disk the video library takes, the scans, **Review downloads**, **Poster manager** and the alerts band (a server down, a Spotify ban) are the admin's. So is the **Spotify Rate Limited** window and the toasts around it: a member's searches fall back on their own, there is nothing for them to do about it.
 
@@ -370,7 +370,7 @@ One place for every long job SoulSync runs, whichever page started it: indexing 
 
 Leaving a page, refreshing or opening another tab never loses a job or starts it again: Activity reads each job from the part of SoulSync that runs it. A refresh with Activity open opens it again. A games index cut off by a restart waits there, stopped by a restart, until you resume or cancel it.
 
-A member sees their own jobs (their automations, their downloads); the server's jobs and their controls are the admin's.
+A member sees their own jobs (their automations, their downloads) and the library upgrade; the server's other jobs, and the controls, are the admin's.
 
 ## Toasts
 
@@ -839,7 +839,7 @@ The **\<Server\> Database Updater** card (e.g. "Plex Database Updater") shows **
 
 Pick from the update-type select, then click **Update Database** (the button stays as **Stop Update** while running — even during "Starting…" so a wedged start is cancellable):
 
-- **Incremental Update** (default) — only what is new since the last update. Fast. With a media server it reads the server's recently added albums; with SoulSync Standalone it walks your music folders and adds the files the library doesn't know yet.
+- **Incremental Update** (default) — only what is new since the last update. Fast. With a media server it reads what the server added recently. On Jellyfin it also reads every song that changed there since the last update, because a renamed or moved file is a new song to Jellyfin; the first of these updates looks at your whole library once. With SoulSync Standalone it walks your music folders and adds the files the library doesn't know yet.
 - **Full Refresh** — confirm dialog: "A full refresh re-reads your whole library and updates what changed. Nothing is cleared first. It can take a long time." With Standalone it also re-reads every known file's tags and quality.
 - **Deep Scan** — confirm dialog: "A deep scan re-checks every track in your library… Catches what the regular scans missed · Removes tracks that are no longer there · Preserves all existing metadata and enrichment data." With a media server it adds tracks that were missed and removes ones the server no longer has. With Standalone it adds the files in your music folder the library doesn't know and records the ones that have gone missing, without re-reading every file's tags. (If you turned off "Music Library is my permanent library", files it doesn't know go to the Import folder to be matched instead.)
 

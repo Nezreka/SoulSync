@@ -50,8 +50,9 @@ import uuid
 import json
 from contextlib import closing
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from core import activity
 from core.library2 import ADMIN_PROFILE_ID
 from core.library2.importer import ResumePoint
 from core.library2.importer import import_legacy_library as _import_legacy_library
@@ -262,7 +263,7 @@ def settle_failed_without_source(database: Any) -> bool:
     which failed on the missing tables and left ``failed`` behind: the Library
     page then said the upgrade had failed and everything was paused. Nothing
     was (the migration gate reads the tables, not this row), but the row is
-    wrong and it is what the banner shows. True when a row was corrected.
+    wrong and it is what the page shows. True when a row was corrected.
     """
     if legacy_source_present(database):
         return False
@@ -446,6 +447,8 @@ def try_claim(database: Any, *, stale_after_seconds: int = STALE_AFTER_SECONDS,
             )
         won = cursor.rowcount > 0
         conn.commit()
+        if won:
+            activity.notify(activity.EVERYONE)  # the bell shows it
         return owner_token if won else None
     except sqlite3.OperationalError as exc:
         logger.debug("lib2 bootstrap claim contended: %s", exc)
@@ -639,6 +642,7 @@ def mark_done(database: Any, owner_token: str, *, watermark: Optional[str] = Non
         updated = cursor.rowcount > 0
         conn.commit()
         if updated:
+            activity.notify(activity.EVERYONE)
             from core.library2.source_snapshot import retire_legacy_tables
             retire_legacy_tables(conn)
         return updated
@@ -658,6 +662,8 @@ def mark_failed(database: Any, owner_token: str, error: str) -> bool:
         )
         updated = cursor.rowcount > 0
         conn.commit()
+        if updated:
+            activity.notify(activity.EVERYONE)
         return updated
 
 
@@ -881,7 +887,7 @@ def _split_same_named_releases(database: Any, conn: Any) -> Dict[str, int]:
     whether or not the row could be proven yet (wolf's never split). one pass
     over the album/position index, then only the albums holding a position
     twice are read. commits."""
-    if get_state(database).get("status") != "done":
+    if not is_settled(database):
         return {}
     from core.library2.release_split import split_same_named_releases
     stats = split_same_named_releases(conn)
@@ -896,97 +902,170 @@ def _split_same_named_releases(database: Any, conn: Any) -> Dict[str, int]:
     return {key: value for key, value in stats.items() if value}
 
 
-def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
-    """#2142 / #2240: releases filed under a track's lead artist or under
-    their whole credit line go back under the artist their files name. one
-    full pass per version of the repair, then on every start only the albums
-    whose files changed since the last pass (a snapshot arrived, the old
-    filing added a file): a full pass reads every live file's snapshot, 45-60
-    s on an 11 GB library (#2372's review). the start runs before the repair
-    worker, so the moved files wait in the follow-up queue (#2229's): the
-    worker hands them to Re-tag and Reorganize as a findings-only run when it
-    is idle. commits."""
-    if get_state(database).get("status") != "done":
+def is_settled(database: Any) -> bool:
+    """the upgrade import is over: it finished, or there never was a legacy
+    library (an install that began on Library v2 stays ``waiting_for_source``
+    for good). a healer of the native catalogue runs on both"""
+    return get_state(database).get("status") in {"done", "waiting_for_source"}
+
+
+def _rehome_track_lead_releases(database: Any, conn: Any, *, lookups: int = 0, changed_only: bool = False,
+                                should_stop: Optional[Callable[[], bool]] = None,
+                                ) -> Dict[str, int]:
+    """releases filed under someone who only sings on them (#2142) or under
+    their whole credit line (#2240) go back under their own artist
+    (``release_artist_repair``). the start and the repair worker, between its
+    jobs, call this.
+
+    one full pass per version of the repair, then only the albums whose files
+    or provider answers changed since the last pass, and those that were kept
+    by a lock: a full pass reads every live file's snapshot, 45-60 s on an 11
+    GB library (#2372's review). ``changed_only``: nothing at all when neither
+    moved on. ``lookups``: how many of the albums that wait for their provider
+    to ask about now (none at the start), and only those are read again: a
+    72,000 album library has 4,400 of them. the moved
+    files wait in the follow-up queue (#2229's), which the worker hands to
+    Re-tag and Reorganize as a findings-only run when it is idle. a pass that
+    ``should_stop`` cut short says ``stopped`` and leaves the marks where they
+    were, so the next one reads the rest. commits."""
+    if not is_settled(database):
         return {}
+    from core.library2 import release_credit
     from core.library2.release_artist_repair import PASS_VERSION, rehome_track_lead_releases
     from core.library2.schema import _done_once, _mark_done
     from core.library2.various_artists_guard import queue_findings_followup
     cursor = conn.cursor()
     full = f"track_lead_releases_rehomed_v{PASS_VERSION}"
-    mark = conn.execute("SELECT MAX(updated_at) FROM lib2_track_files").fetchone()[0]
-    album_ids = None
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {_REHOME_HELD} (album_id INTEGER PRIMARY KEY)")
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {_REHOME_TO_ASK}"
+                 " (album_id INTEGER PRIMARY KEY, provider TEXT NOT NULL, due TEXT NOT NULL)")
+    marks = {name: conn.execute(newest).fetchone()[0] for name, (newest, _since) in _REHOME_MARKS.items()}
+    scope = None
     if _done_once(cursor, full):
-        since = conn.execute("SELECT applied_at FROM lib2_upgrade_repairs WHERE name=?",
-                             (_REHOME_SEEN,)).fetchone()
-        if since is not None and since[0]:
+        since = dict(conn.execute(
+            "SELECT name, applied_at FROM lib2_upgrade_repairs WHERE name IN (?,?)", tuple(marks)).fetchall())
+        held = {row[0] for row in conn.execute(f"SELECT album_id FROM {_REHOME_HELD}")}
+        if changed_only and not held and all(since.get(n) == mark for n, mark in marks.items() if mark):
+            if not lookups or not _rehome_to_ask(conn, 1):
+                return {}
+            scope = []
+        elif since.get(_REHOME_SEEN):
             # >=: a file stored in the same second as the last pass's mark
-            album_ids = [row[0] for row in conn.execute(
-                "SELECT DISTINCT album_id FROM lib2_tracks WHERE id IN"
-                " (SELECT track_id FROM lib2_track_files WHERE updated_at >= ?)", (since[0],))]
-            # and the albums a lock held last time: an unlock changes no file
-            conn.execute(f"CREATE TABLE IF NOT EXISTS {_REHOME_HELD} "
-                         "(album_id INTEGER PRIMARY KEY)")
-            album_ids = sorted(set(album_ids) | {row[0] for row in conn.execute(
-                f"SELECT album_id FROM {_REHOME_HELD}")})
-            if len(album_ids) > _REHOME_SCOPE_MAX:
-                album_ids = None   # most of the library changed: one full pass
-    if album_ids == []:
-        _remember_rehome_mark(conn, mark)
+            changed = {row[0] for name, (_newest, albums) in _REHOME_MARKS.items()
+                       for row in conn.execute(albums, (since.get(name) or "",))}
+            if len(changed | held) <= _REHOME_SCOPE_MAX:   # else one full pass
+                scope = sorted(changed | held)
+    totals: Dict[str, int] = {}
+    track_ids: List[int] = []
+    followed: List[int] = []
+
+    def read(albums: Optional[List[int]]) -> bool:
+        """one pass over these (None: all), False when it was cut short"""
+        stats = rehome_track_lead_releases(
+            conn, album_ids=albums, commit_each=True, should_stop=should_stop,
+            on_moved=lambda moved: followed.append(queue_findings_followup(
+                conn, moved, reason="release_back_under_album_artist")))
+        track_ids.extend(stats.pop("track_ids", None) or [])
+        kept, to_ask = stats.pop("held", None) or [], stats.pop("to_ask", None) or {}
+        stats.pop("waiting", None)
+        stopped = stats.pop("stopped", False)
+        for key, value in stats.items():
+            totals[key] = totals.get(key, 0) + value
+        if stopped:
+            totals["stopped"] = True
+            return False
+        _remember_rehome_again(conn, albums, kept, to_ask)
         conn.commit()
-        return {}
+        return True
+
     # one transaction a release, its follow-up with it: 376 merges in one
     # held the write lock for over 20 minutes, and a restart undid them all
     conn.commit()
-    followed = []
-    stats = rehome_track_lead_releases(
-        conn, album_ids=album_ids, commit_each=True,
-        on_moved=lambda moved: followed.append(queue_findings_followup(
-            conn, moved, reason="release_back_under_album_artist")))
-    track_ids = stats.pop("track_ids", [])
-    _remember_rehome_held(conn, album_ids, stats.pop("held", None) or [])
+    read_all = scope == [] or read(scope)   # []: nothing changed, only the marks
+    if read_all and lookups:
+        asked = _rehome_to_ask(conn, lookups)
+        if asked:
+            release_credit.ensure(database, asked, limit=lookups, should_stop=should_stop)
+            read(asked)
     if track_ids:
-        stats["files_followed_up"] = sum(followed)
-    _mark_done(cursor, full)
-    _remember_rehome_mark(conn, mark)
+        totals["files_followed_up"] = sum(followed)
+    if read_all:
+        _mark_done(cursor, full)
+        conn.executemany("INSERT OR REPLACE INTO lib2_upgrade_repairs(name, applied_at) VALUES(?, ?)",
+                         [(name, mark) for name, mark in marks.items() if mark])
     conn.commit()
     if track_ids:
-        logger.info("releases filed under a track's lead moved to their album artist: %s", stats)
+        logger.info("releases moved to their own artist: %s", totals)
         try:
             from core.library2.mirror_outbox import drain
             drain(database)
         except Exception as exc:  # noqa: BLE001
             logger.debug("post-rehome outbox drain failed: %s", exc)
-    return {key: value for key, value in stats.items() if value}
+    return {key: value for key, value in totals.items() if value}
 
 
-#: lib2_upgrade_repairs row whose applied_at holds the newest file change the
-#: release repair has seen; the next start reads the albums changed since
+#: lib2_upgrade_repairs rows whose applied_at holds the newest file change and
+#: the newest provider answer the release repair has seen: (the newest now,
+#: the albums changed since). the snapshot index is named: the plain scan
+#: reads past every tracklist's payload
 _REHOME_SEEN = "track_lead_releases_seen"
+_REHOME_MARKS = {
+    _REHOME_SEEN: (
+        "SELECT MAX(updated_at) FROM lib2_track_files",
+        "SELECT DISTINCT album_id FROM lib2_tracks WHERE id IN"
+        " (SELECT track_id FROM lib2_track_files WHERE updated_at >= ?)"),
+    "track_lead_releases_answered": (
+        "SELECT MAX(fetched_at) FROM library_provider_snapshots"
+        " INDEXED BY idx_provider_snapshots_fetched",
+        "SELECT DISTINCT entity_id FROM library_provider_snapshots WHERE entity_type='album'"
+        " AND id IN (SELECT id FROM library_provider_snapshots"
+        "            INDEXED BY idx_provider_snapshots_fetched WHERE fetched_at >= ?)"),
+}
 #: more changed albums than this and the start runs one full pass instead
 _REHOME_SCOPE_MAX = 10000
 
 
-#: the albums a lock kept from the release repair: read again on every start
+#: the albums to read again though nothing changed: a lock kept them
 _REHOME_HELD = "lib2_release_rehome_held"
+#: the albums whose provider is still to be asked, and when (``due`` '': now, a
+#: time: it named nobody, which may have been an outage)
+_REHOME_TO_ASK = "lib2_release_rehome_to_ask"
 
 
-def _remember_rehome_held(conn: Any, scope: Any, held: Iterable[int]) -> None:
-    """the albums of this pass's scope (None: all) a lock kept, in place of
-    the ones the scope read"""
+def read_releases_again(conn: Any, album_ids: Iterable[int]) -> None:
+    """whose albums these are is asked once more, though neither their files
+    nor their provider's answer changed: who the artists are did (#2974)"""
+    albums = [(int(album),) for album in album_ids]
+    if not albums:
+        return
     conn.execute(f"CREATE TABLE IF NOT EXISTS {_REHOME_HELD} (album_id INTEGER PRIMARY KEY)")
-    if scope is None:
-        conn.execute(f"DELETE FROM {_REHOME_HELD}")
-    else:
-        conn.executemany(f"DELETE FROM {_REHOME_HELD} WHERE album_id=?",
-                         [(int(a),) for a in scope])
-    conn.executemany(f"INSERT OR IGNORE INTO {_REHOME_HELD}(album_id) VALUES(?)",
-                     [(int(a),) for a in held])
+    conn.executemany(f"INSERT OR IGNORE INTO {_REHOME_HELD}(album_id) VALUES(?)", albums)
 
 
-def _remember_rehome_mark(conn: Any, mark: Any) -> None:
-    if mark:
-        conn.execute("INSERT OR REPLACE INTO lib2_upgrade_repairs(name, applied_at)"
-                     " VALUES(?, ?)", (_REHOME_SEEN, mark))
+def _remember_rehome_again(conn: Any, scope: Any, held: Iterable[int], to_ask: Dict[int, tuple]) -> None:
+    """what this pass's scope (None: all) left open, in place of what was
+    remembered of the albums it read"""
+    for table, rows in ((_REHOME_HELD, [(int(a),) for a in held]),
+                        (_REHOME_TO_ASK, [(int(a), *when) for a, when in to_ask.items()])):
+        if scope is None:
+            conn.execute(f"DELETE FROM {table}")
+        else:
+            conn.executemany(f"DELETE FROM {table} WHERE album_id=?", [(int(a),) for a in scope])
+        for row in rows:
+            conn.execute(f"INSERT OR REPLACE INTO {table} VALUES({','.join('?' for _ in row)})", row)
+
+
+def _rehome_to_ask(conn: Any, limit: int) -> List[int]:
+    """the next albums to ask a provider about, none of one that takes no
+    calls: a service that is down for hours must not hold up the others"""
+    from core.library2.release_credit import refuses
+    providers = [row[0] for row in conn.execute(f"SELECT DISTINCT provider FROM {_REHOME_TO_ASK}")
+                 if not refuses(row[0])]
+    now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    return [row[0] for row in conn.execute(
+        f"SELECT album_id FROM {_REHOME_TO_ASK} WHERE due<=?"
+        " AND provider IN (SELECT value FROM json_each(?)) ORDER BY due, album_id LIMIT ?",
+        (now, json.dumps(providers), int(limit)))]
 
 
 def run_deferred_backfills(database: Any, *,
@@ -1038,7 +1117,8 @@ def run_deferred_backfills(database: Any, *,
             except sqlite3.Error as exc:
                 logger.warning("same-named releases not split yet: %s", exc)
             try:
-                stats["track_lead_releases"] = _rehome_track_lead_releases(database, conn)
+                stats["track_lead_releases"] = _rehome_track_lead_releases(
+                    database, conn, should_stop=should_stop)
             except sqlite3.Error as exc:
                 logger.warning("releases filed under a track's lead not moved yet: %s", exc)
             # guests an older twin merge dropped from the kept album, once

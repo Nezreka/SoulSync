@@ -36,6 +36,13 @@ export interface GamesPlaySettings {
   stream_resolution?: number;
   /** PS5/PS4 & PC Remote Play LAN quality tier (1080p60 ceiling on PS5/PS4) */
   remote_play_quality?: 'auto' | 'standard' | 'high' | 'max';
+  /** the most frames a second a gaming PC is asked for: 60, 90 or 120 */
+  remote_play_fps?: number;
+  /** the largest picture a gaming PC sends: 720, 1080, 1440 or 2160 lines; 0 is what the screen has */
+  remote_play_resolution?: number;
+  /** HDR and surround sound, where the screen and the speakers have them */
+  remote_play_hdr?: boolean;
+  remote_play_surround?: boolean;
   /** 3D cores render above their console's resolution, matched to the stream */
   high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
@@ -115,6 +122,11 @@ export interface GamesSettingsBody {
   default_run_ahead_tier1?: boolean;
   stream_resolution?: number;
   remote_play_quality?: 'auto' | 'standard' | 'high' | 'max';
+  /** the most frames a second a gaming PC is asked for: 60, 90 or 120 */
+  remote_play_fps?: number;
+  remote_play_resolution?: number;
+  remote_play_hdr?: boolean;
+  remote_play_surround?: boolean;
   high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
   console_intro?: boolean;
@@ -738,6 +750,8 @@ export interface GamesSaveBackupRecord {
 }
 
 export interface GamesSavesResponse {
+  /** a battery save, a memory card of the game's own, or kept by the console with its other games' */
+  kind: 'battery' | 'card' | 'console';
   sram: GamesSaveRecord | null;
   states: GamesSaveStateRecord[];
   backups: GamesSaveBackupRecord[];
@@ -786,10 +800,23 @@ export interface GamesSession {
   bitrate_kbps: number;
   slots: Record<
     string,
-    { profile_id: number; client_kind: string; local: boolean; connected_at: string }
+    {
+      profile_id: number;
+      client_kind: string;
+      local: boolean;
+      connected_at: string;
+      /** this browser's own; missing when the server can't tell */
+      here?: boolean;
+    }
   >;
   viewers: Array<{ profile_id: number; client_kind: string; joined_at: string }>;
   viewer_count: number;
+  /** a PC or PlayStation stream: its half of the way, from the bridge */
+  remote_stream?: import('@/features/settings/tabs/remote-bridge.api').RemoteStreamStats | null;
+  /** a PlayStation that can be put in rest mode when the stream ends */
+  remote_can_rest?: boolean;
+  /** a PC that can be told a controller is a PlayStation one */
+  remote_pad_kinds?: boolean;
   telemetry: Record<string, number>;
   max_players: number;
   coop_available: boolean;
@@ -804,6 +831,8 @@ export interface GamesSession {
   }>;
   boxart_url: string | null;
   started_at: string;
+  /** why it stopped by itself (a crash); null while it runs and however else it ended */
+  stopped?: string | null;
 }
 
 export interface GamesSessionStartResponse {

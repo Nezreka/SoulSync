@@ -162,3 +162,31 @@ class TestCatalog:
         fake = _Counting([[_rel("X", "A", "rg-a", "2020")]])   # one short page
         lc.label_catalog("mbid", mb_getter=lambda: fake)
         assert calls == [0]        # stopped after the short page, didn't keep walking
+
+    def test_a_page_that_failed_is_said_and_the_ones_before_it_count(self):
+        class _DiesOnTheSecond(_FakeMB):
+            def browse_label_releases_strict(self, mbid, limit=100, offset=0):
+                if offset:
+                    raise ConnectionError("musicbrainz is down")
+                return [_rel("X", f"A{i}", f"rg-{i}", "2020") for i in range(100)]
+        failed = []
+        cat = lc.label_catalog("mbid", mb_getter=lambda: _DiesOnTheSecond([]),
+                               on_failure=lambda: failed.append(1))
+        assert len(cat) == 100 and failed == [1]
+        # the end of the catalog is not a failure
+        whole = _FakeMB([[_rel("X", "A", "rg-a", "2020")]])
+        assert lc.label_catalog("mbid", mb_getter=lambda: whole, on_failure=lambda: failed.append(2))
+        assert failed == [1]
+
+
+def test_the_client_tells_a_failure_from_an_empty_page(monkeypatch):
+    from core.musicbrainz_client import MusicBrainzClient
+    mb = MusicBrainzClient.__new__(MusicBrainzClient)
+
+    def down(*a, **k):
+        raise ConnectionError("musicbrainz is down")
+    monkeypatch.setattr(mb, "_get", down, raising=False)
+    assert mb.browse_label_releases("mbid") == []
+    with pytest.raises(ConnectionError):
+        mb.browse_label_releases_strict("mbid")
+    assert mb.browse_label_releases_strict("") == []

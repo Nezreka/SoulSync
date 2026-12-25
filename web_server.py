@@ -28,6 +28,10 @@ from core.idle_executor import IdleThreadPool
 # windows (utils/localhost_connect.py)
 from utils.localhost_connect import install as _install_localhost_connect
 _install_localhost_connect()
+# a temp file in a write-protected folder fails instead of trying two billion
+# names (utils/windows_tempfile.py). before anything writes one
+from utils.windows_tempfile import install as _cap_tempfile_tries
+_cap_tempfile_tries()
 from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay, swap_in_staged as _swap_in_ytdlp
 _swap_in_ytdlp()
 _activate_ytdlp_overlay()
@@ -73,7 +77,7 @@ if _data_migration and (_data_migration["moved"] or _data_migration["conflicts"]
 
 # App version — single source of truth for backup metadata, system-info, update check, etc.
 # Semver: MAJOR.MINOR.PATCH. Bump at each dev→main release.
-_SOULSYNC_BASE_VERSION = "3.7.4"
+_SOULSYNC_BASE_VERSION = "3.7.5"
 
 def _build_version_string():
     """Append short commit hash to version when available (e.g. 2.35+abc1234)."""
@@ -769,7 +773,9 @@ def _inject_boot_profile():
                                          can=lambda perm: _can(None, perm)),
             # the sides off for the whole server (#2783), so a deep link into
             # one lands on its turned-off page from the first frame
-            'sides_off': sides.off_sides()}
+            'sides_off': sides.off_sides(),
+            # set to music only from outside (#2973): setup doesn't ask
+            'music_only_server': sides.music_only_env()}
 
 # --- Flask Session Setup (for multi-profile support) ---
 import secrets as _secrets
@@ -875,7 +881,7 @@ except Exception:   # noqa: BLE001 - video then runs as it always did
 # unless video is in use or an admin still shows it (core.ui_features). an
 # install that already paused it never opens the video database for this
 try:
-    if "video" not in _ui_features.load_paused(get_database()):
+    if "video" not in _ui_features.load_paused(get_database()) and not _sides.music_only_env():
         from api.video import get_video_db as _gvdb
         _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'),
                                       video_in_use=_video_gate.video_in_use(_gvdb()))
@@ -2833,7 +2839,8 @@ def _register_automation_handlers():
         run_duplicate_cleaner=_run_duplicate_cleaner,
         run_repair_job_now=(
             lambda job_id, scope=None, respect_enabled=False, then_fix_safe=False: repair_worker.run_job_now(
-                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe)
+                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe,
+                scheduled=True)
             if repair_worker else None
         ),
         bulk_fix_repair_findings=(
@@ -3945,6 +3952,11 @@ def _shutdown_runtime_components():
 
     IS_SHUTTING_DOWN = True
     _download_monitor_module.IS_SHUTTING_DOWN = True
+
+    # first, whatever else takes long: the games being played keep their place
+    from core import restart_games
+    restart_games.keep()
+
     _cancel_batch_healing_timer()
 
     cleanup_monitor()
@@ -6079,7 +6091,10 @@ SETUP_RERUN_S = 3600
 def _setup_running() -> bool:
     """the setup wizard is saving (#2783): a first run until it completes, a
     run again on a finished install for an hour at most, so one left open
-    doesn't keep an off side's routes open"""
+    doesn't keep an off side's routes open. a server set to music only has no
+    side for it to set up (#2973)"""
+    if _sides.music_only_env():
+        return False
     try:
         if not config_manager.get('setup.in_progress', False):
             return False
@@ -6131,17 +6146,27 @@ def setup_complete_endpoint():
         try:
             from core import ui_features
             ui_features.seed_from_purposes(get_database(), get_current_profile_id(), purposes)
+            ui_features.turn_on_from_setup(get_database(), get_current_profile_id(), purposes)
             # and their background jobs: a music-only install doesn't scan the
             # media server's video libraries (#2523)
-            from api.video import get_video_db
-            from core.video.background_gate import video_in_use
-            ui_features.pause_from_setup(get_database(), purposes, force=True,
-                                         video_in_use=video_in_use(get_video_db()))
+            if not _sides.music_only_env():
+                from api.video import get_video_db
+                from core.video.background_gate import video_in_use
+                ui_features.pause_from_setup(get_database(), purposes, force=True,
+                                             video_in_use=video_in_use(get_video_db()))
         except Exception as e:  # noqa: BLE001 - setup still finishes, the picker can fix it
             logger.warning("setup: couldn't save visible features: %s", e)
         # what setup turned off stops now, what it turned on starts (#2783)
         _sides.changed()
     return jsonify({"success": True})
+
+def _tested_service_name(service) -> str:
+    """how the app writes a service it tested, for the activity line"""
+    from core.api_call_tracker import SERVICE_LABELS
+    if _media_specs.is_known(service):
+        return _media_specs.display_name(service)
+    return SERVICE_LABELS.get(service) or str(service or 'Service').replace('_', ' ').title()
+
 
 @app.route('/api/test-connection', methods=['POST'])
 @admin_only
@@ -6191,9 +6216,11 @@ def test_connection_endpoint():
     if success:
         add_activity_item("", "Connection Test", message, "Now")
     else:
-        add_activity_item("", "Connection Test", f"{service.title()} connection failed", "Now")
+        # "Failed" in the title is what makes it a problem in the notifications
+        add_activity_item("", "Connection Test Failed", _tested_service_name(service), "Now")
 
-    return jsonify({"success": success, "error": "" if success else message, "message": message if success else ""})
+    return jsonify({"success": success, "error": "" if success else message, "message": message if success else "",
+                    "name": _tested_service_name(service)})
 
 
 @app.route('/api/settings/config-status', methods=['GET'])
@@ -6430,9 +6457,10 @@ def test_dashboard_connection_endpoint():
     if success:
         add_activity_item("", "Dashboard Test", message, "Now")
     else:
-        add_activity_item("", "Dashboard Test", f"{service.title()} service check failed", "Now")
+        add_activity_item("", "Connection Test Failed", _tested_service_name(service), "Now")
 
-    return jsonify({"success": success, "error": "" if success else message, "message": message if success else ""})
+    return jsonify({"success": success, "error": "" if success else message, "message": message if success else "",
+                    "name": _tested_service_name(service)})
 
 @app.route('/api/detect-media-server', methods=['POST'])
 @admin_only
@@ -14271,8 +14299,10 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
         return response
     else:
         response = send_file(file_path, as_attachment=False, mimetype=mimetype)
-        response.headers.add('Accept-Ranges', 'bytes')
-        response.headers.add('Content-Length', str(file_size))
+        # send_file already sets Accept-Ranges and Content-Length; add() would
+        # send each header twice, which clients reject (issue #2996).
+        response.headers['Accept-Ranges'] = 'bytes'
+        response.headers['Content-Length'] = str(file_size)
         response.headers['Cache-Control'] = 'no-cache'
         return response
 
@@ -16711,6 +16741,7 @@ def _apply_path_template(template: str, context: dict, held=None) -> str:
         'disc': str(_disc_number) if _multi_disc else '',
         'discnum': str(_disc_number) if _multi_disc else '',
         'year': str(clean_context.get('year', '')),
+        'date': str(clean_context.get('date') or clean_context.get('year', '')),
         'quality': clean_context.get('quality', ''),
         'disambiguation': clean_context.get('disambiguation', ''),
         # #1536: recording disambiguation, distinct from the album's $disambiguation.
@@ -16751,6 +16782,7 @@ def _apply_path_template(template: str, context: dict, held=None) -> str:
     result = held.fill(result, '$cdnum', cdnum_value)
     result = held.fill(result, '$track', f"{clean_context.get('track_number', 1):02d}")
     result = held.fill(result, '$year', str(clean_context.get('year', '')))  # Empty string instead of 'Unknown'
+    result = held.fill(result, '$date', str(clean_context.get('date') or clean_context.get('year', '')))  # #3001
 
     # Clean up extra spaces that might result from empty variables
     result = re.sub(r'\s+', ' ', result)  # Multiple spaces to single space
@@ -19934,11 +19966,17 @@ def get_server_playlists():
         active_server = config_manager.get_active_media_server()
         logger.info(f"[ServerPlaylists] Active server: {active_server}")
         if not active_server:
-            return jsonify({"success": False, "error": "No media server configured"}), 400
+            from core.i18n import tr
+
+            return jsonify({"success": False, "error": tr("sync.server.noServerConfigured")}), 400
         base = media_server_engine.client(active_server)
         if not base or not base.is_connected():
             logger.warning(f"[ServerPlaylists] Server '{active_server}' not connected")
-            return jsonify({"success": False, "error": f"{active_server} not connected"}), 400
+            from core.i18n import tr
+
+            return jsonify({"success": False, "not_connected": True,
+                            "error": tr("sync.server.notConnected",
+                                        server=_media_specs.display_name(active_server))}), 400
 
         from core.sync.server_playlist_access import admin_split, visible_playlists
         scope = _server_playlist_scope(active_server)
@@ -20366,7 +20404,7 @@ def server_playlist_align(playlist_id):
 
         ok = write_server_order(active_server, client, playlist_id, playlist_name, ordered)
         if not ok:
-            return jsonify({"success": False, "error": "Failed to reorder playlist"}), 500
+            return jsonify({"success": False, "error": _write_refusal(client) or "Failed to reorder playlist"}), 500
         return jsonify({"success": True, "track_count": len(ordered),
                         "kept_extras": keep_extras})
     except Exception as e:
@@ -20374,24 +20412,25 @@ def server_playlist_align(playlist_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-def _jellyfin_playlist_tracks_fresh(jf, playlist_id, playlist_name):
-    """Playlist tracks by id, falling back to a by-name re-resolve — and which
-    id actually worked.
+def _write_refusal(client):
+    """why the media server's client left a playlist as it was, None when it
+    doesn't say"""
+    why = getattr(client, 'last_playlist_write_refusal', None)
+    return f"The playlist was not changed: {why}" if isinstance(why, str) and why else None
 
-    Jellyfin edits are delete-and-recreate (update_playlist), so the id a page
-    loaded goes stale the moment ANYTHING edits the playlist — a sync run, or
-    the previous click in this same editor. A fetch against the dead id comes
-    back empty, remove_one_occurrence removes nothing, and the endpoint 404s:
-    "Remove from playlist" looked like it did nothing at all (#1159, AfonsoG6,
-    on Jellyfin). The Plex branches have done ID-first-name-fallback since the
-    beginning, for the same delete-recreate reason — Jellyfin's never did.
 
-    An empty-but-alive playlist resolves to the same id again, which is
-    harmless: there is nothing to remove or replace in it either way.
+def _jellyfin_playlist_ids_fresh(jf, playlist_id, playlist_name):
+    """everything on the playlist, in its order, and the id it was read by.
+
+    the id a page loaded can be dead: a playlist deleted and made again on the
+    server is another one. a read by the dead id comes back empty, nothing was
+    found to remove, and "Remove from playlist" looked like it did nothing at
+    all (#1159, AfonsoG6). so an empty answer is asked again by name, as the
+    Plex branches do. an empty playlist that is alive finds itself again.
     """
-    tracks = jf.get_playlist_tracks(playlist_id) or []
-    if tracks:
-        return tracks, playlist_id
+    ids = jf.get_playlist_track_ids(playlist_id) or []
+    if ids:
+        return ids, playlist_id
     try:
         fresh = jf.get_playlist_by_name(playlist_name) if playlist_name else None
     except Exception as e:
@@ -20401,23 +20440,8 @@ def _jellyfin_playlist_tracks_fresh(jf, playlist_id, playlist_name):
     if fresh_id and fresh_id != str(playlist_id):
         logger.info("[ServerPlaylist] Stale Jellyfin playlist id %s — re-resolved '%s' to %s",
                     playlist_id, playlist_name, fresh_id)
-        return (jf.get_playlist_tracks(fresh_id) or []), fresh_id
-    return tracks, playlist_id
-
-
-def _jellyfin_recreated_playlist_id(playlist_name):
-    """The id a Jellyfin playlist got when update_playlist recreated it.
-
-    Best-effort: the edit already succeeded, so failing to learn the new id
-    must not fail the request — the client just keeps the old one and the
-    fallback above rescues the next edit.
-    """
-    try:
-        fresh = media_server_engine.client('jellyfin').get_playlist_by_name(playlist_name)
-        return str(fresh.id) if fresh else None
-    except Exception as e:
-        logger.debug("jellyfin post-edit id re-resolve failed: %s", e)
-        return None
+        return (jf.get_playlist_track_ids(fresh_id) or []), fresh_id
+    return ids, playlist_id
 
 
 def _not_on_server_refusal(active_server, track_id):
@@ -20477,8 +20501,10 @@ def server_playlist_replace_track(playlist_id):
             active_server, playlist_id, playlist_name)
         if _sp_refusal is not None:
             return _sp_refusal
+        from core.library.live_ids import live_id
         _unknown = _not_on_server_refusal(active_server, new_track_id)
-        if _unknown is not None:
+        new_track_id = live_id(_sp_client, active_server, new_track_id, library_row=_unknown is not None)
+        if new_track_id is None:
             return _unknown
 
         # Persist the correction, exactly as Find & Add does. This endpoint
@@ -20549,27 +20575,18 @@ def server_playlist_replace_track(playlist_id):
                 return jsonify({"success": False, "error": "Old track not found in playlist"}), 404
 
         elif active_server == 'jellyfin' and _sp_client:
-            _jf = _sp_client
-            current_tracks, _effective_id = _jellyfin_playlist_tracks_fresh(_jf, playlist_id, playlist_name)
-            new_track_ids = []
-            replaced = False
-            for t in (current_tracks or []):
-                tid = str(t.ratingKey)
-                if tid == str(old_track_id) and not replaced:
-                    new_track_ids.append(new_track_id)
-                    replaced = True
-                else:
-                    new_track_ids.append(tid)
-
-            if replaced:
-                new_track_objs = [type('T', (), {'ratingKey': tid, 'title': ''})() for tid in new_track_ids]
-                _jf.update_playlist(playlist_name, new_track_objs)
-                _persist_replacement()
-                # update_playlist deletes + recreates, so the caller's id just
-                # died — hand back the new one (both editors already apply it).
-                return jsonify({"success": True, "message": "Track replaced",
-                                "new_playlist_id": _jellyfin_recreated_playlist_id(playlist_name)})
-            return jsonify({"success": False, "error": "Old track not found"}), 404
+            current_ids, live_playlist_id = _jellyfin_playlist_ids_fresh(_sp_client, playlist_id, playlist_name)
+            if str(old_track_id) not in current_ids:
+                return jsonify({"success": False, "error": "Old track not found"}), 404
+            at = current_ids.index(str(old_track_id))
+            written_id = _sp_client.write_playlist(
+                playlist_name, [*current_ids[:at], str(new_track_id), *current_ids[at + 1:]],
+                playlist_id=live_playlist_id)
+            if not written_id:
+                return jsonify({"success": False, "error": _write_refusal(_sp_client)
+                                or "Jellyfin did not take the change"}), 502
+            _persist_replacement()
+            return jsonify({"success": True, "message": "Track replaced", "new_playlist_id": written_id})
 
         elif active_server == 'navidrome' and _sp_client:
             current_tracks = _sp_client.get_playlist_tracks(playlist_id)
@@ -20711,6 +20728,7 @@ def server_playlist_add_track(playlist_id):
         # Plex fetchItem() would resolve to an unrelated item -- so it is
         # translated, and refused when the track is not on this server.
         catalogue_track_id = data.get('catalogue_track_id')
+        _unknown = None  # the answer for a song this server has no id for
         if catalogue_track_id not in (None, ''):
             server_id = None
             try:
@@ -20718,15 +20736,13 @@ def server_playlist_add_track(playlist_id):
             except Exception as e:
                 logger.debug(f"add-track catalogue id translation failed: {e}")
             if not server_id:
-                return jsonify({
+                _unknown = jsonify({
                     "success": False,
                     "error": f"Track is not on the active {active_server} server"
                 }), 400
-            track_id = str(server_id)
+            track_id = str(server_id or catalogue_track_id)
         else:
             _unknown = _not_on_server_refusal(active_server, track_id)
-            if _unknown is not None:
-                return _unknown
         # #1289 item 7 + item 6: the frontend sends playlist_id=0 and a name.
         # If this name matches a mirrored playlist with a stored server link,
         # follow the stored server ID (survives server-side renames) instead
@@ -20763,6 +20779,12 @@ def server_playlist_add_track(playlist_id):
             active_server, playlist_id, playlist_name)
         if _sp_refusal is not None:
             return _sp_refusal
+        # a renamed file has a new id on the server, and one the last library
+        # update didn't reach has none here yet: ask for the file itself
+        from core.library.live_ids import live_id
+        track_id = live_id(_sp_client, active_server, track_id, library_row=_unknown is not None)
+        if track_id is None:
+            return _unknown
 
         if active_server == 'plex' and _sp_client:
             # ID-first, name-fallback — Plex deletes + recreates playlists
@@ -20826,23 +20848,20 @@ def server_playlist_add_track(playlist_id):
         elif active_server == 'jellyfin' and _sp_client:
             from core.sync.playlist_edit import plan_playlist_add
             jf = _sp_client
-            current_tracks = jf.get_playlist_tracks(playlist_id) or []
-            track_ids = [str(t.ratingKey) for t in current_tracks]
+            track_ids, live_playlist_id = _jellyfin_playlist_ids_fresh(jf, playlist_id, playlist_name)
             # Matching an unmatched source to a track already in the playlist
             # is a LINK, not a second copy — don't duplicate it (#768).
             plan = plan_playlist_add(track_ids, track_id, is_link=bool(source_track_id), position=position)
             if plan['should_insert']:
-                # #837: append the ONE found track IN PLACE. The old path called
-                # update_playlist(full track list), which on Jellyfin/Emby deletes
-                # and recreates the playlist — wiping its description + cover image.
-                # append_to_playlist adds in place (dedupe-safe), the same
-                # non-destructive op the 'append' sync mode already uses. It reads
-                # `.id` (not ratingKey) off each track, so set both.
+                # #837: append the ONE found track IN PLACE, nothing else on the
+                # playlist is touched. the same op the 'append' sync mode uses
                 new_track_obj = type('T', (), {
                     'id': str(track_id), 'ratingKey': str(track_id),
                     'title': server_track_title or '',
                 })()
-                jf.append_to_playlist(playlist_name, [new_track_obj])
+                if not jf.append_to_playlist(playlist_name, [new_track_obj], playlist_id=live_playlist_id):
+                    return jsonify({"success": False, "error": _write_refusal(jf)
+                                    or "Jellyfin did not take the change"}), 502
             _persist_find_and_add_match(source_track_id, active_server, track_id, server_track_title, source_title, source_artist, source_provider)
             return jsonify({"success": True, "message": "Track linked" if not plan['should_insert'] else "Track added"})
 
@@ -20962,19 +20981,17 @@ def server_playlist_remove_track(playlist_id):
 
         elif active_server == 'jellyfin' and _sp_client:
             from core.sync.playlist_edit import remove_one_occurrence
-            _jf = _sp_client
-            current_tracks, _effective_id = _jellyfin_playlist_tracks_fresh(_jf, playlist_id, playlist_name)
-            track_ids = [str(t.ratingKey) for t in current_tracks]
+            track_ids, live_playlist_id = _jellyfin_playlist_ids_fresh(_sp_client, playlist_id, playlist_name)
             # Remove ONE occurrence, not every copy — duplicates are the same
             # track, so deleting one must not wipe them all (#768).
             new_ids, removed = remove_one_occurrence(track_ids, remove_track_id)
             if not removed:
                 return jsonify({"success": False, "error": "Track not found in playlist"}), 404
-            new_track_objs = [type('T', (), {'ratingKey': tid, 'title': ''})() for tid in new_ids]
-            _jf.update_playlist(playlist_name, new_track_objs)
-            # Same delete-recreate as replace: report the fresh id.
-            return jsonify({"success": True, "message": "Track removed",
-                            "new_playlist_id": _jellyfin_recreated_playlist_id(playlist_name)})
+            written_id = _sp_client.write_playlist(playlist_name, new_ids, playlist_id=live_playlist_id)
+            if not written_id:
+                return jsonify({"success": False, "error": _write_refusal(_sp_client)
+                                or "Jellyfin did not take the change"}), 502
+            return jsonify({"success": True, "message": "Track removed", "new_playlist_id": written_id})
 
         elif active_server == 'navidrome' and _sp_client:
             from core.sync.playlist_edit import remove_one_occurrence
@@ -21001,9 +21018,10 @@ def server_playlist_delete(playlist_id):
     """Delete a server playlist outright — SoulSync-made or not.
 
     Same id-first, name-fallback shape as every other edit in this family:
-    Plex and Jellyfin delete-recreate on edit, so the id the page loaded may
-    already be dead (#1159 taught the Jellyfin lesson). A delete against a
-    stale id must not strand the LIVE playlist under its new id."""
+    Plex deletes and makes a playlist again on edit, so the id the page loaded
+    may already be dead, and on Jellyfin somebody else may have done it
+    (#1159). A delete against a stale id must not strand the LIVE playlist
+    under its new id."""
     try:
         data = request.get_json() or {}
         playlist_name = data.get('playlist_name', '')
@@ -21041,7 +21059,11 @@ def server_playlist_delete(playlist_id):
             if _jf.delete_playlist(playlist_id):
                 logger.info(f"[ServerPlaylist] Deleted Jellyfin playlist '{playlist_name}' ({playlist_id})")
                 return jsonify({"success": True, "message": "Playlist deleted"})
-            # stale id — the recreate gave the live playlist a new one
+            if not _jf.is_gone(playlist_id):
+                # it is there and jellyfin keeps it: another one with its name
+                # isn't what was clicked
+                return jsonify({"success": False, "error": "Jellyfin did not delete the playlist"}), 502
+            # a dead id: deleted and made again on the server, it has a new one
             try:
                 fresh = _jf.get_playlist_by_name(playlist_name)
             except Exception as e:
@@ -26734,6 +26756,9 @@ def _activity_games_library():
 
 
 def _activity_nudge(owner):
+    if owner == _activity.EVERYONE:
+        socketio.emit('jobs:changed', {})
+        return
     socketio.emit('jobs:changed', {}, to=ADMIN_SOCKET_ROOM)
     if owner is not None:
         socketio.emit('jobs:changed', {}, to=f'member:{owner}')
@@ -26824,7 +26849,8 @@ app.register_blueprint(_create_media_servers_blueprint())
 # First-run setup flow: discovery, folder checks, save-free connection probes.
 from api.onboarding import configure as _configure_onboarding_api, create_blueprint as _create_onboarding_blueprint
 _configure_onboarding_api(config_manager_=config_manager, get_database_=get_database,
-                          docker_resolve_url=lambda url: docker_resolve_url(url))
+                          docker_resolve_url=lambda url: docker_resolve_url(url),
+                          library_scanning=lambda: db_update_state.get("status") == "running")
 app.register_blueprint(_create_onboarding_blueprint())
 
 # Music Assistant source picker (which Local files source the scan reads).
@@ -28859,6 +28885,10 @@ def start_runtime_services():
         threading.Thread(target=roku_pack.refresh_until_ready, daemon=True,
                          name='city-pack-refresh').start()
 
+        # dev.py says when it's about to restart this server (Windows)
+        from core import restart_games
+        restart_games.listen()
+
         # what a profile plays, on this computer's own Discord. asleep until
         # somebody turns it on (core/playback/discord_status.py)
         try:
@@ -28867,6 +28897,11 @@ def start_runtime_services():
             discord_status.start(get_player_database, get_database, config_manager)
         except Exception as e:  # noqa: BLE001
             logger.warning("discord status not started: %s", e)
+
+        # folders a killed server left in the temp folder
+        from core import child_processes, temp_leftovers
+        child_processes.end_leftovers()
+        temp_leftovers.start()
 
         # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)
         try:
@@ -28937,10 +28972,13 @@ def start_runtime_services():
 
         # #2205: fold the wal back in every few minutes, so a busy install
         # can't sit on a multi-GB wal file (SOULSYNC_DB_CHECKPOINT_MINUTES=0
-        # turns it off)
+        # turns it off). the video database keeps its connections open too now,
+        # so its wal no longer goes away with the last one
         try:
+            from core.data_dir import video_db_path
             from core.db_housekeeping import start_checkpoint_thread
             start_checkpoint_thread(str(get_database().database_path))
+            start_checkpoint_thread(video_db_path())
         except Exception as _ckpt_err:
             logger.debug(f"could not start the wal checkpoint thread: {_ckpt_err}")
 
@@ -29520,6 +29558,8 @@ if _DIRECT_RUN:
     # the dev server starts a thread per request with no limit: count them and
     # shed api calls past this many (#2630), as gunicorn's fixed pool does
     os.environ.setdefault("SOULSYNC_REQUEST_THREADS", "48")
+    from core.closing_handler import ClosingRequestHandler
     from core.request_watchdog import track_requests
     app.wsgi_app = track_requests(app.wsgi_app)
-    socketio.run(app, host=web_run_host, port=web_run_port, debug=False, allow_unsafe_werkzeug=True)
+    socketio.run(app, host=web_run_host, port=web_run_port, debug=False, allow_unsafe_werkzeug=True,
+                 request_handler=ClosingRequestHandler)

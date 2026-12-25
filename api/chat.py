@@ -410,7 +410,7 @@ def _share_search_ids(conn, query):
                    AND {live}
                  ORDER BY {key}, t.id LIMIT {_SHARE_ROWS}""",
             {"like": like})]
-    dirty = song_search.dirty_matches(conn, like)
+    dirty = song_search.dirty_matches(conn, folded)
     if len(hits) <= _SHARE_SORT_CAP:
         return ordered(hits + dirty)
 

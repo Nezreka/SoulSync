@@ -709,7 +709,8 @@ def test_no_two_cards_share_a_name():
     nav = (Path(__file__).resolve().parent.parent / "webui/src/features/settings/nav.ts").read_text(
         encoding="utf-8")
     assert "{ key: 'music', label: 'Music' }" in nav
-    assert "{ key: 'video', label: 'Movies and TV' }" in nav
+    # (and goes with its side, #2973)
+    assert "{ key: 'video', label: 'Movies and TV', of: 'video' }" in nav
 
 
 # ── Connections: services as tiles ─────────────────────────────────────────

@@ -270,6 +270,7 @@ def _rebuild_one_from_db(db, config_manager, playlist: dict, *, profile_id: int 
     # comes from the row, not from whoever happens to be calling
     from core.library_scope import library_scope_for_profile, reset_library_scope, set_library_scope
     library_root = library_root_for_profile(import_owner_id(playlist))
+    from core.library2.same_cut import find_same_cut
     from core.wishlist.soundcloud_exact import is_exact_id, upload_file
     resolved: List[dict] = []
     seen = set()
@@ -294,6 +295,9 @@ def _rebuild_one_from_db(db, config_manager, playlist: dict, *, profile_id: int 
                     db_track, conf = db.check_track_exists(title, artist, confidence_threshold=0.7)
                 except Exception:
                     continue
+                if db_track is None or conf < 0.7:
+                    # what the sync puts on the server's playlist is in the folder too
+                    db_track, conf = find_same_cut(db, title, artist, t.get("duration_ms"))
                 if db_track is None or conf < 0.7:
                     continue
                 file_path = getattr(db_track, "file_path", None)

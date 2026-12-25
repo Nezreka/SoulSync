@@ -31,6 +31,7 @@ if [ "$SKIP_PACKAGES" != "1" ]; then
     libidn2-dev \
     libjson-c-dev \
     libminiupnpc-dev \
+    libopus-dev \
     libssl-dev \
     ninja-build \
     nlohmann-json3-dev \
@@ -99,6 +100,10 @@ if [ ! -f /usr/local/include/chiaki/session.h ]; then
     # up to net.core.rmem_max of it
     sed -i 's/const int rcvbuf_val = takion->a_rwnd;/const int rcvbuf_val = 4194304;/' lib/src/takion.c
     grep -q 'const int rcvbuf_val = 4194304;' lib/src/takion.c
+    # a PS5 answers this in a millisecond, or never: then a new connection does
+    # it, and chiaki waits five seconds before it tries one
+    sed -i '/chiaki_recv_http_header(ctrl->sock/s/CTRL_EXPECT_TIMEOUT/ctrl_request_retry ? CTRL_EXPECT_TIMEOUT : 700/' lib/src/ctrl.c
+    grep -q 'ctrl_request_retry ? CTRL_EXPECT_TIMEOUT : 700' lib/src/ctrl.c
   )
   cmake -S "$CH_SRC" -B "$CH_SRC/out" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \

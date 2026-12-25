@@ -151,105 +151,49 @@ class TestPlexAppendToPlaylist:
 
 
 from core.jellyfin_client import JellyfinClient
-
-
-def _make_jellyfin_client():
-    client = JellyfinClient.__new__(JellyfinClient)
-    client.base_url = "http://jellyfin.local"
-    client.api_key = "fake-api-key"
-    client.user_id = "user-123"
-    return client
+from tests.support.jellyfin_server import JellyfinServer
 
 
 class TestJellyfinAppendToPlaylist:
-    def test_falls_back_to_create_when_playlist_missing(self):
-        client = _make_jellyfin_client()
-        new_tracks = [SimpleNamespace(id='item-100')]
-        with patch.object(client, 'ensure_connection', return_value=True), \
-             patch.object(client, 'get_playlist_by_name', return_value=None), \
-             patch.object(client, 'create_playlist', return_value=True) as mock_create:
-            result = client.append_to_playlist("Test", new_tracks)
-        assert result is True
-        mock_create.assert_called_once_with("Test", new_tracks)
+    @pytest.fixture()
+    def jf(self, monkeypatch):
+        server = JellyfinServer()
+        return server.client(monkeypatch), server, [SimpleNamespace(id=i) for i in server.add_songs(3)]
 
-    def test_filters_out_already_present_tracks(self):
-        """Reporter's exact case for Jellyfin — only new GUIDs go in.
+    def test_makes_the_playlist_when_there_is_none(self, jf):
+        client, server, tracks = jf
+        assert client.append_to_playlist("Test", tracks) is True
+        assert server.tracks("Test") == [t.id for t in tracks]
 
-        #823 round 2: existing ids now come from the canonical
-        /Playlists/{id}/Items request ({'Items':[{'Id': ...}]}) — the old
-        get_playlist_tracks path returned JellyfinTrack objects that only
-        define `ratingKey`, so the previous `t.id` dedupe was always empty and
-        every sync re-appended everything. These mocks pin the REAL shape."""
-        client = _make_jellyfin_client()
-        existing_playlist = SimpleNamespace(id='pl-1')
-        items_resp = {'Items': [
-            {'Id': 'aaaaaaaa-bbbb-cccc-dddd-000000000001'},
-            {'Id': 'aaaaaaaa-bbbb-cccc-dddd-000000000002'},
-        ]}
-        incoming = [
-            SimpleNamespace(id='aaaaaaaa-bbbb-cccc-dddd-000000000001'),  # present
-            SimpleNamespace(id='aaaaaaaa-bbbb-cccc-dddd-000000000003'),  # NEW
-        ]
+    def test_filters_out_already_present_tracks(self, jf):
+        """Reporter's exact case for Jellyfin: only new ids go in.
 
-        captured_post_params = {}
+        #823 round 2: what is on it comes from /Playlists/{id}/Items. the old
+        way read an attribute its tracks never had, so the dedupe was always
+        empty and every sync appended everything again."""
+        client, server, tracks = jf
+        server.add_playlist("Test", [tracks[0].id, tracks[1].id])
+        assert client.append_to_playlist("Test", [tracks[0], tracks[2]]) is True
+        assert [ids for what, _pid, ids in server.writes if what == "add"] == [[tracks[2].id]]
 
-        def fake_post(url, params=None, headers=None, timeout=None):
-            captured_post_params['url'] = url
-            captured_post_params['ids'] = params['Ids']
-            return SimpleNamespace(status_code=204, text='')
+    def test_short_circuits_when_no_new_tracks(self, jf):
+        client, server, tracks = jf
+        server.add_playlist("Test", [t.id for t in tracks])
+        assert client.append_to_playlist("Test", tracks[:2]) is True
+        assert server.writes == []
 
-        with patch.object(client, 'ensure_connection', return_value=True), \
-             patch.object(client, 'get_playlist_by_name', return_value=existing_playlist), \
-             patch.object(client, '_make_request', return_value=items_resp), \
-             patch.object(client, '_is_valid_guid', return_value=True), \
-             patch('core.jellyfin_client.requests.post', side_effect=fake_post):
-            result = client.append_to_playlist("Test", incoming)
+    def test_what_cannot_be_read_gets_nothing(self, jf):
+        client, server, tracks = jf
+        server.add_playlist("Test", [tracks[0].id])
+        server.refuse = {"read": 500}
+        assert client.append_to_playlist("Test", tracks) is False
+        assert server.writes == []
 
-        assert result is True
-        # Only the NEW track id should have been POSTed
-        assert captured_post_params['ids'] == 'aaaaaaaa-bbbb-cccc-dddd-000000000003'
-
-    def test_short_circuits_when_no_new_tracks(self):
-        client = _make_jellyfin_client()
-        existing_playlist = SimpleNamespace(id='pl-1')
-        items_resp = {'Items': [{'Id': 'guid-1'}]}
-        with patch.object(client, 'ensure_connection', return_value=True), \
-             patch.object(client, 'get_playlist_by_name', return_value=existing_playlist), \
-             patch.object(client, '_make_request', return_value=items_resp), \
-             patch.object(client, '_is_valid_guid', return_value=True), \
-             patch('core.jellyfin_client.requests.post') as mock_post:
-            result = client.append_to_playlist("Test", [SimpleNamespace(id='guid-1')])
-        assert result is True
-        mock_post.assert_not_called()
-
-    def test_falls_back_to_ratingkey_tracks_when_items_request_fails(self):
-        """When /Playlists/{id}/Items fails, dedupe falls back to
-        get_playlist_tracks — reading ratingKey (the attr that EXISTS on
-        JellyfinTrack), not the never-present `.id` of the original bug."""
-        client = _make_jellyfin_client()
-        existing_playlist = SimpleNamespace(id='pl-1')
-        existing_tracks = [SimpleNamespace(ratingKey='guid-1')]
-        with patch.object(client, 'ensure_connection', return_value=True), \
-             patch.object(client, 'get_playlist_by_name', return_value=existing_playlist), \
-             patch.object(client, '_make_request', return_value=None), \
-             patch.object(client, 'get_playlist_tracks', return_value=existing_tracks), \
-             patch.object(client, '_is_valid_guid', return_value=True), \
-             patch('core.jellyfin_client.requests.post') as mock_post:
-            result = client.append_to_playlist("Test", [SimpleNamespace(id='guid-1')])
-        assert result is True
-        mock_post.assert_not_called()
-
-    def test_returns_false_on_post_error(self):
-        client = _make_jellyfin_client()
-        existing_playlist = SimpleNamespace(id='pl-1')
-        with patch.object(client, 'ensure_connection', return_value=True), \
-             patch.object(client, 'get_playlist_by_name', return_value=existing_playlist), \
-             patch.object(client, '_make_request', return_value={'Items': []}), \
-             patch.object(client, '_is_valid_guid', return_value=True), \
-             patch('core.jellyfin_client.requests.post',
-                   return_value=SimpleNamespace(status_code=500, text='server error')):
-            result = client.append_to_playlist("Test", [SimpleNamespace(id='new-guid')])
-        assert result is False
+    def test_returns_false_on_post_error(self, jf):
+        client, server, tracks = jf
+        server.add_playlist("Test")
+        server.refuse = {"add": 500}
+        assert client.append_to_playlist("Test", tracks) is False
 
 
 # ---------------------------------------------------------------------------

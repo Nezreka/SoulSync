@@ -212,6 +212,54 @@ describe('the Activity drawer', () => {
     expect(screen.getByRole('list', { name: 'Running jobs' })).not.toHaveTextContent('Index Retro');
   });
 
+  it('a failed library upgrade says Failed and why, and an admin retries it here', async () => {
+    let admin = true;
+    serve(() =>
+      payload({
+        is_admin: admin,
+        active: [
+          job({
+            key: 'library-upgrade:upgrade-3',
+            source: 'library-upgrade',
+            id: 'upgrade-3',
+            type: 'Library upgrade',
+            title: 'The library upgrade failed',
+            state: 'interrupted',
+            error: 'disk full',
+            controls: [],
+            link: { href: '/library', label: 'Open Library' },
+          }),
+        ],
+      }),
+    );
+    const asked: string[] = [];
+    server.use(
+      http.post('*/api/library/v2/import', async ({ request }) => {
+        asked.push(await request.text());
+        return HttpResponse.json(
+          { success: false, error: 'Import already running' },
+          { status: 409 },
+        );
+      }),
+    );
+    const api = mount();
+    act(() => api.open());
+    const needs = await screen.findByRole('region', { name: 'Needs you' });
+    expect(within(needs).getByText('Failed')).toBeInTheDocument();
+    expect(within(needs).queryByText('Stopped by a restart')).toBeNull();
+    expect(within(needs).getByText('disk full')).toBeInTheDocument();
+    fireEvent.click(within(needs).getByRole('button', { name: 'Retry now' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Import already running');
+    // no reset, no force: it goes on from where it stopped
+    expect(asked).toEqual(['']);
+    admin = false;
+    act(() => {
+      window.dispatchEvent(new CustomEvent('ss:jobs-changed'));
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry now' })).toBeNull());
+    expect(screen.getByText('disk full')).toBeInTheDocument();
+  });
+
   it('Show system is off until an admin turns it on, then the history asks for it', async () => {
     const hits = serve(() => payload({ active: [] }));
     const api = mount();

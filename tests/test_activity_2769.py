@@ -433,6 +433,122 @@ def test_a_members_automation_run_is_theirs_and_a_system_one_the_servers(monkeyp
     assert activity.active_jobs(BOB) == []
 
 
+# ── the library upgrade: the bell has what used to be a bar over every page ─
+
+@pytest.fixture
+def upgrade(monkeypatch):
+    """the upgrade's own state, and the work it leaves for later, as a test sets them"""
+    from core.activity import sources
+    from core.library2 import bootstrap, post_import
+
+    lib = SimpleNamespace(
+        has_old_library=True,
+        state={"status": "done", "attempts": 2, "stage": None, "current": 0, "total": 0, "last_error": None,
+               "started_at": None, "finished_at": None},
+        after={"active": False, "full": False, "stage": None, "current": 0, "total": 0, "started_at": None})
+    monkeypatch.setitem(sources._getters, "database", object)
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: dict(lib.state))
+    monkeypatch.setattr(bootstrap, "legacy_source_present", lambda db: lib.has_old_library)
+    monkeypatch.setattr(post_import, "preparation_state", lambda: dict(lib.after))
+    activity.register(sources.library_upgrade_source())
+    return lib
+
+
+def test_everyone_sees_a_running_upgrade_and_what_waits_for_it(upgrade):
+    upgrade.state.update(status="running", stage="wanted", current=1234, total=5000, started_at=time.time() - 60)
+    for viewer in (ADMIN, ALICE):
+        only, = activity.active_jobs(viewer)
+        assert (only["title"], only["phase"]) == ("Upgrading your library", "Wanted tracks")
+        assert only["progress"] == {"done": 1234.0, "total": 5000.0, "unit": ""}
+        assert only["summary"] == "Downloads, sync and automations resume when it finishes."
+        assert only["owner"] is None and only["controls"] == []
+        assert activity.counts([only]) == {"running": 1, "waiting": 0}
+    upgrade.state.update(stage="finalize:links")
+    assert activity.active_jobs(ADMIN)[0]["phase"] == "Finishing"
+
+
+def test_a_failed_upgrade_waits_for_someone_and_says_why(upgrade):
+    upgrade.state.update(status="failed", stage="tracks", current=5, total=10, last_error="disk full")
+    for viewer in (ADMIN, ALICE):
+        only, = activity.active_jobs(viewer)
+        assert (only["title"], only["error"]) == ("The library upgrade failed", "disk full")
+        assert only["phase"] == "Downloads, sync and automations stay paused until it completes."
+        assert activity.counts([only]) == {"running": 0, "waiting": 1}
+    # an install without an older library has nothing that could fail (#2062)
+    upgrade.has_old_library = False
+    assert activity.active_jobs(ADMIN) == []
+
+
+def test_the_work_after_an_upgrade_is_everyones_and_a_restarts_credit_pass_the_admins(upgrade):
+    upgrade.after.update(active=True, full=True)
+    for viewer in (ADMIN, ALICE):
+        only, = activity.active_jobs(viewer)
+        assert only["title"] == "Finishing your library upgrade" and only["progress"] is None
+        assert only["summary"] == "Everything works; some pages are slower until it's done."
+    upgrade.after.update(stage="artists", current=3, total=9)
+    assert activity.active_jobs(ADMIN)[0]["phase"] == "Artist credits"
+    upgrade.after.update(full=False, stage="artists", current=43, total=1131)
+    only, = activity.active_jobs(ADMIN)
+    assert (only["title"], only["phase"]) == ("Matching new artist credits", "")
+    assert only["progress"] == {"done": 43.0, "total": 1131.0, "unit": ""}
+    assert only["summary"] == "Everything works meanwhile."
+    assert activity.active_jobs(ALICE) == []
+    # most restarts find nothing to match, and that is no news
+    upgrade.after.update(current=0, total=0)
+    assert activity.active_jobs(ADMIN) == []
+
+
+def test_a_finished_upgrade_is_under_recent(upgrade):
+    now = time.time()
+    upgrade.state.update(started_at=now - 90, finished_at=now - 30)
+    only, = activity.history(ADMIN, now=now)
+    assert (only["title"], only["state"], only["elapsed_s"]) == ("Upgraded your library", "done", 60.0)
+
+
+def test_the_bell_hears_when_the_work_after_an_upgrade_starts_counts_and_ends(monkeypatch):
+    from core.library2 import post_import
+
+    heard = []
+    activity.configure(emit=lambda owner: heard.append((owner, post_import.preparation_state())))
+
+    def credits(database, config_manager=None, *, progress=None):
+        progress("artists", 0, 0)
+        for n in range(3):
+            progress("artists", n, 3)
+
+    monkeypatch.setattr(post_import, "prepare_imported_artists", credits)
+    post_import.start_background_preparation(object(), None, full=False).join(5)
+    assert {owner for owner, _ in heard} == {activity.EVERYONE}
+    assert [(st["active"], st["total"]) for _, st in heard] == [(True, 0), (True, 3), (False, 3)]
+    assert heard[0][1]["started_at"]
+
+
+def test_the_bell_hears_when_an_upgrade_starts_fails_and_ends(tmp_path):
+    from core.library2 import bootstrap
+    from database.music_database import MusicDatabase
+
+    db = MusicDatabase(str(tmp_path / "m.db"))
+    heard = []
+    activity.configure(emit=lambda owner: heard.append((owner, bootstrap.get_state(db)["status"])))
+    owner = bootstrap.try_claim(db)
+    assert bootstrap.try_claim(db) is None  # a run is on: nothing started, nothing to say
+    assert bootstrap.mark_failed(db, owner, "disk full")
+    assert bootstrap.mark_done(db, bootstrap.try_claim(db))
+    everyone = activity.EVERYONE
+    assert heard == [(everyone, "running"), (everyone, "failed"), (everyone, "running"), (everyone, "done")]
+
+
+def test_a_nudge_for_everyone_reaches_every_page(monkeypatch):
+    web_server = pytest.importorskip("web_server")
+    sent = []
+    monkeypatch.setattr(web_server.socketio, "emit", lambda event, data=None, **to: sent.append((event, data, to)))
+    web_server._activity_nudge(activity.EVERYONE)
+    assert sent == [("jobs:changed", {}, {})]
+    sent.clear()
+    web_server._activity_nudge(2)
+    assert [to["to"] for _, _, to in sent] == [web_server.ADMIN_SOCKET_ROOM, "member:2"]
+
+
 def test_the_real_app_sends_the_routes_here_and_nowhere_else():
     # /api/activity was already the dashboard's feed: a second rule on the
     # same path is never reached. the real url map must answer with these

@@ -107,9 +107,11 @@ export function PathMovesCard() {
 
   const running = job?.status === 'running';
   const phase = running
-    ? job.action === 'undo'
-      ? 'Moving files back…'
-      : 'Moving files back to their library…'
+    ? job.waiting
+      ? `${job.waiting}…`
+      : job.action === 'undo'
+        ? 'Moving files back…'
+        : 'Moving files back to their library…'
     : batches === null
       ? 'Ready'
       : batches.length

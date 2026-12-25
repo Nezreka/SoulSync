@@ -22,7 +22,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
-import { useMyPermissions } from '@/platform/shell/my-permissions';
+import { copyText } from '@/platform/copy-text';
+import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import type {
@@ -40,8 +41,9 @@ import {
   searchGamesFiles,
   wishlistGameTitle,
 } from '../-games.api';
-import { formatBytes, ownedLabel } from '../-games.format';
+import { formatBytes, ownedLabel, initialsFor } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleWordmark } from './console-logos';
+import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './games-search.module.css';
 
@@ -165,13 +167,6 @@ function hydrateCatalogCard(hit: GamesLibraryItem): UnifiedCardItem {
     catalogGameId: hit.id,
     catalogHit: hit,
   };
-}
-
-function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  return (
-    words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? '?').slice(0, 2)
-  ).toUpperCase();
 }
 
 function yearOf(dateStr: string | null | undefined): string | null {
@@ -361,7 +356,7 @@ function PosterCard({
           />
         ) : (
           <div className={styles.posterPh} aria-hidden="true">
-            <span>{initials(item.name)}</span>
+            <span>{initialsFor(item.name)}</span>
             <span className={styles.posterPhSys}>{item.systemLabel}</span>
           </div>
         )}
@@ -443,7 +438,10 @@ export function GamesSearchPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [mode, setMode] = useState<SearchMode>('catalog');
+  const [picked, setMode] = useState<SearchMode>('catalog');
+  // who has to ask for a game doesn't pick its release: the server says no
+  const picksReleases = usePermMode('games') === 'download';
+  const mode = picksReleases ? picked : 'catalog';
   const [input, setInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [system, setSystem] = useState('');
@@ -454,6 +452,8 @@ export function GamesSearchPage() {
     usenet: true,
     soulseek: true,
   });
+  // a release search is for one console: the one the picker shows
+  const [fileSystem, setFileSystem] = useState('');
   const [grabbingRef, setGrabbingRef] = useState<string | null>(null);
   const [getModalTarget, setGetModalTarget] = useState<GameGetTarget | null>(null);
 
@@ -546,7 +546,7 @@ export function GamesSearchPage() {
   });
 
   const catalogSearch = useQuery({
-    queryKey: ['games', 'search', debouncedQuery, system],
+    queryKey: ['games', 'search', 'igdb', debouncedQuery, system],
     queryFn: () => searchGamesCatalog(debouncedQuery, system || undefined, { includeIgdb: true }),
     enabled: mode === 'catalog' && debouncedQuery.length > 0,
   });
@@ -561,7 +561,7 @@ export function GamesSearchPage() {
       setGrabbingRef(cand.ref_key);
       return grabGameFile({
         ref_key: cand.ref_key,
-        system: fileSearchMut.data?.system || system || 'snes',
+        system: fileSearchMut.data?.system || filesFor,
         title: fileSearchMut.data?.query || cand.release_title,
       });
     },
@@ -581,13 +581,14 @@ export function GamesSearchPage() {
 
   const { isAdmin } = useMyPermissions();
   const wishlistMut = useMutation({
-    mutationFn: (item: UnifiedCardItem) => {
+    mutationFn: async (item: UnifiedCardItem) => {
       // a member's Get goes by title: games.get decides (add, or a request)
       if (item.catalogGameId != null && isAdmin) {
-        return addGameToWishlist({ game_id: item.catalogGameId, search_now: true }).then((r) => ({
-          mode: 'wishlist' as const,
-          search: r.search,
-        }));
+        const { search } = await addGameToWishlist({
+          game_id: item.catalogGameId,
+          search_now: true,
+        });
+        return { mode: 'wishlist' as const, search };
       }
       return wishlistGameTitle({
         name: item.name,
@@ -774,6 +775,7 @@ export function GamesSearchPage() {
     }
     return SUPPORTED_SYSTEMS.map((s) => ({ code: s.code, label: s.label }));
   }, [dashboard.data]);
+  const filesFor = fileSystem || system || systemOptions[0].code;
 
   const openTitlePage = (item: UnifiedCardItem) => {
     const targetSystem = item.systemCode || item.systems[0]?.code || system || 'retro';
@@ -809,7 +811,7 @@ export function GamesSearchPage() {
         .map(([k]) => k);
       fileSearchMut.mutate({
         query: trimmed,
-        system: system || 'snes',
+        system: filesFor,
         sources: enabledSources.length > 0 ? enabledSources : ['torrent', 'usenet', 'soulseek'],
       });
     }
@@ -850,26 +852,28 @@ export function GamesSearchPage() {
             </p>
           </div>
 
-          <div className={styles.modes} role="tablist" aria-label="What to search">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'catalog'}
-              onClick={() => setMode('catalog')}
-            >
-              <GridIcon />
-              Catalog
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'files'}
-              onClick={() => setMode('files')}
-            >
-              <FileIcon />
-              Files
-            </button>
-          </div>
+          {picksReleases ? (
+            <div className={styles.modes} role="tablist" aria-label="What to search">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'catalog'}
+                onClick={() => setMode('catalog')}
+              >
+                <GridIcon />
+                Catalog
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'files'}
+                onClick={() => setMode('files')}
+              >
+                <FileIcon />
+                Files
+              </button>
+            </div>
+          ) : null}
         </header>
 
         <form className={styles.searchBox} onSubmit={runSearch} role="search">
@@ -903,8 +907,11 @@ export function GamesSearchPage() {
           ) : null}
           <select
             className={styles.systemSelect}
-            value={system}
-            onChange={(e) => setSystem(e.target.value)}
+            value={mode === 'files' ? filesFor : system}
+            onChange={(e) => {
+              setSystem(e.target.value);
+              setFileSystem(e.target.value);
+            }}
             aria-label="System"
           >
             {mode === 'catalog' ? <option value="">All systems</option> : null}
@@ -1018,8 +1025,7 @@ export function GamesSearchPage() {
                         <Button
                           variant="ghost"
                           onClick={() => {
-                            void navigator.clipboard?.writeText(cand.release_title);
-                            window.showToast?.('Release title copied', 'success');
+                            copyText(cand.release_title, 'Release title copied');
                           }}
                         >
                           Copy
@@ -1135,8 +1141,7 @@ export function GamesSearchPage() {
           <>
             {catalogSearch.data?.igdb_error ? (
               <Notice tone="warning">
-                IGDB search unavailable ({catalogSearch.data.igdb_error}) — showing local DAT
-                catalog matches only.
+                {catalogSearch.data.igdb_error}, so these are only the matches in your own catalog.
               </Notice>
             ) : null}
 
@@ -1156,11 +1161,12 @@ export function GamesSearchPage() {
                       <span
                         className={`${styles.companyLogo} ${!comp.logo_url ? styles.companyLogoFallback : ''}`}
                       >
-                        {comp.logo_url ? (
-                          <img src={comp.logo_url} alt="" loading="lazy" />
-                        ) : (
-                          initials(comp.name)
-                        )}
+                        <CoverImg
+                          src={comp.logo_url}
+                          alt=""
+                          loading="lazy"
+                          fallback={initialsFor(comp.name)}
+                        />
                       </span>
                       <span className={styles.companyInfo}>
                         <span className={styles.companyName}>{comp.name}</span>
@@ -1254,11 +1260,13 @@ export function GamesSearchPage() {
                       />
                     ) : null}
                     <div className={styles.spotlightCover}>
-                      {spotlightItem.coverUrl ? (
-                        <img src={spotlightItem.coverUrl} alt="" />
-                      ) : (
-                        <div className={styles.posterPh}>{initials(spotlightItem.name)}</div>
-                      )}
+                      <CoverImg
+                        src={spotlightItem.coverUrl}
+                        alt=""
+                        fallback={
+                          <div className={styles.posterPh}>{initialsFor(spotlightItem.name)}</div>
+                        }
+                      />
                     </div>
                     <div className={styles.spotlightBody}>
                       <div className={styles.spotlightEyebrow}>

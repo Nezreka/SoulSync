@@ -2037,6 +2037,25 @@ describe('the background bulk run', () => {
     );
   });
 
+  it('says what a running fix waits for (#2978)', async () => {
+    routes({
+      [GROUPS]: { groups: [group()] },
+      [TYPES]: { types: [typeInfo()] },
+      '/api/repair/bulk-fix/status': {
+        running: true,
+        done: 4,
+        total: 9,
+        waiting: 'Waiting for Navidrome to read the new tags',
+      },
+    });
+    renderSurface();
+    await waitFor(() =>
+      expect(document.getElementById('repair-bulk-count')?.textContent).toBe(
+        'Fixing 4 / 9… Waiting for Navidrome to read the new tags.',
+      ),
+    );
+  });
+
   it('shows the run bar with no group open — a run is surface-level', async () => {
     routes({
       [GROUPS]: { groups: [group()] },
@@ -3438,5 +3457,68 @@ describe('Keep Best over many duplicates (#2179)', () => {
     clickPrompt('_keep-best-go');
     await flush();
     expect(bodyOf('/1/fix')).toMatchObject({ fix_action: 'keep_best:confirmed' });
+  });
+});
+
+describe('Review Merge over many duplicate releases', () => {
+  const RELEASES = typeInfo({
+    type: 'native_duplicate_releases',
+    label: 'Duplicate Releases',
+    verb: 'Review Merge',
+    destructive: false,
+    confirm: 'Merges every pair proven to be one release.',
+  });
+  const pair = (id: number) =>
+    finding({
+      id,
+      job_id: 'native_duplicate_detector',
+      finding_type: 'native_duplicate_releases',
+      title: `Release duplicate ${id}`,
+    });
+
+  it('merges the proven pairs of the whole group after one question', async () => {
+    routes({
+      [GROUPS]: { groups: [group({ finding_type: 'native_duplicate_releases', pending: 83 })] },
+      [TYPES]: { types: [RELEASES] },
+      '/bulk-fix-start': { started: true, total: 83 },
+    });
+    renderSurface();
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'Review Merge all (83)' }));
+    await flush();
+    expect(confirmSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('proven to be one release') }),
+    );
+    expect(bodyOf('/bulk-fix-start')).toEqual({
+      finding_type: 'native_duplicate_releases',
+      fix_action: 'merge-proven',
+    });
+  });
+
+  it('a selection merges what is proven and says what stays open', async () => {
+    routes({
+      [FINDINGS]: page([pair(1), pair(2)]),
+      [TYPES]: { types: [RELEASES] },
+      '/api/repair/findings/1/fix': { success: true },
+      '/api/repair/findings/2/fix': {
+        success: false,
+        skipped_by_design: true,
+        needs_you: 'unproven_release',
+        error: 'Not proven to be one release.',
+      },
+    });
+    await renderList();
+    await flush();
+    fireEvent.click(document.getElementById('repair-select-all-cb') as HTMLElement);
+    await flush();
+    fireEvent.click(screen.getByText('Fix Selected'));
+    await flush();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(bodyOf('/1/fix')).toMatchObject({ fix_action: 'merge-proven', bulk: true });
+    expect(bodyOf('/2/fix')).toMatchObject({ fix_action: 'merge-proven', bulk: true });
+    expect(toastSpy).toHaveBeenCalledWith(
+      'Fixed 1, 1 needs you and stays open (1 not proven to be one release)',
+      'success',
+    );
   });
 });

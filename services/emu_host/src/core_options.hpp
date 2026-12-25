@@ -12,9 +12,12 @@
  */
 #pragma once
 
+#include <algorithm>
+#include <cstdlib>
 #include <deque>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -106,6 +109,27 @@ public:
         return nullptr;
     }
 
+    // bsnes runs ahead by itself, and has to: its states aren't exact (saving
+    // one lets the console run on to its next safe point, loading one restarts
+    // it). saved and loaded around every frame its games stayed black, at more
+    // than a frame's time each. its own way shows the same pictures, earlier
+    bool runs_ahead_itself() const { return index_.count(kOwnRunAhead) > 0; }
+
+    int own_run_ahead() {
+        const char *frames = get(kOwnRunAhead);
+        return frames ? std::max(0, std::atoi(frames)) : 0;  // "OFF" is none
+    }
+
+    // up, down or off (0) while the game runs: the core hears of it at its next frame
+    void set_own_run_ahead(int frames) {
+        if (own_run_ahead() == std::max(0, frames)) return;
+        overrides_[kOwnRunAhead] = frames > 0 ? std::to_string(frames) : "OFF";
+        changed_ = true;
+    }
+
+    // RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: once after a change
+    bool take_changed() { return std::exchange(changed_, false); }
+
     nlohmann::json describe() const {
         nlohmann::json out = nlohmann::json::array();
         for (const auto &opt : options_) {
@@ -122,6 +146,8 @@ public:
     }
 
 private:
+    static constexpr const char *kOwnRunAhead = "bsnes_run_ahead_frames";
+
     void add(CoreOption opt) {
         auto it = index_.find(opt.key);
         if (it != index_.end()) {
@@ -135,6 +161,7 @@ private:
     std::deque<CoreOption> options_;  // deque: a pointer get() handed out stays valid as more are declared
     std::map<std::string, size_t> index_;
     std::map<std::string, std::string> overrides_;
+    bool changed_ = false;
 };
 
 }  // namespace soulsync

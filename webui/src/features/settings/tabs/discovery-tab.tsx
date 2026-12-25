@@ -321,11 +321,12 @@ export function HolidayMusic({ store }: { store: SettingsStore }) {
         help={mode?.say ?? ''}
         more={
           <>
-            SoulSync spots holiday music by its genres (Christmas, Holiday, Xmas), by titles like
-            Jingle Bells, Silent Night, Navidad or Hanukkah, and by what you set yourself: an
-            artist, album or track page has a <strong>Holiday music</strong> switch that a rescan or
-            a retag never undoes. This covers daily mixes, genre mixes, discovery playlists, radio,
-            shuffle and the player's music rows.
+            SoulSync spots holiday music by the album&apos;s genres (Christmas, Holiday, Xmas), by
+            titles like Jingle Bells, Silent Night, Navidad or Hanukkah, and by what you set
+            yourself: an artist, album or track page has a <strong>Holiday music</strong> switch
+            that a rescan or a retag never undoes. The artist&apos;s genres don&apos;t count,
+            because one Christmas record would hide all their songs. This covers daily mixes, genre
+            mixes, discovery playlists, radio, shuffle and the player's music rows.
           </>
         }
       >

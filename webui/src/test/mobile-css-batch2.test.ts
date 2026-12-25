@@ -156,6 +156,23 @@ describe('RC5 — the player transport cannot be flex-shrunk into an oval', () =
     expect(blockAfter(PLAYER_V2, '#np-modal-overlay .np-close-btn {')).toContain('z-index: 3');
   });
 
+  it('the last button of the top row does not lie under the minimize arrow', () => {
+    // the arrow is 40px wide, 20px from the window's edge; the row ends 30px
+    // (22px in a low window) from it
+    const wide = blockAfter(
+      PLAYER_V2,
+      '@media (min-width: 861px) {\n    #np-modal-overlay .np-modal:not(.npv2-visuals-on) .np-util-row {',
+    );
+    const room = Number(/padding-right: (\d+)px/.exec(wide)?.[1]);
+    expect(room).toBeGreaterThanOrEqual(20 + 40 - 22);
+  });
+
+  it('no floating button lies over the player', () => {
+    for (const id of ['notif-bell-btn', 'helper-float-btn', 'activity-float-btn']) {
+      expect(STYLE).toContain(`body.np-modal-open #${id},`);
+    }
+  });
+
   it('the phone transport shrink is scoped to the controls row so it cannot crush the Stop pill (fold-in)', () => {
     // Stop is an .np-btn too, but it lives in .np-stop-row and is a text
     // pill sized auto on purpose; the unscoped ≤860px rule (specificity

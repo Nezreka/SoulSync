@@ -4,10 +4,13 @@ christmas songs carry ordinary genres (pop, soul, jazz), so every genre mix
 and generated playlist picked them up all year. this module is the one place
 that knows what a holiday song is and when it may play:
 
-- detection: a provider genre or mood (christmas, holiday, xmas...), a known
-  title or keyword in the track or album title (jingle bells, navidad,
-  hanukkah...), or a hand-set flag on the artist, album or track. the hand
-  flag always wins: track over album over artist over the automatic guess.
+- detection: a genre or mood of the song or its album (christmas, holiday,
+  xmas...), a known title or keyword in the track or album title (jingle
+  bells, navidad, hanukkah...), or a hand-set flag on the artist, album or
+  track. the hand flag always wins: track over album over artist over the
+  automatic guess. the ARTIST's genres never count: one christmas record is
+  enough for a service to tag mariah carey, weezer or lady gaga "Holiday"
+  first, and that kept 7,200 ordinary songs of one library out of its mixes.
 - the hand flags live in ``holiday_overrides``, keyed by names rather than
   row ids, so a rescan, reimport or retag never undoes them.
 - the policy: ``holiday_music.mode`` is ``season`` (default, only between
@@ -93,11 +96,9 @@ _GENRE_WHOLE_RE = re.compile(
 
 _GENRE_KEYS = ("genres", "genre", "album_genres", "track_genres", "tags", "mood", "moods",
                "style", "styles")
-# the artist's genres say what the artist usually makes, not what this song
-# is: mariah carey is tagged christmas somewhere and still sings in july. only
-# the artist's first (main) genre counts, for an act that only makes holiday
-# music (mannheim steamroller)
-_ARTIST_GENRE_KEYS = ("_artist_genres_raw", "artist_genres")
+# "artist_genres" is left out on purpose, the first one too (see the top). an
+# act that only makes holiday music (mannheim steamroller) is found by its
+# titles and albums, or by the flag on the artist
 
 
 # ── reading a track, whatever its shape ─────────────────────────────────────
@@ -131,9 +132,8 @@ def _genre_list(value: Any) -> List[str]:
     return [str(value)]
 
 
-def fields_full(track: Any) -> Tuple[str, str, str, List[str], List[str]]:
-    """(title, album, artist, genres, artist genres) from any track dict or
-    object. the artist genres are each artist field's first genre only"""
+def fields(track: Any) -> Tuple[str, str, str, List[str]]:
+    """(title, album, artist, genres) from any track dict or object"""
     if not isinstance(track, dict):
         track = getattr(track, "__dict__", {}) or {}
     title = _text(track.get("track_name") or track.get("title") or track.get("name"))
@@ -143,9 +143,6 @@ def fields_full(track: Any) -> Tuple[str, str, str, List[str], List[str]]:
     genres: List[str] = []
     for key in _GENRE_KEYS:
         genres.extend(_genre_list(track.get(key)))
-    artist_genres: List[str] = []
-    for key in _ARTIST_GENRE_KEYS:
-        artist_genres.extend(_genre_list(track.get(key))[:1])
     album_value = track.get("album")
     if isinstance(album_value, dict):
         genres.extend(_genre_list(album_value.get("genres")))
@@ -156,17 +153,11 @@ def fields_full(track: Any) -> Tuple[str, str, str, List[str], List[str]]:
         except ValueError:
             rich = None
     if isinstance(rich, dict) and rich is not track:
-        r_title, r_album, r_artist, r_genres, r_artist_genres = fields_full(
+        r_title, r_album, r_artist, r_genres = fields(
             {k: v for k, v in rich.items() if k != "track_data_json"})
         title, album, artist = title or r_title, album or r_album, artist or r_artist
         genres.extend(r_genres)
-        artist_genres.extend(r_artist_genres)
-    return title, album, artist, genres, artist_genres
-
-
-def fields(track: Any) -> Tuple[str, str, str, List[str]]:
-    """(title, album, artist, genres) from any track dict or object"""
-    return fields_full(track)[:4]
+    return title, album, artist, genres
 
 
 # ── detection (pure) ────────────────────────────────────────────────────────
@@ -214,25 +205,21 @@ def genres_say_holiday(genres: Iterable[Any], *, artist: Any = "", title: Any = 
     return any(_tag_says_holiday(g, artist, title) for g in genres or ())
 
 
-def detect(title: Any = "", album: Any = "", genres: Iterable[Any] = (), *, artist: Any = "",
-           artist_genres: Iterable[Any] = ()) -> bool:
-    """the automatic guess. genre and mood evidence first: a holiday genre on
-    the track or album, or an artist whose main genre is holiday music. then a
-    holiday phrase in the track or album title. the artist's name never
-    counts, and neither does the bare word "holiday" in a title"""
+def detect(title: Any = "", album: Any = "", genres: Iterable[Any] = (), *,
+           artist: Any = "") -> bool:
+    """the automatic guess: a holiday genre or mood on the track or album, or
+    a holiday phrase in the track or album title. ``genres`` are the song's
+    and the album's, never the artist's. the artist's name never counts, and
+    neither does the bare word "holiday" in a title"""
     return (genres_say_holiday(genres, artist=artist, title=title)
-            or genres_say_holiday(artist_genres, artist=artist, title=title)
             or title_says_holiday(title, album, artist=artist))
 
 
-def album_says_holiday(album: Any = "", genres: Iterable[Any] = (), *, artist: Any = "",
-                       artist_genres: Iterable[Any] = ()) -> bool:
+def album_says_holiday(album: Any = "", genres: Iterable[Any] = (), *, artist: Any = "") -> bool:
     """the same guess for a whole album: only what is true of every track on
-    it (the album title, the album's genres, the artist's main genre). a
-    track title never decides for its album, so one carol on a pop record
-    doesn't move the record"""
+    it (the album title, the album's genres). a track title never decides for
+    its album, so one carol on a pop record doesn't move the record"""
     return (genres_say_holiday(genres, artist=artist, title=album)
-            or genres_say_holiday(artist_genres, artist=artist, title=album)
             or title_says_holiday(album, artist=artist))
 
 
@@ -255,8 +242,7 @@ def match_key(scope: str, artist: Any = "", album: Any = "", title: Any = "") ->
 
 
 def resolve(title: Any, album: Any, artist: Any, genres: Iterable[Any],
-            overrides: Optional[Dict[Tuple[str, str], bool]] = None,
-            artist_genres: Iterable[Any] = ()) -> Tuple[bool, str]:
+            overrides: Optional[Dict[Tuple[str, str], bool]] = None) -> Tuple[bool, str]:
     """(is holiday, why). why is 'track', 'album' or 'artist' when a hand
     flag decided, else 'auto'"""
     if overrides:
@@ -264,7 +250,7 @@ def resolve(title: Any, album: Any, artist: Any, genres: Iterable[Any],
             key = match_key(scope, artist, album, title)
             if key.strip("|") and (scope, key) in overrides:
                 return overrides[(scope, key)], scope
-    return detect(title, album, genres, artist=artist, artist_genres=artist_genres), "auto"
+    return detect(title, album, genres, artist=artist), "auto"
 
 
 # ── the season (pure) ───────────────────────────────────────────────────────
@@ -324,8 +310,8 @@ class Policy:
         return self.mode != "never" and self.in_season
 
     def is_holiday(self, track: Any) -> bool:
-        title, album, artist, genres, artist_genres = fields_full(track)
-        return resolve(title, album, artist, genres, self.overrides, artist_genres)[0]
+        title, album, artist, genres = fields(track)
+        return resolve(title, album, artist, genres, self.overrides)[0]
 
     def keep(self, track: Any) -> bool:
         return self.allows_holiday or not self.is_holiday(track)
@@ -531,10 +517,12 @@ def status(database: Any = None, *, artist: Any = "", album: Any = "", title: An
 # ── the tag ─────────────────────────────────────────────────────────────────
 
 def tag_genres(genres: Any, track: Dict[str, Any], *, config: Any = None,
-               database: Any = None) -> Any:
+               database: Any = None, borrowed: bool = False) -> Any:
     """the genres to write to a file: with "Holiday" added when the setting
     is on and the track is holiday music. off (the default) hands the
-    genres back untouched. the same shape comes back (a list or a string)"""
+    genres back untouched. the same shape comes back (a list or a string).
+    ``borrowed``: these genres (or some) are the artist's, so they say nothing
+    about this song; only the ones in ``track`` do"""
     try:
         saved = _saved_settings(config)
         if not saved["write_tag"]:
@@ -542,7 +530,8 @@ def tag_genres(genres: Any, track: Dict[str, Any], *, config: Any = None,
         listed = _genre_list(genres)
         if any(g.strip().lower() == TAG_GENRE.lower() for g in listed):
             return genres
-        title, album, artist, own = fields({**track, "genres": [*listed, *_genre_list(track.get("genres"))]})
+        title, album, artist, own = fields({**track, "genres": [
+            *([] if borrowed else listed), *_genre_list(track.get("genres"))]})
         if not resolve(title, album, artist, own, load_overrides(database))[0]:
             return genres
     except Exception as exc:  # noqa: BLE001 - a tag write never fails on this
@@ -663,12 +652,12 @@ def library_tracks(
 
         cols = (
             "id", "title", "album", "artist", "album_id", "artist_id",
-            "duration", "cover", "album_genres", "artist_genres", "mood", "style",
+            "duration", "cover", "album_genres",
         )
         base_sql = (
             "SELECT t.id, t.title, al.title AS album, ar.name AS artist, t.album_id,"
             " al.primary_artist_id AS artist_id, t.duration, COALESCE(al.image_url, ar.image_url) AS cover,"
-            " al.genres AS album_genres, ar.genres AS artist_genres, ar.mood, ar.style"
+            " al.genres AS album_genres"
             " FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id"
             " JOIN lib2_artists ar ON ar.id = al.primary_artist_id"
         )
@@ -681,7 +670,7 @@ def library_tracks(
                 # tracks is their titles and nothing else
                 albums: set[int] = set()
                 for album_id, name, *words in conn.execute(
-                        "SELECT al.id, ar.name, al.title, al.genres, ar.genres, ar.mood, ar.style"
+                        "SELECT al.id, ar.name, al.title, al.genres"
                         " FROM lib2_albums al JOIN lib2_artists ar ON ar.id = al.primary_artist_id"):
                     haystack = " ".join(str(v) for v in words if v)
                     if (haystack and _might_be_holiday(haystack)) or (
@@ -729,9 +718,7 @@ def library_tracks(
             if tid in found or tid not in active_ids:
                 continue
             genres = _genre_list(row.pop("album_genres"))
-            artist_genres = [*_genre_list(row.pop("artist_genres"))[:1],
-                             *_genre_list(row.pop("mood"))[:1], *_genre_list(row.pop("style"))[:1]]
-            if resolve(row["title"], row["album"], row["artist"], genres, overrides, artist_genres)[0]:
+            if resolve(row["title"], row["album"], row["artist"], genres, overrides)[0]:
                 found[tid] = row
         rows = sorted(found.values(), key=lambda r: (norm(r["artist"]), norm(r["album"]), r["id"]))
         with _cache_lock:

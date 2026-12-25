@@ -122,7 +122,7 @@ const _SS_DL_FALLBACK: Record<string, string> = {
   usenet: 'Usenet',
 };
 
-function _ssDownloadInfo(id: string): { name: string; logo?: string; emoji?: string } {
+export function _ssDownloadInfo(id: string): { name: string; logo?: string; emoji?: string } {
   // the registry the Settings chain and tiles use (sources-model.ts)
   const h = HYBRID_SOURCES.find((s) => s.id === id);
   if (h) return { name: h.name, logo: h.icon || undefined, emoji: h.emoji };
@@ -443,15 +443,8 @@ function _ssServerPanel(d: SsActiveSources, editable: boolean): string {
   );
 }
 
-function _ssDownloadPanel(d: SsActiveSources, editable: boolean): string {
-  const chain = d.download.chain || [];
-  const hybrid = chain.length > 1;
-  const pill: SsPill = { label: hybrid ? `${chain.length} sources` : 'Single source' };
-  const sub = hybrid
-    ? 'Tried top to bottom until one has the file.'
-    : chain.length
-      ? 'Every download comes from here.'
-      : 'No download source set yet.';
+/** the sources in the order they're tried, each with whether it's set up */
+export function ssChain(chain: Array<{ id: string; ready?: boolean | null }>): string {
   const steps = chain
     .map((c, i) => {
       const info = _ssDownloadInfo(c.id);
@@ -473,8 +466,20 @@ function _ssDownloadPanel(d: SsActiveSources, editable: boolean): string {
             </li>`;
     })
     .join('');
+  return `<ol class="ss-chain">${steps}</ol>`;
+}
+
+function _ssDownloadPanel(d: SsActiveSources, editable: boolean): string {
+  const chain = d.download.chain || [];
+  const hybrid = chain.length > 1;
+  const pill: SsPill = { label: hybrid ? `${chain.length} sources` : 'Single source' };
+  const sub = hybrid
+    ? 'Tried top to bottom until one has the file.'
+    : chain.length
+      ? 'Every download comes from here.'
+      : 'No download source set yet.';
   const list = chain.length
-    ? `<div class="ss-section-title">${hybrid ? 'Download chain' : 'Download source'}</div><ol class="ss-chain">${steps}</ol>`
+    ? `<div class="ss-section-title">${hybrid ? 'Download chain' : 'Download source'}</div>${ssChain(chain)}`
     : '';
   const note = hybrid
     ? 'Add, remove or reorder sources in Settings. Down to one and it goes back to single source.'

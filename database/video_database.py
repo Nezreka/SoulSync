@@ -26,6 +26,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from database import connection_pool
 from utils.logging_config import get_logger
 
 logger = get_logger("video_database")
@@ -1108,13 +1109,18 @@ class VideoDatabase:
 
     # ── connection ──────────────────────────────────────────────────────────
     def _get_connection(self) -> sqlite3.Connection:
-        """A fresh connection with the standard pragmas applied."""
-        conn = sqlite3.connect(str(self.database_path), timeout=30.0)
+        """A connection for one operation. It behaves like a new one; under the
+        hood an idle one is reused (database/connection_pool.py). A page opened up
+        to 37 of them, at 2.4 ms each and 8.7 on a busy server."""
+        return connection_pool.acquire(self.database_path, self._open_connection)
+
+    def _open_connection(self, check_same_thread: bool = True) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.database_path), timeout=30.0, check_same_thread=check_same_thread)
         try:
             conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 30000")  # 30s, before anything that may have to wait
             conn.execute("PRAGMA foreign_keys = ON")
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA busy_timeout = 30000")  # 30s
+            connection_pool.use_wal(conn)
         except Exception:
             # a file sqlite cannot read fails here, on the first pragma. the
             # handle must not outlive the error: Windows will not rename a
@@ -1152,6 +1158,7 @@ class VideoDatabase:
                 raise
             if conn is not None:
                 conn.close()
+            connection_pool.discard(self.database_path)   # a kept one holds the file too
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             aside = self.database_path.with_name(f"{self.database_path.name}.unreadable-{stamp}")
             for suffix in ("", "-wal", "-shm"):
@@ -5809,7 +5816,9 @@ class VideoDatabase:
                 f"DELETE FROM video_download_history WHERE NOT {self._YT_LEDGER} "
                 "AND COALESCE(completed_at, grabbed_at) < datetime('now', '-365 days')")
             conn.commit()
-            return cur.lastrowid or 0
+            # an ignored insert has no id of its own: lastrowid is whatever the
+            # connection inserted before
+            return cur.lastrowid if cur.rowcount > 0 else 0
         except Exception:
             logger.exception("record_download_history failed for download %s", row.get("id"))
             conn.rollback()

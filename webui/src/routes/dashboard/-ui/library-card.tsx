@@ -28,6 +28,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { t as i18nT, useTranslation } from '@/i18n';
 import { getShellBridge } from '@/platform/shell/bridge';
+import { appURL } from '@/platform/url-base';
 
 import type { ServiceStatusPayload } from '../-dash.api';
 import type { DbStats, LibraryCardView, ScanHistory } from '../-dash.library';
@@ -331,6 +332,16 @@ function checkingView(): LibraryCardView {
     progressVisible: false,
     message: null,
   };
+}
+
+/** the folder the library is in, for an install without a media server */
+function LibraryFolderLink() {
+  const { t } = useTranslation();
+  return (
+    <a className="link" href={appURL('/settings?tab=library&view=folders')}>
+      {t('dashboard.library.settings', { defaultValue: 'Settings' })}
+    </a>
+  );
 }
 
 function SettingsLink() {
@@ -679,6 +690,21 @@ function AdminLibraryCard() {
                 server: view.message.serverName,
               })}{' '}
               <SettingsLink />.
+            </>
+          ) : view.message?.kind === 'no-folder' ? (
+            <>
+              {t('dashboard.library.messageNoFolder', {
+                defaultValue:
+                  "SoulSync can't open the folder your music library is in. Check that its drive is connected, or pick another folder in",
+              })}{' '}
+              <LibraryFolderLink />.
+            </>
+          ) : view.message?.kind === 'own-empty' ? (
+            <>
+              {t('dashboard.library.messageOwnEmpty', {
+                defaultValue:
+                  'Find something in Search and download it, or put music into your library folder and scan it.',
+              })}
             </>
           ) : view.message?.kind === 'empty' ? (
             <>

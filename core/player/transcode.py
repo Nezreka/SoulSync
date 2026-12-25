@@ -30,6 +30,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from core import child_processes
+from core.player import volume
 from utils.logging_config import get_logger
 
 logger = get_logger("player.transcode")
@@ -43,6 +45,8 @@ MAX_HEIGHT = 1080
 VIDEO_CRF = "21"
 AUDIO_KBPS = "192k"
 AUDIO_SURROUND_KBPS = "384k"
+# a song: nothing else is in the stream, and it's what is listened to
+SONG_KBPS = "256k"
 MIME = "video/mp4"
 # audio sync goes this far either way
 MAX_DELAY_MS = 10_000
@@ -106,6 +110,12 @@ class Plan:
     burn: Optional[int] = None
     # audio sync: the sound moved this many milliseconds (later +, earlier -)
     delay_ms: int = 0
+    # the volume it's made at, percent of the file's own (core/player/volume)
+    gain: int = volume.FULL
+    # False: a song or a book. there's only sound to make, whatever cover
+    # picture the file carries. seconds: how long the player was told it is
+    picture: bool = True
+    seconds: Optional[float] = None
     # the source picture, for decoding it on the GPU: codec, bit depth, pixels
     src_codec: Optional[str] = None
     src_bit_depth: Optional[int] = None
@@ -134,6 +144,11 @@ class Plan:
     # output audio channels when converting (2 stereo default, up to 6 / 5.1
     # for declaring TV-class clients)
     out_channels: int = 2
+    # a copied HEVC picture: what's made of it if copying has to stop in the
+    # middle (hls_cast: keyframes too far apart). it stays HEVC, and HDR stays
+    # HDR: a roku's picture stood still for eight seconds when the stream
+    # changed to H.264 under it
+    instead: Optional["Plan"] = None
 
     @property
     def needed(self) -> bool:
@@ -169,6 +184,8 @@ class Plan:
     def stepped_down(self) -> "Plan":
         """the same conversion at 1080p: a 4K one that couldn't keep up"""
         from dataclasses import replace
+        if self.copy_video and self.instead is not None:
+            return replace(self, instead=self.instead.stepped_down())
         if self.copy_video or self.height <= 1080:
             return self
         return replace(self, out_h=1080, out_cap=QUALITIES["1080p"][1], pace=None,
@@ -265,7 +282,7 @@ def _too_deep(codec: str, facts: Dict[str, Any]) -> Optional[str]:
 def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
          quality: str = "original", hdr: Optional[str] = None,
          height: Optional[int] = None, audio: int = 0, burn: Optional[int] = None,
-         delay_ms: int = 0, codec_facts: Optional[Dict[str, Any]] = None,
+         delay_ms: int = 0, gain: int = volume.FULL, codec_facts: Optional[Dict[str, Any]] = None,
          copyable: Optional[tuple] = None, hevc: bool = False, ten_bit: bool = False,
          show_hdr: bool = False, uhd: bool = True, pace_key: Optional[str] = None,
          can_tonemap: bool = True, can_tonemap_dv5: Optional[bool] = None,
@@ -291,7 +308,8 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     the ffmpeg that would run this has both filters tone mapping needs;
     without them an HDR conversion still goes ahead, unmapped, and the
     plan says so instead of claiming a mapping that never runs.
-    recode: the picture is converted even where it could be copied."""
+    recode: the picture is converted even where it could be copied.
+    gain: the volume the sound is made at (any but 100 converts it)."""
     from core.video.direct_play import _norm, stream_verdicts
     facts = codec_facts or {}
     if copyable is not None:
@@ -337,7 +355,8 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     interlaced = bool(facts.get("interlaced"))
     copy_video = (v["video"] == "yes" and not shrink and burn is None and not deep and not over
                   and not interlaced and not dv5_blocks_copy and not recode)
-    copy_audio = v["audio"] == "yes"
+    gain = volume.clamp(gain)
+    copy_audio = v["audio"] == "yes" and gain == volume.FULL
     keep_hdr = bool(hevc and ten_bit and show_hdr and eff_hdr and hdr_keeps(eff_hdr) and not copy_video)
     to = "HEVC" if hevc else "H.264"
     # a source taller than what comes out says so ("at 1080p"), whatever the quality
@@ -361,9 +380,11 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     cap_ch = min(max(2, int(max_audio_channels or 2)), 6)
     src_ch = int(audio_channels) if audio_channels and int(audio_channels) > 0 else None
     out_channels = min(src_ch, cap_ch) if (src_ch and src_ch > 2 and cap_ch > 2) else 2
-    if not copy_audio:
+    if not copy_audio and not (v["audio"] == "yes" and _norm(audio_codec) == "aac"):
         ch_label = " 5.1" if out_channels >= 6 else (f" {out_channels}ch" if out_channels > 2 else "")
         reasons.append(f"{(audio_codec or 'unknown').upper()} audio to AAC{ch_label}")
+    if gain != volume.FULL:
+        reasons.append(f"sound at {gain}% volume")
     delay_ms = max(-MAX_DELAY_MS, min(MAX_DELAY_MS, int(delay_ms or 0)))
     if delay_ms:
         reasons.append(f"sound moved {'later' if delay_ms > 0 else 'earlier'} by {abs(delay_ms)} ms")
@@ -380,13 +401,20 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     src_codec = _norm(facts.get("codec") or video_codec) or None
     return Plan(copy_video, copy_audio, reasons, quality=quality,
                 tonemap=wants_tonemap and tm_ok, audio=max(0, int(audio or 0)), burn=burn,
-                delay_ms=delay_ms, src_codec=src_codec,
+                delay_ms=delay_ms, gain=gain, src_codec=src_codec,
                 src_bit_depth=facts.get("bit_depth"), src_pix_fmt=facts.get("pix_fmt"),
                 deinterlace=interlaced and not copy_video, out_codec=out_codec,
                 out_h=max_h, out_cap=out_cap, keep_hdr=keep_hdr, src_hdr=str(eff_hdr) if eff_hdr else None,
                 pace=pace_key if (out_codec == "hevc" and max_h > 1080 and height and height > 1080) else None,
                 src_height=int(height) if height else None, deep=bool(deep),
                 out_channels=out_channels)
+
+
+def sound_plan(gain: int = volume.FULL, seconds: Optional[float] = None) -> Plan:
+    """a song or a book at a volume: stereo AAC, and no picture"""
+    gain = volume.clamp(gain)
+    return Plan(True, False, [f"sound at {gain}% volume"] if gain != volume.FULL else [],
+                gain=gain, picture=False, seconds=seconds)
 
 
 # ── the encoder: the GPU's when it works, else the CPU's ────────────────
@@ -566,10 +594,38 @@ def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
 
 def audio_args(p: Plan) -> List[str]:
     """AAC encode options: 5.1 at 384k for multichannel-capable targets,
-    stereo at 192k otherwise"""
+    stereo at 192k otherwise (a song's at 256k)"""
     ch = max(2, int(getattr(p, "out_channels", 2) or 2))
-    kbps = AUDIO_SURROUND_KBPS if ch > 2 else AUDIO_KBPS
-    return ["-c:a", "aac", "-b:a", kbps, "-ac", str(ch)]
+    kbps = AUDIO_SURROUND_KBPS if ch > 2 else AUDIO_KBPS if p.picture else SONG_KBPS
+    return ["-c:a", "aac", "-b:a", kbps, *(() if _own_level(p) else ("-ac", str(ch)))]
+
+
+def _own_level(p: Plan) -> bool:
+    """one channel stays one channel (sound_args): two made of it are 3 dB
+    quieter, which is no volume anybody asked for"""
+    return (p.gain != volume.FULL or not p.picture) and p.out_channels <= 2
+
+
+def sound_args(p: Plan, fill: float = 0.0) -> List[str]:
+    """the sound's share of a command: copied as it is, or moved (audio
+    sync), turned up or down (core/player/volume) and made AAC. fill: a
+    song that ends sooner goes on in silence to this many seconds"""
+    if p.copy_audio and not p.delay_ms and p.gain == volume.FULL:
+        return ["-c:a", "copy"]
+    chain = []
+    if p.delay_ms > 0:
+        # audio sync, later: silence in front (a muxer would undo a timestamp shift)
+        chain.append(f"adelay={p.delay_ms}:all=1")
+    elif p.delay_ms < 0:
+        # earlier: the first part of the sound cut off
+        chain.append(f"atrim=start={-p.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS")
+    chain += volume.filters(p.gain)
+    if _own_level(p):
+        # a song at 96 or 192 kHz too: aac decoders in tv boxes stop at 48
+        chain.append("aformat=channel_layouts=mono|stereo" + ("" if p.picture else ":sample_rates=44100|48000"))
+    if not p.picture and fill > 0:
+        chain.append(f"apad=whole_dur={fill:.3f}")
+    return (["-af", ",".join(chain)] if chain else []) + audio_args(p)
 
 
 @dataclass
@@ -652,16 +708,7 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
                            use_libplacebo=use_libplacebo)
     if (p.out_codec == "hevc" and not p.copy_video) or (p.copy_video and p.src_codec in ("hevc", "h265", "x265")):
         cmd += ["-tag:v", "hvc1"]  # what Apple's players and most TVs look for in mp4 (encoded OR copied)
-    if p.copy_audio and not p.delay_ms:
-        cmd += ["-c:a", "copy"]
-    else:
-        if p.delay_ms > 0:
-            # audio sync, later: silence in front (a muxer would undo a timestamp shift)
-            cmd += ["-af", f"adelay={p.delay_ms}:all=1"]
-        elif p.delay_ms < 0:
-            # earlier: the first part of the sound cut off
-            cmd += ["-af", f"atrim=start={-p.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS"]
-        cmd += audio_args(p)
+    cmd += sound_args(p)
     # delay_moov: the header waits for the first fragment. AC3 and EAC3
     # copied (a Shield or a Roku plays them) can't be described before
     # their first packet: ffmpeg 8 stopped with "Cannot write moov atom
@@ -826,7 +873,7 @@ class _Run:
         err_file = tempfile.TemporaryFile()
         try:
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err_file,  # noqa: S603 - our own argv
-                                    stdin=subprocess.DEVNULL, bufsize=0)
+                                    stdin=subprocess.DEVNULL, bufsize=0, env=child_processes.env())
         except Exception:  # noqa: BLE001 - no retry either: the stream ends
             err_file.close()
             logger.exception("couldn't start the retry on %s", what)
@@ -1012,7 +1059,7 @@ def stream(cmd: Any, owner: Optional[str] = None, preview: bool = False) -> Iter
         argv, progress = _progress_file(list(argv))
         err_file = tempfile.TemporaryFile()
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err_file,  # noqa: S603 - our own argv
-                                stdin=subprocess.DEVNULL, bufsize=0)
+                                stdin=subprocess.DEVNULL, bufsize=0, env=child_processes.env())
     except Exception:
         _slots.release()
         if err_file is not None:

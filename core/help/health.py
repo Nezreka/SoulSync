@@ -765,7 +765,9 @@ def check_review_queue() -> List[dict]:
     return [finding("downloads.review", "warning", "downloads",
                     f"{total} {'download is' if total == 1 else 'downloads are'} waiting for you",
                     f"They arrived but didn't match well enough to file on their own ({', '.join(bits)}).",
-                    [fix_page("Open review", "/active-downloads")], "wf-download")]
+                    # the list it counted, like the dashboard's "to review" row
+                    [fix_page("Open review", f"/active-downloads?open={'review' if u else 'quarantine'}")],
+                    "wf-download")]
 
 
 def check_automations() -> List[dict]:

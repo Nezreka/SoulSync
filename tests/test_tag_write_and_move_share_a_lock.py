@@ -46,13 +46,12 @@ def test_the_lock_is_reentrant_for_a_writer_that_calls_another():
         lock.release()
 
 
-def test_a_write_after_the_move_fails_and_recreates_nothing(tmp_path, monkeypatch):
+def _one_file_with_an_old_album_name(tmp_path, monkeypatch):
     from contextlib import closing
     from types import SimpleNamespace
 
     from mutagen.flac import FLAC
 
-    from core.library2.retag import write_approved
     from core.library2.schema import ensure_library_v2_schema
     from tests.lib2_seed import RowDb
 
@@ -71,6 +70,45 @@ def test_a_write_after_the_move_fails_and_recreates_nothing(tmp_path, monkeypatc
         conn.execute("INSERT INTO lib2_albums(id,primary_artist_id,title) VALUES(1,1,'New')")
         conn.execute("INSERT INTO lib2_tracks(id,album_id,title,track_number) VALUES(1,1,'T',1)")
         conn.execute("INSERT INTO lib2_track_files(id,track_id,path,format) VALUES(1,1,?,'flac')", (str(path),))
+    return db, path
+
+
+def test_navidrome_finds_a_file_that_just_moved_before_its_tags_change(tmp_path, monkeypatch):
+    """#2978: asked before the write, and not while the file's lock is held: a move
+    or a second writer must not wait minutes for a scan"""
+    from mutagen.flac import FLAC
+
+    from core.library import server_look
+    from core.library2.retag import write_approved
+    db, path = _one_file_with_an_old_album_name(tmp_path, monkeypatch)
+    asked = []
+
+    def before_tags(paths, **_how):
+        free = []
+
+        def somebody_else():
+            lock = get_file_lock(str(path))
+            free.append(lock.acquire(blocking=False))
+            if free[0]:
+                lock.release()
+        other = threading.Thread(target=somebody_else)
+        other.start()
+        other.join(5)
+        asked.append(([str(p) for p in paths], FLAC(path)['album'], free))
+
+    monkeypatch.setattr(server_look, 'before_tags', before_tags)
+    stats = write_approved(db, [1], ['album'])
+    assert stats['written'] == 1, stats
+    assert asked == [([str(path)], ['Old'], [True])]
+    assert FLAC(path)['album'] == ['New']
+
+
+def test_a_write_after_the_move_fails_and_recreates_nothing(tmp_path, monkeypatch):
+    from mutagen.flac import FLAC
+
+    from core.library2.retag import write_approved
+
+    db, path = _one_file_with_an_old_album_name(tmp_path, monkeypatch)
     moved = tmp_path / 'moved.flac'
 
     class MovedWhileWaiting:

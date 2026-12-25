@@ -681,3 +681,18 @@ def test_setup_is_told_how_many_of_a_folders_clips_plex_already_gave(vdb, monkey
     H.scan(vdb, server_source=src)
     got = H.twins(vdb)
     assert list(got.values()) == [{"count": 1, "with": "Home Videos"}]
+
+
+def test_a_moved_clip_next_to_a_new_one_is_the_one_looked_at(vdb):
+    """a clip that was in another root is an update, not an insert, and
+    lastrowid is then the new clip before it: that one was named twice and the
+    moved one kept the title it had"""
+    c = _conn(vdb)
+    try:
+        H.apply_found(c, "disk", "/a", [{"source_key": "moved", "path": "/a/Old name.mp4"}], {})
+        H.apply_found(c, "disk", "/b", [{"source_key": "new", "path": "/b/Brand new.mp4"},
+                                        {"source_key": "moved", "path": "/b/New name.mp4"}], {})
+        titles = {r[0]: r[1] for r in c.execute("SELECT source_key, title FROM home_videos")}
+    finally:
+        c.close()
+    assert titles == {"new": "Brand new", "moved": "New name"}

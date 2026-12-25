@@ -2,7 +2,8 @@
 album's tracklist and reject wrong-artist search hits so unrelated artists
 are never stamped into lib2_track_artists; primary artists sort ahead of
 featured credits; and changing/clearing Tidal/MB artist IDs unlinks stale
-featured credits."""
+featured credits. How a search names the artists of its hits:
+tests/test_tidal_search_request.py."""
 from __future__ import annotations
 
 import json
@@ -10,7 +11,6 @@ from types import SimpleNamespace
 
 from core.library2.provider_credits import link_credited_artists
 from core.library2.queries import _track_artists, _track_artists_many
-from core.tidal_client import TidalClient
 from core.tidal_worker import TidalWorker
 from database.music_database import MusicDatabase
 
@@ -67,17 +67,14 @@ def test_tidal_worker_uses_matched_album_tracklist_before_global_search_2456(tmp
                 SimpleNamespace(id="9005", name="Like The Sun", track_number=5),
             ]
 
-        def search_track(self, artist, title, artist_id=None):
-            global_search_called.append((artist, title, artist_id))
-            return {"id": "WRONG999", "title": title, "artist": {"id": "111"}}
+        def find_tracks(self, artist, title):
+            global_search_called.append((artist, title))
+            return []
 
         def get_track(self, track_id):
-            return {"id": str(track_id), "title": "Like The Sun", "duration": 227}
-
-        def track_artist_credits(self, track_id):
-            if str(track_id) == "9005":
-                return [{"id": "222", "name": "Fred V & Grafix"}]
-            return [{"id": "111", "name": "Fred V"}, {"id": "333", "name": "Andromedik"}]
+            assert str(track_id) == "9005"
+            return {"id": "9005", "title": "Like The Sun", "duration": "PT3M47S",
+                    "artists": [{"id": "222", "name": "Fred V & Grafix"}]}
 
     worker = TidalWorker(mdb, client=_StubClient())
     worker._process_track(
@@ -101,17 +98,16 @@ def test_tidal_worker_rejects_wrong_artist_on_search_fallback_2456(tmp_path):
     ids = _seed_album_with_track(mdb, tidal_album_id=None)
 
     class _StubClient:
-        def search_track(self, artist, title, artist_id=None):
-            # Simulates a track search returning a different artist's song with the same title
-            return {
+        def find_tracks(self, artist, title):
+            # a song of the same title, by one half of the duo and somebody else
+            return [{
                 "id": "WRONG999",
                 "title": "Like The Sun",
-                "artist": {"id": "111"},
-                "artist_ids": ["111", "333"],
-            }
+                "artists": [{"id": "111", "name": "Fred V"}, {"id": "333", "name": "Andromedik"}],
+            }]
 
         def get_track(self, track_id):
-            raise AssertionError("must not hydrate a wrong-artist search hit")
+            raise AssertionError("a search hit is whole already")
 
     worker = TidalWorker(mdb, client=_StubClient())
     worker._process_track(
@@ -131,32 +127,23 @@ def test_tidal_worker_rejects_wrong_artist_on_search_fallback_2456(tmp_path):
     assert artists == ["Fred V & Grafix"]
 
 
-def test_tidal_client_search_track_filters_by_artist_id_2456():
-    client = TidalClient.__new__(TidalClient)
-    client._ensure_valid_token = lambda: True
-    client._search_results = lambda q, inc, lbl: {
-        "included": [
-            {
-                "type": "tracks",
-                "id": "wrong-exact",
-                "attributes": {"title": "Oxygen"},
-                "relationships": {"artists": {"data": [{"id": "111"}, {"id": "333"}]}},
-            },
-            {
-                "type": "tracks",
-                "id": "right-match",
-                "attributes": {"title": "Oxygen"},
-                "relationships": {"artists": {"data": [{"id": "222"}]}},
-            },
-        ]
-    }
-    picked = client.search_track("Fred V & Grafix", "Oxygen", artist_id="222")
-    assert picked is not None
-    assert picked["id"] == "right-match"
-    assert picked["artist_ids"] == ["222"]
+def test_the_duos_own_song_is_found_behind_somebody_elses_2456(tmp_path):
+    mdb = MusicDatabase(str(tmp_path / "m.db"))
+    ids = _seed_album_with_track(mdb)
+    others, duo = ([{"id": "111", "name": "Fred V"}, {"id": "333", "name": "Andromedik"}],
+                   [{"id": "222", "name": "Fred V & Grafix"}])
 
-    # When no candidate carries the wanted artist_id, return None instead of a wrong artist
-    assert client.search_track("Fred V & Grafix", "Oxygen", artist_id="999") is None
+    worker = TidalWorker(mdb, client=SimpleNamespace(get_track=None, find_tracks=lambda artist, title: [
+        {"id": "WRONG999", "title": "Like The Sun", "artists": others},
+        {"id": "9005", "title": "Like the sun", "artists": duo, "artist": duo[0]}]))
+    worker._process_track(
+        ids["track_id"], "Like The Sun", "Fred V & Grafix",
+        {"type": "track", "id": ids["track_id"], "name": "Like The Sun", "artist": "Fred V & Grafix"})
+    assert worker.stats["matched"] == 1
+    with mdb._get_connection() as conn:
+        assert json.loads(conn.execute("SELECT external_ids FROM lib2_tracks WHERE id=?",
+                                       (ids["track_id"],)).fetchone()[0])["tidal"] == "9005"
+        assert [a["name"] for a in _track_artists(conn, ids["track_id"])] == ["Fred V & Grafix"]
 
 
 def test_primary_artist_sorts_before_featured_credits_at_position_zero_2456(tmp_path):

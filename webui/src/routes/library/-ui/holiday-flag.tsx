@@ -1,7 +1,7 @@
 /**
  * #2332: "Holiday music: automatic / on / off" on an artist, album or track.
  * christmas songs carry everyday genres, so SoulSync works out what is
- * holiday music (its genres, titles like Jingle Bells) and the mixes keep it
+ * holiday music (the album's genres, titles like Jingle Bells) and the mixes keep it
  * to the season. this is the hand flag over that guess: kept by name on the
  * server, so a rescan or a retag never undoes it. it saves on change.
  */
@@ -43,6 +43,9 @@ export function holidaySays(
   }
   if (state.decided_by !== 'auto' && state.decided_by !== entity) {
     return `${what}, from what you set on ${WHO[state.decided_by] ?? 'another row'}.`;
+  }
+  if (entity === 'artist') {
+    return 'Each song counts by its own title and album, not by this artist.';
   }
   return state.detected
     ? 'Holiday music, from its genres or title. Mixes play it only in season.'

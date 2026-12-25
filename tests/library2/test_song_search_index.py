@@ -104,6 +104,81 @@ def test_changes_are_exact_before_and_after_the_catch_up(library):
     _assert_same_as_the_scan(conn)
 
 
+def _waiting(conn):
+    return {r[0] for r in conn.execute("SELECT track_id FROM lib2_song_search_dirty")}
+
+
+def test_writing_the_same_values_again_marks_nothing(library):
+    """a library update writes every song it sees. 90 a second went on the list
+    to fold live, 30,000 of them by the time somebody searched"""
+    conn, db, ids = library
+    assert song_search.rebuild(db)
+    version = song_search.song_count_version(conn)
+    conn.execute("UPDATE lib2_tracks SET title=title, track_artist=COALESCE(NULL, track_artist), album_id=album_id")
+    conn.execute("UPDATE lib2_albums SET primary_artist_id=primary_artist_id")
+    conn.execute("UPDATE lib2_artists SET name=name")
+    conn.execute("UPDATE lib2_track_files SET path=path, file_state=file_state, track_id=track_id")
+    conn.commit()
+    assert _waiting(conn) == set()
+    assert song_search.song_count_version(conn) == version
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE lib2_tracks SET title='Other' WHERE id=:glory",
+    "UPDATE lib2_tracks SET track_artist='Beth' WHERE id=:glory",
+    "UPDATE lib2_tracks SET track_artist=NULL WHERE id=:clint",
+    "UPDATE lib2_tracks SET album_id=(SELECT album_id FROM lib2_tracks WHERE id=:clint) WHERE id=:glory",
+    "UPDATE lib2_albums SET primary_artist_id=(SELECT id FROM lib2_artists WHERE name='AC/DC') WHERE title='Post'",
+    "UPDATE lib2_artists SET name='Bjork' WHERE name='Björk'",
+])
+def test_every_real_change_is_marked(library, change):
+    conn, db, ids = library
+    assert song_search.rebuild(db)
+    conn.execute(change, {"glory": ids["Glory Box"], "clint": ids["Clint Eastwood"]})
+    conn.commit()
+    assert _waiting(conn)
+    _assert_same_as_the_scan(conn)
+
+
+def test_a_trigger_from_an_older_version_is_replaced(library):
+    conn, db, _ = library
+    conn.execute("DROP TRIGGER trg_lib2_song_search_track_update")
+    conn.execute("""CREATE TRIGGER trg_lib2_song_search_track_update
+        AFTER UPDATE OF title, track_artist, album_id ON lib2_tracks
+        BEGIN INSERT OR IGNORE INTO lib2_song_search_dirty(track_id) VALUES (NEW.id); END""")
+    conn.commit()
+    assert song_search.rebuild(db)
+    song_search.ensure_schema(conn.cursor())
+    conn.commit()
+    conn.execute("UPDATE lib2_tracks SET title=title")
+    conn.commit()
+    assert _waiting(conn) == set()
+
+
+def test_a_second_start_changes_no_trigger(library):
+    conn, _, _ = library
+    said = []
+    conn.set_trace_callback(said.append)
+    song_search.ensure_schema(conn.cursor())
+    conn.set_trace_callback(None)
+    assert not [s for s in said if s.startswith("DROP")]
+
+
+def test_a_library_update_catches_the_index_up(monkeypatch):
+    from core.database_update_worker import DatabaseUpdateWorker
+    asked = []
+    monkeypatch.setattr(song_search, "refresh_in_background", asked.append)
+    worker = DatabaseUpdateWorker.__new__(DatabaseUpdateWorker)
+    worker.database = object()
+    worker.post_scan_hook = None
+    worker.callbacks = {}
+    worker._lend_scan_hold = lambda: False
+    worker._beat = lambda: None
+    worker._emit_signal = lambda *a: asked.append(a[0])
+    worker._emit_finished(1, 2)
+    assert asked == [worker.database, "finished"]
+
+
 def test_an_index_that_was_never_built_leaves_the_scan_in_charge(library):
     conn, _, _ = library
     assert song_search.matching_ids(conn, "sour") is None

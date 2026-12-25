@@ -93,6 +93,13 @@ def keep_apart(conn: Any, first: int, second: int, why: str = "") -> None:
                      (low, high, why))
 
 
+def forget_apart(conn: Any, first: int, second: int) -> None:
+    """a person linked the pair after all"""
+    ensure_tables(conn)
+    conn.execute("DELETE FROM lib2_artist_keep_apart WHERE low_id=? AND high_id=?",
+                 tuple(sorted((int(first), int(second)))))
+
+
 def kept_apart(conn: Any, first: Any, second: Any) -> bool:
     """two rows a person (or an undo) said are two artists"""
     try:
@@ -696,6 +703,6 @@ def merged_by_mistake(conn: Any, read_album_artist: Any) -> List[Dict[str, Any]]
     return sorted(found, key=lambda f: (-len(f["album_ids"]), str(f["artist_name"])))
 
 
-__all__ = ["DDL", "MergeUndoError", "doubts", "ensure_tables", "keep_apart", "kept_apart",
+__all__ = ["DDL", "MergeUndoError", "doubts", "ensure_tables", "forget_apart", "keep_apart", "kept_apart",
            "list_merges", "merged_by_mistake", "note_doubt", "record", "snapshot_before",
            "split", "undo"]

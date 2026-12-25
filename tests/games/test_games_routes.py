@@ -21,8 +21,8 @@ from flask import Flask
 import api.games as gamesapi
 from core.games.artcache import GamesArtCache
 from core.games.service import GamesLibrary
-from tests.games.conftest import rom_bytes_for
-from tests.games.fake_http import PNG_BYTES
+from tests.games.conftest import CORE_MAGIC, rom_bytes_for
+from tests.games.fake_http import PNG_BYTES, FakeHTTP, FakeResponse
 
 
 class _StubEnrichment:
@@ -37,6 +37,9 @@ class _StubEnrichment:
             raise ValueError(f"no catalog game with id {game_id}")
         return {"game_id": game_id, "state": "enriched", "metadata": True,
                 "art": {"boxart": "screenscraper"}, "errors": [], "notes": []}
+
+    def art_file(self, key: str) -> None:
+        return None
 
     def enrich_catalog(self, system=None, *, force: bool = False) -> dict:
         self.calls.append(("catalog", system, force))
@@ -252,6 +255,7 @@ def test_search_route(client, tmp_path) -> None:
 def test_art_served_by_cache_key_only(client, tmp_path) -> None:
     c, lib = client
     _complete_setup(c, tmp_path)
+    lib._enrichment, lib._http = None, FakeHTTP()  # the real one, offline
     game_id = lib.search_catalog("Alpha")[0]["id"]
     url = "https://art.example/alpha-box.png"
     key = GamesArtCache.key_for_url(url)
@@ -275,6 +279,13 @@ def test_art_served_by_cache_key_only(client, tmp_path) -> None:
     assert c.get("/api/games/art/not-a-key").status_code == 404
     assert c.get("/api/games/art/" + "0" * 64).status_code == 404
     assert c.get("/api/games/art/..%2F..%2Fsecret").status_code == 404
+    assert not lib._http.calls
+    # its file gone (a docker update, a backup put back on a new server)
+    served.close()
+    cached.unlink()
+    lib._http.add("GET", url, FakeResponse(200, content=PNG_BYTES))
+    again = c.get(f"/api/games/art/{key}")
+    assert again.status_code == 200 and again.data == PNG_BYTES and cached.is_file()
 
 
 def test_import_route(client, tmp_path) -> None:
@@ -783,7 +794,7 @@ def test_settings_cores_list_installs_and_removes_the_new_console_cores(client, 
     monkeypatch.setattr(emu_host, "host_vulkan_cached", lambda: False)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("core_libretro.so", b"FAKE-CORE" * 10)
+        zf.writestr("core_libretro.so", CORE_MAGIC + b"FAKE-CORE" * 10)
     monkeypatch.setattr(lib.cores, "_http", SimpleNamespace(
         get=lambda url, timeout=60: SimpleNamespace(content=buf.getvalue(), raise_for_status=lambda: None)))
     monkeypatch.setattr(lib.cores, "_cores_dir", tmp_path / "cores")
@@ -805,7 +816,7 @@ def test_settings_cores_list_installs_and_removes_the_new_console_cores(client, 
         got = res.get_json()
         got = got.get("core", got)
         assert got["core_id"] == core_id and got["status"] == "installed"
-        assert got["size_bytes"] == 90
+        assert got["size_bytes"] == 90 + len(CORE_MAGIC)
     assert c.delete("/api/games/cores/xemu").status_code == 200
     cores = {x["core_id"]: x for x in c.get("/api/games/cores").get_json()["cores"]}
     assert cores["xemu"]["status"] == "missing" and cores["rpcs3"]["status"] == "installed"

@@ -1,9 +1,11 @@
+import { useQuery } from '@tanstack/react-query';
 import { useRouteContext, useRouter } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect } from 'react';
 
 import { appURL } from '@/platform/url-base';
 
 import { getProfileHomePath, type ShellContext, type ShellPageId } from './bridge';
+import { shellStatusQueryOptions } from './status';
 
 export const ROUTER_ROOT_ID = 'webui-react-root';
 
@@ -23,8 +25,9 @@ export function useProfile() {
   return useShellContext().profile;
 }
 
+/** null until /status answers, and when it doesn't */
 export function useShellStatus() {
-  return useShellContext().status ?? null;
+  return useQuery(shellStatusQueryOptions()).data ?? null;
 }
 
 export function LegacyRouteController({ pathname }: { pathname: string }) {

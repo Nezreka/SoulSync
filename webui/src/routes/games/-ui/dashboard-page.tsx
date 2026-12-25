@@ -16,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
+import { DialogFrame } from '@/components/dialog';
 import { Badge, Skeleton } from '@/components/primitives';
 import { FinishSetupCard } from '@/features/onboarding/checklist-card';
 import { useMyPermissions } from '@/platform/shell/my-permissions';
@@ -29,19 +30,18 @@ import { videoWorkerAction } from '@/routes/dashboard/-video/video-hero';
 import type { GamesDashboard, GamesRecentImport, GamesSetup } from '../-games.types';
 
 import {
-  enrichGamesCatalog,
   fetchGamesDashboard,
   fetchGamesSetup,
   fetchGamesWatchlist,
   fetchGamesWorkers,
   type GamesWorkerState,
   runGamesWorkerAction,
-  startGameSession,
 } from '../-games.api';
 import { completenessPct, formatBytes } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleLogo, ConsoleWordmark } from './console-logos';
 import styles from './games-dashboard.module.css';
 import { RemotePlayShelf } from './remote-play-shelf';
+import { useStartGame } from './use-start-game';
 
 function resolveArt(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -336,6 +336,8 @@ function GamesOrbStage({
     onSuccess: (payload) => {
       queryClient.setQueryData(['games', 'workers'], payload);
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const services = workersQuery.data?.services;
@@ -477,98 +479,99 @@ function GamesWorkersModal({ onClose }: { onClose: () => void }) {
         window.showToast?.(`Started ${vars.svc.toUpperCase()} enrichment pass.`, 'info');
       }
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const services = workersQuery.data?.services;
 
   return (
-    <div
-      className={styles.modalBackdrop}
-      role="dialog"
-      aria-modal="true"
+    <DialogFrame
+      open
+      onOpenChange={(open) => !open && onClose()}
       aria-label="Games enrichment workers"
+      viewportClassName={styles.modalBackdrop}
+      className={styles.modalCard}
     >
-      <div className={styles.modalCard}>
-        <header className={styles.modalHead}>
-          <div>
-            <h3 className={styles.modalTitle}>Games Enrichment Workers</h3>
-            <p className={styles.modalSub}>
-              IGDB metadata and ScreenScraper box art for your DAT catalog.
-            </p>
-          </div>
-          <button type="button" className={styles.pillBtnGhost} onClick={onClose}>
-            Close
-          </button>
-        </header>
-        <div className={styles.statRows}>
-          {GAMES_WORKERS.map((w) => {
-            const st = services?.[w.svc];
-            const matched = st?.progress.games?.matched ?? 0;
-            const total = st?.progress.games?.total ?? 0;
-            return (
-              <div key={w.svc} className={styles.workerRow}>
-                <div>
-                  <div className={styles.workerName}>
-                    <span>{w.header}</span>
-                    <Badge
-                      tone={
-                        st?.running
-                          ? 'info'
-                          : st?.paused
-                            ? 'warning'
-                            : st?.enabled
-                              ? 'success'
-                              : 'neutral'
-                      }
-                    >
-                      {workerStatusText(st)}
-                    </Badge>
-                  </div>
-                  <div className={styles.workerMeta}>
-                    Progress: {matched.toLocaleString()} / {total.toLocaleString()} games
-                  </div>
-                </div>
-                <div className={styles.liveActions}>
-                  <button
-                    type="button"
-                    className={styles.pillBtnGhost}
-                    disabled={!st?.enabled || actionMut.isPending}
-                    onClick={() =>
-                      actionMut.mutate({ svc: w.svc, action: st?.paused ? 'resume' : 'pause' })
+      <header className={styles.modalHead}>
+        <div>
+          <h3 className={styles.modalTitle}>Games Enrichment Workers</h3>
+          <p className={styles.modalSub}>
+            IGDB metadata and ScreenScraper box art for your DAT catalog.
+          </p>
+        </div>
+        <button type="button" className={styles.pillBtnGhost} onClick={onClose}>
+          Close
+        </button>
+      </header>
+      <div className={styles.statRows}>
+        {GAMES_WORKERS.map((w) => {
+          const st = services?.[w.svc];
+          const matched = st?.progress.games?.matched ?? 0;
+          const total = st?.progress.games?.total ?? 0;
+          return (
+            <div key={w.svc} className={styles.workerRow}>
+              <div>
+                <div className={styles.workerName}>
+                  <span>{w.header}</span>
+                  <Badge
+                    tone={
+                      st?.running
+                        ? 'info'
+                        : st?.paused
+                          ? 'warning'
+                          : st?.enabled
+                            ? 'success'
+                            : 'neutral'
                     }
                   >
-                    {st?.paused ? 'Resume' : 'Pause'}
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.pillBtn}
-                    disabled={!st?.enabled || st?.running || actionMut.isPending}
-                    onClick={() => actionMut.mutate({ svc: w.svc, action: 'run' })}
-                  >
-                    {st?.running ? 'Running…' : 'Run now'}
-                  </button>
+                    {workerStatusText(st)}
+                  </Badge>
+                </div>
+                <div className={styles.workerMeta}>
+                  Progress: {matched.toLocaleString()} / {total.toLocaleString()} games
                 </div>
               </div>
-            );
-          })}
-        </div>
-        <footer className={styles.modalFoot}>
-          <button
-            type="button"
-            className={styles.pillBtnGhost}
-            onClick={() => {
-              onClose();
-              void navigate({
-                to: '/settings',
-                search: { media: 'games', tab: 'connections', view: 'games' },
-              });
-            }}
-          >
-            Open Games Connections
-          </button>
-        </footer>
+              <div className={styles.liveActions}>
+                <button
+                  type="button"
+                  className={styles.pillBtnGhost}
+                  disabled={!st?.enabled || actionMut.isPending}
+                  onClick={() =>
+                    actionMut.mutate({ svc: w.svc, action: st?.paused ? 'resume' : 'pause' })
+                  }
+                >
+                  {st?.paused ? 'Resume' : 'Pause'}
+                </button>
+                <button
+                  type="button"
+                  className={styles.pillBtn}
+                  disabled={!st?.enabled || st?.running || actionMut.isPending}
+                  onClick={() => actionMut.mutate({ svc: w.svc, action: 'run' })}
+                >
+                  {st?.running ? 'Running…' : 'Run now'}
+                </button>
+              </div>
+            </div>
+          );
+        })}
       </div>
-    </div>
+      <footer className={styles.modalFoot}>
+        <button
+          type="button"
+          className={styles.pillBtnGhost}
+          onClick={() => {
+            onClose();
+            void navigate({
+              to: '/settings',
+              search: { media: 'games', tab: 'connections', view: 'games' },
+            });
+          }}
+        >
+          Open Games Connections
+        </button>
+      </footer>
+    </DialogFrame>
   );
 }
 
@@ -585,14 +588,19 @@ function GamesLibraryStrip({
   const menuRef = useRef<HTMLDivElement | null>(null);
   useDismiss(menuOpen, () => setMenuOpen(false), menuRef);
 
+  const workers = useQuery({
+    queryKey: ['games', 'workers'],
+    queryFn: fetchGamesWorkers,
+    retry: false,
+  }).data?.services;
+  const enriching = Boolean(workers?.igdb.running || workers?.screenscraper.running);
+
   const enrichMut = useMutation({
-    mutationFn: () => enrichGamesCatalog(),
-    onSuccess: (res) => {
-      void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.(
-        `Enrichment complete: ${res.enriched} enriched, ${res.no_match} unmatched.`,
-        'success',
-      );
+    // the server works through your games by itself, the orbs show how far it is
+    mutationFn: () => runGamesWorkerAction('igdb', 'run'),
+    onSuccess: (payload) => {
+      queryClient.setQueryData(['games', 'workers'], payload);
+      window.showToast?.('Looking up what your games are missing.', 'success');
     },
     onError: (err) => {
       window.showToast?.(
@@ -678,13 +686,15 @@ function GamesLibraryStrip({
                 type="button"
                 role="menuitem"
                 className="library-status-menu-item"
-                disabled={enrichMut.isPending}
+                disabled={enrichMut.isPending || enriching}
                 onClick={() => {
                   setMenuOpen(false);
                   enrichMut.mutate();
                 }}
               >
-                {enrichMut.isPending ? 'Enriching catalog…' : 'Enrich catalog'}
+                {enrichMut.isPending || enriching
+                  ? 'Filling in details…'
+                  : 'Fill in missing details'}
                 <span className="library-status-menu-hint">IGDB &amp; ScreenScraper</span>
               </button>
               <button
@@ -726,7 +736,12 @@ export function GamesDashboardPage() {
   const { isAdmin } = useMyPermissions();
   const [workersOpen, setWorkersOpen] = useState(false);
   const setup = useQuery({ queryKey: ['games', 'setup'], queryFn: fetchGamesSetup });
-  const dashboard = useQuery({ queryKey: ['games', 'dashboard'], queryFn: fetchGamesDashboard });
+  const dashboard = useQuery({
+    queryKey: ['games', 'dashboard'],
+    queryFn: fetchGamesDashboard,
+    // who's playing and what's downloading, while the page is looked at
+    refetchInterval: 15_000,
+  });
   const watchlist = useQuery({
     queryKey: ['games', 'watchlist'],
     queryFn: fetchGamesWatchlist,
@@ -734,22 +749,7 @@ export function GamesDashboardPage() {
   });
   const data = dashboard.data;
 
-  const resumeMut = useMutation({
-    mutationFn: (gameId: number) =>
-      startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true }),
-    onSuccess: (res) => {
-      if (res.toast) window.showToast?.(res.toast, 'info');
-      void navigate({ to: '/games/play/$sessionId', params: { sessionId: res.session.id } });
-    },
-    onError: (err) => {
-      window.showToast?.(
-        err instanceof Error
-          ? err.message
-          : 'Could not resume game — check Cores and BIOS in Settings.',
-        'error',
-      );
-    },
-  });
+  const { play, starting, label } = useStartGame();
 
   const greeting = greetingForHour(new Date().getHours());
   const today = new Date().toLocaleDateString('en-US', {
@@ -902,7 +902,7 @@ export function GamesDashboardPage() {
               <div className="dash-rail-titleblock">
                 <h2 className="dash-rail-title">Continue playing</h2>
                 <span className="dash-rail-subtitle">
-                  Pick up right where you left off with Instant Resume or battery saves.
+                  Pick up right where you left off, or from your save in the game.
                 </span>
               </div>
             </div>
@@ -924,16 +924,16 @@ export function GamesDashboardPage() {
                     </Link>
                     <span className="vcw-sub">
                       {entry.system.toUpperCase()} ·{' '}
-                      {entry.has_instant_resume ? 'Instant Resume ready' : 'Battery save'}
+                      {entry.has_instant_resume ? 'Instant Resume ready' : 'In-game save'}
                     </span>
                     <button
                       type="button"
                       className={styles.pillBtn}
                       style={{ alignSelf: 'flex-start', marginTop: 6 }}
-                      disabled={resumeMut.isPending}
-                      onClick={() => resumeMut.mutate(entry.game_id)}
+                      disabled={starting}
+                      onClick={() => play(entry.game_id)}
                     >
-                      Continue
+                      {label('Continue', entry.game_id)}
                     </button>
                   </span>
                 </div>

@@ -44,6 +44,8 @@ export interface Tracks {
   chapters?: { start: number; end?: number | null; title: string; thumb?: string | null }[];
   /** intro, credits and recap spans, the best source of each (server side) */
   markers?: Marker[];
+  /** the file version these were read from */
+  file_id?: number | null;
 }
 
 /** 'off', or a language code ('en', 'eng'); null: never picked */

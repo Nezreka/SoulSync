@@ -23,6 +23,12 @@ export interface BundleDb {
   incoming: { size: number; schema_version: number | null };
   current: { size: number; schema_version: number | null; modified: string } | null;
 }
+interface BundleFiles {
+  name: string;
+  label: string;
+  incoming: number;
+  current: number;
+}
 export interface BundlePlan {
   kind: 'bundle' | 'single';
   name?: string;
@@ -31,7 +37,9 @@ export interface BundlePlan {
   app_version?: string;
   this_version?: string;
   databases: BundleDb[];
-  artwork: { name: string; label: string; incoming: number; current: number }[];
+  artwork: BundleFiles[];
+  /** null: the backup has none, and the ones here stay */
+  saves?: (BundleFiles & { note: string | null }) | null;
   key?: { status: string; message: string; warn?: boolean };
   video_restore_pending?: boolean;
   size: number;
@@ -44,6 +52,8 @@ interface ExportJob {
   total: number;
   error: string | null;
   size: number;
+  /** what isn't in it, and why */
+  note?: string | null;
 }
 interface UploadJob {
   id: string;
@@ -156,10 +166,12 @@ export function dbLine(db: BundleDb): string {
 export function confirmText(plan: BundlePlan): string {
   const made = `Made ${whenOf(plan.created)}${plan.app_version ? ` by SoulSync ${plan.app_version.split('+')[0]}` : ''}.`;
   const what = plan.databases.map((d) => d.label.toLowerCase());
-  const art = plan.artwork.map((a) => a.label.toLowerCase());
+  const files = [...(plan.saves ? [plan.saves] : []), ...plan.artwork].map((a) =>
+    a.label.toLowerCase(),
+  );
   const lines = [
     made,
-    `Puts back: ${[...what, ...art].join(', ')}.`,
+    `Puts back: ${[...what, ...files].join(', ')}.`,
     'What is there now is kept beside it, and the backup is swapped in the next time SoulSync starts.',
   ];
   if (plan.key?.warn) lines.push(plan.key.message);
@@ -377,7 +389,7 @@ export function WholeBackup({ shown }: { shown: boolean }) {
   return (
     <Card
       title="Everything in one file"
-      hint="Every database, profile pictures and playlist covers in one zip. Use it to keep a copy off this server, or to move SoulSync to a new one."
+      hint="Every database, your in-game saves, profile pictures and playlist covers in one zip. Use it to keep a copy off this server, or to move SoulSync to a new one."
     >
       {status?.staged ? (
         <Note
@@ -438,6 +450,7 @@ export function WholeBackup({ shown }: { shown: boolean }) {
       </Row>
       {ex?.state === 'preparing' ? <Bar done={ex.done} total={ex.total} /> : null}
       {ex?.state === 'failed' ? <Note>{ex.error}</Note> : null}
+      {ready?.note ? <Note>{ready.note}</Note> : null}
       <Row
         label="Put the encryption key in it"
         htmlFor="bundle-include-key"
@@ -523,6 +536,15 @@ export function WholeBackup({ shown }: { shown: boolean }) {
   );
 }
 
+function FilesRow({ files: { label, incoming, current } }: { files: BundleFiles }) {
+  return (
+    <Row
+      label={label}
+      help={`backup ${incoming} file${incoming === 1 ? '' : 's'} · now ${current}`}
+    />
+  );
+}
+
 function PlanView({
   job,
   busy,
@@ -547,12 +569,13 @@ function PlanView({
       {plan.databases.map((d) => (
         <Row key={d.name} label={d.label} help={dbLine(d)} />
       ))}
+      {plan.saves ? <FilesRow files={plan.saves} /> : null}
+      {plan.saves?.note ? <Note>{plan.saves.note}</Note> : null}
+      {!plan.saves && plan.databases.some((d) => d.name === 'games') && plan.kind === 'bundle' ? (
+        <Note info>The backup has no in-game saves. The ones on this server stay as they are.</Note>
+      ) : null}
       {plan.artwork.map((a) => (
-        <Row
-          key={a.name}
-          label={a.label}
-          help={`backup ${a.incoming} file${a.incoming === 1 ? '' : 's'} · now ${a.current}`}
-        />
+        <FilesRow key={a.name} files={a} />
       ))}
       {plan.key ? (
         plan.key.warn ? (

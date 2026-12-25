@@ -7,12 +7,16 @@ writes per session. What goes in it:
   - the internal resolution, matched to the stream (Enhanced 3D graphics): a
     PS2 drawn at 2x for a 1080p stream, a PS1 at 3x
   - the console's start-up intro, on or off (Console start-up intro)
+  - a memory card per game (PS2, Dreamcast, Sega CD), in the player's own
+    saves, not one for all games (core/games/console_memory.py)
   - fixes that only make a game look better (PS1 PGXP: no wobbling polygons)
 
 Keys and values are never guessed into the file: the host lists what a core
 declares (``--list-options``), that list is cached beside the core, and only
 an override the core declared, with a value it offers, is sent. A core
-version that renames an option just doesn't get that override.
+version that renames an option just doesn't get that override. A core that
+couldn't be listed gets the memory card per game and the admin's settings: a
+session without them ran on the shared card, and the game's saves were gone.
 """
 
 from __future__ import annotations
@@ -20,14 +24,18 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
+from core.games import console_memory
 from utils.logging_config import get_logger
 
 logger = get_logger("games_core_options")
 
-LIST_TIMEOUT_S = 30.0
+#: a new core's very first load took a busy disk over a minute. any later one
+#: takes a third of a second
+LIST_TIMEOUT_S = 120.0
 
 # the stream's height -> each core's internal resolution, best first. a list
 # because a core may spell a value differently between versions; the first
@@ -128,8 +136,16 @@ def checked(listed: list[dict[str, Any]], wanted: Any) -> dict[str, str]:
 
 def still_offered(declared: dict[str, list[str]] | None, saved: dict[str, str]) -> dict[str, str]:
     """the saved settings this core version still has: another version may
-    have dropped one or renamed its values, and a game must still start"""
-    return {k: v for k, v in saved.items() if v in (declared or {}).get(k, ())}
+    have dropped one or renamed its values, and a game must still start. all
+    of them when it couldn't be listed: they were checked as they were saved"""
+    if declared is None:
+        return dict(saved)
+    return {k: v for k, v in saved.items() if v in declared.get(k, ())}
+
+
+def read_ahead(core_path: str | Path) -> None:
+    """a new core's settings, read now instead of while its first player waits"""
+    threading.Thread(target=describe_options, args=(core_path,), name="CoreSettings", daemon=True).start()
 
 
 def describe_options(core_path: str | Path, *, system_dir: str | Path | None = None) -> list[dict[str, Any]] | None:
@@ -227,8 +243,9 @@ def overrides_for(
 ) -> dict[str, str]:
     """the options file for one session of core_id: only keys and values
     the core declared"""
-    if not declared:
-        return {}
+    own_saves = console_memory.settings(core_id)
+    if declared is None:
+        return own_saves
     out: dict[str, str] = {}
 
     def put(key: str, candidates: list[str]) -> None:
@@ -242,6 +259,8 @@ def overrides_for(
         if key == "pcsx2_renderer" and vulkan and lrps2_vulkan:
             candidates = ["Vulkan", "OpenGL"]
         put(key, candidates)
+    for key, value in own_saves.items():
+        put(key, [value])
     if enhanced:
         for key, by_height in _RESOLUTION.get(core_id, {}).items():
             put(key, by_height.get(stream_height) or by_height[1080])

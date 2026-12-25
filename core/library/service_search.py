@@ -66,6 +66,25 @@ def _detect_provider(items, client):
     return 'spotify'
 
 
+def _raw_hits(records, limit=8):
+    """the albums or songs Tidal and Qobuz send, with who they are by: a list
+    of titles alone is no choice"""
+    from core.library2.ours import read
+    out = []
+    for record in list(records or ())[:limit]:
+        hit = read(record)
+        names = dict.fromkeys(str(artist.get('name') or '') if isinstance(artist, dict) else str(artist)
+                              for artist in hit.artists)
+        album = record.get('album') if isinstance(record.get('album'), dict) else {}
+        image = record.get('image') or album.get('image')
+        after = album.get('title') or record.get('release_date_original') or record.get('releaseDate')
+        out.append({
+            'id': str(record.get('id', '')), 'name': hit.title,
+            'image': image.get('large') or image.get('medium') if isinstance(image, dict) else None,
+            'extra': ' · '.join(part for part in (', '.join(filter(None, names)), str(after or '')) if part)})
+    return out
+
+
 def _release_value(value, *names, default=None):
     for name in names:
         if isinstance(value, dict):
@@ -574,16 +593,9 @@ def _search_service(service, entity_type, query):
                 return [{'id': str(result.get('id', '')), 'name': result.get('name', ''),
                          'image': thumb if isinstance(thumb, str) else None, 'extra': ''}]
         elif entity_type == 'album':
-            result = client.search_album('', query)
-            if result:
-                return [{'id': str(result.get('id', '')), 'name': result.get('title', ''),
-                         'image': None, 'extra': result.get('artist', {}).get('name', '') if isinstance(result.get('artist'), dict) else ''}]
+            return _raw_hits(client.find_albums('', query))
         elif entity_type == 'track':
-            result = client.search_track('', query)
-            if result:
-                artist_name = result.get('artist', {}).get('name', '') if isinstance(result.get('artist'), dict) else ''
-                return [{'id': str(result.get('id', '')), 'name': result.get('title', ''),
-                         'image': None, 'extra': artist_name}]
+            return _raw_hits(client.find_tracks('', query))
         return []
 
     elif service == 'qobuz':
@@ -598,21 +610,9 @@ def _search_service(service, entity_type, query):
                 return [{'id': str(result.get('id', '')), 'name': result.get('name', ''),
                          'image': thumb, 'extra': ''}]
         elif entity_type == 'album':
-            result = client.search_album('', query)
-            if result:
-                artist_name = result.get('artist', {}).get('name', '') if isinstance(result.get('artist'), dict) else ''
-                image = result.get('image', {})
-                thumb = image.get('large', image.get('medium', '')) if isinstance(image, dict) else ''
-                return [{'id': str(result.get('id', '')), 'name': result.get('title', ''),
-                         'image': thumb, 'extra': artist_name}]
+            return _raw_hits(client.find_albums('', query))
         elif entity_type == 'track':
-            result = client.search_track('', query)
-            if result:
-                artist_name = result.get('performer', {}).get('name', '') if isinstance(result.get('performer'), dict) else ''
-                if not artist_name:
-                    artist_name = result.get('artist', {}).get('name', '') if isinstance(result.get('artist'), dict) else ''
-                return [{'id': str(result.get('id', '')), 'name': result.get('title', ''),
-                         'image': None, 'extra': artist_name}]
+            return _raw_hits(client.find_tracks('', query))
         return []
 
     elif service == 'discogs':

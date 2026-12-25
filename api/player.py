@@ -864,7 +864,7 @@ def guide_seasons():
                 conn.close()
 
         # a catalog that isn't there yet (the server is starting) isn't kept
-        channels = guide_day.frozen(player_db(), f"seasons:{mode}:{key}", make,
+        channels = guide_day.frozen(player_db(), f"seasons:{seasons.VERSION}:{mode}:{key}", make,
                                     keep=lambda _c: bool(pool.get("movies") or pool.get("shows")))
         return jsonify({"success": True, "mode": mode, "channels": channels})
     except StillBuilding:
@@ -1159,10 +1159,9 @@ def _music_disk_put(key, channels) -> None:
 @device_playback
 @requires("music.library")
 def music_channels():
-    """the guide's genre and vibe channels from the caller's owned tracks.
-    cached hours per profile and scope: it is one pass over the tracks."""
-    from contextlib import closing
-
+    """the guide's genre and vibe channels from the caller's owned tracks, and
+    first the music of the holidays that are on (kind ``season``). cached
+    hours per profile and scope: each is one pass over the tracks."""
     from core.player import music_channels as mc
     pid = _profile()
     if pid is None:
@@ -1170,14 +1169,56 @@ def music_channels():
     from core.player.sources.music import hides_explicit
     clean = hides_explicit()
     key = (pid, str(_session_scope()), clean)
+    # one build per profile and scope at a time, off the request thread: a
+    # request waits for it a bounded time, never the whole pass (#2816)
+    try:
+        channels = _music_kept(key, lambda conn: mc.read(conn, hide_explicit=clean), _COLD_WAIT_SECONDS)
+    except StillBuilding:
+        return _busy_building()
+    except Exception:  # noqa: BLE001
+        logger.exception("player music channels failed")
+        return jsonify({"success": False, "error": "Could not read the music library"}), 500
+    return jsonify({"success": True, "channels": _season_music(key, clean) + channels})
+
+
+_SEASON_MUSIC_WAIT_SECONDS = 8.0
+
+
+def _season_music(key, clean):
+    """the holiday music channels on today, kept apart from the others: a
+    holiday that starts, or a read that is slow or fails, is a guide without
+    them for a few minutes, never one without its music"""
+    import datetime as _datetime
+    try:
+        from core import holiday_music
+        from core.player import guide_day, season_music
+        day = _datetime.date.fromisoformat(guide_day.today())
+        on = season_music.on_now(day, _season_mode(), holiday_music.policy().mode)
+        if not on:
+            return []
+        return _music_kept((*key, "season", ",".join(sorted(h.key for h in on))),
+                           lambda conn: season_music.read(conn, on, hide_explicit=clean),
+                           _SEASON_MUSIC_WAIT_SECONDS)
+    except StillBuilding:
+        return []
+    except Exception:  # noqa: BLE001
+        logger.exception("seasonal music channels failed")
+        return []
+
+
+def _music_kept(key, read, wait):
+    """``read(conn)``'s channels, kept in memory and on disk for hours. a cold
+    one is built off the request, waited for ``wait`` seconds: StillBuilding
+    after"""
+    from contextlib import closing
     now = time.monotonic()
     hit = _music_cache.get(key)
     if hit and now - hit[0] < _MUSIC_CACHE_SECONDS:
-        return jsonify({"success": True, "channels": hit[1]})
+        return hit[1]
     kept = _music_disk_get(key)
     if kept is not None:
         _music_cache[key] = (now, kept)
-        return jsonify({"success": True, "channels": kept})
+        return kept
     # the build runs off the request: it reads through the caller's library
     # scope (#1199), caught here, as a streamed body does
     from core.library_scope import current_library_scope, reset_library_scope, set_library_scope
@@ -1187,23 +1228,14 @@ def music_channels():
         token = set_library_scope(scope)
         try:
             with closing(get_database()._get_connection()) as conn:
-                built = mc.read(conn, hide_explicit=clean)
+                built = read(conn)
         finally:
             reset_library_scope(token)
         _music_cache[key] = (time.monotonic(), built)
         _music_disk_put(key, built)
         return built
 
-    # one build per profile and scope at a time, off the request thread: a
-    # request waits for it a bounded time, never the whole pass (#2816)
-    try:
-        channels = _music_builds.run(key, build, _COLD_WAIT_SECONDS)
-    except StillBuilding:
-        return _busy_building()
-    except Exception:  # noqa: BLE001
-        logger.exception("player music channels failed")
-        return jsonify({"success": False, "error": "Could not read the music library"}), 500
-    return jsonify({"success": True, "channels": channels})
+    return _music_builds.run(key, build, wait)
 
 
 _music_builds = SingleFlight("player-music-channels")

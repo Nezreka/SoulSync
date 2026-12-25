@@ -18,7 +18,7 @@ from core.games.emu_host import compute_drc_audio_ratio
 from core.games.saves import CORE_MISMATCH_TOAST
 from core.games.service import GamesLibrary
 from core.games.sessions import ConcurrencyLimitError
-from tests.games.conftest import rom_bytes_for
+from tests.games.conftest import CORE_MAGIC, rom_bytes_for
 
 
 class _FakeCoreHttp:
@@ -34,7 +34,7 @@ class _FakeCoreHttp:
 def _zip_core(filename: str, content: bytes) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(filename, content)
+        zf.writestr(filename, CORE_MAGIC + content)
     return buf.getvalue()
 
 
@@ -200,7 +200,7 @@ def test_session_launch_instant_resume_core_update_mismatch_and_concurrency_cap(
         library.sessions.start_session(beta["id"], host_profile_id=1)
 
     # Write durable SRAM + park session (creates Instant Resume snapshot, frees concurrency slot).
-    library.saves.write_sram(1, alpha["id"], b"DURABLE-SRAM-DATA")
+    library.sessions.get_host(sess1["id"]).save_file.write_bytes(b"DURABLE-SRAM-DATA")
     parked = library.sessions.pause_or_park(sess1["id"], park=True)
     assert parked["state"] == "parked"
 

@@ -5,6 +5,8 @@
  * each screen's words are tested on their own.
  */
 
+import { parseUtc } from '@/lib/server-time';
+
 import type {
   AuditEntry,
   Catalogue,
@@ -658,14 +660,6 @@ export function presetLine(preset: Record<string, unknown> | null): string {
       `${n} ${plural(n, 'ask', 'asks')} ${periodWords(Number(pr.request_limit_days || 7))}`,
     );
   return bits.join(' · ');
-}
-
-/** sqlite's naive utc text as a date */
-export function parseUtc(value: string | null | undefined): Date | null {
-  if (!value) return null;
-  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(' ', 'T')}Z`;
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 export function ago(value: string | null | undefined, now = Date.now()): string {

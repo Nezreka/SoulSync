@@ -17,7 +17,17 @@ export interface RemoteBridgeStatus {
   outdated: boolean;
   can_install: boolean;
   platform: string | null;
-  caps: { webrtc: boolean; moonlight: boolean; chiaki: boolean; hevc?: boolean };
+  caps: {
+    webrtc: boolean;
+    moonlight: boolean;
+    chiaki: boolean;
+    hevc?: boolean;
+    hdr?: boolean;
+    surround?: boolean;
+    rest?: boolean;
+    /** still coming off a busy drive: the rest isn't known yet */
+    loading?: boolean;
+  };
   download_url: string;
   /** a tv or phone on an admin's profile may play the paired consoles and PCs */
   devices_can_play?: boolean;
@@ -53,6 +63,20 @@ export interface RemoteApp {
   hdr_supported?: boolean;
 }
 
+export interface RemoteStreamStats {
+  video_codec: string | null;
+  /** what it was asked for (the play page adds these) */
+  width?: number;
+  height?: number;
+  hdr?: boolean;
+  channels?: number;
+  upstream_rtt_ms: number | null;
+  /** what the PC takes to capture and encode a frame (Sunshine and Apollo say) */
+  host_latency_ms: number | null;
+  upstream_frames_lost: number | null;
+  sent_kbps: number | null;
+}
+
 export interface RemotePlaySession {
   session_id: string;
   host_id: string;
@@ -72,6 +96,15 @@ export interface RemotePlaySession {
   quit_reason?: string | null;
   quit_reason_code?: string | null;
   upstream_connected?: boolean;
+  hdr?: boolean;
+  /** a PC's surround sound; null: two channels */
+  sound?: { channels: number } | null;
+  /** a PlayStation that can be put in rest mode on the way out */
+  can_rest?: boolean;
+  /** a PC that can be told a controller is a PlayStation one */
+  pad_kinds?: boolean;
+  /** the way from the PC or console to the server, which the player can't measure */
+  stream?: RemoteStreamStats | null;
   can_request_control: boolean;
   can_join_coop: boolean;
   created_at: string;
@@ -154,7 +187,11 @@ export function startRemoteSession(
     wake?: boolean;
     height?: number;
     fps?: number;
+    /** what this screen, browser and speakers take (stream-ask.ts) */
     prefer_hevc?: boolean;
+    screen_height?: number;
+    hdr?: boolean;
+    audio_channels?: number;
     /** the PS5 user's sign-in passcode: kept with the pairing; '' clears it */
     login_pin?: string;
     /** an admin's: end whoever is playing on it */
@@ -168,6 +205,16 @@ export function startRemoteSession(
       timeout: 90_000,
     }),
   );
+}
+
+/** what a start that hasn't answered yet is waiting for; '' when none is under way */
+export interface HostStarting {
+  stage: '' | 'loading' | 'waking' | 'connecting' | 'letting_go' | 'opening';
+  for_s: number;
+}
+
+export function fetchHostStarting(hostId: string): Promise<HostStarting> {
+  return readJson(apiClient.get(`games/remote/hosts/${encodeURIComponent(hostId)}/starting`));
 }
 
 /** a paired console or PC as the person playing sees it: no address */

@@ -669,6 +669,20 @@ def guard_placeholder_overwrite(db_val: Any, file_val: Any) -> Any:
     return db_val
 
 
+def album_artist_to_write(db_data: Dict[str, Any], file_val: Any, track_artist: Any) -> Any:
+    """the library's album artist, or None when the file's stays. one the
+    release's own source (or a person) names is written over anything, Various
+    Artists included; one nobody vouches for replaces no real name with a
+    placeholder (#800) and no Various Artists with a folder's name"""
+    db_val = db_data.get('artist_name')
+    if db_data.get('album_artist_vouched') is True:
+        return db_val
+    if guard_placeholder_overwrite(db_val, file_val) is None or keeps_various_album_artist(
+            file_val, db_val, track_artist):
+        return None
+    return db_val
+
+
 def keeps_various_album_artist(file_val: Any, db_album_artist: Any, db_track_artist: Any) -> bool:
     """the file calls the album various artists and this track is by someone
     other than the library's album artist: the file is right, keep it.
@@ -915,10 +929,9 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any], *,
         # A genre borrowed from the artist only fills an empty tag, never
         # replaces the file's own (same hold-back, same preview).
         protected = False
-        if changed and (guard_placeholder_overwrite(db_val, file_val) is None
-                        or (db_key == 'genres' and file_str and db_data.get('genres_from_artist'))
-                        or (file_key == 'album_artist' and keeps_various_album_artist(
-                            file_val, db_val, db_data.get('track_artist')))):
+        kept = (album_artist_to_write(db_data, file_val, db_data.get('track_artist'))
+                if file_key == 'album_artist' else guard_placeholder_overwrite(db_val, file_val)) is None
+        if changed and (kept or (db_key == 'genres' and file_str and db_data.get('genres_from_artist'))):
             changed = False
             protected = True
         reason = None
@@ -945,13 +958,17 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any], *,
                                       and (actual or file_tags.get(number) or db_data.get(number))
                                       and not total_is_settled(key, actual, expected, db_data))})
 
-    if db_data.get('known_source_ids'):
+    if db_data.get('known_source_ids') or db_data.get('musicbrainz_release_group_id'):
+        from core.metadata.musicbrainz_tags import RELEASE_GROUP_TAG, group_goes_in
         from core.metadata.source import known_source_id_tags
-        for tag, expected in known_source_id_tags(db_data).items():
-            actual = (file_tags.get('source_ids') or {}).get(tag)
-            diffs.append({'field': tag.replace('_', ' '), 'file_key': tag,
-                          'file_value': str(actual or ''), 'db_value': str(expected),
-                          'changed': str(actual or '') != str(expected)})
+        held, wanted = file_tags.get('source_ids') or {}, known_source_id_tags(db_data)
+        for tag, expected in wanted.items():
+            actual = held.get(tag)
+            group = tag == RELEASE_GROUP_TAG
+            diffs.append({'field': 'MUSICBRAINZ RELEASE GROUP ID' if group else tag.replace('_', ' '),
+                          'file_key': tag, 'file_value': str(actual or ''), 'db_value': str(expected),
+                          'changed': (group_goes_in(held, wanted, db_data.get('musicbrainz_release_id')) if group
+                                      else str(actual or '') != str(expected))})
 
     # The multi-value ARTISTS list (#587 convention), when the user writes it.
     # A matching display string says nothing about it: a credit healed into
@@ -1081,9 +1098,7 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
             title = guard_placeholder_overwrite(title, _current.get('title'))
             artist = guard_placeholder_overwrite(artist, _current.get('artist'))
             album = guard_placeholder_overwrite(album, _current.get('album'))
-            album_artist = guard_placeholder_overwrite(album_artist, _current.get('album_artist'))
-            if keeps_various_album_artist(_current.get('album_artist'), album_artist, artist):
-                album_artist = None
+            album_artist = album_artist_to_write(db_data, _current.get('album_artist'), artist)
             if keep_version_titles and keeps_version_title(_current.get('title'), title, db_data):
                 title = None
 
@@ -1118,7 +1133,8 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
         # #2332: "Holiday" rides along when the setting is on (a no-op off,
         # and when it is already there)
         from core.holiday_music import tag_genres
-        genres = tag_genres(genres, {'title': title, 'album': album, 'artist': album_artist or artist})
+        genres = tag_genres(genres, {'title': title, 'album': album, 'artist': album_artist or artist},
+                            borrowed=bool(db_data.get('genres_from_artist')))
 
         # Genre: list → comma string
         genre_str = None
@@ -1182,7 +1198,8 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
             'source', 'source_track_id', 'source_album_id', 'source_artist_id',
             'spotify_track_id', 'spotify_album_id', 'spotify_artist_id',
             'itunes_track_id', 'itunes_album_id', 'itunes_artist_id',
-            'musicbrainz_recording_id', 'musicbrainz_release_id', 'known_source_ids',
+            'musicbrainz_recording_id', 'musicbrainz_release_id', 'musicbrainz_release_group_id',
+            'known_source_ids',
         ) if db_data.get(k)}
         if _src_meta:
             try:
@@ -1301,9 +1318,10 @@ def _date_to_write(existing: Optional[str], year) -> str:
         if len(existing) > 4 and len(year_str) >= 4 and existing[:4] == year_str[:4]:
             if _normalize_date_str(existing) == _normalize_date_str(year_str):
                 return existing
-            # A partial date cannot correct a day it does not specify.
+            # A partial date cannot correct a day it does not specify, and the
+            # first of January is what a bare year is padded to.
             # Full dates still win over conflicting (even longer) timestamps.
-            if len(year_str) <= 4:
+            if len(year_str) <= 4 or year_str.endswith('-01-01'):
                 return existing
             if (re.fullmatch(r'\d{4}-(?:0[1-9]|1[0-2])', year_str)
                     and existing.startswith(year_str + '-')):

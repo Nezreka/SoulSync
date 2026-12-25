@@ -259,3 +259,60 @@ def test_cover_fix_media_server_only_album_still_succeeds(tmp_path):
     res = w._fix_missing_cover_art("album", "lib2:100", None, {
         "album_id": "lib2:100", "found_artwork_url": "http://new/album.jpg"})
     assert res["success"] is True
+
+
+# ── a scoped run settles its own files ──────────────────────────────────
+
+
+def _scoped(db, *paths):
+    ctx = _ctx(db)
+    ctx.scope = {"file_paths": list(paths), "findings_only": True}
+    return ctx
+
+
+def test_a_scoped_run_closes_the_findings_of_files_it_found_in_place(tmp_path, monkeypatch):
+    """a release the library had under the wrong artist: "Would move" named
+    that artist's folder. after the release was put right the file is where it
+    belongs, and applying the old finding moved it away (#2142)"""
+    db = _db(tmp_path)
+    _finding(db, "lib2:1")
+    _finding(db, "lib2:2")
+    plans = {"100": _planned("100", True), "200": _planned("200", True)}
+    plans["200"]["tracks"][0]["current_path"] = "/m/other.flac"
+    _stub_preview(monkeypatch, plans, [])
+
+    LibraryReorganizeJob().scan(_scoped(db, "/m/1.flac", "/m/old.flac"))
+    assert _statuses(db) == {"lib2:1": "resolved", "lib2:2": "pending"}
+
+
+def test_a_scoped_run_keeps_the_findings_of_files_that_still_move(tmp_path, monkeypatch):
+    db = _db(tmp_path)
+    _finding(db, "lib2:1")
+    _stub_preview(monkeypatch, {"100": _planned("100", False), "200": _planned("200", True)}, [])
+    ctx = _scoped(db, "/m/1.flac", "/m/old.flac")
+    LibraryReorganizeJob().scan(ctx)
+    assert _statuses(db) == {"lib2:1": "pending"}
+    assert len(ctx._findings) == 1
+
+
+def test_a_track_with_a_copy_still_to_move_keeps_its_finding(tmp_path, monkeypatch):
+    """one copy in place and one not (two libraries): the finding is the other
+    copy's"""
+    db = _db(tmp_path)
+    _finding(db, "lib2:1")
+    plan = _planned("100", True)
+    plan["tracks"].append({**plan["tracks"][0], "current_path": "/other/old.flac",
+                           "new_path": "/other/new.flac", "unchanged": False})
+    _stub_preview(monkeypatch, {"100": plan}, [])
+    LibraryReorganizeJob().scan(_scoped(db, "/m/1.flac", "/m/old.flac"))
+    assert _statuses(db) == {"lib2:1": "pending"}
+
+
+def test_a_scoped_run_that_cannot_find_the_file_settles_nothing(tmp_path, monkeypatch):
+    db = _db(tmp_path)
+    _finding(db, "lib2:1")
+    plan = _planned("100", True)
+    plan["tracks"][0]["file_exists"] = False
+    _stub_preview(monkeypatch, {"100": plan}, [])
+    LibraryReorganizeJob().scan(_scoped(db, "/m/1.flac", "/m/old.flac"))
+    assert _statuses(db) == {"lib2:1": "pending"}

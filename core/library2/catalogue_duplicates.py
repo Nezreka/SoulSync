@@ -432,6 +432,24 @@ def _explicit_conflict(one, two) -> bool:
     return len(known) == 2 and known[0] != known[1]
 
 
+def _same_listing(conn, a, b):
+    """True when one provider lists the same recordings in the same order for
+    both releases, whatever album ids it sells them under; False when it lists
+    others; None without two tracklists of one provider to compare.
+
+    read by order: older Deezer lists were stored without track numbers. a
+    clean and an explicit copy share titles, lengths, even the MusicBrainz
+    and AudioDB id, but not one track id"""
+    from core.library2.release_credit import held_release
+    one, two = held_release(conn, a["id"]), held_release(conn, b["id"])
+    if one is None or two is None or one.provider != two.provider:
+        return None
+    lists = [[str((t.get("external_ids") or {}).get(r.provider) or "") for t in r.tracks] for r in (one, two)]
+    if not all(lists[0]) or not all(lists[1]):
+        return None
+    return lists[0] == lists[1]
+
+
 def _candidate(conn, a, b):
     albums = [a, b]
     refs = {"album": _related(conn, "album", [a["id"], b["id"]]),
@@ -445,8 +463,9 @@ def _candidate(conn, a, b):
     # match handed both
     clean_vs_explicit = _explicit_conflict(a, b) or any(
         _explicit_conflict(one, two) for one, two in zip(a["tracks"], b["tracks"], strict=False))
-    identical_release = (len(shared) >= 2 and all(ids_a[k] == ids_b[k] for k in shared)
-                         and not clean_vs_explicit)
+    same_listing = _same_listing(conn, a, b)
+    identical_release = not clean_vs_explicit and (
+        same_listing or len(shared) >= 2 and all(ids_a[k] == ids_b[k] for k in shared))
     # a proven release needs its full tracklist on both rows, not the
     # provider's "fetched" flag: two servers' copies of an album often never
     # fetched one, though each row holds every track
@@ -466,6 +485,8 @@ def _candidate(conn, a, b):
             if (one.get("disc_number") or 1, one.get("track_number")) != (two.get("disc_number") or 1, two.get("track_number")) or not one.get("track_number") or not _track_match(one, two, same_release=identical_release):
                 reasons.append("Track positions, versions or recording identities are not confirmed identical.")
             mapping.append([one["id"], two["id"]])
+    if reasons and same_listing is False:
+        reasons.append("The provider lists different recordings for these two releases.")
     facts = {"albums": [{**_pick("album", [al])[0], "tracks": _pick("track", al["tracks"]),
                          "files": _pick("file", al["files"])} for al in albums],
              **{f"{kind}:{table}": _pick(table, rows) for kind, related in refs.items() for table, rows in related.items()}}

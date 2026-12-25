@@ -14,6 +14,8 @@ function setup(opts: {
   slowPlayable?: (item: PlayItem) => Promise<Playable> | null;
   saved?: SavedPosition | null;
   tracks?: Tracks;
+  /** per copy: a file of its own languages */
+  tracksOf?: (item: PlayItem) => Tracks;
   listened?: EngineDeps['listened'];
   counted?: EngineDeps['counted'];
   level?: EngineDeps['level'];
@@ -33,7 +35,7 @@ function setup(opts: {
       (await opts.slowPlayable?.(item)) ??
       opts.playable?.(item, q, pick) ?? { url: `/s/${item.type}/${item.id}`, duration: 100 },
     progress: async () => opts.saved ?? null,
-    tracks: async () => opts.tracks ?? { audio: [], subtitles: [] },
+    tracks: async (item) => opts.tracksOf?.(item) ?? opts.tracks ?? { audio: [], subtitles: [] },
     subtitle: async () => 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhi',
     // copied video starts at the keyframe before: here, the whole second below
     transcodeStart: async (_url, t) => ({ start: Math.floor(t), seek: Math.floor(t) + 0.3 }),
@@ -316,6 +318,77 @@ describe('converted video', () => {
     expect(el.src).toBe('/t/movie/1?q=original&part=7&t=3000.30');
     el.tick(1);
     expect(t.engine.getState().position).toBe(3001);
+  });
+
+  it('two quick skips past what has arrived are two skips', async () => {
+    const t = setup({ playable: () => converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(1200);
+    t.engine.skip(30);
+    el.tick(1200.2); // the old stream plays until the new one is there
+    expect(t.engine.getState().position).toBe(1230);
+    t.engine.skip(30);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7&t=1260.30');
+    el.tick(1);
+    expect(t.engine.getState().position).toBe(1261);
+  });
+
+  it('a skip counts from the spot that was asked for, not from the keyframe before it', async () => {
+    const t = setup({ playable: () => converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    // keyframes every twelve seconds
+    const { deps } = t.engine as unknown as { deps: EngineDeps };
+    deps.transcodeStart = async (_url, at) => {
+      const key = Math.floor(at / 12) * 12;
+      return { start: key, seek: key };
+    };
+    const el = t.media.video!;
+    el.tick(1198);
+    t.engine.skip(10);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7&t=1200.00');
+    el.tick(0.5); // asked for 1208, it began at 1200: ten more from there is 1200 again
+    t.engine.skip(10);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7&t=1212.00');
+    el.tick(8); // past the asked 1218: its own clock counts again
+    t.engine.skip(10);
+    expect(t.engine.getState().position).toBe(1230);
+  });
+
+  it('back to what has arrived before the restart: it stays with the stream it has', async () => {
+    const t = setup({ playable: () => converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.buffered = { length: 1, end: () => 120 };
+    el.emit('progress');
+    t.engine.seek(3000);
+    t.engine.seek(60);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7');
+    el.tick(61);
+    expect(t.engine.getState().position).toBe(61);
+  });
+
+  it('a skip just before the next item does not move the next item', async () => {
+    const t = setup({ playable: (item) => ({ ...converted, url: `/t/movie/${item.id}` }) });
+    t.engine.playItems([movie('1'), movie('2')]);
+    await t.flush();
+    t.engine.seek(3000);
+    t.engine.next();
+    await t.flush();
+    await settle();
+    await t.flush();
+    expect(t.media.video!.src).toBe('/t/movie/2');
   });
 
   it('a maybe file the browser cannot play switches to the converted stream at the same spot', async () => {
@@ -633,6 +706,77 @@ describe('tracks', () => {
     expect(t.media.video!.src).toBe('/s?audio=1&burn=');
     expect(s.subtitle).toBe('s0');
     expect(s.cues).toEqual([{ start: 1, end: 2, text: 'hi' }]);
+  });
+
+  it("the languages and subtitles are the picked copy's, not the clicked one's", async () => {
+    // file 10 is what the movie opens with: japanese first. auto plays file 77 of
+    // the 4k library's item, which has english first and one more subtitle
+    const [en, ja] = tracks.audio;
+    const first: Tracks = {
+      audio: [
+        { ...ja, index: 0, default: true },
+        { ...en, index: 1, default: false },
+      ],
+      subtitles: [],
+      file_id: 10,
+    };
+    const asked: unknown[] = [];
+    const read: unknown[] = [];
+    const subs: unknown[] = [];
+    const t = setup({
+      tracksOf: (i) => (
+        read.push([i.id, i.part]), i.part === '77' ? { ...tracks, file_id: 77 } : first
+      ),
+      playable: (_i, _q, pick) => (
+        asked.push({ audio: pick?.audio, pin: pick?.pin }),
+        {
+          url: `/s?audio=${pick?.audio}`,
+          duration: 100,
+          file_id: 77,
+          auto: { file_id: 77, item_id: 9, quality: 'original', converts: false, why: '' },
+        }
+      ),
+    });
+    const deps = (t.engine as unknown as { deps: EngineDeps }).deps;
+    deps.subtitle = async (i, id) => (subs.push([i.id, i.part, id]), 'WEBVTT');
+    t.store.set('audioLang', 'en');
+    t.store.set('subLang', 'en');
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    await t.flush();
+    expect(read).toEqual([
+      ['1', undefined],
+      ['9', '77'],
+    ]);
+    // english is the second sound of the one and the first of the other
+    expect(asked).toEqual([
+      { audio: 1, pin: undefined },
+      { audio: 0, pin: { item: '9', part: '77' } },
+    ]);
+    const s = t.engine.getState();
+    expect([s.audioTrack, s.subtitle, s.tracks?.subtitles.length]).toEqual([0, 's0', 2]);
+    expect(subs).toEqual([['9', '77', 's0']]);
+    expect(t.media.video!.src).toBe('/s?audio=0');
+    expect(s.item?.id).toBe('1');
+    // another sound of it: the same copy, nothing read again
+    t.media.video!.tick(40);
+    t.engine.setAudioTrack(1);
+    await t.flush();
+    expect(read.length).toBe(2);
+    expect(asked.at(-1)).toEqual({ audio: 1, pin: undefined });
+  });
+
+  it('the copy that was read plays: asked and read once', async () => {
+    let asked = 0;
+    let read = 0;
+    const t = setup({
+      tracksOf: () => (read++, { ...tracks, file_id: 10 }),
+      playable: () => (asked++, { url: '/s', duration: 100, file_id: 10 }),
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    await t.flush();
+    expect([asked, read]).toEqual([1, 1]);
   });
 
   it('switching audio or a picture subtitle reloads at the same spot; text does not', async () => {

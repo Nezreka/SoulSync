@@ -8,6 +8,7 @@ import { lazy, Suspense, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { DialogFrame } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 
 import { resolvePlaylist, type PlaylistTrackLike } from './play-playlist';
 
@@ -48,6 +49,7 @@ export function AnotherCopy({
   onDone: () => void;
   say?: (text: string) => void;
 }) {
+  const { t } = useTranslation();
   const [run, setRun] = useState<{ how: 'auto' | 'pick'; id: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const go = async (how: 'auto' | 'pick') => {
@@ -57,7 +59,12 @@ export function AnotherCopy({
       setRun({ how, id });
       return;
     }
-    say(`Couldn't find “${song.title}” in your library.`);
+    say(
+      t('common.playlists.couldNotFindInLibrary', {
+        defaultValue: "Couldn't find “{{title}}” in your library.",
+        title: song.title,
+      }),
+    );
     onClose();
   };
 
@@ -77,21 +84,31 @@ export function AnotherCopy({
       document.body,
     );
   }
+  const title = t('common.playlists.getAnotherCopy', { defaultValue: 'Get another copy' });
   return (
     <DialogFrame
       open
       onOpenChange={(open) => !open && onClose()}
       className="smart-delete-modal"
-      aria-label="Get another copy"
+      aria-label={title}
     >
       <div className="smart-delete-header">
-        <h3>Get another copy</h3>
-        <button type="button" className="smart-delete-close" aria-label="Close" onClick={onClose}>
+        <h3>{title}</h3>
+        <button
+          type="button"
+          className="smart-delete-close"
+          aria-label={t('common.playlists.close', { defaultValue: 'Close' })}
+          onClick={onClose}
+        >
           ×
         </button>
       </div>
       <p className="smart-delete-desc">
-        “{song.title}” keeps its place in your playlists. The file you have is replaced.
+        {t('common.playlists.keepsItsPlace', {
+          defaultValue:
+            '“{{title}}” keeps its place in your playlists. The file you have is replaced.',
+          title: song.title,
+        })}
       </p>
       <div className="smart-delete-options">
         <button
@@ -101,9 +118,13 @@ export function AnotherCopy({
           onClick={() => void go('auto')}
         >
           <div className="smart-delete-option-info">
-            <div className="smart-delete-option-title">Find one for me</div>
+            <div className="smart-delete-option-title">
+              {t('common.playlists.findOneForMe', { defaultValue: 'Find one for me' })}
+            </div>
             <div className="smart-delete-option-desc">
-              Takes the best file that isn't one this song came from before.
+              {t('common.playlists.findOneForMeDesc', {
+                defaultValue: "Takes the best file that isn't one this song came from before.",
+              })}
             </div>
           </div>
         </button>
@@ -114,9 +135,13 @@ export function AnotherCopy({
           onClick={() => void go('pick')}
         >
           <div className="smart-delete-option-info">
-            <div className="smart-delete-option-title">Choose the file</div>
+            <div className="smart-delete-option-title">
+              {t('common.playlists.chooseTheFile', { defaultValue: 'Choose the file' })}
+            </div>
             <div className="smart-delete-option-desc">
-              See everything that's out there, listen first, and pick one.
+              {t('common.playlists.chooseTheFileDesc', {
+                defaultValue: "See everything that's out there, listen first, and pick one.",
+              })}
             </div>
           </div>
         </button>

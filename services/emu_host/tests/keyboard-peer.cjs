@@ -48,6 +48,7 @@ async function connect(page, rpc, id, slot, profile) {
   const answer = await rpc({ cmd: 'webrtc_offer', peer_slot: slot, peer_profile: profile, viewer: id, action: 'offer', sdp });
   await page.evaluate(([id, sdp]) => window[id].setRemoteDescription({ type: 'answer', sdp }), [id, answer.sdp]);
   await page.waitForFunction((id) => window[id].dc.readyState === 'open', id);
+  return answer;
 }
 
 (async () => {
@@ -73,10 +74,11 @@ async function connect(page, rpc, id, slot, profile) {
     hosts.push(host);
     await host.rpc();
     assert.equal((await host.rpc({ cmd: 'stats' })).keyboard, true);
-    await connect(page, host.rpc, 'player', 0);
+    assert.equal((await connect(page, host.rpc, 'player', 0)).input_version, 3);
 
     await send('player', { type: 'keyboard', open: true }, ...type(0x48, 1), ...type(0x49), ...type(0x49), ...type(0x31, 1));
-    await sleep(900);
+    for (let i = 0; i < 50 && host.keys.length < 8; i++) await sleep(100);
+    await sleep(300); // and no more than those
     const downs = host.keys.filter((k) => k.down);
     assert.equal(downs.map((k) => k.char).join(''), 'Hii!');
     assert.ok(host.keys.every((k) => k.state === (k.down ? 1 : 0)), 'the state agrees with the call');
@@ -103,6 +105,22 @@ async function connect(page, rpc, id, slot, profile) {
     await send('player', ...type(0x5a));
     await sleep(300);
     assert.deepEqual(now().map((k) => k.code), [122, 122]);
+
+    // numbered presses: one that got lost comes with the next, one that comes
+    // twice or late counts once, and nonsense in between doesn't stop them
+    const log = (...numbers) => ({
+      type: 'presses',
+      log: numbers.map((n) => ({ n, type: 'key', vk: 0x40 + Math.ceil(n / 2), down: n % 2 === 1, mods: 0 })),
+    });
+    await send('player', log(1)); // a down
+    await send('player', log(1, 2, 3)); // a up, b down
+    await sleep(100);
+    await send('player', log(1), log(2, 3), log(4, 5, 6)); // the first again, late
+    await send('player', { type: 'presses' }, { type: 'presses', log: [{ n: 'x' }] }, { type: 'presses', log: [{ n: 7 }] });
+    await send('player', log(8, 9, 10));
+    await sleep(300);
+    const heard = now().map((k) => (k.down ? 'v' : '^') + String.fromCharCode(k.code));
+    assert.equal(heard.join(' '), 'va ^a vb ^b vc ^c ve ^e');
 
     // the connection goes with a key down
     await send('player', { type: 'key', vk: 0x41, down: true, mods: 0 });

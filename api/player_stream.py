@@ -80,6 +80,8 @@ def _admin_stopped(item_type, item_id):
 
 
 VIDEO_TYPES = ("movie", "episode", "youtube", "home")
+# what the converter's HLS makes too, at another volume: only sound
+SOUND_TYPES = ("track", "audiobook")
 
 
 def _transcode_url(item_type: str, item_id: str, part, quality: str) -> str:
@@ -301,6 +303,15 @@ def _requested_max_audio_channels(plays) -> int:
     return 6 if plays is not None else 2
 
 
+def _requested_gain() -> int:
+    """the volume a converted stream is made at (?gain=, percent of the
+    file's own): for a roku, which can't turn its own sound up or down"""
+    from flask import has_request_context
+
+    from core.player import volume
+    return volume.clamp(request.args.get("gain")) if has_request_context() else volume.FULL
+
+
 def _mark_ts_segments():
     """this request is answered in mpeg-ts segments (core/player/hls_cast)"""
     from flask import g
@@ -330,11 +341,11 @@ def _truthy(value) -> bool:
 
 def _requested_out():
     """what a converted picture becomes for this request: ('hevc', shows
-    hdr) or None (H.264). playable decides it from what the device says it
-    decodes (its hardware ``codecs``) and puts it in the converter's address
-    as ``vout=hevc`` (and ``hdr=1``), so the converter and its HLS segments
-    make what playable promised. an address without vout is H.264, as it
-    always was"""
+    hdr, takes 4K) or None (H.264). playable decides it from what the device
+    says it decodes (its hardware ``codecs``, ``dec_h``) and puts it in the
+    converter's address as ``vout=hevc`` (and ``hdr=1``, ``vh=1080``), so the
+    converter and its HLS segments make what playable promised. an address
+    without vout is H.264, as it always was"""
     from flask import has_request_context
     if not has_request_context():
         return None
@@ -344,7 +355,7 @@ def _requested_out():
     if said is not None:
         return said if said[0] == "hevc" else None
     if request.args.get("vout") == "hevc":
-        return ("hevc", _truthy(request.args.get("hdr")))
+        return ("hevc", _truthy(request.args.get("hdr")), request.args.get("vh") != "1080")
     return None
 
 
@@ -352,16 +363,19 @@ def _playable_out():
     """playable's own decision: HEVC for a device whose decoders take it"""
     from core.player import auto_quality as AQ
     caps = AQ.Caps.from_args(request.args)
-    return ("hevc", caps.hdr) if "hevc" in caps.codecs else ("h264", False)
+    # a device that stops at 1080p isn't sent the 4K a conversion could make
+    tall = not caps.decode_height or caps.decode_height > 1080 + 40
+    return ("hevc", caps.hdr, tall) if "hevc" in caps.codecs else ("h264", False, False)
 
 
 def _out_query(p) -> str:
     """the converter address's share of the plan: HEVC asked for (and HDR
     shown), so the converter makes what this answer promised"""
-    if p is None or getattr(p, "out_codec", "h264") != "hevc":
+    made = getattr(p, "instead", None) or p
+    if made is None or getattr(made, "out_codec", "h264") != "hevc":
         return ""
     out = _requested_out()
-    return "&vout=hevc" + ("&hdr=1" if out and out[1] else "")
+    return "&vout=hevc" + ("&hdr=1" if out and out[1] else "") + ("" if not out or out[2] else "&vh=1080")
 
 
 def _pace_key(enc_key, codec, hdr, height):
@@ -380,14 +394,21 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
     from dataclasses import replace
 
     from core.player import auto_quality as AQ
-    from core.player import hwaccel
     if p.copy_video:
         if not _over_limit(source, cap):
-            return p
+            return p if p.instead is None else replace(p, instead=_held_to(p.instead, cap))
         # the file itself is over: converted at the tallest size that fits
         rung = next((q for q, _h, k in AQ.ladder(p.out_codec == "hevc") if k <= cap), "480p")
         p = _plan_uncapped(source, rung, audio, burn, delay_ms, copyable, recode=True)
         p = replace(p, reasons=[*p.reasons, f"kept under {_mbps_text(cap)} Mbps away from home"])
+    return _held_to(p, cap)
+
+
+def _held_to(p, cap: int):
+    """a conversion's own bitrate ceiling, lowered to this limit"""
+    from dataclasses import replace
+
+    from core.player import hwaccel
     made = hwaccel._cap_bits(p.cap) if p.cap else 0
     if not made or made > cap * 1000:
         # height goes with it: a plan's own ceiling only counts beside its own height
@@ -480,7 +501,7 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
         if hevc:
             from core.player import pace
             key = _pace_key(enc_key, vcodec, info.get("dynamic_range"), info.get("height"))
-            uhd = not pace.too_slow(key)
+            uhd = out[2] and not pace.too_slow(key)
     # the tone map gate, asked once here so the plan's tonemap means the
     # mapping will really run (has_filter keeps the answer per ffmpeg).
     # no ffmpeg at all: nothing converts anyway, so the plan keeps the
@@ -488,15 +509,18 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
     ffmpeg = T.ffmpeg_path()
     eff_plays = plays if plays is not None else (_declared_plays() if has_request_context() else None)
     max_ch = _requested_max_audio_channels(eff_plays)
-    p = T.plan(vcodec, audio_codec, quality=quality,
-               hdr=info.get("dynamic_range"), height=info.get("height"), audio=audio, burn=burn,
-               delay_ms=delay_ms, codec_facts=facts, copyable=copyable,
-               hevc=hevc, ten_bit=ten, show_hdr=bool(out and out[1]), uhd=uhd, pace_key=key,
-               can_tonemap=T.can_tonemap(ffmpeg) if ffmpeg else True,
-               can_tonemap_dv5=T.can_tonemap_dv5(ffmpeg) if ffmpeg else True,
-               audio_channels=audio_channels, max_audio_channels=max_ch, recode=recode)
+    asked = {"quality": quality, "hdr": info.get("dynamic_range"), "height": info.get("height"),
+             "audio": audio, "burn": burn, "delay_ms": delay_ms, "gain": _requested_gain(),
+             "codec_facts": facts, "copyable": copyable, "hevc": hevc, "ten_bit": ten,
+             "show_hdr": bool(out and out[1]), "uhd": uhd, "pace_key": key,
+             "can_tonemap": T.can_tonemap(ffmpeg) if ffmpeg else True,
+             "can_tonemap_dv5": T.can_tonemap_dv5(ffmpeg) if ffmpeg else True,
+             "audio_channels": audio_channels, "max_audio_channels": max_ch}
+    from dataclasses import replace
+    p = T.plan(vcodec, audio_codec, **asked, recode=recode)
+    if hevc and p.copy_video and p.src_codec in _VIDEO_ALIASES["hevc"]:
+        p = replace(p, instead=T.plan(vcodec, audio_codec, **asked, recode=True))
     if burn_dropped:
-        from dataclasses import replace
         p = replace(p, reasons=[*p.reasons,
                                 "subtitle burn ignored: not an embedded picture subtitle"])
     return p
@@ -629,6 +653,7 @@ def playable(item_type, item_id):
         # same address): roku's video node can't play the fragmented mp4
         # the converter streams, and plays HLS natively
         out["token_transcode_hls"] = True
+        _offer_volume(out, item_type, item_id, part)
     return jsonify({"success": True, **out})
 
 
@@ -643,6 +668,22 @@ _SIGNED_ROUTES = (
     ("/api/player/stream/", "/api/player/token-stream/"),
     ("/api/player/transcode/", "/api/player/token-transcode/"),
 )
+
+
+def _offer_volume(out, item_type, item_id, part):
+    """how loud this server can make it (&gain= on the converter's HLS), for
+    a player that can't turn its own sound up or down. a song or a book gets
+    the converter's address too, which it has no other use for"""
+    from core.player import transcode as T
+    from core.player import volume
+    if item_type in SOUND_TYPES and T.ffmpeg_path():
+        part_q = f"?part={quote(str(part), safe='')}" if part not in (None, "") else ""
+        signed = _signed_url(f"/api/player/transcode/{item_type}/{quote(item_id, safe='')}{part_q}",
+                             item_type, item_id)
+        if signed is not None:
+            out["stream_transcode_url"] = signed
+    if out.get("stream_transcode_url"):
+        out["gain_max"] = volume.MAX
 
 
 def _signed_url(url, item_type: str, item_id: str):
@@ -863,7 +904,10 @@ def _auto_choice(item_type, item_id, part):
         return choice, None
     if rule == "ask" and not choice.loses_quality:
         return choice, None
-    can_try = AQ._norm(choice.version.get("video_codec")) in caps.codecs
+    # Dolby Vision with nothing else in it is converted whatever was picked
+    # (its colors are wrong otherwise), so there's no original to try
+    dolby_only = AQ.is_dv_only(choice.version.get("dynamic_range")) and not (caps.codecs & {"dv", "dovi"})
+    can_try = AQ._norm(choice.version.get("video_codec")) in caps.codecs and not dolby_only
     if said == "original" and can_try:
         return AQ.Choice(choice.version, "original", False, "played as it is, as asked"), None
     options = [] if rule == "never" else ["convert"]
@@ -967,6 +1011,7 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
     converted stream's url, and what's converted (copy what plays, convert
     the rest). no ffmpeg: the player says so, as it did before."""
     from core.player import transcode as T
+    from core.player import volume
     from core.player.hwaccel import enc_for
     from core.video import direct_play as DP
     # a device that declared what it plays: the converter copies what it
@@ -990,6 +1035,8 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
         pick_q += f"&burn={int(p.burn)}"
     if p.delay_ms:
         pick_q += f"&delay={p.delay_ms}"
+    if p.gain != volume.FULL:
+        pick_q += f"&gain={p.gain}"
     url += pick_q
     # the converter's address for this file, to switch audio track or burn in
     # a subtitle later (the player adds &audio= / &burn= / &t=)
@@ -1020,11 +1067,11 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
     # only a file a browser can't play, or a smaller quality asked for, is
     # converted. a 'maybe' plays as it is, with the converted stream named as
     # the fallback the player switches to if the browser can't after all.
-    # another audio track, pictures drawn in, audio sync, or deep H.264
+    # another audio track, pictures drawn in, audio sync, a volume, or deep H.264
     # (Hi10P/4:2:2/4:4:4, which browsers play as a black screen without an
     # error event): always the converter
     if (verdict != "no" and quality == "original" and p.quality == "original" and not audio and p.burn is None
-            and not p.delay_ms and not p.deep
+            and not p.delay_ms and p.gain == volume.FULL and not p.deep
             and not _over_limit(source, _remote_cap_kbps())):
         if browser_declared and p.copy_video and verdict == "maybe":
             fb_url, fb_pub = _full_convert_fallback()
@@ -1383,7 +1430,7 @@ def _cast_plan(source, *, audio: int = 0, burn=None, delay_ms: int = 0, cast_dec
         ch = max(2, min(6, int(eff_decl.get("ch") or 6)))
         prev_vout = getattr(g, "video_out", None) if has_request_context() else None
         if has_request_context() and "hevc" in vids:
-            g.video_out = ("hevc", bool(eff_decl.get("h")))
+            g.video_out = ("hevc", bool(eff_decl.get("h")), True)
         try:
             return _plan_for(replace(source, private=private), "original",
                              audio=audio, burn=burn, delay_ms=delay_ms,
@@ -1631,7 +1678,7 @@ def cast_hls_segment(item_type, item_id, seg_idx):
     # (mirroring token-hls), so part 2 or a track switch never collides with part 1
     out_key = f"{p.out_codec}:{'hdr' if p.keep_hdr else 'sdr'}"
     prefix = f"cast-hls:{pid}:{item_type}:{item_id}:"
-    session_key = f"{prefix}{part or ''}:{out_key}:{audio}:{p.burn}:{p.delay_ms}"
+    session_key = f"{prefix}{part or ''}:{out_key}:{p.gain}:{audio}:{p.burn}:{p.delay_ms}"
     H.close_others(prefix, session_key)
     kw = dict(
         session_key=session_key,
@@ -1965,11 +2012,15 @@ def token_transcode_start(item_type, item_id):
 # the token converter as VOD HLS, for roku: its video node rejects the
 # fragmented mp4 the converter streams over plain http ("malformed data")
 # and plays HLS natively. the same token, the same plan and picks as the
-# converter (?q= ?audio= ?burn= ?delay= and what the device declared),
+# converter (?q= ?audio= ?burn= ?delay= ?gain= and what the device declared),
 # cut into the cast route's mpeg-ts segments; the playlist hands every
-# segment the request's own query, so the picks reach each one
+# segment the request's own query, so the picks reach each one.
+# a song or a book answers here as well, for its volume (?gain=)
 
 _HLS_DROP_ARGS = ("t",)
+# a song's last moment, too short for a segment of its own: ffmpeg may have
+# no sound left to put in one
+_SONG_TAIL = 0.15
 
 
 def _hls_query() -> str:
@@ -1996,6 +2047,30 @@ def _hls_text_subtitles(source) -> list:
         return []
 
 
+def _song_playlist(source):
+    """a song's or a book's playlist: the whole of it, like a video's"""
+    from core.player.hls_cast import render_vod_playlist, sound_segment_seconds
+    seconds = _song_seconds(source)
+    if not seconds:
+        return jsonify({"success": False, "error": "unknown_duration"}), 404
+    resp = make_response(render_vod_playlist(seconds, query_string=_hls_query(),
+                                             seg_sec=sound_segment_seconds(seconds)), 200)
+    resp.headers["Content-Type"] = "application/x-mpegURL"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _song_seconds(source) -> float | None:
+    """how long the playlist says a song is"""
+    from core.player.hls_cast import sound_segment_seconds
+    _, _, seconds = _probe_cast_media(source)
+    if not seconds or seconds <= 0:
+        return None
+    step = sound_segment_seconds(seconds)
+    tail = seconds % step
+    return round(seconds - tail, 3) if seconds > step and tail < _SONG_TAIL else seconds
+
+
 @bp.route("/api/player/token-transcode/<item_type>/<path:item_id>/index.m3u8", methods=["GET"])
 @public
 def token_transcode_hls(item_type, item_id):
@@ -2004,8 +2079,9 @@ def token_transcode_hls(item_type, item_id):
     Returns the plain VOD media playlist by default so existing TV/Roku
     clients keep exact behavior. Opt in to the G1 master playlist with
     segmented WebVTT subtitle renditions via ``?subs=1`` (or ``/master.m3u8``).
-    Never emits subtitle renditions when ``burn`` is set or on hero previews."""
-    if item_type not in VIDEO_TYPES:
+    Never emits subtitle renditions when ``burn`` is set or on hero previews.
+    A song's or a book's is only sound, at the volume asked (``?gain=``)."""
+    if item_type not in VIDEO_TYPES + SOUND_TYPES:
         return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
     _pid, _part, source, err = _resolve_cast_source(item_type, item_id)
     if err is not None:
@@ -2013,6 +2089,8 @@ def token_transcode_hls(item_type, item_id):
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
+    if item_type in SOUND_TYPES:
+        return _song_playlist(source)
     _mark_ts_segments()
     if _is_preview():
         refused = _preview_refused()
@@ -2178,7 +2256,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
     """one segment of the converter's HLS, converted with the playlist's
     picks. a session is per profile, item, file and picks: a new pick is a
     new session, and the item's other sessions stop"""
-    if item_type not in VIDEO_TYPES:
+    if item_type not in VIDEO_TYPES + SOUND_TYPES:
         return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
     if seg_idx < 0:
         return jsonify({"success": False, "error": "bad_segment"}), 400
@@ -2209,10 +2287,13 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
         if refused is not None:
             return refused
         preview_end_seg = last + 1
-    refused = _four_k_refused(source, quality, audio, burn, delay)
-    if refused is not None:
-        return refused
-    p = _plan_for(source, quality, audio, burn, delay)
+    if item_type in SOUND_TYPES:
+        p = T.sound_plan(_requested_gain(), _song_seconds(source))
+    else:
+        refused = _four_k_refused(source, quality, audio, burn, delay)
+        if refused is not None:
+            return refused
+        p = _plan_for(source, quality, audio, burn, delay)
     origin = source.path if source.mode == "file" else source.url
     if preview:
         # a preview's own sessions: the next card's preview ends this one,
@@ -2223,7 +2304,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
     part_key = part or request.args.get("part") or ""
     out_key = f"{p.out_codec}:{'hdr' if p.keep_hdr else 'sdr'}"
     key = (f"{prefix}{item_type}:{item_id}:{part_key}:{quality}:{out_key}:{audio}:{p.burn}:{p.delay_ms}"
-           if preview else f"{prefix}{part_key}:{quality}:{out_key}:{audio}:{p.burn}:{p.delay_ms}")
+           if preview else f"{prefix}{part_key}:{quality}:{out_key}:{p.gain}:{audio}:{p.burn}:{p.delay_ms}")
     H.close_others(prefix, key)
     kw = dict(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
               plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.can_tonemap(ffmpeg),
@@ -2235,7 +2316,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
                         "message": "No preview now: every converter slot is in use."}), 503
     if resp is None:
         return jsonify({"success": False, "error": "segment_unavailable"}), 504
-    if not preview:
+    if not preview and p.picture:
         _note_served(pid, item_type, item_id, plan=p, quality=quality)
     return resp
 
@@ -2274,7 +2355,7 @@ def _converting_status(**more):
     from core.player import transcode as T
     out = hwaccel.status(T.ffmpeg_path())
     piped = getattr(T._slots, "in_use", None)
-    hls = H.watching_sessions()
+    hls = H.transcoding_sessions()  # what takes a slot: not a copied picture or a song
     out["in_use"] = (piped + hls) if isinstance(piped, int) else piped
     out["piped_in_use"] = piped
     out["hls_in_use"] = hls

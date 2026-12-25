@@ -22,11 +22,11 @@ from core.library2.duplicate_relationship import (
     DuplicateRelationshipError, _normalized_title, same_recording,
     validate_duplicate_pair,
 )
-from core.library2.maintenance_subjects import active_file_subjects
+from core.library2.maintenance_subjects import active_file_subject_chunks, active_file_subjects
 from core.library2.media_mappings import track_server_playlists
 from core.library2.track_files import quality_order, quality_tier_columns
 from core.repair_jobs.base import (
-    hand_tagged_path_keys, is_hand_tagged_path, scoped_file_subjects,
+    get_scope_file_paths, hand_tagged_path_keys, is_hand_tagged_path, scoped_file_subjects,
 )
 from utils.logging_config import get_logger
 
@@ -172,9 +172,23 @@ def _playlist_context(playlist_membership, server_source):
     return server_playlist_membership(), source
 
 
+# all a review reads of a file's subject. the rest (tags, lyrics, provider ids,
+# metadata contexts) is most of its size, and a scan holds every file at once
+_REVIEW_FIELDS = (
+    "file_id", "track_id", "path", "owner_profile_id", "album_id", "artist_id",
+    "title", "artist_name", "album_title", "album_type", "album_image", "artist_image",
+    "duration", "isrc", "musicbrainz_recording_id", "canonical_track_id", "content_hash",
+    "primary_manual", "file_role", "source", "derived_from_file_id", "retention_json",
+    "format", "bitrate",
+)
+
+
 def _load_files(database, config_manager, *, scope=None, playlist_membership=None,
                 server_source=None, only_file_ids=None, reference_index=None) -> list[dict]:
     """Read native subjects and protection facts, without mutating the catalogue.
+
+    A scan reads a chunk of albums at a time and keeps ``_REVIEW_FIELDS`` of
+    each file; with a file scope, only the albums holding one of its files.
 
     ``only_file_ids`` (Keep Best on one group): just those subjects, and of
     the library-wide references only the rows that could be the same physical
@@ -188,13 +202,33 @@ def _load_files(database, config_manager, *, scope=None, playlist_membership=Non
     # review 5 R5-E-1: one group's Keep Best read every file, every credit
     # and every mapping in the library (about 51 s of SQL on a big one),
     # twice per click, to keep two or three files. narrowed, each read below
-    # covers just the group's own files, tracks, releases and artists
-    narrow = only_file_ids is not None
-    wanted = {int(i) for i in only_file_ids} if narrow else set()
-    subjects = scoped_file_subjects(SimpleNamespace(scope=scope), active_file_subjects(
-        database, config_manager, file_ids=sorted(wanted) if narrow else None))
-    if narrow:
-        subjects = [s for s in subjects if int(s["file_id"]) in wanted]
+    # covers just the group's own files, tracks, releases and artists. a file
+    # scope narrows them the same way, all but the references
+    one_group = only_file_ids is not None
+    run = SimpleNamespace(scope=scope)
+    allowed = get_scope_file_paths(run)
+    narrow = one_group or allowed is not None
+    wanted = {int(i) for i in only_file_ids} if one_group else set()
+    if one_group:
+        subjects = [s for s in scoped_file_subjects(run, active_file_subjects(
+            database, config_manager, file_ids=sorted(wanted))) if int(s["file_id"]) in wanted]
+    elif allowed is not None and not allowed:
+        return []
+    else:
+        from core.imports.compilation import is_various_artists_name
+
+        def record(subject: dict) -> dict:
+            kept = {key: subject[key] for key in _REVIEW_FIELDS if key in subject}
+            # the file's own artist tag only counts where no credit names one
+            if not subject.get("artist_name") or is_various_artists_name(subject["artist_name"]):
+                kept["tags_json"] = subject.get("tags_json")
+            return kept
+
+        subjects = []
+        for chunk in active_file_subject_chunks(database, config_manager, allowed_paths=allowed,
+                                                read=active_file_subjects):
+            subjects.extend([record(s) for s in scoped_file_subjects(run, chunk)])
+            del chunk  # before the next one is read, not after
     if not subjects:
         return []
     membership, source = _playlist_context(playlist_membership, server_source)
@@ -215,7 +249,7 @@ def _load_files(database, config_manager, *, scope=None, playlist_membership=Non
     with closing(database._get_connection()) as conn:
         # the quality order, and a tier that two files of the same quality
         # share (every sort column but the id), so a tie can go to the album.
-        # ranks only ever compare inside one group, so the group's own files
+        # ranks only ever compare inside one group, so the files read here
         # rank the same among themselves as among the whole library
         order, tiers = {}, {}
         last, tier = None, -1
@@ -228,7 +262,7 @@ def _load_files(database, config_manager, *, scope=None, playlist_membership=Non
             order[int(r[0])], tiers[int(r[0])] = i, tier
         # All owners participate in reference protection, including files
         # outside this scan's allowlist or library scope.
-        if not narrow:
+        if not one_group:
             references = [dict(r) for r in conn.execute(
                 "SELECT id,track_id,path,owner_profile_id,size FROM lib2_track_files "
                 "WHERE COALESCE(file_state,'active')<>'deleted'")]
@@ -740,14 +774,18 @@ def _recommended(files: list[dict]) -> dict:
 
 
 def find_duplicate_candidates(database, config_manager=None, *, settings=None, scope=None,
-                              playlist_membership=None, server_source=None, check_stop=None) -> list[dict]:
-    """Find unlinked and confirmed, multi-file and cross-format review groups."""
+                              playlist_membership=None, server_source=None, check_stop=None,
+                              on_files=None) -> list[dict]:
+    """Find unlinked and confirmed, multi-file and cross-format review groups.
+    ``on_files(files)`` gets the files read, before they are compared."""
     options = {**DEFAULT_SETTINGS, **(settings or {})}
     for name in ("title_similarity", "artist_similarity"):
         options[name] = float(options[name])
         if not 0 <= options[name] <= 1:
             raise ValueError(f"{name} must be between 0 and 1")
     files = _load_files(database, config_manager, scope=scope, playlist_membership=playlist_membership, server_source=server_source)
+    if on_files is not None:
+        on_files(files)
     return _review_files(database, config_manager, files, options, scope=scope, check_stop=check_stop)
 
 

@@ -9,9 +9,12 @@
 
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { isLiveBeatportRef, saveBeatportSnapshot } from '../-beatport.lists';
 
 export function BeatportSnapshotButton({ chartRef }: { chartRef: string }) {
+  const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
   if (!isLiveBeatportRef(chartRef)) return null;
 
@@ -21,14 +24,24 @@ export function BeatportSnapshotButton({ chartRef }: { chartRef: string }) {
       const result = await saveBeatportSnapshot(chartRef);
       if (result.success) {
         window.showToast?.(
-          `Saved "${result.name}" (${result.track_count} tracks) to your mirrored playlists`,
+          t('sync.beatport.snapshotSaved', {
+            defaultValue: 'Saved "{{name}}" ({{count}} tracks) to your mirrored playlists',
+            name: result.name ?? '',
+            count: result.track_count ?? 0,
+          }),
           'success',
         );
       } else {
-        window.showToast?.(result.error || 'Snapshot failed', 'error');
+        window.showToast?.(
+          result.error || t('sync.beatport.snapshotFailed', { defaultValue: 'Snapshot failed' }),
+          'error',
+        );
       }
     } catch {
-      window.showToast?.('Snapshot failed', 'error');
+      window.showToast?.(
+        t('sync.beatport.snapshotFailed', { defaultValue: 'Snapshot failed' }),
+        'error',
+      );
     } finally {
       setSaving(false);
     }
@@ -39,10 +52,14 @@ export function BeatportSnapshotButton({ chartRef }: { chartRef: string }) {
       type="button"
       className="modal-btn modal-btn-secondary"
       disabled={saving}
-      title="Keep today's list as its own playlist that never changes"
+      title={t('sync.beatport.saveSnapshotTitle', {
+        defaultValue: "Keep today's list as its own playlist that never changes",
+      })}
       onClick={() => void onClick()}
     >
-      {saving ? 'Saving…' : '📸 Save snapshot'}
+      {saving
+        ? t('sync.beatport.saving', { defaultValue: 'Saving…' })
+        : t('sync.beatport.saveSnapshot', { defaultValue: '📸 Save snapshot' })}
     </button>
   );
 }

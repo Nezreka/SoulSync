@@ -106,7 +106,8 @@ def test_the_video_order_is_re_read_on_arrival(view):
 
 def test_a_source_is_on_by_being_in_the_order(view, order):
     """No enable switch per source: there is nothing on the server to switch."""
-    assert "Switch" not in view.split("export function SourcesView", 1)[1]
+    # (KindSwitch picks which order is shown, it turns nothing on or off)
+    assert "<Switch" not in view.split("export function SourcesView", 1)[1]
     assert 'type="checkbox"' not in order
 
 

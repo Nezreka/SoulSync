@@ -30,12 +30,13 @@ import {
   fetchGameCompanyDetail,
   removeGamesWatch,
   scanGamesWatchlist,
-  startGameSession,
 } from '../-games.api';
 import { initialsFor, ownedLabel } from '../-games.format';
 import styles from './company-page.module.css';
 import { ConsoleLogo } from './console-logos';
+import { CoverImg } from './cover-img';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
+import { useStartGame } from './use-start-game';
 
 type RoleFilter = 'all' | 'developer' | 'publisher';
 type StatusFilter = 'all' | 'missing' | 'owned' | 'coop';
@@ -114,6 +115,7 @@ export function GameCompanyPage({ name }: { name: string }) {
     setDescExpanded(false);
     setLogoFailed(false);
     setParentLogoFailed(false);
+    setGetTarget(null);
   }, [name]);
 
   const detail = useQuery({
@@ -171,17 +173,7 @@ export function GameCompanyPage({ name }: { name: string }) {
     onError: () => window.showToast?.('Watchlist scan failed', 'error'),
   });
 
-  const playMut = useMutation({
-    mutationFn: (gameId: number) =>
-      startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true }),
-    onSuccess: (res) => {
-      if (res.toast) window.showToast?.(res.toast, 'info');
-      void navigate({ to: '/games/play/$sessionId', params: { sessionId: res.session.id } });
-    },
-    onError: (err) => {
-      window.showToast?.(err instanceof Error ? err.message : 'Could not launch game', 'error');
-    },
-  });
+  const { play, starting, label } = useStartGame();
 
   const data = detail.data;
   const company = data?.company;
@@ -598,7 +590,12 @@ export function GameCompanyPage({ name }: { name: string }) {
                           }}
                           className={styles.ownedThumb}
                         >
-                          {cover ? <img src={cover} alt="" loading="lazy" /> : initialsFor(g.name)}
+                          <CoverImg
+                            src={cover}
+                            alt=""
+                            loading="lazy"
+                            fallback={initialsFor(g.name)}
+                          />
                         </Link>
                         <div className={styles.ownedBody}>
                           <Link
@@ -616,10 +613,10 @@ export function GameCompanyPage({ name }: { name: string }) {
                             <Button
                               size="sm"
                               variant="primary"
-                              disabled={playMut.isPending}
-                              onClick={() => playMut.mutate(g.catalog_game_id as number)}
+                              disabled={starting}
+                              onClick={() => play(g.catalog_game_id as number)}
                             >
-                              ▶ Play
+                              {label('▶ Play', g.catalog_game_id as number)}
                             </Button>
                           </div>
                         </div>
@@ -665,7 +662,12 @@ export function GameCompanyPage({ name }: { name: string }) {
                           />
                         ) : null}
                         <div className={styles.spotCover}>
-                          {cover ? <img src={cover} alt="" loading="lazy" /> : initialsFor(g.name)}
+                          <CoverImg
+                            src={cover}
+                            alt=""
+                            loading="lazy"
+                            fallback={initialsFor(g.name)}
+                          />
                           <span className={styles.spotRank}>#{idx + 1}</span>
                         </div>
                         <div className={styles.spotBody}>
@@ -736,7 +738,7 @@ export function GameCompanyPage({ name }: { name: string }) {
 
               {data.igdb_error ? (
                 <Notice tone="warning">
-                  IGDB lookup returned an error ({data.igdb_error}) — showing local catalog matches.
+                  {data.igdb_error}, so these are only the matches in your own catalog.
                 </Notice>
               ) : null}
 
@@ -921,13 +923,16 @@ export function GameCompanyPage({ name }: { name: string }) {
                         }}
                       >
                         <div className={styles.poster}>
-                          {cover ? (
-                            <img src={cover} alt="" loading="lazy" />
-                          ) : (
-                            <div className={styles.posterPh}>
-                              <span>{initialsFor(g.name)}</span>
-                            </div>
-                          )}
+                          <CoverImg
+                            src={cover}
+                            alt=""
+                            loading="lazy"
+                            fallback={
+                              <div className={styles.posterPh}>
+                                <span>{initialsFor(g.name)}</span>
+                              </div>
+                            }
+                          />
                           <div className={styles.posterTop}>
                             <span
                               className={`${styles.chipDark} ${

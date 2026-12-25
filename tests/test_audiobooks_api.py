@@ -441,6 +441,26 @@ def test_home_hero_is_none_when_everything_is_empty(client, catalog):
     assert all(s["results"] == [] for s in body["shelves"])
 
 
+def test_home_shelf_titles_follow_the_ui_language(client, catalog):
+    """The two UI-worded headings come from the catalog, in the request's language.
+
+    The shelves are filled in a worker thread, and a ThreadPoolExecutor thread
+    starts with an empty contextvars context — no Flask request there. Resolving
+    the heading inside the pool would answer English for a Russian reader, so
+    the title is named in the request itself; a genre shelf keeps the
+    storefront's own name either way.
+    """
+    from flask import g as flask_g
+
+    catalog.browse.return_value = [_item(asin=f"B{i}", title=f"Book {i}") for i in range(6)]
+    client.application.before_request(lambda: setattr(flask_g, "soulsync_lang", "ru"))
+    body = client.get("/api/audiobooks/home").get_json()
+    titles = {shelf["key"]: shelf["title"] for shelf in body["shelves"]}
+    assert titles["bestsellers"] == "Лидеры продаж"
+    assert titles["new"] == "Новые релизы"
+    assert titles["scifi"] == "Science Fiction & Fantasy"
+
+
 # ---------------------------------------------------------------------------
 # Wishlist
 # ---------------------------------------------------------------------------

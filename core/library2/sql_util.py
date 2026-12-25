@@ -11,7 +11,9 @@ call site.
 from __future__ import annotations
 
 import re
-from typing import Optional, Any, Dict, Iterable, Set
+import sqlite3
+from contextlib import contextmanager
+from typing import Optional, Any, Dict, Iterable, Iterator, Set
 
 # Well under SQLite's oldest documented SQLITE_MAX_VARIABLE_NUMBER (999), so a
 # single chunk's placeholder count is safe on every SQLite build we run on.
@@ -29,6 +31,31 @@ _VALID_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 def pick(row: Any, *keys: str) -> Dict[str, Any]:
     """``{key: row[key]}`` for each key, in order (sqlite3.Row or dict)."""
     return {key: row[key] for key in keys}
+
+
+@contextmanager
+def one_change(conn: Any) -> Iterator[None]:
+    """What runs inside is written whole or not at all.
+
+    Inside the caller's transaction it is a savepoint. With none open it takes
+    the write turn first and commits at the end: a transaction that starts with
+    a read is refused at its first write, without waiting, once anyone else
+    wrote in between ("database is locked")."""
+    own = not conn.in_transaction
+    conn.execute("BEGIN IMMEDIATE" if own else "SAVEPOINT one_change")
+    try:
+        yield
+    except BaseException:
+        conn.execute("ROLLBACK" if own else "ROLLBACK TO one_change")
+        if not own:
+            conn.execute("RELEASE one_change")
+        raise
+    conn.execute("COMMIT" if own else "RELEASE one_change")
+
+
+def is_lock_error(exc: BaseException) -> bool:
+    """somebody else was writing: nothing is wrong with the row, ask again"""
+    return isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower()
 
 
 def select_existing_ids(
@@ -142,7 +169,7 @@ def owner_clause(scope=_AMBIENT, column: str = "owned_f.owner_profile_id") -> st
 
 _OWNED = {
     "track": ("EXISTS (SELECT 1 FROM lib2_track_files owned_f"
-              "         WHERE owned_f.track_id = {alias}.id AND " + _LIVE_FILE + ")"),
+              "         WHERE owned_f.track_id = {alias}.id AND " + _LIVE_FILE + "{one_by_one})"),
     "album": ("EXISTS (SELECT 1 FROM lib2_tracks owned_t"
               "         JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
               "        WHERE owned_t.album_id = {alias}.id AND " + _LIVE_FILE + ")"),
@@ -454,13 +481,19 @@ def scoped_monitored(conn: Any, entity_type: str, ids: Iterable[Any], *,
     return out
 
 
-def owned_sql(entity_type: str, alias: str, *, scope=_AMBIENT) -> str:
+def owned_sql(entity_type: str, alias: str, *, scope=_AMBIENT, one_by_one: bool = False) -> str:
     """SQL predicate: ``alias`` is a row the caller actually owns.
 
     ``alias`` is an internal literal like ``t`` or ``e``; validated as an
     identifier because it is interpolated, same reasoning as above. ``scope``
     says whose library counts -- see ANY_OWNER above; pass it explicitly from
     anything that must see every library regardless of who is asking.
+
+    ``one_by_one`` is for a query that walks tracks in an index's order and
+    stops at a LIMIT: each one is looked up as the walk gets to it. From 3.51
+    (docker has 3.54) sqlite turns a one-table EXISTS into a join and reads
+    every file first to filter it, 1.5 s for the newest 50 of 300k songs. A
+    LIMIT inside keeps it an EXISTS. Everywhere else the join is the faster one.
     """
     if not _VALID_IDENTIFIER.match(alias):
         raise ValueError(f"Invalid alias: {alias!r}")
@@ -468,6 +501,7 @@ def owned_sql(entity_type: str, alias: str, *, scope=_AMBIENT) -> str:
     if key not in _OWNED:
         raise ValueError(f"Unknown entity type: {entity_type!r}")
     return _OWNED[key].format(alias=alias, owner=owner_clause(scope),
+                              one_by_one=" LIMIT 1" if one_by_one else "",
                               co_lead=co_lead_sql(f"{alias}.id", "owned_la", "owned"))
 
 
@@ -612,6 +646,6 @@ def _secondary_prefixes() -> list:
         return []
 
 
-__all__ = ["ANY_OWNER", "in_library_sql", "library_index_artist_ids_sql", "owned_in_library_sql", "intent_profile_id", "library_artist_sql", "library_member_sql", "monitored_sql", "on_server_sql", "owned_sql",
+__all__ = ["ANY_OWNER", "in_library_sql", "is_lock_error", "library_index_artist_ids_sql", "one_change", "owned_in_library_sql", "intent_profile_id", "library_artist_sql", "library_member_sql", "monitored_sql", "on_server_sql", "owned_sql",
            "owner_clause", "STANDALONE_SERVER", "scoped_primary_file_join",
            "scope_visibility_sql", "scoped_monitored", "select_existing_ids"]

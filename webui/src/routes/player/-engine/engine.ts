@@ -422,6 +422,8 @@ export interface PlayOptions {
 const SAVE_EVERY_MS = 10_000;
 /** how long a seek past a converted stream's buffer waits for the next one */
 const RESTART_SETTLE_MS = 350;
+/** keyframes further apart than this are rare (seconds) */
+const KEYFRAME_GAP = 15;
 
 function itemKey(item: PlayItem) {
   return `${item.type}:${item.id}`;
@@ -458,6 +460,9 @@ export class PlayerEngine {
   private fourK: { for: string; answer: 'convert' | 'original'; canConvert: boolean } | null = null;
   /** the item the tracks above were read for */
   private tracksFor: string | null = null;
+  /** the copy they belong to: what the server picked can be another file of the
+   *  title, or another library's item, with its own languages and subtitles */
+  private copy: PlayItem | null = null;
 
   constructor(private readonly deps: EngineDeps) {
     this.state = {
@@ -847,14 +852,16 @@ export class PlayerEngine {
     const target = Math.max(0, Math.min(to, this.state.duration || to));
     const { index, offset } = locate(this.state.parts, target);
     if (this.playable?.transcode) {
+      this.dropRestart();
       // a converted stream seeks inside what's arrived; past it, a new one starts there
       const inside = target >= this.streamOffset && target <= this.state.buffered;
       if (inside) el.currentTime = target - this.streamOffset;
       else {
         // past it: a new stream. held arrow keys send a burst of these, and each
         // one started a transcode on the server; only the settled one does now
-        if (this.pendingRestart) clearTimeout(this.pendingRestart);
         const play = !el.paused;
+        this.awaited = true;
+        this.asked = target;
         this.pendingRestart = setTimeout(() => {
           this.pendingRestart = null;
           void this.loadPart(0, target, play);
@@ -870,7 +877,12 @@ export class PlayerEngine {
   }
 
   skip(delta: number) {
-    this.seek(this.state.position + delta);
+    const at = this.state.position;
+    // a copied picture begins at the keyframe before the asked spot, up to ten
+    // seconds early: counted from there, the next skip of ten went nowhere
+    const { asked } = this;
+    const from = asked !== null && asked > at && asked - at <= KEYFRAME_GAP ? asked : at;
+    this.seek(from + delta);
   }
 
   /**
@@ -1114,15 +1126,16 @@ export class PlayerEngine {
   private async loadCues(id: string) {
     const item = this.state.item;
     if (!item) return;
+    const copy = this.copy ?? item;
+    const current = () => this.state.item === item && (this.copy ?? item) === copy;
     this.set({ subtitleLoading: true });
     try {
-      const cues = parseVtt(await this.deps.subtitle(item, id));
-      if (this.state.item === item && this.state.subtitle === id) this.set({ cues });
+      const cues = parseVtt(await this.deps.subtitle(copy, id));
+      if (current() && this.state.subtitle === id) this.set({ cues });
     } catch {
-      if (this.state.item === item && this.state.subtitle === id)
-        this.set({ subtitle: null, cues: [] });
+      if (current() && this.state.subtitle === id) this.set({ subtitle: null, cues: [] });
     } finally {
-      if (this.state.item === item) this.set({ subtitleLoading: false });
+      if (current()) this.set({ subtitleLoading: false });
     }
   }
 
@@ -1143,10 +1156,11 @@ export class PlayerEngine {
     if (sub && this.deps.saveSubtitleDelay) {
       if (this.delaySave) clearTimeout(this.delaySave);
       const save = this.deps.saveSubtitleDelay;
+      const copy = this.copy ?? item;
       // a run of nudges is one save
       this.delaySave = setTimeout(() => {
         this.delaySave = null;
-        void save(item, sub, delay).catch(() => undefined);
+        void save(copy, sub, delay).catch(() => undefined);
       }, 600);
     }
   }
@@ -1154,6 +1168,22 @@ export class PlayerEngine {
   private delaySave: ReturnType<typeof setTimeout> | null = null;
   /** a converted stream's restart waiting for a burst of seeks to settle */
   private pendingRestart: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * the restart is on its way and the old stream plays until it's there. its time
+   * isn't the film's any more: it took the place back, and a second skip was lost
+   */
+  private awaited = false;
+  /** the spot the converted stream was last asked for */
+  private asked: number | null = null;
+
+  /** a newer seek, another item or stop: the restart that was on its way isn't wanted */
+  private dropRestart() {
+    if (this.pendingRestart) clearTimeout(this.pendingRestart);
+    this.pendingRestart = null;
+    if (this.awaited) this.partSeq++;
+    this.awaited = false;
+    this.asked = null;
+  }
 
   /** the delay saved for this subtitle file, when the server has one */
   private delayFor(id: string | null): number | null {
@@ -1168,13 +1198,33 @@ export class PlayerEngine {
   async refreshTracks(language?: string) {
     const item = this.state.item;
     if (!item || this.state.kind !== 'video') return;
-    const tracks = await this.deps.tracks(item).catch(() => null);
-    if (!tracks || this.state.item !== item) return;
+    const copy = this.copy ?? item;
+    const tracks = await this.deps.tracks(copy).catch(() => null);
+    if (!tracks || this.state.item !== item || (this.copy ?? item) !== copy) return;
     this.set({ tracks });
     if (language) {
       const fresh = tracks.subtitles.filter((t) => t.external && t.language === language).at(-1);
       if (fresh) this.setSubtitle(fresh.id);
     }
+  }
+
+  /** these are the tracks of what plays: the saved languages pick among them */
+  private takeTracks(tracks: Tracks, copy: PlayItem) {
+    this.copy = copy;
+    const prefs = this.prefs();
+    const audio = pickAudio(tracks.audio, prefs);
+    const audioLang = tracks.audio.find((t) => t.index === audio)?.language ?? null;
+    const subtitle = pickSubtitle(tracks.subtitles, prefs, audioLang);
+    const sub = tracks.subtitles.find((t) => t.id === subtitle);
+    this.pick = {
+      ...this.pick,
+      audio,
+      burn: sub?.kind === 'image' && !sub.external ? Number(sub.id.slice(1)) : null,
+    };
+    this.set({ tracks, audioTrack: audio, subtitle, cues: [] });
+    const saved = this.delayFor(subtitle);
+    if (saved !== null) this.set({ subtitleDelay: saved });
+    if (sub?.kind === 'text') void this.loadCues(sub.id);
   }
 
   /** the pick, with auto's stall cap while it lasts (10 minutes) */
@@ -1266,6 +1316,7 @@ export class PlayerEngine {
     this.taken({ kind: 'stop' });
     if (options.save !== false) this.saveNow();
     this.loadToken++;
+    this.dropRestart();
     this.closeEndless();
     this.cancelCrossfade?.();
     this.cancelCrossfade = null;
@@ -1329,6 +1380,7 @@ export class PlayerEngine {
   private async load(options: PlayOptions = {}) {
     const item = Q.current(this.state.queue);
     const token = ++this.loadToken;
+    this.dropRestart();
     this.closeEndless();
     if (!item) {
       this.stop();
@@ -1382,6 +1434,7 @@ export class PlayerEngine {
       const saved = Number(this.deps.store.get(audioDelayKey(item, null))) || 0;
       this.pick = { audio: 0, burn: null, delay: kind === 'video' ? saved : 0 };
       this.tracksFor = null;
+      this.copy = null;
       this.set({
         audioDelay: this.pick.delay ?? 0,
         subtitleDelay: Number(this.deps.store.get(`subdelay:${item.type}:${item.id}`)) || 0,
@@ -1392,22 +1445,7 @@ export class PlayerEngine {
       const tracks = await this.deps.tracks(item).catch(() => null);
       if (token !== this.loadToken) return;
       this.tracksFor = key;
-      if (tracks) {
-        const prefs = this.prefs();
-        const audio = pickAudio(tracks.audio, prefs);
-        const audioLang = tracks.audio.find((t) => t.index === audio)?.language ?? null;
-        const subtitle = pickSubtitle(tracks.subtitles, prefs, audioLang);
-        const sub = tracks.subtitles.find((t) => t.id === subtitle);
-        this.pick = {
-          ...this.pick,
-          audio,
-          burn: sub?.kind === 'image' && !sub.external ? Number(sub.id.slice(1)) : null,
-        };
-        this.set({ tracks, audioTrack: audio, subtitle });
-        const saved = this.delayFor(subtitle);
-        if (saved !== null) this.set({ subtitleDelay: saved });
-        if (sub?.kind === 'text') void this.loadCues(sub.id);
-      }
+      if (tracks) this.takeTracks(tracks, item);
     }
     let playable: Playable;
     let saved: SavedPosition | null = null;
@@ -1434,14 +1472,37 @@ export class PlayerEngine {
       return;
     }
     if (token !== this.loadToken) return;
-    // the server picked the copy: if that file has its own audio sync, ask again with it
+    // the server picked the copy: its own languages and subtitles, and its own
+    // audio sync. ask again when that changes what was asked for
     if (kind === 'video' && playable.file_id != null && !item.part) {
+      const asked = this.pick;
+      const copy: PlayItem = {
+        ...item,
+        id: String(playable.auto?.item_id ?? item.id),
+        part: String(playable.file_id),
+      };
+      const read = this.state.tracks?.file_id;
+      if (read != null && read !== playable.file_id) {
+        const tracks = await this.deps.tracks(copy).catch(() => null);
+        if (token !== this.loadToken) return;
+        if (tracks) this.takeTracks(tracks, copy);
+      }
       const own = Number(this.deps.store.get(audioDelayKey(item, playable.file_id))) || 0;
       if (own !== (this.pick.delay ?? 0)) {
         this.pick = { ...this.pick, delay: own };
         this.set({ audioDelay: own });
+      }
+      if (
+        own !== (asked.delay ?? 0) ||
+        this.pick.audio !== asked.audio ||
+        this.pick.burn !== asked.burn
+      ) {
         try {
-          playable = await this.deps.playable(item, this.state.quality, this.pick);
+          playable = await this.deps.playable(item, this.state.quality, {
+            ...this.capped(),
+            pin: { item: copy.id, part: String(playable.file_id) },
+            ...(playable.fourK ? { confirm4k: playable.fourK.answer } : {}),
+          });
         } catch (error) {
           if (token !== this.loadToken) return;
           this.set({
@@ -1565,6 +1626,7 @@ export class PlayerEngine {
       }
       this.armedToken = token;
       this.streamOffset = start;
+      this.awaited = false;
       this.pendingSeek = null;
       el.src = withParam(playable.url, 't', seek > 0 ? seek.toFixed(2) : null);
     } else {
@@ -1607,7 +1669,7 @@ export class PlayerEngine {
       if (real && (!this.state.duration || direct)) this.set({ duration: el.duration });
     });
     el.addEventListener('timeupdate', () => {
-      if (!mine()) return;
+      if (!mine() || this.awaited) return;
       const sound = this.fromMemory;
       const position =
         this.streamOffset +

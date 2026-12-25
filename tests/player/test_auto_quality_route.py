@@ -56,6 +56,22 @@ def test_a_device_that_might_decode_it_can_try_the_original(ctx):
     assert asked is None and (choice.quality, choice.converts) == ("original", False)
 
 
+def test_dolby_vision_alone_has_no_original_to_try(ctx):
+    call, state = ctx
+    state["versions"] = [{**FOURK, "dynamic_range": "DV"}]
+    tv = "q=auto&max_h=1080&codecs=h264,hevc&dec_h=1080"
+    _, asked = call(tv)
+    assert asked["options"] == ["convert", "get_copy"], "it's converted whatever is picked"
+    _, asked = call(tv + "&confirm4k=original")
+    assert asked is not None, "an older app's pick is asked again, not converted at 4k"
+    # with an HDR10 picture under it, or on a dolby vision screen, there is one
+    _, asked = call(tv.replace("hevc", "hevc,dv"))
+    assert "original" in asked["options"]
+    state["versions"] = [{**FOURK, "dynamic_range": "DV HDR10"}]
+    _, asked = call(tv)
+    assert "original" in asked["options"]
+
+
 def test_the_persons_yes_and_the_admins_allow_convert_without_asking(ctx):
     call, state = ctx
     choice, asked = call("q=auto&max_h=1080&confirm4k=convert")

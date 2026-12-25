@@ -16,6 +16,10 @@ call is answered 503 at once (Retry-After) instead of taking one of the last
 threads. Those stay for the pages and the healthcheck, so a stuck database
 writer slows the api down but never takes the whole ui with it.
 
+A request whose answer was never closed would stay in the list, and enough of
+them would shed for good. So every look drops those whose thread has ended, and
+the log names what the rest are.
+
 And the heavy reads (#2816: the player's catalogs, discover's rows) get half
 of the threads the api may use, no more. under load 28 of 32 threads sat in
 the same few catalog builds for minutes, and the cheap calls (sign-in state,
@@ -145,7 +149,8 @@ _shed = {"count": 0, "logged": 0.0}
 
 
 def _note_shed(path: str, in_flight: int) -> None:
-    """one warning a minute while it sheds, with how many it turned away"""
+    """one warning a minute while it sheds, with how many it turned away and
+    what holds the threads"""
     now = time.monotonic()
     with _lock:
         _shed["count"] += 1
@@ -153,7 +158,16 @@ def _note_shed(path: str, in_flight: int) -> None:
             return
         count, _shed["count"], _shed["logged"] = _shed["count"], 0, now
     logger.warning("Busy: %d of %d request threads taken, turned away %d api call(s) with 503 "
-                   "(latest %s) so the pages stay up", in_flight, capacity(), count, path)
+                   "(latest %s) so the pages stay up. They serve:\n%s",
+                   in_flight, capacity(), count, path, describe(snapshot()))
+
+
+def _drop_ended() -> None:
+    """a request is over when its thread has ended, closed answer or not"""
+    with _lock:
+        for key, info in list(_active.items()):
+            if not info["owner"].is_alive():
+                del _active[key]
 
 
 def _finish(key) -> None:
@@ -204,6 +218,7 @@ def track_requests(app: Callable) -> Callable:
         with _lock:
             _active[key] = {"path": path, "method": environ.get("REQUEST_METHOD", ""),
                             "since": time.monotonic(), "heavy": heavy,
+                            "owner": threading.current_thread(),
                             "thread": threading.current_thread().name}
         try:
             result = app(environ, start_response)
@@ -237,6 +252,7 @@ def check(now: Optional[float] = None, state: Optional[dict] = None,
     last-report clocks between looks."""
     now = time.monotonic() if now is None else now
     state = state if state is not None else _state
+    _drop_ended()
     requests = snapshot()
     if len(requests) < capacity():
         state["full_since"] = None

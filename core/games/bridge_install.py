@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 from typing import Any, Callable
@@ -29,13 +30,25 @@ from typing import Any, Callable
 BRIDGE_DIR = Path(__file__).resolve().parents[2] / "services" / "remote_bridge"
 SOURCE_FILES = (
     "src/main.cpp",
+    "src/bridge_core.hpp",
+    "src/opus_red.hpp",
+    "src/stereo_mix.hpp",
     "Makefile",
     "build-windows.ps1",
+    "build-linux.sh",
 )
 RELEASES = "https://github.com/Nezreka/SoulSync/releases/download"
 MAX_BYTES = 400 * 1024 * 1024
 
 _caps_cache: tuple[str, dict[str, Any]] | None = None
+_asking: tuple[str, threading.Thread] | None = None
+_ask_lock = threading.Lock()
+# whoever asks what the bridge can do waits this long for it. its first start
+# reads it and two dozen libraries off the disk: a moment, or a minute on a
+# drive that's busy with something else. it goes on being asked meanwhile
+ASK_WAIT_S = 5.0
+ASK_AT_MOST_S = 120.0
+NOTHING = {"webrtc": False, "moonlight": False, "chiaki": False, "hevc": False}
 
 
 class BridgeInstallError(RuntimeError):
@@ -109,21 +122,43 @@ def resolve_bridge_binary() -> Path | None:
 
 
 def probe_caps(binary: Path | None = None) -> dict[str, Any]:
-    """Run ``soulsync-remote-bridge --caps`` once and cache its reported capabilities."""
-    global _caps_cache
+    """Run ``soulsync-remote-bridge --caps`` once and cache its reported
+    capabilities. ``loading`` is set while it hasn't answered yet: what it can't
+    do and what isn't known yet are two things."""
+    global _asking
     exe = binary or resolve_bridge_binary()
     if exe is None:
-        return {"webrtc": False, "moonlight": False, "chiaki": False, "hevc": False}
+        return dict(NOTHING)
+    # by the file, not its name alone: an update puts a new build in its place
     key = str(exe)
+    with contextlib.suppress(OSError):
+        st = exe.stat()
+        key = f"{exe}|{st.st_mtime_ns}|{st.st_size}"
     if _caps_cache and _caps_cache[0] == key:
         return dict(_caps_cache[1])
+    with _ask_lock:
+        if _asking is None or _asking[0] != key or not _asking[1].is_alive():
+            _asking = (key, threading.Thread(target=_ask, args=(exe, key), name="remote-bridge-caps", daemon=True))
+            _asking[1].start()
+        asking = _asking[1]
+    asking.join(ASK_WAIT_S)
+    if _caps_cache and _caps_cache[0] == key:
+        return dict(_caps_cache[1])
+    return {**NOTHING, "loading": True} if asking.is_alive() else dict(NOTHING)
+
+
+def _ask(exe: Path, key: str) -> None:
+    global _caps_cache
     with contextlib.suppress(Exception):
         proc = subprocess.run(  # noqa: S603
             [str(exe), "--caps"],
             capture_output=True,
             text=True,
-            timeout=5.0,
+            encoding="utf-8",
+            errors="replace",
+            timeout=ASK_AT_MOST_S,
             check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode == 0 and proc.stdout.strip():
             data = json.loads(proc.stdout.strip().splitlines()[-1])
@@ -134,22 +169,34 @@ def probe_caps(binary: Path | None = None) -> dict[str, Any]:
                     "moonlight": bool(caps.get("moonlight")),
                     "chiaki": bool(caps.get("chiaki")),
                     "hevc": bool(caps.get("hevc")),
+                    # it takes the keys over stdin, and more controllers than one
+                    "secrets_stdin": bool(caps.get("secrets_stdin")),
+                    "pads": int(caps.get("pads") or 1),
+                    # a picture in HDR, a PC's surround sound, rest mode for a
+                    # PlayStation
+                    "hdr": bool(caps.get("hdr")),
+                    "surround": bool(caps.get("surround")),
+                    "rest": bool(caps.get("rest")),
+                    # a PC's stream that's too much for the network comes back
+                    # smaller while the player stays connected
+                    "eases": bool(caps.get("eases")),
+                    # a PC can be told that a controller is a PlayStation one
+                    "pad_kinds": bool(caps.get("pad_kinds")),
                 }
                 _caps_cache = (key, out)
-                return dict(out)
-    return {"webrtc": False, "moonlight": False, "chiaki": False, "hevc": False}
 
 
 def status() -> dict[str, Any]:
+    """``in_place``, and what the bridge itself says it can stream"""
+    return {**in_place(), "caps": probe_caps()}
+
+
+def in_place() -> dict[str, Any]:
+    """the bridge that's here and whether it's this server's, read from disk"""
     binary = resolve_bridge_binary()
     fp = source_fingerprint()
     stamp = install_dir() / "FINGERPRINT"
     installed_fp = stamp.read_text(encoding="utf-8").strip() if stamp.is_file() else None
-    caps = (
-        probe_caps(binary)
-        if binary is not None
-        else {"webrtc": False, "moonlight": False, "chiaki": False, "hevc": False}
-    )
     return {
         "installed": binary is not None,
         "path": str(binary) if binary else None,
@@ -158,7 +205,6 @@ def status() -> dict[str, Any]:
         "outdated": binary is not None and installed_fp is not None and installed_fp != fp,
         "can_install": supported(),
         "platform": platform_slug(),
-        "caps": caps,
         "download_url": asset_urls(fp)[0],
     }
 

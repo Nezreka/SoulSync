@@ -97,6 +97,8 @@ jobs:
           echo "$out" | grep -q '"chiaki":true'
           echo "$out" | grep -q '"webrtc":true'
           echo "$out" | grep -q '"hevc":true'
+          # surround needs libopus, for whoever listens in stereo
+          echo "$out" | grep -q '"surround":true'
 
       - name: Package and publish ${{ matrix.slug }}
         if: steps.have.outputs.exists != 'true' && github.event_name != 'pull_request'

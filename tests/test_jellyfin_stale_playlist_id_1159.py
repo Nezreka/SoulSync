@@ -3,33 +3,13 @@
     "when I click on 'Remove from playlist' on a bad match, it is not actually
     removed from the server playlist."
 
-Jellyfin playlist edits are delete-and-recreate: ``update_playlist`` backs up,
-DELETEs the playlist, and creates a new one — with a NEW id. Three things then
-conspired:
+The compare page holds the id of the playlist it loaded, and a playlist that
+was deleted and made again on the server has another one. A read by the dead id
+comes back empty, so there was nothing to take out, the endpoint answered 404
+and nothing changed on the server. The page was never told the new id either.
 
-  1. The compare page holds the playlist id it loaded. Any recreate — a sync
-     run, or the PREVIOUS click in this same editor — kills that id.
-  2. ``get_playlist_tracks(dead_id)`` returns [], so ``remove_one_occurrence``
-     removes nothing and the endpoint 404s. Nothing changes on the server.
-  3. The Jellyfin branches never returned ``new_playlist_id``, so the client
-     could not recover — even though BOTH editors already apply that field
-     when present (the Plex branches have always sent it, because Plex has the
-     same delete-recreate behaviour and got the ID-first-name-fallback
-     treatment from day one; Jellyfin never did).
-
-So on Jellyfin: the first edit of a session worked, and every one after it —
-or any edit after a sync — silently failed. #837 fixed the ADD path the same
-way this report is shaped ("update_playlist ... deletes and recreates").
-
-The fix mirrors the documented Plex pattern: fetch by id, fall back to a
-by-name re-resolve when the id yields nothing, and hand the recreated id back
-to the client after every successful edit.
-
-Still open, and deliberately not changed here: the recreate itself scrambles
-order (get_playlist_tracks sorts by SortName, and the rebuild writes that
-order back) and wipes description/artwork — pre-existing costs of the
-delete-recreate approach, called out in #837's comment. The native-ops rewrite
-is a separate piece of work.
+So the playlist is looked up by its name when the id yields nothing, and every
+edit hands the id it has now back to the page.
 """
 
 from types import SimpleNamespace
@@ -37,125 +17,71 @@ from types import SimpleNamespace
 import pytest
 
 import web_server
-
-
-class _Track:
-    def __init__(self, rk):
-        self.ratingKey = rk
-
-
-class _Jf:
-    """A Jellyfin whose playlist was recreated: the OLD id is dead, the name
-    resolves to the live playlist under a NEW id."""
-
-    def __init__(self, live_id='new77', tracks=('heyjude', 'other')):
-        self.live_id = live_id
-        self.tracks = {live_id: [_Track(t) for t in tracks]}
-        self.updated = []
-
-    def get_playlist_tracks(self, playlist_id):
-        return self.tracks.get(str(playlist_id), [])
-
-    def get_playlist_by_name(self, name):
-        return SimpleNamespace(id=self.live_id, title=name)
-
-    def update_playlist(self, name, tracks):
-        # the recreate: the live playlist gets ANOTHER new id
-        new_id = self.live_id + 'r'
-        self.tracks = {new_id: list(tracks)}
-        self.live_id = new_id
-        self.updated.append((name, [t.ratingKey for t in tracks]))
-        return True
+from tests.support.jellyfin_server import JellyfinServer
 
 
 @pytest.fixture
 def jf(monkeypatch):
-    client = _Jf()
+    server = JellyfinServer()
+    client = server.client(monkeypatch)
+    server.heyjude, server.other, server.yesterday = server.add_songs(3)
+    server.beatles = server.add_playlist('Beatles', [server.heyjude, server.other])
     monkeypatch.setattr(web_server, 'media_server_engine',
                         SimpleNamespace(client=lambda n: client if n == 'jellyfin' else None))
     monkeypatch.setattr(web_server.config_manager, 'get_active_media_server', lambda: 'jellyfin')
     monkeypatch.setattr(web_server, '_persist_find_and_add_match', lambda *a, **kw: None)
-    return client
+    server.soulsync = client
+    return server
 
 
-def _post(path, payload):
-    return web_server.app.test_client().post(path, json=payload)
+def _post(path, **payload):
+    answer = web_server.app.test_client().post(f'/api/server/playlist/{path}',
+                                               json={'playlist_name': 'Beatles', **payload})
+    return answer.status_code, answer.get_json()
 
-
-# ── remove: the reported click ──────────────────────────────────────────────
 
 def test_remove_works_through_a_stale_playlist_id(jf):
-    """The exact failure: the page's id died when a sync (or the previous
-    edit) recreated the playlist. This used to 404 and change nothing."""
-    resp = _post('/api/server/playlist/DEAD_ID/remove-track',
-                 {'track_id': 'heyjude', 'playlist_name': 'Beatles'})
-    body = resp.get_json()
-    assert resp.status_code == 200 and body['success'] is True
-    assert jf.updated == [('Beatles', ['other'])], "hey jude actually gone"
-
-
-def test_remove_hands_back_the_recreated_id(jf):
-    """update_playlist just killed whatever id the client held — without the
-    new one, the NEXT edit is the silent failure all over again. Both editors
-    already apply new_playlist_id when present."""
-    resp = _post('/api/server/playlist/DEAD_ID/remove-track',
-                 {'track_id': 'heyjude', 'playlist_name': 'Beatles'})
-    assert resp.get_json()['new_playlist_id'] == jf.live_id
+    """the exact failure: this used to 404 and change nothing"""
+    status, body = _post('DEAD_ID/remove-track', track_id=jf.heyjude)
+    assert status == 200 and body['success'] is True
+    assert jf.beatles.tracks == [jf.other], "hey jude actually gone"
+    assert body['new_playlist_id'] == jf.beatles.id, "the next click needs the live one"
 
 
 def test_remove_of_a_genuinely_absent_track_still_404s(jf):
     """The fallback must not turn a real miss into a phantom success."""
-    resp = _post('/api/server/playlist/DEAD_ID/remove-track',
-                 {'track_id': 'not-there', 'playlist_name': 'Beatles'})
-    assert resp.status_code == 404
-    assert jf.updated == []
+    status, _body = _post('DEAD_ID/remove-track', track_id=jf.yesterday)
+    assert status == 404 and jf.writes == []
 
 
-# ── replace: same machinery, same fix ───────────────────────────────────────
-
-def test_replace_works_through_a_stale_playlist_id(jf):
-    resp = _post('/api/server/playlist/DEAD_ID/replace-track',
-                 {'old_track_id': 'heyjude', 'new_track_id': 'yesterday',
-                  'playlist_name': 'Beatles'})
-    body = resp.get_json()
-    assert resp.status_code == 200 and body['success'] is True
-    assert jf.updated == [('Beatles', ['yesterday', 'other'])]
-    assert body['new_playlist_id'] == jf.live_id
+def test_replace_and_add_work_through_a_stale_playlist_id(jf):
+    status, body = _post('DEAD_ID/replace-track', old_track_id=jf.heyjude, new_track_id=jf.yesterday)
+    assert status == 200 and body['new_playlist_id'] == jf.beatles.id
+    assert jf.beatles.tracks == [jf.yesterday, jf.other]
+    status, _body = _post('DEAD_ID/add-track', track_id=jf.heyjude)
+    assert status == 200 and jf.beatles.tracks == [jf.yesterday, jf.other, jf.heyjude]
+    status, _body = _post('DEAD_ID/replace-track', old_track_id='gone', new_track_id=jf.yesterday)
+    assert status == 404
 
 
-def test_a_live_id_is_used_as_is(jf):
-    """The fallback only engages when the id yields nothing — a working id
+def test_a_live_id_is_used_as_is(jf, monkeypatch):
+    """The fallback only engages when the id yields nothing: a working id
     must not be second-guessed."""
-    resp = _post(f'/api/server/playlist/{jf.live_id}/remove-track',
-                 {'track_id': 'other', 'playlist_name': 'Beatles'})
-    assert resp.get_json()['success'] is True
-    assert jf.updated == [('Beatles', ['heyjude'])]
+    monkeypatch.setattr(jf.soulsync, 'get_playlist_by_name', lambda name: pytest.fail('looked up by name'))
+    status, body = _post(f'{jf.beatles.id}/remove-track', track_id=jf.other)
+    assert status == 200 and body['new_playlist_id'] == jf.beatles.id
+    assert jf.beatles.tracks == [jf.heyjude]
 
 
-def test_a_failed_id_relookup_does_not_fail_the_edit(monkeypatch):
-    """Learning the new id is best-effort: the edit already succeeded, and the
-    stale-id fallback rescues the next one anyway."""
-    class _NoLookup(_Jf):
-        def __init__(self):
-            super().__init__()
-            self._edited = False
+def test_a_failed_id_relookup_does_not_fail_the_edit(jf, monkeypatch):
+    """the edit is done: not learning its id afterwards must not fail it"""
+    write = jf.soulsync._write_exactly
 
-        def get_playlist_by_name(self, name):
-            if self._edited:
-                raise RuntimeError('jellyfin hiccup')
-            return super().get_playlist_by_name(name)
-
-        def update_playlist(self, name, tracks):
-            out = super().update_playlist(name, tracks)
-            self._edited = True
-            return out
-
-    client = _NoLookup()
-    monkeypatch.setattr(web_server, 'media_server_engine',
-                        SimpleNamespace(client=lambda n: client if n == 'jellyfin' else None))
-    monkeypatch.setattr(web_server.config_manager, 'get_active_media_server', lambda: 'jellyfin')
-    resp = _post('/api/server/playlist/DEAD_ID/remove-track',
-                 {'track_id': 'heyjude', 'playlist_name': 'Beatles'})
-    body = resp.get_json()
-    assert body['success'] is True
-    assert body['new_playlist_id'] is None
+    def done_and_then_silent(*args):
+        out = write(*args)
+        jf.silent = True
+        return out
+    monkeypatch.setattr(jf.soulsync, '_write_exactly', done_and_then_silent)
+    status, body = _post(f'{jf.beatles.id}/remove-track', track_id=jf.heyjude)
+    assert status == 200 and body['success'] is True
+    assert body['new_playlist_id'] == jf.beatles.id and jf.beatles.tracks == [jf.other]

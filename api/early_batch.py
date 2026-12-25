@@ -52,7 +52,6 @@ SHELL_URLS = frozenset({
     "/api/weather", "/api/update-check", "/api/help/status", "/api/server-activity",
     "/api/security/oidc-only", "/api/repair/status", "/api/watchlist/count",
     "/api/requests/music/counts", "/api/issues/counts", "/api/library/v2/scopes",
-    "/api/library/v2/enabled", "/api/library/v2/import/status",
     "/api/artist_bubbles/hydrate", "/api/search_bubbles/hydrate", "/api/discover_downloads/hydrate",
     "/api/notifications/history?limit=50",
     "/api/video/scan/status", "/api/video/issues/counts", "/api/video/watchlist/counts",

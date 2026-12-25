@@ -101,9 +101,12 @@ def import_reference(context):
 
 #: the tags an import fills from the library when the file came out blank:
 #: the ones the tag check compares (status.EXPECTED_TAGS), never a cover
-#: (the import embeds its own) and never a value the file already has
+#: (the import embeds its own) and never a value the file already has. and
+#: the album's release group: musicbrainz didn't answer for this song, the
+#: library knows it from the album's others (#2979)
 IMPORT_FILL_FIELDS = ('title', 'artist', 'album', 'album_artist', 'year', 'genre',
-                      'track_number', 'disc_number', 'total_tracks', 'total_discs')
+                      'track_number', 'disc_number', 'total_tracks', 'total_discs',
+                      'MUSICBRAINZ_RELEASEGROUPID')
 
 
 def fill_known_blanks(database, file_ids, config=None) -> int:
@@ -136,7 +139,7 @@ def fill_known_blanks(database, file_ids, config=None) -> int:
             return 0
         from core.library2.retag import write_tags
         stats = write_tags(database, tracks, embed_cover=False, protect_hand_tagged=True,
-                           file_ids=list(file_ids),
+                           file_ids=list(file_ids), new_files=True,
                            options={'mode': 'fill_missing', 'cover_art': 'skip', 'lyrics': 'skip',
                                     'fields': list(IMPORT_FILL_FIELDS)})
         if stats.get('failed'):

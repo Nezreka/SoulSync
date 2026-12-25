@@ -63,13 +63,28 @@ def test_a_manual_import_keeps_the_flags():
     assert clean["track_info"]["explicit"] is False and clean["album"]["explicit"] is True
 
 
+def test_an_album_download_carries_the_albums_word_else_the_batchs(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.downloads import album_context
+
+    monkeypatch.setattr(album_context, "complete_album_context", lambda *_a, **_k: None)
+    song = SimpleNamespace(artists=["Artist"], album="Album")
+
+    def carried(album, **task):
+        info = {"_is_explicit_album_download": True, "_explicit_album_context": {"name": "Album", **album}, **task}
+        return album_context.download_contexts(song, info)[1]["explicit"]
+
+    assert carried({}, _album_explicit=True) is True
+    assert carried({"explicit": False}, _album_explicit=True) is False
+    assert carried({}) is None
+
+
 def test_the_download_and_import_paths_carry_the_flag():
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent.parent / "core"
     master = (root / "downloads" / "master.py").read_text(encoding="utf-8")
     assert "track_info['_album_explicit'] = batch_album_explicit" in master
-    candidates = (root / "downloads" / "candidates.py").read_text(encoding="utf-8")
-    assert "else track_info.get('_album_explicit')" in candidates
     auto = (root / "auto_import_worker.py").read_text(encoding="utf-8")
     assert "'explicit': album_explicit," in auto and "'explicit': track.get('explicit')," in auto
     routes = (root / "imports" / "routes.py").read_text(encoding="utf-8")

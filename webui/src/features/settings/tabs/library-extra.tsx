@@ -321,8 +321,8 @@ function ExtraLibraryRow({
       if (apply) {
         // only what the preview showed; the server refuses the rest
         const ids = (plan.items || []).filter((i) => i.action === 'move').map((i) => i.album_id);
-        data = await moveAlbums({ album_ids: ids, library: lib.id }, (done, total) =>
-          setPlan((p) => ({ ...p, say: `Moving: ${done} of ${total} done.` })),
+        data = await moveAlbums({ album_ids: ids, library: lib.id }, (say) =>
+          setPlan((p) => ({ ...p, say })),
         );
       } else {
         // the rules on screen are the rules previewed

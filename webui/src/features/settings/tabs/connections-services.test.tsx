@@ -109,6 +109,15 @@ describe('the tiles', () => {
     expect(picked()).toBe('Music');
   });
 
+  it('has no switch to video services while that side is off for the server (#2973)', async () => {
+    window.SOULSYNC_SIDES_OFF = ['video'];
+    page();
+    act(() => settingsStore.hydrate({ spotify: {} }));
+    await waitFor(() => expect(tile('discogs')).not.toBeNull());
+    expect(document.querySelector('#svc-tabs')).toBeNull();
+    delete window.SOULSYNC_SIDES_OFF;
+  });
+
   it('says what SoulSync knows: the config check, the sign-in, the last Test; never a filled-in box', async () => {
     config = {
       discogs: { configured: true },

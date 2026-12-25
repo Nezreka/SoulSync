@@ -10,6 +10,8 @@
 
 import type { ReactNode } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { BeatportSliderConfig } from '../-beatport.core';
 import type { BeatportSlideAttributes } from './beatport-slider';
 
@@ -47,18 +49,23 @@ export function BeatportSection<T>({
   renderItem,
   renderPlaceholder,
   slideAttributes,
-  errorTitle = 'Error Loading Content',
-  defaultErrorMessage = 'Failed to load',
+  errorTitle,
+  defaultErrorMessage,
   trackId,
   prevButtonId,
   nextButtonId,
   indicatorsId,
 }: BeatportSectionProps<T>) {
+  const { t } = useTranslation();
+  const resolvedErrorTitle =
+    errorTitle ?? t('sync.beatport.errorLoadingContent', { defaultValue: 'Error Loading Content' });
+  const resolvedDefaultErrorMessage =
+    defaultErrorMessage ?? t('sync.beatport.failedToLoad', { defaultValue: 'Failed to load' });
   const { status, items, errorMessage } = useBeatportSection<T>({
     sectionKey,
     config,
     load,
-    defaultErrorMessage,
+    defaultErrorMessage: resolvedDefaultErrorMessage,
   });
   const classes = beatportSliderClasses(config.slug);
   const Heading = config.loadingHeadingLevel;
@@ -123,7 +130,7 @@ export function BeatportSection<T>({
         inSlider(
           <div className={classes.loading}>
             <div className={classes.loadingContent}>
-              <Heading>❌ {errorTitle}</Heading>
+              <Heading>❌ {resolvedErrorTitle}</Heading>
               <p>{errorMessage}</p>
             </div>
           </div>,

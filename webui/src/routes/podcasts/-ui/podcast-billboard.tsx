@@ -1,6 +1,8 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 
+import { dateLocale, useTranslation } from '@/i18n';
+
 import type { PodcastEpisodeItem, PodcastShowDetail } from '../-podcasts.types';
 
 import { usePodcastContext } from './podcast-context';
@@ -29,6 +31,7 @@ function cleanDescription(text?: string | null): string {
 
 export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps) {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(false);
   const [copiedFeed, setCopiedFeed] = useState(false);
   const { isWatchingShow, toggleWatchlist, isWatchlistBusy } = usePodcastContext();
@@ -78,7 +81,7 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
           <line x1="19" y1="12" x2="5" y2="12" />
           <polyline points="12 19 5 12 12 5" />
         </svg>
-        <span>Back to Podcasts</span>
+        <span>{t('podcasts.billboard.back', { defaultValue: 'Back to Podcasts' })}</span>
       </button>
 
       <div className={styles.billboardCard}>
@@ -107,7 +110,10 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
               </span>
             ))}
             {show.explicit && (
-              <span className={styles.kickerExplicitBadge} title="Explicit content">
+              <span
+                className={styles.kickerExplicitBadge}
+                title={t('podcasts.common.explicitContent', { defaultValue: 'Explicit content' })}
+              >
                 E
               </span>
             )}
@@ -119,11 +125,20 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
           </div>
 
           <h1 className={styles.billboardTitle}>{show.title}</h1>
-          <p className={styles.billboardAuthor}>By {show.author || 'Unknown Publisher'}</p>
+          <p className={styles.billboardAuthor}>
+            {t('podcasts.common.by', {
+              author:
+                show.author ||
+                t('podcasts.billboard.unknownPublisher', { defaultValue: 'Unknown Publisher' }),
+              defaultValue: 'By {{author}}',
+            })}
+          </p>
 
           <div className={styles.billboardEssentials}>
             <span className={styles.essentialChip}>
-              <span className={styles.essentialKey}>Episodes:</span>
+              <span className={styles.essentialKey}>
+                {t('podcasts.billboard.episodes', { defaultValue: 'Episodes:' })}
+              </span>
               <span className={styles.essentialVal}>
                 {episodes.length || show.episode_count || 0}
               </span>
@@ -131,9 +146,11 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
 
             {latestEp?.pub_date && (
               <span className={styles.essentialChip}>
-                <span className={styles.essentialKey}>Latest:</span>
+                <span className={styles.essentialKey}>
+                  {t('podcasts.billboard.latest', { defaultValue: 'Latest:' })}
+                </span>
                 <span className={styles.essentialVal}>
-                  {new Date(latestEp.pub_date).toLocaleDateString(undefined, {
+                  {new Date(latestEp.pub_date).toLocaleDateString(dateLocale(), {
                     month: 'short',
                     day: 'numeric',
                     year: 'numeric',
@@ -144,7 +161,9 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
 
             {show.website && (
               <span className={styles.essentialChip}>
-                <span className={styles.essentialKey}>Website:</span>
+                <span className={styles.essentialKey}>
+                  {t('podcasts.billboard.website', { defaultValue: 'Website:' })}
+                </span>
                 <span className={styles.essentialVal}>
                   {new URL(show.website).hostname.replace('www.', '')}
                 </span>
@@ -164,7 +183,9 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
                     <polygon points="5 3 19 12 5 21 5 3" />
                   </svg>
                 </span>
-                <span className={styles.actionBtnText}>Play Latest Episode</span>
+                <span className={styles.actionBtnText}>
+                  {t('podcasts.billboard.playLatest', { defaultValue: 'Play Latest Episode' })}
+                </span>
               </button>
             )}
 
@@ -174,11 +195,21 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
               id="podcast-watchlist-btn"
               disabled={isBusy}
               onClick={() => void handleToggleWatchlist()}
-              title={isWatching ? 'Remove from Watchlist' : 'Add to Watchlist'}
+              title={
+                isWatching
+                  ? t('podcasts.common.removeFromWatchlist', {
+                      defaultValue: 'Remove from Watchlist',
+                    })
+                  : t('podcasts.common.addToWatchlist', { defaultValue: 'Add to Watchlist' })
+              }
             >
               <span className="watchlist-icon">👁️</span>
               <span className="watchlist-text">
-                {isBusy ? 'Updating…' : isWatching ? 'Watching' : 'Add to Watchlist'}
+                {isBusy
+                  ? t('podcasts.billboard.updating', { defaultValue: 'Updating…' })
+                  : isWatching
+                    ? t('podcasts.common.watching', { defaultValue: 'Watching' })
+                    : t('podcasts.common.addToWatchlist', { defaultValue: 'Add to Watchlist' })}
               </span>
             </button>
 
@@ -187,7 +218,9 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
                 type="button"
                 className={`${styles.actionBtn} ${styles.rssActionBtn}${copiedFeed ? ` ${styles.rssCopied}` : ''}`}
                 onClick={handleCopyFeed}
-                title="Copy RSS Feed URL to clipboard"
+                title={t('podcasts.billboard.copyFeedTitle', {
+                  defaultValue: 'Copy RSS Feed URL to clipboard',
+                })}
               >
                 <span className={styles.actionBtnIcon}>
                   {copiedFeed ? (
@@ -221,7 +254,9 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
                   )}
                 </span>
                 <span className={styles.actionBtnText}>
-                  {copiedFeed ? 'Feed URL Copied' : 'RSS Feed'}
+                  {copiedFeed
+                    ? t('podcasts.billboard.feedCopied', { defaultValue: 'Feed URL Copied' })
+                    : t('podcasts.billboard.rssFeed', { defaultValue: 'RSS Feed' })}
                 </span>
               </button>
             )}
@@ -249,7 +284,9 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
                     <line x1="10" y1="14" x2="21" y2="3" />
                   </svg>
                 </span>
-                <span className={styles.actionBtnText}>Visit Site ↗</span>
+                <span className={styles.actionBtnText}>
+                  {t('podcasts.billboard.visitSite', { defaultValue: 'Visit Site ↗' })}
+                </span>
               </a>
             )}
           </div>
@@ -263,7 +300,9 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
                   className={styles.readMoreBtn}
                   onClick={() => setIsExpanded(!isExpanded)}
                 >
-                  {isExpanded ? 'Show less' : 'Read more'}
+                  {isExpanded
+                    ? t('podcasts.billboard.showLess', { defaultValue: 'Show less' })
+                    : t('podcasts.billboard.readMore', { defaultValue: 'Read more' })}
                 </button>
               )}
             </div>
@@ -276,7 +315,9 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
             <div className={styles.billboardLatestCard}>
               <div className={styles.billboardLatestHeader}>
                 <span className={styles.latestLiveDot} />
-                <span className={styles.billboardLatestKicker}>LATEST RELEASE</span>
+                <span className={styles.billboardLatestKicker}>
+                  {t('podcasts.billboard.latestRelease', { defaultValue: 'LATEST RELEASE' })}
+                </span>
               </div>
               <h3 className={styles.billboardLatestTitle} title={latestEp.title}>
                 {latestEp.title}
@@ -284,7 +325,7 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
               <div className={styles.billboardLatestMeta}>
                 {latestEp.pub_date && (
                   <span>
-                    {new Date(latestEp.pub_date).toLocaleDateString(undefined, {
+                    {new Date(latestEp.pub_date).toLocaleDateString(dateLocale(), {
                       month: 'short',
                       day: 'numeric',
                       year: 'numeric',
@@ -294,7 +335,12 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
                 {latestEp.duration_seconds != null && latestEp.duration_seconds > 0 && (
                   <>
                     <span className={styles.metaDot}>•</span>
-                    <span>{Math.floor(latestEp.duration_seconds / 60)} min</span>
+                    <span>
+                      {t('podcasts.time.min', {
+                        count: Math.floor(latestEp.duration_seconds / 60),
+                        defaultValue: '{{count}} min',
+                      })}
+                    </span>
                   </>
                 )}
               </div>
@@ -306,19 +352,29 @@ export function PodcastBillboard({ show, onPlayEpisode }: PodcastBillboardProps)
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
                   <polygon points="5 3 19 12 5 21 5 3" />
                 </svg>
-                <span>Play Episode</span>
+                <span>{t('podcasts.billboard.playEpisode', { defaultValue: 'Play Episode' })}</span>
               </button>
             </div>
 
             <div className={styles.billboardStatsGrid}>
               <div className={styles.billboardStatItem}>
-                <span className={styles.billboardStatLabel}>Total Archive</span>
+                <span className={styles.billboardStatLabel}>
+                  {t('podcasts.billboard.totalArchive', { defaultValue: 'Total Archive' })}
+                </span>
                 <span className={styles.billboardStatValue}>
-                  {(episodes.length || show.episode_count || 0).toLocaleString()} eps
+                  {t('podcasts.common.episodesShort', {
+                    count: episodes.length || show.episode_count || 0,
+                    formatted: (episodes.length || show.episode_count || 0).toLocaleString(
+                      dateLocale(),
+                    ),
+                    defaultValue: '{{formatted}} eps',
+                  })}
                 </span>
               </div>
               <div className={styles.billboardStatItem}>
-                <span className={styles.billboardStatLabel}>Language</span>
+                <span className={styles.billboardStatLabel}>
+                  {t('podcasts.billboard.language', { defaultValue: 'Language' })}
+                </span>
                 <span className={styles.billboardStatValue}>
                   {(show.language || 'en').toUpperCase()}
                 </span>

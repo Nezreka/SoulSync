@@ -7,6 +7,7 @@ settings open the music database, and puts them in place:
 
   each database, its -wal and -shm  ->  <db>.pre-restore_<stamp>  (kept)
   each artwork folder               ->  <folder>.pre-restore_<stamp>  (kept)
+  the in-game saves                 ->  <saves folder>/saves.pre-restore_<stamp>  (kept)
   the key file, when the backup had one  ->  .encryption_key.pre-restore_<stamp>
 
 then the staged files move in. all or nothing: if one move fails, every
@@ -26,6 +27,7 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -114,7 +116,7 @@ def _items(plan: Dict[str, Any], staged: str) -> List[Dict[str, Any]]:
     out = []
     for it in plan.get("items") or []:
         kind, rel, target = it.get("kind"), it.get("staged"), it.get("target")
-        if kind not in ("database", "artwork", "key") or not rel or not target:
+        if kind not in ("database", "artwork", "saves", "key") or not rel or not target:
             raise ValueError("a staged item is missing its kind, file or target")
         src = os.path.normpath(os.path.join(staged, rel))
         # the plan names files inside the staged folder, nothing else
@@ -136,12 +138,62 @@ def _set_aside(folder: str, why: str) -> str:
     return os.path.basename(bad)
 
 
+def _steps(it: Dict[str, Any], ts: str) -> List[tuple]:
+    """[(what goes in, where to, where what is there now is kept)]"""
+    if it["kind"] != "saves":
+        return [(it["src"], it["target"], f"{it['target']}.pre-restore_{ts}")]
+    # the saves folder has more in it than saves (states, what a console
+    # installed), so they go in one by one. sram/ goes in whole, empty too:
+    # its files are named by the games' numbers in the database that goes in
+    # with them, and one left from now would be another game's
+    root, near = it["target"], _near(it, ts)
+    os.makedirs(root, exist_ok=True)
+    try:
+        # onto the drive they go to first: from there each step is a rename,
+        # which can't run out of room halfway
+        os.replace(it["src"], near)
+    except OSError:
+        shutil.copytree(it["src"], near)
+    os.makedirs(os.path.join(near, "sram"), exist_ok=True)
+    names = ["sram"]
+    for folder, dirs, files in os.walk(near):
+        if folder == near:
+            dirs.remove("sram")
+        names += [os.path.relpath(os.path.join(folder, f), near) for f in files]
+    return [(os.path.join(near, n), os.path.join(root, n), os.path.join(_kept(it, ts), n)) for n in names]
+
+
+def _near(it: Dict[str, Any], ts: str) -> str:
+    return os.path.join(it["target"], f"saves.restore_{ts}")
+
+
+def _kept(it: Dict[str, Any], ts: str) -> str:
+    return os.path.join(it["target"], f"saves.pre-restore_{ts}")
+
+
 def _move(src: str, dst: str) -> None:
     # a rename inside the data folder; artwork can live on another drive
+    for wait in (0.2, 0.5, 1.0, 2.0, None):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError:
+            if not (os.path.isdir(src) and _same_drive(src, dst)):
+                break
+            # a program has a file in it open (a virus scanner, for a moment).
+            # moved the slow way, that file stays behind and the rest is
+            # deleted from under it
+            if wait is None:
+                raise
+            time.sleep(wait)
+    shutil.move(src, dst)
+
+
+def _same_drive(src: str, dst: str) -> bool:
     try:
-        os.replace(src, dst)
+        return os.stat(src).st_dev == os.stat(os.path.dirname(dst) or ".").st_dev
     except OSError:
-        shutil.move(src, dst)
+        return False
 
 
 def apply_staged_bundle(folder: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -185,6 +237,8 @@ def _apply(folder: str, staged: str) -> Dict[str, Any]:
     for it in items:
         if not os.path.exists(it["src"]):
             problem = "a staged file is missing"
+        elif it.get("must_exist") and not os.path.isdir(it["target"]):
+            problem = f"the folder it goes in isn't there ({it['target']})"
         elif it["kind"] == "database":
             problem = _looks_whole(it["src"], it.get("size"))
         else:
@@ -202,22 +256,27 @@ def _apply(folder: str, staged: str) -> Dict[str, Any]:
     placed: List[tuple] = []    # (target, staged): taken back out the same way
     kept_names: List[str] = []
     try:
-        for it in items:
-            target = it["target"]
-            os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        # saves bound for another drive are copied there now, before anything
+        # is moved: what follows is only renames, over in a moment
+        todo = [(it, _steps(it, ts)) for it in items]
+        for it, steps in todo:
             # a database leaves with its -wal and -shm: sqlite would replay an
             # old log against the restored file and wreck it
             sides = ("", "-wal", "-shm") if it["kind"] == "database" else ("",)
-            for side in sides:
-                current = target + side
-                if os.path.lexists(current):
-                    aside = f"{target}.pre-restore_{ts}{side}"
-                    _move(current, aside)
-                    moved.append((current, aside))
-                    if not side:
-                        kept_names.append(os.path.basename(aside))
-            _move(it["src"], target)
-            placed.append((target, it["src"]))
+            for src, target, kept in steps:
+                os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+                for side in sides:
+                    current = target + side
+                    if os.path.lexists(current):
+                        os.makedirs(os.path.dirname(kept) or ".", exist_ok=True)
+                        _move(current, kept + side)
+                        moved.append((current, kept + side))
+                        if not side and it["kind"] != "saves":
+                            kept_names.append(os.path.basename(kept))
+                _move(src, target)
+                placed.append((target, src))
+            if it["kind"] == "saves" and os.path.isdir(_kept(it, ts)):
+                kept_names.append(os.path.basename(_kept(it, ts)))
     except OSError as e:
         for target, src in reversed(placed):
             with contextlib.suppress(OSError):
@@ -228,6 +287,9 @@ def _apply(folder: str, staged: str) -> Dict[str, Any]:
                     _move(aside, original)
             except OSError:
                 logger.exception("full restore: could not put %s back", original)
+        for it in items:
+            if it["kind"] == "saves":
+                _take_back(it, ts)
         kept = _set_aside(folder, f"a file could not be moved ({e})")
         result = {"ok": False, "at": now, "set_aside": kept,
                   "error": f"The restore could not move a file ({e}), so everything was put back as it was."}
@@ -236,13 +298,29 @@ def _apply(folder: str, staged: str) -> Dict[str, Any]:
 
     shutil.rmtree(staged, ignore_errors=True)
     for it in items:
-        _prune_pre_restore(it["target"])
+        if it["kind"] == "saves":
+            shutil.rmtree(_near(it, ts), ignore_errors=True)
+            _prune_pre_restore(os.path.join(it["target"], "saves"))
+        else:
+            _prune_pre_restore(it["target"])
     result = {"ok": True, "at": now, "created": plan.get("created"), "app_version": plan.get("app_version"),
               "restored": [it.get("name") or it["kind"] for it in items], "kept": kept_names}
     _write_result(folder, result)
     logger.warning("full restore APPLIED from the backup made %s (what was there is kept: %s)",
                    plan.get("created"), ", ".join(kept_names) or "nothing was there")
     return result
+
+
+def _take_back(it: Dict[str, Any], ts: str) -> None:
+    """the in-game saves of a restore that didn't go in: with the rest of its
+    staged files again, and nothing of it left in the saves folder"""
+    near = _near(it, ts)
+    if os.path.isdir(near) and not os.path.exists(it["src"]):
+        with contextlib.suppress(OSError):
+            _move(near, it["src"])
+    shutil.rmtree(near, ignore_errors=True)
+    if not any(files for _folder, _dirs, files in os.walk(_kept(it, ts))):  # all of it is back in place
+        shutil.rmtree(_kept(it, ts), ignore_errors=True)
 
 
 def _prune_pre_restore(target: str) -> None:

@@ -81,6 +81,9 @@ def build() -> dict:
          "tracks": [[6000 + t, f"Chill {t}", "Calm", 200, 7] for t in range(12)]},
         {"id": "music-genre-thin", "name": "Thin", "kind": "genre", "count": 2,
          "tracks": [[7000, "Only", "One", 200, 1]]},
+        # a holiday's songs: with its films, and music all the same
+        {"id": "music-season-christmas", "name": "Christmas music", "kind": "season", "count": 2001,
+         "tracks": [[8000 + t, f"Noël {t}", f"Choir {t % 4}", 150 + 10 * t, 50 + t % 3] for t in range(30)]},
     ]
     music_pool = [{"id": 9000 + t, "title": f"Pool {t}", "artist_name": f"Band {t % 7}",
                    "duration": rng.choice([None, 180000, 245500, 5000]), "album_id": rng.choice([None, 12, 13])}

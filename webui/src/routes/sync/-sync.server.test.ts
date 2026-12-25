@@ -97,9 +97,9 @@ describe('serverTabTitle (76-78)', () => {
     expect(serverTabTitle('navidrome')).toBe('Server Playlists (Navidrome)');
   });
 
-  it('leaves the parens empty when the type is unknown', () => {
-    expect(serverTabTitle(undefined)).toBe('Server Playlists ()');
-    expect(serverTabTitle('')).toBe('Server Playlists ()');
+  it('has no empty brackets when the type is unknown', () => {
+    expect(serverTabTitle(undefined)).toBe('Server Playlists');
+    expect(serverTabTitle('')).toBe('Server Playlists');
   });
 });
 

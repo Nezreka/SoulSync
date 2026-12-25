@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { Spinner } from '@/components/primitives';
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 import { usePermMode } from '@/platform/shell/my-permissions';
 
 import type { PodcastDownloadItem, PodcastEpisodeItem } from '../-podcasts.types';
@@ -22,14 +23,20 @@ function formatDuration(seconds?: number | null): string {
   if (!seconds || seconds <= 0) return '';
   const hrs = Math.floor(seconds / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
-  if (hrs > 0) return `${hrs}h ${mins}m`;
-  return `${mins}m`;
+  if (hrs > 0) {
+    return i18nT('podcasts.time.hm', {
+      hours: hrs,
+      minutes: mins,
+      defaultValue: '{{hours}}h {{minutes}}m',
+    });
+  }
+  return i18nT('podcasts.time.m', { minutes: mins, defaultValue: '{{minutes}}m' });
 }
 
 function formatFileSize(bytes?: number | null): string {
   if (!bytes || bytes <= 0) return '';
   const mb = bytes / (1024 * 1024);
-  return `${mb.toFixed(1)} MB`;
+  return i18nT('podcasts.bytes.mb', { size: mb.toFixed(1), defaultValue: '{{size}} MB' });
 }
 
 const CHUNK_SIZE = 40;
@@ -52,6 +59,7 @@ export function PodcastEpisodeList({
   onOpenShowNotes,
   downloads,
 }: PodcastEpisodeListProps) {
+  const { t } = useTranslation();
   const [visibleCount, setVisibleCount] = useState(CHUNK_SIZE);
   // Ask first for episodes (#2188): the button asks an admin instead
   const asks = usePermMode('podcasts') === 'ask';
@@ -64,7 +72,11 @@ export function PodcastEpisodeList({
   if (!episodes.length) {
     return (
       <div className={styles.emptyContainer}>
-        <p>No episodes found matching the current filter.</p>
+        <p>
+          {t('podcasts.episodes.empty', {
+            defaultValue: 'No episodes found matching the current filter.',
+          })}
+        </p>
       </div>
     );
   }
@@ -93,7 +105,7 @@ export function PodcastEpisodeList({
           const isDownloading = dlRecord?.status === 'downloading' || dlRecord?.status === 'queued';
 
           const pubDateStr = ep.pub_date
-            ? new Date(ep.pub_date).toLocaleDateString(undefined, {
+            ? new Date(ep.pub_date).toLocaleDateString(dateLocale(), {
                 month: 'short',
                 day: 'numeric',
                 year: 'numeric',
@@ -117,8 +129,16 @@ export function PodcastEpisodeList({
                     type="button"
                     className={`${styles.playToggleBtn} ${isCurrentPlaying ? styles.playToggleBtnPlaying : ''}`}
                     onClick={() => onPlayEpisode(ep)}
-                    title={isCurrentPlaying ? 'Pause episode' : 'Play episode'}
-                    aria-label={isCurrentPlaying ? 'Pause episode' : 'Play episode'}
+                    title={
+                      isCurrentPlaying
+                        ? t('podcasts.episodes.pauseAria', { defaultValue: 'Pause episode' })
+                        : t('podcasts.episodes.playAria', { defaultValue: 'Play episode' })
+                    }
+                    aria-label={
+                      isCurrentPlaying
+                        ? t('podcasts.episodes.pauseAria', { defaultValue: 'Pause episode' })
+                        : t('podcasts.episodes.playAria', { defaultValue: 'Play episode' })
+                    }
                   >
                     {isCurrentPlaying ? (
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
@@ -145,17 +165,32 @@ export function PodcastEpisodeList({
                   )}
                   {ep.episode_type && ep.episode_type !== 'full' && (
                     <span className={`${styles.episodeTypePill} ${styles.episodeTypeSpecial}`}>
-                      {ep.episode_type.toUpperCase()}
+                      {t(`podcasts.episodeType.${ep.episode_type}`, {
+                        defaultValue: ep.episode_type,
+                      }).toUpperCase()}
                     </span>
                   )}
                   {ep.season != null && ep.season > 0 && (
                     <span className={styles.episodeTypePill}>
-                      S{ep.season}
-                      {ep.episode_number != null ? ` · E${ep.episode_number}` : ''}
+                      {ep.episode_number != null
+                        ? t('podcasts.episodes.seasonEpisode', {
+                            season: ep.season,
+                            number: ep.episode_number,
+                            defaultValue: 'S{{season}} · E{{number}}',
+                          })
+                        : t('podcasts.episodes.seasonOnly', {
+                            season: ep.season,
+                            defaultValue: 'S{{season}}',
+                          })}
                     </span>
                   )}
                   {(!ep.season || ep.season <= 0) && ep.episode_number != null && (
-                    <span className={styles.episodeTypePill}>EP {ep.episode_number}</span>
+                    <span className={styles.episodeTypePill}>
+                      {t('podcasts.episodes.epShort', {
+                        number: ep.episode_number,
+                        defaultValue: 'EP {{number}}',
+                      })}
+                    </span>
                   )}
                 </div>
 
@@ -186,14 +221,16 @@ export function PodcastEpisodeList({
                           <rect x="6" y="4" width="4" height="16" />
                           <rect x="14" y="4" width="4" height="16" />
                         </svg>
-                        <span>Pause</span>
+                        <span>{t('podcasts.common.pause', { defaultValue: 'Pause' })}</span>
                       </>
                     ) : (
                       <>
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
                           <polygon points="6 4 20 12 6 20 6 4" />
                         </svg>
-                        <span>{duration || 'Play'}</span>
+                        <span>
+                          {duration || t('podcasts.common.play', { defaultValue: 'Play' })}
+                        </span>
                       </>
                     )}
                   </button>
@@ -203,8 +240,12 @@ export function PodcastEpisodeList({
                       type="button"
                       className={styles.notesDrawerBtn}
                       onClick={() => onOpenShowNotes(ep)}
-                      title="View full show notes & transcript"
-                      aria-label="View full show notes"
+                      title={t('podcasts.episodes.notesTitle', {
+                        defaultValue: 'View full show notes & transcript',
+                      })}
+                      aria-label={t('podcasts.episodes.notesAria', {
+                        defaultValue: 'View full show notes',
+                      })}
                     >
                       <svg
                         width="13"
@@ -221,7 +262,7 @@ export function PodcastEpisodeList({
                         <line x1="16" y1="13" x2="8" y2="13" />
                         <line x1="16" y1="17" x2="8" y2="17" />
                       </svg>
-                      <span>Notes</span>
+                      <span>{t('podcasts.episodes.notes', { defaultValue: 'Notes' })}</span>
                     </button>
                   )}
 
@@ -238,25 +279,38 @@ export function PodcastEpisodeList({
                     disabled={!ep.enclosure_url || isDownloaded || isDownloading}
                     title={
                       !ep.enclosure_url
-                        ? 'No direct audio stream available to download'
+                        ? t('podcasts.episodes.noStream', {
+                            defaultValue: 'No direct audio stream available to download',
+                          })
                         : isDownloaded
-                          ? 'Already downloaded'
+                          ? t('podcasts.episodes.downloaded', {
+                              defaultValue: 'Already downloaded',
+                            })
                           : isDownloading
-                            ? `Downloading (${dlRecord?.percent || 0}%)`
+                            ? t('podcasts.episodes.downloadingPercent', {
+                                percent: dlRecord?.percent || 0,
+                                defaultValue: 'Downloading ({{percent}}%)',
+                              })
                             : asks
-                              ? 'Ask for this episode'
-                              : 'Download episode'
+                              ? t('podcasts.episodes.ask', { defaultValue: 'Ask for this episode' })
+                              : t('podcasts.episodes.download', {
+                                  defaultValue: 'Download episode',
+                                })
                     }
                   >
                     {isDownloaded ? (
                       <>
                         <span>✓</span>
-                        <span>Saved</span>
+                        <span>{t('podcasts.episodes.saved', { defaultValue: 'Saved' })}</span>
                       </>
                     ) : isDownloading ? (
                       <>
                         <Spinner size={12} tone="tinted" />
-                        <span>{dlRecord?.percent ? `${dlRecord.percent}%` : 'Saving…'}</span>
+                        <span>
+                          {dlRecord?.percent
+                            ? `${dlRecord.percent}%`
+                            : t('podcasts.episodes.saving', { defaultValue: 'Saving…' })}
+                        </span>
                       </>
                     ) : (
                       <>
@@ -274,7 +328,11 @@ export function PodcastEpisodeList({
                           <polyline points="7 10 12 15 17 10" />
                           <line x1="12" y1="15" x2="12" y2="3" />
                         </svg>
-                        <span>{asks ? 'Request' : 'Download'}</span>
+                        <span>
+                          {asks
+                            ? t('podcasts.episodes.request', { defaultValue: 'Request' })
+                            : t('common.action.download', { defaultValue: 'Download' })}
+                        </span>
                       </>
                     )}
                   </button>
@@ -291,7 +349,11 @@ export function PodcastEpisodeList({
       {hasMore && (
         <div className={styles.paginationBar}>
           <span className={styles.paginationText}>
-            Showing {visibleEpisodes.length} of {episodes.length} episodes
+            {t('podcasts.episodes.showing', {
+              shown: visibleEpisodes.length,
+              total: episodes.length,
+              defaultValue: 'Showing {{shown}} of {{total}} episodes',
+            })}
           </span>
           <div className={styles.paginationActions}>
             <button
@@ -299,14 +361,20 @@ export function PodcastEpisodeList({
               className={styles.loadMoreBtn}
               onClick={() => setVisibleCount((prev) => prev + CHUNK_SIZE)}
             >
-              Load Next {Math.min(CHUNK_SIZE, episodes.length - visibleEpisodes.length)} Episodes ↓
+              {t('podcasts.episodes.loadNext', {
+                count: Math.min(CHUNK_SIZE, episodes.length - visibleEpisodes.length),
+                defaultValue: 'Load Next {{count}} Episodes ↓',
+              })}
             </button>
             <button
               type="button"
               className={styles.loadAllBtn}
               onClick={() => setVisibleCount(episodes.length)}
             >
-              Show All ({episodes.length})
+              {t('podcasts.episodes.showAll', {
+                count: episodes.length,
+                defaultValue: 'Show All ({{count}})',
+              })}
             </button>
           </div>
         </div>

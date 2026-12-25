@@ -39,6 +39,18 @@ _catalog_builds = SingleFlight("games-player-catalog")
 _CATALOG_WAIT_SECONDS = 20.0
 
 
+def _may_pick_releases():
+    """a refusal, or None. searching the indexers and sending a release to the
+    download client is getting a game, so games.get answers here too: it was
+    asked for by Get and by nothing else, and anyone signed in could download"""
+    from api.helpers import media_asks_first, media_download_error
+
+    if media_asks_first("games.get"):
+        return jsonify({"error": "Ask for this game with Get. Picking a release yourself needs "
+                                 "permission to download games.", "code": "asks_first"}), 403
+    return media_download_error("games.get")
+
+
 def _int_arg(name: str, default: int) -> int:
     try:
         return int(request.args.get(name, default))
@@ -100,35 +112,14 @@ def register_routes(bp):
         cap = current_games_rating_cap()
         req_page = max(1, _int_arg("page", 1))
         per_page = max(1, min(200, _int_arg("per_page", 48)))
-        if cap is None:
-            page = library.library_page(
-                query=(request.args.get("q") or "").strip(),
-                system=request.args.get("system") or None,
-                owned=_owned_arg(),
-                page=req_page,
-                per_page=per_page,
-            )
-        else:
-            all_page = library.library_page(
-                query=(request.args.get("q") or "").strip(),
-                system=request.args.get("system") or None,
-                owned=_owned_arg(),
-                page=1,
-                per_page=200,
-            )
-            allowed_items = [
-                it for it in all_page["items"] if game_rating_allowed(it.get("age_rating"), cap)
-            ]
-            total = len(allowed_items)
-            pages = (total + per_page - 1) // per_page if total else 0
-            start = (req_page - 1) * per_page
-            page = {
-                "items": allowed_items[start : start + per_page],
-                "total": total,
-                "page": req_page,
-                "per_page": per_page,
-                "pages": pages,
-            }
+        page = library.library_page(
+            query=(request.args.get("q") or "").strip(),
+            system=request.args.get("system") or None,
+            owned=_owned_arg(),
+            page=req_page,
+            per_page=per_page,
+            allowed=None if cap is None else lambda age: game_rating_allowed(age, cap),
+        )
         for item in page["items"]:
             item["boxart_url"] = art_url(item.pop("boxart_path", None)) or item.get("cover_url")
         return jsonify(page)
@@ -252,7 +243,9 @@ def register_routes(bp):
                 igdb_out = library.search_igdb(q, system)
             except Exception as exc:
                 logger.exception("games IGDB search failed for %r", q)
-                igdb_out = {"results": [], "configured": True, "error": str(exc)}
+                from core.games.igdb import plain_error
+
+                igdb_out = {"results": [], "configured": True, "error": plain_error(exc)}
             igdb_hits = igdb_out["results"]
             if cap is not None:
                 igdb_hits = [
@@ -294,6 +287,9 @@ def register_routes(bp):
         body, error = json_object_body()
         if error is not None:
             return error
+        refused = _may_pick_releases()
+        if refused is not None:
+            return refused
         q = (body.get("query") or body.get("q") or "").strip()
         if not q:
             return jsonify({"error": "query is required"}), 400
@@ -418,6 +414,9 @@ def register_routes(bp):
         body, error = json_object_body()
         if error is not None:
             return error
+        refused = _may_pick_releases()
+        if refused is not None:
+            return refused
         ref_key = (body.get("ref_key") or "").strip()
         if not ref_key:
             return jsonify({"error": "ref_key is required"}), 400

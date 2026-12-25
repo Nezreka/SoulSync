@@ -198,6 +198,9 @@ def test_extract_source_metadata_keeps_neutral_fields_and_skips_itunes_fallback_
     assert metadata["disc_number"] == 2
     assert metadata["date"] == "2024-01-02"
     assert metadata["album_art_url"] == "https://img.example/album.jpg"
+    # the artist's own genres, and it says so (#2332)
+    assert metadata["genre"].lower() == "rock, indie"
+    assert metadata["_genre_from_artist"] is True
 
 
 @pytest.mark.parametrize(
@@ -756,6 +759,7 @@ def test_mb_genre_falls_back_to_release_when_recording_empty(monkeypatch):
                                     runtime, "T", "A")
     # Sorted by count desc: Pop (10) before Indie (3)
     assert pp["mb_genres"] == ["Pop", "Indie"]
+    assert "mb_genres_from_artist" not in pp
     # Artist not consulted because release had genres
     assert service.mb_client.artist_calls == 0
 
@@ -771,6 +775,8 @@ def test_mb_genre_falls_back_to_artist_when_recording_and_release_empty(monkeypa
                                     runtime, "T", "A")
     assert pp["mb_genres"] == ["Jazz", "Fusion"]
     assert service.mb_client.artist_calls == 1
+    # said, so an artist's "christmas" never makes a song holiday music
+    assert pp["mb_genres_from_artist"] is True
 
 
 def test_mb_genre_all_empty_returns_empty(monkeypatch):

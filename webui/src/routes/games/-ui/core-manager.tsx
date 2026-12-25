@@ -196,7 +196,9 @@ export function CoreManagerDialog({ coreId, onClose }: { coreId: string; onClose
 
   const act = useMutation({
     mutationFn: (run: () => Promise<unknown>) => run(),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['games'] }),
+    // until the new settings are here: a second change is made from them, and
+    // from the old ones it took the first back
+    onSuccess: () => client.invalidateQueries({ queryKey: ['games'] }),
     onError: (e) => window.showToast?.(words(e, 'That didn’t work.'), 'error'),
   });
 
@@ -325,7 +327,9 @@ export function GameEmulator({
   });
   const save = useMutation({
     mutationFn: (body: Parameters<typeof saveGameOverride>[1]) => saveGameOverride(gameId, body),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['games'] }),
+    // until the new settings are here: a second change is made from them, and
+    // from the old ones it took the first back
+    onSuccess: () => client.invalidateQueries({ queryKey: ['games'] }),
     onError: (e) => window.showToast?.(words(e, 'That didn’t save.'), 'error'),
   });
   const list = versions.data?.versions ?? [];

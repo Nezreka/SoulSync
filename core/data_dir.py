@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -127,6 +128,12 @@ def playlist_cover_dir() -> str:
                      [os.path.join(a, "storage", "playlist_covers") for a in legacy_app_dirs()])
 
 
+def games_art_dir() -> str:
+    """the game covers SoulSync downloaded. were storage/games_art in the app
+    folder, which every docker update starts without"""
+    return _uncopied(data_path("games_art"), [os.path.join(a, "storage", "games_art") for a in legacy_app_dirs()])
+
+
 def games_saves_dir() -> str:
     """the games side's saves when no Saves folder is picked in its settings.
     was config/games_saves under the working folder"""
@@ -168,11 +175,15 @@ def legacy_saves_roots() -> List[str]:
     return out
 
 
+# <the saves folder>/sram/profile_1/..., with either system's slashes
+_IN_SAVES = re.compile(r".*[\\/]((?:sram|states|backups)[\\/]profile_\d+[\\/].+)", re.DOTALL)
+
+
 def remap_saved_path(stored, saves_root) -> Path:
     """a save's path as the games db stored it (absolute, under the old
     saves folder) -> the same file under ``saves_root`` once the folder was
-    moved. a path that exists, or one outside every old root, is returned
-    as it is."""
+    moved, or the database came from another server. a path that exists, or
+    a file that's in neither, is returned as it is."""
     p = Path(str(stored))
     if p.exists():
         return p
@@ -182,7 +193,9 @@ def remap_saved_path(stored, saves_root) -> Path:
         if s.startswith(r):
             rest = str(p)[len(r):]
             return Path(saves_root) / Path(rest.replace("\\", "/"))
-    return p
+    m = _IN_SAVES.fullmatch(str(stored))
+    here = Path(saves_root) / m.group(1).replace("\\", "/") if m else p
+    return here if here.exists() else p
 
 
 def _norm(p) -> str:
@@ -296,7 +309,9 @@ def refuse_fresh_db(kind: str, path) -> None:
 # ── moving ──────────────────────────────────────────────────────────────────
 
 def _fsync(path: str) -> None:
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    # windows only flushes a file that was opened for writing, and linux only
+    # opens a folder (_fsync_dir) for reading
+    fd = os.open(path, os.O_RDWR | os.O_BINARY if os.name == "nt" else os.O_RDONLY)
     try:
         os.fsync(fd)
     finally:

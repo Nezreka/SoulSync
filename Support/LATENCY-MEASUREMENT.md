@@ -55,7 +55,7 @@ For OpenGL 3D emulator cores on NVIDIA GPUs (e.g. GTX 1080 / RTX series), `souls
 
 ---
 
-## 4. PS5 Remote Play Quality & DualSense Notes
+## 4. PS5 and PC Remote Play Quality & DualSense Notes
 
 - **Settings → Quality → Games → Remote Play quality (LAN)**:
   - **Auto** (default): selects **High (30 Mbps)** on LAN when HEVC is negotiated and **Standard (15 Mbps)** otherwise.
@@ -63,5 +63,8 @@ For OpenGL 3D emulator cores on NVIDIA GPUs (e.g. GTX 1080 / RTX series), `souls
   - **High**: 30 Mbps at up to 1080p60.
   - **Max**: 50 Mbps at up to 1080p60 (recommended for wired Ethernet only).
   - Remote (WAN) sessions never exceed the server's remote bandwidth cap.
-  - Resolution is capped at **1080p60** (the maximum supported by the bundled `chiaki-ng` library).
-- **DualSense WebHID (opt-in)**: Click **Connect DualSense for full features** on a PS5 session in Chrome/Edge to enable gyroscope, accelerometer, orientation, and adaptive triggers over WebHID. When disconnected or on browsers without WebHID, standard W3C Gamepad API controls and dual-rumble continue working unchanged.
+  - Resolution is capped at **1080p60** (the maximum supported by the bundled `chiaki-ng` library). A PC goes up to **4K** and 120 fps: 1440p gets 1.5 times the bitrate above and 4K 2.4 times (36, 72 or 120 Mbps).
+- **A network that's too small** for a PC's stream shows as a frozen picture, not as a blocky one: nothing on the way re-encodes it. The player reports its losses once a second, and after about 3 seconds with nothing to see (5 with losses that only disturb) the PC is asked for a smaller stream over the same connection. With 72 Mbps sent into 20, the picture moved again about 5 seconds after the network shrank.
+- **HDR** and **surround** (a PC's 5.1 or 7.1) are asked for when the screen and speakers in front of the player take them, and the picture isn't re-encoded on the way. The HUD's codec line says what a stream became, like `HEVC · 3840×2160 HDR · 5.1 sound`.
+- **DualSense WebHID (opt-in)**: Click **Connect DualSense for full features** on a PS5 session in Chrome/Edge to enable gyroscope, accelerometer, orientation, the fingers on its touchpad, its light and adaptive triggers over WebHID. The same button is there on a PC session once **Controller** says PlayStation. In any other game it's there for the rumble alone, from the first time the game rumbles: Chrome on Windows can't shake a DualSense by itself. The browser remembers it: the next stream opens the controller by itself, as long as only one is plugged in. When disconnected or on browsers without WebHID, standard W3C Gamepad API controls and dual-rumble continue working unchanged.
+- **Controllers on a PC** are Xbox ones to it, unless the player picked PlayStation. Sunshine and Apollo then make a DualShock 4 (their `gamepad` setting has to be on automatic), which games that only know XInput don't see. Motion goes to the PC while a game asks for it, about 100 times a second.

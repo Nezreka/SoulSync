@@ -87,7 +87,7 @@ export function ask(methods: Method[], rawFetch: typeof fetch = window.fetch): P
       { className: 'confirm-modal-content' },
       el('p', {
         textContent: secret
-          ? `Enter your ${label.toLowerCase()} to do this. It counts for a few minutes.`
+          ? `Enter your ${secret === 'pin' ? label : label.toLowerCase()} to do this. It counts for a few minutes.`
           : 'Sign in again with your provider to do this. It counts for a few minutes.',
       }),
     );

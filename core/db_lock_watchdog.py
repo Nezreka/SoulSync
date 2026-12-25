@@ -230,7 +230,8 @@ def _emit_detached(messages) -> bool:
     return True
 
 
-def report_blocked_writer(*, log: Optional[Callable[..., None]] = None, dump_dir=None) -> Optional[str]:
+def report_blocked_writer(*, log: Optional[Callable[..., None]] = None, dump_dir=None,
+                          db_path: Any = None) -> Optional[str]:
     """Say why writes are failing: who holds a transaction, and every thread's
     stack. Answers the dump file's path when there is one.
 
@@ -239,16 +240,17 @@ def report_blocked_writer(*, log: Optional[Callable[..., None]] = None, dump_dir
     thread of its own. In five multi-hour wedges the report was due and never
     appeared (#2627): a few hundred KB of stacks to a console nobody drained
     can block in the handler, and then the file handler never sees it either.
-    ``log`` (tests) gets the whole report the old way."""
+    ``log`` (tests) gets the whole report the old way. ``db_path`` is the
+    database whose lock was refused: a long job on another one isn't named."""
     header = (f"SQLite write lock is held longer than {PROBE_TIMEOUT_MS}ms, so every "
               "other writer in this process is queued behind it.\n")
-    holders = format_open_transactions()
+    holders = format_open_transactions(db_path)
     stacks = ("Dumping all thread stacks: the holder is the thread parked inside a "
               "database call, or inside a network/filesystem call it made after writing:\n"
               + format_thread_stacks())
     # the dump runs to hundreds of lines and reports get pasted in pieces, the
     # piece with the answer usually missing (#2000). one short line says it
-    summary = summarize_holder()
+    summary = summarize_holder(db_path)
     if log is not None:
         log(header + holders + stacks)
         log(summary)
@@ -294,11 +296,11 @@ def _temp_only_start(holder: Dict[str, Any]) -> bool:
                 and _TEMP_WRITE.match(str(holder["began_with"])))
 
 
-def summarize_holder() -> str:
+def summarize_holder(db_path: Any = None) -> str:
     """One line: the oldest open transaction, its thread and where it is."""
     try:
         from database.connection_pool import open_transactions
-        holders = open_transactions()
+        holders = open_transactions(path=db_path)
     except Exception as exc:  # noqa: BLE001 - diagnostics never break the app
         return f"Write lock holder: unknown ({exc})"
     if not holders:
@@ -337,13 +339,13 @@ def _holder_line(h: Dict[str, Any]) -> str:
     return line
 
 
-def format_open_transactions() -> str:
+def format_open_transactions(db_path: Any = None) -> str:
     """The pooled connections holding a transaction open right now, oldest
     first. The oldest one is almost always the holder; its thread's stack
     below says what it is doing while it holds it."""
     try:
         from database.connection_pool import open_transactions
-        holders = open_transactions()
+        holders = open_transactions(path=db_path)
     except Exception as exc:  # noqa: BLE001 - diagnostics never break the app
         return f"Open transactions: unavailable ({exc})\n"
     if not holders:
@@ -384,7 +386,7 @@ def run_watchdog(
     """
     stop_event = stop_event or threading.Event()
     do_probe = probe or (lambda: probe_write_lock(database))
-    do_report = report or (lambda: report_blocked_writer())
+    do_report = report or (lambda: report_blocked_writer(db_path=getattr(database, "database_path", None)))
 
     do_loop_probe = loop_probe or (lambda: True)
     do_loop_report = loop_report or (lambda: report_blocked_loop())

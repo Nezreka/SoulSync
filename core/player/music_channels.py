@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Tuple
 
 PER_CHANNEL = 240
 ALBUMS_PER_CHANNEL = 60
@@ -60,7 +60,7 @@ def genre_key(name: str) -> str:
     return " ".join(sorted(w for w in words if w))
 
 
-def _spread(entity_id: int) -> int:
+def spread(entity_id: int) -> int:
     """a stable scatter of ids (knuth's multiplicative hash), so a sample is
     spread across the library, not its oldest corner."""
     return (int(entity_id) * 2654435761) & 0xFFFFFFFF
@@ -114,7 +114,7 @@ def plan(albums: Iterable[tuple], track_moods: Iterable[tuple] = (),
             entry["count"] += count
 
     def sample(ids: List[int]) -> List[int]:
-        return sorted(ids, key=_spread)[:ALBUMS_PER_CHANNEL]
+        return sorted(ids, key=spread)[:ALBUMS_PER_CHANNEL]
 
     out: List[Dict[str, Any]] = []
     ranked = sorted(by_genre.items(), key=lambda kv: (-kv[1]["count"], kv[0]))
@@ -143,19 +143,19 @@ def fill(channels: List[Dict[str, Any]], tracks_by_album: Dict[int, List[list]],
     for c in channels:
         pool = [t for album_id in c["albums"] for t in tracks_by_album.get(album_id, [])
                 if c["kind"] != "vibe" or track_vibe.get(t[0], c["name"]) == c["name"]]
-        picked = sorted(pool, key=lambda t: _spread(t[0]))[:per_channel]
+        picked = sorted(pool, key=lambda t: spread(t[0]))[:per_channel]
         if picked:
             out.append({"id": c["id"], "name": c["name"], "kind": c["kind"],
                         "count": c["count"], "tracks": picked})
     return out
 
 
-def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
-    """owned tracks in the caller's library scope, grouped into channels.
-
-    ``hide_explicit``: the profile hides explicit music. its channels were
-    built from every track all the same, so a kids profile's guide listed
-    songs that were then refused when their turn came."""
+def owned_where(conn, hide_explicit: bool = False) -> Tuple[str, str]:
+    """the sql for the songs a channel may air, tracks as ``t`` and albums as
+    ``al``: owned and in the caller's library scope, and what a profile that
+    hides explicit music adds to it. its channels were built from every track
+    all the same, so a kids profile's guide listed songs that were then
+    refused when their turn came."""
     from core.library2.sql_util import owned_sql, scope_visibility_sql
 
     where = [owned_sql("track", "t")]
@@ -167,6 +167,13 @@ def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
     if hide_explicit:
         from core.subsonic.library import _has_overrides, track_explicit_sql
         clean = f" AND NOT {track_explicit_sql('t', 'al', _has_overrides(conn))}"
+    return owned, clean
+
+
+def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
+    """owned tracks in the caller's library scope, grouped into channels.
+    ``hide_explicit``: the profile hides explicit music"""
+    owned, clean = owned_where(conn, hide_explicit)
     # every read here comes back as one json row (#2816): row by row, each
     # row waited for the GIL behind the downloads' busy threads
     from database.packed_rows import packed_rows
@@ -199,7 +206,7 @@ def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
         chunk = wanted[start:start + 500]
         rows = packed_rows(conn, f"""
             SELECT t.id, t.title, COALESCE(ar.name, ''), t.duration, t.album_id, t.mood,
-                   al.title, al.genres, ar.genres
+                   al.title, al.genres
             FROM lib2_tracks t
             JOIN lib2_albums al ON al.id = t.album_id
             LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
@@ -208,7 +215,7 @@ def read(conn, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
         for r in rows:
             seconds = int(r[3] / 1000) if r[3] else 0
             if season is not None and season.is_holiday(
-                    {"title": r[1], "album": r[6], "artist": r[2], "genres": [r[7], r[8], r[5]]}):
+                    {"title": r[1], "album": r[6], "artist": r[2], "genres": [r[7], r[5]]}):
                 continue
             if seconds >= 60:
                 tracks_by_album.setdefault(r[4], []).append([r[0], r[1] or "", r[2], seconds, r[4]])

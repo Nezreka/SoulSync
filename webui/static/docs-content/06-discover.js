@@ -272,7 +272,7 @@ Both can be synced to your media server with live progress tracking.
 Christmas songs usually carry everyday genres (pop, soul, jazz), so they used to turn up in genre mixes and daily mixes all year. SoulSync now knows which songs are holiday music and keeps them to their season.
 
 **What counts as holiday music**
-- a holiday genre or mood from your metadata sources: Christmas, Holiday, Xmas, Navidad, Hanukkah. A genre that only names someone (Billie Holiday) or is the song's own title doesn't count, and an artist's genres only count when holiday music is their main genre
+- a holiday genre or mood on the song or its album: Christmas, Holiday, Xmas, Navidad, Hanukkah. A genre that only names someone (Billie Holiday) or is the song's own title doesn't count. The artist's genres never count: many services tag Mariah Carey or Weezer as Holiday for one Christmas record. For an artist who only makes holiday music, set the artist to On
 - a holiday phrase in the track or album title: Jingle Bells, Silent Night, Feliz Navidad, Noël, Hanukkah, "A Charlie Brown Christmas" and so on. The bare word Holiday never counts (Madonna's and Green Day's Holiday stay everyday songs), and neither does an artist's name: Billie Holiday, Noel Gallagher or someone called Christmas
 - what you set yourself: an artist, album or track has a **Holiday music** picker (Automatic, On, Off) in its settings or edit form. Your choice wins, a track over its album over its artist, and a rescan or a retag never undoes it
 

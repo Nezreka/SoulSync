@@ -218,7 +218,7 @@ Automations can be organized into named **groups** (e.g. "Nightly Operations", "
 | **Clean Search History** | Remove old Soulseek searches (keeps the 50 most recent) |
 | **Clean Completed Downloads** | Clear completed downloads and empty directories from the input folder |
 | **Full Cleanup** | Quarantine, download queue, import folder, and search history in one sweep |
-| **Backup Database** | Create a timestamped, verified backup of the music database, and of the player and audiobook databases with it (the newest ones kept, as many as Settings > System > Backups says: five unless changed) |
+| **Backup Database** | Create a timestamped, verified backup of the music database, and of the player, audiobook and games databases and the in-game saves with it (the newest ones kept, as many as Settings > System > Backups says: five unless changed) |
 
 ## Utility
 
@@ -342,7 +342,7 @@ SoulSync ships with built-in **system automations** that handle routine maintena
 | Auto-Scan Audiobook Authors | Every 24 hours |
 | Auto-Scan Audiobook Library | Every 24 hours |
 | Empty Audiobook Recycle Bin | Every 24 hours |
-| Auto-Scan After Downloads | On batch complete |
+| Auto-Scan After Downloads | On batch complete, and once after files were moved |
 | Auto-Update Database After Scan | On library scan completed |
 | Auto-Update Database (Hourly) | Every hour |
 | Refresh Beatport Cache | Every 24 hours |

@@ -62,6 +62,8 @@ declare global {
     SOULSYNC_BOOT_PROFILE?: SoulSyncNavProfile | null;
     /** the sides off for the whole server when the page was served (#2783) */
     SOULSYNC_SIDES_OFF?: string[];
+    /** SOULSYNC_MUSIC_ONLY is set on the server: no switch here changes it (#2973) */
+    SOULSYNC_MUSIC_ONLY?: boolean;
     /** static/profile-nav.js: the sidebar's permission rule and the landing page (#2154, #2156) */
     SoulSyncProfileNav?: {
       MUSIC_LANDING: string[];
