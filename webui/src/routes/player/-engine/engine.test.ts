@@ -337,6 +337,32 @@ describe('converted video', () => {
     expect(t.engine.getState().position).toBe(1261);
   });
 
+  it('a skip counts from the spot that was asked for, not from the keyframe before it', async () => {
+    const t = setup({ playable: () => converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    // keyframes every twelve seconds
+    const { deps } = t.engine as unknown as { deps: EngineDeps };
+    deps.transcodeStart = async (_url, at) => {
+      const key = Math.floor(at / 12) * 12;
+      return { start: key, seek: key };
+    };
+    const el = t.media.video!;
+    el.tick(1198);
+    t.engine.skip(10);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7&t=1200.00');
+    el.tick(0.5); // asked for 1208, it began at 1200: ten more from there is 1200 again
+    t.engine.skip(10);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7&t=1212.00');
+    el.tick(8); // past the asked 1218: its own clock counts again
+    t.engine.skip(10);
+    expect(t.engine.getState().position).toBe(1230);
+  });
+
   it('back to what has arrived before the restart: it stays with the stream it has', async () => {
     const t = setup({ playable: () => converted });
     t.engine.playItems([movie('1')]);

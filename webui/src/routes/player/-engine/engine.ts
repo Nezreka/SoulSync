@@ -422,6 +422,8 @@ export interface PlayOptions {
 const SAVE_EVERY_MS = 10_000;
 /** how long a seek past a converted stream's buffer waits for the next one */
 const RESTART_SETTLE_MS = 350;
+/** keyframes further apart than this are rare (seconds) */
+const KEYFRAME_GAP = 15;
 
 function itemKey(item: PlayItem) {
   return `${item.type}:${item.id}`;
@@ -859,6 +861,7 @@ export class PlayerEngine {
         // one started a transcode on the server; only the settled one does now
         const play = !el.paused;
         this.awaited = true;
+        this.asked = target;
         this.pendingRestart = setTimeout(() => {
           this.pendingRestart = null;
           void this.loadPart(0, target, play);
@@ -874,7 +877,12 @@ export class PlayerEngine {
   }
 
   skip(delta: number) {
-    this.seek(this.state.position + delta);
+    const at = this.state.position;
+    // a copied picture begins at the keyframe before the asked spot, up to ten
+    // seconds early: counted from there, the next skip of ten went nowhere
+    const { asked } = this;
+    const from = asked !== null && asked > at && asked - at <= KEYFRAME_GAP ? asked : at;
+    this.seek(from + delta);
   }
 
   /**
@@ -1165,6 +1173,8 @@ export class PlayerEngine {
    * isn't the film's any more: it took the place back, and a second skip was lost
    */
   private awaited = false;
+  /** the spot the converted stream was last asked for */
+  private asked: number | null = null;
 
   /** a newer seek, another item or stop: the restart that was on its way isn't wanted */
   private dropRestart() {
@@ -1172,6 +1182,7 @@ export class PlayerEngine {
     this.pendingRestart = null;
     if (this.awaited) this.partSeq++;
     this.awaited = false;
+    this.asked = null;
   }
 
   /** the delay saved for this subtitle file, when the server has one */
