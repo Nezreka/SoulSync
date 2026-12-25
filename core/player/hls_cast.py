@@ -1097,6 +1097,8 @@ def plan_signature(
         # the volume, for one that isn't the file's own: everything stored
         # before there was one keeps its name
         *((("gain", plan.gain),) if getattr(plan, "gain", volume.FULL) != volume.FULL else ()),
+        *((("eq", plan.eq),) if getattr(plan, "eq", ()) else ()),
+        *((("level", plan.level),) if getattr(plan, "level", 0.0) else ()),
         # a copied HEVC picture that stays HEVC where copying stops
         *((("then", plan.instead.out_codec, plan.instead.keep_hdr, plan.instead.height, plan.instead.cap),)
           if getattr(plan, "instead", None) is not None else ()),

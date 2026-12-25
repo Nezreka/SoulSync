@@ -274,6 +274,79 @@ def test_a_songs_last_moment_is_no_segment_of_its_own(route, monkeypatch):
     assert client.get(_hls(address, 70)).status_code == 404
 
 
+# ── its equalizer and an even loudness, made here too ───────────────────
+
+@pytest.mark.parametrize("sent, curve", [
+    ("6,4,0,0,0", (6.0, 4.0, 0.0, 0.0, 0.0)), ("-2.5, 0,1,0,20", (-2.5, 0.0, 1.0, 0.0, 12.0)),
+    ("0,0,0,0,0", ()), ("6,4", ()), ("a,b,c,d,e", ()), ("nan,0,0,0,1", ()), ("", ()), (None, ()),
+])
+def test_a_curve_is_five_bands_and_nonsense_is_flat(sent, curve):
+    assert volume.curve(sent) == curve
+
+
+def test_a_boost_takes_the_rest_down_so_nothing_goes_over():
+    """like the web player's equalizer: the most a band goes up, everything goes down first"""
+    made = volume.filters(100, eq=(6.0, 0.0, 0.0, 0.0, -3.0))
+    assert made[0] == "volume=-6.0dB"
+    assert [m.split(":")[0] for m in made[1:]] == ["equalizer=f=60", "equalizer=f=14000"]
+    assert volume.filters(100, eq=(-4.0, 0, 0, 0, 0))[0].startswith("equalizer=f=60:")
+    # its level comes after its curve, and only what goes up is held back
+    assert volume.filters(100, level=-7.25) == ["volume=-7.25dB"]
+    assert [m.partition("=")[0] for m in volume.filters(50, level=3.0)] == ["volume", "volume", "alimiter"]
+
+
+def test_a_stored_song_is_never_served_with_another_curve_or_level(monkeypatch):
+    monkeypatch.setattr(H, "_ffmpeg_build_id", lambda ff: "ffmpeg 8")
+
+    def sig(**kw):
+        return H.plan_signature("/x.flac", T.sound_plan(100, 200.0, **kw), None, False, "ffmpeg")
+    assert len({sig(), sig(eq=(6.0, 0, 0, 0, 0)), sig(eq=(5.0, 0, 0, 0, 0)), sig(level=-3.0), sig(level=-4.0)}) == 5
+
+
+def _song(client, query):
+    address = client.get("/api/player/playable/track/5").get_json()["stream_transcode_url"]
+    base, _, signed = address.partition("?")
+    text = client.get(f"{base}/index.m3u8?{signed}&{query}").get_data(as_text=True)
+    return base, [ln for ln in text.splitlines() if ln.startswith("seg/")]
+
+
+def test_only_a_song_is_offered_a_curve_and_an_even_loudness(route, monkeypatch):
+    client, *_ = route
+    song = client.get("/api/player/playable/track/5").get_json()
+    assert song["eq_bands"] == [60, 230, 910, 3600, 14000] and song["levels"] is True
+    for other in ("movie/5", "audiobook/5?part=2"):
+        body = client.get(f"/api/player/playable/{other}").get_json()
+        assert "eq_bands" not in body and "levels" not in body
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: None)
+    assert "eq_bands" not in client.get("/api/player/playable/track/5").get_json()
+
+
+def test_every_piece_of_a_song_has_the_curve_and_the_same_level(route, monkeypatch):
+    client, _, made, _ = route
+    loud = {"track_gain": -8.0, "track_peak": 1.0, "reference_lufs": -18.0}
+    monkeypatch.setattr(PS, "_track_loudness", lambda *a, **k: loud)
+    monkeypatch.setattr(PS, "_level_settings", lambda pid: {"mode": "smart", "target": -16.0, "preamp": 0.0,
+                                                           "prevent_clipping": True})
+    base, segments = _song(client, "eq=6,4,0,0,0&level=1")
+    assert all("level_db=-6.0" in s and "level=1" not in s for s in segments)
+    # measured again in the middle of the song: this play keeps its level
+    loud["track_gain"] = 2.0
+    assert client.get(f"{base}/{segments[4]}").status_code == 200
+    plan = made[-1]["plan"]
+    assert (plan.eq, plan.level, plan.gain) == ((6.0, 4.0, 0.0, 0.0, 0.0), -6.0, 100)
+    # another curve is another conversion
+    assert client.get(f"{base}/{segments[4].replace('eq=6', 'eq=5')}").status_code == 200
+    assert made[-1]["session_key"] != made[-2]["session_key"]
+
+
+def test_a_film_and_a_book_have_no_curve(route):
+    client, _, made, _ = route
+    address = client.get("/api/player/playable/movie/5").get_json()["stream_transcode_url"]
+    base, _, signed = address.partition("?")
+    assert client.get(f"{base}/seg/0.ts?{signed}&eq=6,4,0,0,0&level_db=5").status_code == 200
+    assert (made[-1]["plan"].eq, made[-1]["plan"].level) == ((), 0.0)
+
+
 # ── songs have their own room ───────────────────────────────────────────
 
 class _Proc:
@@ -440,3 +513,18 @@ def test_a_seek_into_a_song_starts_where_it_should(tmp_path, monkeypatch):
     first = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "packet=pts_time", "-of", "csv=p=0",
                             "-read_intervals", "%+#1", str(out)], capture_output=True, timeout=60).stdout.decode()
     assert float(first.split()[0].strip(",")) == pytest.approx(24.0, abs=0.1)
+
+
+@real
+def test_a_curve_really_lifts_the_bass_against_the_rest(tmp_path, monkeypatch):
+    """bass boost: 60 Hz stays where it was, 5 kHz goes 6 dB down, and
+    nothing goes over full scale"""
+    for hz, change in ((60, 0.0), (5000, -6.0)):
+        src = tmp_path / f"{hz}.flac"
+        _ff("-f", "lavfi", "-i", f"sine=frequency={hz}:duration=8:sample_rate=48000", "-af", "volume=15dB", src)
+        out = tmp_path / f"{hz}.ts"
+        cmd = ["-i", src, *T.sound_args(T.sound_plan(100, 8.0, eq=(6.0, 0, 0, 0, 0))), "-vn", out]
+        _ff(*cmd)
+        own, made = _loud(src), _loud(out)
+        assert made[0] - own[0] == pytest.approx(change, abs=0.7), hz
+        assert made[1] <= 0.0

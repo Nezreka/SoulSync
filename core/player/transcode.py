@@ -112,6 +112,9 @@ class Plan:
     delay_ms: int = 0
     # the volume it's made at, percent of the file's own (core/player/volume)
     gain: int = volume.FULL
+    # a song's equalizer (dB for each of volume.EQ_BANDS) and even loudness (dB)
+    eq: tuple = ()
+    level: float = 0.0
     # False: a song or a book. there's only sound to make, whatever cover
     # picture the file carries. seconds: how long the player was told it is
     picture: bool = True
@@ -410,11 +413,17 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
                 out_channels=out_channels)
 
 
-def sound_plan(gain: int = volume.FULL, seconds: Optional[float] = None) -> Plan:
-    """a song or a book at a volume: stereo AAC, and no picture"""
+def sound_plan(gain: int = volume.FULL, seconds: Optional[float] = None, *,
+               eq: tuple = (), level: float = 0.0) -> Plan:
+    """a song or a book at a volume, a song with its equalizer and at an even
+    loudness: stereo AAC, and no picture"""
     gain = volume.clamp(gain)
-    return Plan(True, False, [f"sound at {gain}% volume"] if gain != volume.FULL else [],
-                gain=gain, picture=False, seconds=seconds)
+    reasons = [f"sound at {gain}% volume"] if gain != volume.FULL else []
+    if eq:
+        reasons.append("equalizer")
+    if level:
+        reasons.append(f"loudness {level:+g} dB")
+    return Plan(True, False, reasons, gain=gain, eq=tuple(eq), level=level, picture=False, seconds=seconds)
 
 
 # ── the encoder: the GPU's when it works, else the CPU's ────────────────
@@ -619,7 +628,7 @@ def sound_args(p: Plan, fill: float = 0.0) -> List[str]:
     elif p.delay_ms < 0:
         # earlier: the first part of the sound cut off
         chain.append(f"atrim=start={-p.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS")
-    chain += volume.filters(p.gain)
+    chain += volume.filters(p.gain, p.eq, p.level)
     if _own_level(p):
         # a song at 96 or 192 kHz too: aac decoders in tv boxes stop at 48
         chain.append("aformat=channel_layouts=mono|stereo" + ("" if p.picture else ":sample_rates=44100|48000"))
