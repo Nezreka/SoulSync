@@ -2911,20 +2911,30 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     logger.debug("tracklist pending flag failed (%s): %s", album_id, e)
                 from core.library2.completeness import load_album_catalogue
                 from core.library2.mirror_outbox import drain_since, queue_mark
-                # the landed tracks queue a member's wish for their wishlist
-                # (review 5 R5-B-1): deliver it now, not at the hourly reconcile
+                # the landed tracks queue the wish for them (review 5 R5-B-1):
+                # deliver it now, not at the hourly reconcile
                 try:
                     mark = queue_mark(worker_conn)
                 except Exception as e:  # noqa: BLE001 - no outbox: nothing to deliver
                     logger.debug("tracklist resolve outbox mark failed (%s): %s", album_id, e)
                     mark = None
-                # the tracklist lands (and the polling page shows it) before
-                # the slow all-services enrichment runs
+
+                def _deliver() -> None:
+                    if mark is None:
+                        return
+                    try:
+                        drain_since(database, mark)
+                    except Exception as e:  # noqa: BLE001 - the rows stay queued
+                        logger.debug("tracklist wishes not delivered (%s): %s", album_id, e)
+
+                # the tracklist lands (and the polling page shows it, and the
+                # wishlist gets its songs) before the slow all-services
+                # enrichment runs
                 resolved = load_album_catalogue(
                     database, config_manager, worker_conn, album_id,
                     services=(configured_match_services_getter()
                               if configured_match_services_getter else None),
-                    tracklist_first=True)
+                    tracklist_first=True, on_tracklist=_deliver)
                 if not resolved:
                     # Nothing came back. Leaving the row 'pending' would make
                     # the client poll forever for a tracklist no provider has.
@@ -2932,8 +2942,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         "UPDATE lib2_albums SET tracklist_status='failed' "
                         "WHERE id=? AND tracklist_status='pending'", (album_id,))
                     worker_conn.commit()
-                elif mark is not None:
-                    drain_since(database, mark)
+                else:
+                    _deliver()
             except Exception as e:  # noqa: BLE001
                 logger.debug("background tracklist resolve failed (%s): %s", album_id, e)
             finally:
@@ -4475,6 +4485,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             # provider tracklist into real, monitorable track rows — otherwise
             # there is nothing to mirror into the wishlist (Lidarr: monitoring
             # an unowned album makes its tracks "wanted").
+            fetch_tracks = False
             if entity == "albums" and monitored:
                 has_tracks = conn.execute(
                     "SELECT 1 FROM lib2_tracks WHERE album_id=? LIMIT 1", (eid,)
@@ -4492,8 +4503,10 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     #
                     # The monitor flag below is written immediately, which is
                     # what the user asked for; the tracks appear when the walk
-                    # lands and the client's existing poll picks them up.
-                    _schedule_tracklist_resolve(eid)
+                    # lands and the client's existing poll picks them up. It
+                    # starts once the flag is saved: the landing tracks look
+                    # for that flag to know they belong on the wishlist.
+                    fetch_tracks = True
             marks = ",".join("?" for _ in entity_ids)
             if not conn.execute(f"SELECT 1 FROM {table} WHERE id IN ({marks})",
                                 entity_ids).fetchone():
@@ -4564,6 +4577,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     user_initiated=True,
                 )
             conn.commit()
+            if fetch_tracks:
+                _schedule_tracklist_resolve(eid)
             mirrored = mirror_pending = 0
             if outbox_ids:
                 drain_mirror_outbox(db, ids=outbox_ids)
