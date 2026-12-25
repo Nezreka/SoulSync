@@ -154,16 +154,19 @@ def _still_there(folder: str) -> str:
 
 def plan_folder_scan(conn, server_source: str, since_utc: str,
                      locations: Sequence[str], roots=None,
-                     also: Iterable[str] = ()) -> Optional[List[str]]:
+                     also: Iterable[str] = (), max_folders: Optional[int] = None) -> Optional[List[str]]:
     """The server folders to scan for what changed since ``since_utc``, or None
     when a whole-library scan is the safe answer: nothing changed, too much
     changed, a folder no learned root covers, or one outside every library
     folder the server has. Never a partial list: a folder left out would be a
     new album that never shows up. ``also`` are changed folders the catalogue
-    doesn't name any more, like the one a file moved away from."""
-    folders = changed_folders(conn, since_utc)
+    doesn't name any more, like the one a file moved away from. ``max_folders``:
+    a server whose whole-library scan costs hours takes far more folders."""
+    if max_folders is None:
+        max_folders = MAX_FOLDERS
+    folders = changed_folders(conn, since_utc, limit=max_folders + 1)
     folders += [folder for folder in dict.fromkeys(_still_there(f) for f in also) if folder not in folders]
-    if not folders or len(folders) > MAX_FOLDERS:
+    if not folders or len(folders) > max_folders:
         return None
     # nothing learned (a new install, or the server sees SoulSync's own paths):
     # the folders are tried as they are, and only pass when the server's own

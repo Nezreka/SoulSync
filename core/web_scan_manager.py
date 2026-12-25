@@ -135,22 +135,43 @@ class WebScanManager:
 
             self._pending_downloads_only = (self._pending_downloads_only if self._timer
                                             else True) and downloads_only
+            now = time.time()
+            wait = self.delay
+            gap = self._min_gap_seconds() if self._pending_downloads_only else 0
+            last_end = getattr(self, '_last_scan_end', None)
+            if gap and last_end:
+                wait = max(wait, int(last_end + gap - now))
+            due = getattr(self, '_timer_due', None)
+            if self._timer and gap and due and due - now >= self.delay:
+                # already waiting out the gap: this request goes in with it
+                # (resetting it would put the scan off with every download)
+                logger.info(f"Web scan already due in {int(due - now)}s ({reason})")
+                return {
+                    "status": "scheduled",
+                    "message": f"Scan scheduled to start in {int(due - now)} seconds",
+                    "delay_seconds": int(due - now),
+                    "reason": reason
+                }
             # Cancel any existing timer and start a new one
             if self._timer:
                 self._timer.cancel()
                 logger.debug(f"Resetting web scan timer ({reason})")
-            else:
-                logger.info(f"Web scan queued - will execute in {self.delay}s ({reason})")
+            if wait > self.delay:
+                logger.info(f"Web scan queued - will execute in {wait}s, the least time "
+                            f"between scans ({reason})")
+            elif not due:
+                logger.info(f"Web scan queued - will execute in {wait}s ({reason})")
 
             # Start the debounce timer
-            self._timer = threading.Timer(self.delay, self._execute_scan)
+            self._timer = threading.Timer(wait, self._execute_scan)
             self._timer.daemon = True
+            self._timer_due = now + wait
             self._timer.start()
 
             return {
                 "status": "scheduled",
-                "message": f"Scan scheduled to start in {self.delay} seconds",
-                "delay_seconds": self.delay,
+                "message": f"Scan scheduled to start in {wait} seconds",
+                "delay_seconds": wait,
                 "reason": reason
             }
 
@@ -220,8 +241,9 @@ class WebScanManager:
             downloads_only = self._pending_downloads_only
             self._pending_downloads_only = True
             left_folders, self._left_folders = self._left_folders, set()
-            since = self._last_trigger_utc
+            since = self._last_trigger_utc or self._saved_trigger_utc()
             self._timer = None
+            self._timer_due = None
             self._scan_start_time = time.time()
             self._scan_progress = {"status": "starting", "message": "Initializing scan"}
             self._last_scan_result = None
@@ -266,9 +288,13 @@ class WebScanManager:
                     "outcome": None,
                     "state_readable": False,
                 }
+            if not since and isinstance(self._scan_baseline, dict):
+                # nothing kept yet: the server's own last scan says from when
+                since = self._catalogue_time(self._scan_baseline.get("last_scan"))
             folders = (self._folder_scan_plan(media_client, server_type, since, left_folders)
                        if downloads_only and since else None)
             self._last_trigger_utc = self._utc_now(margin_seconds=120)
+            self._save_trigger_utc(self._last_trigger_utc)
             success = False
             if folders:
                 success = media_client.trigger_folder_scan(folders)
@@ -313,7 +339,59 @@ class WebScanManager:
         with self._lock:
             self._last_trigger_utc = since
             self._left_folders |= left_folders
+        self._save_trigger_utc(since)
         self._reset_scan_state()
+
+    # when the last scan was triggered, kept across restarts: without it the
+    # first scan after every restart covered the whole library (hours on a
+    # large navidrome library), as nothing said which folders had changed
+    TRIGGER_KEY = "web_scan_last_trigger_utc"
+
+    def _saved_trigger_utc(self) -> Optional[str]:
+        try:
+            from database.music_database import get_database
+            value = get_database().get_metadata(self.TRIGGER_KEY)
+        except Exception:  # noqa: BLE001 - unknown: the whole library, as before
+            return None
+        return str(value) if value else None
+
+    def _save_trigger_utc(self, value: Optional[str]) -> None:
+        try:
+            from database.music_database import get_database
+            get_database().set_metadata(self.TRIGGER_KEY, value or "")
+        except Exception as e:  # noqa: BLE001 - only the next restart scans more
+            logger.debug(f"Web scan: could not keep the last trigger time ({e})")
+
+    # the least time between the end of one scan and the start of the next
+    # that only finished downloads asked for: they wait and go in together.
+    # 0 (the default) keeps the plain 60 s debounce. a manual or scheduled
+    # scan never waits for it
+    MIN_GAP_KEY = "media_server.min_scan_interval_minutes"
+
+    @classmethod
+    def _min_gap_seconds(cls) -> int:
+        try:
+            from core.settings import config_manager
+            minutes = int(config_manager.get(cls.MIN_GAP_KEY, 0) or 0)
+        except Exception:  # noqa: BLE001 - unreadable: no wait
+            return 0
+        return max(0, min(minutes, 24 * 60)) * 60
+
+    @staticmethod
+    def _catalogue_time(iso: Optional[str], margin_seconds: int = 600) -> Optional[str]:
+        """a server's ISO 8601 stamp on the catalogue's clock, less a margin
+        for the two clocks; None when it can't be read"""
+        if not iso or not isinstance(iso, str):
+            return None
+        try:
+            from datetime import datetime, timedelta, timezone
+            when = datetime.fromisoformat(iso.strip().replace("Z", "+00:00"))
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            when = when.astimezone(timezone.utc) - timedelta(seconds=margin_seconds)
+        except (TypeError, ValueError):
+            return None
+        return when.strftime("%Y-%m-%d %H:%M:%S")
 
     @staticmethod
     def _utc_now(margin_seconds: int = 0) -> str:
@@ -324,7 +402,7 @@ class WebScanManager:
     def _folder_scan_plan(self, media_client, server_type, since, left_folders=()):
         """the folders, as the server sees them, that changed since the last
         scan; None means scan the whole library (see core.library2.scan_paths)"""
-        if server_type not in ("plex", "jellyfin") or not callable(
+        if server_type not in ("plex", "jellyfin", "navidrome") or not callable(
                 getattr(media_client, "trigger_folder_scan", None)):
             return None
         try:
@@ -344,8 +422,10 @@ class WebScanManager:
                     cached = (time.time(), scan_paths.learn_roots(
                         scan_paths.server_pairs(conn, server_type)))
                     self._roots_cache[server_type] = cached
+                limit = int(getattr(media_client, "folder_scan_limit", scan_paths.MAX_FOLDERS))
                 return scan_paths.plan_folder_scan(conn, server_type, since, locations,
-                                                   roots=cached[1] or None, also=left_folders)
+                                                   roots=cached[1] or None, also=left_folders,
+                                                   max_folders=limit)
         except Exception as e:  # noqa: BLE001 - any doubt scans the whole library
             logger.debug(f"folder scan plan failed, scanning everything: {e}")
             return None
@@ -701,6 +781,7 @@ class WebScanManager:
             self._scan_baseline = None
             self._seen_scanning = False
             self._long_scan_noted = False
+            self._last_scan_end = time.time()
             # Don't clear callbacks - they might be reused
 
     def shutdown(self):

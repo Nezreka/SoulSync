@@ -234,6 +234,11 @@ def manager(monkeypatch):
 
     monkeypatch.setattr(wsm.threading, "Timer", _Timer)
     mgr.client = client
+    # the last trigger time kept across restarts: in memory here
+    kept = {}
+    monkeypatch.setattr(mgr, "_saved_trigger_utc", lambda: kept.get("at"))
+    monkeypatch.setattr(mgr, "_save_trigger_utc", lambda value: kept.__setitem__("at", value))
+    mgr.kept = kept
 
     def run(scope):
         mgr.request_scan("test", scope=scope)
