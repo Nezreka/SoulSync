@@ -115,6 +115,10 @@ class QobuzClient(DownloadSourcePlugin):
     Provides search, matching, and download capabilities as a drop-in alternative to Soulseek/YouTube/Tidal.
     """
 
+    # where its session is kept. the login that only plays has its own
+    # (core/player/own_services.py)
+    SESSION_KEY = 'qobuz.session'
+
     def __init__(self, download_path: str = None):
         # Use Soulseek download path for consistency (post-processing expects files here)
         if download_path is None:
@@ -167,7 +171,7 @@ class QobuzClient(DownloadSourcePlugin):
         """Try to restore saved session from config."""
         from core.boot_phase import is_boot_phase
 
-        saved = config_manager.get('qobuz.session', {})
+        saved = config_manager.get(self.SESSION_KEY, {}) or {}
         app_id = saved.get('app_id', '')
         app_secret = saved.get('app_secret', '')
         user_auth_token = saved.get('user_auth_token', '')
@@ -208,7 +212,7 @@ class QobuzClient(DownloadSourcePlugin):
 
     def _save_session(self):
         """Persist session to config."""
-        config_manager.set('qobuz.session', {
+        config_manager.set(self.SESSION_KEY, {
             'app_id': self.app_id or '',
             'app_secret': self.app_secret or '',
             'user_auth_token': self.user_auth_token or '',
@@ -533,7 +537,7 @@ class QobuzClient(DownloadSourcePlugin):
         self._auth_error = None
         self.session.headers.pop('X-User-Auth-Token', None)
         self.session.headers.pop('X-App-Id', None)
-        config_manager.set('qobuz.session', {})
+        config_manager.set(self.SESSION_KEY, {})
         logger.info("Qobuz session cleared")
 
     def reload_credentials(self) -> None:
@@ -554,7 +558,7 @@ class QobuzClient(DownloadSourcePlugin):
         network — the caller has just authenticated, so the token is known
         good.
         """
-        saved = config_manager.get('qobuz.session', {}) or {}
+        saved = config_manager.get(self.SESSION_KEY, {}) or {}
         new_app_id = saved.get('app_id', '') or None
         new_app_secret = saved.get('app_secret', '') or None
         new_token = saved.get('user_auth_token', '') or None

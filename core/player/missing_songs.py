@@ -28,7 +28,7 @@ logger = get_logger("player.missing_songs")
 # look goes on by itself, so asking again finds it
 FULL_WAIT_S = 18.0
 # a login gets this much of it, youtube the rest
-OWN_WAIT_S = 7.0
+OWN_WAIT_S = 10.0
 _CLIP_URL_TTL_S = 5 * 60.0      # deezer signs its addresses, they don't live long
 _CLIP_URLS_MAX = 200
 

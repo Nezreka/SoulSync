@@ -743,7 +743,7 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             label="Share my connected accounts"
             htmlFor="security-share-connected-accounts"
             help="Off: someone who hasn't connected their own Spotify or Tidal is asked to, and never sees your playlists."
-            more="On: everyone can browse and import the playlists of the accounts connected to this server (Spotify, Tidal, Deezer, Qobuz, YouTube Music), liked songs included. Songs nobody here owns play for them from this server's Deezer login. Playlists already imported keep syncing either way."
+            more="On: everyone can browse and import the playlists of the accounts connected to this server (Spotify, Tidal, Deezer, Qobuz, YouTube Music), liked songs included. Songs nobody here owns play for them from this server's Qobuz, Tidal or Deezer login. Playlists already imported keep syncing either way."
           >
             <Switch
               id="security-share-connected-accounts"

@@ -99,8 +99,10 @@ class ConfigManager:
         'tidal.client_secret',
         'tidal_tokens',              # full dict (access/refresh tokens)
         'tidal_download.session',    # full dict (access/refresh/expiry)
+        'tidal_download.play_session',  # a second login, only for playing (#2994)
         # Qobuz
         'qobuz.session',             # full dict (app_id, app_secret, user_auth_token)
+        'qobuz.play_session',        # a second login, only for playing (#2994)
         # Media servers
         'plex.token',
         'jellyfin.api_key',
@@ -675,7 +677,7 @@ class ConfigManager:
                 # here starts at most one track every N minutes; a track only it
                 # has waits for it. Empty = no cooldowns (the default).
                 "cooldown_minutes": {},
-                # songs you don't own play from the server's own deezer login when it has one (#2994)
+                # songs you don't own play from the server's own qobuz, tidal or deezer login when it has one (#2994)
                 "play_from_own_login": True,
                 "stream_source": "youtube",  # Options: "youtube" (instant, default), "active" (use download source; falls back to youtube if soulseek), "deezer_preview" (30s deezer clip, youtube when there is none)
                 # Album-bundle (torrent / usenet single-source) poll tuning.

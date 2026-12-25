@@ -1,10 +1,12 @@
-"""songs you don't own play whole from the server's own deezer login (#2994):
-unscrambled as they play, only for who may use the login, and only while it's
-free. everything else plays from youtube as before."""
+"""songs you don't own play whole from the server's own login at deezer, qobuz
+or tidal (#2994): as they really are, only for who may use the login, and only while
+it's free. everything else plays from youtube as before."""
 
 from __future__ import annotations
 
 import threading
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from flask import Flask, Response, g
@@ -13,8 +15,8 @@ from api import player_missing as api
 from core.deezer_download_client import _CHUNK_SIZE as BLOCK
 from core.deezer_download_client import _get_blowfish_key
 from core.player import missing_songs as M
-from core.player import own_deezer as D
 from core.player import own_login as L
+from core.player import own_services as D
 from core.subsonic import on_the_fly as OTF
 from database.music_database import MusicDatabase
 from database.player_database import PlayerDatabase
@@ -73,11 +75,11 @@ class Cdn:
 
 
 class Engine:
-    def __init__(self):
-        self.records = []
+    def __init__(self, source="deezer"):
+        self.records, self.source = [], source
 
     def iter_records_for_source(self, source):
-        assert source == "deezer"
+        assert source == self.source
         return iter(self.records)
 
 
@@ -256,7 +258,7 @@ def test_a_login_that_is_downloading_is_left_alone(web):
 
 def test_a_login_only_for_playing_never_meets_a_download(web):
     client, world = web
-    world.config[D.PLAY_ARL] = "second"
+    world.config[D.DEEZER_ARL] = "second"
     world.login._engine.records = [{"state": "InProgress, Downloading"}]
     client.get(find(client)["url"])
     assert world.cdn.asked[-1][0].startswith("https://plays/") and world.login.tokens == 0
@@ -327,9 +329,10 @@ def test_a_login_in_trouble_is_no_trouble(web):
 
 
 def test_the_second_login_reads_its_own_token():
-    assert D.DeezerPlayClient.ARL_KEY == "deezer_download.play_arl"
     from core.settings import ConfigManager
-    assert D.PLAY_ARL in ConfigManager._SENSITIVE_PATHS
+    keys = (D.DeezerPlayClient.ARL_KEY, D.QobuzPlayClient.SESSION_KEY, D.TidalPlayClient.SESSION_KEY)
+    assert keys == ("deezer_download.play_arl", "qobuz.play_session", "tidal_download.play_session")
+    assert set(keys) <= set(ConfigManager._SENSITIVE_PATHS)      # kept encrypted, never sent out
 
 
 def test_the_second_login_is_checked_and_removed_by_itself(monkeypatch):
@@ -344,7 +347,7 @@ def test_the_second_login_is_checked_and_removed_by_itself(monkeypatch):
         def clear_secret(self, key):
             self[key] = ""
 
-    saved, tried = Saved({"deezer_download.arl": "first", D.PLAY_ARL: "second"}), []
+    saved, tried = Saved({"deezer_download.arl": "first", D.DEEZER_ARL: "second"}), []
 
     class Session(requests.Session):
         def post(self, _url, **_kw):
@@ -362,4 +365,256 @@ def test_the_second_login_is_checked_and_removed_by_itself(monkeypatch):
     client.post("/api/deezer-download/test", json={"arl": "new", "login": "play"})
     assert tried == ["first", "second", "new"]
     assert client.delete("/api/deezer-download/play-login").get_json() == {"success": True}
-    assert saved == {"deezer_download.arl": "first", D.PLAY_ARL: ""}
+    assert saved == {"deezer_download.arl": "first", D.DEEZER_ARL: ""}
+
+
+# ── qobuz and tidal ──
+
+SOUND = bytes(range(256)) * 700
+
+
+class Other:
+    """a signed in qobuz or tidal client, as far as playing needs one"""
+
+    def __init__(self, source, name="downloads"):
+        self.name, self.signed_in, self._engine, self.asked = name, True, Engine(source), []
+        self.tracks = [self.track(9, "Blue (Live)", 181), self.track(55, "Blue", 400), self.track(77, "Blue", 180)]
+        self.sample, self.formats, self.got, self.lost = False, {5, 6}, [], set()
+
+    @staticmethod
+    def track(number, title, seconds, artist="Joni"):
+        return SimpleNamespace(filename=f"{number}||{artist} - {title}", title=title, artist=artist,
+                               duration=seconds * 1000)
+
+    def is_authenticated(self):
+        return self.signed_in
+
+    async def search(self, _query):
+        return self.tracks, []
+
+    # qobuz
+    def _get_stream_url(self, track_id, format_id):
+        self.asked.append(format_id)
+        if format_id not in self.formats:
+            return None
+        return {"url": f"https://{self.name}/{track_id}/{format_id}/{len(self.asked)}", "sample": self.sample,
+                "duration": 180, "mime_type": "audio/mpeg" if format_id == 5 else "audio/flac"}
+
+    # tidal
+    def _get_hls_manifest(self, _track_id, quality):
+        self.asked.append(quality)
+        if self.sample:
+            return {"preview": True, "segment_uris": []}
+        return {"init_uri": "0", "segment_uris": [str(n) for n in range(1, 8)], "quality": quality}
+
+    def _download_segment_with_retry(self, uri):
+        self.got.append(uri)
+        if uri in self.lost:
+            raise OSError("gone")
+        return SOUND[int(uri) * 20_000:(int(uri) + 1) * 20_000 if uri != "7" else None]
+
+    def _demux_flac(self, whole, out):
+        Path(out).write_bytes(b"fLaC" + Path(whole).read_bytes())
+
+
+@pytest.fixture
+def qobuz(web):
+    client, world = web
+    world.cdn.data, world.login = SOUND, Other("qobuz")
+    world.play_login = Other("qobuz", "plays")
+    world.songs = D.QobuzSongs(world.config, lambda: world.login, play_client=lambda: world.play_login)
+    world.logins._services = [world.songs]
+    return client, world
+
+
+@pytest.fixture
+def tidal(web, tmp_path, monkeypatch):
+    client, world = web
+    world.login, world.play_login = Other("tidal"), Other("tidal", "plays")
+    world.folder = tmp_path / "soulsync-playing-1"
+    monkeypatch.setattr("core.downloads.mp4_remux.remux_to_plain_mp4", lambda *_a: True)
+    world.songs = D.TidalSongs(world.config, lambda: world.login, lambda path: Response(Path(path).read_bytes()),
+                               play_client=lambda: world.play_login, folder=str(world.folder))
+    world.logins._services = [world.songs]
+    return client, world
+
+
+def test_qobuz_plays_the_song_as_it_is(qobuz):
+    client, world = qobuz
+    got = find(client)
+    assert (got["key"], got["service"], got["mime"], got["seconds"]) == ("q77", "Qobuz", "audio/flac", 180)
+    assert client.get(got["url"]).data == SOUND and world.login.asked == [6]    # cd quality, one address
+    part = client.get(got["url"], headers={"Range": "bytes=70001-90000"})
+    assert part.status_code == 206 and part.data == SOUND[70001:90001] and world.youtube == []
+
+
+def test_qobuz_without_a_plan_leaves_it_to_youtube_and_is_left_alone(qobuz, monkeypatch):
+    client, world = qobuz
+    clock = [1000.0]
+    monkeypatch.setattr(D.time, "monotonic", lambda: clock[0])
+    world.login.sample = True           # 30 seconds is all it gives
+    assert [find(client)["key"][0] for _ in range(5)] == ["s"] * 5
+    assert len(world.login.asked) == 3
+    world.login.sample = False
+    assert find(client)["key"][0] == "s"
+    clock[0] += 3601
+    assert find(client)["key"] == "q77"
+
+
+def test_qobuz_gives_mp3_where_flac_wont_do(qobuz):
+    client, world = qobuz
+    world.login.formats = {5}           # this song has nothing better
+    assert find(client)["mime"] == "audio/mpeg" and world.login.asked == [6, 5]
+    client.set_cookie("ss_flac", "mp4")
+    world.login.asked.clear()
+    assert find(client)["mime"] == "audio/mpeg" and world.login.asked == [5]
+
+
+def test_tidal_puts_a_song_together_before_its_turn(tidal):
+    client, world = tidal
+    got = find(client)
+    assert (got["key"], got["service"], got["mime"]) == ("t77", "Tidal", "audio/flac")
+    world.songs._files[("77", False)].result(10)
+    assert sorted(world.login.got) == list("01234567")
+    assert client.get(got["url"]).data == b"fLaC" + SOUND
+    assert len(world.login.got) == 8 and world.login.asked == ["lossless"]
+    assert [f.name for f in world.folder.iterdir()] == ["77.flac"]      # and nothing half done
+
+
+def test_tidal_gives_a_small_file_where_flac_wont_do(tidal):
+    client, world = tidal
+    client.set_cookie("ss_flac", "mp4")
+    got = find(client)
+    assert got["mime"] == "audio/mp4" and world.login.asked == ["high"]
+    assert client.get(got["url"]).data == SOUND
+
+
+def test_a_piece_of_a_tidal_song_that_didnt_come(tidal):
+    client, world = tidal
+    world.login.lost = {"3"}
+    url = find(client)["url"]
+    with pytest.raises(OSError):
+        world.songs._files[("77", False)].result(10)
+    world.login.lost = set()
+    assert client.get(url).data == b"fLaC" + SOUND      # asked for once more
+    world.login.lost, world.songs._known = {"3"}, {}
+    assert client.get(url).status_code == 404 and not [f for f in world.folder.iterdir() if f.is_dir()]
+
+
+def test_a_tidal_song_that_cant_be_served_says_so(tidal):
+    client, world = tidal
+    url = find(client)["url"]
+    world.songs._serve_file = lambda _p: ({"error": "couldn't convert it"}, 503)
+    answer = client.get(url)
+    assert (answer.status_code, answer.get_json()) == (503, {"error": "couldn't convert it"})
+    assert world.logins._playing == {}      # it isn't playing for anybody
+
+
+def test_tidal_with_only_a_sample_leaves_it_to_youtube(tidal):
+    client, world = tidal
+    world.login.sample = True
+    assert find(client)["key"][0] == "s" and world.login.asked == ["lossless"] and world.login.got == []
+
+
+def test_only_the_last_tidal_songs_are_kept(tidal, monkeypatch):
+    client, world = tidal
+    ended, other = world.folder.parent / "soulsync-playing-2", world.folder.parent / "soulsync-playing-3"
+    for folder in (ended, other):
+        folder.mkdir()
+        (folder / "5.flac").write_bytes(b"x")
+    long_ago = 1_000_000_000
+    D.os.utime(ended, (long_ago, long_ago))
+    monkeypatch.setattr(D.TidalSongs, "_FILES", 2)
+    urls = []
+    for number in range(100, 105):
+        world.login.tracks = [Other.track(number, "Blue", 180)]
+        urls.append(find(client)["url"])
+        world.songs._files[(str(number), False)].result(10)
+        D.os.utime(world.folder / f"{number}.flac", (long_ago + number, long_ago + number))
+    assert {f.name for f in world.folder.iterdir()} == {"102.flac", "103.flac", "104.flac"}
+    assert not ended.exists() and other.exists()        # that one may still be running
+    assert client.get(urls[0]).data == b"fLaC" + SOUND  # an old one is fetched again
+
+
+def test_the_first_service_that_can_plays_it(web):
+    client, world = web
+    first, second = Other("qobuz"), Other("tidal")
+    world.logins._services = [D.QobuzSongs(world.config, lambda: first),
+                              D.TidalSongs(world.config, lambda: second, lambda _p: None), world.songs]
+    first.signed_in = False
+    second._engine.records = [{"state": "InProgress, Downloading"}]
+    assert find(client)["key"] == "d77" and world.youtube == []
+
+
+def test_a_second_login_that_had_a_bad_moment_is_tried_again(qobuz, monkeypatch):
+    client, world = qobuz
+    clock, made, lets_in = [1000.0], [], [False]
+    monkeypatch.setattr(D.time, "monotonic", lambda: clock[0])
+
+    def sign_in():      # as the real one: it asks once, when it's made
+        made.append(Other("qobuz", "plays"))
+        made[-1].signed_in = lets_in[0]
+        return made[-1]
+
+    world.songs._make = sign_in
+    world.config[D.QOBUZ_SESSION] = {"user_auth_token": "a"}
+    client.get(find(client)["url"])
+    assert world.cdn.asked[-1][0].startswith("https://downloads/") and len(made) == 1
+    lets_in[0], world.songs._known = True, {}
+    find(client)
+    assert len(made) == 1                   # not at every song
+    clock[0] += 601
+    world.songs._known = {}
+    client.get(find(client)["url"])
+    assert world.cdn.asked[-1][0].startswith("https://plays/")
+    world.config[D.QOBUZ_SESSION] = {"user_auth_token": "b"}    # another account
+    before = len(made)
+    find(client)
+    assert len(made) == before + 1
+
+
+def test_the_other_second_logins_have_their_own_sign_in(monkeypatch):
+    from api import source_playlists as routes
+    calls = []
+
+    class Client:
+        user_info = {"display_name": "Play", "credential": {"label": "Studio"}}
+
+        def __init__(self, name="play"):
+            self.name = name
+
+        def __getattr__(self, what):
+            def call(*_args):
+                calls.append((self.name, what))
+                return {"start_device_auth": {"user_code": "AB"}, "is_authenticated": True,
+                        "check_device_auth": {"status": "pending"}}.get(what, {"status": "success"})
+            return call
+
+    monkeypatch.setattr(D, "QobuzPlayClient", Client)
+    monkeypatch.setattr(D, "TidalPlayClient", Client)
+    monkeypatch.setattr(routes, "_get_tidal_download_client", lambda: Client("downloads"))
+    monkeypatch.setattr(routes, "download_orchestrator", SimpleNamespace(client=lambda _n: Client("downloads")))
+    monkeypatch.setattr(routes, "_sync_qobuz_credentials_to_worker", lambda: None)
+    monkeypatch.setattr(routes, "_tidal_play", {})
+    saved = Config({D.TIDAL_SESSION: {"refresh_token": "x"}})
+    saved.set = saved.__setitem__
+    monkeypatch.setattr(routes, "config_manager", saved)
+    who = {"admin": True}
+    app = Flask(__name__)
+    app.register_blueprint(routes.bp)
+    app.before_request(lambda: setattr(g, "is_admin", who["admin"]) or setattr(g, "profile_id", 1))
+    client = app.test_client()
+    for name, more, body in (("downloads", "", {}), ("play", "?login=play", {"login": "play"})):
+        calls.clear()
+        assert client.post("/api/qobuz/auth/login", json={"email": "a", "password": "b", **body}).status_code == 200
+        assert client.post("/api/qobuz/auth/token", json={"token": "t", **body}).status_code == 200
+        assert client.get(f"/api/qobuz/auth/status{more}").get_json()["user"]["subscription"] == "Studio"
+        assert client.post("/api/qobuz/auth/logout", json=body).status_code == 200
+        assert client.post("/api/tidal/download/auth/start", json=body).get_json()["user_code"] == "AB"
+        assert client.get(f"/api/tidal/download/auth/check{more}").get_json() == {"status": "pending"}
+        assert client.get(f"/api/tidal/download/auth/status{more}").get_json() == {"authenticated": True}
+        assert {who for who, _what in calls} == {name} and len(calls) == 7
+    assert client.delete("/api/tidal/download/play-login").get_json() == {"success": True}
+    assert saved[D.TIDAL_SESSION] == {} and routes._tidal_play == {}
+    who["admin"] = False
+    assert client.delete("/api/tidal/download/play-login").status_code == 403

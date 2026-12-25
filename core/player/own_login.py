@@ -28,6 +28,7 @@ class OwnLogins:
     def __init__(self, services: List[Any]):
         self._services = services
         self._playing: Dict[str, Tuple[Hashable, float]] = {}   # letter -> (who, until)
+        self._lengths: Dict[str, int] = {}                      # key -> seconds
         self._lock = threading.Lock()
 
     def _taken(self, letter: str, who: Hashable) -> bool:
@@ -50,12 +51,14 @@ class OwnLogins:
                 logger.exception("couldn't ask %s for a song", service.name)
                 continue
             if got:
-                return {"key": f"{service.letter}{got['id']}", "clip": False, "seconds": got["seconds"],
+                key = f"{service.letter}{got['id']}"
+                with self._lock:
+                    if len(self._lengths) >= 500:
+                        self._lengths.pop(next(iter(self._lengths)))
+                    self._lengths[key] = got["seconds"] or _A_SONG_S
+                return {"key": key, "clip": False, "seconds": got["seconds"],
                         "image_url": got["image_url"], "mime": got["mime"], "service": service.name}
         return None
-
-    def plays(self, key: str) -> bool:
-        return any(key[:1] == s.letter for s in self._services)
 
     def sound(self, key: str, *, who: Hashable, mp3: bool = False, range_header: Optional[str] = None,
               head: bool = False) -> Any:
@@ -64,9 +67,9 @@ class OwnLogins:
         for service in self._services:
             if service.letter != key[:1]:
                 continue
-            answer, seconds = service.sound(key[1:], mp3=mp3, range_header=range_header, head=head)
+            answer = service.sound(key[1:], mp3=mp3, range_header=range_header, head=head)
             if answer is not None and answer.status_code < 400 and not head:
                 with self._lock:
-                    self._playing[service.letter] = (who, time.monotonic() + (seconds or _A_SONG_S))
+                    self._playing[service.letter] = (who, time.monotonic() + self._lengths.get(key, _A_SONG_S))
             return answer
         return None

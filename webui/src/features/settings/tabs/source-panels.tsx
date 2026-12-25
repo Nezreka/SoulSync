@@ -265,13 +265,21 @@ export function SourceCooldown({
 // ── Deezer ──
 
 /** one Deezer login: its token, and whose account that is. ``play``: the second
- *  one, only for playing songs you don't own (core/player/own_deezer.py) */
-function DeezerLogin({ store, play = false }: { store: SettingsStore; play?: boolean }) {
+ *  one, only for playing songs you don't own (core/player/own_services.py) */
+function DeezerLogin({
+  store,
+  play = false,
+  said: [status, setStatus],
+}: {
+  store: SettingsStore;
+  play?: boolean;
+  // held by the panel: what's inside it is made anew each time its sheet opens
+  said: [Status, (status: Status) => void];
+}) {
   const settings = useSettings(store);
   const key = play ? 'play_arl' : 'arl';
   const id = play ? 'deezer-play' : 'deezer-download';
   const arl = text(settings.deezer_download?.[key]);
-  const [status, setStatus] = useState<Status>({ text: '' });
 
   async function test() {
     setStatus(CHECKING);
@@ -360,12 +368,14 @@ function DeezerLogin({ store, play = false }: { store: SettingsStore; play?: boo
 }
 
 export function DeezerPanel({ store }: { store: SettingsStore }) {
+  const downloads = useState<Status>({ text: '' });
+  const plays = useState<Status>({ text: '' });
   return (
     <Panel id="deezer-download-settings-container">
       <SheetGroup title="Account" />
-      <DeezerLogin store={store} />
+      <DeezerLogin store={store} said={downloads} />
       <More label="A second login, only for playing" names="never waits for a download">
-        <DeezerLogin store={store} play />
+        <DeezerLogin store={store} play said={plays} />
       </More>
       <SourceCooldown store={store} source="deezer" name="Deezer" />
     </Panel>
@@ -584,13 +594,12 @@ export function useOnOpen(model: SourcesModel, id: string, check: () => void) {
 
 // ── Tidal ──
 
-export function TidalPanel({
-  model = sourcesModel,
-  store,
-}: {
-  model?: SourcesModel;
-  store?: SettingsStore;
-}) {
+/** one Tidal login, linked with a code. ``play``: the second one, only for
+ *  playing songs you don't own (core/player/own_services.py). held by the
+ *  panel: what's inside it is made anew each time its sheet opens, and a link
+ *  still waiting must be there then */
+function useTidalLogin(model: SourcesModel, play = false) {
+  const which = play ? '?login=play' : '';
   const [status, setStatus] = useState<Status>({ text: '' });
   const [button, setButton] = useState({ text: 'Link Tidal Account', disabled: false });
   const [code, setCode] = useState<{ uri: string; code: string } | null>(null);
@@ -601,7 +610,7 @@ export function TidalPanel({
 
   async function check() {
     try {
-      const data = await json('/api/tidal/download/auth/status');
+      const data = await json(`/api/tidal/download/auth/status${which}`);
       // the label only: a link still waiting keeps its button off
       // (checkTidalDownloadAuthStatus never touched it)
       if (data.authenticated) {
@@ -621,7 +630,7 @@ export function TidalPanel({
     setButton({ text: 'Starting...', disabled: true });
     setStatus((s) => ({ ...s, text: '' }));
     try {
-      const response = await fetch('/api/tidal/download/auth/start', { method: 'POST' });
+      const response = await fetch(`/api/tidal/download/auth/start${which}`, { method: 'POST' });
       const data = (await response.json()) as Record<string, unknown>;
       if (!response.ok || !data.success)
         throw new Error(text(data.error) || 'Failed to start auth');
@@ -633,14 +642,19 @@ export function TidalPanel({
       poll.current = setInterval(() => {
         void (async () => {
           try {
-            const done = await json('/api/tidal/download/auth/check');
+            const done = await json(`/api/tidal/download/auth/check${which}`);
             if (done.status === 'completed') {
               if (poll.current) clearInterval(poll.current);
               poll.current = null;
               setCode(null);
               setStatus({ text: 'Authenticated', tone: 'ok' });
               setButton({ text: 'Re-link Tidal Account', disabled: false });
-              toast('Tidal download account linked successfully', 'success');
+              toast(
+                play
+                  ? 'Tidal account for playing linked successfully'
+                  : 'Tidal download account linked successfully',
+                'success',
+              );
             } else if (done.status === 'error') {
               if (poll.current) clearInterval(poll.current);
               poll.current = null;
@@ -666,18 +680,38 @@ export function TidalPanel({
     }
   }
 
+  async function remove() {
+    try {
+      const data = await json('/api/tidal/download/play-login', { method: 'DELETE' });
+      if (!data.success) throw new Error(text(data.error));
+      setStatus({ text: 'Removed' });
+      setButton({ text: 'Link Tidal Account', disabled: false });
+    } catch {
+      setStatus({ text: "Couldn't remove it", tone: 'bad' });
+    }
+  }
+
+  return { play, status, button, code, start, remove };
+}
+
+function TidalLogin({ login }: { login: ReturnType<typeof useTidalLogin> }) {
+  const { play, status, button, code, start, remove } = login;
+  const id = play ? 'tidal-play' : 'tidal-download';
   return (
-    <Panel id="tidal-download-settings-container" model={model}>
-      <SheetGroup title="Account" />
+    <>
       <ActionRow
-        label="Tidal download account"
-        help="Link the account downloads use. You approve it on Tidal's own page with a code."
+        label={play ? 'Tidal account for playing' : 'Tidal download account'}
+        help={
+          play
+            ? "Songs you don't own play from it. You approve it on Tidal's own page with a code."
+            : "Link the account downloads use. You approve it on Tidal's own page with a code."
+        }
       >
-        <StatusWords id="tidal-download-auth-status" tone={status.tone} live>
+        <StatusWords id={`${id}-auth-status`} tone={status.tone} live>
           {status.text}
         </StatusWords>
         <Btn
-          id="tidal-download-auth-btn"
+          id={`${id}-auth-btn`}
           small
           kind={status.tone === 'ok' ? undefined : 'primary'}
           disabled={button.disabled}
@@ -685,8 +719,13 @@ export function TidalPanel({
         >
           {button.text}
         </Btn>
+        {play && status.tone === 'ok' ? (
+          <Btn id="tidal-play-remove-btn" small onClick={() => void remove()}>
+            Remove
+          </Btn>
+        ) : null}
       </ActionRow>
-      <div id="tidal-download-auth-code" hidden={!code}>
+      <div id={`${id}-auth-code`} hidden={!code}>
         {code ? (
           <Note info>
             Go to{' '}
@@ -697,6 +736,26 @@ export function TidalPanel({
           </Note>
         ) : null}
       </div>
+    </>
+  );
+}
+
+export function TidalPanel({
+  model = sourcesModel,
+  store,
+}: {
+  model?: SourcesModel;
+  store?: SettingsStore;
+}) {
+  const downloads = useTidalLogin(model);
+  const plays = useTidalLogin(model, true);
+  return (
+    <Panel id="tidal-download-settings-container" model={model}>
+      <SheetGroup title="Account" />
+      <TidalLogin login={downloads} />
+      <More label="A second login, only for playing" names="never waits for a download">
+        <TidalLogin login={plays} />
+      </More>
       {store ? <SourceCooldown store={store} source="tidal" name="Tidal" model={model} /> : null}
     </Panel>
   );
@@ -710,7 +769,134 @@ type QobuzAuth = QobuzAuthState;
 
 const refreshQobuz = () => void checkQobuzAuthStatus();
 
-export function QobuzPanel({ store }: { store?: SettingsStore } = {}) {
+/** the second login, only for playing songs you don't own
+ *  (core/player/own_services.py): email and password, or a token */
+function QobuzPlayLogin({ model }: { model: SourcesModel }) {
+  const [auth, setAuth] = useState<QobuzAuth | null>(null);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<Status>({ text: '' });
+
+  async function check() {
+    try {
+      setAuth((await json('/api/qobuz/auth/status?login=play')) as QobuzAuth);
+    } catch {
+      setAuth(null);
+    }
+  }
+  useOnOpen(model, 'qobuz', () => void check());
+
+  async function connect() {
+    const byToken = !!token.trim();
+    if (!byToken && (!email.trim() || !password)) {
+      setStatus({ text: 'Enter an email and password, or a token', tone: 'warn' });
+      return;
+    }
+    setBusy(true);
+    setStatus({ text: '' });
+    try {
+      const data = await json(`/api/qobuz/auth/${byToken ? 'token' : 'login'}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(byToken ? { token: token.trim() } : { email: email.trim(), password }),
+          login: 'play',
+        }),
+      });
+      if (data.success) {
+        setPassword('');
+        setToken('');
+        await check();
+      } else {
+        setStatus({ text: text(data.error) || 'Login failed', tone: 'bad' });
+      }
+    } catch {
+      setStatus({ text: 'Connection error', tone: 'bad' });
+    }
+    setBusy(false);
+  }
+
+  async function remove() {
+    try {
+      const data = await json('/api/qobuz/auth/logout?login=play', { method: 'POST' });
+      if (!data.success) throw new Error(text(data.error));
+      setAuth(null);
+      setStatus({ text: 'Removed' });
+    } catch {
+      setStatus({ text: "Couldn't remove it", tone: 'bad' });
+    }
+  }
+
+  if (auth?.authenticated) {
+    return (
+      <ActionRow label="Qobuz account for playing" help="Songs you don't own play from it.">
+        <StatusWords id="qobuz-play-status" tone={status.tone ?? 'ok'} live>
+          {status.text ||
+            `Connected: ${auth.user?.display_name || 'Qobuz User'} (${auth.user?.subscription || 'Active'})`}
+        </StatusWords>
+        <Btn id="qobuz-play-remove-btn" small onClick={() => void remove()}>
+          Remove
+        </Btn>
+      </ActionRow>
+    );
+  }
+  return (
+    <>
+      <SheetField label="Email" htmlFor="qobuz-play-email">
+        <TextField
+          full
+          type="email"
+          id="qobuz-play-email"
+          placeholder="The other account's email"
+          autoComplete="off"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+      </SheetField>
+      <SheetField label="Password" htmlFor="qobuz-play-password">
+        <TextField
+          full
+          type="password"
+          id="qobuz-play-password"
+          placeholder="Its password"
+          autoComplete="new-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+      </SheetField>
+      <SheetField
+        label="Or its auth token"
+        htmlFor="qobuz-play-token"
+        help="Instead of email and password, when those ask for a CAPTCHA."
+      >
+        <TextField
+          full
+          type="password"
+          id="qobuz-play-token"
+          placeholder="Paste its auth token here"
+          autoComplete="off"
+          value={token}
+          onChange={(event) => setToken(event.target.value)}
+        />
+      </SheetField>
+      <ActionRow label="Sign in" help="Songs you don't own play from this account.">
+        <StatusWords id="qobuz-play-status" tone={status.tone} live>
+          {status.text}
+        </StatusWords>
+        <Btn id="qobuz-play-login-btn" small disabled={busy} onClick={() => void connect()}>
+          {busy ? 'Connecting...' : 'Connect'}
+        </Btn>
+      </ActionRow>
+    </>
+  );
+}
+
+export function QobuzPanel({
+  model = sourcesModel,
+  store,
+}: { model?: SourcesModel; store?: SettingsStore } = {}) {
   const [auth, setAuth] = useState<QobuzAuth | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -894,6 +1080,9 @@ export function QobuzPanel({ store }: { store?: SettingsStore } = {}) {
             {byToken.busy ? 'Connecting...' : 'Connect with Token'}
           </Btn>
         </ActionRow>
+      </More>
+      <More label="A second login, only for playing" names="never waits for a download">
+        <QobuzPlayLogin model={model} />
       </More>
       {store ? <SourceCooldown store={store} source="qobuz" name="Qobuz" /> : null}
     </Panel>

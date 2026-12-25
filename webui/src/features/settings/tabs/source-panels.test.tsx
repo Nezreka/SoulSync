@@ -470,6 +470,67 @@ describe('Qobuz', () => {
   });
 });
 
+describe('the second logins, only for playing', () => {
+  it('links and removes a Tidal account without touching the one downloads use', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    shell.showToast = vi.fn();
+    routes['POST /api/tidal/download/auth/start?login=play'] = () => ({
+      success: true,
+      verification_uri: 'https://link.tidal.com/P',
+      user_code: 'P',
+    });
+    routes['GET /api/tidal/download/auth/check?login=play'] = () => ({ status: 'completed' });
+    routes['DELETE /api/tidal/download/play-login'] = () => ({ success: true });
+    render(<TidalPanel model={model} />);
+    expect(document.getElementById('tidal-play-remove-btn')).toBeNull();
+    fireEvent.click(document.getElementById('tidal-play-auth-btn')!);
+    await waitFor(() =>
+      expect(document.getElementById('tidal-play-auth-code')!.textContent).toContain('code: P'),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(status('tidal-play-auth-status').textContent).toBe('Authenticated'));
+    expect(status('tidal-download-auth-status').textContent).toBe('');
+    fireEvent.click(document.getElementById('tidal-play-remove-btn')!);
+    await waitFor(() => expect(status('tidal-play-auth-status').textContent).toBe('Removed'));
+    expect(document.getElementById('tidal-play-remove-btn')).toBeNull();
+    expect(calls.every((c) => c.url.includes('play'))).toBe(true);
+    vi.useRealTimers();
+    delete shell.showToast;
+  });
+
+  it('signs in to Qobuz by email or token, and removes it', async () => {
+    let signedIn = false;
+    routes['GET /api/qobuz/auth/status?login=play'] = () =>
+      signedIn
+        ? { authenticated: true, user: { display_name: 'Den', subscription: 'Studio' } }
+        : { authenticated: false };
+    routes['POST /api/qobuz/auth/login'] = () => ({ success: false, error: 'captcha' });
+    routes['POST /api/qobuz/auth/token'] = () => ({ success: (signedIn = true) });
+    routes['POST /api/qobuz/auth/logout?login=play'] = () => ({ success: true });
+    render(<QobuzPanel model={model} />);
+    const connect = () => fireEvent.click(document.getElementById('qobuz-play-login-btn')!);
+    connect();
+    expect(status('qobuz-play-status').textContent).toBe('Enter an email and password, or a token');
+    expect(calls).toHaveLength(0);
+    fireEvent.change(input('qobuz-play-email'), { target: { value: ' b@x.com ' } });
+    fireEvent.change(input('qobuz-play-password'), { target: { value: 'pw' } });
+    connect();
+    await waitFor(() => expect(status('qobuz-play-status').textContent).toBe('captcha'));
+    fireEvent.change(input('qobuz-play-token'), { target: { value: ' tok ' } });
+    connect();
+    await waitFor(() =>
+      expect(status('qobuz-play-status').textContent).toBe('Connected: Den (Studio)'),
+    );
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
+      { email: 'b@x.com', password: 'pw', login: 'play' },
+      { token: 'tok', login: 'play' },
+    ]);
+    fireEvent.click(document.getElementById('qobuz-play-remove-btn')!);
+    await waitFor(() => expect(status('qobuz-play-status').textContent).toBe('Removed'));
+    expect(input('qobuz-play-password').value).toBe('');
+  });
+});
+
 describe('Deezer', () => {
   it('saves the ARL, the same key the Connections card holds', async () => {
     act(() => store.hydrate({ deezer_download: { arl: 'old' } }));
