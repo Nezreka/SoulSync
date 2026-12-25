@@ -113,6 +113,22 @@ def test_picking_a_version_is_what_the_sync_will_use(client, db):
     assert db.find_manual_library_matches_bulk(1, [source_id], 'plex').get(source_id)
 
 
+def test_a_pick_forgets_where_the_song_it_replaces_stood(client, db):
+    """"not on the server yet" was about the song before. it stayed on the row
+    until the next sync, as if the pick had not worked"""
+    import json
+    radio, extended = _library(db, 'Without You (Radio Edit)', 'Without You (Extended Mix)')
+    pk, rows = _mirror(db)
+    _stamp(db, rows[0], radio)
+    db.update_mirrored_track_extra_data(rows[0]['id'], {'server_placement': 'not_on_server'})
+    _as(client, 1)
+    client.post(f'/api/mirrored-playlists/{pk}/presync/match',
+                json={'mirror_track_id': rows[0]['id'], 'track_id': extended, 'track_title': 'x'})
+    extra = db.get_mirrored_playlist_tracks(pk)[0]['extra_data']
+    extra = json.loads(extra) if isinstance(extra, str) else extra
+    assert extra['library_track_id'] == str(extended) and not extra.get('server_placement')
+
+
 def test_not_this_one_sends_the_song_to_download_and_never_rematches(client, db):
     radio, = _library(db, 'Without You (Radio Edit)')
     pk, rows = _mirror(db)

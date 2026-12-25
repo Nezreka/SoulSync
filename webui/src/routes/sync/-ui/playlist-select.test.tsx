@@ -215,7 +215,7 @@ describe('ticking songs on a playlist', () => {
       within(bar())
         .getAllByRole('button')
         .map((b) => b.textContent),
-    ).toEqual(['Select all', 'Play', 'Add to queue', 'Copy to…', 'Done']);
+    ).toEqual(['Select all', 'Play', 'Add to queue', 'Copy to…', 'Pick the right song', 'Done']);
   });
 
   it("a song hidden from this profile can't be ticked", () => {

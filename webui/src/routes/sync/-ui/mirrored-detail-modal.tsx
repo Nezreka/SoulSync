@@ -1795,6 +1795,8 @@ export function MirroredDetailModal({
           onPlaySongs={(songs, mode) => void playSongs(songs, mode)}
           onRemoveTrack={onRemoveTrack}
           onReorder={onReorder}
+          manage={manage}
+          onSync={onSyncOnly ?? onRunPipeline}
           onRefresh={onRefresh}
           serverType={data.server_type}
           showOrigin={Boolean(data.curated)}

@@ -38,6 +38,7 @@ import {
 } from '../../../features/playlists/user-playlists';
 import { useMyPermissions } from '../../../platform/shell/my-permissions';
 import styles from './playlist-song-list.module.css';
+import { RightSong } from './right-song';
 import share from './share-sheet.module.css';
 
 /** what a row can ask for. one object for the life of the list, so a row that
@@ -46,6 +47,8 @@ interface RowActions {
   play: (index: number) => void;
   remove: (index: number) => void;
   copy: (track: MirroredTrack) => void;
+  /** pick the right song for it from the library */
+  match: (track: MirroredTrack) => void;
   tick: (track: MirroredTrack, range: boolean) => void;
   dragStart: (index: number) => void;
   dragOver: (index: number) => void;
@@ -68,6 +71,48 @@ function songOf(track: MirroredTrack): UserPlaylistTrack {
 const mayHaveFile = (track: MirroredTrack) =>
   !track.hidden && (!track.status || track.status === 'in_library' || track.status === 'unchecked');
 
+/** a match is kept by the song's own id, and saved on its row */
+const mayMatch = (track: MirroredTrack) =>
+  !track.hidden && Boolean(track.id && track.source_track_id);
+
+/** "Not downloaded", "Not on Jellyfin yet": what's wrong with the song, and
+ *  where the playlist is yours, the way to put it right */
+function StatusWord({
+  st,
+  label,
+  title,
+  onFix,
+}: {
+  st: string | null | undefined;
+  label: string;
+  title: string;
+  onFix?: () => void;
+}) {
+  const { t } = useTranslation();
+  if (!onFix) {
+    return (
+      <span className="mm-row-st" data-st={st} title={title}>
+        {label}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`mm-row-st ${styles.fix}`}
+      data-st={st}
+      // a word in the line, not a phone-sized button: it made the row taller
+      data-own-size
+      title={`${title === label ? '' : `${title} `}${t('sync.playlist.fixHint', {
+        defaultValue: 'Click to pick the right song from your library.',
+      })}`}
+      onClick={onFix}
+    >
+      {label}
+    </button>
+  );
+}
+
 const TrackRow = memo(function TrackRow({
   track,
   index,
@@ -84,6 +129,7 @@ const TrackRow = memo(function TrackRow({
   addedBy,
   showOrigin,
   replaceable,
+  matchable,
 }: {
   track: MirroredTrack;
   /** where it is in what's shown */
@@ -109,12 +155,16 @@ const TrackRow = memo(function TrackRow({
   showOrigin: boolean;
   /** its file can be swapped for another one */
   replaceable: boolean;
+  /** the library song it plays as can be picked */
+  matchable: boolean;
 }) {
   const { t } = useTranslation();
   const cls = `mm-row${dragging ? ' mm-row--dragging' : ''}${over ? ' mm-row--over' : ''}${picked ? ' mm-row--picked' : ''}`;
   const chip = trackStatusChip(track.status);
   const placed = placementChip(track, serverType);
   const pickable = !track.hidden;
+  const fix = matchable ? () => act.match(track) : undefined;
+  const songName = track.track_name ?? t('sync.playlist.thisSong', { defaultValue: 'this song' });
   return (
     <div
       className={cls}
@@ -248,42 +298,74 @@ const TrackRow = memo(function TrackRow({
                 : t('sync.playlist.originKept', { defaultValue: 'Kept' })}
             </span>
           ) : null}
-          {chip ? (
-            <span className="mm-row-st" data-st={track.status} title={chip}>
-              {chip}
-            </span>
-          ) : null}
+          {chip ? <StatusWord st={track.status} label={chip} title={chip} onFix={fix} /> : null}
           {placed ? (
-            <span className="mm-row-st" data-st={track.server_placement} title={placed.title}>
-              {placed.label}
-            </span>
+            <StatusWord
+              st={track.server_placement}
+              label={placed.label}
+              title={placed.title}
+              onFix={fix}
+            />
           ) : null}
         </span>
-        {replaceable ? (
-          <button
-            type="button"
-            className={styles.copy}
-            title={t('sync.playlist.getAnotherCopy', { defaultValue: 'Get another copy' })}
-            aria-label={t('sync.playlist.getAnotherCopyOf', {
-              defaultValue: 'Get another copy of {{song}}',
-              song: track.track_name ?? t('sync.playlist.thisSong', { defaultValue: 'this song' }),
-            })}
-            onClick={() => act.copy(track)}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="14"
-              height="14"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M4 9h13l-3.5-3.5M20 15H7l3.5 3.5" />
-            </svg>
-          </button>
+        {replaceable || fix ? (
+          <span className={styles.tools}>
+            {fix ? (
+              <button
+                type="button"
+                className={styles.tool}
+                title={t('sync.playlist.wrongSong', {
+                  defaultValue: 'Wrong song? Pick the right one',
+                })}
+                aria-label={t('sync.playlist.pickRightSongFor', {
+                  defaultValue: 'Pick the right song for {{song}}',
+                  song: songName,
+                })}
+                onClick={fix}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="14"
+                  height="14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="10.5" cy="10.5" r="6.5" />
+                  <path d="m20 20-4.9-4.9M8 10.6l1.8 1.8 3.2-3.6" />
+                </svg>
+              </button>
+            ) : null}
+            {replaceable ? (
+              <button
+                type="button"
+                className={styles.tool}
+                title={t('sync.playlist.getAnotherCopy', { defaultValue: 'Get another copy' })}
+                aria-label={t('sync.playlist.getAnotherCopyOf', {
+                  defaultValue: 'Get another copy of {{song}}',
+                  song: songName,
+                })}
+                onClick={() => act.copy(track)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="14"
+                  height="14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 9h13l-3.5-3.5M20 15H7l3.5 3.5" />
+                </svg>
+              </button>
+            ) : null}
+          </span>
         ) : null}
       </div>
       <span className="mm-row-album">{track.album_name || ''}</span>
@@ -331,6 +413,10 @@ export interface PlaylistSongListProps {
   onPlaySongs: (tracks: MirroredTrack[], mode: 'play' | 'queue') => void;
   onRemoveTrack?: (position: number) => void;
   onReorder?: (order: number[]) => unknown;
+  /** the playlist is yours to sync: its songs can be matched by hand */
+  manage?: boolean;
+  /** put it on the server again, now */
+  onSync?: () => void;
   /** the playlist changed: fetch it again */
   onRefresh: () => void;
   serverType?: string | null;
@@ -354,6 +440,8 @@ export function PlaylistSongList({
   onPlaySongs,
   onRemoveTrack,
   onReorder,
+  manage = false,
+  onSync,
   onRefresh,
   serverType,
   showOrigin = false,
@@ -365,6 +453,7 @@ export function PlaylistSongList({
   // replacing a library file is the admin's, as on the artist page
   const { isAdmin } = useMyPermissions();
   const [copying, setCopying] = useState<MirroredTrack | null>(null);
+  const [matching, setMatching] = useState<MirroredTrack | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const [data, setData] = useState(tracks);
@@ -424,6 +513,7 @@ export function PlaylistSongList({
   now.current = {
     play: onPlayFrom,
     copy: setCopying,
+    match: setMatching,
     remove: (index) => {
       const track = shown[index];
       if (track.source_track_id) void edit('remove', [track]);
@@ -453,6 +543,7 @@ export function PlaylistSongList({
     play: (i) => now.current.play(i),
     remove: (i) => now.current.remove(i),
     copy: (track) => now.current.copy(track),
+    match: (track) => now.current.match(track),
     tick: (track, range) => now.current.tick(track, range),
     dragStart: (i) => now.current.dragStart(i),
     dragOver: (i) => now.current.dragOver(i),
@@ -502,6 +593,16 @@ export function PlaylistSongList({
                 run: () => play('queue'),
               },
               send('Copy'),
+              ...(manage && picked.length === 1 && mayMatch(picked[0])
+                ? [
+                    {
+                      label: t('sync.playlist.pickRightSong', {
+                        defaultValue: 'Pick the right song',
+                      }),
+                      run: () => setMatching(picked[0]),
+                    },
+                  ]
+                : []),
               ...(isAdmin && picked.length === 1 && mayHaveFile(picked[0])
                 ? [
                     {
@@ -576,6 +677,7 @@ export function PlaylistSongList({
                 serverType={serverType}
                 showOrigin={showOrigin}
                 replaceable={isAdmin && mayHaveFile(track)}
+                matchable={manage && mayMatch(track)}
                 addedBy={addedBy?.(track)}
               />
             ))
@@ -584,6 +686,18 @@ export function PlaylistSongList({
         )}
         {more ? <div ref={end} className="mm-list-more" aria-hidden="true" /> : null}
       </div>
+      {matching ? (
+        <RightSong
+          playlistId={playlistId}
+          track={matching}
+          onSync={onSync}
+          onSaved={() => {
+            selection.clear();
+            onRefresh();
+          }}
+          onClose={() => setMatching(null)}
+        />
+      ) : null}
       {copying ? (
         <AnotherCopy
           song={{

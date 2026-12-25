@@ -78,6 +78,8 @@ def _query_track(row: Dict[str, Any], extra: Dict[str, Any], db: Any = None) -> 
                 "id": md.get("id"),
                 "source_track_id": row.get("source_track_id"),
                 "duration_ms": md.get("duration_ms") or row.get("duration_ms"),
+                "isrc": md.get("isrc"),
+                "external_ids": md.get("external_ids"),
             }
     name = (row.get("track_name") or "").strip()
     artist = (row.get("artist_name") or "").strip()
@@ -120,6 +122,7 @@ def check_mirror_tracks(db: Any, tracks: List[Dict[str, Any]], *, profile_id: in
     that are due, up to ``limit`` of them or ``time_budget`` seconds,
     whichever comes first. returns {checked, found, remaining}."""
     from core.downloads.master import live_manual_match, match_track_in_library
+    from core.sync.owned_placement import refused
     from core.wishlist.soundcloud_exact import exact_id_of, is_exact_id, upload_acquired
 
     pending = unchecked_rows(tracks)
@@ -163,6 +166,8 @@ def check_mirror_tracks(db: Any, tracks: List[Dict[str, Any]], *, profile_id: in
                         expected_year=None, album_only=False,
                         alias_cache=alias_cache, server_source=server_source,
                         include_downloads=False)
+                    if hit and refused(db, profile_id, query, db_track, server_source):
+                        hit = False
                     if hit:
                         found = True
                         lib_id = getattr(db_track, "id", None) if db_track is not None else None

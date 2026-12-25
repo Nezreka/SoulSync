@@ -383,6 +383,13 @@ def match_track_in_library(db, track_data, *, album_tracks_map, album_context,
             db, track_name, _artist_name_of(artist), track_data['duration_ms'], server_source=server_source)
         if db_track:
             return True, track_confidence, db_track
+    # or it has the very recording under another name, and a second copy of it
+    # would be downloaded next to the first
+    from core.sync.owned_placement import owned_recording
+    db_track = owned_recording(db, track_data)
+    if db_track:
+        logger.info("'%s' is in the library as '%s' by '%s'", track_name, db_track.title, db_track.artist_name)
+        return True, 0.9, db_track
     return False, 0.0, None
 
 
@@ -430,6 +437,7 @@ def preview_ownership(db, tracks_json, *, album_context, artist_context, is_albu
     # the wishlist of the library being worked in (E-12), not the caller's own
     from core.library_scope import acting_profile_id
     wished = _wishlist_keys(db, acting_profile_id(profile_id), alias_cache)
+    from core.sync.owned_placement import refused
     from core.wishlist.soundcloud_exact import is_exact_track, upload_acquired
     results = []
     for i, track_data in enumerate(tracks_json or []):
@@ -444,7 +452,7 @@ def preview_ownership(db, tracks_json, *, album_context, artist_context, is_albu
         elif live_manual_match(db, profile_id, track_data, source):
             found, confidence = True, 1.0
         else:
-            found, confidence, _ = match_track_in_library(
+            found, confidence, matched = match_track_in_library(
                 db, track_data,
                 album_tracks_map=album_tracks_map,
                 album_context=album_context,
@@ -452,6 +460,8 @@ def preview_ownership(db, tracks_json, *, album_context, artist_context, is_albu
                 album_only=allow_duplicates and is_album,
                 alias_cache=alias_cache,
             )
+            if found and refused(db, profile_id, track_data, matched):
+                found, confidence = False, 0.0
         results.append({'track_index': track_index, 'found': found, 'confidence': confidence,
                         'in_wishlist': not found and _wished(wished, track_data, artist_context)})
     return results
@@ -1089,6 +1099,10 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                     album_only=allow_duplicates and batch_is_album,
                     alias_cache=alias_cache,
                 )
+                from core.sync.owned_placement import refused
+                if found and refused(db, batch_profile_id, track_data, matched_track):
+                    # "not this one", said the user: the right song is missing
+                    found, confidence, matched_track = False, 0.0, None
 
             analysis_results.append({
                 'track_index': track_index, 'track': track_data, 'found': found, 'confidence': confidence,

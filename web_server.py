@@ -21353,7 +21353,9 @@ def mirrored_presync_set_match(playlist_id):
         # the library search answers with the server's id (review 5 W2-WB-2)
         database.update_mirrored_track_extra_data(row['id'], {
             'in_library': True, 'library_track_id': track_id, 'library_track_id_kind': 'server',
-            'library_checked_at': int(time.time()), 'library_checked_via': 'manual'})
+            'library_checked_at': int(time.time()), 'library_checked_via': 'manual',
+            # where the song it replaces stood says nothing about this one
+            'server_placement': None, 'server_placement_with': None})
         return jsonify({"success": True, "message": "Match saved, the next sync uses it"})
     except Exception as e:
         logger.error(f"[PreSync] saving a match on mirror {playlist_id} failed: {e}", exc_info=True)

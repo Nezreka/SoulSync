@@ -96,7 +96,9 @@ def test_sync_only_still_records_local_ownership(tmp_path, monkeypatch, server):
     result = asyncio.run(service.sync_playlist(
         SimpleNamespace(id='auto_mirror_9', name='Verträumt', tracks=[track]), profile_id=1))
     assert not result.errors
-    assert result.match_details[0]['owned_in_library'] is True
+    # you have it, the server hasn't scanned it: the page says so
+    detail = result.match_details[0]
+    assert (detail['status'], detail['server_placement']) == ('found', 'not_on_server')
     assert result.match_details[0]['download_status'] != 'wishlist'
     assert db.get_wishlist_tracks() == []
 

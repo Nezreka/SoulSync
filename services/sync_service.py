@@ -6,6 +6,7 @@ import threading
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass
 from datetime import datetime
+from types import SimpleNamespace
 from utils.logging_config import get_logger
 from core.spotify_client import SpotifyClient, Playlist as SpotifyPlaylist, Track as SpotifyTrack
 from core.media_server.types import TrackInfo
@@ -194,7 +195,7 @@ class NotOnServerTrack:
             row_id if isinstance(row_id, int) and getattr(db_track, 'server_id_known', None) is False
             else None)
         self.title = getattr(db_track, 'title', '') or ''
-        self.artist = getattr(db_track, 'artist_name', '') or ''
+        self.artist = getattr(db_track, 'track_artist', None) or getattr(db_track, 'artist_name', '') or ''
         self.album = getattr(db_track, 'album_title', '') or ''
 
 
@@ -861,6 +862,14 @@ class PlaylistSyncService:
                 )
                 match_results.append(match_result)
             
+            unmatched_tracks = [r for r in match_results if not r.is_match]
+            if unmatched_tracks:
+                self._update_progress(playlist.name, "Checking the library again", "", 60, 5, 3,
+                                    total_tracks=total_tracks,
+                                    matched_tracks=len(match_results) - len(unmatched_tracks),
+                                    failed_tracks=len(unmatched_tracks))
+                await run_blocking(self._place_owned, playlist, unmatched_tracks, media_client, server_type)
+
             matched_tracks = [r for r in match_results if r.is_match]
             unmatched_tracks = [r for r in match_results if not r.is_match]
             
@@ -1534,6 +1543,121 @@ class PlaylistSyncService:
             logger.debug("recording lookup for '%s' skipped: %s", getattr(spotify_track, 'name', '?'), exc)
             return None, None
 
+    def _original_track(self, spotify_track):
+        """the playlist's own data for a track, with full album objects, or None"""
+        originals = getattr(self, '_original_tracks_map', None)
+        return originals.get(
+            str(getattr(spotify_track, "source_track_id", None) or spotify_track.id)) if originals else None
+
+    def _library_answer(self, database, spotify_track):
+        """does the library have this song after all? the matcher asks by name
+        what the server knows; this also reads the download history and the
+        recording's own id (core/sync/owned_placement.py)."""
+        from core.settings import config_manager
+        from core.sync.owned_placement import LibraryAnswer, library_row_id
+        from core.wishlist.library_match import find_owned_match
+        from core.wishlist.soundcloud_exact import is_exact_id, upload_acquired
+        if is_exact_id(spotify_track.id):
+            # an exact soundcloud upload is owned by its own download only
+            if upload_acquired(database, {'id': spotify_track.id}, _sync_profile_id.get() or 1):
+                return LibraryAnswer(owned=True)
+        else:
+            # File ownership and server recognition are separate in
+            # Library v2. Do not download a published file again while
+            # its media-server mapping is awaiting a scan.
+            owned = find_owned_match(
+                database, spotify_track.name, spotify_track.artists,
+                getattr(spotify_track, 'album', None), config_manager.get_active_media_server(),
+                strict_identity=True, duration_ms=getattr(spotify_track, 'duration_ms', None),
+            )
+            if owned:
+                try:
+                    row_id = library_row_id(database, owned[0])
+                except Exception as exc:  # noqa: BLE001 - it's owned either way
+                    logger.debug("library row of '%s' not found: %s", spotify_track.name, exc)
+                    row_id = None
+                return LibraryAnswer(owned=True, row_id=row_id, confidence=float(owned[1] or 0))
+        # the same recording under another edition's name (#2946)
+        known, wish = self._known_recording(database, spotify_track, self._original_track(spotify_track))
+        if known and known["state"] == "owned":
+            return LibraryAnswer(owned=True, row_id=known["track_id"], confidence=0.9, by_recording=True,
+                                 known=known)
+        return LibraryAnswer(known=known, wish=wish)
+
+    def _place_owned(self, playlist, unmatched_tracks, media_client, server_type) -> None:
+        """songs the matcher missed and the library has: match them now, so
+        they go on the server playlist, or are reported as not on the server.
+
+        this used to be asked by the wishlist step, after the playlist was
+        written: a song you own was then neither downloaded nor on the
+        playlist, and nothing said so."""
+        try:
+            from core.settings import config_manager
+            from core.sync.owned_placement import LibraryAnswer, song_for_playlist
+            from core.wishlist_service import get_wishlist_service
+            database = getattr(get_wishlist_service(), 'database', None)
+            active_server = config_manager.get_active_media_server()
+        except Exception as exc:  # noqa: BLE001 - the playlist goes as it was matched
+            logger.warning("Could not check the library for owned songs: %s", exc)
+            return
+        placed = 0
+        for match_result in unmatched_tracks:
+            if self._is_cancelled(playlist.name):
+                return
+            wanted = match_result.spotify_track
+            try:
+                if is_stub_id(wanted.id) and not should_wishlist_stub(
+                        _artist_name((wanted.artists or [None])[0]), wanted.name, wanted.id):
+                    continue    # an unverified guess, never looked up
+                answer = match_result.library_answer = self._library_answer(database, wanted)
+                song = song_for_playlist(database, wanted, answer, active_server) if answer.owned else None
+                if song is None:
+                    continue
+                if self._match_was_rejected(wanted, active_server, song.id):
+                    # "not this one": the right song is still missing
+                    match_result.library_answer = LibraryAnswer()
+                    continue
+                item = self._server_item(song, media_client, server_type)
+            except Exception as exc:  # noqa: BLE001 - one song never stops a sync
+                logger.debug("owned check of '%s' failed: %s", getattr(wanted, 'name', '?'), exc)
+                continue
+            match_result.plex_track = item
+            match_result.confidence = max(answer.confidence, match_result.match_threshold)
+            match_result.match_type = "owned"
+            placed += 1
+            logger.info("'%s' is in the library as '%s' by '%s' (track %s): %s", wanted.name, song.title,
+                        song.artist_name, song.library_id,
+                        "goes on the playlist" if getattr(item, 'ratingKey', None) is not None
+                        else f"{server_type} has no id for it yet")
+        if placed:
+            logger.info("Playlist '%s': %d song(s) found in the library after the matcher missed them",
+                        playlist.name, placed)
+
+    @staticmethod
+    def _server_item(song, media_client, server_type):
+        """what the playlist write takes for an owned song: the server's item,
+        or NotOnServerTrack while the server doesn't know the file"""
+        from core.sync.owned_placement import same_file_name
+        if _db_backed(server_type):
+            return _ServerTrackRef(song.id, SimpleNamespace(
+                title=song.title, artist=song.artist_name, album=song.album_title,
+            )) if song.server_id_known else NotOnServerTrack(song)
+        if song.server_id_known:
+            try:
+                item = media_client.server.fetchItem(int(song.id))
+                if item is not None and hasattr(item, 'ratingKey'):
+                    return item
+            except Exception as exc:  # noqa: BLE001 - an id plex dropped is looked up by name
+                logger.debug("plex item %s not fetched: %s", song.id, exc)
+        # by name, and only the very same file: this song wasn't matched by
+        # its name, so a namesake must not take its place
+        live = rescue_stale_plex_track(media_client, song, song.artist_name)
+        if live is not None and same_file_name(_plex_track_file(live), song.file_path):
+            return live
+        return NotOnServerTrack(SimpleNamespace(
+            id=song.library_id, server_id_known=False, title=song.title,
+            artist_name=song.artist_name, album_title=song.album_title))
+
     def _wishlist_unmatched(self, playlist, unmatched_tracks, *, add_to_wishlist=True) -> int:
         """put the tracks the library doesn't have on the wishlist, returns
         how many went on. a db write per track, so the sync runs this off the
@@ -1542,6 +1666,7 @@ class PlaylistSyncService:
         wishlist_covered_count = 0  # applied or already-queued duplicates
         drop_reasons = {}  # reason -> count, for the 0-of-N WARNING
         try:
+            from core.sync.owned_placement import LibraryAnswer
             from core.wishlist_service import get_wishlist_service
             wishlist_service = get_wishlist_service()
 
@@ -1570,44 +1695,19 @@ class PlaylistSyncService:
                     drop_reasons["wing-it stub (ineligible)"] = drop_reasons.get("wing-it stub (ineligible)", 0) + 1
                     continue
 
-                # File ownership and server recognition are separate in
-                # Library v2. Do not download a published file again while
-                # its media-server mapping is awaiting a scan.
-                from core.wishlist.library_match import find_owned_match
-                from core.settings import config_manager
-                from core.wishlist.soundcloud_exact import is_exact_id, upload_acquired
-                if is_exact_id(spotify_track.id):
-                    # an exact soundcloud upload is owned by its own download only
-                    owned = upload_acquired(getattr(wishlist_service, 'database', None),
-                                            {'id': spotify_track.id}, _sync_profile_id.get() or 1)
-                else:
-                    owned = find_owned_match(
-                        getattr(wishlist_service, 'database', None), spotify_track.name, spotify_track.artists,
-                        getattr(spotify_track, 'album', None), config_manager.get_active_media_server(),
-                        strict_identity=True, duration_ms=getattr(spotify_track, 'duration_ms', None),
-                    )
-                if owned:
+                # asked before the playlist was written (_place_owned); a match
+                # the server turned out not to have is asked here
+                answer = getattr(match_result, 'library_answer', None)
+                if not isinstance(answer, LibraryAnswer):
+                    answer = self._library_answer(getattr(wishlist_service, 'database', None), spotify_track)
+                if answer.owned:
                     match_result.owned_in_library = True
-                    logger.info("Skipping wishlist for already-owned recording: %s", spotify_track.name)
+                    logger.info("Skipping wishlist for already-owned recording: %s%s", spotify_track.name,
+                                f" (track {answer.row_id})" if answer.by_recording else "")
                     wishlist_covered_count += 1  # you have it: nothing is missing
                     continue
-
-                # Check if we have original track data with full album objects
-                original_track_data = None
-                if hasattr(self, '_original_tracks_map') and self._original_tracks_map:
-                    original_track_data = self._original_tracks_map.get(
-                        str(getattr(spotify_track, "source_track_id", None) or spotify_track.id)
-                    )
-
-                # the same recording under another edition's name (#2946)
-                known, library_wish = self._known_recording(
-                    getattr(wishlist_service, 'database', None), spotify_track, original_track_data)
-                if known and known["state"] == "owned":
-                    match_result.owned_in_library = True
-                    logger.info("Skipping wishlist for '%s': the library has this recording (track %s)",
-                                spotify_track.name, known["track_id"])
-                    wishlist_covered_count += 1
-                    continue
+                known, library_wish = answer.known, answer.wish
+                original_track_data = self._original_track(spotify_track)
 
                 if not add_to_wishlist:
                     continue
@@ -2127,7 +2227,8 @@ class PlaylistSyncService:
                                         self.id = db_track.id
                                         # the review reads .artist/.album (plex names);
                                         # blanks here left every db match half-described
-                                        self.artist = getattr(db_track, 'artist_name', '') or ''
+                                        self.artist = (getattr(db_track, 'track_artist', None)
+                                                       or getattr(db_track, 'artist_name', '') or '')
                                         self.album = getattr(db_track, 'album_title', '') or ''
 
                                 actual_track = DbTrackFromDB(db_track)

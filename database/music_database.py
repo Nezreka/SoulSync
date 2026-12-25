@@ -13391,6 +13391,7 @@ class MusicDatabase:
 
     def _get_track_with_metadata(self, where, params, id_column, id_params=()):
         try:
+            from core.library2.song_credit import song_artist_sql
             conn = self._get_connection()
             cursor = conn.cursor()
             cursor.execute(f"""
@@ -13398,7 +13399,7 @@ class MusicDatabase:
                        al.primary_artist_id AS artist_id, t.title,
                        t.track_number, t.duration, t.added_at AS created_at,
                        t.updated_at, t.track_artist,
-                       COALESCE(t.track_artist, a.name) as artist_name,
+                       {song_artist_sql()} as artist_name,
                        a.name AS album_artist, al.title as album_title
                 FROM lib2_tracks t
                 JOIN lib2_albums al ON al.id = t.album_id
@@ -13459,6 +13460,7 @@ class MusicDatabase:
         try:
             if not value:
                 return []
+            from core.library2.song_credit import song_artist_sql
             from core.library2.sql_util import owned_sql, owner_clause
             from core.library2.track_files import primary_order
             # the server's id as get_track_by_server_id answers it: the mapping,
@@ -13480,7 +13482,7 @@ class MusicDatabase:
                           AND COALESCE(f.file_state,'active')='active'
                           {owner_clause(column='f.owner_profile_id')}
                         ORDER BY {primary_order('f')} LIMIT 1) AS file_path,
-                       COALESCE(t.track_artist, a.name) AS artist_name, al.title AS album_title
+                       {song_artist_sql()} AS artist_name, al.title AS album_title
                 FROM lib2_tracks t
                 JOIN lib2_albums al ON al.id = t.album_id
                 JOIN lib2_artists a ON a.id = al.primary_artist_id
@@ -14373,9 +14375,24 @@ class MusicDatabase:
         scored_results.sort(key=lambda x: x[0], reverse=True)
         return [row for score, row in scored_results[:limit]]
     
+    def _credited_elsewhere(self, rows) -> Dict[int, str]:
+        """{song id: artist} for songs credited to somebody else than their
+        album, where only the credits say so (core/library2/song_credit.py)"""
+        try:
+            from core.library2.song_credit import other_artists
+            rows = [r for r in rows if 'track_artist' in r.keys() and 'artist_id' in r.keys()]
+            if not rows:
+                return {}
+            with closing(self._get_connection()) as conn:
+                return other_artists(conn, rows)
+        except Exception as e:  # noqa: BLE001 - without it a song keeps its album's artist
+            logger.debug("song credits not read: %s", e)
+            return {}
+
     def _rows_to_tracks(self, rows, server_source: Optional[str] = None) -> List[DatabaseTrack]:
         """Convert database rows to DatabaseTrack objects"""
         tracks = []
+        credited = self._credited_elsewhere(rows)
         for row in rows:
             row_keys = row.keys()
             requested_server_id = (
@@ -14422,7 +14439,8 @@ class MusicDatabase:
             # _calculate_track_confidence so soundtrack tracks credited to the song's
             # actual performer match correctly when the album sits under a different
             # primary artist (Plex's track.originalTitle, Jellyfin's ArtistItems[0]).
-            track.track_artist = row['track_artist'] if 'track_artist' in row_keys else None
+            track.track_artist = ((row['track_artist'] if 'track_artist' in row_keys else None)
+                                  or credited.get(row['id']))
             # which id space ``id`` is in: the server's id when it has one,
             # else the catalogue row's. a stamp of it has to say which
             # (review 5 W2-WB-2)
@@ -15711,6 +15729,7 @@ class MusicDatabase:
                 WHERE t.album_id IN ({placeholders}){owned_in_library_sql("track", "t")}
             """, list(album_ids))
             rows = cursor.fetchall()
+            credited = self._credited_elsewhere(rows)
             tracks: List[DatabaseTrack] = []
             for row in rows:
                 track = DatabaseTrack(
@@ -15728,7 +15747,8 @@ class MusicDatabase:
                 track.album_title = row['album_title']
                 track.album_thumb_url = row['album_thumb_url'] if 'album_thumb_url' in row.keys() else ''
                 track.server_source = row['server_source'] if 'server_source' in row.keys() else ''
-                track.track_artist = row['track_artist'] if 'track_artist' in row.keys() else None
+                track.track_artist = ((row['track_artist'] if 'track_artist' in row.keys() else None)
+                                      or credited.get(row['id']))
                 tracks.append(track)
             return tracks
         except Exception as e:

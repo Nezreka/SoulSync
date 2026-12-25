@@ -1664,6 +1664,14 @@ def _check_one_owned(wishlist_service, music_database, _mlm, profile_id, track, 
             music_database, track_name, artists, track_album, active_server,
             strict_identity=True, require_album=wishlist_row_requires_album(track),
             duration_ms=track.get('duration_ms'), log=logger, log_prefix=log_prefix)
+        from core.sync.owned_placement import owned_recording, refused
+        if match and refused(music_database, profile_id, track, match[0], active_server):
+            match = None    # "not this one", said the user: the right song is still wanted
+        elif not match and not wishlist_row_requires_album(track):
+            # the same recording under another name (#2946 asks this of a sync)
+            same = owned_recording(music_database, track)
+            if same and not refused(music_database, profile_id, track, same, active_server):
+                match = (same, 0.9, same.artist_name)
     except Exception as check_error:  # noqa: BLE001 - one row must not stop the sweep
         logger.warning(f"{log_prefix} Library check failed for '{track_name}': {check_error}")
         return 'error'
