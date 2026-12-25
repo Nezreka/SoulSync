@@ -4,19 +4,31 @@
 .signs {
   position: absolute;
   top: 14px;
-  left: 50%;
+  right: 4%;
+  left: 4%;
   z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  max-width: min(92%, 640px);
+  max-width: 640px;
+  margin-inline: auto;
   pointer-events: none;
-  transform: translateX(-50%);
 }
 
 .signs[data-below] {
   top: 78px;
+}
+
+/* read from further away than the page is */
+.signs[data-full] {
+  max-width: 1200px;
+  font-size: clamp(13px, 1vw, 24px);
+}
+
+.signs[data-full] .sign {
+  padding: 0.55em 1.2em;
+  font-size: inherit;
 }
 
 .sign {
@@ -128,18 +140,21 @@
   outline-offset: 2px;
 }
 
+/* between two edges, not from the middle: that left it half the picture, and two lines */
 .bar {
   position: absolute;
+  right: 3%;
   bottom: 22px;
-  left: 50%;
+  left: 3%;
   z-index: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  max-width: 94%;
+  width: fit-content;
   padding: 8px 10px 8px 18px;
+  margin-inline: auto;
   background: color-mix(in srgb, var(--bg-raised) 93%, transparent);
   border: 1px solid var(--elev-a12);
   border-radius: var(--radius-pill);
@@ -148,19 +163,19 @@
   transition:
     opacity 0.18s ease,
     transform 0.18s ease;
-  transform: translate(-50%, 14px);
+  transform: translateY(14px);
 }
 
 .bar[data-top] {
   top: 14px;
   bottom: auto;
-  transform: translate(-50%, -14px);
+  transform: translateY(-14px);
 }
 
 .bar[data-shown] {
   opacity: 1;
   pointer-events: auto;
-  transform: translateX(-50%);
+  transform: none;
 }
 
 .title {

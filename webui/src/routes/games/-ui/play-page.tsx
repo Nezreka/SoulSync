@@ -46,6 +46,7 @@ import { useStagePads, useAsPlayStation } from './use-stage-pads';
 import { useStagePcTools } from './use-stage-pc-tools';
 import { useStagePs5Tools } from './use-stage-ps5-tools';
 import { useStageScreen } from './use-stage-screen';
+import { useStageWords } from './use-stage-words';
 import { useStartGame } from './use-start-game';
 import { useTwice } from './use-twice';
 
@@ -82,6 +83,15 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   const [bindingBit, setBindingBit] = useState<number | null>(null);
   const [customKeys, setCustomKeys] = useState<Record<string, number>>({});
   const [chatInput, setChatInput] = useState('');
+  const [words, sayOnPicture] = useStageWords();
+  const tell = (
+    message: string,
+    type: 'success' | 'error' | 'info',
+    inFullscreen: string = message,
+  ) => {
+    window.showToast?.(message, type);
+    sayOnPicture(inFullscreen);
+  };
 
   const sessionQuery = useQuery({
     queryKey: ['games', 'session', sessionId],
@@ -152,7 +162,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   const { takeSeat, freeSeat } = useExtraPlayers({
     sessionId,
     session: sessionQuery.data?.session,
-    say: (message) => window.showToast?.(message, 'success'),
+    say: (message) => tell(message, 'success'),
   });
   const {
     retry,
@@ -205,7 +215,8 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
       connect: connectDualSense,
       disconnect: disconnectDualSense,
     },
-    say: (message, isError) => window.showToast?.(message, isError ? 'error' : 'success'),
+    say: (message, isError, inFullscreen) =>
+      tell(message, isError ? 'error' : 'success', inFullscreen),
   });
   const {
     latencyTestOn,
@@ -254,7 +265,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'controllers'] });
-      window.showToast?.('Controller bindings saved.', 'success');
+      tell('Controller bindings saved.', 'success');
     },
   });
 
@@ -271,7 +282,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   }, []);
 
   const failed = (what: string) => (err: unknown) =>
-    window.showToast?.(err instanceof Error ? err.message : what, 'error');
+    tell(err instanceof Error ? err.message : what, 'error');
   const refreshSession = () =>
     queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
   // the answer is waited for, so the button never says the old thing
@@ -289,7 +300,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     mutationFn: () => parkGameSession(sessionId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.('Session parked — Instant Resume snapshot saved.', 'success');
+      tell('Session parked — Instant Resume snapshot saved.', 'success');
       void navigate({ to: '/games' });
     },
     onError: failed("The game couldn't be parked."),
@@ -298,7 +309,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     mutationFn: (rest: boolean) => endGameSession(sessionId, rest),
     onSuccess: (_res, rest) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.(rest ? 'It’s going to rest mode.' : 'Session ended.', 'info');
+      tell(rest ? 'It’s going to rest mode.' : 'Session ended.', 'info');
       void navigate({ to: '/games' });
     },
   });
@@ -316,27 +327,27 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   );
   const saveStateMut = useMutation({
     mutationFn: () => saveGameSessionState(sessionId, 0),
-    onSuccess: () => window.showToast?.('State saved.', 'success'),
+    onSuccess: () => tell('State saved.', 'success'),
     onError: failed("That state couldn't be saved."),
   });
   const discMut = useMutation({
     mutationFn: (idx: number) => swapGameDisc(sessionId, idx),
     onSuccess: (_res, idx) => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
-      window.showToast?.(`Swapped to Disc ${idx + 1}.`, 'success');
+      tell(`Swapped to Disc ${idx + 1}.`, 'success');
     },
   });
   const helpMut = useMutation({
     mutationFn: () => openGameHelp(sessionId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'session', sessionId] });
-      window.showToast?.('Help request opened — watchers can accept and run preflight.', 'info');
+      tell('Help request opened — watchers can accept and run preflight.', 'info');
     },
   });
   const restoreInsMut = useMutation({
     mutationFn: (idx: number) => restoreGameInsurance(sessionId, idx),
     onSuccess: (res) => {
-      window.showToast?.(
+      tell(
         res.loaded
           ? 'Restored pre-handoff insurance checkpoint.'
           : res.toast || res.error || 'Could not restore.',
@@ -401,7 +412,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     ...(isPcRemote
       ? [{ id: 'mouse', label: 'Lock mouse', onPress: togglePcPointerLock, on: pcPointerLocked }]
       : []),
-    ...(pads.choice ? [{ id: 'pad', label: pads.choice.label, onPress: pads.choice.press }] : []),
+    ...pads.actions,
     { id: 'hud', label: 'Stats', onPress: () => setHudOpen((v) => !v), on: hudOpen },
     { id: 'window', label: 'Exit fullscreen', onPress: toggleFullscreen },
     ...(sess.remote_can_rest
@@ -644,6 +655,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                   ? "The game's own save isn't reaching the server's disk"
                   : null
               }
+              words={words}
               actions={stageActions}
             />
           </div>
@@ -791,7 +803,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
                 className={styles.buttonPlain}
                 onClick={() => {
                   askSeats();
-                  window.showToast?.('Press a button on the other controller.', 'info');
+                  tell('Press a button on the other controller.', 'info');
                 }}
               >
                 Add a player here

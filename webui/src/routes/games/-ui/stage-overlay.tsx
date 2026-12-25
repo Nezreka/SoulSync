@@ -38,6 +38,7 @@ export function StageOverlay({
   onResume,
   resuming,
   warning,
+  words,
   actions,
 }: {
   title: string;
@@ -54,6 +55,8 @@ export function StageOverlay({
   onResume?: () => void;
   resuming?: boolean;
   warning?: ReactNode;
+  /** what the page just said ([useStageWords]): in fullscreen it's only seen here */
+  words?: string | null;
   actions: StageAction[];
 }) {
   const resumeRef = useRef<HTMLButtonElement>(null);
@@ -65,6 +68,7 @@ export function StageOverlay({
       <div
         className={styles.signs}
         data-below={fullscreen && shown && atTop ? 'true' : undefined}
+        data-full={fullscreen ? 'true' : undefined}
         aria-live="polite"
       >
         {reconnecting ? (
@@ -93,6 +97,11 @@ export function StageOverlay({
         {warning ? (
           <span className={styles.sign} data-tone="bad" data-stage-sign="warning">
             {warning}
+          </span>
+        ) : null}
+        {fullscreen && words ? (
+          <span className={styles.sign} data-stage-sign="words">
+            {words}
           </span>
         ) : null}
       </div>
