@@ -289,14 +289,14 @@ def test_a_member_is_refused_cancelling_everyones_podcasts(asker):
 
 def test_a_member_reads_podcast_downloads_without_paths(asker, monkeypatch):
     import api.podcasts as POD
-    monkeypatch.setitem(POD._downloads, 'x1', {'id': 'x1', 'title': 'Ep', 'status': 'completed',
+    monkeypatch.setitem(POD._downloads, 'x1', {'download_id': 'x1', 'title': 'Ep', 'status': 'completed',
                                               'file_path': '/data/podcasts/show/ep.mp3',
                                               'started_at': 1})
     mine = _as(asker).get('/api/podcasts/downloads').get_json()['downloads']
-    row = next(d for d in mine if d['id'] == 'x1')
+    row = next(d for d in mine if d['download_id'] == 'x1')
     assert 'file_path' not in row and row['status'] == 'completed'
     admin = _as(1).get('/api/podcasts/downloads').get_json()['downloads']
-    assert next(d for d in admin if d['id'] == 'x1')['file_path'] == '/data/podcasts/show/ep.mp3'
+    assert next(d for d in admin if d['download_id'] == 'x1')['file_path'] == '/data/podcasts/show/ep.mp3'
 
 
 def test_a_members_show_page_says_downloaded_without_the_path(asker, monkeypatch):

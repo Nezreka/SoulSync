@@ -351,19 +351,18 @@ def test_get_downloads(client):
     assert isinstance(data["downloads"], list)
 
 
-def test_cancel_queued_downloads(client):
+def test_cancel_queued_downloads(client, monkeypatch):
     from core.runtime_state import download_batches, download_tasks
     import api.podcasts as pod_api
 
-    download_batches["podcasts"] = {
+    # setitem: what stays behind here breaks whoever reads the list next
+    monkeypatch.setitem(download_batches, "podcasts", {
         "queue": ["podcast_q1", "podcast_q2"],
         "playlist_id": "podcasts",
-    }
-    download_tasks["podcast_q1"] = {"status": "queued", "playlist_id": "podcasts"}
-    download_tasks["podcast_q2"] = {"status": "downloading", "playlist_id": "podcasts"}
-
-    with pod_api._download_lock:
-        pod_api._downloads["q1"] = {"status": "queued"}
+    })
+    monkeypatch.setitem(download_tasks, "podcast_q1", {"status": "queued", "playlist_id": "podcasts"})
+    monkeypatch.setitem(download_tasks, "podcast_q2", {"status": "downloading", "playlist_id": "podcasts"})
+    monkeypatch.setitem(pod_api._downloads, "q1", {"download_id": "q1", "status": "queued"})
 
     res = client.post("/api/podcasts/downloads/cancel-queued")
     assert res.status_code == 200

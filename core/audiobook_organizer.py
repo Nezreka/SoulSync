@@ -73,6 +73,10 @@ RELEASE_MARKER = ".soulsync-release"
 _ILLEGAL_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _NUMBER_RUN_RE = re.compile(r"(\d+)")
 
+# of the 255 bytes a name may have. the rest is for "001 - ", the extension and
+# the temp name a file has while it is copied in
+_NAME_MAX_BYTES = 220
+
 # A folder segment that is nothing but leftover punctuation and a separator once
 # an empty variable was substituted away — "01 - " with no title, " - " alone.
 _COLLAPSIBLE_SEGMENT_RE = re.compile(r"^[\s\-_.,;:()\[\]{}]*$")
@@ -89,7 +93,12 @@ def sanitize_segment(name: str) -> str:
     cleaned = re.sub(r"_+", "_", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned)
     cleaned = cleaned.strip("_. ")
-    return cleaned[:180]
+    short = cleaned[:180].rstrip("_. ")
+    if len(short.encode("utf-8")) <= _NAME_MAX_BYTES:
+        return short
+    # linux counts bytes: 180 russian letters are 360, and the folder can't be made
+    from core.imports.paths import _shorten
+    return _shorten(cleaned, _NAME_MAX_BYTES)
 
 
 def natural_key(name: str) -> tuple:

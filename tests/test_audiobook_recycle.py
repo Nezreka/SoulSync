@@ -355,7 +355,7 @@ def test_purging_forgets_the_entry_it_removed(library):
 def test_the_bin_reports_where_each_entry_would_go_back_to(library):
     book = _book(library, "Andy Weir/Project Hail Mary")
     discard(str(book))
-    assert list_bin()[0]["original_path"].endswith("Andy Weir/Project Hail Mary")
+    assert Path(list_bin()[0]["original_path"]).as_posix().endswith("Andy Weir/Project Hail Mary")
 
 
 def test_the_bin_is_hidden_from_media_servers(library):
