@@ -61,9 +61,10 @@ def resolve_mapping(cursor: Any, entity_type: str, server_source: Any, server_id
 
 
 def upsert_mapping(cursor: Any, entity_type: str, entity_id: int,
-                   server_source: Any, server_id: Any, *, server_path: Optional[str] = None) -> None:
+                   server_source: Any, server_id: Any, *, server_path: Optional[str] = None,
+                   server_names: Optional[str] = None) -> None:
     _upsert_mapping(cursor, entity_type, entity_id, server_source, server_id,
-                    scan_library_id(), server_path=server_path)
+                    scan_library_id(), server_path=server_path, server_names=server_names)
 
 
 def _name_key(name: Any) -> str:
@@ -499,7 +500,8 @@ def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
                  file_path: Optional[str] = None, file_size=None,
                  bitrate=None, allow_create: bool = False,
                  file_source: Optional[str] = None,
-                 server_path: Optional[str] = None) -> Optional[int]:
+                 server_path: Optional[str] = None,
+                 server_names: Optional[str] = None) -> Optional[int]:
     """The catalogue id for a track the server reported, plus its file row."""
     duration = duration or None  # a server's 0 is no length
     mapped_id = resolve_mapping(cursor, "track", server_source, server_id)
@@ -554,21 +556,28 @@ def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
         # catalogue's, a wrong file (the studio cut imported for the slowed
         # track) became the length every later download was checked against.
         if not allow_create:
+            # a row that already says all this is not written again: the scan
+            # sees most songs unchanged, and updated_at means a change
             cursor.execute(
-                "UPDATE lib2_tracks SET track_number=COALESCE(?,track_number),"
-                "disc_number=COALESCE(?,disc_number),duration=COALESCE(duration,?),"
-                "track_artist=COALESCE(?,track_artist),"
-                "updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                "UPDATE lib2_tracks SET track_number=COALESCE(?1,track_number),"
+                "disc_number=COALESCE(?2,disc_number),duration=COALESCE(duration,?3),"
+                "track_artist=COALESCE(?4,track_artist),"
+                "updated_at=CURRENT_TIMESTAMP WHERE id=?5"
+                " AND (track_number IS NOT COALESCE(?1,track_number)"
+                "   OR disc_number IS NOT COALESCE(?2,disc_number)"
+                "   OR duration IS NOT COALESCE(duration,?3)"
+                "   OR track_artist IS NOT COALESCE(?4,track_artist))",
                 (track_number, disc_number, duration, track_artist,
                  track_id))
             upsert_mapping(cursor, "track", track_id, server_source, server_id,
-                           server_path=server_path)
+                           server_path=server_path, server_names=server_names)
             if file_path:
                 cursor.execute(
-                    "UPDATE lib2_track_files SET size=COALESCE(?,size),"
-                    "bitrate=COALESCE(?,bitrate),server_source=?,"
-                    "updated_at=CURRENT_TIMESTAMP WHERE track_id=? AND path=?"
-                    " AND file_state='active'",
+                    "UPDATE lib2_track_files SET size=COALESCE(?1,size),"
+                    "bitrate=COALESCE(?2,bitrate),server_source=?3,"
+                    "updated_at=CURRENT_TIMESTAMP WHERE track_id=?4 AND path=?5"
+                    " AND file_state='active' AND (size IS NOT COALESCE(?1,size)"
+                    " OR bitrate IS NOT COALESCE(?2,bitrate) OR server_source IS NOT ?3)",
                     (file_size, bitrate, server_source, track_id, file_path))
             return track_id
         # Ownership may correct an existing row, never blank it: a caller that
@@ -595,7 +604,7 @@ def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
         )
     if is_media_server_source(server_source):
         upsert_mapping(cursor, "track", track_id, server_source, server_id,
-                       server_path=server_path)
+                       server_path=server_path, server_names=server_names)
     cursor.execute(
         "DELETE FROM lib2_track_artists WHERE track_id=? AND role='primary' "
         "AND artist_id<>?", (track_id, artist_id))
@@ -630,6 +639,31 @@ def server_track_names(track_obj: Any) -> Dict[str, Any]:
         "track_number": getattr(track_obj, "trackNumber", None) or getattr(track_obj, "index", None),
         "disc_number": getattr(track_obj, "discNumber", None) or getattr(track_obj, "parentIndex", None),
     }
+
+
+def seen_names(track_obj: Any) -> Optional[str]:
+    """What the server calls a song now (title, album artist, album), as it is
+    kept on the song's mapping. The library keeps its own names, so a scan
+    knows an edit on the server by comparing the two, not by the library.
+    None when it names no title, or can't be asked: never a reason to skip
+    the song."""
+    names = server_track_names(track_obj)
+
+    def name(key: str) -> Optional[str]:
+        value = names[key]
+        if not value:  # the song doesn't carry it: ask for its album or artist
+            item = getattr(track_obj, key, None)
+            value = getattr(item() if callable(item) else None, "title", None)
+        return value if isinstance(value, str) else None
+
+    title = names["name"]
+    if not title or not isinstance(title, str):
+        return None
+    try:
+        return json.dumps([title, name("artist"), name("album")], ensure_ascii=False)
+    except Exception as exc:  # noqa: BLE001 - the server didn't answer
+        logger.debug("server names of %r not read: %s", title, exc)
+        return None
 
 
 def _library_folders_visible(roots: Dict[str, int], path: Optional[str] = None) -> bool:

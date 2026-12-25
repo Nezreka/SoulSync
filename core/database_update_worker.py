@@ -1316,6 +1316,15 @@ class DatabaseUpdateWorker:
                                 consecutive_complete_albums = 0  # Reset counter
                                 logger.info(f"Album '{album_title}' has metadata changes - needs processing")
                                 album_has_new_tracks = True  # Mark for artist processing
+                            elif self._named_differently(tracks):
+                                # nothing to read again, and no step towards the stop
+                                # either: such an album never was one. with enough of
+                                # them the scan reads every album it was given, down to
+                                # one from years ago that got a song (the song moves the
+                                # album's updatedAt, never its addedAt). how far the
+                                # scan looks is left as it was
+                                consecutive_complete_albums = 0
+                                logger.debug(f"Album '{album_title}' is named differently here - nothing to read again")
                             else:
                                 consecutive_complete_albums += 1
                                 logger.debug(f"Album '{album_title}' is fully up-to-date (consecutive complete: {consecutive_complete_albums})")
@@ -1808,7 +1817,14 @@ class DatabaseUpdateWorker:
             logger.error(f"Error in fast Jellyfin track processing: {e}")
     
     def _check_for_metadata_changes(self, media_tracks) -> bool:
-        """Check if any tracks in the list have metadata changes compared to database"""
+        """Whether the server renamed any of these tracks since the last scan.
+
+        The library keeps its own names, so a song the two spell differently
+        differs forever: compared with the library, it was a change every hour
+        and its artist was read again each time. What the server said when the
+        song was last read is kept (``seen_names``); only a song without that
+        is compared with the library, once."""
+        from core.library2.media_server_sync import seen_names
         try:
             if not self.database or not media_tracks:
                 return False
@@ -1825,14 +1841,16 @@ class DatabaseUpdateWorker:
                     if not db_track:
                         continue  # Track doesn't exist in DB, not a metadata change
                     
-                    # Compare key metadata fields that users commonly fix
-                    current_title = track.title
-                    current_artist = track.artist().title if track.artist() else "Unknown"
-                    current_album = track.album().title if track.album() else "Unknown" 
-                    
-                    if (db_track.title != current_title or 
-                        db_track.artist_name != current_artist or 
-                        db_track.album_title != current_album):
+                    now = seen_names(track)
+                    if now is None:
+                        continue
+                    current_title, current_artist, current_album = json.loads(now)
+                    seen = self.database.get_seen_track_names(track_id, self.server_type)
+                    # the server names the album's artist, or the song's own credit
+                    if (seen != now if seen is not None else
+                            db_track.title != current_title
+                            or current_artist not in (db_track.album_artist, db_track.artist_name)
+                            or db_track.album_title != current_album):
                         logger.debug(
                             "Metadata change detected for track %s: title=%r→%r artist=%r→%r album=%r→%r",
                             track_id,
@@ -1859,6 +1877,23 @@ class DatabaseUpdateWorker:
             logger.debug(f"Error checking for metadata changes: {e}")
             return False  # Assume no changes if we can't check
     
+    def _named_differently(self, media_tracks) -> bool:
+        """Whether the server names any of these tracks differently than the
+        library does: the comparison that used to mean "changed". It queues
+        nothing any more. Its other effect is kept: such an album is no step
+        towards the stop at 25 albums with nothing new."""
+        from core.library2.media_server_sync import seen_names
+        for track in media_tracks or ():
+            self._beat()
+            try:
+                db_track = self.database.get_track_by_server_id(str(track.ratingKey), self.server_type)
+                now = seen_names(track)
+                if db_track and now and [db_track.title, db_track.artist_name, db_track.album_title] != json.loads(now):
+                    return True
+            except Exception as e:
+                logger.debug(f"Error comparing names for track: {e}")
+        return False
+
     def _library_artist_id(self, artist_id):
         # Library v2 stores the server's native id: an own library's rows are
         # told apart by the mapping's server library (media_server_sync.

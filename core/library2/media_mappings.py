@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS lib2_media_server_mappings (
     server_library_id TEXT NOT NULL DEFAULT '',
     server_id TEXT NOT NULL,
     server_path TEXT,                         -- observed mount, never catalogue ownership
+    server_names TEXT,                        -- what the server last called the track (seen_names)
     match_status TEXT NOT NULL DEFAULT 'recognized',
     first_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -102,6 +103,8 @@ def ensure_media_mapping_schema(cursor: Any) -> None:
         "PRAGMA table_info(lib2_media_server_mappings)").fetchall()}
     if "server_path" not in columns:
         cursor.execute("ALTER TABLE lib2_media_server_mappings ADD COLUMN server_path TEXT")
+    if "server_names" not in columns:
+        cursor.execute("ALTER TABLE lib2_media_server_mappings ADD COLUMN server_names TEXT")
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_lib2_media_mappings_entity "
         "ON lib2_media_server_mappings(entity_type, entity_id)"
@@ -167,7 +170,8 @@ def repoint_server_track_id(cursor: Any, server_source: str, old_id: str, new_id
 def upsert_mapping(cursor: Any, entity_type: str, entity_id: int,
                    server_source: Any, server_id: Any,
                    server_library_id: Any = "", *, compat: bool = True,
-                   server_path: Optional[str] = None) -> None:
+                   server_path: Optional[str] = None,
+                   server_names: Optional[str] = None) -> None:
     """Record one positive recognition, safely handling a server re-key.
 
     Everything here is scoped to ONE server library. Without that, mapping an
@@ -197,15 +201,16 @@ def upsert_mapping(cursor: Any, entity_type: str, entity_id: int,
     ).fetchone() if entity_type == "track" else None
     cursor.execute(
         """INSERT INTO lib2_media_server_mappings(
-               entity_type,entity_id,server_source,server_library_id,server_id,server_path,match_status)
-           VALUES(?,?,?,?,?,?,'recognized')
+               entity_type,entity_id,server_source,server_library_id,server_id,server_path,server_names,match_status)
+           VALUES(?,?,?,?,?,?,?,'recognized')
            ON CONFLICT(entity_type,entity_id,server_source,server_library_id)
            DO UPDATE SET
                server_id=excluded.server_id,
                server_path=COALESCE(NULLIF(excluded.server_path, ''), server_path),
+               server_names=COALESCE(excluded.server_names, server_names),
                match_status='recognized',
                last_seen_at=CURRENT_TIMESTAMP""",
-        (entity_type, int(entity_id), source, library, sid, server_path),
+        (entity_type, int(entity_id), source, library, sid, server_path, server_names),
     )
     if previous is not None and str(previous[0] or "") not in ("", sid):
         repoint_server_track_id(cursor, source, str(previous[0]), sid)
@@ -216,8 +221,8 @@ def upsert_mapping(cursor: Any, entity_type: str, entity_id: int,
     table = ENTITY_TABLES[entity_type]
     cursor.execute(
         f"UPDATE {table} SET server_source=?,server_id=?,updated_at=CURRENT_TIMESTAMP "
-        "WHERE id=?",
-        (source, sid, int(entity_id)),
+        "WHERE id=? AND (server_source IS NOT ? OR server_id IS NOT ?)",
+        (source, sid, int(entity_id), source, sid),
     )
 
 
