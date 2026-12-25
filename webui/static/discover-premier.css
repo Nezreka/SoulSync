@@ -648,6 +648,9 @@
     font: inherit;
     font-size: 0.86rem;
     font-weight: 600;
+    /* even, like the height: an odd one centres the label on half a pixel, and
+       neighbours land one higher or lower */
+    line-height: 16px;
     white-space: nowrap;
     cursor: pointer;
     transition: background 160ms ease, color 160ms ease, border-color 160ms ease;

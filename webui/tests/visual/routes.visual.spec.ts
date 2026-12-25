@@ -29,7 +29,8 @@ const ROUTES: Shot[] = [
     path: '/discover',
     // The title and the hero have fractional line heights, so the sticky chip
     // row under them starts between two pixels. It is a layer of its own, and
-    // its labels landed a pixel up or down from run to run. Give it a whole one.
+    // its labels landed a pixel up or down from run to run. Give it a whole one
+    // (the labels' own half pixel went with their line-height).
     act: (page) =>
       page.locator('.dsc-nav').evaluate((nav: HTMLElement) => {
         const above = nav.previousElementSibling as HTMLElement;
