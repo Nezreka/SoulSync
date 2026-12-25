@@ -130,7 +130,8 @@ export function QueueList({
     const to = from + by;
     if (from < first || to < first || to >= queue.items.length) return;
     engine.move(from, to);
-    setHeld({ item: held.item, at: to });
+    // as it is there now: a found song moved among the picked ones is another object
+    setHeld({ item: engine.getState().queue.items[to] ?? held.item, at: to });
   };
 
   const seen = new Map<string, number>();

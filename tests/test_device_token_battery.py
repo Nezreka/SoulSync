@@ -155,6 +155,9 @@ OPTED_IN = {
     "user_playlists.add_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.remove_matching_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.like_songs": A.PLAYBACK,
+    # read only: songs that would fit in a playlist of yours, and the order its songs flow in
+    "user_playlists.user_playlist_suggestions": A.PLAYBACK,
+    "mirrored_playlists.mirrored_playlist_flow_order": A.PLAYBACK,
     "user_playlists.get_user_playlist_cover": A.PLAYBACK,
     "sidebar_weather.get_weather": A.PLAYBACK,
     "sidebar_weather.get_weather_here": A.PLAYBACK,

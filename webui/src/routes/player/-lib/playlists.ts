@@ -71,13 +71,27 @@ export function songFromItem(item: PlayItem): SongRef | null {
   };
 }
 
-export type SongSort = 'order' | 'added' | 'title' | 'artist' | 'album' | 'length';
+export type SongSort = 'order' | 'added' | 'title' | 'artist' | 'album' | 'length' | 'sound';
 
-/** a playlist's songs in another order. ties keep the playlist's own */
-export function sortSongs(songs: PlaylistSong[], sort: SongSort): PlaylistSong[] {
+/** a playlist's songs in another order. ties keep the playlist's own.
+ *  ``flow``: the places in the order they flow in, once the server has it */
+export function sortSongs(
+  songs: PlaylistSong[],
+  sort: SongSort,
+  flow: readonly number[] | null = null,
+): PlaylistSong[] {
   if (sort === 'order') return songs;
+  if (sort === 'sound') {
+    if (!flow) return songs;
+    const place = new Map(flow.map((position, i) => [position, i]));
+    const at = (x: PlaylistSong) => place.get(x.position) ?? Infinity;
+    return [...songs].sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+  }
   const text = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
-  const by: Record<Exclude<SongSort, 'order'>, (a: PlaylistSong, b: PlaylistSong) => number> = {
+  const by: Record<
+    Exclude<SongSort, 'order' | 'sound'>,
+    (a: PlaylistSong, b: PlaylistSong) => number
+  > = {
     // newest first; the ones nobody kept a date for go last
     added: (a, b) => (b.added_at ?? '').localeCompare(a.added_at ?? ''),
     title: (a, b) => text(a.title, b.title),

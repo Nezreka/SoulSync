@@ -17,7 +17,12 @@ import { SelectionBar } from '@/features/playlists/selection-bar';
 import { PinIcon } from '@/features/playlists/shelf-drag';
 import { SourceProblemNote } from '@/features/playlists/source-problem';
 import { songIds, useSongSelection } from '@/features/playlists/use-song-selection';
-import { addedLabel } from '@/features/playlists/user-playlists';
+import {
+  addedLabel,
+  fetchFlowOrder,
+  type FlowOrder,
+  undoOrder,
+} from '@/features/playlists/user-playlists';
 import { currentPlace } from '@/platform/place';
 import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
 
@@ -45,6 +50,7 @@ import { getSong } from '../-ui/music/get-song';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
 import { usePlaylistOrder } from '../-ui/music/playlist-order';
+import { PlaylistSuggestions } from '../-ui/music/playlist-suggestions';
 import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList, type TrackRow } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
@@ -60,6 +66,16 @@ export const Route = createFileRoute('/player/music/playlist/$playlistId')({
 });
 
 type Dialog = 'edit' | 'delete' | 'copy' | null;
+
+/** what the order by sound went by, in the main app's words */
+function flowLine(flow: FlowOrder | undefined): string {
+  if (!flow) return 'Couldn’t work out an order. Try again in a moment';
+  if (flow.too_long) return 'This playlist is too long to order by sound';
+  if (!flow.order.length) return 'SoulSync hasn’t listened to enough of these songs yet';
+  return flow.analysed >= flow.total
+    ? 'Each song leads into the next, by sound, key and tempo'
+    : `Ordered by ${flow.analysed} of ${flow.total} songs, the rest aren’t in your library or haven’t been listened to yet`;
+}
 
 function EditPlaylist({ playlist, onClose }: { playlist: PlaylistDetail; onClose: () => void }) {
   const queryClient = useQueryClient();
@@ -217,7 +233,15 @@ function PlaylistPage() {
     return order.map((i) => p.songs[i]);
   }, [p, order]);
   const ids = useMemo(() => songIds(p?.songs ?? [], (x) => x.key), [p]);
-  const sorted = useMemo(() => sortSongs(songs, sort), [songs, sort]);
+  // under the playlist's own key: an edit asks for it again
+  const flow = useQuery({
+    queryKey: ['player', 'playlist', id, 'flow'],
+    queryFn: () => fetchFlowOrder(id),
+    enabled: sort === 'sound' && !!p,
+    retry: false,
+  });
+  const flowed = flow.data?.order.length ? flow.data.order : null;
+  const sorted = useMemo(() => sortSongs(songs, sort, flowed), [songs, sort, flowed]);
   const { isAdmin } = useMyPermissions();
   const needle = find.trim().toLowerCase();
   const shown = useMemo(
@@ -352,6 +376,26 @@ function PlaylistPage() {
       setNote('The playlist changed somewhere else. It has been reloaded.');
       await refresh();
     }
+  };
+
+  const keepOrder = async () => {
+    const next = sorted.map((x) => x.position);
+    const save = async (positions: number[]) => {
+      try {
+        await playlistEdits.reorder(p.id, positions);
+      } catch {
+        setNote('The playlist changed somewhere else. It has been reloaded.');
+      }
+      await refresh();
+    };
+    setBusy(true);
+    await save(next);
+    setSort('order');
+    setBusy(false);
+    notify("Kept as the playlist's order", 'info', {
+      label: 'Undo',
+      run: () => void save(undoOrder(next)),
+    });
   };
 
   const pickedItems = playlistItems({ ...p, songs: picked }, undefined, plays);
@@ -600,8 +644,21 @@ function PlaylistPage() {
               <option value="artist">Artist</option>
               <option value="album">Album</option>
               <option value="length">Length</option>
+              {visiting ? null : <option value="sound">By sound</option>}
             </select>
           </label>
+          {canEdit && sort !== 'order' && !needle && (sort !== 'sound' || flowed) ? (
+            <button
+              type="button"
+              className={k.btn}
+              disabled={busy}
+              title="Make this the playlist's own order"
+              onClick={() => void keepOrder()}
+              data-nav
+            >
+              Keep this order
+            </button>
+          ) : null}
           <button
             type="button"
             className={k.btn}
@@ -613,6 +670,12 @@ function PlaylistPage() {
             Select
           </button>
         </div>
+      ) : null}
+
+      {sort === 'sound' ? (
+        <p className={m.plFlow} role="status">
+          {flow.isLoading ? 'Working out an order…' : flowLine(flow.data)}
+        </p>
       ) : null}
 
       {p.songs.length ? (
@@ -640,6 +703,8 @@ function PlaylistPage() {
             : 'Its source has no songs right now.'}
         </Empty>
       )}
+
+      {canEdit && !needle ? <PlaylistSuggestions playlistId={p.id} /> : null}
 
       {selection.picking ? (
         <div className={m.plSelecting}>

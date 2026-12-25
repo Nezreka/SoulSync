@@ -22,6 +22,7 @@ from api.source_playlists import (
     youtube_playlist_states,
 )
 from core.api_validation import parse_strict_bool, parse_strict_int
+from core.connect.device_access import device_playback
 from core.playlists import user_playlists as _up
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
@@ -1412,6 +1413,7 @@ def get_playlist_pipeline_history_endpoint():
         return jsonify({"error": str(e)}), 500
 
 @bp.route('/api/mirrored-playlists/<int:playlist_id>/flow-order', methods=['GET'])
+@device_playback
 @requires("music.access")
 def mirrored_playlist_flow_order(playlist_id):
     """the order this playlist's songs follow each other best in (sound, key,
