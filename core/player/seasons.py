@@ -2,7 +2,8 @@
 Christmas episode of every show, Hallmark Christmas and so on, for the
 holidays people put on TV for. a holiday's channels are on the guide around
 its day and gone after it (an admin can keep them all year, or turn them
-off).
+off). every one that airs films has a version for kids beside it: the same
+films without the ones rated above PG.
 
 what belongs to a holiday is read from what the library knows: a film's or
 episode's title and description, when an episode first aired, and a short
@@ -22,13 +23,15 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
+from core.content_filter import cap_age, title_allowed
 from database.packed_rows import packed_rows
 
 MODES = ("season", "always", "off")
 MIN_POOL = 3            # what a channel needs to be on the guide (channels.MIN_POOL)
 MIN_OWN = 6             # films and episodes each get their own channel from here
 MAX_EPISODES = 2000
-KID_RATINGS = {"G", "PG", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "TV-PG"}
+KIDS_CAP = cap_age("PG")  # what a version for kids lets through, as a kids profile's PG does
+VERSION = 2             # the day keeps its channels: a change in what they are is a new number
 
 Day = _dt.date
 
@@ -346,7 +349,9 @@ def _catalog_titles(catalog: Dict[str, Any], kind: str, rows_key: str) -> Dict[i
 
 
 def _kid_safe(title: Dict[str, Any]) -> bool:
-    return str(title.get("content_rating") or "").strip().upper() in KID_RATINGS
+    """rated PG or lower, any country's rating. an unrated film isn't: nobody
+    has said it's fine"""
+    return title_allowed(title.get("content_rating"), KIDS_CAP)
 
 
 def _hallmark(film: Dict[str, Any]) -> bool:
@@ -357,16 +362,29 @@ def _hallmark(film: Dict[str, Any]) -> bool:
 def _channels_of(h: Holiday, films: List[Dict[str, Any]], episodes: List[list],
                  shows: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
+    kids: List[Dict[str, Any]] = []
 
-    def put(part: str, name: str, movies: List[Dict[str, Any]], eps: List[list], need: int = MIN_POOL) -> None:
+    def for_kids(movies: List[Dict[str, Any]], eps: List[list]) -> tuple:
+        return [f for f in movies if _kid_safe(f)], [e for e in eps if _kid_safe(shows[e[6]])]
+
+    # a view with nothing above PG in it (a kids profile) already has the
+    # versions for kids: they would all be on the guide twice
+    all_safe = for_kids(films, episodes) == (films, episodes)
+
+    def put(part: str, name: str, movies: List[Dict[str, Any]], eps: List[list], need: int = MIN_POOL,
+            to: Optional[List[Dict[str, Any]]] = None) -> None:
         if len(movies) + len(eps) < need:
             return
+        if movies and to is None and part != "all" and not all_safe:
+            put(f"{part}-kids", f"{name} for kids", *for_kids(movies, eps), need, kids)
         blurb = " · ".join(b for b in (
             _count(len(movies), "film", "films") if movies else "",
             f"{_count(len(eps), 'episode', 'episodes')} from {_count(len({e[6] for e in eps}), 'show', 'shows')}"
             if eps else "") if b)
-        out.append({"id": f"season-{h.key}-{part}", "name": name, "holiday": h.key, "blurb": blurb,
-                    "movies": [m["id"] for m in movies], "episodes": eps})
+        (out if to is None else to).append({
+            "id": f"season-{h.key}-{part}", "name": name, "holiday": h.key,
+            "blurb": blurb if to is None else f"{blurb} · PG and under",
+            "movies": [m["id"] for m in movies], "episodes": eps})
 
     if len(films) >= MIN_OWN and len(episodes) >= MIN_OWN:
         put("movies", f"{h.name} movies", films, [])
@@ -383,10 +401,11 @@ def _channels_of(h: Holiday, films: List[Dict[str, Any]], episodes: List[list],
         put("cartoons", "Christmas cartoons", of("animation"),
             [e for e in episodes if "animation" in shows[e[6]]["genres"]], MIN_OWN)
         put("classics", "Christmas classics", [f for f in films if (f.get("year") or 9999) < 1990], [], MIN_OWN)
-    if h.key in ("christmas", "halloween", "easter", "valentines", "thanksgiving"):
-        put("kids", f"{h.name} for kids", [f for f in films if _kid_safe(f)],
-            [e for e in episodes if _kid_safe(shows[e[6]])], MIN_OWN)
-    return out
+    # films and episodes together, then each channel's own version. last, so the
+    # others keep their numbers; every id ends in -kids, which is what puts a
+    # channel on the Kids tab (web, app and roku)
+    put("kids", f"{h.name} for kids", *for_kids(films, episodes), MIN_OWN, out)
+    return out + kids
 
 
 def build(conn: Any, catalog: Dict[str, Any], day: Day, mode: str = "season") -> List[Dict[str, Any]]:

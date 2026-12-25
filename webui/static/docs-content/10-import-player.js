@@ -442,7 +442,9 @@ The row only shows while you have favorites and the video side is on. It is a no
             title: 'Seasonal Channels',
             lede: 'Holiday channels made from your own library, on the guide around each holiday.',
             body: `
-When a holiday comes up, its channels appear at the top of the guide under **In season**, and leave again after it. For Christmas that is every Christmas movie, every Christmas episode from every show, **Hallmark Christmas**, Christmas romance, cartoons and classics, and one for kids. You get the ones you have enough for.
+When a holiday comes up, its channels appear at the top of the guide under **In season**, and leave again after it. For Christmas that is every Christmas movie, every Christmas episode from every show, **Hallmark Christmas**, Christmas romance, cartoons and classics, and **Christmas music**: nothing but the Christmas songs you own. You get the ones you have enough for.
+
+The movie channels have a version **for kids**: the same movies without the ones rated above PG. Movies with no rating are left out of those too. They are on the **Kids** tab as well.
 
 | Holiday | On the guide |
 |---|---|

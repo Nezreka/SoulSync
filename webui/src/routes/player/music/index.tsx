@@ -418,7 +418,9 @@ function MusicBrowse() {
                       ) : null}
                       <div className={m.mixVignette} aria-hidden="true" />
                       <span className={m.mixBadge}>
-                        {st.kind === 'vibe' ? `${st.name} Vibe` : `${st.name} Mix`}
+                        {st.kind === 'season'
+                          ? st.name
+                          : `${st.name} ${st.kind === 'vibe' ? 'Vibe' : 'Mix'}`}
                       </span>
                       <span className={m.mixPlayOrb} aria-hidden="true">
                         ▶

@@ -138,7 +138,10 @@ def test_christmas_channels_come_from_what_this_view_sees(library):
     conn, catalog = library
     got = {c["id"]: c for c in S.build(conn, catalog, date(2026, 12, 22))}
     assert list(got) == ["season-christmas-movies", "season-christmas-tv", "season-christmas-hallmark",
-                         "season-christmas-romance", "season-christmas-kids"]
+                         "season-christmas-romance", "season-christmas-kids",
+                         # then a version for kids of each channel with films
+                         "season-christmas-movies-kids", "season-christmas-hallmark-kids",
+                         "season-christmas-romance-kids"]
     assert got["season-christmas-movies"]["movies"] == list(range(1, 9))       # not 50, not Heat
     assert got["season-christmas-movies"]["blurb"] == "8 films"
     assert got["season-christmas-hallmark"]["movies"] == [1, 2, 3, 4]
@@ -150,7 +153,40 @@ def test_christmas_channels_come_from_what_this_view_sees(library):
     assert tv["episodes"][1] == [102, 2, 1, 2400, "Xmas 2", 1, 1]
     kids = got["season-christmas-kids"]
     assert kids["movies"] == [1, 2, 3, 4, 5, 6] and {e[6] for e in kids["episodes"]} == {1}
-    assert kids["blurb"] == "6 films · 4 episodes from 1 show"
+    assert kids["blurb"] == "6 films · 4 episodes from 1 show · PG and under"
+
+
+def test_the_version_for_kids_is_the_same_channel_without_what_is_above_pg(library):
+    conn, catalog = library
+    for row, rating in zip(catalog["movies"], ["G", "PG", "TV-PG", "U", "PG-13", "TV-14", None, "Not Rated"], strict=False):
+        row[3] = rating
+    got = {c["id"]: c for c in S.build(conn, catalog, date(2026, 12, 22))}
+    assert got["season-christmas-movies"]["movies"] == list(range(1, 9))
+    kids = got["season-christmas-movies-kids"]
+    # any country's rating; a film nobody rated isn't on it
+    assert kids["movies"] == [1, 2, 3, 4] and kids["episodes"] == []
+    assert (kids["name"], kids["blurb"]) == ("Christmas movies for kids", "4 films · PG and under")
+    assert "season-christmas-romance-kids" not in got        # four are too few for that one
+    assert "season-christmas-tv-kids" not in got             # the episodes are on Christmas for kids
+
+
+def test_every_holiday_has_them(library):
+    conn, catalog = library
+    conn.execute("UPDATE movies SET title = '4th of July ' || id WHERE id < 9")
+    conn.execute("UPDATE episodes SET title = 'Independence Day' WHERE show_id = 1")
+    assert [c["id"] for c in S.build(conn, catalog, date(2026, 7, 2))] == [
+        "season-july4-all", "season-july4-kids"]
+    conn.execute("UPDATE episodes SET title = 'Independence Day' WHERE show_id = 2")
+    assert [c["id"] for c in S.build(conn, catalog, date(2026, 7, 2))] == [
+        "season-july4-movies", "season-july4-tv", "season-july4-kids", "season-july4-movies-kids"]
+
+
+def test_a_view_with_nothing_above_pg_has_no_doubles(library):
+    conn, catalog = library
+    catalog["movies"] = [r for r in catalog["movies"] if r[3] == "TV-G"]
+    catalog["shows"] = catalog["shows"][:1]
+    assert [c["id"] for c in S.build(conn, catalog, date(2026, 12, 22))] == [
+        "season-christmas-all", "season-christmas-hallmark", "season-christmas-romance", "season-christmas-kids"]
 
 
 def test_a_thin_holiday_is_one_channel_and_an_empty_one_is_none(library):

@@ -62,7 +62,7 @@ def test_a_tracks_own_mood_comes_before_its_album():
     tracks = {1: [[1, "a", "A", 200, 1], [2, "b", "A", 200, 1], [3, "c", "A", 200, 1]]}
     filled = mc.fill(planned, tracks, track_vibe={1: "High energy", 2: "Chill"})
     # a chill track stays off the high energy channel; one with no mood rides along
-    assert [t[0] for t in filled[0]["tracks"]] == sorted([1, 3], key=mc._spread)
+    assert [t[0] for t in filled[0]["tracks"]] == sorted([1, 3], key=mc.spread)
 
 
 def test_vibe_lookup():

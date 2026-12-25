@@ -634,15 +634,46 @@ describe('the guide, round two', () => {
       { ...base, id: 'genre-drama', name: 'Drama', kind: 'genre' },
       { ...base, id: 'season-christmas-movies', name: 'Christmas movies', kind: 'season' },
       { ...base, id: 'season-christmas-kids', name: 'Christmas for kids', kind: 'season' },
+      {
+        ...base,
+        id: 'season-christmas-movies-kids',
+        name: 'Christmas movies for kids',
+        kind: 'season',
+      },
+      {
+        ...base,
+        id: 'music-season-christmas',
+        name: 'Christmas music',
+        kind: 'season',
+        music: true,
+      },
     ]);
     expect(numbered.map((c) => [c.id, c.number])).toEqual([
       ['season-christmas-movies', 11],
       ['season-christmas-kids', 12],
+      ['season-christmas-movies-kids', 13],
+      ['music-season-christmas', 14],
       ['genre-drama', 101],
     ]);
-    expect(numbered.filter((c) => matchesFilter(c, 'kids', new Set())).map((c) => c.id)).toEqual([
-      'season-christmas-kids',
+    const shown = (filter: 'kids' | 'music') =>
+      numbered.filter((c) => matchesFilter(c, filter, new Set())).map((c) => c.id);
+    expect(shown('kids')).toEqual(['season-christmas-kids', 'season-christmas-movies-kids']);
+    expect(shown('music')).toEqual(['music-season-christmas']);
+  });
+
+  it("puts a holiday's songs beside its films, as music", async () => {
+    const { serverMusicChannel } = await import('./channels');
+    const tracks = [1, 2, 3].map((i): [number, string, string, number, number] => [
+      i,
+      `Carol ${i}`,
+      'Bing Crosby',
+      200,
+      9,
     ]);
+    const at = (kind: 'genre' | 'vibe' | 'season') =>
+      serverMusicChannel({ id: 'x', name: 'X', kind, count: 2001, tracks })!;
+    expect(at('season')).toMatchObject({ kind: 'season', music: true, blurb: '2,001 songs' });
+    expect([at('genre').kind, at('vibe').kind]).toEqual(['music', 'vibe']);
   });
 
   it('turns a server music channel into a music channel with album art', async () => {
