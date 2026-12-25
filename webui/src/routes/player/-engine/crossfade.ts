@@ -270,6 +270,11 @@ export interface CrossfadeLevels {
   levelOut?: (el: HTMLMediaElement, linear: number, main: HTMLMediaElement) => (() => void) | null;
   /** the incoming element's full volume, read as it fades in (it may change mid-fade) */
   inVolume?: () => number;
+  /** the volume the old song fades from, read all the way through: a mute or
+   *  the slider is heard at once */
+  outVolume?: () => number;
+  /** the fade is over */
+  done?: () => void;
   /** DJ mode tempo ease: starts incoming deck at this playbackRate (0.94..1.06) and eases to 1.0 */
   tempoRatio?: number;
 }
@@ -291,8 +296,10 @@ export function startEqualPowerCrossfade(
   // the tail plays at the level the song had: through web audio when the song
   // does, else turned down on the element
   const unwire = levels.levelOut?.(outEl, outLevel, primaryEl) ?? null;
-  const outVol = clampedVol * (unwire ? 1 : Math.min(1, outLevel));
-  outEl.volume = outVol;
+  const outVolume = () =>
+    Math.max(0, Math.min(1, levels.outVolume?.() ?? clampedVol)) *
+    (unwire ? 1 : Math.min(1, outLevel));
+  outEl.volume = outVolume();
   void outEl.play().catch(() => undefined);
   const inVolume = () => Math.max(0, Math.min(1, levels.inVolume?.() ?? clampedVol));
 
@@ -317,7 +324,7 @@ export function startEqualPowerCrossfade(
     const t = Math.min(1, (Date.now() - startedAt) / totalMs);
     const outGain = Math.cos((t * Math.PI) / 2);
     const inGain = Math.sin((t * Math.PI) / 2);
-    outEl.volume = Math.max(0, Math.min(1, outGain * outVol));
+    outEl.volume = Math.max(0, Math.min(1, outGain * outVolume()));
     primaryEl.volume = Math.max(0, Math.min(1, inGain * inVolume()));
     if (startTempo !== 1) {
       primaryEl.playbackRate = startTempo + (1 - startTempo) * t;
@@ -325,6 +332,7 @@ export function startEqualPowerCrossfade(
     if (t >= 1) {
       window.clearInterval(timer);
       release();
+      levels.done?.();
     }
   }, 50);
 

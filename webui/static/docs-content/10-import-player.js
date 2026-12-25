@@ -193,6 +193,14 @@ In the player (\`/player\`), the music keeps going: when your queue is about to 
 
 ![The queue list inside Now Playing](player-queue.jpg)
 
+**Changing what's next** in \`/player\`: open the queue in the bar at the bottom, or Up Next in full screen. Drag a song by its handle, or focus the handle, press Enter and move it with the arrow keys. The × takes a song out, **Clear** empties everything after the song that's playing, and **Flow order** sorts it by sound, key and tempo. A notice offers **Undo** after a removal, a clear or a new order. Songs you add go before the ones SoulSync added by itself to keep the music going.
+
+**A playlist by sound**: pick **By sound** under Sort on a playlist's page and its songs follow each other by sound, key and tempo. A line says how many songs it could go by (songs that aren't in your library, or haven't been analysed yet, stay behind the song they're behind now). **Keep this order** makes it the playlist's own, for playlists you can edit.
+
+**Songs that would fit** are at the bottom of every playlist you can edit, each with its reason. The play button plays one from your library, **Add** puts it in the playlist.
+
+**The sleep timer** gets quieter over its last 30 seconds. Your volume is back where it was the next time you press play. **End of this** stops when the song, film or book is over, without a fade. (Safari on an iPhone or iPad doesn't let a page change the volume, so there it just stops.)
+
 ## Your other browsers
 
 Playing something in another tab, or on another computer of yours? The player shows it in a bar at the bottom while nothing plays here, and in the devices menu at any time. Open it to pause, skip, seek, change its volume, see its queue and jump to a song. **Move it here** stops it there and goes on here from the same moment.

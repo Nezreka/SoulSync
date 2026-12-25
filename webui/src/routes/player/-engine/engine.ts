@@ -354,6 +354,8 @@ export interface LevelInfo {
 export const STILL_WATCHING_AFTER = 3;
 /** the next song's opening is made ready this long before it's needed (s) */
 const BRIDGE_READY = 12;
+/** the sleep timer's last stretch, where the sound goes down to nothing */
+const SLEEP_FADE_MS = 30_000;
 /** a bridge plays no longer than this (s), whatever its element does */
 const BRIDGE_AT_MOST = 20;
 /** music is topped up with this many songs or fewer to go, from the last few played */
@@ -867,6 +869,9 @@ export class PlayerEngine {
     const el = this.active();
     if (!el) return;
     el.pause();
+    // the song before, still fading out, stops with it
+    this.cancelCrossfade?.();
+    this.cancelCrossfade = null;
     this.handBack(el);
   }
 
@@ -1003,7 +1008,7 @@ export class PlayerEngine {
     const v = clampVolume(volume);
     for (const el of Object.values(this.media)) if (el) this.applyVolume(el, v, false);
     this.tuneEndless(v, this.state.muted);
-    this.bridge?.setVolume(this.state.muted ? 0 : Math.min(1, v));
+    this.bridge?.setVolume(this.besideVolume(v));
     this.deps.store.set('volume', String(v));
     this.set({ volume: v });
     // turning it up is turning it on
@@ -1039,7 +1044,31 @@ export class PlayerEngine {
 
   /** the element's own volume for ``v``: levelling's share rides on it without web audio */
   private elementVolume(el: HTMLMediaElement, v = this.state.volume) {
-    return Math.min(1, v) * (this.elementLevel.get(el) ?? 1);
+    return Math.min(1, v) * (this.elementLevel.get(el) ?? 1) * this.drowsy;
+  }
+
+  /** the sleep timer's share of the volume: 1, until its last half minute */
+  private drowsy = 1;
+
+  /** the last half minute before the sleep timer ends gets quieter and quieter.
+   *  the volume somebody set stays as it is */
+  private fadeToSleep() {
+    const { sleep, volume, muted } = this.state;
+    const left = sleep && 'until' in sleep ? sleep.until - this.deps.now() : Infinity;
+    const share = Math.min(1, Math.max(0, left / SLEEP_FADE_MS));
+    // squared: it sounds like it goes down evenly
+    if (share ** 2 === this.drowsy) return;
+    this.drowsy = share ** 2;
+    const el = this.active();
+    // a crossfade sets the volume itself, up to what it is by now
+    if (el && !this.cancelCrossfade) el.volume = this.elementVolume(el);
+    this.tuneEndless(volume, muted);
+    this.bridge?.setVolume(this.besideVolume());
+  }
+
+  /** the volume of the bridge, which plays beside the element */
+  private besideVolume(v = this.state.volume, muted = this.state.muted) {
+    return muted ? 0 : Math.min(1, v) * this.drowsy;
   }
 
   private levelFor(el: HTMLMediaElement) {
@@ -1129,7 +1158,7 @@ export class PlayerEngine {
   setMuted(muted: boolean) {
     for (const el of Object.values(this.media)) if (el) el.muted = muted;
     this.tuneEndless(this.state.volume, muted);
-    this.bridge?.setVolume(muted ? 0 : Math.min(1, this.state.volume));
+    this.bridge?.setVolume(this.besideVolume(this.state.volume, muted));
     this.deps.store.set('muted', muted ? '1' : '0');
     this.set({ muted });
   }
@@ -1360,6 +1389,7 @@ export class PlayerEngine {
             ? { endOfItem: true }
             : { until: this.deps.now() + minutes * 60_000 },
     });
+    this.fadeToSleep();
   }
 
   /** everything off: save where it was, empty the queue */
@@ -2143,7 +2173,7 @@ export class PlayerEngine {
       delaySec: left,
       offsetSec: 0,
       fadeSec: 0,
-      targetGain: (this.state.muted ? 0 : Math.min(1, this.state.volume)) * level,
+      targetGain: this.besideVolume() * level,
       bridgeDurationSec: BRIDGE_AT_MOST,
       into: beside.into,
     });
@@ -2340,8 +2370,10 @@ export class PlayerEngine {
     this.crossfadeInFlightKey = fadeKey;
     this.cancelCrossfade?.();
     this.dropBridge();
-    const vol = this.state.muted ? 0 : Math.min(1, this.state.volume);
+    const vol = this.besideVolume();
     this.cancelCrossfade = startEqualPowerCrossfade(el, Math.min(plan.fadeSec, remaining), vol, {
+      outVolume: () => this.besideVolume(),
+      done: () => (this.cancelCrossfade = null),
       // the tail keeps the level its song played at; the next song comes in at its own
       outLevel: this.levelLinear,
       levelOut: this.deps.levelDetached,
@@ -2365,6 +2397,7 @@ export class PlayerEngine {
       // only here: the room plays on
       this.asRoom(() => this.pause());
     }
+    this.fadeToSleep();
   }
 
   // ── progress ─────────────────────────────────────────────────────────
