@@ -130,8 +130,21 @@ def _commercial(item_id, part=None):
     )
 
 
+def _blend(item_id, part=None):
+    from core.player import blend
+    about = blend.about(item_id)
+    if about is None:
+        raise Refused(404, "not_found", "That blend isn't there any more.")
+    # it's a piece of both songs, so it's for who may play both
+    for track in (about["from"], about["to"]):
+        _music(str(track))
+    return Source("file", "audio/flac", path=blend.path_of(item_id), duration=about["seconds"])
+
+
 KINDS: Dict[str, Kind] = {
     "track": Kind(("music.access",), _music),
+    # what's between two songs (core/player/blend.py)
+    "blend": Kind(("music.access",), _blend),
     "movie": Kind(("movies.access",), _video("movie")),
     "episode": Kind(("tv.access",), _video("episode")),
     "youtube": Kind(("movies.access", "tv.access"), _youtube),

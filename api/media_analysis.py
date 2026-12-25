@@ -186,6 +186,43 @@ def endless_song(track_id: int):
                     **{k: found[k] for k in ("suited", "why", "beat", "last", "jumps")}})
 
 
+@bp.route("/api/player/music/blend/<int:from_id>/<int:to_id>", methods=["GET"])
+@device_playback
+@requires("music.access")
+def song_blend(from_id: int, to_id: int):
+    """what goes between two songs: a piece of sound that starts in the first
+    and ends in the second, for a player that plays one file after another.
+    ``mode`` dj (on the beat) or smart_fades, ``longest`` the seconds they may
+    overlap, ``from_db``/``to_db`` how far each is turned up or down (even
+    loudness). ``ready`` false: it's being made, ask again in a moment"""
+    from api.player_stream import _signed_url
+    from core.player import blend, playable
+    mode = str(request.args.get("mode") or "dj").strip().lower()
+    if mode not in blend.MODES:
+        return jsonify({"success": False, "error": f"Invalid mode: {mode!r}"}), 400
+
+    def number(name: str, fallback: float, lo: float, hi: float) -> float:
+        value = request.args.get(name, type=float)
+        return fallback if value is None or value != value else max(lo, min(hi, value))
+
+    try:
+        one, two = (playable.resolve("track", i) for i in (from_id, to_id))
+    except playable.Refused as e:
+        return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
+    found = blend.ask(_music_db(), (from_id, one), (to_id, two), mode=mode,
+                      longest=number("longest", 12.0, 1.5, 16.0),
+                      from_db=number("from_db", 0.0, -24.0, 12.0), to_db=number("to_db", 0.0, -24.0, 12.0))
+    if found is None:
+        return jsonify({"success": True, "ready": False})
+    out = {k: v for k, v in found.items() if k not in ("key", "version", "from", "to")}
+    key = found.get("key")
+    if key:
+        out["id"] = key
+        out["url"] = f"/api/player/stream/blend/{key}"
+        out["stream_url"] = _signed_url(out["url"], "blend", key)
+    return jsonify({"success": True, "ready": True, **out})
+
+
 @bp.route("/api/analysis/tracks", methods=["GET"])
 @device_playback
 @requires_any(*VIEWER_SECTIONS)

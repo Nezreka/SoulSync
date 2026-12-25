@@ -439,6 +439,7 @@ OPTED_IN = {
     "media_analysis_api.get_tracks_analysis_batch_route": A.PLAYBACK,
     "media_analysis_api.automix_plan_route": A.PLAYBACK,
     "media_analysis_api.automix_flow_route": A.PLAYBACK,
+    "media_analysis_api.song_blend": A.PLAYBACK,
     "subtitle_tools_api.subtitle_capabilities": A.PLAYBACK,
     "live_tv.live_channels_list": A.PLAYBACK,
     "live_tv.live_programs_window": A.PLAYBACK,

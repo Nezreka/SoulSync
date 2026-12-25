@@ -182,7 +182,7 @@ def enrich_stats_items(db, cache):
                         f"""
                         SELECT t.title, ar.name_key,
                                al.image_url, t.id,
-                               COALESCE(ar.canonical_artist_id, ar.id)
+                               COALESCE(ar.canonical_artist_id, ar.id), al.id
                         FROM lib2_tracks t
                         JOIN lib2_albums al ON al.id = t.album_id
                         JOIN lib2_artists ar ON ar.id = al.primary_artist_id
@@ -205,7 +205,7 @@ def enrich_stats_items(db, cache):
                     f"""
                     SELECT t.title, ar.name_key,
                            al.image_url, t.id,
-                           COALESCE(ar.canonical_artist_id, ar.id)
+                           COALESCE(ar.canonical_artist_id, ar.id), al.id
                     FROM lib2_tracks t
                     JOIN lib2_albums al ON al.id = t.album_id
                     JOIN lib2_artists ar ON ar.id = al.primary_artist_id
@@ -223,6 +223,7 @@ def enrich_stats_items(db, cache):
                     track['image_url'] = _fix_image(r[2]) or None
                     track['id'] = r[3]
                     track['artist_id'] = r[4]
+                    track['album_id'] = r[5]
     except Exception as e:
         logger.error(f"Error enriching stats items: {e}")
     finally:

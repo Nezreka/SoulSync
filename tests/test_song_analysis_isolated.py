@@ -281,6 +281,24 @@ def test_endless_runs_in_the_child_too(tmp_path, monkeypatch):
         assert abs((at - to) / 8 - round((at - to) / 8)) < 0.001, (at, to)
 
 
+@pytest.mark.skipif(not FFMPEG, reason="needs ffmpeg")
+def test_a_blend_is_made_in_the_child_too(tmp_path, monkeypatch):
+    pytest.importorskip("librosa")
+    one, two, out = (tmp_path / f"{n}.flac" for n in ("one", "two", "out"))
+    for path, hz in ((one, 220), (two, 330)):
+        subprocess.run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                        f"sine=frequency={hz}:duration=40", str(path)], check=True, timeout=120)
+    monkeypatch.setattr(I, "IDLE_EXIT_S", 0)
+    I.shutdown()
+    try:
+        made = I.analyze(str(one), what="blend", governed=False, timeout=600,
+                         args={"to": str(two), "save": str(out), "a_end": 40.0, "a_cue": 36.0, "beats": False})
+    finally:
+        I.shutdown()
+    assert (made["kind"], made["over_s"], made["seconds"]) == ("fade", 4.0, 14.0)
+    assert out.stat().st_size > 10_000
+
+
 def test_the_background_worker_and_analyse_now_both_use_the_child(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(I, "analyze", lambda path, governed=True, **k: calls.append((path, governed)) or {"x": 1})

@@ -81,7 +81,7 @@ def _admin_stopped(item_type, item_id):
 
 VIDEO_TYPES = ("movie", "episode", "youtube", "home")
 # what the converter's HLS makes too, at another volume: only sound
-SOUND_TYPES = ("track", "audiobook")
+SOUND_TYPES = ("track", "blend", "audiobook")
 
 
 def _transcode_url(item_type: str, item_id: str, part, quality: str) -> str:
@@ -316,7 +316,7 @@ def _requested_sound(item_type) -> dict:
     """a song's equalizer (?eq=6,4,0,0,0) and the dB it's moved for an even
     loudness (?level_db=, which its playlist worked out: _song_playlist)"""
     from core.player import volume
-    if item_type != "track":
+    if item_type not in ("track", "blend"):
         return {}
     return {"eq": volume.curve(request.args.get("eq")), "level": volume.level(request.args.get("level_db"))}
 

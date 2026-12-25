@@ -487,6 +487,7 @@ def test_get_top_tracks_enriches_with_album_thumb(db, fix_url, monkeypatch):
     assert result[0]['image_url'] == 'FIXED::local://thumb.jpg'
     assert result[0]['id'] == tid
     assert result[0]['artist_id'] == aid
+    assert result[0]['album_id'] == alb
 
 
 def test_get_top_tracks_unmatched_record_passed_through(db, fix_url, monkeypatch):
