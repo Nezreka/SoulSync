@@ -778,6 +778,23 @@
       "asked": "youtube",
       "shows": ["download_source.stream_source"]
     },
+    "#play-from-own-login": {
+      "sel": "#play-from-own-login",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "download_source": {
+            "play_from_own_login": false
+          }
+        }
+      },
+      "asked": false,
+      "shows": ["download_source.play_from_own_login"]
+    },
     "#max-concurrent-downloads": {
       "sel": "#max-concurrent-downloads",
       "kind": "select",
@@ -1873,6 +1890,23 @@
       },
       "asked": "guard-secret",
       "shows": ["deezer_download.arl"]
+    },
+    "#deezer-play-arl": {
+      "sel": "#deezer-play-arl",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-secret",
+      "saves": {
+        "settings": {
+          "deezer_download": {
+            "play_arl": "guard-secret"
+          }
+        }
+      },
+      "asked": "guard-secret",
+      "shows": ["deezer_download.play_arl"]
     },
     "#deezer-cooldown-minutes": {
       "sel": "#deezer-cooldown-minutes",
@@ -15358,7 +15392,7 @@
     "#stg-behaviour-music \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-behaviour-music",
-      "count": 14,
+      "count": 15,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15868,12 +15902,25 @@
     "#deezer-download-settings-container \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "deezer-download-settings-container",
-      "count": 2,
+      "count": 3,
       "sides": ["music", "video"],
       "scenario": "music"
     },
     "#deezer-download-test-btn": {
       "id": "deezer-download-test-btn",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#deezer-download-settings-container \"A second login, only for playing· never waits for a download\"": {
+      "label": "A second login, only for playing· never waits for a download",
+      "anchor": "deezer-download-settings-container",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#deezer-play-test-btn": {
+      "id": "deezer-play-test-btn",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

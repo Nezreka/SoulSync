@@ -42,6 +42,11 @@ beforeEach(() => {
 });
 
 describe("a song that isn't in the library", () => {
+  it('says which music service it plays from (#2994)', async () => {
+    answers({ success: true, url: '/u', clip: false, seconds: 181, service: 'Deezer' });
+    expect((await findMissing(song)).service).toBe('Deezer');
+  });
+
   it('is asked for by name and length, once', async () => {
     answers({ success: true, url: '/api/player/music/missing/s4', clip: false, seconds: 180 });
     const [first, again] = await Promise.all([findMissing(song), findMissing(song)]);

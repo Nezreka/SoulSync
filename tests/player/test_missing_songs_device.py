@@ -118,3 +118,27 @@ def test_a_play_on_the_tv_is_in_the_profiles_history(tv, monkeypatch):
     T.revoke(db, device)
     assert r.get_json() == {"success": True, "play_id": 5}
     assert seen == [(world.profile, "Blue", {"type": "mix", "id": "daily"})]
+
+
+def test_the_tv_that_plays_it_is_the_tv_that_asked(tv, monkeypatch):
+    """a login at a music service plays for one listener (#2994). the video
+    node's request names no device, and its next song looked like somebody else's"""
+    from api import player_missing
+    ask, play, world = tv
+    seen = []
+
+    class Logins:
+        def find(self, _song, *, who, mp3):
+            seen.append(who)
+            return {"key": "d7", "clip": False, "seconds": 180, "image_url": None, "mime": "audio/flac"}
+
+        def sound(self, _key, *, who, **_kw):
+            seen.append(who)
+            return web_server.app.response_class(b"sound", mimetype="audio/flac")
+
+    monkeypatch.setitem(player_missing._deps, "own_logins", Logins())
+    monkeypatch.setattr("core.playlists.account_isolation.refusal_for_request", lambda _service: None)
+    monkeypatch.setattr(M, "find", lambda _db, song, own=None, **_kw: own(song))
+    monkeypatch.setattr(M, "audio", lambda _db, key, own=None, **_kw: own(key))
+    assert play(ask()["stream_url"], environ_overrides=AWAY).get_data() == b"sound"
+    assert seen == [(world.profile, world.device_id)] * 2

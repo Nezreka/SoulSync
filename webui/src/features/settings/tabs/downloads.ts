@@ -36,6 +36,8 @@ export const PREFERRED_VERSIONS = [
 
 export interface DownloadsValues {
   streamSource: string;
+  /** songs you don't own play from the server's own login (#2994) */
+  playFromLogin: boolean;
   maxConcurrent: string;
   searchTimeout: string;
   retryNext: boolean;
@@ -74,6 +76,7 @@ export function resolveDownloads(settings: SettingsPayload): DownloadsValues {
   const gw = settings.genre_whitelist ?? {};
   return {
     streamSource: (ds.stream_source as string) || 'youtube',
+    playFromLogin: ds.play_from_own_login !== false,
     maxConcurrent: String((ds.max_concurrent as number | string) || '3'),
     // #1056: 0 or blank = each source's built-in default
     searchTimeout: ds.source_search_timeout ? text(ds.source_search_timeout, '') : '',
