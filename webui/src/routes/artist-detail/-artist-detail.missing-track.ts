@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type { EnhancedAlbum, EnhancedTrack } from './-artist-detail.enhanced';
 
 /**
@@ -98,13 +100,21 @@ export async function wishlistEnhancedMissingTrack(
 ): Promise<void> {
   if (!(track as Record<string, unknown>)._hasActionableContext) {
     window.showToast?.(
-      'This missing track needs metadata context before it can be wishlisted or downloaded.',
+      i18nT('artist.missingTrack.noContext', {
+        defaultValue:
+          'This missing track needs metadata context before it can be wishlisted or downloaded.',
+      }),
       'error',
     );
     return;
   }
   if (typeof window.openAddToWishlistModal !== 'function') {
-    window.showToast?.('Wishlist modal is not available on this page', 'error');
+    window.showToast?.(
+      i18nT('artist.missingTrack.noModal', {
+        defaultValue: 'Wishlist modal is not available on this page',
+      }),
+      'error',
+    );
     return;
   }
   const payload = buildWishlistPayload(track, album, artist);
@@ -137,7 +147,10 @@ export async function searchLibraryTracksRequest(query: string): Promise<Library
     `/api/library/search-tracks?q=${encodeURIComponent(query)}&limit=12`,
   );
   const data = await response.json();
-  if (!data.success) throw new Error(data.error || 'Search failed');
+  if (!data.success)
+    throw new Error(
+      data.error || i18nT('artist.missingTrack.searchFailed', { defaultValue: 'Search failed' }),
+    );
   return data.tracks || [];
 }
 
@@ -213,7 +226,11 @@ export async function importExistingTrackRequest(
     }),
   });
   const data = await response.json();
-  if (!data.success) throw new Error(data.error || 'Failed to import track');
+  if (!data.success)
+    throw new Error(
+      data.error ||
+        i18nT('artist.missingTrack.importFailed', { defaultValue: 'Failed to import track' }),
+    );
   return {
     updatedData: data.updated_data && data.updated_data.success ? data.updated_data : null,
   };
@@ -221,19 +238,48 @@ export async function importExistingTrackRequest(
 
 /** The stage copy the import timer walks through while waiting (5082-5087). */
 export const IMPORT_STAGES = [
-  { after: 0, text: 'Copying selected file into staging.' },
-  { after: 4, text: 'Verifying audio and writing the missing track tags.' },
+  {
+    after: 0,
+    key: 'artist.missingTrack.stageCopy',
+    text: 'Copying selected file into staging.',
+  },
+  {
+    after: 4,
+    key: 'artist.missingTrack.stageVerify',
+    text: 'Verifying audio and writing the missing track tags.',
+  },
   {
     after: 10,
+    key: 'artist.missingTrack.stagePostProcess',
     text: 'Post-processing can take a moment for FLAC files, lyrics, ReplayGain, and metadata.',
   },
   {
     after: 20,
+    key: 'artist.missingTrack.stageStillWorking',
     text: 'Still working. Waiting for the backend to finish and return the refreshed library row.',
   },
 ] as const;
 
 export function importStageText(elapsedSeconds: number): string {
   const stage = [...IMPORT_STAGES].reverse().find((item) => elapsedSeconds >= item.after);
-  return stage ? stage.text : IMPORT_STAGES[0].text;
+  switch (stage?.key ?? IMPORT_STAGES[0].key) {
+    case 'artist.missingTrack.stageVerify':
+      return i18nT('artist.missingTrack.stageVerify', {
+        defaultValue: 'Verifying audio and writing the missing track tags.',
+      });
+    case 'artist.missingTrack.stagePostProcess':
+      return i18nT('artist.missingTrack.stagePostProcess', {
+        defaultValue:
+          'Post-processing can take a moment for FLAC files, lyrics, ReplayGain, and metadata.',
+      });
+    case 'artist.missingTrack.stageStillWorking':
+      return i18nT('artist.missingTrack.stageStillWorking', {
+        defaultValue:
+          'Still working. Waiting for the backend to finish and return the refreshed library row.',
+      });
+    default:
+      return i18nT('artist.missingTrack.stageCopy', {
+        defaultValue: 'Copying selected file into staging.',
+      });
+  }
 }

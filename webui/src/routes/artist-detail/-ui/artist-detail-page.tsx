@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { artistNavigationOrigin } from '@/platform/shell/last-navigation';
 import { useProfile, useReactPageShell } from '@/platform/shell/route-controllers';
 
@@ -69,6 +70,7 @@ const BUCKETS: DiscographyBucket[] = ['albums', 'eps', 'singles'];
 
 export function ArtistDetailPage() {
   useReactPageShell('artist-detail');
+  const { t } = useTranslation();
 
   // Deliberately NOT profile-scoped: /api/artist-detail is not, and the
   // vanilla never keyed this page on a profile either.
@@ -214,7 +216,7 @@ export function ArtistDetailPage() {
    */
   const previousArtistName = useRef<string | null>(null);
   const previousArtistHref = useRef<string | null>(null);
-  const [backLabel, setBackLabel] = useState('← Back');
+  const [backLabel, setBackLabel] = useState<string | null>(null);
   const currentHref = useRouterState({ select: (state) => state.location.href });
 
   /**
@@ -291,7 +293,13 @@ export function ArtistDetailPage() {
   useEffect(() => {
     const providerError = payload?.provider_error?.error;
     if (providerError) {
-      window.showToast?.(`Discography provider warning: ${providerError}`, 'error');
+      window.showToast?.(
+        i18nT('artist.page.providerWarning', {
+          defaultValue: 'Discography provider warning: {{error}}',
+          error: providerError,
+        }),
+        'error',
+      );
     }
   }, [payload]);
 
@@ -318,11 +326,20 @@ export function ArtistDetailPage() {
   const errorMessage =
     (query.error as Error | undefined)?.message ||
     query.data?.error ||
-    'Failed to load artist data';
+    t('artist.page.loadErrorMessage', { defaultValue: 'Failed to load artist data' });
 
   useEffect(() => {
-    if (failed) window.showToast?.(`Failed to load artist details: ${errorMessage}`, 'error');
+    if (failed)
+      window.showToast?.(
+        i18nT('artist.page.loadFailedToast', {
+          defaultValue: 'Failed to load artist details: {{error}}',
+          error: errorMessage,
+        }),
+        'error',
+      );
   }, [failed, errorMessage]);
+
+  const backButtonText = backLabel ?? t('artist.page.back', { defaultValue: '← Back' });
 
   const openRelease = async (release: DiscographyRelease) => {
     if (!isReleaseClickable(release)) {
@@ -334,7 +351,10 @@ export function ArtistDetailPage() {
     const image = heroImage(payload.artist ?? {}, displayed);
     const artist = openReleaseArtist(payload, payload.artist?.id, image.primary);
     if (!artist) {
-      window.showToast?.('Error: No artist information available', 'error');
+      window.showToast?.(
+        t('artist.page.noArtistInfo', { defaultValue: 'Error: No artist information available' }),
+        'error',
+      );
       return;
     }
 
@@ -343,15 +363,25 @@ export function ArtistDetailPage() {
     // checked before the fetch, so an album mid-download just comes back up
     if (window.reopenActiveDownloadModal?.(virtualId, { runningOnly: true })) return;
 
-    window.showLoadingOverlay?.('Loading album...');
+    window.showLoadingOverlay?.(
+      t('artist.page.loadingAlbum', { defaultValue: 'Loading album...' }),
+    );
     try {
       const params = new URLSearchParams(albumTracksParams(release, artist));
       const response = await fetch(`/api/album/${cardAlbum.id}/tracks?${params}`);
-      if (!response.ok) throw new Error(`Failed to load album tracks: ${response.status}`);
+      if (!response.ok)
+        throw new Error(
+          t('artist.page.albumTracksFailed', {
+            defaultValue: 'Failed to load album tracks: {{status}}',
+            status: response.status,
+          }),
+        );
 
       const data = await response.json();
       if (!data.success || !data.tracks?.length)
-        throw new Error('No tracks found for this release');
+        throw new Error(
+          t('artist.page.releaseNoTracks', { defaultValue: 'No tracks found for this release' }),
+        );
 
       // The release card's count is often fabricated (see
       // reconcileAlbumWithTracksResponse) — take the type/count from the
@@ -373,7 +403,13 @@ export function ArtistDetailPage() {
       );
       window.registerArtistDownload?.(artist, album, virtualId, album.album_type);
     } catch (error) {
-      window.showToast?.(`Error opening album: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.page.openAlbumFailed', {
+          defaultValue: 'Error opening album: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
     } finally {
       window.hideLoadingOverlay?.();
     }
@@ -389,20 +425,33 @@ export function ArtistDetailPage() {
     const image = heroImage(payload.artist ?? {}, displayed);
     const artist = openReleaseArtist(payload, payload.artist?.id, image.primary);
     if (!artist) {
-      window.showToast?.('Error: No artist information available', 'error');
+      window.showToast?.(
+        t('artist.page.noArtistInfo', { defaultValue: 'Error: No artist information available' }),
+        'error',
+      );
       return;
     }
 
-    window.showLoadingOverlay?.('Loading album...');
+    window.showLoadingOverlay?.(
+      t('artist.page.loadingAlbum', { defaultValue: 'Loading album...' }),
+    );
     try {
       const album = releaseToAlbumData(release);
       const params = new URLSearchParams(albumTracksParams(release, artist));
       const response = await fetch(`/api/album/${album.id}/tracks?${params}`);
-      if (!response.ok) throw new Error(`Failed to load album tracks: ${response.status}`);
+      if (!response.ok)
+        throw new Error(
+          t('artist.page.albumTracksFailed', {
+            defaultValue: 'Failed to load album tracks: {{status}}',
+            status: response.status,
+          }),
+        );
 
       const data = await response.json();
       if (!data.success || !data.tracks?.length)
-        throw new Error('No tracks found for this release');
+        throw new Error(
+          t('artist.page.releaseNoTracks', { defaultValue: 'No tracks found for this release' }),
+        );
 
       const tracks = data.tracks.map((track: Record<string, unknown>) => ({
         ...track,
@@ -438,10 +487,19 @@ export function ArtistDetailPage() {
       }
 
       window.hideLoadingOverlay?.();
-      await window.playTrackList?.(playable, String(album.name || 'Album'));
+      await window.playTrackList?.(
+        playable,
+        String(album.name || t('artist.page.albumFallback', { defaultValue: 'Album' })),
+      );
     } catch (error) {
       window.hideLoadingOverlay?.();
-      window.showToast?.(`Could not play that album: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.page.playAlbumFailed', {
+          defaultValue: 'Could not play that album: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
     }
   };
 
@@ -450,14 +508,16 @@ export function ArtistDetailPage() {
   if (failed) {
     return (
       <div className="artist-detail-page">
-        <ArtistDetailBackButton label={backLabel} />
+        <ArtistDetailBackButton label={backButtonText} />
         <div className="artist-detail-content">
           <div className="artist-detail-error" id="artist-detail-error">
             <div className="error-icon">⚠️</div>
-            <h3>Failed to load artist details</h3>
+            <h3>
+              {t('artist.page.loadErrorTitle', { defaultValue: 'Failed to load artist details' })}
+            </h3>
             <p id="artist-detail-error-message">{errorMessage}</p>
             <button type="button" className="retry-btn" onClick={() => void query.refetch()}>
-              Retry
+              {t('artist.page.retry', { defaultValue: 'Retry' })}
             </button>
           </div>
         </div>
@@ -468,11 +528,15 @@ export function ArtistDetailPage() {
   if (query.isPending || !payload) {
     return (
       <div className="artist-detail-page">
-        <ArtistDetailBackButton label={backLabel} />
+        <ArtistDetailBackButton label={backButtonText} />
         <div className="artist-detail-content">
           <div className="artist-detail-loading" id="artist-detail-loading">
             <div className="loading-spinner" />
-            <p>Loading artist discography...</p>
+            <p>
+              {t('artist.page.loadingDiscography', {
+                defaultValue: 'Loading artist discography...',
+              })}
+            </p>
           </div>
         </div>
       </div>
@@ -488,7 +552,7 @@ export function ArtistDetailPage() {
      * this class every one of them silently stops applying.
      */
     <div className="artist-detail-page">
-      <ArtistDetailBackButton label={backLabel} />
+      <ArtistDetailBackButton label={backButtonText} />
 
       <ArtistHero
         artist={payload.artist ?? {}}

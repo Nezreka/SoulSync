@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { LibraryCover } from '@/routes/library/-ui/library-cover';
 
 import {
@@ -64,6 +65,7 @@ function AlbumSub({
   artistName: string;
   onOpenArtist?: (artistId: string | number) => void;
 }) {
+  const { t } = useTranslation();
   const text = albumSubLine(album, artistName);
   const name = album.artist_name ?? '';
   const at = name && onOpenArtist && album.artist_id != null ? text.indexOf(name) : -1;
@@ -74,7 +76,7 @@ function AlbumSub({
       <button
         type="button"
         className="artist-appears-on-link"
-        title={`Open ${name}`}
+        title={t('artist.appearsOn.openName', { defaultValue: 'Open {{name}}', name })}
         onClick={() => onOpenArtist?.(album.artist_id!)}
       >
         {name}
@@ -84,16 +86,13 @@ function AlbumSub({
   );
 }
 
-function countLabel(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
 export function AppearsOnSection({
   artistId,
   artistName,
   onOpenAlbum,
   onOpenArtist,
 }: AppearsOnSectionProps) {
+  const { t } = useTranslation();
   const [data, setData] = useState<AppearsOnData>(EMPTY_APPEARS_ON);
   const [expanded, setExpanded] = useState(false);
 
@@ -112,7 +111,7 @@ export function AppearsOnSection({
 
   // a wanted track not here yet is what puts a guest in the library, so it
   // is listed too, with nothing to play
-  const shows = (t: AppearsOnTrack) => Boolean(t.file_path || t.wanted);
+  const shows = (track: AppearsOnTrack) => Boolean(track.file_path || track.wanted);
   const albums = data.albums.filter((a) => (a.tracks ?? []).some(shows));
   const listed = data.tracks.filter(shows);
   const playable = listed.filter((t) => t.file_path);
@@ -120,8 +119,11 @@ export function AppearsOnSection({
 
   const play = (queue: AppearsOnTrack[]) => {
     void window.playTrackList?.(
-      queue.map((t) => queueRow(t, artistName)),
-      `${artistName}, appears on`,
+      queue.map((track) => queueRow(track, artistName)),
+      t('artist.appearsOn.queueName', {
+        defaultValue: '{{artist}}, appears on',
+        artist: artistName,
+      }),
     );
   };
   const playAlbum = (album: AppearsOnAlbum) => play(albumTracks(album));
@@ -135,23 +137,40 @@ export function AppearsOnSection({
 
   const shown = expanded ? listed : listed.slice(0, COLLAPSED);
   const counts = [
-    albums.length ? countLabel(albums.length, 'album', 'albums') : '',
-    listed.length ? countLabel(listed.length, 'track', 'tracks') : '',
+    albums.length
+      ? t('artist.appearsOn.albumCount', {
+          count: albums.length,
+          defaultValue_one: '{{count}} album',
+          defaultValue_other: '{{count}} albums',
+        })
+      : '',
+    listed.length
+      ? t('artist.appearsOn.trackCount', {
+          count: listed.length,
+          defaultValue_one: '{{count}} track',
+          defaultValue_other: '{{count}} tracks',
+        })
+      : '',
   ]
     .filter(Boolean)
     .join(' · ');
 
   return (
-    <section className="artist-appears-on-section" aria-label="Appears on">
+    <section
+      className="artist-appears-on-section"
+      aria-label={t('artist.appearsOn.title', { defaultValue: 'Appears on' })}
+    >
       <div className="artist-appears-on-head">
-        <h3 className="artist-appears-on-title">Appears on</h3>
+        <h3 className="artist.appears-on-title">
+          {t('artist.appearsOn.title', { defaultValue: 'Appears on' })}
+        </h3>
         <span className="artist-appears-on-count">{counts}</span>
         {canPlay ? (
           <button
             type="button"
             className="artist-appears-on-play-all"
-            title="Play all"
-            aria-label="Play all"
+            title={t('artist.appearsOn.playAll', { defaultValue: 'Play all' })}
+            aria-label={t('artist.appearsOn.playAll', { defaultValue: 'Play all' })}
             onClick={playAll}
           >
             ▶
@@ -169,7 +188,14 @@ export function AppearsOnSection({
                 type="button"
                 className="artist-appears-on-album-play"
                 title={
-                  albumTracks(a).length ? `Play ${a.title ?? ''}` : 'Wanted, not downloaded yet'
+                  albumTracks(a).length
+                    ? t('artist.appearsOn.playTitle', {
+                        defaultValue: 'Play {{title}}',
+                        title: a.title ?? '',
+                      })
+                    : t('artist.appearsOn.wantedNotDownloaded', {
+                        defaultValue: 'Wanted, not downloaded yet',
+                      })
                 }
                 disabled={!albumTracks(a).length}
                 onClick={() => playAlbum(a)}
@@ -191,7 +217,10 @@ export function AppearsOnSection({
                 <button
                   type="button"
                   className="artist-appears-on-name artist-appears-on-link"
-                  title={`Open ${a.title ?? ''}`}
+                  title={t('artist.appearsOn.openTitle', {
+                    defaultValue: 'Open {{title}}',
+                    title: a.title ?? '',
+                  })}
                   onClick={() => onOpenAlbum(a)}
                 >
                   {a.title}
@@ -207,20 +236,29 @@ export function AppearsOnSection({
 
       {listed.length ? (
         <ul className="artist-appears-on-list">
-          {shown.map((t) => (
-            <li key={String(t.id)}>
+          {shown.map((track) => (
+            <li key={String(track.id)}>
               <button
                 type="button"
                 className="artist-appears-on-row"
-                title={t.file_path ? `Play ${t.title ?? ''}` : 'Wanted, not downloaded yet'}
-                disabled={!t.file_path}
-                onClick={() => playFrom(t)}
+                title={
+                  track.file_path
+                    ? t('artist.appearsOn.playTitle', {
+                        defaultValue: 'Play {{title}}',
+                        title: track.title ?? '',
+                      })
+                    : t('artist.appearsOn.wantedNotDownloaded', {
+                        defaultValue: 'Wanted, not downloaded yet',
+                      })
+                }
+                disabled={!track.file_path}
+                onClick={() => playFrom(track)}
               >
-                {t.album_thumb_url ? (
+                {track.album_thumb_url ? (
                   <PendingCover
                     className="artist-appears-on-art"
-                    src={t.album_thumb_url}
-                    remote={t.album_thumb_remote_url}
+                    src={track.album_thumb_url}
+                    remote={track.album_thumb_remote_url}
                   />
                 ) : (
                   <span
@@ -229,11 +267,13 @@ export function AppearsOnSection({
                   />
                 )}
                 <span className="artist-appears-on-text">
-                  <span className="artist-appears-on-name">{t.title}</span>
-                  <span className="artist-appears-on-sub">{subLine(t, artistName)}</span>
+                  <span className="artist-appears-on-name">{track.title}</span>
+                  <span className="artist-appears-on-sub">{subLine(track, artistName)}</span>
                 </span>
                 <span className="artist-appears-on-time">
-                  {t.file_path ? formatDuration(t.duration) : 'Wanted'}
+                  {track.file_path
+                    ? formatDuration(track.duration)
+                    : t('artist.appearsOn.wanted', { defaultValue: 'Wanted' })}
                 </span>
               </button>
             </li>
@@ -247,7 +287,12 @@ export function AppearsOnSection({
           className="artist-appears-on-more"
           onClick={() => setExpanded((v) => !v)}
         >
-          {expanded ? 'Show less' : `Show all ${listed.length}`}
+          {expanded
+            ? t('artist.appearsOn.showLess', { defaultValue: 'Show less' })
+            : t('artist.appearsOn.showAll', {
+                defaultValue: 'Show all {{n}}',
+                n: listed.length,
+              })}
         </button>
       ) : null}
     </section>

@@ -4,6 +4,8 @@
  * the modal UI lives in -ui/manual-match-modal.tsx.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { EnhancedData } from './-artist-detail.enhanced';
 
 /** Modal titles / placeholders use the full names (4630-4634). */
@@ -53,11 +55,23 @@ export interface EnrichmentOutcome {
  */
 export async function runEnrichmentRequest(params: EnrichmentParams): Promise<EnrichmentOutcome> {
   if (enrichmentInFlight) {
-    window.showToast?.('An enrichment is already in progress', 'error');
+    window.showToast?.(
+      i18nT('artist.enrich.alreadyRunning', {
+        defaultValue: 'An enrichment is already in progress',
+      }),
+      'error',
+    );
     return { updatedData: null };
   }
   enrichmentInFlight = true;
-  window.showToast?.(`Enriching ${params.entityType} from ${params.service}...`, 'info');
+  window.showToast?.(
+    i18nT('artist.enrich.starting', {
+      defaultValue: 'Enriching {{what}} from {{service}}...',
+      what: entityKind(params.entityType),
+      service: params.service,
+    }),
+    'info',
+  );
 
   try {
     const response = await fetch('/api/library/enrich', {
@@ -75,10 +89,19 @@ export async function runEnrichmentRequest(params: EnrichmentParams): Promise<En
     const result = await response.json();
 
     if (response.status === 429) {
-      window.showToast?.(result.error || 'Another enrichment is in progress', 'error');
+      window.showToast?.(
+        result.error ||
+          i18nT('artist.enrich.anotherInProgress', {
+            defaultValue: 'Another enrichment is in progress',
+          }),
+        'error',
+      );
       return { updatedData: null };
     }
-    if (!result.success) throw new Error(result.error || 'Enrichment failed');
+    if (!result.success)
+      throw new Error(
+        result.error || i18nT('artist.enrich.failed', { defaultValue: 'Enrichment failed' }),
+      );
 
     const results: Record<string, { success: boolean; error?: string }> = result.results || {};
     const successes = Object.entries(results)
@@ -88,18 +111,45 @@ export async function runEnrichmentRequest(params: EnrichmentParams): Promise<En
       .filter(([, r]) => !r.success)
       .map(([s, r]) => `${s}: ${r.error}`);
     if (successes.length > 0)
-      window.showToast?.(`Enriched from: ${successes.join(', ')}`, 'success');
-    if (failures.length > 0) window.showToast?.(`Failed: ${failures.join('; ')}`, 'error');
+      window.showToast?.(
+        i18nT('artist.enrich.success', {
+          defaultValue: 'Enriched from: {{services}}',
+          services: successes.join(', '),
+        }),
+        'success',
+      );
+    if (failures.length > 0)
+      window.showToast?.(
+        i18nT('artist.enrich.failures', {
+          defaultValue: 'Failed: {{failures}}',
+          failures: failures.join('; '),
+        }),
+        'error',
+      );
 
     return {
       updatedData: result.updated_data && result.updated_data.success ? result.updated_data : null,
     };
   } catch (error) {
-    window.showToast?.(`Enrichment error: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('artist.enrich.error', {
+        defaultValue: 'Enrichment error: {{message}}',
+        message: (error as Error).message,
+      }),
+      'error',
+    );
     return { updatedData: null };
   } finally {
     enrichmentInFlight = false;
   }
+}
+
+/** The entity type as a word — 'artist' / 'album' are what the toast names. */
+function entityKind(entityType: string): string {
+  if (entityType === 'artist')
+    return i18nT('artist.enrich.entityArtist', { defaultValue: 'artist' });
+  if (entityType === 'album') return i18nT('artist.enrich.entityAlbum', { defaultValue: 'album' });
+  return entityType;
 }
 
 /** Test hook: the lock is module state and must be resettable between tests. */
@@ -132,7 +182,21 @@ const PASTE_HINTS: Record<string, 'link or id' | 'link' | 'id'> = {
 
 export function matchSearchPlaceholder(service: string, label: string): string {
   const paste = PASTE_HINTS[service];
-  return paste ? `Search ${label}, or paste a ${label} ${paste}` : `Search ${label}…`;
+  if (!paste) return i18nT('artist.match.search', { defaultValue: 'Search {{label}}…', label });
+  if (paste === 'link')
+    return i18nT('artist.match.searchOrPasteLink', {
+      defaultValue: 'Search {{label}}, or paste a {{label}} link',
+      label,
+    });
+  if (paste === 'id')
+    return i18nT('artist.match.searchOrPasteId', {
+      defaultValue: 'Search {{label}}, or paste a {{label}} id',
+      label,
+    });
+  return i18nT('artist.match.searchOrPasteLinkId', {
+    defaultValue: 'Search {{label}}, or paste a {{label}} link or id',
+    label,
+  });
 }
 
 export interface MatchSearchResult {
@@ -204,11 +268,18 @@ export async function applyManualMatchRequest(params: MatchApplyParams): Promise
 export function announceWatchlistFollow(outcome: MatchOutcome, label: string): string {
   if (outcome.watchlistSkipped.length) {
     window.showToast?.(
-      `Your watchlist still has the old ${label} match for ${outcome.watchlistSkipped.join(', ')}: another watched artist already uses this one`,
+      i18nT('artist.match.watchlistSkipped', {
+        defaultValue:
+          'Your watchlist still has the old {{label}} match for {{names}}: another watched artist already uses this one',
+        label,
+        names: outcome.watchlistSkipped.join(', '),
+      }),
       'warning',
     );
   }
-  return outcome.watchlistUpdated.length ? '. Your watchlist follows it too' : '';
+  return outcome.watchlistUpdated.length
+    ? i18nT('artist.match.watchlistFollows', { defaultValue: '. Your watchlist follows it too' })
+    : '';
 }
 
 /**
@@ -233,7 +304,10 @@ export async function clearMatchRequest(
     }),
   });
   const result = await response.json();
-  if (!result.success) throw new Error(result.error || 'Failed to clear match');
+  if (!result.success)
+    throw new Error(
+      result.error || i18nT('artist.match.clearFailed', { defaultValue: 'Failed to clear match' }),
+    );
   return {
     updatedData: result.updated_data && result.updated_data.success ? result.updated_data : null,
   };

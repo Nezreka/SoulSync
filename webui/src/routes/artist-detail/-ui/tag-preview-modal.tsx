@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { TagPreview } from '../-artist-detail.tags-rg';
 
 import {
@@ -17,6 +19,7 @@ import {
  */
 
 export function TagPreviewModal({ trackId, onClose }: { trackId: unknown; onClose: () => void }) {
+  const { t } = useTranslation();
   const [preview, setPreview] = useState<TagPreview | null>(null);
   const [embedCover, setEmbedCover] = useState(true);
   const [syncToServer, setSyncToServer] = useState(false);
@@ -51,7 +54,13 @@ export function TagPreviewModal({ trackId, onClose }: { trackId: unknown; onClos
       onClose();
       return;
     } catch (error) {
-      window.showToast?.(`Failed to write tags: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.tagPreview.writeFailed', {
+          defaultValue: 'Failed to write tags: {{message}}',
+          message: (error as Error).message,
+        }),
+        'error',
+      );
     }
     setWriting(false);
   };
@@ -72,12 +81,14 @@ export function TagPreviewModal({ trackId, onClose }: { trackId: unknown; onClos
       <div className="enhanced-bulk-modal tag-preview-modal tagw-modal">
         <div className="enhanced-bulk-modal-header tagw-header">
           <div className="tagw-title-wrap">
-            <h3 id="tag-preview-title">Write Tags to File</h3>
+            <h3 id="tag-preview-title">
+              {t('artist.tagPreview.title', { defaultValue: 'Write Tags to File' })}
+            </h3>
           </div>
           <button
             className="enhanced-bulk-modal-close"
             type="button"
-            title="Close"
+            title={t('artist.tagPreview.close', { defaultValue: 'Close' })}
             onClick={onClose}
           >
             ×
@@ -85,14 +96,20 @@ export function TagPreviewModal({ trackId, onClose }: { trackId: unknown; onClos
         </div>
         <div id="tag-preview-body" className="tag-preview-body">
           {!preview ? (
-            <div className="tag-preview-loading">Loading tag comparison...</div>
+            <div className="tag-preview-loading">
+              {t('artist.tagPreview.loading', { defaultValue: 'Loading tag comparison...' })}
+            </div>
           ) : preview.error ? (
             <div className="tag-preview-error">{preview.error}</div>
           ) : (
             <>
               <TagDiffTable diff={preview.diff} changedOnly={false} />
               {!preview.hasChanges ? (
-                <div className="tag-preview-no-changes">File tags already match DB metadata</div>
+                <div className="tag-preview-no-changes">
+                  {t('artist.tagPreview.noChanges', {
+                    defaultValue: 'File tags already match DB metadata',
+                  })}
+                </div>
               ) : null}
             </>
           )}
@@ -106,7 +123,7 @@ export function TagPreviewModal({ trackId, onClose }: { trackId: unknown; onClos
                 checked={embedCover}
                 onChange={(e) => setEmbedCover(e.target.checked)}
               />
-              Embed cover art
+              {t('artist.tagPreview.embedCover', { defaultValue: 'Embed cover art' })}
             </label>
             {preview && offersServerSync(preview.serverType) ? (
               <label className="tag-preview-option" id="tag-preview-sync-label">
@@ -122,7 +139,7 @@ export function TagPreviewModal({ trackId, onClose }: { trackId: unknown; onClos
           </div>
           <div className="tagw-actions">
             <button className="btn btn--sm btn--secondary" type="button" onClick={onClose}>
-              Cancel
+              {t('artist.tagPreview.cancel', { defaultValue: 'Cancel' })}
             </button>
             <button
               className="btn btn--sm btn--primary"
@@ -131,7 +148,9 @@ export function TagPreviewModal({ trackId, onClose }: { trackId: unknown; onClos
               disabled={!canWrite || writing}
               onClick={() => void write()}
             >
-              {writing ? 'Writing...' : 'Write Tags'}
+              {writing
+                ? t('artist.tagPreview.writing', { defaultValue: 'Writing...' })
+                : t('artist.tagPreview.writeButton', { defaultValue: 'Write Tags' })}
             </button>
           </div>
         </div>
@@ -148,15 +167,24 @@ export function TagDiffTable({
   diff: { field: string; file_value?: string; db_value?: string; changed?: boolean }[];
   changedOnly: boolean;
 }) {
+  const { t } = useTranslation();
   const rows = changedOnly ? diff.filter((d) => d.changed) : diff;
   return (
     <table className="tag-preview-table">
       <thead>
         <tr>
-          <th>Field</th>
-          <th>{changedOnly ? 'Current File' : 'Current File Tag'}</th>
+          <th>{t('artist.tagPreview.field', { defaultValue: 'Field' })}</th>
+          <th>
+            {changedOnly
+              ? t('artist.tagPreview.currentFile', { defaultValue: 'Current File' })
+              : t('artist.tagPreview.currentFileTag', { defaultValue: 'Current File Tag' })}
+          </th>
           <th />
-          <th>{changedOnly ? 'New Value' : 'DB Value'}</th>
+          <th>
+            {changedOnly
+              ? t('artist.tagPreview.newValue', { defaultValue: 'New Value' })
+              : t('artist.tagPreview.dbValue', { defaultValue: 'DB Value' })}
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -164,7 +192,11 @@ export function TagDiffTable({
           <tr className={d.changed ? 'tag-diff-changed' : 'tag-diff-same'} key={d.field}>
             <td className="tag-field-name">{d.field}</td>
             <td className="tag-file-value">
-              {d.file_value || <span className="tag-empty">empty</span>}
+              {d.file_value || (
+                <span className="tag-empty">
+                  {t('artist.tagPreview.empty', { defaultValue: 'empty' })}
+                </span>
+              )}
             </td>
             <td className="tag-diff-indicator">
               {d.changed ? (
@@ -174,7 +206,11 @@ export function TagDiffTable({
               )}
             </td>
             <td className="tag-db-value">
-              {d.db_value || <span className="tag-empty">empty</span>}
+              {d.db_value || (
+                <span className="tag-empty">
+                  {t('artist.tagPreview.empty', { defaultValue: 'empty' })}
+                </span>
+              )}
             </td>
           </tr>
         ))}

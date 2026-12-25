@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { MatchSearchResult } from '../-artist-detail.enrich-match';
 import type { MatchRow } from '../-artist-detail.matches';
 import type { ArtistInfo } from '../-artist-detail.types';
@@ -37,6 +39,7 @@ interface Props {
  * this is the way in for someone who does not know they exist.
  */
 export function ArtistFixMatch({ artist, isSourceArtist, isAdmin, onChanged }: Props) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (!showsFixMatchButton(artist, isSourceArtist, isAdmin)) return null;
 
@@ -46,7 +49,10 @@ export function ArtistFixMatch({ artist, isSourceArtist, isAdmin, onChanged }: P
         type="button"
         className="artist-db-record-btn artist-fix-match-btn"
         id="artist-fix-match-btn"
-        title="Wrong bio, photo or discography? Check what this artist is matched to on each source"
+        title={t('artist.matchesModal.fixMatchTitle', {
+          defaultValue:
+            'Wrong bio, photo or discography? Check what this artist is matched to on each source',
+        })}
         onClick={() => setOpen(true)}
       >
         <svg
@@ -64,7 +70,7 @@ export function ArtistFixMatch({ artist, isSourceArtist, isAdmin, onChanged }: P
           <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
           <path d="M4 4l2 2M18 18l2 2" />
         </svg>
-        <span>Wrong match?</span>
+        <span>{t('artist.matchesModal.fixMatchButton', { defaultValue: 'Wrong match?' })}</span>
       </button>
 
       {open ? (
@@ -92,6 +98,7 @@ type Results =
   | { kind: 'loaded'; results: MatchSearchResult[] };
 
 export function ArtistMatchesModal({ artistId, artistName, onChanged, onClose }: ModalProps) {
+  const { t } = useTranslation();
   const [rows, setRows] = useState<MatchRow[] | null>(null);
   const [error, setError] = useState('');
   /** Which source's search panel is open, if any. */
@@ -118,7 +125,11 @@ export function ArtistMatchesModal({ artistId, artistName, onChanged, onClose }:
         error?: string;
         record?: Record<string, unknown>;
       };
-      if (!data?.success) throw new Error(data?.error || 'Request failed');
+      if (!data?.success)
+        throw new Error(
+          data?.error ||
+            i18nT('artist.matchesModal.requestFailed', { defaultValue: 'Request failed' }),
+        );
       if (!mounted.current) return;
       setRows(buildMatchRows(data.record ?? {}));
       setError('');
@@ -162,13 +173,24 @@ export function ArtistMatchesModal({ artistId, artistName, onChanged, onClose }:
       });
       const followed = announceWatchlistFollow(outcome, row.label);
       window.showToast?.(
-        `${row.label} now points at ${result.name || result.id}${followed}`,
+        t('artist.matchesModal.pointedToast', {
+          defaultValue: '{{service}} now points at {{name}}{{followed}}',
+          service: row.label,
+          name: result.name || result.id,
+          followed,
+        }),
         'success',
       );
       setEditing(null);
       await afterChange();
     } catch (err) {
-      window.showToast?.(`Match failed: ${(err as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.matchesModal.matchFailed', {
+          defaultValue: 'Match failed: {{error}}',
+          error: (err as Error).message,
+        }),
+        'error',
+      );
     } finally {
       if (mounted.current) setBusy(null);
     }
@@ -176,9 +198,17 @@ export function ArtistMatchesModal({ artistId, artistName, onChanged, onClose }:
 
   const clear = async (row: MatchRow) => {
     const confirmed = await window.showConfirmDialog?.({
-      title: `Clear ${row.label} match`,
-      message: `Forget the ${row.label} match for ${artistName}? It goes back to "Not found" until you pick one or a lookup finds it again.`,
-      confirmText: 'Clear match',
+      title: t('artist.matchesModal.clearTitle', {
+        defaultValue: 'Clear {{service}} match',
+        service: row.label,
+      }),
+      message: t('artist.matchesModal.clearMessage', {
+        defaultValue:
+          'Forget the {{service}} match for {{artist}}? It goes back to "Not found" until you pick one or a lookup finds it again.',
+        service: row.label,
+        artist: artistName,
+      }),
+      confirmText: t('artist.matchesModal.clearConfirm', { defaultValue: 'Clear match' }),
       destructive: true,
     });
     if (!confirmed) return;
@@ -190,11 +220,23 @@ export function ArtistMatchesModal({ artistId, artistName, onChanged, onClose }:
         service: row.svc,
         artistId,
       });
-      window.showToast?.(`Cleared ${row.label} match`, 'success');
+      window.showToast?.(
+        t('artist.matchesModal.clearedToast', {
+          defaultValue: 'Cleared {{service}} match',
+          service: row.label,
+        }),
+        'success',
+      );
       if (editing === row.svc) setEditing(null);
       await afterChange();
     } catch (err) {
-      window.showToast?.(`Clear failed: ${(err as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.matchesModal.clearFailed', {
+          defaultValue: 'Clear failed: {{error}}',
+          error: (err as Error).message,
+        }),
+        'error',
+      );
     } finally {
       if (mounted.current) setBusy(null);
     }
@@ -229,38 +271,57 @@ export function ArtistMatchesModal({ artistId, artistName, onChanged, onClose }:
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="arec-card amx-card" role="dialog" aria-label="Artist source matches">
+        <div
+          className="arec-card amx-card"
+          role="dialog"
+          aria-label={t('artist.matchesModal.dialogLabel', {
+            defaultValue: 'Artist source matches',
+          })}
+        >
           <div className="arec-header">
             <div className="arec-title-wrap">
-              <div className="arec-title">Source matches</div>
+              <div className="arec-title">
+                {t('artist.matchesModal.title', { defaultValue: 'Source matches' })}
+              </div>
               <div className="arec-sub amx-sub">
                 {artistName}
                 {summary ? (
                   <>
                     {' · '}
                     <span className="amx-summary">
-                      {`${summary.matched} of ${summary.total} sources matched`}
+                      {t('artist.matchesModal.summary', {
+                        defaultValue: '{{matched}} of {{total}} sources matched',
+                        matched: summary.matched,
+                        total: summary.total,
+                      })}
                     </span>
                   </>
                 ) : null}
               </div>
             </div>
-            <button className="arec-close" title="Close (Esc)" onClick={onClose}>
+            <button
+              className="arec-close"
+              title={t('artist.matchesModal.close', { defaultValue: 'Close (Esc)' })}
+              onClick={onClose}
+            >
               ×
             </button>
           </div>
 
           <p className="amx-intro">
-            Wrong releases, photo or bio usually mean one source is matched to the wrong artist.
-            Open a link to check, then pick the right one. The discography and photo follow the new
-            match straight away.
+            {t('artist.matchesModal.intro', {
+              defaultValue:
+                'Wrong releases, photo or bio usually mean one source is matched to the wrong artist. Open a link to check, then pick the right one. The discography and photo follow the new match straight away.',
+            })}
           </p>
 
           <div className="amx-body">
             {error ? (
               <div className="amx-error">{error}</div>
             ) : !rows ? (
-              <div className="amx-loading">Loading matches…</div>
+              <div className="amx-loading">
+                {t('artist.matchesModal.loading', { defaultValue: 'Loading matches…' })}
+              </div>
             ) : (
               rows.map((row) => (
                 <MatchRowView
@@ -311,6 +372,7 @@ function MatchRowView({
   onClear,
   onRetry,
 }: RowProps) {
+  const { t } = useTranslation();
   const disabled = busy || locked;
   const when = relativeTime(row.attempted);
   return (
@@ -321,7 +383,9 @@ function MatchRowView({
           <div className="amx-row-head">
             <span className="amx-row-label">{row.label}</span>
             <span className={`amx-pill amx-s-${row.state}`}>
-              {busy ? 'Working…' : row.stateLabel}
+              {busy
+                ? t('artist.matchesModal.working', { defaultValue: 'Working…' })
+                : row.stateLabel}
             </span>
           </div>
           <div className="amx-row-detail">
@@ -332,7 +396,9 @@ function MatchRowView({
                   href={row.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  title="Open on the source site to check it is the right artist"
+                  title={t('artist.matchesModal.openSourceTitle', {
+                    defaultValue: 'Open on the source site to check it is the right artist',
+                  })}
                 >
                   {row.value} ↗
                 </a>
@@ -340,9 +406,18 @@ function MatchRowView({
                 <span className="amx-row-id">{row.value}</span>
               )
             ) : (
-              <span className="amx-row-none">No match stored</span>
+              <span className="amx-row-none">
+                {t('artist.matchesModal.noMatch', { defaultValue: 'No match stored' })}
+              </span>
             )}
-            {when ? <span className="amx-row-when">last lookup {when}</span> : null}
+            {when ? (
+              <span className="amx-row-when">
+                {t('artist.matchesModal.lastLookup', {
+                  defaultValue: 'last lookup {{when}}',
+                  when,
+                })}
+              </span>
+            ) : null}
           </div>
         </div>
         <div className="amx-row-actions">
@@ -352,17 +427,22 @@ function MatchRowView({
             disabled={disabled}
             onClick={onEdit}
           >
-            {row.state === 'matched' ? 'Change' : 'Find match'}
+            {row.state === 'matched'
+              ? t('artist.matchesModal.change', { defaultValue: 'Change' })
+              : t('artist.matchesModal.findMatch', { defaultValue: 'Find match' })}
           </button>
           {row.canAutoLookup ? (
             <button
               type="button"
               className="amx-btn"
               disabled={disabled}
-              title={`Run the automatic ${row.label} lookup again`}
+              title={t('artist.matchesModal.autoTitle', {
+                defaultValue: 'Run the automatic {{service}} lookup again',
+                service: row.label,
+              })}
               onClick={onRetry}
             >
-              Auto
+              {t('artist.matchesModal.auto', { defaultValue: 'Auto' })}
             </button>
           ) : null}
           {row.state === 'matched' ? (
@@ -370,10 +450,10 @@ function MatchRowView({
               type="button"
               className="amx-btn amx-danger"
               disabled={disabled}
-              title="Forget this match"
+              title={t('artist.matchesModal.forgetTitle', { defaultValue: 'Forget this match' })}
               onClick={onClear}
             >
-              Clear
+              {t('artist.matchesModal.clear', { defaultValue: 'Clear' })}
             </button>
           ) : null}
         </div>
@@ -404,13 +484,17 @@ function MatchSearch({
   onPick: (result: MatchSearchResult) => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState(defaultQuery);
   const [results, setResults] = useState<Results>({ kind: 'loading' });
   const searchedOnOpen = useRef(false);
 
   const search = async (value: string) => {
     if (!value.trim()) {
-      setResults({ kind: 'hint', text: 'Type a name to search' });
+      setResults({
+        kind: 'hint',
+        text: t('artist.matchesModal.typeName', { defaultValue: 'Type a name to search' }),
+      });
       return;
     }
     setResults({ kind: 'loading' });
@@ -419,10 +503,21 @@ function MatchSearch({
       setResults(
         found.length
           ? { kind: 'loaded', results: found }
-          : { kind: 'hint', text: 'Nothing found. Try another spelling, or paste an id or link.' },
+          : {
+              kind: 'hint',
+              text: t('artist.matchesModal.nothingFound', {
+                defaultValue: 'Nothing found. Try another spelling, or paste an id or link.',
+              }),
+            },
       );
     } catch (err) {
-      setResults({ kind: 'hint', text: `Search failed: ${(err as Error).message}` });
+      setResults({
+        kind: 'hint',
+        text: t('artist.matchesModal.searchFailed', {
+          defaultValue: 'Search failed: {{error}}',
+          error: (err as Error).message,
+        }),
+      });
     }
   };
 
@@ -449,17 +544,22 @@ function MatchSearch({
           }}
         />
         <button type="button" className="amx-btn amx-primary" onClick={() => void search(query)}>
-          Search
+          {t('artist.matchesModal.search', { defaultValue: 'Search' })}
         </button>
         <button type="button" className="amx-btn" onClick={onCancel}>
-          Cancel
+          {t('artist.matchesModal.cancel', { defaultValue: 'Cancel' })}
         </button>
       </div>
       <div className="amx-results">
         {results.kind === 'hint' ? (
           <div className="amx-results-hint">{results.text}</div>
         ) : results.kind === 'loading' ? (
-          <div className="amx-results-hint">Searching {row.label}…</div>
+          <div className="amx-results-hint">
+            {t('artist.matchesModal.searching', {
+              defaultValue: 'Searching {{service}}…',
+              service: row.label,
+            })}
+          </div>
         ) : (
           results.results.map((result) => {
             const current = row.value !== null && String(result.id) === row.value;
@@ -470,17 +570,25 @@ function MatchSearch({
               >
                 <ResultImage src={result.image} />
                 <div className="amx-result-info">
-                  <div className="amx-result-name">{result.name || 'Unknown'}</div>
+                  <div className="amx-result-name">
+                    {result.name ||
+                      t('artist.matchesModal.unknownName', { defaultValue: 'Unknown' })}
+                  </div>
                   {result.extra ? <div className="amx-result-extra">{result.extra}</div> : null}
                   <div className="amx-result-id">
                     {result.id}
                     {result.provider && result.provider !== row.svc
-                      ? ` via ${result.provider}`
+                      ? t('artist.matchesModal.viaProvider', {
+                          defaultValue: ' via {{provider}}',
+                          provider: result.provider,
+                        })
                       : ''}
                   </div>
                 </div>
                 {current ? (
-                  <span className="amx-result-current">Current</span>
+                  <span className="amx-result-current">
+                    {t('artist.matchesModal.current', { defaultValue: 'Current' })}
+                  </span>
                 ) : (
                   <button
                     type="button"
@@ -488,7 +596,7 @@ function MatchSearch({
                     disabled={busy}
                     onClick={() => onPick(result)}
                   >
-                    Use this
+                    {t('artist.matchesModal.useThis', { defaultValue: 'Use this' })}
                   </button>
                 )}
               </div>

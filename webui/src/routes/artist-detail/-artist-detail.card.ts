@@ -1,3 +1,4 @@
+import { t as i18nT } from '@/i18n';
 import { browserSafeImageUrl } from '@/platform/artwork-thumb';
 
 import type { DiscographyRelease } from './-artist-detail.types';
@@ -38,6 +39,35 @@ const WATCHLIST_EXCLUSION_PHRASES: Record<string, string> = {
   custom: 'a custom filter term',
 };
 
+/** The human name of a skip reason, or undefined for a reason the backend did
+ *  not attach (own-property guard: a crafted reason like 'constructor' must
+ *  not resolve through the prototype chain into a garbage label). */
+function exclusionPhrase(reason: string): string | undefined {
+  if (!Object.hasOwn(WATCHLIST_EXCLUSION_PHRASES, reason)) return undefined;
+  switch (reason) {
+    case 'albums':
+      return i18nT('artist.card.excluded.albums', { defaultValue: 'albums' });
+    case 'eps':
+      return i18nT('artist.card.excluded.eps', { defaultValue: 'EPs' });
+    case 'singles':
+      return i18nT('artist.card.excluded.singles', { defaultValue: 'singles' });
+    case 'compilation':
+      return i18nT('artist.card.excluded.compilation', { defaultValue: 'compilations' });
+    case 'live':
+      return i18nT('artist.card.excluded.live', { defaultValue: 'live recordings' });
+    case 'remix':
+      return i18nT('artist.card.excluded.remix', { defaultValue: 'remixes' });
+    case 'acoustic':
+      return i18nT('artist.card.excluded.acoustic', { defaultValue: 'acoustic versions' });
+    case 'instrumental':
+      return i18nT('artist.card.excluded.instrumental', { defaultValue: 'instrumentals' });
+    case 'custom':
+      return i18nT('artist.card.excluded.custom', { defaultValue: 'a custom filter term' });
+    default:
+      return undefined;
+  }
+}
+
 /** `release-card album-card` plus a state suffix. Both classes matter:
  *  `.release-card` keeps the existing filter/state CSS and JS queries working,
  *  `.album-card` carries the big-photo visual treatment. */
@@ -68,26 +98,35 @@ export function completionOverlay(
   const completion = release.track_completion;
 
   if (release.owned === null || completion === 'checking') {
-    return { className: 'checking', label: 'Checking...' };
+    return {
+      className: 'checking',
+      label: i18nT('artist.card.checking', { defaultValue: 'Checking...' }),
+    };
   }
 
   if (!release.owned) {
     // #1550: the watchlist scan deliberately skips releases the user's own
     // filters exclude. Name the exclusion instead of a bare "Missing".
     const reason = typeof release.watchlist_excluded === 'string' ? release.watchlist_excluded : '';
-    // Own-property guard: a crafted reason like 'constructor' must not
-    // resolve through the prototype chain into a garbage label.
-    const phrase = Object.hasOwn(WATCHLIST_EXCLUSION_PHRASES, reason)
-      ? WATCHLIST_EXCLUSION_PHRASES[reason]
-      : undefined;
+    const phrase = exclusionPhrase(reason);
     if (phrase) {
       return {
         className: 'missing',
-        label: `Missing · excluded: ${phrase}`,
-        title: `Your watchlist filters exclude ${phrase}, so the watchlist scan skips this release. You can still download it manually.`,
+        label: i18nT('artist.card.missingExcluded', {
+          defaultValue: 'Missing · excluded: {{what}}',
+          what: phrase,
+        }),
+        title: i18nT('artist.card.excludedTitle', {
+          defaultValue:
+            'Your watchlist filters exclude {{what}}, so the watchlist scan skips this release. You can still download it manually.',
+          what: phrase,
+        }),
       };
     }
-    return { className: 'missing', label: 'Missing' };
+    return {
+      className: 'missing',
+      label: i18nT('artist.card.missing', { defaultValue: 'Missing' }),
+    };
   }
 
   if (completion && typeof completion === 'object') {
@@ -99,7 +138,11 @@ export function completionOverlay(
     const ownedTracks = tc.owned_tracks || 0;
     const totalTracks = tc.total_tracks || 0;
     const missingTracks = tc.missing_tracks || 0;
-    if (missingTracks === 0) return { className: 'completed', label: '✓ Owned' };
+    if (missingTracks === 0)
+      return {
+        className: 'completed',
+        label: i18nT('artist.card.owned', { defaultValue: '✓ Owned' }),
+      };
     const pct = totalTracks > 0 ? Math.round((ownedTracks / totalTracks) * 100) : 0;
     return {
       className: pct >= 75 ? 'nearly_complete' : 'partial',
@@ -110,7 +153,11 @@ export function completionOverlay(
   // Percentage form. `|| 100` is deliberate: a missing/zero completion on an
   // owned release is treated as fully owned, matching the vanilla.
   const pct = (completion as number) || 100;
-  if (pct === 100) return { className: 'completed', label: '✓ Owned' };
+  if (pct === 100)
+    return {
+      className: 'completed',
+      label: i18nT('artist.card.owned', { defaultValue: '✓ Owned' }),
+    };
   return { className: pct >= 75 ? 'nearly_complete' : 'partial', label: `${pct}%` };
 }
 

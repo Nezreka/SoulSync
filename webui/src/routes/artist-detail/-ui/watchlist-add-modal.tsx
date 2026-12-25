@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { addToWatchlistRequest } from '../-artist-detail.watchlist-button';
 import { BodyPortal } from './portal';
 
@@ -53,22 +55,6 @@ export const WATCHLIST_ADD_DEFAULTS: WatchlistAddSettings = {
 type WatchBoolKey = {
   [K in keyof WatchlistAddSettings]: WatchlistAddSettings[K] extends boolean ? K : never;
 }[keyof WatchlistAddSettings];
-
-const RELEASE_TYPES: ReadonlyArray<readonly [WatchBoolKey, string]> = [
-  ['include_albums', 'Albums'],
-  ['include_eps', 'EPs'],
-  ['include_singles', 'Singles'],
-];
-
-const CONTENT_FILTERS: ReadonlyArray<readonly [WatchBoolKey, string]> = [
-  ['include_live', 'Live albums'],
-  ['include_live_tracks', 'Live tracks'],
-  ['include_remixes', 'Remixes'],
-  ['include_acoustic', 'Acoustic'],
-  ['include_compilations', 'Compilations'],
-  ['include_instrumentals', 'Instrumentals'],
-  ['include_other_artists', 'Other artists'],
-];
 
 /** One compact pill-toggle row for the watchlist settings. */
 function WatchPillRow({
@@ -132,7 +118,12 @@ export async function addArtistToWatchlist(
   );
   const configData = await configResponse.json();
   if (!configData.success) {
-    throw new Error(configData.error || 'Failed to save watchlist settings');
+    throw new Error(
+      configData.error ||
+        i18nT('artist.watchlistAddModal.saveFailed', {
+          defaultValue: 'Failed to save watchlist settings',
+        }),
+    );
   }
   if (typeof window.updateWatchlistCount === 'function') window.updateWatchlistCount();
   return message;
@@ -150,7 +141,34 @@ export function WatchlistAddModal({
   onWatched: () => void;
   onDownloadExisting: () => void;
 }) {
+  const { t } = useTranslation();
   const [settings, setSettings] = useState<WatchlistAddSettings>(WATCHLIST_ADD_DEFAULTS);
+  const releaseTypes: ReadonlyArray<readonly [WatchBoolKey, string]> = [
+    ['include_albums', t('artist.watchlistAddModal.pillAlbums', { defaultValue: 'Albums' })],
+    ['include_eps', t('artist.watchlistAddModal.pillEps', { defaultValue: 'EPs' })],
+    ['include_singles', t('artist.watchlistAddModal.pillSingles', { defaultValue: 'Singles' })],
+  ];
+  const contentFilters: ReadonlyArray<readonly [WatchBoolKey, string]> = [
+    ['include_live', t('artist.watchlistAddModal.pillLiveAlbums', { defaultValue: 'Live albums' })],
+    [
+      'include_live_tracks',
+      t('artist.watchlistAddModal.pillLiveTracks', { defaultValue: 'Live tracks' }),
+    ],
+    ['include_remixes', t('artist.watchlistAddModal.pillRemixes', { defaultValue: 'Remixes' })],
+    ['include_acoustic', t('artist.watchlistAddModal.pillAcoustic', { defaultValue: 'Acoustic' })],
+    [
+      'include_compilations',
+      t('artist.watchlistAddModal.pillCompilations', { defaultValue: 'Compilations' }),
+    ],
+    [
+      'include_instrumentals',
+      t('artist.watchlistAddModal.pillInstrumentals', { defaultValue: 'Instrumentals' }),
+    ],
+    [
+      'include_other_artists',
+      t('artist.watchlistAddModal.pillOtherArtists', { defaultValue: 'Other artists' }),
+    ],
+  ];
   const [downloadExisting, setDownloadExisting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -164,7 +182,14 @@ export function WatchlistAddModal({
     setError(null);
     try {
       const message = await addArtistToWatchlist(artist.id, artist.name, settings, artist.source);
-      window.showToast?.(message || `Watching ${artist.name}`, 'success');
+      window.showToast?.(
+        message ||
+          t('artist.watchlistAddModal.watchingToast', {
+            defaultValue: 'Watching {{name}}',
+            name: artist.name,
+          }),
+        'success',
+      );
       onWatched();
       onClose();
       if (downloadExisting) onDownloadExisting();
@@ -177,7 +202,14 @@ export function WatchlistAddModal({
   return (
     <BodyPortal>
       <div className="watchadd-modal-overlay visible" id="watchadd-modal-overlay">
-        <div className="watchadd-modal" role="dialog" aria-label={`Watch ${artist.name}`}>
+        <div
+          className="watchadd-modal"
+          role="dialog"
+          aria-label={t('artist.watchlistAddModal.watchTitle', {
+            defaultValue: 'Watch {{name}}',
+            name: artist.name,
+          })}
+        >
           <div className="watchadd-hero">
             {artist.imageUrl ? (
               <div
@@ -198,33 +230,51 @@ export function WatchlistAddModal({
                 </div>
               )}
               <div className="watchadd-hero-text">
-                <div className="watchadd-title">Watch {artist.name}</div>
-                <div className="watchadd-sub">Get notified of new releases</div>
+                <div className="watchadd-title">
+                  {t('artist.watchlistAddModal.watchTitle', {
+                    defaultValue: 'Watch {{name}}',
+                    name: artist.name,
+                  })}
+                </div>
+                <div className="watchadd-sub">
+                  {t('artist.watchlistAddModal.sub', {
+                    defaultValue: 'Get notified of new releases',
+                  })}
+                </div>
               </div>
             </div>
-            <button className="watchadd-close" type="button" onClick={onClose} aria-label="Close">
+            <button
+              className="watchadd-close"
+              type="button"
+              onClick={onClose}
+              aria-label={t('artist.watchlistAddModal.close', { defaultValue: 'Close' })}
+            >
               ×
             </button>
           </div>
 
           <div className="watchadd-rows">
             <WatchPillRow
-              label="Watch for"
-              options={RELEASE_TYPES}
+              label={t('artist.watchlistAddModal.watchFor', { defaultValue: 'Watch for' })}
+              options={releaseTypes}
               settings={settings}
               onToggle={toggle}
             />
             <WatchPillRow
-              label="Include"
-              options={CONTENT_FILTERS}
+              label={t('artist.watchlistAddModal.include', { defaultValue: 'Include' })}
+              options={contentFilters}
               settings={settings}
               onToggle={toggle}
             />
             <div className="watchadd-row">
-              <span className="watchadd-label">New releases</span>
+              <span className="watchadd-label">
+                {t('artist.watchlistAddModal.newReleases', { defaultValue: 'New releases' })}
+              </span>
               <select
                 className="watchadd-select"
-                aria-label="New releases from this artist"
+                aria-label={t('artist.watchlistAddModal.newReleasesAria', {
+                  defaultValue: 'New releases from this artist',
+                })}
                 value={settings.auto_download_pref ?? ''}
                 onChange={(event) =>
                   setSettings((prev) => ({
@@ -234,9 +284,21 @@ export function WatchlistAddModal({
                   }))
                 }
               >
-                <option value="">Follow global setting</option>
-                <option value="on">Download automatically</option>
-                <option value="off">Follow only — I&apos;ll pick</option>
+                <option value="">
+                  {t('artist.watchlistAddModal.followGlobal', {
+                    defaultValue: 'Follow global setting',
+                  })}
+                </option>
+                <option value="on">
+                  {t('artist.watchlistAddModal.downloadAutomatically', {
+                    defaultValue: 'Download automatically',
+                  })}
+                </option>
+                <option value="off">
+                  {t('artist.watchlistAddModal.followOnly', {
+                    defaultValue: "Follow only — I'll pick",
+                  })}
+                </option>
               </select>
             </div>
             <label className="watchadd-opt watchadd-download">
@@ -245,7 +307,11 @@ export function WatchlistAddModal({
                 checked={downloadExisting}
                 onChange={() => setDownloadExisting((v) => !v)}
               />
-              <span>Also download existing releases</span>
+              <span>
+                {t('artist.watchlistAddModal.alsoExisting', {
+                  defaultValue: 'Also download existing releases',
+                })}
+              </span>
             </label>
           </div>
 
@@ -253,7 +319,7 @@ export function WatchlistAddModal({
 
           <div className="watchadd-footer">
             <button className="discog-cancel-btn" type="button" onClick={onClose}>
-              Cancel
+              {t('artist.watchlistAddModal.cancel', { defaultValue: 'Cancel' })}
             </button>
             <button
               className="discog-submit-btn"
@@ -262,7 +328,11 @@ export function WatchlistAddModal({
               onClick={() => void watch()}
             >
               <span className="discog-submit-icon">👁</span>
-              <span>{busy ? 'Watching...' : 'Watch'}</span>
+              <span>
+                {busy
+                  ? t('artist.watchlistAddModal.watchingButton', { defaultValue: 'Watching...' })
+                  : t('artist.watchlistAddModal.watchButton', { defaultValue: 'Watch' })}
+              </span>
             </button>
           </div>
         </div>

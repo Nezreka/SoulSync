@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type { DiscographyBucket, DiscographyRelease } from './-artist-detail.types';
 
 /**
@@ -68,7 +70,9 @@ export function applyMusicBrainzDeclutter(
 
 /** The toggle governs the broader non-studio set on MB, so it is relabelled. */
 export function liveToggleLabel(state: DiscographyFilterState): string {
-  return state.mbDeclutter ? 'Non-Studio' : 'Live';
+  return state.mbDeclutter
+    ? i18nT('artist.filters.nonStudio', { defaultValue: 'Non-Studio' })
+    : i18nT('artist.filters.live', { defaultValue: 'Live' });
 }
 
 export interface ReleaseFlags {
@@ -201,7 +205,18 @@ export function isSectionHidden(
  * checking the user sees "0 owned" / "0 missing", exactly as they do today.
  */
 export function sectionStatsLabels(counts: SectionCounts): { owned: string; missing: string } {
-  return { owned: `${counts.owned} owned`, missing: `${counts.missing} missing` };
+  return {
+    owned: i18nT('artist.filters.ownedCount', {
+      count: counts.owned,
+      defaultValue_one: '{{count}} owned',
+      defaultValue_other: '{{count}} owned',
+    }),
+    missing: i18nT('artist.filters.missingCount', {
+      count: counts.missing,
+      defaultValue_one: '{{count}} missing',
+      defaultValue_other: '{{count}} missing',
+    }),
+  };
 }
 
 export function sectionCounts(

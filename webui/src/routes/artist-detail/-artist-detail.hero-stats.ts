@@ -1,3 +1,4 @@
+import { t as i18nT } from '@/i18n';
 import { browserSafeImageUrl } from '@/platform/artwork-thumb';
 
 import type {
@@ -134,7 +135,9 @@ export function summaryStats(discography: Discography): SummaryStats {
   return {
     owned: checking ? '...' : String(owned),
     missing: checking ? '...' : String(missing),
-    completion: checking ? 'Checking...' : `${pct}%`,
+    completion: checking
+      ? i18nT('artist.hero.checking', { defaultValue: 'Checking...' })
+      : `${pct}%`,
   };
 }
 
@@ -286,19 +289,53 @@ export function heroNumbers(artist: ArtistInfo): HeroNumber[] {
   const plays = Number(artist.lastfm_playcount) || 0;
   const about = artist.about;
   if (listeners || plays) {
-    if (listeners) out.push({ id: 'listeners', value: listeners, label: 'listeners' });
-    if (plays) out.push({ id: 'playcount', value: plays, label: 'plays' });
+    if (listeners)
+      out.push({
+        id: 'listeners',
+        value: listeners,
+        label: i18nT('artist.hero.listeners', { defaultValue: 'listeners' }),
+      });
+    if (plays)
+      out.push({
+        id: 'playcount',
+        value: plays,
+        label: i18nT('artist.hero.plays', { defaultValue: 'plays' }),
+      });
   } else if (about?.popularity_source === 'lastfm') {
-    if (about.listeners) out.push({ id: 'listeners', value: about.listeners, label: 'listeners' });
-    if (about.plays) out.push({ id: 'playcount', value: about.plays, label: 'plays' });
+    if (about.listeners)
+      out.push({
+        id: 'listeners',
+        value: about.listeners,
+        label: i18nT('artist.hero.listeners', { defaultValue: 'listeners' }),
+      });
+    if (about.plays)
+      out.push({
+        id: 'playcount',
+        value: about.plays,
+        label: i18nT('artist.hero.plays', { defaultValue: 'plays' }),
+      });
   } else if (about?.popularity_source === 'listenbrainz') {
     if (about.listeners)
-      out.push({ id: 'listeners', value: about.listeners, label: 'ListenBrainz listeners' });
+      out.push({
+        id: 'listeners',
+        value: about.listeners,
+        label: i18nT('artist.hero.listenbrainzListeners', {
+          defaultValue: 'ListenBrainz listeners',
+        }),
+      });
     if (about.plays)
-      out.push({ id: 'playcount', value: about.plays, label: 'ListenBrainz listens' });
+      out.push({
+        id: 'playcount',
+        value: about.plays,
+        label: i18nT('artist.hero.listenbrainzListens', { defaultValue: 'ListenBrainz listens' }),
+      });
   }
   if (about?.fans && about.fans_source === 'deezer') {
-    out.push({ id: 'fans', value: about.fans, label: 'Deezer fans' });
+    out.push({
+      id: 'fans',
+      value: about.fans,
+      label: i18nT('artist.hero.deezerFans', { defaultValue: 'Deezer fans' }),
+    });
   }
   return out;
 }
