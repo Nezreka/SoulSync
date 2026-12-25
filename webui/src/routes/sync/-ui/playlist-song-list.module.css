@@ -1,12 +1,20 @@
-/* on hover, at the end of the title. phones get it from Select, one song ticked */
+/* on hover, at the end of the title. phones get them from Select, one song ticked */
 .main {
   position: relative;
 }
 
-.copy {
+.tools {
   position: absolute;
   top: 50%;
   right: 0;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.tool {
   display: grid;
   width: 28px;
   height: 28px;
@@ -17,22 +25,40 @@
   background: var(--elev-a10);
   color: var(--text-1);
   cursor: pointer;
-  opacity: 0;
-  transform: translateY(-50%);
 }
 
-/* the row's (its parent's) hover: the title makes room for it */
-:hover > .main:has(.copy) {
+/* the row's (its parent's) hover: the title makes room for them */
+:hover > .main:has(.tool) {
   padding-right: 36px;
 }
 
-:hover > .main .copy,
-.copy:focus-visible {
+:hover > .main:has(.tool + .tool) {
+  padding-right: 68px;
+}
+
+:hover > .main .tools,
+.tools:focus-within {
   opacity: 1;
+  pointer-events: auto;
 }
 
 @media (hover: none) {
-  .copy {
+  .tools {
     display: none;
   }
+}
+
+/* the status words, where they can be put right */
+.fix {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.fix:hover,
+.fix:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
