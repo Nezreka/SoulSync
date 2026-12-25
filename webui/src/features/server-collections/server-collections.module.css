@@ -354,4 +354,10 @@
   .segments {
     overflow-x: auto;
   }
+  .foot {
+    gap: 10px 8px;
+  }
+  .foot .btn {
+    padding-inline: 13px;
+  }
 }

@@ -7,13 +7,14 @@ import { ReviewError } from './errors';
 import { extend } from './place';
 import { Review } from './review';
 
-const yaml: Record<string, string> = {
+const YAML: Record<string, string> = {
   'config.yml':
     'libraries: {Movies: {collection_files: [{file: films}, {default: genre}, {url: "https://example.com/more.yml"}, {url: "https://example.com/x?key=1"}], operations: {a: 1}}}',
   'films.yml':
     'external_templates: [{file: base.yml}]\ncollections: {Action: {tmdb_list: 1}, Rules: {plex_all: true}}',
   'base.yml': 'templates: {T: {}}',
 };
+let yaml = YAML;
 // the worker's own work, without a worker: jsdom has none
 class FakeWorker {
   onmessage?: (e: unknown) => void;
@@ -30,9 +31,19 @@ class FakeWorker {
   }
 }
 const fetcher = vi.fn();
+/** what was moved before is asked of SoulSync itself, whenever it's shown */
+const own = vi.fn();
+const nothing = { running: false, phase: 'idle', items: [], results: [], next: 0 };
 beforeEach(() => {
+  yaml = { ...YAML };
   fetcher.mockReset();
-  vi.stubGlobal('fetch', fetcher);
+  own.mockReset();
+  own.mockReturnValue(nothing);
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+    url.startsWith('/api/video/collections/convert')
+      ? Promise.resolve({ ok: true, json: async () => ({ ok: true, ...own(url, init) }) })
+      : fetcher(url, init),
+  );
   vi.stubGlobal('Worker', FakeWorker);
 });
 afterEach(() => {
@@ -96,6 +107,62 @@ it('reads a folder on the server, and passes its answer on when it cannot', asyn
   fireEvent.submit(box.closest('form')!);
   expect(await screen.findByText('3 of 5 sources resolved')).toBeTruthy();
   expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ path: '/kometa' });
+});
+
+it('moves what is in Plex, once each match is confirmed, and says what to do in Kometa', async () => {
+  yaml['films.yml'] =
+    'templates: {P: {tmdb_list: 1}}\ncollections: {Action: {template: {name: P}}, War: {imdb_list: ls12}, Gone: {tmdb_list: 2}}';
+  const c = (name: string, server_id: string, more = {}) => ({
+    ...{ section: 'Movies', name, server_id, count: 3, media_type: 'movie', ...more },
+  });
+  fetcher.mockImplementation(async () => ({
+    ok: true,
+    json: () => ({
+      ok: true,
+      server: 'plex',
+      collections: [
+        c('Action', '1'),
+        c('War', '2'),
+        c('Horror', '3', { smart: true, kometa: true }),
+      ],
+    }),
+  }));
+  render(<Review close={() => {}} />);
+  give('config.yml', 'films.yml');
+  fireEvent.click(await screen.findByRole('tab', { name: 'Move to SoulSync' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Compare with Plex' }));
+  // one title came from a template: not without a yes
+  expect(await screen.findByRole('button', { name: 'Check 1 collection' })).toBeTruthy();
+  expect(screen.getByText(/1 collection plex fills by itself/i)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Yes, that’s it' }));
+
+  const run = (what: string, results: object[]) => (url: string) =>
+    url.includes('status')
+      ? { ...nothing, phase: 'done', what, done: 2, total: 2, results, next: results.length }
+      : { ...nothing, total: 2 };
+  const same = { ok: true, section: 'Movies', kind: 'list', held: 3, add: 1, extra: 0 };
+  own.mockImplementation(
+    run('plan', [
+      { ...same, server_id: '1', name: 'Action', definition: { source: 'tmdb_list', list_id: 1 } },
+      { ...same, server_id: '2', name: 'War', definition: { source: 'imdb_list', url: 'x' } },
+    ]),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Check 2 collections' }));
+  const go = await screen.findByRole('button', { name: 'Move 2 collections to SoulSync' });
+  own.mockImplementation(
+    run('convert', [
+      { ok: true, server_id: '1', name: 'Action', conversion_id: 1, added: 1 },
+      { ok: true, server_id: '2', name: 'War', conversion_id: 2, added: 1 },
+    ]),
+  );
+  fireEvent.click(go);
+  expect(await screen.findByText('2 collections moved to SoulSync')).toBeTruthy();
+  const line = screen.getByText(/Delete from/);
+  expect(line.textContent).toBe('Delete from films.yml: Action, War');
+  const sent = own.mock.calls.find(([url, init]) => url.endsWith('/convert') && init)!;
+  expect(JSON.parse(sent[1].body).items[1]).toMatchObject({ server_id: '2', full: false });
+  // Plex is read again: what's shown there has changed
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
 });
 
 it('only contacts Plex on request and preserves the report after a failed refresh', async () => {

@@ -20,6 +20,7 @@ import {
 import { createRoot } from 'react-dom/client';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
+import { MovePanel } from '@/features/collection-move/move-panel';
 import { appURL } from '@/platform/url-base';
 
 import s from './server-collections.module.css';
@@ -30,6 +31,7 @@ import {
   type Sort,
   type Source,
   activeFilters,
+  canFollow,
   change,
   click,
   sourceOf,
@@ -165,8 +167,10 @@ const Row = memo(function Row({ c, on, onPick, onBadge }: RowProps) {
           : null}
         {source === 'soulsync'
           ? badge(
-              'SoulSync',
-              `Managed by “${c.definition_name || c.name}”. Show only these`,
+              c.follows === false ? 'SoulSync · fixed' : 'SoulSync',
+              c.follows === false
+                ? 'Adopted, and it holds what it held that day. “Keep up to date” can find it something to follow'
+                : `Managed by “${c.definition_name || c.name}”. Show only these`,
               { source },
               s.badgeSoulsync,
             )
@@ -245,6 +249,52 @@ function ConfirmDialog({
           }}
         >
           {ask.action}
+        </button>
+      </DialogFooter>
+    </DialogFrame>
+  );
+}
+
+/** what they hold tells what they are: a franchise, a genre, a studio. with
+ *  that to follow, they get what's new by themselves (#2966) */
+function FollowDialog({
+  rows,
+  onChanged,
+  onClose,
+}: {
+  rows: ServerCollection[];
+  onChanged: () => void;
+  onClose: () => void;
+}) {
+  const items = useMemo(
+    () =>
+      rows
+        .filter(canFollow)
+        .map(({ server_id, name, section }) => ({ server_id, name: name || 'Unnamed', section })),
+    [rows],
+  );
+  return (
+    <DialogFrame open onOpenChange={(o) => !o && onClose()} id="collection-follow">
+      <DialogHeader title="Keep collections up to date" />
+      <DialogBody>
+        <div className={s.confirm}>
+          <p>
+            SoulSync looks at what each one holds. If that’s a franchise, genre, studio, network,
+            director or decade, it can follow that from now on, and new titles get in by themselves.
+            They stay the same collections in Plex, with their posters, names and order.
+          </p>
+        </div>
+        <MovePanel
+          items={items}
+          go={(what) => `Keep ${what} up to date`}
+          past="kept up to date from now on"
+          atOnce
+          onChanged={onChanged}
+        />
+      </DialogBody>
+      <DialogFooter>
+        <button type="button" className={s.btn} onClick={onClose}>
+          Done
         </button>
       </DialogFooter>
     </DialogFrame>
@@ -342,6 +392,9 @@ function Report({ job, onClose }: { job: Job; onClose: () => void }) {
 
 export function ServerCollections({ toast }: { toast: (text: string, bad?: boolean) => void }) {
   const [all, setAll] = useState<ServerCollection[] | null>(null);
+  /** only Plex's collections can be changed in place */
+  const [plex, setPlex] = useState(false);
+  const [following, setFollowing] = useState<ReadonlySet<string> | null>(null);
   const [failure, setFailure] = useState('');
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [sort, setSort] = useState('name');
@@ -360,6 +413,7 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
       const d = await call('');
       const rows = (d.collections as ServerCollection[]) ?? [];
       setAll(rows);
+      setPlex(d.server === 'plex');
       setFailure('');
       // what's gone from the server can't stay selected
       const there = new Set(rows.map((c) => c.server_id));
@@ -456,6 +510,7 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
   const size =
     SIZES.find(([, , min, max]) => min === filters.min && max === filters.max)?.[0] ?? 'custom';
   const adoptable = selected.filter((c) => !c.managed);
+  const followable = plex ? selected.filter(canFollow) : [];
   const n = selected.length;
   const word = (k: number) => `${k} collection${k === 1 ? '' : 's'}`;
   const number = (v: string) => (v === '' ? null : Math.max(0, Math.floor(Number(v)) || 0));
@@ -752,6 +807,17 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
               <span className={s.hint}>Shift-click selects a range</span>
             )}
             <span className={s.spacer} />
+            {plex ? (
+              <button
+                type="button"
+                className={s.btn}
+                disabled={!followable.length || busy}
+                title="Find the franchise, genre or studio each one is, so new titles get in by themselves"
+                onClick={() => setFollowing(new Set(followable.map((c) => c.server_id)))}
+              >
+                Keep{followable.length ? ` ${followable.length}` : ''} up to date
+              </button>
+            ) : null}
             <button
               type="button"
               className={s.btn}
@@ -798,6 +864,13 @@ export function ServerCollections({ toast }: { toast: (text: string, bad?: boole
           </>
         )}
       </div>
+      {following ? (
+        <FollowDialog
+          rows={all.filter((c) => following.has(c.server_id))}
+          onChanged={() => void load()}
+          onClose={() => setFollowing(null)}
+        />
+      ) : null}
       {ask ? (
         <ConfirmDialog
           ask={ask}

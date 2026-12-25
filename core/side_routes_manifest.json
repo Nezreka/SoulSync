@@ -4901,6 +4901,111 @@
   },
   {
    "defaults": null,
+   "endpoint": "video_api.collections_convert",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "POST /api/video/collections/convert": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/video/collections/convert",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.collections_convert_history",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "GET /api/video/collections/convert/history": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/video/collections/convert/history",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.collections_convert_plan",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "POST /api/video/collections/convert/plan": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/video/collections/convert/plan",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.collections_convert_status",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "GET /api/video/collections/convert/status": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/video/collections/convert/status",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.collections_convert_undo",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "POST /api/video/collections/convert/undo": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/video/collections/convert/undo",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "video_api.collections_export",
    "marks": {
     "_soulsync_access": [

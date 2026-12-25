@@ -263,7 +263,7 @@ function Cards() {
               (Preferences, API Access).
             </>
           }
-          more="Lets the Collection Studio build collections from MDBList lists: the real IMDb Top 250, award lists (Oscar winners), and thousands of community lists."
+          more="Collection Studio builds collections from any public MDBList list without a key: the real IMDb Top 250, award lists (Oscar winners), and thousands of community lists. A key is only for your own private lists."
         />
       </Card>
       <Card

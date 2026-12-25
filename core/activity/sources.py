@@ -410,12 +410,15 @@ _CHANNEL_TYPE = {
     "collections:artwork": "Collection artwork",
     "collections:cleanup": "Collection cleanup",
     "collections:adopt": "Collection adoption",
+    "collections:convert": "Collections given a rule",
     "collections:server-art": "Server artwork refresh",
     "video:bulk": "Bulk edit",
 }
 _CHANNEL_COUNTS = (
     ("synced", "synced"), ("added", "added"), ("removed", "removed"), ("wishlisted", "wishlisted"),
-    ("rendered", "rendered"), ("deleted", "deleted"), ("adopted", "adopted"), ("updated", "updated"), ("ok", "updated"),
+    ("rendered", "rendered"), ("deleted", "deleted"), ("adopted", "adopted"),
+    ("checked", "checked"), ("converted", "converted"), ("undone", "undone"),
+    ("updated", "updated"), ("ok", "updated"),
     ("unchanged", "unchanged"), ("skipped", "skipped"), ("failed", "failed"),
 )
 

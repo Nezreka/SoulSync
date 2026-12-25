@@ -13,7 +13,7 @@ collections still populate even with no fetcher.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional
 
 from core.video.collections.smart_filter import SmartFilterError
@@ -94,7 +94,26 @@ def resolve_collection(db, definition: Dict[str, Any], *,
     else:
         return ResolvedCollection(media_type=media_type, error=f"unknown collection kind {kind!r}")
 
-    return _apply_overrides(db, media_type, body, res) if res.ok else res
+    return _only_library(db, media_type, body, _apply_overrides(db, media_type, body, res)) if res.ok else res
+
+
+def _only_library(db, media_type: str, body: Dict[str, Any],
+                  res: ResolvedCollection) -> ResolvedCollection:
+    """``server_library`` in the body: only the titles in that library of the
+    server's (#2966). A collection on Plex is one library's and takes no title
+    of another, so "Comedy" in Stand-Up mustn't count the comedies in Movies.
+
+    When no title is known to be in it (it was renamed, or isn't scanned any
+    more) that's an error and never "no members": a sync then leaves the
+    server's collection alone. A title whose library isn't known yet stays in.
+    ``missing`` isn't touched: owned in another library is still owned."""
+    want = str(body.get("server_library") or "").strip()
+    if not want:
+        return res
+    if want not in db.server_library_names(media_type):
+        return ResolvedCollection(media_type=media_type,
+                                  error=f"no title is in a library called {want!r}")
+    return replace(res, owned=[m for m in res.owned if (m.get("library_name") or want) == want])
 
 
 def _override_ids(body: Dict[str, Any], key: str) -> set:
@@ -153,6 +172,15 @@ def _resolve_list(db, media_type: str, body: Dict[str, Any],
             owned_tmdb = {int(m["tmdb_id"]) for m in owned if m.get("tmdb_id") is not None}
             try:
                 full = list_fetcher("tmdb_collection", int(cid))
+                # tmdb's own list also has the owned ones that aren't marked as
+                # part of it yet: they aren't missing, and a full sync mustn't
+                # take them out of a collection they belong in (#2966)
+                unmarked = db.owned_by_tmdb_ids(media_type, [
+                    m["tmdb_id"] for m in full or []
+                    if m.get("tmdb_id") is not None and int(m["tmdb_id"]) not in owned_tmdb])
+                if unmarked:
+                    owned = sorted([*owned, *unmarked], key=lambda m: str(m.get("release_date") or "9999"))
+                    owned_tmdb |= {int(m["tmdb_id"]) for m in unmarked}
                 missing = _missing_from(full, owned_tmdb)
             except Exception:   # noqa: BLE001 - missing set is best-effort; owned still valid
                 missing = []
@@ -164,6 +192,12 @@ def _resolve_list(db, media_type: str, body: Dict[str, Any],
         ids = body.get("tmdb_ids") or []
         try:
             owned = db.owned_by_tmdb_ids(media_type, ids)
+            # a fixed list can be kept in the ids it was written with (#2966)
+            if body.get("tvdb_ids") or body.get("imdb_ids"):
+                have = {m["id"] for m in owned}
+                owned += [m for m in db.owned_by_other_ids(
+                    media_type, tvdb_ids=body.get("tvdb_ids"), imdb_ids=body.get("imdb_ids"))
+                    if m["id"] not in have]
         except Exception as e:   # noqa: BLE001
             return ResolvedCollection(media_type=media_type, error=f"resolve failed: {e}")
         return ResolvedCollection(media_type=media_type, owned=owned)
@@ -204,7 +238,9 @@ def _resolve_list(db, media_type: str, body: Dict[str, Any],
     # list. resolving that as "no members" made a sync-mode collection strip every
     # title off the server during an outage. call it an error so sync leaves the
     # server collection alone and tries again next run.
-    if not any(item.get("tmdb_id") is not None for item in (full or [])):
+    # a list can be of movies and shows, and they share tmdb's numbers (#2966)
+    full = [item for item in full or [] if item.get("kind") in (None, media_type)]
+    if not any(item.get("tmdb_id") is not None for item in full):
         return ResolvedCollection(media_type=media_type,
                                   error=f"list source {source!r} returned no titles")
 

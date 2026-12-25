@@ -18,6 +18,11 @@ SoulSync-managed movie/show collections. Admin-only (gated in __init__.py).
     GET    /api/video/collections/server/delete/status -> job state         (polling fallback)
     POST   /api/video/collections/server/adopt    -> {ok,total}             (manage existing collections, in the background)
     GET    /api/video/collections/server/adopt/status -> the adopt job's state
+    POST   /api/video/collections/convert/plan    -> {ok,total}             (what a rule would change, changes nothing)
+    POST   /api/video/collections/convert         -> {ok,total}             (give server collections a rule, in place)
+    GET    /api/video/collections/convert/status  -> job state + results    (?since=N: only the newer ones)
+    GET    /api/video/collections/convert/history -> {items:[...]}          (what can be undone)
+    POST   /api/video/collections/convert/undo    -> {ok,total}
     POST   /api/video/collections/bulk            -> {ok,updated}           (many into a group, or on/off)
     GET    /api/video/collections/order           -> {server,collections}   (the server's own order + headings)
     POST   /api/video/collections/order/refresh   -> {ok,count}
@@ -52,6 +57,11 @@ _UPDATABLE = ("name", "kind", "media_type", "definition", "poster_url", "summary
 _ART_SOURCES = ("default", "follow", "auto", "generated", "custom")
 
 _MODES = ("", "default", "hide", "hideItems", "showItems")
+
+# what a definition carries besides its rule: that the collection was on the
+# server first, the one library it keeps to, and the list's order. An editor that
+# sends a new rule without them doesn't mean to drop them (#2966)
+_CARRIED = ("keep_server_art", "server_library", "rank_order")
 
 # a collection's own home row and guide channel: true, false, or null for the
 # default its kind gets (core/player/collections.default_placement)
@@ -187,7 +197,11 @@ def register_routes(bp):
             if v is not None:
                 fields[key] = v
         try:
-            return jsonify({"ok": get_video_db().update_collection_definition(cid, **fields)})
+            db = get_video_db()
+            if isinstance(fields.get("definition"), dict):
+                was = (db.get_collection_definition(cid) or {}).get("definition") or {}
+                fields["definition"] = {**{k: was[k] for k in _CARRIED if k in was}, **fields["definition"]}
+            return jsonify({"ok": db.update_collection_definition(cid, **fields)})
         except Exception:
             logger.exception("update collection %s failed", cid)
             return jsonify({"ok": False, "error": "Could not update collection"}), 500
@@ -630,9 +644,14 @@ def register_routes(bp):
             if (mt, name.casefold()) in existing:
                 skipped.append(name)
                 continue
+            body = dict(row["definition"]) if isinstance(row.get("definition"), dict) else {}
+            # about a collection on the server it came from: that one's poster is
+            # somebody's choice, and that library may not be here
+            body.pop("keep_server_art", None)
+            if body.get("server_library") not in db.server_library_names(mt):
+                body.pop("server_library", None)
             cid = db.create_collection_definition(
-                name, kind=kind, media_type=mt,
-                definition=row.get("definition") if isinstance(row.get("definition"), dict) else {},
+                name, kind=kind, media_type=mt, definition=body,
                 summary=row.get("summary"), sort_order=row.get("sort_order") or "release",
                 sync_mode="append" if row.get("sync_mode") == "append" else "sync",
                 # always lands off. a shared export shouldn't start downloading
@@ -675,11 +694,15 @@ def register_routes(bp):
             if s.get("server_source") == src.server_name and s.get("server_id"):
                 managed[str(s["server_id"])] = s
         kometa_labels = {"kometa", "pmm", "plex meta manager"}
+        from core.video.collections.convert import followed
+        follows = followed(get_video_db())
         for c in cols:
             m = managed.get(str(c.get("server_id")))
             c["managed"] = bool(m)
             c["definition_id"] = m.get("definition_id") if m else None
             c["definition_name"] = m.get("definition_name") if m else None
+            # adopted ones hold a fixed list until they're given a rule (#2966)
+            c["follows"] = bool(m) and m.get("definition_id") in follows
             # Provenance: Kometa labels its collections ('Kometa'/'PMM'); smart
             # (filter-based) collections are never SoulSync's either.
             labels = {str(x).strip().lower() for x in (c.get("labels") or [])}
@@ -736,6 +759,52 @@ def register_routes(bp):
     def collections_server_adopt_status():
         from core.video.collections.server_cleanup import adopt_status
         return jsonify(adopt_status())
+
+    # ── a rule for a collection that's already on the server (#2966) ──────────
+    def _started(r):
+        return jsonify(r), (200 if r.get("ok") else 409 if r.get("busy") else 400)
+
+    @bp.route("/collections/convert/plan", methods=["POST"])
+    def collections_convert_plan():
+        """START looking at server collections: {items: [{server_id, name?,
+        kind?, definition?}]}. What each would follow, and what that would add
+        and take out. Without a definition it's told from what the collection
+        holds. Reads only; the answers are at .../convert/status."""
+        from . import get_video_db
+        from core.video.collections.convert import start_plan
+        d = request.get_json(silent=True) or {}
+        return _started(start_plan(get_video_db(), d.get("items")))
+
+    @bp.route("/collections/convert", methods=["POST"])
+    def collections_convert():
+        """START giving server collections a rule or a list to follow, in place:
+        {items: [{server_id, name?, kind, definition, full?, ranked?, by_hand?}]}.
+        Same collection, same poster, title, text and place on the server. What
+        each one was is written down first, and .../convert/undo puts it back."""
+        from . import get_video_db
+        from core.video.collections.convert import start_convert
+        d = request.get_json(silent=True) or {}
+        return _started(start_convert(get_video_db(), d.get("items")))
+
+    @bp.route("/collections/convert/status", methods=["GET"])
+    def collections_convert_status():
+        from core.video.collections.convert import status
+        return jsonify(status(request.args.get("since", 0, type=int)))
+
+    @bp.route("/collections/convert/history", methods=["GET"])
+    def collections_convert_history():
+        from . import get_video_db
+        from core.video.collections.convert import history
+        return jsonify({"ok": True, "items": history(get_video_db())})
+
+    @bp.route("/collections/convert/undo", methods=["POST"])
+    def collections_convert_undo():
+        from . import get_video_db
+        from core.video.collections.convert import start_undo
+        ids = (request.get_json(silent=True) or {}).get("ids")
+        if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
+            return jsonify({"ok": False, "error": "ids are required"}), 400
+        return _started(start_undo(get_video_db(), ids))
 
     # ── artwork from the server (#2791) + the art source default (#2792) ─────
     def _art_opts(d):

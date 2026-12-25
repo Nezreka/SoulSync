@@ -897,6 +897,9 @@ def _wire_video_emitters():
     # collection cleanup -> 'collections:cleanup', adoption -> 'collections:adopt'
     from core.video.collections.server_cleanup import set_cleanup_progress_emitter
     set_cleanup_progress_emitter(socketio.emit)
+    # a rule for an existing collection, or undoing it -> 'collections:convert'
+    from core.video.collections.convert import set_convert_progress_emitter
+    set_convert_progress_emitter(socketio.emit)
     # collection sync -> 'collections:sync'
     from core.video.collections.sync_job import set_sync_progress_emitter
     set_sync_progress_emitter(socketio.emit)

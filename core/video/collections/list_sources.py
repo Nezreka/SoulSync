@@ -11,7 +11,12 @@ Sources (all TMDB — the key the video side already has):
     ('christmas', 'based on comic') resolves to its TMDB id at runtime — no
     hardcoded ids to rot.
   · tmdb_list    — a public TMDB list id (paged).
-  · trakt_list   — still deferred (needs a Trakt client); resolves owned-only.
+  · trakt_list   — a public Trakt list; needs the person's own Client ID.
+  · mdblist_list — a public MDBList list, also without a key.
+
+A list can hold movies AND shows, and the two share TMDB numbers: movie 1399 is
+not show 1399. Items say their ``kind`` when the source does, and the resolver
+leaves out the other one (#2966).
 
 Everything is wired through the enrichment engine (shared 1h cache), and the
 engine is injectable so the resolver/sync/presets stay unit-testable without
@@ -20,6 +25,7 @@ network.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Dict, List, Optional
 
 from utils.logging_config import get_logger
@@ -64,20 +70,23 @@ def _norm(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         year = int(year) if year is not None else None
     except (ValueError, TypeError):
         year = None
-    return {
+    out = {
         "tmdb_id": int(tid),
         "title": item.get("title") or item.get("name"),
         "year": year,
         "poster_url": item.get("poster_url") or item.get("poster") or item.get("poster_path"),
     }
+    if item.get("kind"):
+        out["kind"] = item["kind"]
+    return out
 
 
 def _dedup_normed(items) -> List[Dict[str, Any]]:
     seen, out = set(), []
     for it in items:
         n = _norm(it) if it else None
-        if n and n["tmdb_id"] not in seen:
-            seen.add(n["tmdb_id"])
+        if n and (n.get("kind"), n["tmdb_id"]) not in seen:
+            seen.add((n.get("kind"), n["tmdb_id"]))
             out.append(n)
     return out
 
@@ -110,8 +119,9 @@ def _fetch_chart(eng, ref: Any) -> List[Dict[str, Any]]:
     limit = _limit_of(ref if isinstance(ref, dict) else None)
     surface, key = spec
     if surface == "trending":
-        return _dedup_normed(eng.trending(window="week", kind=key) or [])[:limit]
-    raw = _fetch_pages(lambda p: eng.discover_curated(key, page=p), limit)
+        raw = _fetch_pages(lambda p: eng.trending(window="week", kind=key, page=p), limit)
+    else:
+        raw = _fetch_pages(lambda p: eng.discover_curated(key, page=p), limit)
     return _dedup_normed(raw)[:limit]
 
 
@@ -230,7 +240,6 @@ def _fetch_imdb(eng, ref: Any) -> List[Dict[str, Any]]:
         key = ("imdb", chart_type, kind)
         pairs_fn = lambda: _imdb_pairs_chart(chart_type)   # noqa: E731
     else:
-        import re
         m = re.search(r"(ls\d+)", str(ref.get("url") or ""))
         if not m:
             return []
@@ -330,37 +339,55 @@ def _fetch_trakt(db, ref: Any) -> List[Dict[str, Any]]:
                 tid = (media.get("ids") or {}).get("tmdb")
                 if tid:
                     raw.append({"tmdb_id": tid, "title": media.get("title"),
-                                "year": media.get("year")})
+                                "year": media.get("year"),
+                                "kind": "movie" if it.get("movie") else "show"})
             page += 1
         return _dedup_normed(raw)
 
     return _community_cached(("trakt", us), build)
 
 
-def _fetch_mdblist(db, ref: Any) -> List[Dict[str, Any]]:
-    key = db.get_setting("mdblist_api_key") if db is not None else None
-    if not key:
-        logger.info("mdblist skipped — no MDBList API key configured")
-        return []
+def _mdblist_path(ref: Any) -> Optional[str]:
+    """'user/list', or 'user/external/123' for one MDBList mirrors from another
+    site (Kometa's universes are mostly those)."""
+    m = re.search(r"([^/]+)/external/(\d+)", str(ref or ""))
+    if m:
+        return f"{m.group(1)}/external/{m.group(2)}"
     us = _user_slug(ref, "lists")
-    if not us:
+    return "/".join(us) if us else None
+
+
+def _fetch_mdblist(db, ref: Any) -> List[Dict[str, Any]]:
+    path = _mdblist_path(ref)
+    if not path:
         return []
+    key = db.get_setting("mdblist_api_key") if db is not None else None
+    if "/external/" in path:
+        key = None
 
     def build():
-        r = _http_json(f"https://api.mdblist.com/lists/{us[0]}/{us[1]}/items",
-                       params={"apikey": key})
-        data = r.json() or []
-        if isinstance(data, dict):                # some responses wrap in {movies, shows}
-            data = (data.get("movies") or []) + (data.get("shows") or [])
-        raw = []
-        for it in data:
-            tid = it.get("id") or it.get("tmdbid") or it.get("tmdb_id")
-            if tid:
-                raw.append({"tmdb_id": tid, "title": it.get("title"),
-                            "year": it.get("release_year") or it.get("year")})
+        # a key also opens the person's own private lists. a public one can be
+        # read as JSON on the site, which is what Radarr is given too
+        url = f"https://api.mdblist.com/lists/{path}/items" if key else f"https://mdblist.com/lists/{path}/json/"
+        params, raw = {"apikey": key} if key else {}, []
+        for _page in range(10):
+            r = _http_json(url, params=params)
+            data = r.json() or []
+            if isinstance(data, dict):            # some responses wrap in {movies, shows}
+                data = ([{"mediatype": "movie", **it} for it in data.get("movies") or []]
+                        + [{"mediatype": "show", **it} for it in data.get("shows") or []])
+            for it in data:
+                tid = it.get("id") or it.get("tmdbid") or it.get("tmdb_id")
+                if tid:
+                    raw.append({"tmdb_id": tid, "title": it.get("title"),
+                                "year": it.get("release_year") or it.get("year"),
+                                "kind": it.get("mediatype") if it.get("mediatype") in ("movie", "show") else None})
+            if not key or not data or str(r.headers.get("X-Has-More")).lower() != "true":
+                break
+            params["offset"] = params.get("offset", 0) + len(data)
         return _dedup_normed(raw)
 
-    return _community_cached(("mdblist", us), build)
+    return _community_cached(("mdblist", path, bool(key)), build)
 
 
 def check_mdblist_key(key: str) -> tuple:
