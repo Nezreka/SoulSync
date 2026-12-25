@@ -265,8 +265,9 @@ export function prefetchUpcomingTracks(items: readonly PlayItem[], currentIndex:
 export interface CrossfadeLevels {
   /** the outgoing song's levelling (linear): its tail keeps the level it played at */
   outLevel?: number;
-  /** level the outgoing copy through web audio (a boost); null: it can't be */
-  levelOut?: (el: HTMLMediaElement, linear: number) => (() => void) | null;
+  /** the outgoing copy through web audio, levelled and equalized like the song
+   *  on ``main``; null: it isn't, or it needn't be */
+  levelOut?: (el: HTMLMediaElement, linear: number, main: HTMLMediaElement) => (() => void) | null;
   /** the incoming element's full volume, read as it fades in (it may change mid-fade) */
   inVolume?: () => number;
   /** DJ mode tempo ease: starts incoming deck at this playbackRate (0.94..1.06) and eases to 1.0 */
@@ -287,9 +288,9 @@ export function startEqualPowerCrossfade(
   outEl.src = primaryEl.currentSrc || primaryEl.src;
   outEl.currentTime = primaryEl.currentTime;
   outEl.playbackRate = primaryEl.playbackRate;
-  // the tail plays at the level the song had: turned down on the element,
-  // turned up through web audio when it can be
-  const unwire = outLevel > 1 ? (levels.levelOut?.(outEl, outLevel) ?? null) : null;
+  // the tail plays at the level the song had: through web audio when the song
+  // does, else turned down on the element
+  const unwire = levels.levelOut?.(outEl, outLevel, primaryEl) ?? null;
   const outVol = clampedVol * (unwire ? 1 : Math.min(1, outLevel));
   outEl.volume = outVol;
   void outEl.play().catch(() => undefined);

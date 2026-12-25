@@ -12,6 +12,7 @@ import { appURL } from '@/platform/url-base';
 
 import type { FourKQuestion } from '../-ui/playback/fourk-ask';
 import type { TrackAnalysis } from './automix';
+import type { Beside } from './bridge';
 import type { EndlessOut } from './endless';
 import type { EngineDeps, Playable, Quality, SavedPosition, TrackPick } from './engine';
 import type { Loudness } from './loudness';
@@ -317,12 +318,16 @@ interface Graph {
   /** what comes out of it, for endless to join in on the sample */
   tap?: AnalyserNode;
   level: GainNode;
+  /** the element's share of what's heard: off while a bridge plays its song */
+  own: GainNode;
   eq: EqAudioChain;
   gain: GainNode;
   analyser: AnalyserNode;
 }
 const graphs = new WeakMap<HTMLMediaElement, Graph>();
 const activeGraphs = new Set<Graph>();
+/** the elements songs play on, wired or not: the equalizer may come on later */
+const heard = new Set<HTMLMediaElement>();
 let eqSubscribed = false;
 let sharedCtx: AudioContext | null = null;
 
@@ -331,6 +336,7 @@ function ensureEqSubscription() {
   eqSubscribed = true;
   subscribeEq(() => {
     const profile = getActiveEqProfile();
+    if (profile.enabled) for (const el of heard) graph(el);
     for (const g of activeGraphs) {
       try {
         applyEqToChain(g.eq, g.ctx, profile, false);
@@ -378,16 +384,17 @@ function graph(el: HTMLMediaElement): Graph | null {
   try {
     const dry = ctx.createGain();
     const level = ctx.createGain();
+    const own = ctx.createGain();
     const eq = buildEqChain(ctx);
     applyEqToChain(eq, ctx, getActiveEqProfile(), true);
     const gain = ctx.createGain();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.6;
-    ctx.createMediaElementSource(el).connect(dry).connect(level).connect(eq.input);
+    ctx.createMediaElementSource(el).connect(dry).connect(level).connect(own).connect(eq.input);
     eq.output.connect(gain).connect(speakers(ctx));
     gain.connect(analyser);
-    const made = { ctx, dry, level, eq, gain, analyser };
+    const made = { ctx, dry, level, own, eq, gain, analyser };
     graphs.set(el, made);
     activeGraphs.add(made);
     ensureEqSubscription();
@@ -435,18 +442,58 @@ function level(el: HTMLMediaElement, linear: number, instant: boolean): boolean 
 }
 
 /**
- * a crossfade's outgoing copy, levelled like the song it continues. wired
- * for the fade only: the returned function lets it go
+ * the equalizer on the element songs play on. it was only there when
+ * something else had wired the element (levelling, a boost, a visual): with
+ * those off, turning it on changed nothing
  */
-function levelDetached(el: HTMLMediaElement, linear: number): (() => void) | null {
-  if (linear <= 1) return null; // turning down: the element's own volume does it
-  const ctx = context();
+function equalize(el: HTMLMediaElement) {
+  heard.add(el);
+  ensureEqSubscription();
+  if (getActiveEqProfile().enabled) graph(el);
+}
+
+/** where a sound joins the song on ``main``, so it goes through its equalizer
+ *  and boost, and the visuals see it; null: the song isn't wired */
+function besides(main: HTMLMediaElement): Beside | null {
+  const g = graphs.get(main);
+  if (!g || g.ctx.state !== 'running') return null;
+  latest(g); // it listens from now on
+  return { into: g.eq.input, own: g.own.gain, hear: () => latest(g) };
+}
+
+/** what the element plays right now: its latest samples, before anything shapes them */
+function latest(g: Graph): Float32Array {
+  if (!g.tap) {
+    g.tap = g.ctx.createAnalyser();
+    g.tap.fftSize = 2048;
+    g.dry.connect(g.tap);
+  }
+  const heard = new Float32Array(g.tap.fftSize);
+  g.tap.getFloatTimeDomainData(heard);
+  return heard;
+}
+
+/**
+ * a crossfade's outgoing copy, levelled like the song it continues and
+ * through the same equalizer (without it the tail jumped louder: a boosted
+ * band turns the rest down first). wired for the fade only: the returned
+ * function lets it go
+ */
+function levelDetached(
+  el: HTMLMediaElement,
+  linear: number,
+  main: HTMLMediaElement,
+): (() => void) | null {
+  const into = besides(main)?.into;
+  // turning down needs no web audio: the element's own volume does it
+  if (linear <= 1 && !into) return null;
+  const ctx = into ? (into.context as AudioContext) : context();
   if (!ctx || ctx.state !== 'running') return null;
   try {
     const source = ctx.createMediaElementSource(el);
     const gain = ctx.createGain();
     gain.gain.value = linear;
-    source.connect(gain).connect(speakers(ctx));
+    source.connect(gain).connect(into ?? speakers(ctx));
     return () => {
       try {
         source.disconnect();
@@ -468,22 +515,8 @@ function analyser(el: HTMLMediaElement): AnalyserNode | null {
 function endlessOut(el: HTMLMediaElement): EndlessOut | null {
   const g = graph(el);
   if (!g) return null;
-  if (!g.tap) {
-    g.tap = g.ctx.createAnalyser();
-    g.tap.fftSize = 2048;
-    g.dry.connect(g.tap);
-  }
-  const { tap } = g;
-  return {
-    ctx: g.ctx,
-    into: g.level,
-    dry: g.dry.gain,
-    hear: () => {
-      const latest = new Float32Array(tap.fftSize);
-      tap.getFloatTimeDomainData(latest);
-      return latest;
-    },
-  };
+  latest(g);
+  return { ctx: g.ctx, into: g.level, dry: g.dry.gain, hear: () => latest(g) };
 }
 
 const endless: EngineDeps['endless'] = async ({ el, ...ask }) => {
@@ -626,6 +659,8 @@ function everyoneDeps(): EngineDeps {
     boost,
     level,
     levelDetached,
+    equalize,
+    besides,
     analyser,
     audioContext,
     trackAnalysisBatch,
