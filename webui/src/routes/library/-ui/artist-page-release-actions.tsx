@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { DiscographyRelease } from '../../artist-detail/-artist-detail.types';
 
 import {
@@ -158,6 +160,7 @@ function MonitorButton({
   release: DiscographyRelease;
 }) {
   const queryClient = useQueryClient();
+  const { t } = useTranslation();
   const enabled = useQuery(libraryV2EnabledQueryOptions());
   const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle');
   const target = describeRelease(release, library.discographySource);
@@ -190,7 +193,13 @@ function MonitorButton({
     } catch (error) {
       setState('idle');
       window.showToast?.(
-        `Could not add ${target.title || 'this release'} to your Wishlist: ${(error as Error).message}`,
+        t('library.artistActions.errorToast', {
+          defaultValue: 'Could not add {{title}} to your Wishlist: {{message}}',
+          title:
+            target.title ||
+            t('library.artistActions.thisRelease', { defaultValue: 'this release' }),
+          message: (error as Error).message,
+        }),
         'error',
       );
     }
@@ -202,15 +211,25 @@ function MonitorButton({
         type="button"
         className={`${styles.monitorBtn} ${monitored ? styles.monitorOn : ''}`}
         aria-label={
-          monitored ? 'On your Wishlist' : busy ? 'Adding to Wishlist' : 'Add to Wishlist'
+          monitored
+            ? t('library.artistActions.onWishlist', { defaultValue: 'On your Wishlist' })
+            : busy
+              ? t('library.artistActions.addingToWishlist', {
+                  defaultValue: 'Adding to Wishlist',
+                })
+              : t('library.artistActions.addToWishlist', { defaultValue: 'Add to Wishlist' })
         }
         aria-pressed={monitored}
         title={
           monitored
-            ? 'On your Wishlist'
+            ? t('library.artistActions.onWishlist', { defaultValue: 'On your Wishlist' })
             : canWish
-              ? 'Add this release to your Wishlist'
-              : 'The Wishlist needs Library access for this profile'
+              ? t('library.artistActions.addReleaseToWishlist', {
+                  defaultValue: 'Add this release to your Wishlist',
+                })
+              : t('library.artistActions.wishlistNeedsAccess', {
+                  defaultValue: 'The Wishlist needs Library access for this profile',
+                })
         }
         disabled={!canWish || busy || monitored}
         onClick={() => void monitor()}

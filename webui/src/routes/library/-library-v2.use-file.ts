@@ -11,6 +11,7 @@ import type { ResponsePromise } from 'ky';
 import { HTTPError } from 'ky';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type { SlotMovePreview } from './-library-v2.slot-move';
 
@@ -119,7 +120,7 @@ export function browseFolders(path?: string | null): Promise<UseFileListing> {
     apiClient.get('library/v2/use-file/browse', {
       searchParams: path ? { path } : {},
     }),
-    "Couldn't open that folder",
+    i18nT('library.useFile.openFolderFailed', { defaultValue: "Couldn't open that folder" }),
   );
 }
 
@@ -128,7 +129,7 @@ export async function searchFolderFiles(
 ): Promise<{ files: UseFileEntry[]; truncated: boolean }> {
   const payload = await call<{ success: boolean; files?: UseFileEntry[]; truncated?: boolean }>(
     apiClient.get('library/v2/use-file/search', { searchParams: { q: query } }),
-    'Search failed',
+    i18nT('library.useFile.searchFailed', { defaultValue: 'Search failed' }),
   );
   return { files: payload.files ?? [], truncated: Boolean(payload.truncated) };
 }
@@ -140,7 +141,7 @@ export function checkUseFile(trackId: number, pick: UseFilePick): Promise<UseFil
       // fingerprinting a file takes a few seconds
       timeout: 120_000,
     }),
-    "Couldn't check the file",
+    i18nT('library.useFile.checkFailed', { defaultValue: "Couldn't check the file" }),
   );
 }
 
@@ -158,7 +159,7 @@ export function linkUseFile(
       },
       timeout: 300_000,
     }),
-    "Couldn't link the file",
+    i18nT('library.useFile.linkFailed', { defaultValue: "Couldn't link the file" }),
   );
 }
 
@@ -168,7 +169,7 @@ export async function wishlistUseFileTarget(wishlistTrackId: string): Promise<nu
     apiClient.post('library/v2/use-file/wishlist-target', {
       json: { wishlist_track_id: wishlistTrackId },
     }),
-    "Couldn't find the library track",
+    i18nT('library.useFile.targetNotFound', { defaultValue: "Couldn't find the library track" }),
   );
   return Number(payload.track_id);
 }

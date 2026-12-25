@@ -13,6 +13,8 @@
  *  Singles, and the Show pills are those sections.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface ClassifiableRelease {
   title?: string | null;
   name?: string | null;
@@ -69,15 +71,19 @@ export const DISCOGRAPHY_SECTIONS = [
 export type DiscographySection = (typeof DISCOGRAPHY_SECTIONS)[number];
 
 export const SECTION_LABELS: Record<DiscographySection, string> = {
-  albums: 'Albums',
-  eps: 'EPs',
-  singles: 'Singles',
-  live: 'Live',
-  compilations: 'Compilations',
-  soundtracks: 'Soundtracks',
-  remixes: 'Remixes',
-  demos: 'Demos',
-  spoken: 'Spoken word',
+  albums: i18nT('library.discographyFilters.sectionAlbums', { defaultValue: 'Albums' }),
+  eps: i18nT('library.discographyFilters.sectionEps', { defaultValue: 'EPs' }),
+  singles: i18nT('library.discographyFilters.sectionSingles', { defaultValue: 'Singles' }),
+  live: i18nT('library.discographyFilters.sectionLive', { defaultValue: 'Live' }),
+  compilations: i18nT('library.discographyFilters.sectionCompilations', {
+    defaultValue: 'Compilations',
+  }),
+  soundtracks: i18nT('library.discographyFilters.sectionSoundtracks', {
+    defaultValue: 'Soundtracks',
+  }),
+  remixes: i18nT('library.discographyFilters.sectionRemixes', { defaultValue: 'Remixes' }),
+  demos: i18nT('library.discographyFilters.sectionDemos', { defaultValue: 'Demos' }),
+  spoken: i18nT('library.discographyFilters.sectionSpoken', { defaultValue: 'Spoken word' }),
 };
 
 /**

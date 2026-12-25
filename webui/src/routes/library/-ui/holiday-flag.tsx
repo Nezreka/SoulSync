@@ -8,6 +8,8 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   fetchLibraryV2Holiday,
   setLibraryV2Holiday,
@@ -18,11 +20,12 @@ import styles from './library-v2-page.module.css';
 
 type Choice = 'auto' | 'on' | 'off';
 
-const WHO: Record<string, string> = {
-  track: 'this track',
-  album: 'its album',
-  artist: 'its artist',
-};
+function whoLabel(by: string): string {
+  if (by === 'track') return i18nT('library.holiday.whoTrack', { defaultValue: 'this track' });
+  if (by === 'album') return i18nT('library.holiday.whoAlbum', { defaultValue: 'its album' });
+  if (by === 'artist') return i18nT('library.holiday.whoArtist', { defaultValue: 'its artist' });
+  return i18nT('library.holiday.whoOther', { defaultValue: 'another row' });
+}
 
 export function holidayChoice(state: LibraryV2HolidayState | undefined): Choice {
   if (!state || state.override === null) return 'auto';
@@ -35,21 +38,37 @@ export function holidaySays(
   state: LibraryV2HolidayState | undefined,
 ): string {
   if (!state) return '';
-  const what = state.holiday ? 'Holiday music' : 'Not holiday music';
+  const what = state.holiday
+    ? i18nT('library.holiday.isHoliday', { defaultValue: 'Holiday music' })
+    : i18nT('library.holiday.notHoliday', { defaultValue: 'Not holiday music' });
   if (state.override !== null) {
     return state.holiday
-      ? 'Holiday music, set by hand. Mixes play it only in season.'
-      : 'Not holiday music, set by hand. Mixes play it all year.';
+      ? i18nT('library.holiday.setByHandOn', {
+          defaultValue: 'Holiday music, set by hand. Mixes play it only in season.',
+        })
+      : i18nT('library.holiday.setByHandOff', {
+          defaultValue: 'Not holiday music, set by hand. Mixes play it all year.',
+        });
   }
   if (state.decided_by !== 'auto' && state.decided_by !== entity) {
-    return `${what}, from what you set on ${WHO[state.decided_by] ?? 'another row'}.`;
+    return i18nT('library.holiday.setOnRow', {
+      defaultValue: '{{what}}, from what you set on {{who}}.',
+      what,
+      who: whoLabel(state.decided_by),
+    });
   }
   if (entity === 'artist') {
-    return 'Each song counts by its own title and album, not by this artist.';
+    return i18nT('library.holiday.artistPerSong', {
+      defaultValue: 'Each song counts by its own title and album, not by this artist.',
+    });
   }
   return state.detected
-    ? 'Holiday music, from its genres or title. Mixes play it only in season.'
-    : 'Not holiday music, going by its genres and title.';
+    ? i18nT('library.holiday.fromGenresOn', {
+        defaultValue: 'Holiday music, from its genres or title. Mixes play it only in season.',
+      })
+    : i18nT('library.holiday.fromGenresOff', {
+        defaultValue: 'Not holiday music, going by its genres and title.',
+      });
 }
 
 export function HolidayFlag({
@@ -62,6 +81,7 @@ export function HolidayFlag({
   disabled?: boolean;
 }) {
   const queryClient = useQueryClient();
+  const { t } = useTranslation();
   const key = ['library-v2-holiday', entity, id] as const;
   const query = useQuery({ queryKey: key, queryFn: () => fetchLibraryV2Holiday(entity, id) });
   const save = useMutation({
@@ -77,7 +97,9 @@ export function HolidayFlag({
   const state = save.data ?? query.data;
   return (
     <div className={`${styles.editRow} ${styles.editFull}`}>
-      <label htmlFor={fieldId}>Holiday music</label>
+      <label htmlFor={fieldId}>
+        {t('library.holiday.isHoliday', { defaultValue: 'Holiday music' })}
+      </label>
       <select
         id={fieldId}
         className={styles.select}
@@ -85,9 +107,15 @@ export function HolidayFlag({
         disabled={disabled || query.isLoading || save.isPending}
         onChange={(event) => save.mutate(event.target.value as Choice)}
       >
-        <option value="auto">Automatic</option>
-        <option value="on">On: holiday music</option>
-        <option value="off">Off: not holiday music</option>
+        <option value="auto">
+          {t('library.holiday.optionAuto', { defaultValue: 'Automatic' })}
+        </option>
+        <option value="on">
+          {t('library.holiday.optionOn', { defaultValue: 'On: holiday music' })}
+        </option>
+        <option value="off">
+          {t('library.holiday.optionOff', { defaultValue: 'Off: not holiday music' })}
+        </option>
       </select>
       <small className={styles.muted}>
         {save.isError

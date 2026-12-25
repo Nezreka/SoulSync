@@ -12,6 +12,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 
 import type { LibraryV2ArtistSummary } from '../-library-v2.types';
@@ -227,7 +228,10 @@ export async function waitForJob(jobId: string, poll = JOB_POLL_MS): Promise<voi
       if (state.error) throw new Error(state.error);
       return;
     }
-    if (Date.now() - started > JOB_LIMIT_MS) throw new Error('Still running, left to finish');
+    if (Date.now() - started > JOB_LIMIT_MS)
+      throw new Error(
+        i18nT('library.bulk.jobStillRunning', { defaultValue: 'Still running, left to finish' }),
+      );
     await new Promise((resolve) => setTimeout(resolve, poll));
   }
 }
@@ -245,9 +249,6 @@ async function confirmed(options: {
 /** #2548: a scrolled list can hold hundreds of picks; from here on, even an
  *  undoable action asks first */
 export const LARGE_SELECTION = 50;
-
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 // --- the bar -------------------------------------------------------------------
 
@@ -278,6 +279,7 @@ export function ArtistBulkBar({
   /** #2173: Search missing starts downloads; hidden for a profile that asks first */
   canSearch?: boolean;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const run = useBulkRun();
   const [profile, setProfile] = useState('');
@@ -308,15 +310,39 @@ export function ArtistBulkBar({
   };
   const finish = (result: BulkRun) => {
     refresh();
-    const parts = [`${result.label}: ${plural(result.done, 'artist')} done`];
-    if (result.skipped) parts.push(`${result.skipped} skipped`);
-    if (result.failed) parts.push(`${result.failed} failed`);
+    const parts = [
+      t('library.bulk.toastDone', {
+        label: result.label,
+        count: result.done,
+        formatted: result.done.toLocaleString(),
+        defaultValue_one: '{{label}}: {{formatted}} artist done',
+        defaultValue_other: '{{label}}: {{formatted}} artists done',
+      }),
+    ];
+    if (result.skipped)
+      parts.push(
+        t('library.bulk.toastSkipped', {
+          n: result.skipped,
+          defaultValue: '{{n}} skipped',
+        }),
+      );
+    if (result.failed)
+      parts.push(
+        t('library.bulk.toastFailed', {
+          n: result.failed,
+          defaultValue: '{{n}} failed',
+        }),
+      );
     window.showToast?.(parts.join(', '), result.failed ? 'warning' : 'success');
   };
 
   // #2209: a member's watchlist is their own, so the words say so
-  const addLabel = canWrite ? 'Add to Watchlist' : 'Add to your Watchlist';
-  const removeLabel = canWrite ? 'Remove from Watchlist' : 'Remove from your Watchlist';
+  const addLabel = canWrite
+    ? t('library.bulk.addToWatchlist', { defaultValue: 'Add to Watchlist' })
+    : t('library.bulk.addToYourWatchlist', { defaultValue: 'Add to your Watchlist' });
+  const removeLabel = canWrite
+    ? t('library.bulk.removeFromWatchlist', { defaultValue: 'Remove from Watchlist' })
+    : t('library.bulk.removeFromYourWatchlist', { defaultValue: 'Remove from your Watchlist' });
   const watch = async (on: boolean) => {
     if (!canWatch) return;
     const list = ids();
@@ -324,8 +350,15 @@ export function ArtistBulkBar({
       !on &&
       !(await confirmed({
         title: removeLabel,
-        message: `Take ${plural(list.length, 'artist')} off your Watchlist? New releases from them stop being added to your Wishlist. Nothing on disk is touched.`,
-        confirmText: 'Remove',
+        message: t('library.bulk.watchRemoveAsk', {
+          count: list.length,
+          formatted: list.length.toLocaleString(),
+          defaultValue_one:
+            'Take {{formatted}} artist off your Watchlist? New releases from them stop being added to your Wishlist. Nothing on disk is touched.',
+          defaultValue_other:
+            'Take {{formatted}} artists off your Watchlist? New releases from them stop being added to your Wishlist. Nothing on disk is touched.',
+        }),
+        confirmText: t('library.bulk.removeButton', { defaultValue: 'Remove' }),
         destructive: true,
       }))
     )
@@ -335,8 +368,15 @@ export function ArtistBulkBar({
       list.length >= LARGE_SELECTION &&
       !(await confirmed({
         title: addLabel,
-        message: `Add ${plural(list.length, 'artist')} to your Watchlist? Their new releases start going on your Wishlist.`,
-        confirmText: 'Add',
+        message: t('library.bulk.watchAddAsk', {
+          count: list.length,
+          formatted: list.length.toLocaleString(),
+          defaultValue_one:
+            'Add {{formatted}} artist to your Watchlist? Their new releases start going on your Wishlist.',
+          defaultValue_other:
+            'Add {{formatted}} artists to your Watchlist? Their new releases start going on your Wishlist.',
+        }),
+        confirmText: t('library.bulk.addButton', { defaultValue: 'Add' }),
       }))
     )
       return;
@@ -355,15 +395,22 @@ export function ArtistBulkBar({
     if (
       list.length > 10 &&
       !(await confirmed({
-        title: 'Automatic Search',
-        message: `Search for the missing tracks and upgrades of ${plural(list.length, 'artist')}? They go one at a time, so this can take a while. You can keep using the page.`,
-        confirmText: 'Search',
+        title: t('library.bulk.autoSearch', { defaultValue: 'Automatic Search' }),
+        message: t('library.bulk.searchAsk', {
+          count: list.length,
+          formatted: list.length.toLocaleString(),
+          defaultValue_one:
+            'Search for the missing tracks and upgrades of {{formatted}} artist? They go one at a time, so this can take a while. You can keep using the page.',
+          defaultValue_other:
+            'Search for the missing tracks and upgrades of {{formatted}} artists? They go one at a time, so this can take a while. You can keep using the page.',
+        }),
+        confirmText: t('common.action.search', { defaultValue: 'Search' }),
       }))
     )
       return;
     finish(
       await runBulk(
-        'Automatic Search',
+        t('library.bulk.autoSearch', { defaultValue: 'Automatic Search' }),
         list,
         async (id) => {
           await waitForJob(await startLibraryV2ScopedSearch('artists', id));
@@ -379,15 +426,24 @@ export function ArtistBulkBar({
     if (
       list.length > 5 &&
       !(await confirmed({
-        title: 'Refresh discographies',
-        message: `Fetch the full discography of ${plural(list.length, 'artist')} from your metadata sources? One artist at a time, a minute or so each for a big catalogue.`,
-        confirmText: 'Refresh',
+        title: t('library.bulk.refreshDiscographiesTitle', {
+          defaultValue: 'Refresh discographies',
+        }),
+        message: t('library.bulk.refreshDiscographyAsk', {
+          count: list.length,
+          formatted: list.length.toLocaleString(),
+          defaultValue_one:
+            'Fetch the full discography of {{formatted}} artist from your metadata sources? One artist at a time, a minute or so each for a big catalogue.',
+          defaultValue_other:
+            'Fetch the full discography of {{formatted}} artists from your metadata sources? One artist at a time, a minute or so each for a big catalogue.',
+        }),
+        confirmText: t('library.bulk.refreshButton', { defaultValue: 'Refresh' }),
       }))
     )
       return;
     finish(
       await runBulk(
-        'Refresh discography',
+        t('library.bulk.refreshDiscography', { defaultValue: 'Refresh discography' }),
         list,
         async (id) => {
           await waitForJob(await startLibraryV2DiscographyRefresh(id));
@@ -403,9 +459,16 @@ export function ArtistBulkBar({
     if (
       !on &&
       !(await confirmed({
-        title: 'Unlock',
-        message: `Unlock ${plural(list.length, 'artist')}? Automatic jobs may change their details and files again.`,
-        confirmText: 'Unlock',
+        title: t('library.bulk.unlock', { defaultValue: 'Unlock' }),
+        message: t('library.bulk.unlockAsk', {
+          count: list.length,
+          formatted: list.length.toLocaleString(),
+          defaultValue_one:
+            'Unlock {{formatted}} artist? Automatic jobs may change their details and files again.',
+          defaultValue_other:
+            'Unlock {{formatted}} artists? Automatic jobs may change their details and files again.',
+        }),
+        confirmText: t('library.bulk.unlock', { defaultValue: 'Unlock' }),
         destructive: true,
       }))
     )
@@ -414,9 +477,16 @@ export function ArtistBulkBar({
       on &&
       list.length >= LARGE_SELECTION &&
       !(await confirmed({
-        title: 'Lock',
-        message: `Lock ${plural(list.length, 'artist')}? Automatic jobs stop changing their details and files until you unlock them.`,
-        confirmText: 'Lock',
+        title: t('library.bulk.lock', { defaultValue: 'Lock' }),
+        message: t('library.bulk.lockAsk', {
+          count: list.length,
+          formatted: list.length.toLocaleString(),
+          defaultValue_one:
+            'Lock {{formatted}} artist? Automatic jobs stop changing their details and files until you unlock them.',
+          defaultValue_other:
+            'Lock {{formatted}} artists? Automatic jobs stop changing their details and files until you unlock them.',
+        }),
+        confirmText: t('library.bulk.lock', { defaultValue: 'Lock' }),
       }))
     )
       return;
@@ -424,10 +494,27 @@ export function ArtistBulkBar({
     try {
       const updated = await setLocksBulk('artist', list, on);
       refresh();
-      window.showToast?.(`${on ? 'Locked' : 'Unlocked'} ${plural(updated, 'artist')}`, 'success');
+      window.showToast?.(
+        on
+          ? t('library.bulk.lockedToast', {
+              count: updated,
+              formatted: updated.toLocaleString(),
+              defaultValue_one: 'Locked {{formatted}} artist',
+              defaultValue_other: 'Locked {{formatted}} artists',
+            })
+          : t('library.bulk.unlockedToast', {
+              count: updated,
+              formatted: updated.toLocaleString(),
+              defaultValue_one: 'Unlocked {{formatted}} artist',
+              defaultValue_other: 'Unlocked {{formatted}} artists',
+            }),
+        'success',
+      );
     } catch (error) {
       window.showToast?.(
-        error instanceof Error ? error.message : 'Could not change the locks',
+        error instanceof Error
+          ? error.message
+          : t('library.bulk.lockChangeFailed', { defaultValue: 'Could not change the locks' }),
         'error',
       );
     }
@@ -439,17 +526,33 @@ export function ArtistBulkBar({
     const list = ids();
     if (
       !(await confirmed({
-        title: 'Remove from library',
-        message: `Remove ${plural(list.length, 'artist')} and their releases from your library? Their files stay on disk, and they come off every watchlist. An artist your media server has comes back on its next sync.`,
-        confirmText: `Remove ${plural(list.length, 'artist')}`,
+        title: t('library.bulk.removeFromLibrary', { defaultValue: 'Remove from library' }),
+        message: t('library.bulk.removeAsk', {
+          count: list.length,
+          formatted: list.length.toLocaleString(),
+          defaultValue_one:
+            'Remove {{formatted}} artist and their releases from your library? Their files stay on disk, and they come off every watchlist. An artist your media server has comes back on its next sync.',
+          defaultValue_other:
+            'Remove {{formatted}} artists and their releases from your library? Their files stay on disk, and they come off every watchlist. An artist your media server has comes back on its next sync.',
+        }),
+        confirmText: t('library.bulk.removeConfirm', {
+          count: list.length,
+          formatted: list.length.toLocaleString(),
+          defaultValue_one: 'Remove {{formatted}} artist',
+          defaultValue_other: 'Remove {{formatted}} artists',
+        }),
         destructive: true,
       }))
     )
       return;
-    const result = await runBulk('Remove from library', list, async (id) => {
-      await deleteLibraryV2Entity('artists', id);
-      return 'done';
-    });
+    const result = await runBulk(
+      t('library.bulk.removeFromLibrary', { defaultValue: 'Remove from library' }),
+      list,
+      async (id) => {
+        await deleteLibraryV2Entity('artists', id);
+        return 'done';
+      },
+    );
     selection.clear();
     finish(result);
   };
@@ -461,15 +564,22 @@ export function ArtistBulkBar({
     setDeleteIds(null);
     const refused = new Set(preview.blocked.map((b) => b.id));
     const result = await runBulk(
-      'Delete files',
+      t('library.bulk.deleteFiles', { defaultValue: 'Delete files' }),
       list,
       async (id) => {
         if (refused.has(id)) return 'skipped';
         const answer = await deleteLibraryV2ArtistsWithFiles([id]);
         const failed = answer.results.find((r) => !r.ok);
         if (failed) {
-          const name = known.get(id)?.name ?? `Artist ${id}`;
-          throw new Error(`${name}: ${failed.error ?? 'not deleted'}`);
+          const name =
+            known.get(id)?.name ??
+            t('library.bulk.artistFallbackName', {
+              id,
+              defaultValue: 'Artist {{id}}',
+            });
+          throw new Error(
+            `${name}: ${failed.error ?? t('library.bulk.notDeleted', { defaultValue: 'not deleted' })}`,
+          );
         }
         return 'done';
       },
@@ -485,21 +595,35 @@ export function ArtistBulkBar({
     const list = ids();
     if (
       !(await confirmed({
-        title: 'Change quality profile',
-        message: `Give ${plural(list.length, 'artist')} the “${chosen.name}” quality profile? Their albums and tracks follow it unless they have their own.`,
-        confirmText: 'Change',
+        title: t('library.bulk.changeQualityProfileTitle', {
+          defaultValue: 'Change quality profile',
+        }),
+        message: t('library.bulk.applyProfileAsk', {
+          count: list.length,
+          formatted: list.length.toLocaleString(),
+          name: chosen.name,
+          defaultValue_one:
+            'Give {{formatted}} artist the “{{name}}” quality profile? Their albums and tracks follow it unless they have their own.',
+          defaultValue_other:
+            'Give {{formatted}} artists the “{{name}}” quality profile? Their albums and tracks follow it unless they have their own.',
+        }),
+        confirmText: t('library.bulk.changeButton', { defaultValue: 'Change' }),
       }))
     )
       return;
     setProfile('');
     finish(
-      await runBulk('Quality profile', list, async (id) => {
-        const row = known.get(id);
-        if (row && row.quality_profile_explicit && row.quality_profile_id === chosen.id)
-          return 'skipped';
-        await setLibraryV2QualityProfile('artists', id, chosen.id);
-        return 'done';
-      }),
+      await runBulk(
+        t('library.bulk.qualityProfileLabel', { defaultValue: 'Quality profile' }),
+        list,
+        async (id) => {
+          const row = known.get(id);
+          if (row && row.quality_profile_explicit && row.quality_profile_id === chosen.id)
+            return 'skipped';
+          await setLibraryV2QualityProfile('artists', id, chosen.id);
+          return 'done';
+        },
+      ),
     );
   };
 
@@ -510,7 +634,9 @@ export function ArtistBulkBar({
       selection.setMany(all, true);
     } catch (error) {
       window.showToast?.(
-        error instanceof Error ? error.message : 'Could not select every artist',
+        error instanceof Error
+          ? error.message
+          : t('library.bulk.selectAllFailed', { defaultValue: 'Could not select every artist' }),
         'error',
       );
     } finally {
@@ -520,19 +646,32 @@ export function ArtistBulkBar({
 
   const admin = isAdminProfile();
   return (
-    <div className={css.bar} role="region" aria-label="Selected artists">
+    <div
+      className={css.bar}
+      role="region"
+      aria-label={t('library.bulk.selectedArtistsAria', { defaultValue: 'Selected artists' })}
+    >
       <div className={css.lead}>
         {count > 0 ? (
-          <strong>{plural(count, 'artist')} selected</strong>
+          <strong>
+            {t('library.bulk.selectedCount', {
+              count,
+              formatted: count.toLocaleString(),
+              defaultValue_one: '{{formatted}} artist selected',
+              defaultValue_other: '{{formatted}} artists selected',
+            })}
+          </strong>
         ) : (
-          <strong>Nothing selected</strong>
+          <strong>{t('library.bulk.nothingSelected', { defaultValue: 'Nothing selected' })}</strong>
         )}
         <button
           type="button"
           className={css.link}
           onClick={() => selection.setMany(pageIds, !allOnPage)}
         >
-          {allOnPage ? 'Unselect shown' : 'Select shown'}
+          {allOnPage
+            ? t('library.bulk.unselectShown', { defaultValue: 'Unselect shown' })
+            : t('library.bulk.selectShown', { defaultValue: 'Select shown' })}
         </button>
         {totalMatching > count ? (
           <button
@@ -541,12 +680,17 @@ export function ArtistBulkBar({
             disabled={loadingAll}
             onClick={() => void selectAllMatching()}
           >
-            {loadingAll ? 'Selecting…' : `Select all ${totalMatching.toLocaleString()}`}
+            {loadingAll
+              ? t('library.bulk.selecting', { defaultValue: 'Selecting…' })
+              : t('library.bulk.selectAll', {
+                  formatted: totalMatching.toLocaleString(),
+                  defaultValue: 'Select all {{formatted}}',
+                })}
           </button>
         ) : null}
         {count > 0 ? (
           <button type="button" className={css.link} onClick={selection.clear}>
-            Clear
+            {t('library.bulk.clear', { defaultValue: 'Clear' })}
           </button>
         ) : null}
       </div>
@@ -554,11 +698,29 @@ export function ArtistBulkBar({
       {run ? (
         <div className={css.progress} role="status" aria-live="polite">
           <span>
-            {run.label}: {(run.done + run.skipped + run.failed).toLocaleString()} of{' '}
-            {run.total.toLocaleString()}
-            {run.skipped ? `, ${run.skipped} skipped` : ''}
-            {run.failed ? `, ${run.failed} failed` : ''}
-            {!run.running ? (run.stopped ? ', stopped' : ', finished') : ''}
+            {t('library.bulk.progressOf', {
+              label: run.label,
+              done: (run.done + run.skipped + run.failed).toLocaleString(),
+              total: run.total.toLocaleString(),
+              defaultValue: '{{label}}: {{done}} of {{total}}',
+            })}
+            {run.skipped
+              ? t('library.bulk.progressSkipped', {
+                  n: run.skipped,
+                  defaultValue: ', {{n}} skipped',
+                })
+              : ''}
+            {run.failed
+              ? t('library.bulk.progressFailed', {
+                  n: run.failed,
+                  defaultValue: ', {{n}} failed',
+                })
+              : ''}
+            {!run.running
+              ? run.stopped
+                ? t('library.bulk.progressStopped', { defaultValue: ', stopped' })
+                : t('library.bulk.progressFinished', { defaultValue: ', finished' })
+              : ''}
           </span>
           <span className={css.track} aria-hidden="true">
             <span
@@ -575,11 +737,11 @@ export function ArtistBulkBar({
           ) : null}
           {run.running ? (
             <button type="button" className={css.link} onClick={stopBulkRun}>
-              Stop
+              {t('library.bulk.stop', { defaultValue: 'Stop' })}
             </button>
           ) : (
             <button type="button" className={css.link} onClick={dismissBulkRun}>
-              Dismiss
+              {t('library.bulk.dismiss', { defaultValue: 'Dismiss' })}
             </button>
           )}
         </div>
@@ -612,10 +774,12 @@ export function ArtistBulkBar({
               type="button"
               className={styles.btnGhost}
               disabled={busy || !canWish}
-              title="Search for missing tracks and upgrades, one artist at a time"
+              title={t('library.bulk.searchMissingTitle', {
+                defaultValue: 'Search for missing tracks and upgrades, one artist at a time',
+              })}
               onClick={() => void search()}
             >
-              Search missing
+              {t('library.bulk.searchMissing', { defaultValue: 'Search missing' })}
             </button>
           ) : null}
           {canWrite ? (
@@ -625,7 +789,7 @@ export function ArtistBulkBar({
               disabled={busy}
               onClick={() => void refreshDiscography()}
             >
-              Refresh discography
+              {t('library.bulk.refreshDiscography', { defaultValue: 'Refresh discography' })}
             </button>
           ) : null}
           {admin ? (
@@ -636,7 +800,7 @@ export function ArtistBulkBar({
                 disabled={busy || !canWrite}
                 onClick={() => void lock(true)}
               >
-                Lock
+                {t('library.bulk.lock', { defaultValue: 'Lock' })}
               </button>
               <button
                 type="button"
@@ -644,7 +808,7 @@ export function ArtistBulkBar({
                 disabled={busy || !canWrite}
                 onClick={() => void lock(false)}
               >
-                Unlock
+                {t('library.bulk.unlock', { defaultValue: 'Unlock' })}
               </button>
               <button
                 type="button"
@@ -652,7 +816,7 @@ export function ArtistBulkBar({
                 disabled={busy || !canWrite}
                 onClick={() => void remove()}
               >
-                Remove from library
+                {t('library.bulk.removeFromLibrary', { defaultValue: 'Remove from library' })}
               </button>
               <button
                 type="button"
@@ -660,19 +824,23 @@ export function ArtistBulkBar({
                 disabled={busy || !canWrite}
                 onClick={() => setDeleteIds(ids())}
               >
-                Delete files…
+                {t('library.bulk.deleteFilesButton', { defaultValue: 'Delete files…' })}
               </button>
             </>
           ) : null}
           {canWrite ? (
             <select
-              aria-label="Quality profile for the selected artists"
+              aria-label={t('library.bulk.qualityProfileAria', {
+                defaultValue: 'Quality profile for the selected artists',
+              })}
               className={styles.select}
               disabled={busy}
               value={profile}
               onChange={(e) => setProfile(e.target.value)}
             >
-              <option value="">Quality profile…</option>
+              <option value="">
+                {t('library.bulk.qualityProfilePlaceholder', { defaultValue: 'Quality profile…' })}
+              </option>
               {(profiles.data ?? []).map((p) => (
                 <option key={p.id} value={String(p.id)}>
                   {p.name}
@@ -687,7 +855,7 @@ export function ArtistBulkBar({
               disabled={busy}
               onClick={() => void applyProfile()}
             >
-              Apply
+              {t('library.bulk.apply', { defaultValue: 'Apply' })}
             </button>
           ) : null}
         </div>

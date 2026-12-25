@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { dateLocale, t as i18nT } from '@/i18n';
 
 /** you and one artist, from your own listening history */
 export interface ArtistYourPlays {
@@ -30,7 +31,11 @@ export async function fetchArtistYourPlays(artistId: number): Promise<ArtistYour
   const payload = await readJson<Response>(
     apiClient.get(`library/v2/artists/${artistId}/your-plays`),
   );
-  if (!payload.success) throw new Error(payload.error || 'Could not read your plays');
+  if (!payload.success)
+    throw new Error(
+      payload.error ||
+        i18nT('library.artistPlaysLogic.readFailed', { defaultValue: 'Could not read your plays' }),
+    );
   return payload.listening ?? null;
 }
 
@@ -57,10 +62,20 @@ export function sinceLabel(value: string | null | undefined, now: Date = new Dat
   const day = 86_400_000;
   const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((startOf(now) - startOf(date)) / day);
-  if (days <= 0) return 'today';
-  if (days === 1) return 'yesterday';
-  if (days < 14) return `${days} days ago`;
-  if (days < 60) return `${Math.round(days / 7)} weeks ago`;
+  if (days <= 0) return i18nT('library.artistPlaysLogic.today', { defaultValue: 'today' });
+  if (days === 1) return i18nT('library.artistPlaysLogic.yesterday', { defaultValue: 'yesterday' });
+  if (days < 14)
+    return i18nT('library.artistPlaysLogic.daysAgo', {
+      count: days,
+      defaultValue_one: '{{count}} day ago',
+      defaultValue_other: '{{count}} days ago',
+    });
+  if (days < 60)
+    return i18nT('library.artistPlaysLogic.weeksAgo', {
+      count: Math.round(days / 7),
+      defaultValue_one: '{{count}} week ago',
+      defaultValue_other: '{{count}} weeks ago',
+    });
   return monthYear(value);
 }
 
@@ -68,11 +83,18 @@ export function sinceLabel(value: string | null | undefined, now: Date = new Dat
 export function monthYear(value: string | null | undefined): string {
   const date = playDate(value);
   if (!date) return '';
-  return date.toLocaleString('en-US', { month: 'short', year: 'numeric' });
+  return date.toLocaleString(dateLocale(), { month: 'short', year: 'numeric' });
 }
 
 /** "Your #3 artist of 410", or "Your most played artist" */
 export function rankLabel(rank: number, of: number): string {
-  if (rank <= 1) return 'Your most played artist';
-  return `Your #${rank.toLocaleString('en-US')} artist of ${of.toLocaleString('en-US')}`;
+  if (rank <= 1)
+    return i18nT('library.artistPlaysLogic.mostPlayed', {
+      defaultValue: 'Your most played artist',
+    });
+  return i18nT('library.artistPlaysLogic.rankOf', {
+    rank: rank.toLocaleString('en-US'),
+    of: of.toLocaleString('en-US'),
+    defaultValue: 'Your #{{rank}} artist of {{of}}',
+  });
 }

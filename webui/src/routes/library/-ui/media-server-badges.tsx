@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import styles from './media-server-badges.module.css';
@@ -42,8 +43,17 @@ export function mediaServerLabel(source: string): string {
 
 function naturalList(values: string[]): string {
   if (values.length <= 1) return values[0] ?? '';
-  if (values.length === 2) return `${values[0]} and ${values[1]}`;
-  return `${values.slice(0, -1).join(', ')}, and ${values.at(-1)}`;
+  if (values.length === 2)
+    return i18nT('library.mediaServers.listTwo', {
+      defaultValue: '{{first}} and {{second}}',
+      first: values[0],
+      second: values[1],
+    });
+  return i18nT('library.mediaServers.listMany', {
+    defaultValue: '{{rest}}, and {{last}}',
+    rest: values.slice(0, -1).join(', '),
+    last: values.at(-1),
+  });
 }
 
 interface MediaServerDescriptor {
@@ -125,12 +135,16 @@ export function MediaServerRecognitionBadges({
   variant: MediaServerBadgeVariant;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const configured = useConfiguredMediaServers();
   const servers = visibleSources(sources, configured);
   if (servers.length === 0) return null;
 
   if (variant === 'compact') {
-    const description = `Recognised by ${naturalList(servers.map(mediaServerLabel))}`;
+    const description = t('library.mediaServers.recognisedBy', {
+      defaultValue: 'Recognised by {{servers}}',
+      servers: naturalList(servers.map(mediaServerLabel)),
+    });
     return (
       <span
         role="img"
@@ -149,7 +163,10 @@ export function MediaServerRecognitionBadges({
 
   const chips = servers.map((server) => {
     const label = mediaServerLabel(server);
-    const description = `Recognised by ${label}`;
+    const description = t('library.mediaServers.recognisedBy', {
+      defaultValue: 'Recognised by {{servers}}',
+      servers: label,
+    });
     return (
       <span
         key={server}

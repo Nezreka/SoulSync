@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { apiClient, readJson } from '@/app/api-client';
 import { useLeftOut } from '@/features/left-out/left-out';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 
 import type { LibraryV2Track } from '../-library-v2.types';
@@ -70,6 +71,7 @@ export function OwnedTrackMoreMenu({
   artistName: string;
   slotKeeper?: { id: number; title: string };
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<'reidentify' | 'have' | 'move' | null>(null);
   // the missing row's catalogue id; a slot only the tracklist knows gets one
@@ -85,14 +87,24 @@ export function OwnedTrackMoreMenu({
   if (hasFile) {
     const row = ownedTrackQueueRow(track, albumId, albumTitle, artistName);
     items.push(
-      { key: 'next', label: 'Play next', onSelect: () => window.playNext?.(row) },
-      { key: 'queue', label: 'Add to queue', onSelect: () => window.addToQueue?.(row) },
+      {
+        key: 'next',
+        label: t('library.artistTrackActions.playNext', { defaultValue: 'Play next' }),
+        onSelect: () => window.playNext?.(row),
+      },
+      {
+        key: 'queue',
+        label: t('library.artistTrackActions.addToQueue', { defaultValue: 'Add to queue' }),
+        onSelect: () => window.addToQueue?.(row),
+      },
     );
     if (admin && track.id != null)
       items.push({
         key: 'reidentify',
-        label: 'Re-identify…',
-        title: 'Re-file this track under a different release',
+        label: t('library.artistTrackActions.reidentify', { defaultValue: 'Re-identify…' }),
+        title: t('library.artistTrackActions.reidentifyHint', {
+          defaultValue: 'Re-file this track under a different release',
+        }),
         onSelect: () => setDialog('reidentify'),
       });
     if (taste.offered)
@@ -100,9 +112,11 @@ export function OwnedTrackMoreMenu({
   } else if (admin && albumId) {
     items.push({
       key: 'move',
-      label: 'Use a file I have…',
-      title:
-        'Fill this slot from a file you already have, in your library or your folders, instead of downloading it',
+      label: t('library.artistTrackActions.useFile', { defaultValue: 'Use a file I have…' }),
+      title: t('library.artistTrackActions.useFileHint', {
+        defaultValue:
+          'Fill this slot from a file you already have, in your library or your folders, instead of downloading it',
+      }),
       onSelect: () => void openMove(),
     });
     // #2241: both fill the slot from a track you have. Use a file moves it
@@ -110,16 +124,22 @@ export function OwnedTrackMoreMenu({
     // on the album), so the menu says which one does which.
     items.push({
       key: 'have',
-      label: 'Copy a track here…',
-      title: 'Copy a track you already have into this slot: the original stays where it is',
+      label: t('library.artistTrackActions.copyTrack', { defaultValue: 'Copy a track here…' }),
+      title: t('library.artistTrackActions.copyTrackHint', {
+        defaultValue:
+          'Copy a track you already have into this slot: the original stays where it is',
+      }),
       onSelect: () => setDialog('have'),
     });
     if (slotKeeper && track.id != null) {
       const trackId = track.id;
       items.push({
         key: 'remove-leftover',
-        label: 'Remove This Row…',
-        title: `Fold this row into "${slotKeeper.title}", which has the file at this position`,
+        label: t('library.artistTrackActions.removeRow', { defaultValue: 'Remove This Row…' }),
+        title: t('library.artistTrackActions.removeRowHint', {
+          defaultValue: 'Fold this row into "{{title}}", which has the file at this position',
+          title: slotKeeper.title,
+        }),
         onSelect: () => void removeLeftover(trackId, label, slotKeeper.title, refresh),
       });
     }
@@ -132,7 +152,12 @@ export function OwnedTrackMoreMenu({
       return;
     }
     if (!albumId || track.track_number == null) {
-      window.showToast?.('This slot has no track number to link a file to', 'error');
+      window.showToast?.(
+        t('library.artistTrackActions.noTrackNumber', {
+          defaultValue: 'This slot has no track number to link a file to',
+        }),
+        'error',
+      );
       return;
     }
     try {
@@ -144,7 +169,13 @@ export function OwnedTrackMoreMenu({
       setSlotId(created.track_id);
       setDialog('move');
     } catch (error) {
-      window.showToast?.((error as Error).message || 'Could not open the move', 'error');
+      window.showToast?.(
+        (error as Error).message ||
+          t('library.artistTrackActions.openMoveFailed', {
+            defaultValue: 'Could not open the move',
+          }),
+        'error',
+      );
     }
   }
 
@@ -158,8 +189,11 @@ export function OwnedTrackMoreMenu({
             type="button"
             {...props}
             className={styles.iconAction}
-            aria-label={`More for ${label}`}
-            title="More"
+            aria-label={t('library.artistTrackActions.moreFor', {
+              defaultValue: 'More for {{label}}',
+              label,
+            })}
+            title={t('library.artistTrackActions.more', { defaultValue: 'More' })}
             onClick={(e) => {
               e.stopPropagation();
               props.onClick(e);
@@ -223,20 +257,35 @@ async function removeLeftover(
 ): Promise<void> {
   if (typeof window.showConfirmDialog !== 'function') return;
   const ok = await window.showConfirmDialog({
-    title: 'Remove this row',
-    message:
-      `"${label}" has no file, and "${keptTitle}" has the file at the same position. ` +
-      `The row is removed and its plays and history move to "${keptTitle}". No files are touched.`,
-    confirmText: 'Remove',
+    title: i18nT('library.artistTrackActions.removeRowTitle', { defaultValue: 'Remove this row' }),
+    message: i18nT('library.artistTrackActions.removeRowMessage', {
+      defaultValue:
+        '"{{label}}" has no file, and "{{keptTitle}}" has the file at the same position. The row is removed and its plays and history move to "{{keptTitle}}". No files are touched.',
+      label,
+      keptTitle,
+    }),
+    confirmText: i18nT('library.artistTrackActions.removeConfirm', { defaultValue: 'Remove' }),
     destructive: true,
   });
   if (!ok) return;
   try {
     await readJson(apiClient.post(`library/v2/tracks/${trackId}/remove-leftover`));
-    window.showToast?.(`Removed "${label}"`, 'success');
+    window.showToast?.(
+      i18nT('library.artistTrackActions.removed', {
+        defaultValue: 'Removed "{{label}}"',
+        label,
+      }),
+      'success',
+    );
     refresh();
   } catch (error) {
-    window.showToast?.((error as Error).message || 'Could not remove the row', 'error');
+    window.showToast?.(
+      (error as Error).message ||
+        i18nT('library.artistTrackActions.removeRowFailed', {
+          defaultValue: 'Could not remove the row',
+        }),
+      'error',
+    );
   }
 }
 
@@ -251,6 +300,7 @@ export function AlbumUnlockMenuItem({
   className?: string;
   onDone?: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const lockQuery = useQuery({
     queryKey: [...LIBRARY_V2_QUERY_KEY, 'manual-lock', albumId],
@@ -264,19 +314,31 @@ export function AlbumUnlockMenuItem({
     <button
       type="button"
       className={className}
-      title="It was tagged by hand. Unlocking lets enrichment and the maintenance jobs rematch it."
+      title={t('library.artistTrackActions.unlockHint', {
+        defaultValue:
+          'It was tagged by hand. Unlocking lets enrichment and the maintenance jobs rematch it.',
+      })}
       onClick={async () => {
         try {
           await readJson(apiClient.delete(`album/${albumId}/metadata-lock`));
-          window.showToast?.('Album unlocked, enrichment may rematch it', 'success');
+          window.showToast?.(
+            t('library.artistTrackActions.unlocked', {
+              defaultValue: 'Album unlocked, enrichment may rematch it',
+            }),
+            'success',
+          );
           void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
         } catch (error) {
-          window.showToast?.((error as Error).message || 'Unlock failed', 'error');
+          window.showToast?.(
+            (error as Error).message ||
+              t('library.artistTrackActions.unlockFailed', { defaultValue: 'Unlock failed' }),
+            'error',
+          );
         }
         onDone?.();
       }}
     >
-      Unlock hand-tagged details
+      {t('library.artistTrackActions.unlockButton', { defaultValue: 'Unlock hand-tagged details' })}
     </button>
   );
 }

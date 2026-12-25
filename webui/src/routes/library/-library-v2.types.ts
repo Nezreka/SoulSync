@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import type { ReleaseStatus } from '@/components/release-statuses';
 
+import { t as i18nT } from '@/i18n';
+
 import type { ArtistAbout } from '../artist-detail/-artist-detail.types';
 
 // Single route `/library` with the current view driven by search params:
@@ -927,22 +929,34 @@ export type LibraryV2ArtistPageHeader = 'rich' | 'compact';
 
 /** The artist page's sections, in page order; each view picks its own. */
 export const LIBRARY_VIEW_SECTIONS = {
-  your_plays: 'You and the artist',
-  most_played: 'You play most',
-  connections: 'Members and related acts',
-  similar_artists: 'Similar Artists',
-  concerts: 'Concerts',
+  your_plays: i18nT('library.types.sectionYourPlays', { defaultValue: 'You and the artist' }),
+  most_played: i18nT('library.types.sectionMostPlayed', { defaultValue: 'You play most' }),
+  connections: i18nT('library.types.sectionConnections', {
+    defaultValue: 'Members and related acts',
+  }),
+  similar_artists: i18nT('library.types.sectionSimilarArtists', {
+    defaultValue: 'Similar Artists',
+  }),
+  concerts: i18nT('library.types.sectionConcerts', { defaultValue: 'Concerts' }),
 } as const;
 export type LibraryViewSection = keyof typeof LIBRARY_VIEW_SECTIONS;
 
 export const ARTIST_TOOLBAR_BUTTONS = {
-  automatic_search: 'Automatic Search',
-  interactive_search: 'Interactive Search',
-  enhance_quality: 'Enhance Quality',
-  refresh_scan: 'Refresh & Scan',
-  history: 'History',
-  artist_settings: 'Artist Settings',
-  review_lock: 'Lock',
-  rename_hint: 'To rename',
+  automatic_search: i18nT('library.types.toolbarAutomaticSearch', {
+    defaultValue: 'Automatic Search',
+  }),
+  interactive_search: i18nT('library.types.toolbarInteractiveSearch', {
+    defaultValue: 'Interactive Search',
+  }),
+  enhance_quality: i18nT('library.types.toolbarEnhanceQuality', {
+    defaultValue: 'Enhance Quality',
+  }),
+  refresh_scan: i18nT('library.types.toolbarRefreshScan', { defaultValue: 'Refresh & Scan' }),
+  history: i18nT('library.types.toolbarHistory', { defaultValue: 'History' }),
+  artist_settings: i18nT('library.types.toolbarArtistSettings', {
+    defaultValue: 'Artist Settings',
+  }),
+  review_lock: i18nT('library.types.toolbarReviewLock', { defaultValue: 'Lock' }),
+  rename_hint: i18nT('library.types.toolbarRenameHint', { defaultValue: 'To rename' }),
 } as const;
 export type ArtistToolbarButton = keyof typeof ARTIST_TOOLBAR_BUTTONS;

@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import { copyRecordText } from '../../artist-detail/-artist-detail.db-record';
 import styles from './library-v2-page.module.css';
 
@@ -24,6 +26,7 @@ export function FilePathCellBody({
   display?: string | null;
   empty?: string;
 }) {
+  const { t } = useTranslation();
   const full = path ?? '';
   if (!full) return <span className={styles.muted}>{empty}</span>;
   return (
@@ -32,8 +35,8 @@ export function FilePathCellBody({
       <button
         type="button"
         className={styles.filePathCopy}
-        title="Copy full path"
-        aria-label="Copy full path"
+        title={t('library.filePath.copyFullPath', { defaultValue: 'Copy full path' })}
+        aria-label={t('library.filePath.copyFullPath', { defaultValue: 'Copy full path' })}
         onClick={(event) => {
           // Rows are clickable; copying a path is not "open this track".
           event.stopPropagation();
