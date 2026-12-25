@@ -29,6 +29,18 @@ export function isPlayStationPad(pad: Named | null | undefined): boolean {
   return is;
 }
 
+/**
+ * a DualSense this browser can't shake by itself. Chrome on Windows can't: only
+ * its own line (WebHID) brings the rumble there
+ */
+export function rumblesOnlyDirectly(pad: Gamepad | null | undefined): boolean {
+  return isDualSense(pad) && typeof pad?.vibrationActuator?.playEffect !== 'function';
+}
+
+export function isDualSense(pad: Named | null | undefined): boolean {
+  return isPlayStationPad(pad) && classifyController(pad!.id).name.startsWith('DualSense');
+}
+
 export function padKind(pad: Named | null | undefined, wanted: boolean, motion = false): number {
   if (!wanted || !isPlayStationPad(pad)) return PAD_XBOX;
   return motion ? PAD_PLAYSTATION | PAD_MOTION : PAD_PLAYSTATION;

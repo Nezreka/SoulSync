@@ -51,7 +51,7 @@ import { type StageAction, StageOverlay } from '@/routes/games/-ui/stage-overlay
 import { useEndedElsewhere } from '@/routes/games/-ui/use-ended-elsewhere';
 import { useExtraPlayers } from '@/routes/games/-ui/use-extra-players';
 import { useGamesWebRtc } from '@/routes/games/-ui/use-games-webrtc';
-import { stagePads, useAsPlayStation } from '@/routes/games/-ui/use-stage-pads';
+import { useStagePads, useAsPlayStation } from '@/routes/games/-ui/use-stage-pads';
 import { useStagePcTools } from '@/routes/games/-ui/use-stage-pc-tools';
 import { useStagePs5Tools } from '@/routes/games/-ui/use-stage-ps5-tools';
 import { useStageScreen } from '@/routes/games/-ui/use-stage-screen';
@@ -210,6 +210,7 @@ function PlayerGamePlayPage() {
     streamState,
     statusMessage,
     playStationPad,
+    rumbleMissed,
     liveTelemetry,
     linkQuality,
     eased,
@@ -254,11 +255,12 @@ function PlayerGamePlayPage() {
       void navigate({ to: '/player/games/watch/$sessionId', params: { sessionId }, replace: true });
   }, [out, sessionId, navigate]);
 
-  const pads = stagePads({
+  const pads = useStagePads({
     isPlayStationRemote,
     isPcRemote,
     padKinds,
     playStationPad,
+    rumbleMissed,
     asPlayStation,
     toggleAsPlayStation,
     dualSense: {

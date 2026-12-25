@@ -6,11 +6,13 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { keepDualSense } from './dualsense-webhid';
-import { isPlayStationPad, padKind, padKindNow } from './pad-kind';
+import { ControllerModal } from '@/routes/player/-ui/controller-modal';
+
+import { keepDualSense, wantsDualSense } from './dualsense-webhid';
+import { isPlayStationPad, padKind, padKindNow, rumblesOnlyDirectly } from './pad-kind';
 import { streamAsk } from './stream-ask';
 import { encodeBinaryInputPacketV2 } from './use-games-webrtc';
-import { stagePads, useAsPlayStation } from './use-stage-pads';
+import { useAsPlayStation, useStagePads } from './use-stage-pads';
 
 const DUALSENSE = 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)';
 const XBOX = 'Xbox 360 Controller (XInput STANDARD GAMEPAD)';
@@ -57,13 +59,14 @@ describe('which kind it is', () => {
   });
 });
 
-function Buttons(props: Partial<Parameters<typeof stagePads>[0]>) {
+function Buttons(props: Partial<Parameters<typeof useStagePads>[0]>) {
   const [on, toggle] = useAsPlayStation();
-  const { choice, hid } = stagePads({
+  const { choice, hid } = useStagePads({
     isPlayStationRemote: false,
     isPcRemote: true,
     padKinds: true,
     playStationPad: true,
+    rumbleMissed: false,
     asPlayStation: on,
     toggleAsPlayStation: toggle,
     dualSense: {
@@ -118,5 +121,120 @@ describe('the choice', () => {
     expect(padKindNow()).toBe(0);
     connected();
     expect(padKindNow()).toBe(0);
+  });
+});
+
+/** what a DualSense says of itself over Bluetooth */
+const BLUETOOTH = [{ outputReports: [{ reportId: 0x31 }] }];
+
+describe('a DualSense this browser cannot shake', () => {
+  const game = { isPcRemote: false, padKinds: false, rumbleMissed: true };
+
+  it('is any DualSense without a motor of its own, and no other controller', () => {
+    const pad = (id: string, motor?: object) =>
+      ({ id, connected: true, vibrationActuator: motor }) as unknown as Gamepad;
+    expect(rumblesOnlyDirectly(pad(DUALSENSE))).toBe(true);
+    expect(rumblesOnlyDirectly(pad('054c-0df2-DualSense Edge Wireless Controller'))).toBe(true);
+    expect(rumblesOnlyDirectly(pad(DUALSENSE, { playEffect: () => {} }))).toBe(false); // on Linux
+    expect(rumblesOnlyDirectly(pad(XBOX))).toBe(false);
+    expect(
+      rumblesOnlyDirectly(pad('Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)')),
+    ).toBe(false);
+    expect(rumblesOnlyDirectly(null)).toBe(false);
+  });
+
+  it('gets the button once a game rumbles, in an emulated one and as an Xbox one on a PC', async () => {
+    const say = vi.fn();
+    render(<Buttons {...game} rumbleMissed={false} say={say} />);
+    expect(buttons()).toEqual([]);
+    cleanup();
+    render(<Buttons rumbleMissed say={say} />);
+    expect(buttons()).toEqual(['Controller: Xbox', 'Connect DualSense for rumble']);
+    cleanup();
+    render(<Buttons {...game} say={say} />);
+    expect(buttons()).toEqual(['Connect DualSense for rumble']);
+    expect(say.mock.calls).toEqual([[expect.stringContaining('This game rumbles')]]); // once, not in every game
+    fireEvent.click(screen.getByRole('button'));
+    await vi.waitFor(() => expect(say).toHaveBeenLastCalledWith('DualSense connected: rumble on.'));
+    // over Bluetooth it also says what that does to everything else
+    const known = [{ vendorId: 0x054c, productId: 0x0ce6, collections: BLUETOOTH }];
+    vi.stubGlobal('navigator', { userAgent: 'test', hid: { getDevices: async () => known } });
+    fireEvent.click(screen.getByRole('button'));
+    await vi.waitFor(() =>
+      expect(say).toHaveBeenLastCalledWith(expect.stringMatching(/rumble on\. .*off and on/)),
+    );
+  });
+
+  it('has nothing to say to somebody whose DualSense connects by itself', () => {
+    const say = vi.fn();
+    keepDualSense(true);
+    render(<Buttons {...game} say={say} />);
+    expect(say).not.toHaveBeenCalled();
+  });
+
+  it('says what to do when the browser would not ask', async () => {
+    const say = vi.fn();
+    const no = Object.assign(new Error('Must be handling a user gesture'), {
+      name: 'SecurityError',
+    });
+    const connect = async () => Promise.reject(no);
+    const dualSense = { supported: true, connected: false, name: null, connect };
+    render(
+      <Buttons {...game} say={say} dualSense={{ ...dualSense, disconnect: async () => {} }} />,
+    );
+    fireEvent.click(screen.getByRole('button'));
+    await vi.waitFor(() =>
+      expect(say).toHaveBeenLastCalledWith(expect.stringContaining('real click'), true),
+    );
+  });
+
+  it('is set up in the controllers window too, before any game', async () => {
+    const wrote: number[][] = [];
+    const device = {
+      opened: false,
+      vendorId: 0x054c,
+      productId: 0x0ce6,
+      open: async () => void (device.opened = true),
+      close: vi.fn(async () => void (device.opened = false)),
+      sendReport: async (_: number, data: Uint8Array) => void wrote.push([data[2], data[3]]),
+    };
+    const hid = {
+      requestDevice: vi.fn(async () => [device]),
+      getDevices: async () => [] as object[],
+    };
+    const pad = {
+      id: DUALSENSE,
+      index: 0,
+      connected: true,
+      mapping: 'standard',
+      axes: [0, 0, 0, 0],
+    };
+    vi.stubGlobal('navigator', {
+      userAgent: 'test',
+      getGamepads: () => [{ ...pad, buttons: [] }],
+      hid,
+    });
+    render(<ControllerModal onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect for rumble' }));
+    await screen.findByRole('button', { name: 'Test rumble' });
+    expect(wrote).toEqual([
+      [115, 166],
+      [0, 0],
+    ]);
+    expect(device.opened).toBe(false);
+    expect(wantsDualSense()).toBe(true);
+    // a game has it open: it's shaken and stays open
+    hid.getDevices = async () => [device];
+    device.opened = true;
+    device.close.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Test rumble' }));
+    await vi.waitFor(() => expect(wrote).toHaveLength(4));
+    expect(device.close).not.toHaveBeenCalled();
+    expect(hid.requestDevice).toHaveBeenCalledTimes(1);
+    // on Bluetooth it's left alone: told anything, it would be dead for these pages
+    Object.assign(device, { collections: BLUETOOTH });
+    fireEvent.click(screen.getByRole('button', { name: 'Test rumble' }));
+    await screen.findByText(/feel it in a game/);
+    expect(wrote).toHaveLength(4);
   });
 });

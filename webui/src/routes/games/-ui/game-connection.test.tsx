@@ -93,6 +93,7 @@ function Page({
       <video ref={videoRef} />
       <output>{`${s.streamState}|${s.statusMessage ?? ''}`}</output>
       <p data-testid="dualsense">{s.dualSenseConnected ? s.dualSenseName : 'none'}</p>
+      <p data-testid="missed">{s.rumbleMissed ? 'yes' : 'no'}</p>
       <button onClick={() => void s.connectDualSense()}>connect</button>
       <button onClick={() => void s.disconnectDualSense()}>disconnect</button>
       <p data-testid="eased">{s.eased ? easedWords(s.eased) : ''}</p>
@@ -381,34 +382,44 @@ it('tells a PC what each controller is, and one that left lets go as what it was
   expect(told().toSorted()).toEqual(['1:0', '2:1']);
 });
 
-it('has the whole DualSense: fingers out, its light in, and again by itself the next time', async () => {
-  api.offer.mockResolvedValue({ ok: true, sdp: 'v=0', type: 'answer', input_version: 3 });
-  const wrote: number[][] = [];
-  let hear: ((ev: { reportId: number; data: DataView }) => void) | undefined;
-  const device = {
-    opened: false,
-    productName: 'DualSense',
-    vendorId: 0x054c,
-    productId: 0x0ce6,
-    open: async () => void (device.opened = true),
-    close: async () => void (device.opened = false),
-    sendReport: async (_: number, data: Uint8Array) => void wrote.push([...data]),
-    addEventListener: (_: string, fn: typeof hear) => void (hear = fn),
-    removeEventListener: () => {
-      hear = undefined;
+/** a DualSense on a cable, as WebHID has it */
+function dualSense() {
+  type Hear = (ev: { reportId: number; data: DataView }) => void;
+  const it = {
+    wrote: [] as number[][],
+    hear: undefined as Hear | undefined,
+    plug: {} as Record<string, () => void>,
+    there: true,
+    device: {
+      opened: false,
+      productName: 'DualSense',
+      vendorId: 0x054c,
+      productId: 0x0ce6,
+      open: async () => void (it.device.opened = true),
+      close: async () => void (it.device.opened = false),
+      sendReport: async (_: number, data: Uint8Array) => void it.wrote.push([...data]),
+      addEventListener: (_: string, fn: Hear) => void (it.hear = fn),
+      removeEventListener: () => {
+        it.hear = undefined;
+      },
+    },
+    hid: {
+      requestDevice: vi.fn(async () => [it.device]),
+      getDevices: async () => (it.there ? [it.device] : []),
+      addEventListener: (name: string, fn: () => void) => void (it.plug[name] = fn),
+      removeEventListener: (name: string) => void delete it.plug[name],
     },
   };
-  const plug: Record<string, () => void> = {};
-  let there = true;
-  const hid = {
-    requestDevice: vi.fn(async () => [device]),
-    getDevices: async () => (there ? [device] : []),
-    addEventListener: (name: string, fn: () => void) => void (plug[name] = fn),
-    removeEventListener: (name: string) => void delete plug[name],
-  };
   localStorage.clear();
+  return it;
+}
+const has = () => screen.getByTestId('dualsense').textContent;
+
+it('has the whole DualSense: fingers out, its light in, and again by itself the next time', async () => {
+  api.offer.mockResolvedValue({ ok: true, sdp: 'v=0', type: 'answer', input_version: 3 });
+  const ds = dualSense();
+  const { wrote, device, plug, hid } = ds;
   vi.stubGlobal('navigator', { userAgent: '', hid });
-  const has = () => screen.getByTestId('dualsense').textContent;
 
   const first = render(<Page id="remote-1" wholeDualSense />);
   await pass(1);
@@ -420,7 +431,7 @@ it('has the whole DualSense: fingers out, its light in, and again by itself the 
 
   const bytes = new Uint8Array(63);
   bytes.set([5, 10, 0, 0, 0x80], 32);
-  act(() => hear?.({ reportId: 1, data: new DataView(bytes.buffer) }));
+  act(() => ds.hear?.({ reportId: 1, data: new DataView(bytes.buffer) }));
   const fingers = last().channel.said.filter((m) => m.type === 'presses');
   expect(fingers.at(-1)?.log).toMatchObject([{ type: 'touchpad', action: 'down', x: 10, y: 0 }]);
   act(() => last().channel.onmessage?.({ data: '{"type":"light","r":200,"g":30,"b":5}' }));
@@ -438,10 +449,10 @@ it('has the whole DualSense: fingers out, its light in, and again by itself the 
   await pass(1);
   expect(has()).toBe('DualSense');
   // its cable is out, and in again
-  there = device.opened = false;
+  ds.there = device.opened = false;
   act(() => plug.disconnect());
   expect(has()).toBe('none');
-  there = true;
+  ds.there = true;
   act(() => plug.connect());
   await pass(1);
   expect(has()).toBe('DualSense');
@@ -456,6 +467,120 @@ it('has the whole DualSense: fingers out, its light in, and again by itself the 
   await pass(1);
   expect(has()).toBe('none');
   expect(hid.requestDevice).toHaveBeenCalledTimes(1);
+});
+
+it('shakes a DualSense the browser cannot over its own line, and any other the usual way', async () => {
+  const ds = dualSense();
+  const motor = vi.fn(async () => 'complete');
+  const pad = (index: number, id: string, own: boolean) => ({
+    index,
+    id,
+    connected: true,
+    mapping: 'standard',
+    axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+    vibrationActuator: own ? { playEffect: motor, reset: async () => 'complete' } : null,
+  });
+  const sony = 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)';
+  const xbox = 'Xbox 360 Controller (XInput STANDARD GAMEPAD)';
+  const pads = [pad(0, sony, false)];
+  vi.stubGlobal('navigator', { userAgent: '', hid: ds.hid, getGamepads: () => pads });
+  const missed = () => screen.getByTestId('missed').textContent;
+  const shake = async (strong: number, slot = 1) => {
+    const data = JSON.stringify({ type: 'rumble', slot, strong, weak: 0 });
+    act(() => last().channel.onmessage?.({ data }));
+    await pass(200); // a held strength is played again and again
+  };
+  /** the heavy motor's strength in what the controller was last told */
+  const felt = () => ds.wrote.at(-1)?.[3];
+
+  const first = render(<Page />); // an emulated game
+  await pass(1);
+  act(() => last().show());
+  await shake(0);
+  expect(missed()).toBe('no');
+  await shake(1);
+  expect([missed(), has(), felt()]).toEqual(['yes', 'none', undefined]);
+  fireEvent.click(screen.getByText('connect'));
+  await pass(200);
+  expect([has(), felt()]).toEqual(['DualSense', 255]); // still held, so it's felt now
+  await shake(0);
+  expect(felt()).toBe(0);
+  // that's all the game has a use for: nothing of how it's turned or touched goes out
+  const bytes = new Uint8Array(63);
+  bytes.set([5, 10, 0, 0, 0x80], 32);
+  act(() => ds.hear?.({ reportId: 1, data: new DataView(bytes.buffer) }));
+  expect(last().channel.said.filter((m) => m.type !== 'net')).toEqual([]);
+  first.unmount();
+  await pass(1);
+
+  // the next game: by itself, once it rumbles
+  render(<Page id="two" />);
+  await pass(1);
+  act(() => last().show());
+  expect([missed(), has()]).toEqual(['no', 'none']);
+  await shake(0.5);
+  expect([has(), felt()]).toEqual(['DualSense', 128]);
+  expect(ds.hid.requestDevice).toHaveBeenCalledTimes(1);
+
+  // somebody else plays with an Xbox one: that shakes, not the one on the table
+  await shake(0);
+  pads[0] = pad(0, xbox, true);
+  await shake(1);
+  expect(motor).toHaveBeenCalled();
+  expect(felt()).toBe(0);
+  await shake(0);
+  // and the DualSense is player 2's now
+  pads.push(pad(1, sony, false));
+  for (const p of pads) {
+    p.buttons[0] = { pressed: true, value: 1 };
+    await pass(100);
+  }
+  await pass(200);
+  motor.mockClear();
+  await shake(1, 2);
+  expect(felt()).toBe(255);
+  expect(motor).not.toHaveBeenCalled();
+});
+
+it('hears a DualSense over Bluetooth itself, where the browser is deaf for it', async () => {
+  const ds = dualSense();
+  Object.assign(ds.device, { collections: [{ outputReports: [{ reportId: 0x31 }] }] });
+  localStorage.setItem('soulsync_dualsense_hid', '1');
+  // the browser's stands still, with cross held as it was when the first rumble went out
+  const stuck = {
+    index: 0,
+    id: 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)',
+    connected: true,
+    mapping: 'standard',
+    axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 18 }, (_, i) => ({ pressed: i === 0, value: i === 0 ? 1 : 0 })),
+  };
+  let pads: Array<typeof stuck | null> = [stuck];
+  vi.stubGlobal('navigator', { userAgent: '', hid: ds.hid, getGamepads: () => pads });
+  render(<Page />); // nothing rumbles in it, and it's connected all the same
+  await pass(1);
+  act(() => last().show());
+  expect(has()).toBe('DualSense');
+  /** the buttons in the last input that went out */
+  const heard = () => new DataView(last().channel.sent.at(-1)!).getUint32(4, true);
+  await pass(100);
+  expect(heard()).toBe(1); // it says nothing in full yet: the browser's counts
+  const says = (buttons: number) => {
+    const report = new Uint8Array(77);
+    report.set([0, 128, 128, 128, 128, 0, 0, 0, 8 | buttons]);
+    ds.hear?.({ reportId: 0x31, data: new DataView(report.buffer) });
+  };
+  says(0x40);
+  await pass(100);
+  expect(heard()).toBe(1 << 8); // circle, and cross isn't stuck any more
+  pads = []; // the page is new: the browser never heard a press, so it shows none
+  says(0x20);
+  await pass(100);
+  expect(heard()).toBe(1);
+  says(0);
+  await pass(100);
+  expect(heard()).toBe(0);
 });
 
 it.each([

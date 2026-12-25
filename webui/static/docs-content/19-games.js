@@ -172,6 +172,8 @@ Turn on a second controller and press a button on it: it's player 2, on the same
 
 - **PlayStation:** your controller is plugged in as a DualShock, so both sticks work and it shakes in games that do.
 - **Consoles without a stick** (NES, Super Nintendo, Genesis, Game Boy and so on): the left stick works as the d-pad too.
+- **A DualSense in Chrome or Edge on Windows:** the browser can't shake it by itself. Press **Connect DualSense for rumble** above the picture once, it's there when a game first rumbles, and pick the controller. Or do it before you play: click the controller's name at the top of the Games page, then **Connect for rumble**. After that every game does it by itself. Over Bluetooth, other programs may not hear the controller afterwards until you turn it off and on again.
+- **A DualSense in the app:** on a Shield and most other TVs it only rumbles on a **USB cable**.
 
 In the app, the game also waits while you're somewhere else on the phone or TV, and goes on when you're back.
 
