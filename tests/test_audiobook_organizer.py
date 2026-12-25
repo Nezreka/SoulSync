@@ -135,6 +135,11 @@ def test_illegal_characters_in_metadata_are_made_safe():
     assert "/" not in render_audiobook_path("$title", book)[0]
 
 
+def test_slash_in_a_title_does_not_make_folders():
+    book = {"title": "11/22/63", "author_names": ["Stephen King"]}
+    assert render_audiobook_path(DEFAULT_TEMPLATE, book) == ["Stephen King", "11_22_63"]
+
+
 def test_an_empty_template_falls_back_to_the_default():
     assert render_audiobook_path("", BOOK) == render_audiobook_path(DEFAULT_TEMPLATE, BOOK)
 
