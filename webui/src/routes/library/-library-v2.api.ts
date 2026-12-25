@@ -5,6 +5,7 @@ import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/
 import type { CandidateDecision } from '@/features/downloads/decisions';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type {
   LibraryV2AlbumDetail,
@@ -180,7 +181,7 @@ export async function fetchLibraryV2Artists(
   setListFilters(params, search);
   return lib2Json<ArtistsResponse>(
     apiClient.get('library/v2/artists', { searchParams: params }),
-    'Failed to load library',
+    i18nT('library.api.loadLibraryFailed', { defaultValue: 'Failed to load library' }),
   );
 }
 
@@ -195,7 +196,7 @@ export async function fetchLibraryV2ArtistIds(
   setListFilters(params, search);
   const payload = await lib2Json<Ok & { ids: number[] }>(
     apiClient.get('library/v2/artists/ids', { searchParams: params }),
-    'Could not select every artist',
+    i18nT('library.api.selectAllArtistsFailed', { defaultValue: 'Could not select every artist' }),
   );
   return payload.ids ?? [];
 }
@@ -223,7 +224,7 @@ export async function fetchLibraryV2Albums(
   });
   return lib2Json<AlbumsResponse>(
     apiClient.get('library/v2/albums', { searchParams: params }),
-    'Failed to load albums',
+    i18nT('library.api.loadAlbumsFailed', { defaultValue: 'Failed to load albums' }),
   );
 }
 
@@ -244,7 +245,7 @@ export async function fetchLibraryV2Wanted(
   params.set('page', String(search.page));
   return lib2Json<WantedResponse>(
     apiClient.get('library/v2/wanted', { searchParams: params }),
-    'Failed to load wanted tracks',
+    i18nT('library.api.loadWantedFailed', { defaultValue: 'Failed to load wanted tracks' }),
   );
 }
 
@@ -271,7 +272,7 @@ export async function setLibraryV2Monitored(
 ): Promise<void> {
   await lib2Json(
     apiClient.post(`library/v2/${entity}/${id}/monitor`, { json: { monitored } }),
-    'Could not update your list',
+    i18nT('library.api.updateListFailed', { defaultValue: 'Could not update your list' }),
   );
 }
 
@@ -284,7 +285,9 @@ export async function materializeLibraryV2MissingTrack(
 ): Promise<{ track_id: number; created: boolean }> {
   const payload = await lib2Json<Ok & { track_id: number; created: boolean }>(
     apiClient.post(`library/v2/albums/${albumId}/missing-tracks/materialize`, { json: slot }),
-    'Failed to add track to library',
+    i18nT('library.api.addTrackToLibraryFailed', {
+      defaultValue: 'Failed to add track to library',
+    }),
   );
   return { track_id: payload.track_id, created: payload.created };
 }
@@ -292,7 +295,9 @@ export async function materializeLibraryV2MissingTrack(
 export async function fetchLibraryV2QualityProfiles(): Promise<LibraryV2QualityProfile[]> {
   const payload = await lib2Json<QualityProfilesResponse>(
     apiClient.get('library/v2/quality-profiles'),
-    'Failed to load quality profiles',
+    i18nT('library.api.loadQualityProfilesFailed', {
+      defaultValue: 'Failed to load quality profiles',
+    }),
   );
   return payload.profiles;
 }
@@ -317,7 +322,9 @@ export async function setLibraryV2QualityProfile(
         monitor_existing: monitorExisting,
       },
     }),
-    'Failed to update quality profile',
+    i18nT('library.api.updateQualityProfileFailed', {
+      defaultValue: 'Failed to update quality profile',
+    }),
   );
 }
 
@@ -336,13 +343,19 @@ export async function refreshLibraryV2(entity: 'artists' | 'albums', id: number)
       throwHttpErrors: false,
     }),
   );
-  if (!payload.job_id) throw new Error(payload.error || 'Failed to refresh');
+  if (!payload.job_id)
+    throw new Error(
+      payload.error || i18nT('library.api.refreshFailed', { defaultValue: 'Failed to refresh' }),
+    );
   return payload.job_id;
 }
 
 export async function fetchLibraryV2Artist(artistId: number): Promise<LibraryV2ArtistDetail> {
   const payload = await readJson<ArtistResponse>(apiClient.get(`library/v2/artists/${artistId}`));
-  if (!payload.success || !payload.artist) throw new Error(payload.error || 'Artist not found');
+  if (!payload.success || !payload.artist)
+    throw new Error(
+      payload.error || i18nT('library.api.artistNotFound', { defaultValue: 'Artist not found' }),
+    );
   return payload.artist;
 }
 
@@ -355,7 +368,10 @@ export async function fetchLibraryV2Album(
   const payload = await readJson<AlbumResponse>(
     apiClient.get(`library/v2/albums/${albumId}`, { searchParams: params }),
   );
-  if (!payload.success || !payload.album) throw new Error(payload.error || 'Album not found');
+  if (!payload.success || !payload.album)
+    throw new Error(
+      payload.error || i18nT('library.api.albumNotFound', { defaultValue: 'Album not found' }),
+    );
   return payload.album;
 }
 
@@ -374,7 +390,10 @@ export async function fetchLibraryV2ArtistMatchStatus(
 ): Promise<LibraryV2ArtistMatchStatus> {
   const payload = await lib2Json<
     Ok & { services: LibraryV2MatchService[]; enrichment_coverage?: Record<string, number> }
-  >(apiClient.get(`library/v2/artists/${artistId}/match-status`), 'Failed to load match status');
+  >(
+    apiClient.get(`library/v2/artists/${artistId}/match-status`),
+    i18nT('library.api.loadMatchStatusFailed', { defaultValue: 'Failed to load match status' }),
+  );
   return {
     services: payload.services ?? [],
     enrichmentCoverage: payload.enrichment_coverage ?? {},
@@ -392,7 +411,10 @@ export async function fetchLibraryV2AlbumMatchStatus(
 ): Promise<LibraryV2AlbumMatchBundle> {
   const payload = await lib2Json<
     Ok & { album: LibraryV2MatchService[]; tracks: Record<number, LibraryV2MatchService[]> }
-  >(apiClient.get(`library/v2/albums/${albumId}/match-status`), 'Failed to load match status');
+  >(
+    apiClient.get(`library/v2/albums/${albumId}/match-status`),
+    i18nT('library.api.loadMatchStatusFailed', { defaultValue: 'Failed to load match status' }),
+  );
   return { album: payload.album ?? [], tracks: payload.tracks ?? {} };
 }
 
@@ -404,7 +426,10 @@ export async function fetchLibraryV2ArtistAliases(
 ): Promise<{ canonicalArtistId: number; aliases: LibraryV2ArtistAliasMember[] }> {
   const payload = await lib2Json<
     Ok & { canonical_artist_id?: number; aliases?: LibraryV2ArtistAliasMember[] }
-  >(apiClient.get(`library/v2/artists/${artistId}/aliases`), 'Failed to load aliases');
+  >(
+    apiClient.get(`library/v2/artists/${artistId}/aliases`),
+    i18nT('library.api.loadAliasesFailed', { defaultValue: 'Failed to load aliases' }),
+  );
   return {
     canonicalArtistId: payload.canonical_artist_id ?? artistId,
     aliases: payload.aliases ?? [],
@@ -425,7 +450,7 @@ export async function linkLibraryV2ArtistAlias(
     apiClient.post(`library/v2/artists/${artistId}/link-alias`, {
       json: moveMusic ? { alias_of: aliasOfId, move_music: true } : { alias_of: aliasOfId },
     }),
-    'Link failed',
+    i18nT('library.api.linkFailed', { defaultValue: 'Link failed' }),
   );
   return payload.moved_albums ?? 0;
 }
@@ -433,7 +458,10 @@ export async function linkLibraryV2ArtistAlias(
 /** §40: detach ``artistId`` from its canonical artist, if any — it becomes a
  *  standalone entry again, with the music that was moved from it. */
 export async function unlinkLibraryV2ArtistAlias(artistId: number): Promise<void> {
-  await lib2Json(apiClient.delete(`library/v2/artists/${artistId}/link-alias`), 'Unlink failed');
+  await lib2Json(
+    apiClient.delete(`library/v2/artists/${artistId}/link-alias`),
+    i18nT('library.api.unlinkFailed', { defaultValue: 'Unlink failed' }),
+  );
 }
 
 /** Manually match an entity to a provider id. Answers the watched artists
@@ -445,7 +473,10 @@ export async function manualMatchLibraryV2Entity(input: {
   service_id: string;
   watchlist_row_id?: number;
 }): Promise<{ watchlistUpdated: string[]; watchlistSkipped: string[] }> {
-  if (input.library_v2_entity_id == null) throw new Error('No matchable entity id');
+  if (input.library_v2_entity_id == null)
+    throw new Error(
+      i18nT('library.api.noMatchableEntityId', { defaultValue: 'No matchable entity id' }),
+    );
   const payload = await lib2Json<
     Ok & { watchlist_updated?: string[]; watchlist_skipped?: string[] }
   >(
@@ -456,7 +487,7 @@ export async function manualMatchLibraryV2Entity(input: {
         ...(input.watchlist_row_id ? { watchlist_row_id: input.watchlist_row_id } : {}),
       },
     }),
-    'Manual match failed',
+    i18nT('library.api.manualMatchFailed', { defaultValue: 'Manual match failed' }),
   );
   return {
     watchlistUpdated: payload.watchlist_updated ?? [],
@@ -569,7 +600,7 @@ export async function fetchLibraryV2AlbumVersions(
       ...(query !== undefined ? { searchParams: { q: query } } : {}),
       timeout: 60_000,
     }),
-    'Could not load other versions',
+    i18nT('library.api.loadOtherVersionsFailed', { defaultValue: 'Could not load other versions' }),
   );
 }
 
@@ -582,7 +613,7 @@ export async function previewLibraryV2AlbumVersion(
       json: { source: version.source, release_id: version.id, title: version.title },
       timeout: 60_000,
     }),
-    'Could not read that version',
+    i18nT('library.api.readVersionFailed', { defaultValue: 'Could not read that version' }),
   );
 }
 
@@ -607,7 +638,9 @@ export async function applyLibraryV2AlbumVersion(
         ...(mergeAlbumId !== undefined ? { merge_album_id: mergeAlbumId } : {}),
       },
     }),
-    mergeAlbumId !== undefined ? 'Merging the albums failed' : 'Switching version failed',
+    mergeAlbumId !== undefined
+      ? i18nT('library.api.mergeAlbumsFailed', { defaultValue: 'Merging the albums failed' })
+      : i18nT('library.api.switchVersionFailed', { defaultValue: 'Switching version failed' }),
   );
 }
 
@@ -663,7 +696,9 @@ export async function previewLibraryV2EditionRetag(
       json: version ? { source: version.source, release_id: version.id } : {},
       timeout: 120_000,
     }),
-    'Could not read your files for that version',
+    i18nT('library.api.readFilesForVersionFailed', {
+      defaultValue: 'Could not read your files for that version',
+    }),
   );
 }
 
@@ -676,7 +711,7 @@ export async function startLibraryV2EditionRetag(
     apiClient.post(`library/v2/albums/${albumId}/edition-retag`, {
       json: { release_token: plan.release_token, tokens: plan.files.map((f) => f.token) },
     }),
-    'Could not start the retag',
+    i18nT('library.api.startRetagFailed', { defaultValue: 'Could not start the retag' }),
   );
   return payload.job_id;
 }
@@ -685,7 +720,7 @@ export async function startLibraryV2EditionRetag(
 export async function undoLibraryV2EditionRetag(batchId: string): Promise<void> {
   await lib2Json(
     apiClient.post('repair/tag-fills/undo-run', { json: { run: batchId } }),
-    'Could not undo the retag',
+    i18nT('library.api.undoRetagFailed', { defaultValue: 'Could not undo the retag' }),
   );
 }
 
@@ -697,7 +732,10 @@ export async function clearLibraryV2EntityMatch(input: {
   service: string;
   watchlist_row_id?: number;
 }): Promise<void> {
-  if (input.library_v2_entity_id == null) throw new Error('No matchable entity id');
+  if (input.library_v2_entity_id == null)
+    throw new Error(
+      i18nT('library.api.noMatchableEntityId', { defaultValue: 'No matchable entity id' }),
+    );
   await lib2Json(
     apiClient.delete(
       `library/v2/${input.entity_type}s/${input.library_v2_entity_id}/manual-match`,
@@ -708,7 +746,7 @@ export async function clearLibraryV2EntityMatch(input: {
         },
       },
     ),
-    'Clear match failed',
+    i18nT('library.api.clearMatchFailed', { defaultValue: 'Clear match failed' }),
   );
 }
 
@@ -746,7 +784,7 @@ export async function searchLibraryV2MatchService(input: {
 }): Promise<LibraryV2MatchSearchResult[]> {
   const payload = await lib2Json<Ok & { results: LibraryV2MatchSearchResult[] }>(
     apiClient.post('library/search-service', { json: input }),
-    'Provider search failed',
+    i18nT('library.api.providerSearchFailed', { defaultValue: 'Provider search failed' }),
   );
   return payload.results ?? [];
 }
@@ -760,7 +798,7 @@ export async function fetchLibraryV2MatchArtistReleases(input: {
 }): Promise<LibraryV2MatchReleasePreview> {
   const payload = await lib2Json<Ok & { supported?: boolean; albums?: LibraryV2MatchRelease[] }>(
     apiClient.post('library/match-artist-releases', { json: input }),
-    'Release preview failed',
+    i18nT('library.api.releasePreviewFailed', { defaultValue: 'Release preview failed' }),
   );
   return { supported: payload.supported !== false, albums: payload.albums ?? [] };
 }
@@ -783,7 +821,7 @@ export async function fetchLibraryV2TrackSourceInfo(
 ): Promise<LibraryV2TrackSourceInfo> {
   const payload = await lib2Json<SourceInfoResponse>(
     apiClient.get(`library/v2/tracks/${trackId}/source-info`, fileSearch(fileId)),
-    'Failed to load source info',
+    i18nT('library.api.loadSourceInfoFailed', { defaultValue: 'Failed to load source info' }),
   );
   return { downloads: payload.downloads ?? [], manual_skips: payload.manual_skips ?? [] };
 }
@@ -799,7 +837,7 @@ export async function blacklistLibraryV2Source(input: {
     apiClient.post('library/blacklist', {
       json: { reason: 'user_rejected', track_artist: '', ...input },
     }),
-    'Failed to blacklist source',
+    i18nT('library.api.blacklistSourceFailed', { defaultValue: 'Failed to blacklist source' }),
   );
 }
 
@@ -819,7 +857,13 @@ export async function startLibraryV2DiscographyRefresh(artistId: number): Promis
       throwHttpErrors: false,
     }),
   );
-  if (!payload.job_id) throw new Error(payload.error || 'Discography refresh failed');
+  if (!payload.job_id)
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.discographyRefreshFailed', {
+          defaultValue: 'Discography refresh failed',
+        }),
+    );
   return payload.job_id;
 }
 
@@ -859,7 +903,7 @@ export async function resolveLibraryV2DiscoveryArtist(input: {
     apiClient.get('library/v2/discovery/artist', {
       searchParams: { source: input.source, provider_id: input.providerId, name: input.name },
     }),
-    'Artist lookup failed',
+    i18nT('library.api.artistLookupFailed', { defaultValue: 'Artist lookup failed' }),
   );
   return payload.artist_id;
 }
@@ -893,7 +937,7 @@ export async function resolveLibraryV2DiscoveryArtistOwnership(input: {
         ...(input.albumProviderId ? { album_provider_id: input.albumProviderId } : {}),
       },
     }),
-    'Artist lookup failed',
+    i18nT('library.api.artistLookupFailed', { defaultValue: 'Artist lookup failed' }),
   );
   return {
     artistId: payload.artist_id,
@@ -931,7 +975,9 @@ export async function monitorLibraryV2DiscoveryAlbum(input: {
         track_count: input.trackCount ?? null,
       },
     }),
-    'Could not add this release to your Wishlist',
+    i18nT('library.api.addReleaseToWishlistFailed', {
+      defaultValue: 'Could not add this release to your Wishlist',
+    }),
   );
   return { artistId: payload.artist_id, albumId: payload.album_id };
 }
@@ -1002,7 +1048,9 @@ export async function monitorLibraryV2DiscoveryTrack(input: {
         monitored: true,
       },
     }),
-    'Could not add this track to your Wishlist',
+    i18nT('library.api.addTrackToWishlistFailed', {
+      defaultValue: 'Could not add this track to your Wishlist',
+    }),
   );
   return payload.track_id;
 }
@@ -1139,9 +1187,14 @@ export async function bulkMonitorLibraryV2Releases(
     apiClient.post(`library/v2/artists/${artistId}/releases/monitor`, {
       json: { scope, monitored, ...(albumIds ? { album_ids: albumIds } : {}) },
     }),
-    'Could not update your Wishlist',
+    i18nT('library.api.updateWishlistFailed', { defaultValue: 'Could not update your Wishlist' }),
   );
-  if (!payload.job_id) throw new Error('The Wishlist update did not start');
+  if (!payload.job_id)
+    throw new Error(
+      i18nT('library.api.wishlistUpdateNotStarted', {
+        defaultValue: 'The Wishlist update did not start',
+      }),
+    );
   return payload.job_id;
 }
 
@@ -1175,7 +1228,12 @@ export async function fetchLibraryV2ArtistSettings(
     artist_stats?: LibraryV2ArtistStats | null;
   }>(apiClient.get(`library/v2/artists/${artistId}/settings`));
   if (!payload.success || !payload.settings) {
-    throw new Error(payload.error || 'Artist settings could not be loaded');
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.artistSettingsLoadFailed', {
+          defaultValue: 'Artist settings could not be loaded',
+        }),
+    );
   }
   return {
     settings: payload.settings,
@@ -1205,7 +1263,9 @@ export interface LibraryV2ArtistNaming {
 export async function fetchLibraryV2ArtistNaming(artistId: number): Promise<LibraryV2ArtistNaming> {
   const payload = await lib2Json<Ok & Partial<LibraryV2ArtistNaming>>(
     apiClient.get(`library/v2/artists/${artistId}/naming`),
-    'The artist name could not be loaded',
+    i18nT('library.api.artistNameLoadFailed', {
+      defaultValue: 'The artist name could not be loaded',
+    }),
   );
   return {
     artist_id: payload.artist_id ?? artistId,
@@ -1269,7 +1329,12 @@ export async function updateLibraryV2ArtistSettings(
     }),
   );
   if (!payload.success || !payload.settings) {
-    throw new Error(payload.error || 'Artist settings could not be saved');
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.artistSettingsSaveFailed', {
+          defaultValue: 'Artist settings could not be saved',
+        }),
+    );
   }
   return {
     settings: payload.settings,
@@ -1314,7 +1379,7 @@ export async function getLibraryV2OverrideWriteJob(
 ): Promise<LibraryV2OverrideWriteJob> {
   const payload = await lib2Json<Ok & { job: LibraryV2OverrideWriteJob }>(
     apiClient.get(`library/v2/metadata-overrides/write-jobs/${encodeURIComponent(jobId)}`),
-    'Could not check tag write job',
+    i18nT('library.api.checkTagWriteJobFailed', { defaultValue: 'Could not check tag write job' }),
   );
   return payload.job;
 }
@@ -1337,7 +1402,7 @@ export async function updateLibraryV2MetadataOverrides(
     apiClient.patch(`library/v2/metadata-overrides/${entity}/${entityId}`, {
       json: body,
     }),
-    'Edit failed',
+    i18nT('library.api.editFailed', { defaultValue: 'Edit failed' }),
   );
   const jobId = payload.write_job?.job_id;
   if (jobId && options?.onWriteJob) {
@@ -1357,15 +1422,28 @@ export async function processWishlist(): Promise<string> {
     error?: string | { message?: string } | null;
   }>(apiClient.post('wishlist/process', { json: {} }));
   const error = typeof payload.error === 'string' ? payload.error : payload.error?.message;
-  if (!payload.success) throw new Error(error || 'Wishlist processing failed to start');
-  return payload.message ?? payload.data?.message ?? 'Wishlist processing started';
+  if (!payload.success)
+    throw new Error(
+      error ||
+        i18nT('library.api.wishlistProcessStartFailed', {
+          defaultValue: 'Wishlist processing failed to start',
+        }),
+    );
+  return (
+    payload.message ??
+    payload.data?.message ??
+    i18nT('library.api.wishlistProcessStarted', { defaultValue: 'Wishlist processing started' })
+  );
 }
 
 export async function deleteLibraryV2Entity(
   entity: 'artists' | 'albums',
   id: number,
 ): Promise<void> {
-  await lib2Json(apiClient.delete(`library/v2/${entity}/${id}`), 'Delete failed');
+  await lib2Json(
+    apiClient.delete(`library/v2/${entity}/${id}`),
+    i18nT('library.api.deleteFailed', { defaultValue: 'Delete failed' }),
+  );
 }
 
 /** #2333: what deleting the files of several artists would do. */
@@ -1390,7 +1468,7 @@ export async function previewLibraryV2BulkFileDelete(
 ): Promise<LibraryV2BulkFileDeletePreview> {
   return lib2Json<Ok & LibraryV2BulkFileDeletePreview>(
     apiClient.post('library/v2/artists/delete-files/preview', { json: { ids } }),
-    'Delete preview failed',
+    i18nT('library.api.deletePreviewFailed', { defaultValue: 'Delete preview failed' }),
   );
 }
 
@@ -1408,7 +1486,7 @@ export async function deleteLibraryV2ArtistsWithFiles(
 ): Promise<LibraryV2BulkFileDeleteResult> {
   return lib2Json<Ok & LibraryV2BulkFileDeleteResult>(
     apiClient.post('library/v2/artists/delete-files', { json: { ids } }),
-    'Delete failed',
+    i18nT('library.api.deleteFailed', { defaultValue: 'Delete failed' }),
   );
 }
 
@@ -1430,7 +1508,7 @@ export async function fetchLibraryV2ArtistDeletePreview(
 ): Promise<LibraryV2ArtistDeletePreview> {
   return lib2Json<Ok & LibraryV2ArtistDeletePreview>(
     apiClient.get(`library/v2/artists/${id}/delete-preview`),
-    'Delete preview failed',
+    i18nT('library.api.deletePreviewFailed', { defaultValue: 'Delete preview failed' }),
   );
 }
 
@@ -1502,7 +1580,12 @@ export async function removeLibraryV2FileRecords(
     }),
   );
   if (!payload.success || !payload.operation) {
-    throw new Error(payload.error || 'File records could not be removed');
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.removeFileRecordsFailed', {
+          defaultValue: 'File records could not be removed',
+        }),
+    );
   }
   return payload.operation;
 }
@@ -1517,7 +1600,7 @@ export async function fetchLibraryV2FileDeletePreview(
     : undefined;
   return lib2Json<Ok & LibraryV2FileDeletePreview>(
     apiClient.get(`library/v2/${entity}/${id}/file-delete-preview`, { searchParams }),
-    'File delete preview failed',
+    i18nT('library.api.fileDeletePreviewFailed', { defaultValue: 'File delete preview failed' }),
   );
 }
 
@@ -1542,7 +1625,10 @@ export async function deleteLibraryV2Files(
     }),
   );
   if (!payload.success || !payload.operation) {
-    throw new Error(payload.error || 'Physical file deletion failed');
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.deleteFilesFailed', { defaultValue: 'Physical file deletion failed' }),
+    );
   }
   return payload.operation;
 }
@@ -1614,7 +1700,7 @@ export async function fetchLibraryV2ArtistTrackFiles(
     Ok & { files?: LibraryV2ArtistTrackFile[]; pagination?: LibraryV2Pagination }
   >(
     apiClient.get(`library/v2/artists/${artistId}/track-files`, { searchParams: params }),
-    'Track files failed',
+    i18nT('library.api.trackFilesFailed', { defaultValue: 'Track files failed' }),
   );
   return {
     files: payload.files ?? [],
@@ -1641,7 +1727,7 @@ export async function fetchLibraryV2ArtistPlaybackFiles(
     Ok & { files?: LibraryV2ArtistPlaybackFile[]; pagination?: LibraryV2Pagination }
   >(
     apiClient.get(`library/v2/artists/${artistId}/play-queue`, { searchParams: params }),
-    'Play queue failed',
+    i18nT('library.api.playQueueFailed', { defaultValue: 'Play queue failed' }),
   );
   return {
     files: payload.files ?? [],
@@ -1661,7 +1747,7 @@ export async function fetchLibraryV2ArtistPlaybackFiles(
 export async function fetchLibraryV2TrackVersions(trackId: number): Promise<LibraryV2Track[]> {
   const payload = await lib2Json<Ok & { versions?: LibraryV2Track[] }>(
     apiClient.get(`library/v2/tracks/${trackId}/versions`),
-    'Failed to load versions',
+    i18nT('library.api.loadVersionsFailed', { defaultValue: 'Failed to load versions' }),
   );
   return payload.versions ?? [];
 }
@@ -1669,7 +1755,9 @@ export async function fetchLibraryV2TrackVersions(trackId: number): Promise<Libr
 export async function setLibraryV2PrimaryTrackFile(trackId: number, fileId: number): Promise<void> {
   await lib2Json(
     apiClient.post(`library/v2/tracks/${trackId}/files/${fileId}/primary`),
-    'Primary file could not be changed',
+    i18nT('library.api.changePrimaryFileFailed', {
+      defaultValue: 'Primary file could not be changed',
+    }),
   );
 }
 
@@ -1713,7 +1801,7 @@ export interface LibraryV2HistoryEntry {
 export async function undoLibraryV2TitleHeal(healId: number): Promise<void> {
   await lib2Json(
     apiClient.post(`library/v2/title-heals/${healId}/undo`),
-    'Could not undo the title change',
+    i18nT('library.api.undoTitleChangeFailed', { defaultValue: 'Could not undo the title change' }),
   );
 }
 
@@ -1723,7 +1811,7 @@ export async function fetchLibraryV2ArtistHistory(
 ): Promise<LibraryV2HistoryEntry[]> {
   const payload = await lib2Json<Ok & { history?: LibraryV2HistoryEntry[] }>(
     apiClient.get(`library/v2/artists/${artistId}/history`, { searchParams: { limit } }),
-    'History failed',
+    i18nT('library.api.historyFailed', { defaultValue: 'History failed' }),
   );
   return payload.history ?? [];
 }
@@ -1735,7 +1823,7 @@ export async function fetchLibraryV2TrackHistory(
 ): Promise<LibraryV2HistoryEntry[]> {
   const payload = await lib2Json<Ok & { history?: LibraryV2HistoryEntry[] }>(
     apiClient.get(`library/v2/tracks/${trackId}/history`),
-    'History failed',
+    i18nT('library.api.historyFailed', { defaultValue: 'History failed' }),
   );
   return payload.history ?? [];
 }
@@ -1748,7 +1836,7 @@ export async function fetchLibraryV2AlbumHistory(
 ): Promise<LibraryV2HistoryEntry[]> {
   const payload = await lib2Json<Ok & { history?: LibraryV2HistoryEntry[] }>(
     apiClient.get(`library/v2/albums/${albumId}/history`, { searchParams: { limit } }),
-    'History failed',
+    i18nT('library.api.historyFailed', { defaultValue: 'History failed' }),
   );
   return payload.history ?? [];
 }
@@ -1824,7 +1912,7 @@ export async function fetchLibraryV2TagPreview(
       `library/v2/${entity}/${id}/tag-preview?${new URLSearchParams({ depth, ...policy })}`,
       { timeout: 120_000 },
     ),
-    'Tag preview failed',
+    i18nT('library.api.tagPreviewFailed', { defaultValue: 'Tag preview failed' }),
   );
   return {
     tracks: payload.tracks ?? [],
@@ -1856,9 +1944,12 @@ export async function writeLibraryV2Tags(
         ...(overwriteManual.length ? { overwrite_manual: overwriteManual } : {}),
       },
     }),
-    'Write tags failed',
+    i18nT('library.api.writeTagsFailed', { defaultValue: 'Write tags failed' }),
   );
-  if (!payload.job_id) throw new Error('Tag writer did not return a job id');
+  if (!payload.job_id)
+    throw new Error(
+      i18nT('library.api.tagWriterNoJobId', { defaultValue: 'Tag writer did not return a job id' }),
+    );
   return payload.job_id;
 }
 
@@ -1868,9 +1959,14 @@ export async function writeLibraryV2Tags(
 export async function fillLibraryV2TagGaps(trackId: number): Promise<string> {
   const payload = await lib2Json<Ok & { job_id?: string }>(
     apiClient.post(`library/v2/tracks/${trackId}/fill-tag-gaps`, { json: {} }),
-    'Fill tag gaps failed',
+    i18nT('library.api.fillTagGapsFailed', { defaultValue: 'Fill tag gaps failed' }),
   );
-  if (!payload.job_id) throw new Error('Fill tag gaps did not return a job id');
+  if (!payload.job_id)
+    throw new Error(
+      i18nT('library.api.fillTagGapsNoJobId', {
+        defaultValue: 'Fill tag gaps did not return a job id',
+      }),
+    );
   return payload.job_id;
 }
 
@@ -1907,7 +2003,7 @@ export async function moveLibraryV2TrackFile(
     apiClient.post(`library/v2/tracks/${fromTrackId}/move-file`, {
       json: { to_track_id: toTrackId },
     }),
-    'Move failed',
+    i18nT('library.api.moveFailed', { defaultValue: 'Move failed' }),
   );
 }
 
@@ -1918,7 +2014,7 @@ export async function unlinkLibraryV2Duplicate(trackId: number): Promise<void> {
     apiClient.post(`library/v2/tracks/${trackId}/canonical`, {
       json: { canonical_track_id: null },
     }),
-    'Unlink failed',
+    i18nT('library.api.unlinkFailed', { defaultValue: 'Unlink failed' }),
   );
 }
 
@@ -1927,7 +2023,7 @@ export async function fetchLibraryV2Duplicates(
 ): Promise<LibraryV2DuplicatePair[]> {
   const payload = await lib2Json<Ok & { pairs?: LibraryV2DuplicatePair[] }>(
     apiClient.get(`library/v2/artists/${artistId}/duplicates`),
-    'Duplicates failed',
+    i18nT('library.api.duplicatesFailed', { defaultValue: 'Duplicates failed' }),
   );
   return payload.pairs ?? [];
 }
@@ -1954,9 +2050,12 @@ export async function runRepairJob(
 export async function reconcileUnmappedArtists(): Promise<string> {
   const payload = await lib2Json<Ok & { job_id?: string }>(
     apiClient.post('library/v2/maintenance/reconcile-unmapped-artists', { json: {} }),
-    'Reconcile failed',
+    i18nT('library.api.reconcileFailed', { defaultValue: 'Reconcile failed' }),
   );
-  if (!payload.job_id) throw new Error('Reconcile did not return a job id');
+  if (!payload.job_id)
+    throw new Error(
+      i18nT('library.api.reconcileNoJobId', { defaultValue: 'Reconcile did not return a job id' }),
+    );
   return payload.job_id;
 }
 
@@ -1968,9 +2067,12 @@ export async function reconcileUnmappedArtists(): Promise<string> {
 export async function reconcileWishlist(): Promise<string> {
   const payload = await lib2Json<Ok & { job_id?: string }>(
     apiClient.post('library/v2/maintenance/reconcile-wishlist', { json: {} }),
-    'Reconcile failed',
+    i18nT('library.api.reconcileFailed', { defaultValue: 'Reconcile failed' }),
   );
-  if (!payload.job_id) throw new Error('Reconcile did not return a job id');
+  if (!payload.job_id)
+    throw new Error(
+      i18nT('library.api.reconcileNoJobId', { defaultValue: 'Reconcile did not return a job id' }),
+    );
   return payload.job_id;
 }
 
@@ -1981,7 +2083,11 @@ export async function startLibraryV2UpgradeScan(): Promise<string> {
   const payload = await readJson<{ success: boolean; job_id?: string; error?: string }>(
     apiClient.post('library/v2/upgrade-scan', { json: {}, throwHttpErrors: false }),
   );
-  if (!payload.job_id) throw new Error(payload.error || 'Upgrade scan failed');
+  if (!payload.job_id)
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.upgradeScanFailed', { defaultValue: 'Upgrade scan failed' }),
+    );
   return payload.job_id;
 }
 
@@ -1990,7 +2096,11 @@ export async function startLibraryV2ArtistServerSync(id: number): Promise<string
   const payload = await readJson<{ success: boolean; job_id?: string; error?: string }>(
     apiClient.post(`library/v2/artists/${id}/sync`, { json: {}, throwHttpErrors: false }),
   );
-  if (!payload.job_id) throw new Error(payload.error || 'Media-server sync failed');
+  if (!payload.job_id)
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.mediaServerSyncFailed', { defaultValue: 'Media-server sync failed' }),
+    );
   return payload.job_id;
 }
 
@@ -2013,7 +2123,11 @@ export async function startLibraryV2ScopedSearch(
   // 409 means this exact scoped job is already running. The server returns
   // its job id so another tab/remount attaches to it instead of showing an
   // error while the real search continues.
-  if (!payload.job_id) throw new Error(payload.error || 'Search did not return a job id');
+  if (!payload.job_id)
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.searchNoJobId', { defaultValue: 'Search did not return a job id' }),
+    );
   return payload.job_id;
 }
 
@@ -2032,7 +2146,9 @@ export function libraryV2EnhanceQueryOptions(
         apiClient.get(`library/v2/${entity}/${id}/enhance`, {
           searchParams: targetProfileId != null ? { quality_profile_id: targetProfileId } : {},
         }),
-        'Failed to load quality upgrades',
+        i18nT('library.api.loadQualityUpgradesFailed', {
+          defaultValue: 'Failed to load quality upgrades',
+        }),
       ),
   });
 }
@@ -2055,7 +2171,11 @@ export async function startLibraryV2Enhance(
       throwHttpErrors: false,
     }),
   );
-  if (!payload.job_id) throw new Error(payload.error || 'Enhance did not return a job id');
+  if (!payload.job_id)
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.enhanceNoJobId', { defaultValue: 'Enhance did not return a job id' }),
+    );
   return payload.job_id;
 }
 
@@ -2095,9 +2215,14 @@ export function libraryV2QueueStatusQueryOptions(
 export async function startLibraryV2AlbumReplayGain(albumId: number): Promise<string> {
   const payload = await lib2Json<Ok & { job_id?: string }>(
     apiClient.post(`library/v2/albums/${albumId}/replaygain`, { json: {} }),
-    'ReplayGain analysis failed',
+    i18nT('library.api.replayGainAnalysisFailed', { defaultValue: 'ReplayGain analysis failed' }),
   );
-  if (!payload.job_id) throw new Error('ReplayGain did not return a job id');
+  if (!payload.job_id)
+    throw new Error(
+      i18nT('library.api.replayGainNoJobId', {
+        defaultValue: 'ReplayGain did not return a job id',
+      }),
+    );
   return payload.job_id;
 }
 
@@ -2106,7 +2231,7 @@ export async function startLibraryV2AlbumReplayGain(albumId: number): Promise<st
 export async function unwantLibraryV2AlbumMissing(albumId: number): Promise<number> {
   const payload = await lib2Json<Ok & { unwanted?: number }>(
     apiClient.post(`library/v2/albums/${albumId}/unwant-missing`, { json: {} }),
-    "Couldn't change what's wanted",
+    i18nT('library.api.changeWantedFailed', { defaultValue: "Couldn't change what's wanted" }),
   );
   return payload.unwanted ?? 0;
 }
@@ -2116,7 +2241,7 @@ export async function unwantLibraryV2AlbumMissing(albumId: number): Promise<numb
 export async function analyzeLibraryV2TrackReplayGain(trackId: number): Promise<number | null> {
   const payload = await lib2Json<Ok & { track_gain_db?: number | null }>(
     apiClient.post(`library/v2/tracks/${trackId}/replaygain`, { json: {} }),
-    'ReplayGain analysis failed',
+    i18nT('library.api.replayGainAnalysisFailed', { defaultValue: 'ReplayGain analysis failed' }),
   );
   return payload.track_gain_db ?? null;
 }
@@ -2126,7 +2251,7 @@ export async function analyzeLibraryV2TrackReplayGain(trackId: number): Promise<
 export async function fetchLibraryV2TrackLyrics(trackId: number): Promise<void> {
   await lib2Json<Ok & { fetched?: boolean }>(
     apiClient.post(`library/v2/tracks/${trackId}/fetch-lyrics`, { json: {} }),
-    'Lyrics fetch failed',
+    i18nT('library.api.lyricsFetchFailed', { defaultValue: 'Lyrics fetch failed' }),
   );
 }
 
@@ -2149,7 +2274,7 @@ export async function generateLibraryV2TrackLyrics(
       json: options,
       timeout: 300_000,
     }),
-    'Whisper lyrics generation failed',
+    i18nT('library.api.whisperLyricsFailed', { defaultValue: 'Whisper lyrics generation failed' }),
   );
   return {
     synced: payload.synced,
@@ -2175,7 +2300,12 @@ export async function enrichLibraryV2Entity(
     error?: string;
     resynced: boolean;
   }>(apiClient.post(`library/v2/${entity}/${id}/enrich`, { json: { service } }));
-  if (!payload.success) throw new Error(payload.error || payload.message || 'Enrichment failed');
+  if (!payload.success)
+    throw new Error(
+      payload.error ||
+        payload.message ||
+        i18nT('library.api.enrichmentFailed', { defaultValue: 'Enrichment failed' }),
+    );
   return { message: payload.message, resynced: payload.resynced };
 }
 
@@ -2193,7 +2323,7 @@ export async function previewLibraryV2AlbumReorganize(
       json: {},
       timeout: 120_000,
     }),
-    'Reorganize preview failed',
+    i18nT('library.api.reorganizePreviewFailed', { defaultValue: 'Reorganize preview failed' }),
   );
 }
 
@@ -2230,7 +2360,7 @@ export async function fetchLibraryV2ArtistRenameCheck(
         signal,
         timeout: 60_000,
       }),
-      'Rename check failed',
+      i18nT('library.api.renameCheckFailed', { defaultValue: 'Rename check failed' }),
     );
     if (!page.enabled) return { enabled: false, albums: {}, tracks: [] };
     Object.assign(out.albums, page.albums);
@@ -2261,7 +2391,7 @@ export async function applyLibraryV2AlbumReorganize(
 ): Promise<{ queued: boolean; queueId?: string; reason?: string }> {
   const payload = await lib2Json<Ok & { queued?: boolean; queue_id?: string; reason?: string }>(
     apiClient.post(`library/v2/albums/${albumId}/reorganize`, { json: {} }),
-    'Reorganize failed',
+    i18nT('library.api.reorganizeFailed', { defaultValue: 'Reorganize failed' }),
   );
   return { queued: Boolean(payload.queued), queueId: payload.queue_id, reason: payload.reason };
 }
@@ -2278,7 +2408,7 @@ export async function applyLibraryV2ArtistReorganizeAll(
     apiClient.post(`library/v2/artists/${artistId}/reorganize-all`, {
       json: { source: options.source ?? null, mode: options.mode ?? 'api' },
     }),
-    'Reorganize-all failed',
+    i18nT('library.api.reorganizeAllFailed', { defaultValue: 'Reorganize-all failed' }),
   );
   return {
     enqueued: payload.enqueued ?? 0,
@@ -2329,7 +2459,12 @@ export async function fetchLibraryV2ReorganizeQueueSnapshot(): Promise<LibraryV2
       queued?: RawReorganizeQueueItem[];
       recent?: RawReorganizeQueueItem[];
     }
-  >(apiClient.get('library/reorganize/queue'), 'Failed to load the reorganize queue');
+  >(
+    apiClient.get('library/reorganize/queue'),
+    i18nT('library.api.loadReorganizeQueueFailed', {
+      defaultValue: 'Failed to load the reorganize queue',
+    }),
+  );
   return {
     active: payload.active ? normalizeReorganizeQueueItem(payload.active) : null,
     queued: (payload.queued ?? []).map(normalizeReorganizeQueueItem),
@@ -2354,7 +2489,9 @@ export async function fetchLibraryV2AlbumArtOptions(
       // after the client had already given up and blanked the picker.
       timeout: 20_000,
     }),
-    'Failed to load cover art options',
+    i18nT('library.api.loadCoverArtOptionsFailed', {
+      defaultValue: 'Failed to load cover art options',
+    }),
   );
   return payload.candidates;
 }
@@ -2390,7 +2527,10 @@ export async function applyLibraryV2AlbumArt(
     }),
   );
   if (!payload.success || !payload.image_url) {
-    throw new Error(payload.error || 'Failed to apply cover art');
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.applyCoverArtFailed', { defaultValue: 'Failed to apply cover art' }),
+    );
   }
   return { ...payload, image_url: payload.image_url };
 }
@@ -2400,7 +2540,7 @@ export async function applyLibraryV2AlbumArt(
 export async function releaseLibraryV2AlbumArt(albumId: number): Promise<void> {
   await lib2Json(
     apiClient.delete(`library/v2/albums/${albumId}/art`),
-    'Failed to release cover art',
+    i18nT('library.api.releaseCoverArtFailed', { defaultValue: 'Failed to release cover art' }),
   );
 }
 
@@ -2417,7 +2557,7 @@ export async function fetchLibraryV2ArtistArtOptions(
       // iss27-03: see the matching comment on fetchLibraryV2AlbumArtOptions.
       timeout: 20_000,
     }),
-    'Failed to load photo options',
+    i18nT('library.api.loadPhotoOptionsFailed', { defaultValue: 'Failed to load photo options' }),
   );
   return payload.candidates;
 }
@@ -2436,7 +2576,10 @@ export async function applyLibraryV2ArtistArt(
     }),
   );
   if (!payload.success || !payload.image_url) {
-    throw new Error(payload.error || 'Failed to apply photo');
+    throw new Error(
+      payload.error ||
+        i18nT('library.api.applyPhotoFailed', { defaultValue: 'Failed to apply photo' }),
+    );
   }
   return { ...payload, image_url: payload.image_url };
 }
@@ -2445,7 +2588,9 @@ export async function applyLibraryV2ArtistArt(
 export async function releaseLibraryV2ArtistArt(artistId: number): Promise<void> {
   await lib2Json(
     apiClient.delete(`library/v2/artists/${artistId}/art`),
-    'Failed to release artist photo',
+    i18nT('library.api.releaseArtistPhotoFailed', {
+      defaultValue: 'Failed to release artist photo',
+    }),
   );
 }
 
@@ -2459,7 +2604,10 @@ export async function fetchLibraryV2JobStatus(jobId?: string): Promise<LibraryV2
 
 export async function fetchLibraryV2Track(trackId: number): Promise<LibraryV2Track> {
   const payload = await readJson<TrackResponse>(apiClient.get(`library/v2/tracks/${trackId}`));
-  if (!payload.success || !payload.track) throw new Error(payload.error || 'Track not found');
+  if (!payload.success || !payload.track)
+    throw new Error(
+      payload.error || i18nT('library.api.trackNotFound', { defaultValue: 'Track not found' }),
+    );
   return payload.track;
 }
 
@@ -2492,7 +2640,9 @@ export async function startLibraryV2Import(reset = false, force = false): Promis
     apiClient.post('library/v2/import', { json: { reset, force } }),
   );
   if (!payload.success) {
-    const message = payload.error || 'Failed to start import';
+    const message =
+      payload.error ||
+      i18nT('library.api.startImportFailed', { defaultValue: 'Failed to start import' });
     if (payload.code === 'already_completed') {
       throw new LibraryV2ImportAlreadyCompletedError(message);
     }
@@ -2586,9 +2736,9 @@ const NO_SCOPES: LibraryScopes = {
   switchable: false,
   separated: false,
   current: 'shared',
-  currentName: 'Shared library',
+  currentName: i18nT('library.api.sharedLibrary', { defaultValue: 'Shared library' }),
   target: 'shared',
-  targetName: 'Shared library',
+  targetName: i18nT('library.api.sharedLibrary', { defaultValue: 'Shared library' }),
   options: [],
 };
 
@@ -2596,7 +2746,14 @@ async function fetchLibraryScopes(signal?: AbortSignal): Promise<LibraryScopes> 
   // with a signal the shared GET dedupe never replays an answer from before a switch
   const res = await fetch('/api/library/v2/scopes', { signal });
   // a server error is retried, not remembered as "one library"
-  if (res.status >= 500) throw new Error(`Library scopes failed (${res.status})`);
+  if (res.status >= 500) {
+    throw new Error(
+      i18nT('library.api.scopesFailed', {
+        defaultValue: 'Library scopes failed ({{status}})',
+        status: res.status,
+      }),
+    );
+  }
   if (!res.ok) return NO_SCOPES;
   const data = await res.json();
   const text = (value: unknown, fallback: string) =>
@@ -2605,9 +2762,15 @@ async function fetchLibraryScopes(signal?: AbortSignal): Promise<LibraryScopes> 
     switchable: data?.switchable === true,
     separated: data?.separated === true,
     current: text(data?.current, 'shared'),
-    currentName: text(data?.current_name, 'Shared library'),
+    currentName: text(
+      data?.current_name,
+      i18nT('library.api.sharedLibrary', { defaultValue: 'Shared library' }),
+    ),
     target: text(data?.target, 'shared'),
-    targetName: text(data?.target_name, 'Shared library'),
+    targetName: text(
+      data?.target_name,
+      i18nT('library.api.sharedLibrary', { defaultValue: 'Shared library' }),
+    ),
     options: Array.isArray(data?.options) ? data.options : [],
   };
 }
@@ -2812,7 +2975,7 @@ export async function fetchLibraryV2TrackFileTags(
 ): Promise<LibraryV2FileTags> {
   return lib2Json<FileTagsResponse>(
     apiClient.get(`library/v2/tracks/${trackId}/file-tags`, fileSearch(fileId)),
-    'Failed to read file tags',
+    i18nT('library.api.readFileTagsFailed', { defaultValue: 'Failed to read file tags' }),
   );
 }
 
@@ -2828,7 +2991,7 @@ export async function editTrackFileTag(
   if (overrideLock) payload.override_lock = true;
   await lib2Json(
     apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, { json: payload }),
-    'Failed to edit tag',
+    i18nT('library.api.editTagFailed', { defaultValue: 'Failed to edit tag' }),
   );
 }
 
@@ -2842,7 +3005,7 @@ export async function toggleTrackFileTagLock(
   if (fileId != null) payload.file_id = fileId;
   const res = await lib2Json<Ok & { locked_fields?: string[] }>(
     apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, { json: payload }),
-    'Failed to update tag lock',
+    i18nT('library.api.updateTagLockFailed', { defaultValue: 'Failed to update tag lock' }),
   );
   return res.locked_fields ?? [];
 }
@@ -2947,12 +3110,18 @@ export interface LibraryV2UnmatchedList {
 /** send a re-file the import turned down through the import again */
 export async function retryUnmatchedFiling(retryId: number): Promise<void> {
   const data = await readJson<Ok>(apiClient.post(`auto-import/retry/${retryId}`));
-  if (!data.success) throw new Error(data.error || 'Could not try again');
+  if (!data.success)
+    throw new Error(
+      data.error || i18nT('library.api.tryAgainFailed', { defaultValue: 'Could not try again' }),
+    );
 }
 
 /** wake the background matcher now */
 export async function nudgeUnmatchedMatcher(): Promise<void> {
-  await lib2Json(apiClient.post('library/v2/unmatched/match'), 'Could not start matching');
+  await lib2Json(
+    apiClient.post('library/v2/unmatched/match'),
+    i18nT('library.api.startMatchingFailed', { defaultValue: 'Could not start matching' }),
+  );
 }
 
 /** one release the file could be, ranked by what backs it */
@@ -2993,7 +3162,7 @@ export interface LibraryV2UnmatchedIdentify {
 export async function identifyUnmatchedTrack(fileId: number): Promise<LibraryV2UnmatchedIdentify> {
   const data = await lib2Json<Ok & LibraryV2UnmatchedIdentify>(
     apiClient.post(`library/v2/unmatched/${fileId}/identify`, { timeout: 90_000 }),
-    'Could not identify the file',
+    i18nT('library.api.identifyFileFailed', { defaultValue: 'Could not identify the file' }),
   );
   return data;
 }
@@ -3004,7 +3173,9 @@ export function libraryV2UnmatchedTracksQueryOptions() {
     queryFn: () =>
       lib2Json<Ok & LibraryV2UnmatchedList>(
         apiClient.get('library/v2/unmatched'),
-        'Could not load the unmatched tracks',
+        i18nT('library.api.loadUnmatchedFailed', {
+          defaultValue: 'Could not load the unmatched tracks',
+        }),
       ).then(
         (data): LibraryV2UnmatchedList => ({
           tracks: data.tracks,
@@ -3053,7 +3224,7 @@ type UiPreferencesPatch = {
 export async function fetchLibraryV2UiPreferences(): Promise<LibraryV2UiPreferences> {
   const payload = await lib2Json<UiPreferencesResponse>(
     apiClient.get('library/v2/ui-preferences'),
-    'Failed to load UI preferences',
+    i18nT('library.api.loadUiPreferencesFailed', { defaultValue: 'Failed to load UI preferences' }),
   );
   return payload.preferences;
 }
@@ -3065,7 +3236,9 @@ export async function updateLibraryV2UiPreferences(
 ): Promise<LibraryV2UiPreferences> {
   const payload = await lib2Json<UiPreferencesResponse>(
     apiClient.put('library/v2/ui-preferences', { json: patch }),
-    'Failed to update UI preferences',
+    i18nT('library.api.updateUiPreferencesFailed', {
+      defaultValue: 'Failed to update UI preferences',
+    }),
   );
   return payload.preferences;
 }
@@ -3110,13 +3283,16 @@ export interface LibraryV2MirrorStatus {
 export async function fetchLibraryV2MirrorStatus(): Promise<LibraryV2MirrorStatus> {
   const payload = await lib2Json<Ok & { pending?: number; failed?: number }>(
     apiClient.get('library/v2/mirror-status'),
-    'Failed to load mirror status',
+    i18nT('library.api.loadMirrorStatusFailed', { defaultValue: 'Failed to load mirror status' }),
   );
   return { pending: payload.pending ?? 0, failed: payload.failed ?? 0 };
 }
 
 export async function retryLibraryV2Mirror(): Promise<void> {
-  await lib2Json(apiClient.post('library/v2/mirror-retry', { json: {} }), 'Mirror retry failed');
+  await lib2Json(
+    apiClient.post('library/v2/mirror-retry', { json: {} }),
+    i18nT('library.api.mirrorRetryFailed', { defaultValue: 'Mirror retry failed' }),
+  );
 }
 
 export function libraryV2MirrorStatusQueryOptions() {
@@ -3446,15 +3622,24 @@ export async function startSourceDownload(
   }>(apiClient.post('download', { json, timeout: 30_000, throwHttpErrors: false }));
   if (payload.blocked) {
     const what = payload.blocked_name
-      ? `${payload.blocked_entity_type || 'This'} "${payload.blocked_name}"`
-      : 'This artist';
-    throw new Error(`${what} is blocklisted. Remove it from the blocklist to download.`);
+      ? `${payload.blocked_entity_type || i18nT('library.api.blockedEntityFallback', { defaultValue: 'This' })} "${payload.blocked_name}"`
+      : i18nT('library.api.thisArtist', { defaultValue: 'This artist' });
+    throw new Error(
+      i18nT('library.api.blocklisted', {
+        defaultValue: '{{what}} is blocklisted. Remove it from the blocklist to download.',
+        what,
+      }),
+    );
   }
   if (payload.error) throw new Error(payload.error);
   // A non-2xx with neither `blocked` nor `error` must still fail -- without
   // this, dropping throwHttpErrors turns every other server error into a
   // silent success.
-  if (payload.success === false) throw new Error(payload.message || 'Download was refused');
+  if (payload.success === false)
+    throw new Error(
+      payload.message ||
+        i18nT('library.api.downloadRefused', { defaultValue: 'Download was refused' }),
+    );
 }
 
 function taskCandidateFields(result: SourceSearchResult) {
@@ -3500,7 +3685,10 @@ export async function retryDownloadTaskCandidate(
     }),
   );
   if (payload.error) throw new Error(payload.error);
-  if (payload.success === false) throw new Error(payload.message || 'Retry was refused');
+  if (payload.success === false)
+    throw new Error(
+      payload.message || i18nT('library.api.retryRefused', { defaultValue: 'Retry was refused' }),
+    );
 }
 
 /** Grab a specific track result for a wishlist row (e.g. opened from Review ->
@@ -3527,7 +3715,11 @@ export async function grabWishlistCandidate(
     }),
   );
   if (payload.error) throw new Error(payload.error);
-  if (payload.success === false) throw new Error(payload.message || 'Download was refused');
+  if (payload.success === false)
+    throw new Error(
+      payload.message ||
+        i18nT('library.api.downloadRefused', { defaultValue: 'Download was refused' }),
+    );
 }
 
 const LINK_HOSTS =
@@ -3578,7 +3770,11 @@ export async function grabRequestPickCandidate(
     }),
   );
   if (payload.error) throw new Error(payload.error);
-  if (payload.success === false) throw new Error(payload.message || 'Download was refused');
+  if (payload.success === false)
+    throw new Error(
+      payload.message ||
+        i18nT('library.api.downloadRefused', { defaultValue: 'Download was refused' }),
+    );
 }
 
 /** Auto-grab: search and download the best result (for non-interactive "Search"). */
@@ -3651,7 +3847,7 @@ export function libraryV2OverviewQueryOptions(enabled = true) {
     queryFn: () =>
       lib2Json<LibraryV2Overview & Ok>(
         apiClient.get('library/v2/artists/overview'),
-        'Could not load the overview',
+        i18nT('library.api.loadOverviewFailed', { defaultValue: 'Could not load the overview' }),
       ),
     enabled,
     staleTime: 30_000,
@@ -3665,7 +3861,7 @@ export function libraryV2OverviewUpgradesQueryOptions(enabled = true) {
     queryFn: () =>
       lib2Json<{ upgrade_artists: number; upgrade_tracks: number } & Ok>(
         apiClient.get('library/v2/artists/overview', { searchParams: { part: 'upgrades' } }),
-        'Could not count upgrades',
+        i18nT('library.api.countUpgradesFailed', { defaultValue: 'Could not count upgrades' }),
       ),
     enabled,
     staleTime: 60_000,
@@ -3691,7 +3887,7 @@ export async function fetchLibraryV2Holiday(
 ): Promise<LibraryV2HolidayState> {
   return lib2Json<Ok & LibraryV2HolidayState>(
     apiClient.get(`library/v2/holiday/${entity}/${id}`),
-    'Could not read holiday music',
+    i18nT('library.api.readHolidayFailed', { defaultValue: 'Could not read holiday music' }),
   );
 }
 
@@ -3702,7 +3898,7 @@ export async function setLibraryV2Holiday(
 ): Promise<LibraryV2HolidayState> {
   return lib2Json<Ok & LibraryV2HolidayState>(
     apiClient.post(`library/v2/holiday/${entity}/${id}`, { json: { holiday } }),
-    'Could not save holiday music',
+    i18nT('library.api.saveHolidayFailed', { defaultValue: 'Could not save holiday music' }),
   );
 }
 
@@ -3727,7 +3923,13 @@ export async function revertArtToOriginal(
     restored?: number;
     server_updated?: boolean;
   }>(apiClient.post(`${kind}/${id}/art/revert`, { throwHttpErrors: false }));
-  if (!data.success) throw new Error(data.error || "Couldn't put the original back");
+  if (!data.success)
+    throw new Error(
+      data.error ||
+        i18nT('library.api.restoreOriginalFailed', {
+          defaultValue: "Couldn't put the original back",
+        }),
+    );
   return { restored: data.restored ?? 0, server_updated: Boolean(data.server_updated) };
 }
 
@@ -3768,7 +3970,7 @@ export async function undoLibraryV2TagBatch(batchId: string): Promise<{
     }
   >(
     apiClient.post(`library/v2/tag-history/batches/${encodeURIComponent(batchId)}/undo`),
-    'Failed to undo tag batch',
+    i18nT('library.api.undoTagBatchFailed', { defaultValue: 'Failed to undo tag batch' }),
   );
   return {
     batch_id: res.batch_id ?? batchId,

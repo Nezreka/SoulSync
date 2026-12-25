@@ -9,6 +9,7 @@ import {
   unlikeSongs,
   type UserPlaylistTrack,
 } from '@/features/playlists/user-playlists';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { LibrarySearch, LibrarySong } from '../-library-v2.songs';
 
@@ -113,6 +114,7 @@ function SongRow({
   onCompare,
   onDelete,
 }: RowProps) {
+  const { t } = useTranslation();
   const navigate = useNavigate({ from: '/library' });
   const artistId = Number(song.artist_id);
   const albumId = Number(song.album_id);
@@ -160,7 +162,11 @@ function SongRow({
       data-playing={nowPlaying.here || undefined}
       data-unowned={!playable || undefined}
       tabIndex={0}
-      aria-label={`${song.title} by ${song.artist_name}`}
+      aria-label={t('library.songs.rowAria', {
+        title: song.title,
+        artist: song.artist_name,
+        defaultValue: '{{title}} by {{artist}}',
+      })}
       onClick={(e: MouseEvent) => {
         if (!fromControl(e.target)) activate(e);
       }}
@@ -180,7 +186,10 @@ function SongRow({
           type="checkbox"
           className={styles.check}
           checked={selected}
-          aria-label={`Select ${song.title}`}
+          aria-label={t('library.songs.selectAria', {
+            title: song.title,
+            defaultValue: 'Select {{title}}',
+          })}
           onChange={() => undefined}
           onClick={(e) => {
             e.stopPropagation();
@@ -193,8 +202,15 @@ function SongRow({
         className={styles.art}
         onClick={onPlay}
         disabled={!playable}
-        aria-label={`Play ${song.title}`}
-        title={playable ? 'Play' : 'No file to play'}
+        aria-label={t('library.songs.playAria', {
+          title: song.title,
+          defaultValue: 'Play {{title}}',
+        })}
+        title={
+          playable
+            ? t('library.songs.play', { defaultValue: 'Play' })
+            : t('library.songs.noFileToPlay', { defaultValue: 'No file to play' })
+        }
       >
         <SongCover url={song.album_thumb_url} />
         {nowPlaying.here ? (
@@ -219,7 +235,9 @@ function SongRow({
               role="button"
               tabIndex={0}
               className={styles.copies}
-              title="Compare the copies of this song"
+              title={t('library.songs.compareCopiesTitle', {
+                defaultValue: 'Compare the copies of this song',
+              })}
               onClick={onCompare}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -229,7 +247,11 @@ function SongRow({
                 }
               }}
             >
-              {song.copies} copies
+              {t('library.songs.copiesCount', {
+                count: song.copies,
+                defaultValue_one: '{{count}} copy',
+                defaultValue_other: '{{count}} copies',
+              })}
             </span>
           ) : null}
         </div>
@@ -253,7 +275,7 @@ function SongRow({
             to="/library"
             search={(previous) => ({ ...previous, album: albumId })}
           >
-            {song.album_title || 'Unknown album'}
+            {song.album_title || t('library.songs.unknownAlbum', { defaultValue: 'Unknown album' })}
           </Link>
           {songMeta(song) ? (
             <>
@@ -272,11 +294,17 @@ function SongRow({
           className={`${styles.status}${song.wishlisted ? ` ${styles.statusWishlisted}` : ''}`}
           title={
             song.wishlisted
-              ? 'On your wishlist, not downloaded yet'
-              : 'In your library catalogue, not downloaded yet'
+              ? t('library.songs.wishlistedNote', {
+                  defaultValue: 'On your wishlist, not downloaded yet',
+                })
+              : t('library.songs.catalogueNote', {
+                  defaultValue: 'In your library catalogue, not downloaded yet',
+                })
           }
         >
-          {song.wishlisted ? 'Wishlisted' : 'Not downloaded'}
+          {song.wishlisted
+            ? t('library.songs.statusWishlisted', { defaultValue: 'Wishlisted' })
+            : t('library.songs.statusNotDownloaded', { defaultValue: 'Not downloaded' })}
         </span>
       ) : (
         <span />
@@ -288,8 +316,19 @@ function SongRow({
           className={styles.iconBtn}
           data-liked={liked || undefined}
           aria-pressed={liked}
-          aria-label={liked ? `Unlike ${song.title}` : `Like ${song.title}`}
-          title={liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+          aria-label={
+            liked
+              ? t('library.songs.unlikeAria', {
+                  title: song.title,
+                  defaultValue: 'Unlike {{title}}',
+                })
+              : t('library.songs.likeAria', { title: song.title, defaultValue: 'Like {{title}}' })
+          }
+          title={
+            liked
+              ? t('library.songs.likeRemove', { defaultValue: 'Remove from Liked Songs' })
+              : t('library.songs.likeSave', { defaultValue: 'Save to Liked Songs' })
+          }
           onClick={onLike}
         >
           <HeartIcon filled={liked} />
@@ -302,25 +341,38 @@ function SongRow({
               ? [
                   {
                     key: 'next',
-                    label: 'Play next',
+                    label: t('library.songs.playNext', { defaultValue: 'Play next' }),
                     onSelect: () => window.playNext?.(songQueueTrack(song)),
                   },
                   {
                     key: 'queue',
-                    label: 'Add to queue',
+                    label: t('library.songs.addToQueue', { defaultValue: 'Add to queue' }),
                     onSelect: () => window.addToQueue?.(songQueueTrack(song)),
                   },
                 ]
               : []),
             {
               key: 'album',
-              label: 'Open album',
+              label: t('library.songs.openAlbum', { defaultValue: 'Open album' }),
               onSelect: () =>
                 void navigate({ search: (previous) => ({ ...previous, album: albumId }) }),
             },
-            { key: 'artist', label: 'Open artist', onSelect: openArtist },
+            {
+              key: 'artist',
+              label: t('library.songs.openArtist', { defaultValue: 'Open artist' }),
+              onSelect: openArtist,
+            },
             ...(song.copies > 1
-              ? [{ key: 'copies', label: `Compare ${song.copies} copies`, onSelect: onCompare }]
+              ? [
+                  {
+                    key: 'copies',
+                    label: t('library.songs.compareCopiesMenu', {
+                      count: song.copies,
+                      defaultValue: 'Compare {{count}} copies',
+                    }),
+                    onSelect: onCompare,
+                  },
+                ]
               : []),
             ...(taste.offered
               ? [{ key: 'left-out', label: taste.label, onSelect: () => void taste.toggle() }]
@@ -329,9 +381,12 @@ function SongRow({
               ? [
                   {
                     key: 'delete',
-                    label: 'Delete…',
+                    label: t('library.songs.delete', { defaultValue: 'Delete…' }),
                     danger: true,
-                    title: 'Remove it from the library, and its file from disk if you choose',
+                    title: t('library.songs.deleteTitle', {
+                      defaultValue:
+                        'Remove it from the library, and its file from disk if you choose',
+                    }),
                     onSelect: onDelete,
                   },
                 ]
@@ -342,8 +397,11 @@ function SongRow({
               type="button"
               {...props}
               className={styles.iconBtn}
-              aria-label={`More for ${song.title}`}
-              title="More"
+              aria-label={t('library.songs.moreAria', {
+                title: song.title,
+                defaultValue: 'More for {{title}}',
+              })}
+              title={t('library.songs.more', { defaultValue: 'More' })}
             >
               ⋯
             </button>
@@ -373,13 +431,34 @@ async function deleteSongs(songs: LibrarySong[], choice: string): Promise<void> 
     const done = songs.length - failed;
     window.showToast?.(
       failed
-        ? `Deleted ${done} of ${songs.length} songs; ${failed} couldn't be`
-        : `Deleted ${done} songs${mode === 'delete_file' ? ', files too' : ''}`,
+        ? i18nT('library.songs.deletedSome', {
+            done,
+            total: songs.length,
+            failed,
+            defaultValue: "Deleted {{done}} of {{total}} songs; {{failed}} couldn't be",
+          })
+        : mode === 'delete_file'
+          ? i18nT('library.songs.deletedFiles', {
+              count: done,
+              defaultValue_one: 'Deleted {{count}} song, files too',
+              defaultValue_other: 'Deleted {{count}} songs, files too',
+            })
+          : i18nT('library.songs.deletedCount', {
+              count: done,
+              defaultValue_one: 'Deleted {{count}} song',
+              defaultValue_other: 'Deleted {{count}} songs',
+            }),
       failed ? 'warning' : 'success',
     );
   }
   if (songs.length === 1 && !last) {
-    window.showToast?.(`Couldn't delete ${songs[0].title}`, 'error');
+    window.showToast?.(
+      i18nT('library.songs.deleteOneFailed', {
+        title: songs[0].title,
+        defaultValue: "Couldn't delete {{title}}",
+      }),
+      'error',
+    );
   }
 }
 
@@ -406,11 +485,12 @@ export function LibrarySongList({
   isAdmin,
   onChanged,
   query = '',
-  context = 'Songs',
+  context = i18nT('library.songs.songsHeading', { defaultValue: 'Songs' }),
   stale = false,
   search,
   totalCount,
 }: LibrarySongListProps) {
+  const { t } = useTranslation();
   const nowPlaying = useNowPlaying();
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [knownById, setKnownById] = useState<ReadonlyMap<string, LibrarySong>>(() => new Map());
@@ -475,14 +555,24 @@ export function LibrarySongList({
       const all = [...found, ...picked.filter((s) => !have.has(String(s.id)))];
       if (selected.size > SELECTED_LIMIT) {
         window.showToast?.(
-          `${selected.size.toLocaleString()} songs selected, using the first ${SELECTED_LIMIT.toLocaleString()}`,
+          t('library.songs.selectedTooMany', {
+            selected: selected.size.toLocaleString(),
+            limit: SELECTED_LIMIT.toLocaleString(),
+            defaultValue: '{{selected}} songs selected, using the first {{limit}}',
+          }),
           'info',
         );
       }
       act(all.slice(0, SELECTED_LIMIT));
     } catch (error) {
       window.showToast?.(
-        `Couldn't load the selected songs: ${error instanceof Error ? error.message : 'unknown error'}`,
+        t('library.songs.selectedLoadFailed', {
+          message:
+            error instanceof Error
+              ? error.message
+              : t('library.songs.unknownError', { defaultValue: 'unknown error' }),
+          defaultValue: "Couldn't load the selected songs: {{message}}",
+        }),
         'error',
       );
     } finally {
@@ -544,13 +634,22 @@ export function LibrarySongList({
       setSelected(new Set(res.ids.map(String)));
       if (res.capped) {
         window.showToast?.(
-          `Selected first ${res.ids.length.toLocaleString()} matching songs`,
+          t('library.songs.selectedFirstMatching', {
+            formatted: res.ids.length.toLocaleString(),
+            defaultValue: 'Selected first {{formatted}} matching songs',
+          }),
           'info',
         );
       }
     } catch (error) {
       window.showToast?.(
-        `Couldn't select all matching songs: ${error instanceof Error ? error.message : 'unknown error'}`,
+        t('library.songs.selectAllFailed', {
+          message:
+            error instanceof Error
+              ? error.message
+              : t('library.songs.unknownError', { defaultValue: 'unknown error' }),
+          defaultValue: "Couldn't select all matching songs: {{message}}",
+        }),
         'error',
       );
     } finally {
@@ -567,7 +666,9 @@ export function LibrarySongList({
   };
 
   const setLiked = async (targets: LibrarySong[], like: boolean) => {
-    const tracks = targets.map(songPlaylistTrack).filter((t): t is UserPlaylistTrack => t !== null);
+    const tracks = targets
+      .map(songPlaylistTrack)
+      .filter((track): track is UserPlaylistTrack => track !== null);
     if (!tracks.length) return;
     setLikes((prev) => {
       const next = new Map(prev);
@@ -579,7 +680,17 @@ export function LibrarySongList({
       else await unlikeSongs(tracks);
       if (targets.length > 1) {
         window.showToast?.(
-          like ? `Liked ${targets.length} songs` : `Removed ${targets.length} from Liked Songs`,
+          like
+            ? t('library.songs.likedCount', {
+                count: targets.length,
+                defaultValue_one: 'Liked {{count}} song',
+                defaultValue_other: 'Liked {{count}} songs',
+              })
+            : t('library.songs.removedFromLiked', {
+                count: targets.length,
+                defaultValue_one: 'Removed {{count}} from Liked Songs',
+                defaultValue_other: 'Removed {{count}} from Liked Songs',
+              }),
           'success',
         );
       }
@@ -591,7 +702,13 @@ export function LibrarySongList({
         return next;
       });
       window.showToast?.(
-        `Couldn't update Liked Songs: ${error instanceof Error ? error.message : 'unknown error'}`,
+        t('library.songs.likedUpdateFailed', {
+          message:
+            error instanceof Error
+              ? error.message
+              : t('library.songs.unknownError', { defaultValue: 'unknown error' }),
+          defaultValue: "Couldn't update Liked Songs: {{message}}",
+        }),
         'error',
       );
     }
@@ -612,17 +729,52 @@ export function LibrarySongList({
         const n = res.deleted_count ?? ids.length;
         const extras: string[] = [];
         if (res.albums_removed)
-          extras.push(`${res.albums_removed} empty album${res.albums_removed === 1 ? '' : 's'}`);
+          extras.push(
+            t('library.songs.emptyAlbums', {
+              count: res.albums_removed,
+              defaultValue_one: '{{count}} empty album',
+              defaultValue_other: '{{count}} empty albums',
+            }),
+          );
         if (res.artists_removed)
-          extras.push(`${res.artists_removed} artist${res.artists_removed === 1 ? '' : 's'}`);
-        const suffix = extras.length ? ` (cleaned up ${extras.join(', ')})` : '';
+          extras.push(
+            t('library.songs.emptyArtists', {
+              count: res.artists_removed,
+              defaultValue_one: '{{count}} artist',
+              defaultValue_other: '{{count}} artists',
+            }),
+          );
+        const suffix = extras.length
+          ? t('library.songs.cleanedUpSuffix', {
+              extras: extras.join(', '),
+              defaultValue: ' (cleaned up {{extras}})',
+            })
+          : '';
         window.showToast?.(
-          `Deleted ${n} song${n === 1 ? '' : 's'}${deleteFiles ? ', files too' : ''}${suffix}`,
+          `${
+            deleteFiles
+              ? t('library.songs.deletedFiles', {
+                  count: n,
+                  defaultValue_one: 'Deleted {{count}} song, files too',
+                  defaultValue_other: 'Deleted {{count}} songs, files too',
+                })
+              : t('library.songs.deletedCount', {
+                  count: n,
+                  defaultValue_one: 'Deleted {{count}} song',
+                  defaultValue_other: 'Deleted {{count}} songs',
+                })
+          }${suffix}`,
           res.files_failed ? 'warning' : 'success',
         );
       } catch (error) {
         window.showToast?.(
-          `Couldn't delete songs: ${error instanceof Error ? error.message : 'unknown error'}`,
+          t('library.songs.deleteSongsFailed', {
+            message:
+              error instanceof Error
+                ? error.message
+                : t('library.songs.unknownError', { defaultValue: 'unknown error' }),
+            defaultValue: "Couldn't delete songs: {{message}}",
+          }),
           'error',
         );
       }
@@ -667,12 +819,23 @@ export function LibrarySongList({
       </ul>
 
       {selected.size > 0 ? (
-        <div className={styles.selectionBar} role="toolbar" aria-label="Selected songs">
+        <div
+          className={styles.selectionBar}
+          role="toolbar"
+          aria-label={t('library.songs.selectionAria', { defaultValue: 'Selected songs' })}
+        >
           <span className={styles.selectionCount}>
-            {gathering ? 'Loading songs…' : `${selected.size.toLocaleString()} selected`}
+            {gathering
+              ? t('library.songs.loadingSongs', { defaultValue: 'Loading songs…' })
+              : t('library.songs.selectedCount', {
+                  formatted: selected.size.toLocaleString(),
+                  defaultValue: '{{formatted}} selected',
+                })}
           </span>
           <button type="button" className={styles.barBtn} onClick={togglePage}>
-            {allOnPageSelected ? 'Deselect shown' : 'Select shown'}
+            {allOnPageSelected
+              ? t('library.songs.deselectShown', { defaultValue: 'Deselect shown' })
+              : t('library.songs.selectShown', { defaultValue: 'Select shown' })}
           </button>
           {search && totalCount && selected.size < totalCount ? (
             <button
@@ -681,7 +844,12 @@ export function LibrarySongList({
               disabled={selectingAll}
               onClick={() => void selectAllMatching()}
             >
-              {selectingAll ? 'Selecting…' : `Select all ${totalCount.toLocaleString()} matching`}
+              {selectingAll
+                ? t('library.songs.selecting', { defaultValue: 'Selecting…' })
+                : t('library.songs.selectAllMatching', {
+                    formatted: totalCount.toLocaleString(),
+                    defaultValue: 'Select all {{formatted}} matching',
+                  })}
             </button>
           ) : null}
           <button
@@ -694,7 +862,7 @@ export function LibrarySongList({
               )
             }
           >
-            ▶ Play
+            {t('library.songs.playSelected', { defaultValue: '▶ Play' })}
           </button>
           <button
             type="button"
@@ -706,7 +874,7 @@ export function LibrarySongList({
               )
             }
           >
-            Add to queue
+            {t('library.songs.addToQueue', { defaultValue: 'Add to queue' })}
           </button>
           <button
             type="button"
@@ -716,13 +884,15 @@ export function LibrarySongList({
               const button = e.currentTarget;
               void withPicked((list) =>
                 openAddToPlaylist(
-                  list.map(songPlaylistTrack).filter((t): t is UserPlaylistTrack => t !== null),
+                  list
+                    .map(songPlaylistTrack)
+                    .filter((track): track is UserPlaylistTrack => track !== null),
                   button,
                 ),
               );
             }}
           >
-            Add to playlist
+            {t('library.songs.addToPlaylist', { defaultValue: 'Add to playlist' })}
           </button>
           <button
             type="button"
@@ -730,7 +900,9 @@ export function LibrarySongList({
             disabled={gathering}
             onClick={() => void withPicked((list) => setLiked(list, !allLiked))}
           >
-            {allLiked ? 'Unlike' : '♥ Like'}
+            {allLiked
+              ? t('library.songs.unlike', { defaultValue: 'Unlike' })
+              : t('library.songs.like', { defaultValue: '♥ Like' })}
           </button>
           {isAdmin ? (
             <button
@@ -744,11 +916,11 @@ export function LibrarySongList({
                 )
               }
             >
-              Delete…
+              {t('library.songs.delete', { defaultValue: 'Delete…' })}
             </button>
           ) : null}
           <button type="button" className={styles.barClear} onClick={clear}>
-            Clear
+            {t('library.songs.clear', { defaultValue: 'Clear' })}
           </button>
         </div>
       ) : null}
@@ -757,15 +929,37 @@ export function LibrarySongList({
         <SmartDeleteDialog
           copy={
             deleting.single
-              ? { ...TRACK_DELETE_COPY, title: `Delete ${deleting.single.title}` }
+              ? {
+                  ...TRACK_DELETE_COPY,
+                  title: t('library.songs.deleteSongTitle', {
+                    title: deleting.single.title,
+                    defaultValue: 'Delete {{title}}',
+                  }),
+                }
               : {
                   ...TRACK_DELETE_COPY,
-                  title: `Delete ${deleting.ids.length.toLocaleString()} songs`,
-                  noun: `${deleting.ids.length.toLocaleString()} songs`,
-                  keepDesc: 'Remove their database entries only. Files stay on disk.',
-                  deleteTitle: 'Delete Files Too',
-                  deleteDesc:
-                    'Delete their audio files, clean up leftover artwork/lyrics, empty folders, and empty albums or artists.',
+                  title: t('library.songs.deleteSongsTitle', {
+                    count: deleting.ids.length,
+                    formatted: deleting.ids.length.toLocaleString(),
+                    defaultValue_one: 'Delete {{formatted}} song',
+                    defaultValue_other: 'Delete {{formatted}} songs',
+                  }),
+                  noun: t('library.songs.deleteSongsNoun', {
+                    count: deleting.ids.length,
+                    formatted: deleting.ids.length.toLocaleString(),
+                    defaultValue_one: '{{formatted}} song',
+                    defaultValue_other: '{{formatted}} songs',
+                  }),
+                  keepDesc: t('library.songs.deleteKeepDesc', {
+                    defaultValue: 'Remove their database entries only. Files stay on disk.',
+                  }),
+                  deleteTitle: t('library.songs.deleteFilesTitle', {
+                    defaultValue: 'Delete Files Too',
+                  }),
+                  deleteDesc: t('library.songs.deleteFilesDesc', {
+                    defaultValue:
+                      'Delete their audio files, clean up leftover artwork/lyrics, empty folders, and empty albums or artists.',
+                  }),
                 }
           }
           what={
@@ -836,6 +1030,7 @@ export function LibrarySongsStrip({
   isAdmin: boolean;
   onSeeAll: () => void;
 }) {
+  const { t } = useTranslation();
   const q = search.q.trim();
   const query = useQuery({
     ...songsStripQueryOptions(profileId, search),
@@ -855,12 +1050,18 @@ export function LibrarySongsStrip({
   }
   if (!songs.length) return null;
   return (
-    <section className={styles.strip} aria-label="Songs that match">
+    <section
+      className={styles.strip}
+      aria-label={t('library.songs.stripAria', { defaultValue: 'Songs that match' })}
+    >
       <header className={styles.stripHead}>
-        <h3>Songs</h3>
+        <h3>{t('library.songs.songsHeading', { defaultValue: 'Songs' })}</h3>
         {total > songs.length || capped ? (
           <button type="button" className={styles.seeAll} onClick={onSeeAll}>
-            See all {capped ? `${total.toLocaleString()}+` : total.toLocaleString()} songs →
+            {t('library.songs.seeAllSongs', {
+              formatted: capped ? `${total.toLocaleString()}+` : total.toLocaleString(),
+              defaultValue: 'See all {{formatted}} songs →',
+            })}
           </button>
         ) : null}
       </header>
@@ -868,7 +1069,10 @@ export function LibrarySongsStrip({
         songs={songs}
         isAdmin={isAdmin}
         query={q}
-        context={`Songs matching "${q}"`}
+        context={t('library.songs.contextSongsMatching', {
+          q,
+          defaultValue: 'Songs matching "{{q}}"',
+        })}
         stale={query.isPlaceholderData}
         onChanged={() => void query.refetch()}
       />

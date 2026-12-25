@@ -7,6 +7,7 @@ import { DialogFrame, DialogHeader } from '@/components/dialog';
 import { decisionLabel, decisionPill } from '@/features/downloads/decisions';
 import { msClock, overrideBlockedReason } from '@/features/downloads/inspector';
 import { canListen, listenToCandidate } from '@/features/downloads/inspector-listen';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type {
   LibraryV2QualityProfile,
@@ -293,6 +294,9 @@ const SOURCE_LABELS: Record<string, string> = {
 /** The download source (Soulseek / Usenet / HiFi / …) for the Source column. */
 function sourceLabel(r: SourceSearchResult): string {
   const source = (r.source ?? r.username ?? '').toLowerCase();
+  if (source === 'friend') {
+    return i18nT('library.search.sourceFriend', { defaultValue: "Friend's server" });
+  }
   return SOURCE_LABELS[source] ?? 'Soulseek';
 }
 
@@ -337,16 +341,35 @@ function peerCell(r: SourceSearchResult): string {
   const meta = effMeta(r);
   if (source === 'torrent') {
     if (meta.seeders == null) return '—';
+    const seeders = i18nT('library.search.seeders', {
+      count: meta.seeders,
+      defaultValue_one: '{{count}} seeder',
+      defaultValue_other: '{{count}} seeders',
+    });
     return meta.leechers != null
-      ? `${meta.seeders} seeders · ${meta.leechers} leechers`
-      : `${meta.seeders} seeders`;
+      ? `${seeders} · ${i18nT('library.search.leechers', {
+          count: meta.leechers,
+          defaultValue_one: '{{count}} leecher',
+          defaultValue_other: '{{count}} leechers',
+        })}`
+      : seeders;
   }
   if (source === 'usenet') return '—';
-  if (source !== 'soulseek' && SOURCE_LABELS[source]) return 'instant';
+  if (source !== 'soulseek' && SOURCE_LABELS[source])
+    return i18nT('library.search.instant', { defaultValue: 'instant' });
   // Soulseek peer: free slots + queue length.
-  const slots = r.free_upload_slots ?? 0;
+  const slots = i18nT('library.search.slots', {
+    count: r.free_upload_slots ?? 0,
+    defaultValue_one: '{{count}} slot',
+    defaultValue_other: '{{count}} slots',
+  });
   const queue = r.queue_length ?? 0;
-  return queue ? `${slots} slots · ${queue} queued` : `${slots} slots`;
+  return queue
+    ? `${slots} · ${i18nT('library.search.queued', {
+        defaultValue: '{{count}} queued',
+        count: queue,
+      })}`
+    : slots;
 }
 
 function grabsCell(r: SourceSearchResult): string {
@@ -407,17 +430,21 @@ function queueGrabStatus(entry: LibraryV2QueueStatusEntry): GrabLiveStatus {
 }
 
 function grabLabel(status?: GrabLiveStatus): string {
-  if (!status) return 'Download';
-  if (status.state === 'downloading') return `Downloading ${status.progress ?? 0}%`;
+  if (!status) return i18nT('common.action.download', { defaultValue: 'Download' });
+  if (status.state === 'downloading')
+    return i18nT('library.search.grabDownloading', {
+      defaultValue: 'Downloading {{percent}}%',
+      percent: status.progress ?? 0,
+    });
   return {
-    pending: 'Starting…',
-    searching: 'Searching…',
-    queued: 'Queued',
-    processing: 'Processing…',
-    verifying: 'Verifying…',
-    done: 'Imported ✓',
-    started: 'Started ✓',
-    error: 'Retry',
+    pending: i18nT('library.search.grabPending', { defaultValue: 'Starting…' }),
+    searching: i18nT('library.search.searching', { defaultValue: 'Searching…' }),
+    queued: i18nT('library.search.grabQueued', { defaultValue: 'Queued' }),
+    processing: i18nT('library.search.grabProcessing', { defaultValue: 'Processing…' }),
+    verifying: i18nT('library.search.grabVerifying', { defaultValue: 'Verifying…' }),
+    done: i18nT('library.search.grabImported', { defaultValue: 'Imported ✓' }),
+    started: i18nT('library.search.grabStarted', { defaultValue: 'Started ✓' }),
+    error: i18nT('common.action.retry', { defaultValue: 'Retry' }),
   }[status.state];
 }
 
@@ -453,7 +480,10 @@ function askToConfirm(options: {
   destructive?: boolean;
 }): Promise<boolean> {
   if (typeof window.showConfirmDialog === 'function') {
-    return window.showConfirmDialog({ cancelText: 'Cancel', ...options });
+    return window.showConfirmDialog({
+      cancelText: i18nT('common.action.cancel', { defaultValue: 'Cancel' }),
+      ...options,
+    });
   }
   return Promise.resolve(window.confirm(options.message));
 }
@@ -469,8 +499,9 @@ export function classifyGrabOutcome(
   const failure = fresh.find((e) => e.category === 'quarantined' || e.category === 'failed');
   if (failure) {
     const message = failure.detail
-      ? `${failure.title ?? 'Failed'}: ${failure.detail}`
-      : (failure.title ?? 'Download failed');
+      ? `${failure.title ?? i18nT('library.search.failed', { defaultValue: 'Failed' })}: ${failure.detail}`
+      : (failure.title ??
+        i18nT('library.search.downloadFailed', { defaultValue: 'Download failed' }));
     return { status: 'failed', message };
   }
   if (fresh.some((e) => e.category === 'imported')) return { status: 'imported' };
@@ -519,6 +550,7 @@ function ProfileBadge({
   result: SourceSearchResult;
   profile?: LibraryV2QualityProfile | null;
 }) {
+  const { t } = useTranslation();
   if (!profile || profile.ranked_targets.length === 0) return null;
   const rank = profileTargetRank(result, profile.ranked_targets);
   if (rank === null) return null; // source exposes no judgeable quality info
@@ -527,27 +559,42 @@ function ProfileBadge({
     return (
       <span
         className={styles.qBelow}
-        title={`Matches none of "${profile.name}"'s targets — the pipeline will likely reject or quarantine it`}
+        title={t('library.search.belowProfileTitle', {
+          defaultValue:
+            'Matches none of "{{profile}}"\'s targets — the pipeline will likely reject or quarantine it',
+          profile: profile.name,
+        })}
       >
-        below profile
+        {t('library.search.belowProfile', { defaultValue: 'below profile' })}
       </span>
     );
   }
   const cutoff = cutoffIndex(profile);
-  const label = targets[rank]?.label ?? `target #${rank + 1}`;
+  const label =
+    targets[rank]?.label ??
+    t('library.search.targetNumber', { defaultValue: 'target #{{number}}', number: rank + 1 });
   if (rank <= cutoff) {
     return (
-      <span className={styles.qMeets} title={`Matches "${label}" — satisfies the profile's cutoff`}>
-        meets cutoff
+      <span
+        className={styles.qMeets}
+        title={t('library.search.meetsCutoffTitle', {
+          defaultValue: 'Matches "{{label}}" — satisfies the profile\'s cutoff',
+          label,
+        })}
+      >
+        {t('library.search.meetsCutoff', { defaultValue: 'meets cutoff' })}
       </span>
     );
   }
   return (
     <span
       className={styles.qAcceptable}
-      title={`Matches "${label}" — acceptable, but below the upgrade cutoff`}
+      title={t('library.search.acceptableTitle', {
+        defaultValue: 'Matches "{{label}}" — acceptable, but below the upgrade cutoff',
+        label,
+      })}
     >
-      acceptable
+      {t('library.search.acceptable', { defaultValue: 'acceptable' })}
     </span>
   );
 }
@@ -592,6 +639,7 @@ export function InteractiveSearchModal({
   canWrite: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   // where a grab from this window lands, when libraries are separated (#1199)
   const { data: scopes } = useQuery(libraryScopesQueryOptions());
@@ -835,7 +883,11 @@ export function InteractiveSearchModal({
       setSourceFailures([]);
       setSourceProgress({});
       setLoading(false);
-      setError('Nothing to search for — this entity has no usable title.');
+      setError(
+        t('library.search.nothingToSearch', {
+          defaultValue: 'Nothing to search for — this entity has no usable title.',
+        }),
+      );
       return;
     }
     setShownCodes(new Set());
@@ -844,10 +896,22 @@ export function InteractiveSearchModal({
     // a pasted link is searched once, on the link's own source (the server picks it)
     const linkSearch = Boolean(typed && isPastedLink(typed.name));
     const targets = linkSearch
-      ? [{ name: '__current__', display_name: 'Link' }]
+      ? [
+          {
+            name: '__current__',
+            display_name: t('library.search.targetLink', { defaultValue: 'Link' }),
+          },
+        ]
       : sources.length > 0
         ? sources
-        : [{ name: '__current__', display_name: 'Current source' }];
+        : [
+            {
+              name: '__current__',
+              display_name: t('library.search.targetCurrentSource', {
+                defaultValue: 'Current source',
+              }),
+            },
+          ];
     setLoading(true);
     setError(null);
     setResults([]);
@@ -915,10 +979,10 @@ export function InteractiveSearchModal({
         } catch (caught) {
           const message =
             caught instanceof Error && caught.name === 'TimeoutError'
-              ? 'timed out'
+              ? t('library.search.sourceTimedOut', { defaultValue: 'timed out' })
               : caught instanceof Error
                 ? caught.message
-                : 'failed';
+                : t('library.search.sourceFailed', { defaultValue: 'failed' });
           failed.push({
             displayName: source.display_name,
             message,
@@ -941,7 +1005,12 @@ export function InteractiveSearchModal({
     if (runSequence !== runSequenceRef.current) return;
     setSourceFailures(failed);
     if (merged.length === 0 && failed.length > 0) {
-      setError(`Search failed for ${failed.map((failure) => failure.displayName).join(', ')}`);
+      setError(
+        t('library.search.searchFailedFor', {
+          defaultValue: 'Search failed for {{sources}}',
+          sources: failed.map((failure) => failure.displayName).join(', '),
+        }),
+      );
     }
     setLoading(false);
   }
@@ -974,12 +1043,23 @@ export function InteractiveSearchModal({
     if (r.decision?.accepted === false) {
       const why = `${filteredReason(r)}${r.decision.detail ? `: ${r.decision.detail}` : ''}`;
       const checks = acoustidCheck
-        ? 'AcoustID still checks the file after the download.'
-        : 'AcoustID is off for this window, so nothing will catch a wrong song.';
+        ? t('library.search.acoustidOnNote', {
+            defaultValue: 'AcoustID still checks the file after the download.',
+          })
+        : t('library.search.acoustidOffNote', {
+            defaultValue: 'AcoustID is off for this window, so nothing will catch a wrong song.',
+          });
       const confirmed = await askToConfirm({
-        title: 'Download a filtered result?',
-        message: `"${resultTitle(r)}" was filtered out (${why}). ${checks} Download it anyway?`,
-        confirmText: 'Download anyway',
+        title: t('library.search.confirmFilteredTitle', {
+          defaultValue: 'Download a filtered result?',
+        }),
+        message: t('library.search.confirmFilteredMessage', {
+          defaultValue: '"{{title}}" was filtered out ({{why}}). {{checks}} Download it anyway?',
+          title: resultTitle(r),
+          why,
+          checks,
+        }),
+        confirmText: t('library.search.confirmFilteredOk', { defaultValue: 'Download anyway' }),
         destructive: true,
       });
       if (!confirmed) return;
@@ -993,12 +1073,18 @@ export function InteractiveSearchModal({
       const belowProfile = rank === effectiveProfile.ranked_targets.length;
       if (belowProfile) {
         const confirmed = await askToConfirm({
-          title: 'Below the quality profile',
-          message:
-            `"${resultTitle(r)}" is below "${effectiveProfile.name}"'s quality profile. ` +
-            'Quality check is off, so this will force-download it anyway. This override ' +
-            'is recorded. Continue?',
-          confirmText: 'Force download',
+          title: t('library.search.confirmBelowProfileTitle', {
+            defaultValue: 'Below the quality profile',
+          }),
+          message: t('library.search.confirmBelowProfileMessage', {
+            defaultValue:
+              '"{{title}}" is below "{{profile}}"\'s quality profile. Quality check is off, so this will force-download it anyway. This override is recorded. Continue?',
+            title: resultTitle(r),
+            profile: effectiveProfile.name,
+          }),
+          confirmText: t('library.search.confirmBelowProfileOk', {
+            defaultValue: 'Force download',
+          }),
           destructive: true,
         });
         if (!confirmed) return;
@@ -1020,7 +1106,13 @@ export function InteractiveSearchModal({
           qualityCheck,
           skipAcoustid: !acoustidCheck,
         });
-        window.showToast?.(`Downloading ${resultTitle(r)}`, 'success');
+        window.showToast?.(
+          t('library.search.toastDownloading', {
+            defaultValue: 'Downloading {{title}}',
+            title: resultTitle(r),
+          }),
+          'success',
+        );
         onClose();
         return;
       }
@@ -1032,7 +1124,13 @@ export function InteractiveSearchModal({
           pickTyped,
         );
         onPicked?.();
-        window.showToast?.(`Downloading ${resultTitle(r)}`, 'success');
+        window.showToast?.(
+          t('library.search.toastDownloading', {
+            defaultValue: 'Downloading {{title}}',
+            title: resultTitle(r),
+          }),
+          'success',
+        );
         onClose();
         return;
       }
@@ -1044,7 +1142,13 @@ export function InteractiveSearchModal({
           pickTyped,
         );
         window.updateWishlistCount?.();
-        window.showToast?.(`Downloading ${resultTitle(r)}`, 'success');
+        window.showToast?.(
+          t('library.search.toastDownloading', {
+            defaultValue: 'Downloading {{title}}',
+            title: resultTitle(r),
+          }),
+          'success',
+        );
         onClose();
         return;
       }
@@ -1063,7 +1167,9 @@ export function InteractiveSearchModal({
       setGrabErrors((errors) => ({
         ...errors,
         [key]:
-          caught instanceof Error && caught.message.trim() ? caught.message : 'Download failed',
+          caught instanceof Error && caught.message.trim()
+            ? caught.message
+            : t('library.search.downloadFailed', { defaultValue: 'Download failed' }),
       }));
     }
   }
@@ -1132,8 +1238,8 @@ export function InteractiveSearchModal({
       className={`${styles.modal} ${styles.modalWide} ${styles.modalFramed}`}
     >
       <DialogHeader
-        title="Interactive Search"
-        closeLabel="Close interactive search"
+        title={t('library.search.title', { defaultValue: 'Interactive Search' })}
+        closeLabel={t('library.search.closeLabel', { defaultValue: 'Close interactive search' })}
         compact
         className={styles.dialogHead}
       >
@@ -1142,12 +1248,34 @@ export function InteractiveSearchModal({
           title={searchedQueries.length > 1 ? searchedQueries.join('\n') : undefined}
         >
           {searchTarget
-            ? `Searching for “${searchTarget.title ?? searchTarget.album ?? ''}” by ${searchTarget.artists.join(', ')}${
-                searchTarget.duration_ms ? ` · ${msClock(searchTarget.duration_ms)} long` : ''
-              }${searchedQueries.length > 1 ? ` · ${searchedQueries.length} searches` : ''}`
+            ? t('library.search.headerTarget', {
+                defaultValue: 'Searching for “{{title}}” by {{artists}}{{duration}}{{searches}}',
+                title: searchTarget.title ?? searchTarget.album ?? '',
+                artists: searchTarget.artists.join(', '),
+                duration: searchTarget.duration_ms
+                  ? t('library.search.headerDuration', {
+                      defaultValue: ' · {{duration}} long',
+                      duration: msClock(searchTarget.duration_ms),
+                    })
+                  : '',
+                searches:
+                  searchedQueries.length > 1
+                    ? t('library.search.headerSearches', {
+                        defaultValue: ' · {{count}} searches',
+                        count: searchedQueries.length,
+                      })
+                    : '',
+              })
             : searchedQueries.length > 0
-              ? `Searching for ${searchedQueries.map((q) => `“${q}”`).join(' and ')}`
-              : 'Search sources and compare results before downloading.'}
+              ? t('library.search.headerQueries', {
+                  defaultValue: 'Searching for {{queries}}',
+                  queries: searchedQueries
+                    .map((q) => `“${q}”`)
+                    .join(t('library.search.queryJoin', { defaultValue: ' and ' })),
+                })
+              : t('library.search.headerHint', {
+                  defaultValue: 'Search sources and compare results before downloading.',
+                })}
         </span>
       </DialogHeader>
       <div className={styles.searchModalBody}>
@@ -1160,7 +1288,7 @@ export function InteractiveSearchModal({
           editing ? (
             <form
               className={styles.searchEdit}
-              aria-label="Edit search"
+              aria-label={t('library.search.editSearch', { defaultValue: 'Edit search' })}
               onSubmit={(e) => {
                 e.preventDefault();
                 const name = draftName.trim();
@@ -1178,11 +1306,22 @@ export function InteractiveSearchModal({
             >
               <input
                 className={styles.searchInput}
-                aria-label={retypeOk ? 'Title, or a pasted link' : 'A pasted link'}
+                aria-label={
+                  retypeOk
+                    ? t('library.search.nameAriaRetype', {
+                        defaultValue: 'Title, or a pasted link',
+                      })
+                    : t('library.search.nameAriaLink', { defaultValue: 'A pasted link' })
+                }
                 placeholder={
                   retypeOk
-                    ? 'Title, or paste a Tidal / Qobuz / Deezer / SoundCloud link'
-                    : 'Paste a Tidal / Qobuz / Deezer / SoundCloud link to this song'
+                    ? t('library.search.namePlaceholderRetype', {
+                        defaultValue: 'Title, or paste a Tidal / Qobuz / Deezer / SoundCloud link',
+                      })
+                    : t('library.search.namePlaceholderLink', {
+                        defaultValue:
+                          'Paste a Tidal / Qobuz / Deezer / SoundCloud link to this song',
+                      })
                 }
                 value={draftName}
                 maxLength={300}
@@ -1191,8 +1330,12 @@ export function InteractiveSearchModal({
               {retypeOk ? (
                 <input
                   className={styles.searchInput}
-                  aria-label="Artist to search for"
-                  placeholder="Artist (blank searches the title alone)"
+                  aria-label={t('library.search.artistAria', {
+                    defaultValue: 'Artist to search for',
+                  })}
+                  placeholder={t('library.search.artistPlaceholder', {
+                    defaultValue: 'Artist (blank searches the title alone)',
+                  })}
                   value={draftArtist}
                   maxLength={300}
                   disabled={isPastedLink(draftName)}
@@ -1204,10 +1347,10 @@ export function InteractiveSearchModal({
                 className={styles.btnPrimary}
                 disabled={!draftName.trim() || (!retypeOk && !isPastedLink(draftName))}
               >
-                Search
+                {t('common.action.search', { defaultValue: 'Search' })}
               </button>
               <button type="button" className={styles.btnGhost} onClick={() => setEditing(false)}>
-                Cancel
+                {t('common.action.cancel', { defaultValue: 'Cancel' })}
               </button>
             </form>
           ) : (
@@ -1217,8 +1360,14 @@ export function InteractiveSearchModal({
                 className={styles.toolButton}
                 title={
                   retypeOk
-                    ? 'Search under another title or artist, or paste a link to the song'
-                    : 'Paste a link to this song on Tidal, Qobuz, Deezer or SoundCloud'
+                    ? t('library.search.editSearchTitleRetype', {
+                        defaultValue:
+                          'Search under another title or artist, or paste a link to the song',
+                      })
+                    : t('library.search.editSearchTitleLink', {
+                        defaultValue:
+                          'Paste a link to this song on Tidal, Qobuz, Deezer or SoundCloud',
+                      })
                 }
                 onClick={() => {
                   if (retypeOk) {
@@ -1233,18 +1382,28 @@ export function InteractiveSearchModal({
                   setEditing(true);
                 }}
               >
-                {retypeOk ? 'Edit search' : 'Paste a link'}
+                {retypeOk
+                  ? t('library.search.editSearch', { defaultValue: 'Edit search' })
+                  : t('library.search.pasteLink', { defaultValue: 'Paste a link' })}
               </button>
               {typed ? (
                 <button type="button" className={styles.toolButton} onClick={() => setTyped(null)}>
-                  Search for the original again
+                  {t('library.search.searchOriginalAgain', {
+                    defaultValue: 'Search for the original again',
+                  })}
                 </button>
               ) : null}
             </div>
           )
         ) : null}
         {allSources.length > 1 || extraSources.length > 0 ? (
-          <div className={styles.sourceChips} role="group" aria-label="Download sources">
+          <div
+            className={styles.sourceChips}
+            role="group"
+            aria-label={t('library.search.downloadSourcesLabel', {
+              defaultValue: 'Download sources',
+            })}
+          >
             <button
               type="button"
               className={styles.sourceChip}
@@ -1252,7 +1411,7 @@ export function InteractiveSearchModal({
               disabled={searchSourcesQuery.isLoading}
               onClick={() => setSelectedSources(new Set())}
             >
-              All sources
+              {t('library.search.allSources', { defaultValue: 'All sources' })}
             </button>
             {allSources.map((source) => (
               <button
@@ -1271,7 +1430,9 @@ export function InteractiveSearchModal({
                 type="button"
                 className={styles.sourceChip}
                 aria-pressed={includeExtra}
-                title="Sources that work without being part of your download setup"
+                title={t('library.search.sourcesExtraHint', {
+                  defaultValue: 'Sources that work without being part of your download setup',
+                })}
                 onClick={() => setIncludeExtra((on) => !on)}
               >
                 + {extraSources.map((source) => source.display_name).join(', ')}
@@ -1283,7 +1444,9 @@ export function InteractiveSearchModal({
         {progressItems.length > 0 ? (
           <div
             className={styles.sourceProgressGrid}
-            aria-label="Search client status"
+            aria-label={t('library.search.searchClientStatusLabel', {
+              defaultValue: 'Search client status',
+            })}
             aria-live="polite"
           >
             {progressItems.map(([name, item]) => (
@@ -1292,10 +1455,18 @@ export function InteractiveSearchModal({
                 <span className={styles.sourceProgressName}>{item.displayName}</span>
                 <span className={styles.sourceProgressState}>
                   {item.phase === 'searching'
-                    ? 'Searching…'
+                    ? t('library.search.searching', { defaultValue: 'Searching…' })
                     : item.phase === 'error'
-                      ? `Failed · ${item.message}`
-                      : `Finished · ${item.resultCount} result${item.resultCount === 1 ? '' : 's'} · ${((item.elapsedMs ?? 0) / 1000).toFixed(1)}s`}
+                      ? t('library.search.progressFailed', {
+                          defaultValue: 'Failed · {{message}}',
+                          message: item.message ?? '',
+                        })
+                      : t('library.search.progressFinished', {
+                          count: item.resultCount,
+                          defaultValue_one: 'Finished · {{count}} result · {{seconds}}s',
+                          defaultValue_other: 'Finished · {{count}} results · {{seconds}}s',
+                          seconds: ((item.elapsedMs ?? 0) / 1000).toFixed(1),
+                        })}
                 </span>
               </div>
             ))}
@@ -1311,7 +1482,7 @@ export function InteractiveSearchModal({
               onChange={(e) => setQualityCheck(e.target.checked)}
             />
             <span className={styles.toggleSwitch} aria-hidden="true" />
-            Quality check
+            {t('library.search.qualityCheck', { defaultValue: 'Quality check' })}
           </label>
           <label className={styles.toggleOption}>
             <input
@@ -1321,12 +1492,17 @@ export function InteractiveSearchModal({
               onChange={(e) => setAcoustidCheck(e.target.checked)}
             />
             <span className={styles.toggleSwitch} aria-hidden="true" />
-            AcoustID check
+            {t('library.search.acoustidCheck', { defaultValue: 'AcoustID check' })}
           </label>
           <span className={styles.optionHint}>
             {pickSkipsAcoustid
-              ? 'applied to grabs from this window; a file you pick here skips AcoustID unless you turn it on'
-              : 'applied to grabs from this window'}
+              ? t('library.search.optionHintPick', {
+                  defaultValue:
+                    'applied to grabs from this window; a file you pick here skips AcoustID unless you turn it on',
+                })
+              : t('library.search.optionHint', {
+                  defaultValue: 'applied to grabs from this window',
+                })}
           </span>
           {canFilterByCutoff ? (
             <label className={styles.toggleOption}>
@@ -1337,11 +1513,19 @@ export function InteractiveSearchModal({
                 onChange={(e) => setCutoffOnly(e.target.checked)}
               />
               <span className={styles.toggleSwitch} aria-hidden="true" />
-              Only show results meeting cutoff
+              {t('library.search.onlyMeetingCutoff', {
+                defaultValue: 'Only show results meeting cutoff',
+              })}
             </label>
           ) : null}
           {rejectionCounts.length > 0 ? (
-            <div className={styles.filteredChips} role="group" aria-label="Filtered results">
+            <div
+              className={styles.filteredChips}
+              role="group"
+              aria-label={t('library.search.filteredResultsLabel', {
+                defaultValue: 'Filtered results',
+              })}
+            >
               <button
                 type="button"
                 className={styles.sourceChip}
@@ -1355,7 +1539,10 @@ export function InteractiveSearchModal({
                   );
                 }}
               >
-                All filtered · {rejected.length}
+                {t('library.search.allFiltered', {
+                  defaultValue: 'All filtered · {{count}}',
+                  count: rejected.length,
+                })}
               </button>
               {rejectionCounts.map(([code, count]) => (
                 <button
@@ -1383,53 +1570,87 @@ export function InteractiveSearchModal({
         {!error && sourceFailures.length > 0 ? (
           <div className={styles.searchWarning} role="status">
             {sourceFailures.length === 1
-              ? `${sourceFailures[0].displayName} could not be searched (${sourceFailures[0].message}) — these results are from the other sources only.`
-              : `${sourceFailures.map((f) => `${f.displayName} (${f.message})`).join(', ')} could not be searched — these results are from the other sources only.`}
+              ? t('library.search.sourceFailedOne', {
+                  defaultValue:
+                    '{{source}} could not be searched ({{message}}) — these results are from the other sources only.',
+                  source: sourceFailures[0].displayName,
+                  message: sourceFailures[0].message,
+                })
+              : t('library.search.sourceFailedMany', {
+                  defaultValue:
+                    '{{sources}} could not be searched — these results are from the other sources only.',
+                  sources: sourceFailures.map((f) => `${f.displayName} (${f.message})`).join(', '),
+                })}
           </div>
         ) : null}
 
         <div className={styles.searchResultsToolbar}>
           <span>
-            {filtered.length} of {results.length} results
-            {shownRejected.length ? ` · ${shownRejected.length} filtered shown` : ''}
+            {t('library.search.resultsCount', {
+              count: results.length,
+              defaultValue_one: '{{shown}} of {{total}} result',
+              defaultValue_other: '{{shown}} of {{total}} results',
+              shown: filtered.length,
+              total: results.length,
+            })}
+            {shownRejected.length
+              ? t('library.search.filteredShown', {
+                  defaultValue: ' · {{count}} filtered shown',
+                  count: shownRejected.length,
+                })
+              : ''}
           </span>
           <label className={styles.searchCompactSort}>
-            Sort
+            {t('library.search.sort', { defaultValue: 'Sort' })}
             <select
               className={styles.select}
-              aria-label="Sort search results"
+              aria-label={t('library.search.sortResultsLabel', {
+                defaultValue: 'Sort search results',
+              })}
               value={sort.key}
               onChange={(e) => setSort({ key: e.target.value as SortKey, dir: -1 })}
             >
-              <option value="quality">Quality</option>
-              <option value="title">Release</option>
-              <option value="source">Source</option>
-              <option value="size">Size</option>
-              <option value="length">Length</option>
-              <option value="age">Age</option>
-              <option value="availability">Peers</option>
-              <option value="grabs">Grabs</option>
+              <option value="quality">
+                {t('library.search.quality', { defaultValue: 'Quality' })}
+              </option>
+              <option value="title">
+                {t('library.search.release', { defaultValue: 'Release' })}
+              </option>
+              <option value="source">
+                {t('library.search.source', { defaultValue: 'Source' })}
+              </option>
+              <option value="size">{t('library.search.size', { defaultValue: 'Size' })}</option>
+              <option value="length">
+                {t('library.search.length', { defaultValue: 'Length' })}
+              </option>
+              <option value="age">{t('library.search.age', { defaultValue: 'Age' })}</option>
+              <option value="availability">
+                {t('library.search.peers', { defaultValue: 'Peers' })}
+              </option>
+              <option value="grabs">{t('library.search.grabs', { defaultValue: 'Grabs' })}</option>
             </select>
             <button
               type="button"
               className={styles.toolButton}
-              aria-label="Reverse search sort"
+              aria-label={t('library.search.reverseSortLabel', {
+                defaultValue: 'Reverse search sort',
+              })}
               onClick={() => setSort((s) => ({ ...s, dir: s.dir === 1 ? -1 : 1 }))}
             >
               {sort.dir === 1 ? '↑' : '↓'}
             </button>
           </label>
           <details className={styles.columnPicker}>
-            <summary>Columns</summary>
+            <summary>{t('library.search.columns', { defaultValue: 'Columns' })}</summary>
             <div className={styles.columnMenu}>
               {(
                 [
-                  ['artist', 'Artist'],
-                  ['size', 'Size'],
-                  ['length', 'Length'],
-                  ['age', 'Age'],
-                  ['peers', 'Peers / seeders'],
-                  ['grabs', 'Grabs'],
+                  ['artist', t('library.search.artist', { defaultValue: 'Artist' })],
+                  ['size', t('library.search.size', { defaultValue: 'Size' })],
+                  ['length', t('library.search.length', { defaultValue: 'Length' })],
+                  ['age', t('library.search.age', { defaultValue: 'Age' })],
+                  ['peers', t('library.search.peersSeeders', { defaultValue: 'Peers / seeders' })],
+                  ['grabs', t('library.search.grabs', { defaultValue: 'Grabs' })],
                 ] as const
               ).map(([key, label]) => (
                 <label key={key}>
@@ -1451,49 +1672,108 @@ export function InteractiveSearchModal({
           {loading && results.length === 0 && cachedOnly.length === 0 ? (
             <div className={styles.inlineLoading}>
               {activeSources.length === 1
-                ? `Searching ${activeSources[0].display_name}…`
+                ? t('library.search.searchingSource', {
+                    defaultValue: 'Searching {{source}}…',
+                    source: activeSources[0].display_name,
+                  })
                 : activeSources.length > 1
-                  ? `Searching ${activeSources.map((s) => s.display_name).join(', ')}…`
-                  : 'Searching…'}
+                  ? t('library.search.searchingSources', {
+                      defaultValue: 'Searching {{sources}}…',
+                      sources: activeSources.map((s) => s.display_name).join(', '),
+                    })
+                  : t('library.search.searching', { defaultValue: 'Searching…' })}
             </div>
           ) : results.length === 0 && cachedOnly.length === 0 ? (
             <div className={styles.inlineLoading}>
-              {error ? 'Search failed.' : 'No results from the searched sources.'}
+              {error
+                ? t('library.search.searchFailed', { defaultValue: 'Search failed.' })
+                : t('library.search.noResults', {
+                    defaultValue: 'No results from the searched sources.',
+                  })}
             </div>
           ) : filtered.length === 0 && rejected.length === 0 && cachedOnly.length === 0 ? (
             <div className={styles.inlineLoading}>
-              No results meet{' '}
-              {effectiveProfile?.name ? `"${effectiveProfile.name}"'s` : "the profile's"} cutoff —
-              turn off the filter to see them all.
+              {effectiveProfile?.name
+                ? t('library.search.noneMeetCutoffNamed', {
+                    defaultValue:
+                      'No results meet "{{name}}"s cutoff — turn off the filter to see them all.',
+                    name: effectiveProfile.name,
+                  })
+                : t('library.search.noneMeetCutoffProfile', {
+                    defaultValue:
+                      "No results meet the profile's cutoff — turn off the filter to see them all.",
+                  })}
             </div>
           ) : (
             <>
               {loading ? (
                 <div className={styles.inlineLoading} role="status">
-                  Showing available results while the remaining sources are still searching…
+                  {t('library.search.showingAvailable', {
+                    defaultValue:
+                      'Showing available results while the remaining sources are still searching…',
+                  })}
                 </div>
               ) : null}
               <table className={`${styles.trackTable} ${styles.searchResultsTable}`}>
                 <thead>
                   <tr>
-                    <SortTh label="Source" k="source" className={styles.isSource} />
-                    <SortTh label="Release" k="title" />
-                    {columns.artist ? <th className={styles.isArtist}>Artist</th> : null}
-                    <SortTh label="Quality" k="quality" className={styles.isQuality} />
+                    <SortTh
+                      label={t('library.search.source', { defaultValue: 'Source' })}
+                      k="source"
+                      className={styles.isSource}
+                    />
+                    <SortTh
+                      label={t('library.search.release', { defaultValue: 'Release' })}
+                      k="title"
+                    />
+                    {columns.artist ? (
+                      <th className={styles.isArtist}>
+                        {t('library.search.artist', { defaultValue: 'Artist' })}
+                      </th>
+                    ) : null}
+                    <SortTh
+                      label={t('library.search.quality', { defaultValue: 'Quality' })}
+                      k="quality"
+                      className={styles.isQuality}
+                    />
                     {columns.size ? (
-                      <SortTh label="Size" k="size" className={styles.colNum} />
+                      <SortTh
+                        label={t('library.search.size', { defaultValue: 'Size' })}
+                        k="size"
+                        className={styles.colNum}
+                      />
                     ) : null}
                     {columns.length ? (
-                      <SortTh label="Length" k="length" className={styles.colNum} />
+                      <SortTh
+                        label={t('library.search.length', { defaultValue: 'Length' })}
+                        k="length"
+                        className={styles.colNum}
+                      />
                     ) : null}
-                    {columns.age ? <SortTh label="Age" k="age" className={styles.colNum} /> : null}
+                    {columns.age ? (
+                      <SortTh
+                        label={t('library.search.age', { defaultValue: 'Age' })}
+                        k="age"
+                        className={styles.colNum}
+                      />
+                    ) : null}
                     {showPeers ? (
-                      <SortTh label="Peers" k="availability" className={styles.isAvail} />
+                      <SortTh
+                        label={t('library.search.peers', { defaultValue: 'Peers' })}
+                        k="availability"
+                        className={styles.isAvail}
+                      />
                     ) : null}
                     {showGrabs ? (
-                      <SortTh label="Grabs" k="grabs" className={styles.isGrabs} />
+                      <SortTh
+                        label={t('library.search.grabs', { defaultValue: 'Grabs' })}
+                        k="grabs"
+                        className={styles.isGrabs}
+                      />
                     ) : null}
-                    <th className={styles.isGrab}>Download</th>
+                    <th className={styles.isGrab}>
+                      {t('common.action.download', { defaultValue: 'Download' })}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1501,14 +1781,20 @@ export function InteractiveSearchModal({
                   {filtered.length === 0 && shownRejected.length === 0 && results.length > 0 ? (
                     <tr>
                       <td colSpan={columnCount} className={styles.filteredEmpty}>
-                        Nothing here passed the download checks — the filters on the right show why.
+                        {t('library.search.nothingPassed', {
+                          defaultValue:
+                            'Nothing here passed the download checks — the filters on the right show why.',
+                        })}
                       </td>
                     </tr>
                   ) : null}
                   {shownRejected.length ? (
                     <tr ref={filteredStartRef}>
                       <td colSpan={columnCount} className={styles.filteredDivider}>
-                        Filtered — shown anyway · {shownRejected.length}
+                        {t('library.search.filteredShownAnyway', {
+                          defaultValue: 'Filtered — shown anyway · {{count}}',
+                          count: shownRejected.length,
+                        })}
                       </td>
                     </tr>
                   ) : null}
@@ -1516,7 +1802,10 @@ export function InteractiveSearchModal({
                   {cachedOnly.length ? (
                     <tr>
                       <td colSpan={columnCount} className={styles.filteredDivider}>
-                        Found by the automatic search that failed · {cachedOnly.length}
+                        {t('library.search.foundByFailedSearch', {
+                          defaultValue: 'Found by the automatic search that failed · {{count}}',
+                          count: cachedOnly.length,
+                        })}
                       </td>
                     </tr>
                   ) : null}
@@ -1528,11 +1817,14 @@ export function InteractiveSearchModal({
         </div>
 
         <div className={styles.modalFootNote}>
-          Downloads appear in your library automatically after processing.
+          {t('library.search.downloadsAppear', {
+            defaultValue: 'Downloads appear in your library automatically after processing.',
+          })}
           {scopes?.separated ? (
             <>
               {' '}
-              They land in <strong>{scopes.targetName}</strong>.
+              {t('library.search.theyLandIn', { defaultValue: 'They land in' })}{' '}
+              <strong>{scopes.targetName}</strong>.
             </>
           ) : null}
         </div>
@@ -1544,6 +1836,7 @@ export function InteractiveSearchModal({
     const key = resultKey(r);
     const live = grabbed[key];
     const isAlbum = r.result_type === 'album';
+    const albumTracks = r.track_count ?? r.tracks?.length;
     const wrongScope = Boolean(trackScoped && isAlbum);
     const releaseLevelBlocked = Boolean(
       pinnedPick && RELEASE_LEVEL_SOURCES.has((r.source ?? r.username ?? '').toLowerCase()),
@@ -1563,7 +1856,10 @@ export function InteractiveSearchModal({
               type="button"
               className={`${styles.sourceDetail} ${styles.peerLink} chat-user-link`}
               data-chat-msg-user={soulseekPeer(r)}
-              title={`Shared by ${soulseekPeer(r)}. Message them on Soulseek`}
+              title={t('library.search.sharedByTitle', {
+                defaultValue: 'Shared by {{peer}}. Message them on Soulseek',
+                peer: soulseekPeer(r),
+              })}
             >
               {soulseekPeer(r)}
             </button>
@@ -1573,24 +1869,46 @@ export function InteractiveSearchModal({
         </td>
         <td title={resultTitle(r)}>
           {r.linked ? (
-            <span className={styles.linkedBadge} title="The exact track the pasted link names">
-              Linked track
+            <span
+              className={styles.linkedBadge}
+              title={t('library.search.linkedTrackTitle', {
+                defaultValue: 'The exact track the pasted link names',
+              })}
+            >
+              {t('library.search.linkedTrack', { defaultValue: 'Linked track' })}
             </span>
           ) : null}
           <span className={styles.isTitle}>{resultTitle(r)}</span>
           {r.matched_track_title || r.matched_album_title ? (
             <span className={styles.releaseMatch}>
-              Matched to {r.matched_track_title ?? r.matched_album_title}
+              {t('library.search.matchedTo', {
+                defaultValue: 'Matched to {{title}}',
+                title: r.matched_track_title ?? r.matched_album_title ?? '',
+              })}
             </span>
           ) : null}
           {r.decision?.score != null ? (
-            <span className={styles.releaseMatch} title="How closely it matches the song">
-              Match {Math.round(r.decision.score * 100)}%
+            <span
+              className={styles.releaseMatch}
+              title={t('library.search.matchTitle', {
+                defaultValue: 'How closely it matches the song',
+              })}
+            >
+              {t('library.search.matchPercent', {
+                defaultValue: 'Match {{percent}}%',
+                percent: Math.round(r.decision.score * 100),
+              })}
             </span>
           ) : null}
           {isAlbum ? (
             <span className={styles.albumResultBadge}>
-              album · {r.track_count ?? r.tracks?.length ?? '?'} tracks
+              {albumTracks === undefined
+                ? t('library.search.albumTracksUnknown', { defaultValue: 'album · ? tracks' })
+                : t('library.search.albumTracks', {
+                    count: albumTracks,
+                    defaultValue_one: 'album · {{count}} track',
+                    defaultValue_other: 'album · {{count}} tracks',
+                  })}
             </span>
           ) : null}
           {passedOver ? (
@@ -1599,24 +1917,39 @@ export function InteractiveSearchModal({
             </span>
           ) : null}
         </td>
-        {columns.artist ? <td data-label="Artist">{r.artist ?? '—'}</td> : null}
-        <td data-label="Quality" className={styles.qualityText}>
+        {columns.artist ? (
+          <td data-label={t('library.search.artist', { defaultValue: 'Artist' })}>
+            {r.artist ?? '—'}
+          </td>
+        ) : null}
+        <td
+          data-label={t('library.search.quality', { defaultValue: 'Quality' })}
+          className={styles.qualityText}
+        >
           <span className={styles.qualityCellRow}>
             {resultQuality(r)}
             <ProfileBadge result={r} profile={effectiveProfile} />
           </span>
         </td>
         {columns.size ? (
-          <td data-label="Size" className={styles.colNum}>
+          <td
+            data-label={t('library.search.size', { defaultValue: 'Size' })}
+            className={styles.colNum}
+          >
             {fmtBytes(resultSize(r))}
           </td>
         ) : null}
         {columns.length ? (
           <td
-            data-label="Length"
+            data-label={t('library.search.length', { defaultValue: 'Length' })}
             className={styles.colNum}
             title={
-              searchTarget?.duration_ms ? `Wanted ${msClock(searchTarget.duration_ms)}` : undefined
+              searchTarget?.duration_ms
+                ? t('library.search.wantedDuration', {
+                    defaultValue: 'Wanted {{duration}}',
+                    duration: msClock(searchTarget.duration_ms),
+                  })
+                : undefined
             }
           >
             {(!isAlbum && msClock(r.duration)) || '—'}
@@ -1624,7 +1957,7 @@ export function InteractiveSearchModal({
         ) : null}
         {columns.age ? (
           <td
-            data-label="Age"
+            data-label={t('library.search.age', { defaultValue: 'Age' })}
             className={styles.colNum}
             title={effMeta(r).publish_date ?? undefined}
           >
@@ -1632,12 +1965,18 @@ export function InteractiveSearchModal({
           </td>
         ) : null}
         {showPeers ? (
-          <td data-label="Peers" className={styles.isAvailCell}>
+          <td
+            data-label={t('library.search.peers', { defaultValue: 'Peers' })}
+            className={styles.isAvailCell}
+          >
             {peerCell(r)}
           </td>
         ) : null}
         {showGrabs ? (
-          <td data-label="Grabs" className={styles.isAvailCell}>
+          <td
+            data-label={t('library.search.grabs', { defaultValue: 'Grabs' })}
+            className={styles.isAvailCell}
+          >
             {grabsCell(r)}
           </td>
         ) : null}
@@ -1647,8 +1986,11 @@ export function InteractiveSearchModal({
               <button
                 type="button"
                 className={styles.toolButton}
-                title="Listen before you pick"
-                aria-label={`Listen to ${resultTitle(r)}`}
+                title={t('library.search.listenHint', { defaultValue: 'Listen before you pick' })}
+                aria-label={t('library.search.listenTo', {
+                  defaultValue: 'Listen to {{title}}',
+                  title: resultTitle(r),
+                })}
                 onClick={() => void listenToCandidate(listen, { album: r.album ?? undefined })}
               >
                 ▶
@@ -1661,21 +2003,28 @@ export function InteractiveSearchModal({
               title={
                 wrongScope
                   ? entity?.trackId
-                    ? 'An album result cannot be attached to one library track'
-                    : 'An album result cannot be attached to one track'
+                    ? t('library.search.albumCannotAttachLibraryTrack', {
+                        defaultValue: 'An album result cannot be attached to one library track',
+                      })
+                    : t('library.search.albumCannotAttachTrack', {
+                        defaultValue: 'An album result cannot be attached to one track',
+                      })
                   : releaseLevelBlocked
-                    ? "A torrent or Usenet hit is a whole release, so it can't be picked for one track"
+                    ? t('library.search.releaseCannotPick', {
+                        defaultValue:
+                          "A torrent or Usenet hit is a whole release, so it can't be picked for one track",
+                      })
                     : (blockedReason ?? undefined)
               }
               disabled={!canWrite || ungrabbable || Boolean(live && live.state !== 'error')}
               onClick={() => void grab(r)}
             >
               {wrongScope
-                ? 'Album result'
+                ? t('library.search.albumResult', { defaultValue: 'Album result' })
                 : releaseLevelBlocked
-                  ? 'Whole release'
+                  ? t('library.search.wholeRelease', { defaultValue: 'Whole release' })
                   : blockedReason
-                    ? "Can't use"
+                    ? t('library.search.cantUse', { defaultValue: "Can't use" })
                     : grabLabel(live)}
             </button>
             {live?.state === 'downloading' ? (
@@ -1685,7 +2034,8 @@ export function InteractiveSearchModal({
             ) : null}
             {live?.state === 'error' ? (
               <span className={styles.grabError} role="alert">
-                {grabErrors[key] ?? 'Download failed'}
+                {grabErrors[key] ??
+                  t('library.search.downloadFailed', { defaultValue: 'Download failed' })}
               </span>
             ) : null}
           </span>

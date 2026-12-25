@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { fetchBackdropVideo } from '@/routes/discover/-discover.backdrop';
 import { useVideoBackdropsEnabled, useVideoSlot } from '@/routes/discover/-discover.video-stage';
 import { BackdropVideo } from '@/routes/discover/-ui/backdrop-video';
@@ -35,6 +36,7 @@ const backdropKey = (artist: string, title: string) =>
   ['discover', 'backdrop-video', artist, title] as const;
 
 export function ArtistHeroVideo({ name, providerId }: { name: string; providerId: string | null }) {
+  const { t } = useTranslation();
   const [videosOn] = useVideoBackdropsEnabled();
   const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
   const [seed] = useState(() => Math.random());
@@ -113,9 +115,19 @@ export function ArtistHeroVideo({ name, providerId }: { name: string; providerId
         <button
           type="button"
           className={`${styles.sound}${slot.soundOn ? ` ${styles.soundOn}` : ''}`}
-          aria-label={slot.soundOn ? 'Mute this video' : 'Play this video with sound'}
+          aria-label={
+            slot.soundOn
+              ? t('library.artistVideo.muteThis', { defaultValue: 'Mute this video' })
+              : t('library.artistVideo.playWithSound', {
+                  defaultValue: 'Play this video with sound',
+                })
+          }
           aria-pressed={slot.soundOn}
-          title={slot.soundOn ? 'Mute' : 'Tap for sound'}
+          title={
+            slot.soundOn
+              ? t('library.artistVideo.mute', { defaultValue: 'Mute' })
+              : t('library.artistVideo.tapForSound', { defaultValue: 'Tap for sound' })
+          }
           onClick={toggleSound}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -138,7 +150,11 @@ export function ArtistHeroVideo({ name, providerId }: { name: string; providerId
               />
             )}
           </svg>
-          <span>{slot.soundOn ? 'Sound on' : 'Tap for sound'}</span>
+          <span>
+            {slot.soundOn
+              ? t('library.artistVideo.soundOn', { defaultValue: 'Sound on' })
+              : t('library.artistVideo.tapForSound', { defaultValue: 'Tap for sound' })}
+          </span>
         </button>
       ) : null}
     </>

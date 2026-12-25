@@ -131,6 +131,8 @@ describe('library v2 interactive grab', () => {
       'title',
       'An album result cannot be attached to one library track',
     );
+    // the source didn't say how many
+    expect(screen.getByText('album · ? tracks')).toBeInTheDocument();
   });
 
   it('plays a track hit before it is taken, and offers no play for a release (#1911)', async () => {

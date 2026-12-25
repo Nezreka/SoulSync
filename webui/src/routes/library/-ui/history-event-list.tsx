@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
+
 import {
   LIBRARY_V2_QUERY_KEY,
   type LibraryV2HistoryEntry,
@@ -21,12 +23,18 @@ import styles from './library-v2-page.module.css';
 
 /** Undo for a title the scan took back from its file (#2549). */
 export function TitleHealUndo({ entry }: { entry: LibraryV2HistoryEntry }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const access = useQuery(libraryV2EnabledQueryOptions());
   const [state, setState] = useState<'idle' | 'busy' | 'done'>(entry.undone ? 'done' : 'idle');
   const [error, setError] = useState<string | null>(null);
   if (entry.event_type !== 'title_healed' || entry.heal_id == null) return null;
-  if (state === 'done') return <small className={styles.historyDetail}>undone</small>;
+  if (state === 'done')
+    return (
+      <small className={styles.historyDetail}>
+        {t('library.history.undone', { defaultValue: 'undone' })}
+      </small>
+    );
   // a profile that can't write gets a 403 behind the button: no button
   if (access.data?.canWrite !== true) return null;
   const healId = entry.heal_id;
@@ -47,12 +55,18 @@ export function TitleHealUndo({ entry }: { entry: LibraryV2HistoryEntry }) {
             },
             (err: unknown) => {
               setState('idle');
-              setError(err instanceof Error && err.message ? err.message : 'Undo failed');
+              setError(
+                err instanceof Error && err.message
+                  ? err.message
+                  : t('library.history.undoFailed', { defaultValue: 'Undo failed' }),
+              );
             },
           );
         }}
       >
-        {error ? 'Try again' : 'Undo'}
+        {error
+          ? t('library.history.tryAgain', { defaultValue: 'Try again' })
+          : t('library.history.undo', { defaultValue: 'Undo' })}
       </button>
       {error ? (
         <small className={styles.historyDetail} role="alert">
@@ -64,10 +78,10 @@ export function TitleHealUndo({ entry }: { entry: LibraryV2HistoryEntry }) {
 }
 
 function eventDate(value: string | null, timeOnly = false): string {
-  if (!value) return 'Unknown date';
+  if (!value) return i18nT('library.history.unknownDate', { defaultValue: 'Unknown date' });
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(dateLocale(), {
     ...(timeOnly ? {} : { month: 'short' as const, day: 'numeric' as const }),
     hour: '2-digit',
     minute: '2-digit',
@@ -95,13 +109,14 @@ export function HistorySteps({ steps }: { steps: HistoryStep[] }) {
 /** One row per track: its pipeline on top, every event of it folded by kind
  *  underneath. Tracks without a pipeline step name what happened instead. */
 export function HistoryTree({ nodes }: { nodes: HistoryNode[] }) {
+  const { t } = useTranslation();
   return (
     <>
       <div className={styles.historyColumns} aria-hidden="true">
-        <span>Last</span>
-        <span>Track / release</span>
-        <span>What happened</span>
-        <span>Events</span>
+        <span>{t('library.history.columnLast', { defaultValue: 'Last' })}</span>
+        <span>{t('library.history.columnTrackRelease', { defaultValue: 'Track / release' })}</span>
+        <span>{t('library.history.columnWhatHappened', { defaultValue: 'What happened' })}</span>
+        <span>{t('library.history.columnEvents', { defaultValue: 'Events' })}</span>
       </div>
       {nodes.map((node) => {
         const groups = groupHistoryEvents(node.entries, { byKind: true });
@@ -162,14 +177,19 @@ export function HistoryEventList({
   /** inside a track of the tree: no header, no track name per row */
   nested?: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <>
       {nested ? null : (
         <div className={styles.historyColumns} aria-hidden="true">
-          <span>When</span>
-          <span>Activity / source</span>
-          <span>Result / affected files</span>
-          <span>Events</span>
+          <span>{t('library.history.columnWhen', { defaultValue: 'When' })}</span>
+          <span>
+            {t('library.history.columnActivitySource', { defaultValue: 'Activity / source' })}
+          </span>
+          <span>
+            {t('library.history.columnResultFiles', { defaultValue: 'Result / affected files' })}
+          </span>
+          <span>{t('library.history.columnEvents', { defaultValue: 'Events' })}</span>
         </div>
       )}
       {groups.map((group, i) => {
@@ -198,10 +218,18 @@ export function HistoryEventList({
                 >
                   {multiple
                     ? historyOutcomeSummary(group.entries)
-                    : first.status?.replaceAll('_', ' ') || first.detail || 'Result not recorded'}
+                    : first.status?.replaceAll('_', ' ') ||
+                      first.detail ||
+                      t('library.history.resultNotRecorded', {
+                        defaultValue: 'Result not recorded',
+                      })}
                 </span>
                 <span className={styles.historyDetail}>
-                  {first.status_basis === 'current_file' ? 'Current file status' : ''}
+                  {first.status_basis === 'current_file'
+                    ? t('library.history.currentFileStatus', {
+                        defaultValue: 'Current file status',
+                      })
+                    : ''}
                   {!multiple && !nested
                     ? `${first.status_basis === 'current_file' ? ' · ' : ''}${historySubject(first)}`
                     : ''}
@@ -216,12 +244,20 @@ export function HistoryEventList({
               <table className={styles.historyResults}>
                 <thead>
                   <tr>
-                    <th>Time</th>
-                    <th>Track / release</th>
+                    <th>{t('library.history.columnTime', { defaultValue: 'Time' })}</th>
+                    <th>
+                      {t('library.history.columnTrackRelease', {
+                        defaultValue: 'Track / release',
+                      })}
+                    </th>
                     <th>
                       {first.status_basis === 'current_file'
-                        ? 'Current status / reason'
-                        : 'Recorded result / details'}
+                        ? t('library.history.columnCurrentStatusReason', {
+                            defaultValue: 'Current status / reason',
+                          })
+                        : t('library.history.columnRecordedResult', {
+                            defaultValue: 'Recorded result / details',
+                          })}
                     </th>
                   </tr>
                 </thead>
@@ -248,7 +284,11 @@ export function HistoryEventList({
                         {entry.detail ? (
                           <span>{entry.detail}</span>
                         ) : (
-                          <span>No further detail recorded.</span>
+                          <span>
+                            {t('library.history.noFurtherDetail', {
+                              defaultValue: 'No further detail recorded.',
+                            })}
+                          </span>
                         )}
                         <TitleHealUndo entry={entry} />
                       </td>

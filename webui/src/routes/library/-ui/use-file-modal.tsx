@@ -1,6 +1,8 @@
 import clsx from 'clsx';
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SlotMovePreview, SlotMoveTagChange } from '../-library-v2.slot-move';
 import type { LibrarySong } from '../-library-v2.songs';
 import type {
@@ -46,7 +48,7 @@ export function UseFileModal({
   trackNumber,
   albumTitle,
   artistName,
-  eyebrow = 'Missing album track',
+  eyebrow,
   onLinked,
   onClose,
 }: {
@@ -59,6 +61,7 @@ export function UseFileModal({
   onLinked: (result: UseFileResult) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [source, setSource] = useState<Source>('library');
   const [query, setQuery] = useState(title);
   const [results, setResults] = useState<LibrarySong[] | null>(null);
@@ -166,12 +169,24 @@ export function UseFileModal({
     const useAnyway = check.needs_override;
     if (useAnyway) {
       const heard = check.heard?.title
-        ? `"${check.heard.title}"${check.heard.artist ? ` by ${check.heard.artist}` : ''}`
-        : 'another recording';
+        ? `"${check.heard.title}"${
+            check.heard.artist
+              ? t('library.useFileModal.byArtist', {
+                  defaultValue: ' by {{artist}}',
+                  artist: check.heard.artist,
+                })
+              : ''
+          }`
+        : t('library.useFileModal.anotherRecording', { defaultValue: 'another recording' });
       const ok = await window.showConfirmDialog?.({
-        title: 'Use it anyway?',
-        message: `AcoustID heard ${heard} in this file, not "${check.target.title}". Link it to "${check.target.title}" anyway?`,
-        confirmText: 'Use it anyway',
+        title: t('library.useFileModal.useAnywayTitle', { defaultValue: 'Use it anyway?' }),
+        message: t('library.useFileModal.useAnywayMessage', {
+          defaultValue:
+            'AcoustID heard {{heard}} in this file, not "{{title}}". Link it to "{{title}}" anyway?',
+          heard,
+          title: check.target.title,
+        }),
+        confirmText: t('library.useFileModal.useAnyway', { defaultValue: 'Use it anyway' }),
         destructive: true,
       });
       if (!ok) return;
@@ -210,19 +225,24 @@ export function UseFileModal({
           className={styles.dialog}
           role="dialog"
           aria-modal="true"
-          aria-label="Use a file I have"
+          aria-label={t('library.useFileModal.title', { defaultValue: 'Use a file I have' })}
         >
           <div className={styles.header}>
             <div className={styles.heading}>
-              <h3 className={styles.title}>Use a file I have</h3>
+              <h3 className={styles.title}>
+                {t('library.useFileModal.title', { defaultValue: 'Use a file I have' })}
+              </h3>
               <div className={styles.subtitle}>
-                Link a file you already have instead of downloading it. It&apos;s checked first.
+                {t('library.useFileModal.subtitle', {
+                  defaultValue:
+                    "Link a file you already have instead of downloading it. It's checked first.",
+                })}
               </div>
             </div>
             <button
               className={styles.close}
               type="button"
-              aria-label="Close"
+              aria-label={t('common.action.close', { defaultValue: 'Close' })}
               disabled={busy}
               onClick={close}
             >
@@ -231,21 +251,38 @@ export function UseFileModal({
           </div>
           <div className={styles.body}>
             <div className={styles.slot}>
-              <div className={styles.eyebrow}>{eyebrow}</div>
+              <div className={styles.eyebrow}>
+                {eyebrow ??
+                  t('library.useFileModal.eyebrowMissing', {
+                    defaultValue: 'Missing album track',
+                  })}
+              </div>
               <div className={styles.slotTitle}>
                 {trackNumber != null ? `#${String(trackNumber)} ` : ''}
-                {title || 'Unknown Track'}
+                {title || t('library.useFileModal.unknownTrack', { defaultValue: 'Unknown Track' })}
               </div>
               <div className={styles.slotMeta}>
                 {artistName}
                 {albumTitle ? ` · ${albumTitle}` : ''}
               </div>
             </div>
-            <div className={styles.tabs} role="tablist" aria-label="Where the file is">
+            <div
+              className={styles.tabs}
+              role="tablist"
+              aria-label={t('library.useFileModal.tabsAria', {
+                defaultValue: 'Where the file is',
+              })}
+            >
               {(
                 [
-                  ['library', 'Your library'],
-                  ['folders', 'Your folders'],
+                  [
+                    'library',
+                    t('library.useFileModal.tabLibrary', { defaultValue: 'Your library' }),
+                  ],
+                  [
+                    'folders',
+                    t('library.useFileModal.tabFolders', { defaultValue: 'Your folders' }),
+                  ],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -268,8 +305,12 @@ export function UseFileModal({
                     className={styles.searchInput}
                     type="text"
                     value={query}
-                    aria-label="Search your library"
-                    placeholder="Search your library by title or artist..."
+                    aria-label={t('library.useFileModal.searchLibraryAria', {
+                      defaultValue: 'Search your library',
+                    })}
+                    placeholder={t('library.useFileModal.searchLibraryPlaceholder', {
+                      defaultValue: 'Search your library by title or artist...',
+                    })}
                     disabled={busy}
                     onChange={(e) => setQuery(e.target.value)}
                     onKeyDown={(e) => {
@@ -282,19 +323,31 @@ export function UseFileModal({
                     disabled={busy}
                     onClick={() => void runSearch(query)}
                   >
-                    Search
+                    {t('common.action.search', { defaultValue: 'Search' })}
                   </button>
                 </div>
                 <div className={styles.results} data-testid="use-file-library-results">
                   {searchError ? (
-                    <div className={clsx(styles.hint, styles.hintError)}>Error: {searchError}</div>
+                    <div className={clsx(styles.hint, styles.hintError)}>
+                      {t('library.useFileModal.errorPrefix', {
+                        defaultValue: 'Error: {{message}}',
+                        message: searchError,
+                      })}
+                    </div>
                   ) : results === null ? (
-                    <div className={styles.hint}>Searching...</div>
+                    <div className={styles.hint}>
+                      {t('library.useFileModal.searching', { defaultValue: 'Searching...' })}
+                    </div>
                   ) : results.length === 0 ? (
                     <div className={styles.hint}>
                       {query.trim()
-                        ? 'No tracks with a file match that. Try the artist or a shorter title, or look in your folders.'
-                        : 'Enter a title or artist to search.'}
+                        ? t('library.useFileModal.noResults', {
+                            defaultValue:
+                              'No tracks with a file match that. Try the artist or a shorter title, or look in your folders.',
+                          })
+                        : t('library.useFileModal.enterQuery', {
+                            defaultValue: 'Enter a title or artist to search.',
+                          })}
                     </div>
                   ) : (
                     results.map((song) => {
@@ -306,11 +359,19 @@ export function UseFileModal({
                           selected={picked?.key === key}
                           busy={locked}
                           onPick={() =>
-                            void pick(key, song.title || 'the track', {
-                              sourceTrackId: Number(song.track_id),
-                            })
+                            void pick(
+                              key,
+                              song.title ||
+                                t('library.useFileModal.theTrack', { defaultValue: 'the track' }),
+                              {
+                                sourceTrackId: Number(song.track_id),
+                              },
+                            )
                           }
-                          title={song.title || 'Unknown'}
+                          title={
+                            song.title ||
+                            t('library.useFileModal.unknown', { defaultValue: 'Unknown' })
+                          }
                           meta={meta}
                           path={song.file_path}
                           side={[
@@ -345,7 +406,9 @@ export function UseFileModal({
             {checking ? (
               <div className={styles.checking} role="status">
                 <span className={styles.checkingDot} aria-hidden="true" />
-                Listening to the file to check it&apos;s the right song...
+                {t('library.useFileModal.listeningCheck', {
+                  defaultValue: "Listening to the file to check it's the right song...",
+                })}
               </div>
             ) : null}
             {checkError ? (
@@ -364,7 +427,11 @@ export function UseFileModal({
           </div>
           <div className={styles.footer}>
             {check?.needs_override ? (
-              <span className={styles.footerNote}>This file sounds like another song.</span>
+              <span className={styles.footerNote}>
+                {t('library.useFileModal.soundsAnother', {
+                  defaultValue: 'This file sounds like another song.',
+                })}
+              </span>
             ) : null}
             <button
               className="btn btn--sm btn--secondary"
@@ -372,7 +439,7 @@ export function UseFileModal({
               disabled={busy}
               onClick={close}
             >
-              Cancel
+              {t('common.action.cancel', { defaultValue: 'Cancel' })}
             </button>
             <button
               className={clsx(
@@ -393,17 +460,22 @@ export function UseFileModal({
 }
 
 function actionLabel(check: UseFileCheck | null): string {
-  if (!check) return 'Use this file';
-  if (check.needs_override) return 'Use it anyway…';
-  if (check.plan === 'import') return 'Import here';
-  if (check.plan === 'link_in_place') return 'Link here';
-  return 'Move here';
+  if (!check) return i18nT('library.useFileModal.actionUseFile', { defaultValue: 'Use this file' });
+  if (check.needs_override)
+    return i18nT('library.useFileModal.actionUseAnyway', { defaultValue: 'Use it anyway…' });
+  if (check.plan === 'import')
+    return i18nT('library.useFileModal.actionImportHere', { defaultValue: 'Import here' });
+  if (check.plan === 'link_in_place')
+    return i18nT('library.useFileModal.actionLinkHere', { defaultValue: 'Link here' });
+  return i18nT('library.useFileModal.actionMoveHere', { defaultValue: 'Move here' });
 }
 
 function workingLabel(check: UseFileCheck | null): string {
-  if (check?.plan === 'import') return 'Importing...';
-  if (check?.plan === 'link_in_place') return 'Linking...';
-  return 'Moving...';
+  if (check?.plan === 'import')
+    return i18nT('library.useFileModal.workingImporting', { defaultValue: 'Importing...' });
+  if (check?.plan === 'link_in_place')
+    return i18nT('library.useFileModal.workingLinking', { defaultValue: 'Linking...' });
+  return i18nT('library.useFileModal.workingMoving', { defaultValue: 'Moving...' });
 }
 
 function doneMessage(
@@ -413,16 +485,34 @@ function doneMessage(
   check: UseFileCheck,
 ): string {
   const into = albumTitle || check.target.title;
-  if (result.plan === 'link_in_place') return `Linked "${label}" where it is.`;
+  if (result.plan === 'link_in_place')
+    return i18nT('library.useFileModal.doneLinked', {
+      defaultValue: 'Linked "{{label}}" where it is.',
+      label,
+    });
   if (result.plan === 'import')
-    return `Imported "${label}" as "${check.target.title}".${
-      result.kept_original ? ' The original stays where it was.' : ''
-    }`;
+    return i18nT('library.useFileModal.doneImported', {
+      defaultValue: 'Imported "{{label}}" as "{{title}}".{{kept}}',
+      label,
+      title: check.target.title,
+      kept: result.kept_original
+        ? i18nT('library.useFileModal.keptOriginalSuffix', {
+            defaultValue: ' The original stays where it was.',
+          })
+        : '',
+    });
   const filed =
     result.organize?.queued || result.organize?.reason === 'already_queued'
-      ? ' The file is being moved into the album folder.'
+      ? i18nT('library.useFileModal.filedSuffix', {
+          defaultValue: ' The file is being moved into the album folder.',
+        })
       : '';
-  return `Moved "${label}" into ${into}.${filed}`;
+  return i18nT('library.useFileModal.doneMoved', {
+    defaultValue: 'Moved "{{label}}" into {{album}}.{{filed}}',
+    label,
+    album: into,
+    filed,
+  });
 }
 
 function PickRow({
@@ -492,9 +582,15 @@ function FolderIcon() {
 }
 
 function ReadOnlyBadge() {
+  const { t } = useTranslation();
   return (
-    <span className={styles.badge} title="SoulSync never changes files in this folder">
-      read-only
+    <span
+      className={styles.badge}
+      title={t('library.useFileModal.readOnlyTitle', {
+        defaultValue: 'SoulSync never changes files in this folder',
+      })}
+    >
+      {t('library.useFileModal.readOnly', { defaultValue: 'read-only' })}
     </span>
   );
 }
@@ -526,6 +622,7 @@ function FolderPane({
   onOpen: (path: string | null) => void;
   onPick: (file: UseFileEntry) => void;
 }) {
+  const { t } = useTranslation();
   const fileRow = (file: UseFileEntry, meta: string) => (
     <PickRow
       key={file.path}
@@ -545,8 +642,12 @@ function FolderPane({
           className={styles.searchInput}
           type="text"
           value={query}
-          aria-label="Search your folders by file name"
-          placeholder="Search your folders by file name..."
+          aria-label={t('library.useFileModal.searchFoldersAria', {
+            defaultValue: 'Search your folders by file name',
+          })}
+          placeholder={t('library.useFileModal.searchFoldersPlaceholder', {
+            defaultValue: 'Search your folders by file name...',
+          })}
           disabled={busy}
           onChange={(e) => onQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -559,34 +660,59 @@ function FolderPane({
           disabled={busy}
           onClick={onSearch}
         >
-          Search
+          {t('common.action.search', { defaultValue: 'Search' })}
         </button>
       </div>
       <div className={styles.results} data-testid="use-file-folder-results">
         {error ? (
-          <div className={clsx(styles.hint, styles.hintError)}>Error: {error}</div>
+          <div className={clsx(styles.hint, styles.hintError)}>
+            {t('library.useFileModal.errorPrefix', {
+              defaultValue: 'Error: {{message}}',
+              message: error,
+            })}
+          </div>
         ) : loading ? (
-          <div className={styles.hint}>{hits || query ? 'Searching...' : 'Opening...'}</div>
+          <div className={styles.hint}>
+            {hits || query
+              ? t('library.useFileModal.searching', { defaultValue: 'Searching...' })
+              : t('library.useFileModal.opening', { defaultValue: 'Opening...' })}
+          </div>
         ) : hits ? (
           <>
             <div className={styles.crumbs}>
               <button type="button" className={styles.crumbUp} onClick={onClearSearch}>
-                ‹ Folders
+                {t('library.useFileModal.foldersCrumb', { defaultValue: '‹ Folders' })}
               </button>
               <span className={styles.crumbPath}>
-                {hits.files.length} {hits.files.length === 1 ? 'file' : 'files'}
-                {hits.truncated ? ', more than shown: try more words' : ''}
+                {t('library.useFileModal.fileCount', {
+                  count: hits.files.length,
+                  defaultValue_one: '{{count}} file',
+                  defaultValue_other: '{{count}} files',
+                })}
+                {hits.truncated
+                  ? t('library.useFileModal.moreThanShown', {
+                      defaultValue: ', more than shown: try more words',
+                    })
+                  : ''}
               </span>
             </div>
             {hits.files.length === 0 ? (
-              <div className={styles.hint}>No audio file has that in its name.</div>
+              <div className={styles.hint}>
+                {t('library.useFileModal.noAudioMatch', {
+                  defaultValue: 'No audio file has that in its name.',
+                })}
+              </div>
             ) : (
               hits.files.map((file) => fileRow(file, file.folder || ''))
             )}
           </>
         ) : listing === null ? null : listing.path === null ? (
           listing.roots.length === 0 ? (
-            <div className={styles.hint}>No music folders are set up yet.</div>
+            <div className={styles.hint}>
+              {t('library.useFileModal.noFolders', {
+                defaultValue: 'No music folders are set up yet.',
+              })}
+            </div>
           ) : (
             <div className={styles.rootGrid}>
               {listing.roots.map((root) => (
@@ -618,7 +744,10 @@ function FolderPane({
                 disabled={busy}
                 onClick={() => onOpen(listing.parent)}
               >
-                ‹ {listing.parent ? 'Up' : 'Folders'}
+                ‹{' '}
+                {listing.parent
+                  ? t('library.useFileModal.up', { defaultValue: 'Up' })
+                  : t('library.useFileModal.folders', { defaultValue: 'Folders' })}
               </button>
               <span className={styles.crumbPath} title={listing.path}>
                 {listing.path}
@@ -626,7 +755,11 @@ function FolderPane({
               {listing.read_only ? <ReadOnlyBadge /> : null}
             </div>
             {listing.dirs.length === 0 && listing.files.length === 0 ? (
-              <div className={styles.hint}>No folders or audio files here.</div>
+              <div className={styles.hint}>
+                {t('library.useFileModal.emptyFolder', {
+                  defaultValue: 'No folders or audio files here.',
+                })}
+              </div>
             ) : null}
             {listing.dirs.map((dir) => (
               <button
@@ -647,7 +780,11 @@ function FolderPane({
             ))}
             {listing.files.map((file) => fileRow(file, ''))}
             {listing.truncated ? (
-              <div className={styles.hint}>More here than shown. Search by name instead.</div>
+              <div className={styles.hint}>
+                {t('library.useFileModal.moreHere', {
+                  defaultValue: 'More here than shown. Search by name instead.',
+                })}
+              </div>
             ) : null}
           </>
         )}
@@ -657,25 +794,79 @@ function FolderPane({
 }
 
 const VERDICTS = {
-  match: { head: "It's this song", tone: styles.verdictMatch, icon: '✓' },
-  unsure: { head: "Couldn't confirm it's this song", tone: styles.verdictUnsure, icon: '?' },
-  mismatch: { head: 'Sounds like another song', tone: styles.verdictMismatch, icon: '!' },
-  unchecked: { head: 'Not checked', tone: styles.verdictUnsure, icon: '?' },
+  match: {
+    key: 'library.useFileModal.verdictMatch',
+    head: "It's this song",
+    tone: styles.verdictMatch,
+    icon: '✓',
+  },
+  unsure: {
+    key: 'library.useFileModal.verdictUnsure',
+    head: "Couldn't confirm it's this song",
+    tone: styles.verdictUnsure,
+    icon: '?',
+  },
+  mismatch: {
+    key: 'library.useFileModal.verdictMismatch',
+    head: 'Sounds like another song',
+    tone: styles.verdictMismatch,
+    icon: '!',
+  },
+  unchecked: {
+    key: 'library.useFileModal.verdictUnchecked',
+    head: 'Not checked',
+    tone: styles.verdictUnsure,
+    icon: '?',
+  },
 } as const;
 
 function verdictDetail(check: UseFileCheck): string {
   const heard = check.heard?.title
-    ? `"${check.heard.title}"${check.heard.artist ? ` by ${check.heard.artist}` : ''}`
+    ? `"${check.heard.title}"${
+        check.heard.artist
+          ? i18nT('library.useFileModal.heardBy', {
+              defaultValue: ' by {{artist}}',
+              artist: check.heard.artist,
+            })
+          : ''
+      }`
     : '';
   if (check.verdict === 'match')
-    return heard ? `AcoustID heard ${heard}.` : 'AcoustID recognised the recording.';
+    return heard
+      ? i18nT('library.useFileModal.heardIt', {
+          defaultValue: 'AcoustID heard {{heard}}.',
+          heard,
+        })
+      : i18nT('library.useFileModal.recognised', {
+          defaultValue: 'AcoustID recognised the recording.',
+        });
   if (check.verdict === 'mismatch')
-    return `AcoustID heard ${heard || 'a different recording'}, not "${check.target.title}". You can still use it, it asks first.`;
+    return i18nT('library.useFileModal.mismatchDetail', {
+      defaultValue:
+        'AcoustID heard {{heard}}, not "{{title}}". You can still use it, it asks first.',
+      heard:
+        heard ||
+        i18nT('library.useFileModal.differentRecording', {
+          defaultValue: 'a different recording',
+        }),
+      title: check.target.title,
+    });
   if (check.verdict === 'unchecked')
-    return `${check.message || "AcoustID isn't set up"}, so the file wasn't fingerprinted. Listen first if you're not sure.`;
+    return i18nT('library.useFileModal.uncheckedDetail', {
+      defaultValue:
+        "{{message}}, so the file wasn't fingerprinted. Listen first if you're not sure.",
+      message:
+        check.message ||
+        i18nT('library.useFileModal.notSetUp', { defaultValue: "AcoustID isn't set up" }),
+    });
   return heard
-    ? `AcoustID's closest guess was ${heard}. Listen first if you're not sure.`
-    : "AcoustID didn't know this recording. Listen first if you're not sure.";
+    ? i18nT('library.useFileModal.closestGuess', {
+        defaultValue: "AcoustID's closest guess was {{heard}}. Listen first if you're not sure.",
+        heard,
+      })
+    : i18nT('library.useFileModal.unknownRecording', {
+        defaultValue: "AcoustID didn't know this recording. Listen first if you're not sure.",
+      });
 }
 
 function CheckPanel({
@@ -689,44 +880,58 @@ function CheckPanel({
   onKeepOriginal: (value: boolean) => void;
   busy: boolean;
 }) {
+  const { t } = useTranslation();
   const verdict = VERDICTS[check.verdict] ?? VERDICTS.unsure;
   const delta = check.duration;
   const wantedLength = formatClock(check.target.duration_ms);
   const fileLength = formatClock(check.file.duration_ms);
   return (
-    <section className={styles.check} data-testid="use-file-check" aria-label="The check">
+    <section
+      className={styles.check}
+      data-testid="use-file-check"
+      aria-label={t('library.useFileModal.checkAria', { defaultValue: 'The check' })}
+    >
       <div className={clsx(styles.verdict, verdict.tone)} data-verdict={check.verdict}>
         <span className={styles.verdictIcon} aria-hidden="true">
           {verdict.icon}
         </span>
         <span className={styles.verdictText}>
-          <span className={styles.verdictHead}>{verdict.head}</span>
+          <span className={styles.verdictHead}>
+            {t(verdict.key, { defaultValue: verdict.head })}
+          </span>
           <span className={styles.verdictDetail}>{verdictDetail(check)}</span>
         </span>
       </div>
-      <table className={styles.compare} aria-label="Wanted track and file">
+      <table
+        className={styles.compare}
+        aria-label={t('library.useFileModal.compareAria', {
+          defaultValue: 'Wanted track and file',
+        })}
+      >
         <thead>
           <tr>
             <th scope="col">
-              <span className={styles.srOnly}>What</span>
+              <span className={styles.srOnly}>
+                {t('library.useFileModal.what', { defaultValue: 'What' })}
+              </span>
             </th>
-            <th scope="col">Wanted</th>
-            <th scope="col">This file</th>
+            <th scope="col">{t('library.useFileModal.wanted', { defaultValue: 'Wanted' })}</th>
+            <th scope="col">{t('library.useFileModal.thisFile', { defaultValue: 'This file' })}</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <th scope="row">Title</th>
+            <th scope="row">{t('library.useFileModal.trackTitle', { defaultValue: 'Title' })}</th>
             <td>{check.target.title}</td>
             <td>{check.file.tags?.title || check.file.name}</td>
           </tr>
           <tr>
-            <th scope="row">Artist</th>
+            <th scope="row">{t('library.useFileModal.artist', { defaultValue: 'Artist' })}</th>
             <td>{check.target.artist || '—'}</td>
             <td>{check.file.tags?.artist || '—'}</td>
           </tr>
           <tr>
-            <th scope="row">Length</th>
+            <th scope="row">{t('library.useFileModal.length', { defaultValue: 'Length' })}</th>
             <td>{wantedLength || '—'}</td>
             <td>
               {fileLength || '—'}
@@ -739,8 +944,12 @@ function CheckPanel({
             </td>
           </tr>
           <tr>
-            <th scope="row">Quality</th>
-            <td>Your quality profile</td>
+            <th scope="row">{t('library.useFileModal.quality', { defaultValue: 'Quality' })}</th>
+            <td>
+              {t('library.useFileModal.yourQualityProfile', {
+                defaultValue: 'Your quality profile',
+              })}
+            </td>
             <td>
               {fileQuality(check.file) || '—'}
               {check.file.size ? (
@@ -754,8 +963,10 @@ function CheckPanel({
         <div className={styles.readOnly}>
           <ReadOnlyBadge />
           <span>
-            It&apos;s in a read-only folder, so it&apos;s linked where it is. SoulSync won&apos;t
-            move it, rename it or change its tags.
+            {t('library.useFileModal.readOnlyNote', {
+              defaultValue:
+                "It's in a read-only folder, so it's linked where it is. SoulSync won't move it, rename it or change its tags.",
+            })}
           </span>
         </div>
       ) : null}
@@ -763,10 +974,14 @@ function CheckPanel({
         <MovePreview preview={check.move} />
       ) : check.plan === 'import' ? (
         <div className={styles.plan}>
-          <h4 className={styles.planHeading}>What happens</h4>
+          <h4 className={styles.planHeading}>
+            {t('library.useFileModal.whatHappens', { defaultValue: 'What happens' })}
+          </h4>
           <p className={styles.planSentence}>
-            It&apos;s imported like a download: tagged for this track, named by your template and
-            filed into the album folder. The wishlist entry goes and your media server is told.
+            {t('library.useFileModal.importPlan', {
+              defaultValue:
+                "It's imported like a download: tagged for this track, named by your template and filed into the album folder. The wishlist entry goes and your media server is told.",
+            })}
           </p>
           <label className={styles.keep}>
             <input
@@ -776,20 +991,32 @@ function CheckPanel({
               onChange={(e) => onKeepOriginal(e.target.checked)}
             />
             <span className={styles.keepText}>
-              Keep the original where it is
+              {t('library.useFileModal.keepOriginal', {
+                defaultValue: 'Keep the original where it is',
+              })}
               <span className={styles.keepHint}>
                 {keepOriginal
-                  ? 'A copy is imported, the file in your folder stays.'
-                  : `It moves out of ${check.folder}.`}
+                  ? t('library.useFileModal.keepCopy', {
+                      defaultValue: 'A copy is imported, the file in your folder stays.',
+                    })
+                  : t('library.useFileModal.movesOut', {
+                      defaultValue: 'It moves out of {{folder}}.',
+                      folder: check.folder,
+                    })}
               </span>
             </span>
           </label>
         </div>
       ) : check.plan === 'link_in_place' ? (
         <div className={styles.plan}>
-          <h4 className={styles.planHeading}>What happens</h4>
+          <h4 className={styles.planHeading}>
+            {t('library.useFileModal.whatHappens', { defaultValue: 'What happens' })}
+          </h4>
           <p className={styles.planSentence}>
-            The track points at this file. The wishlist entry goes and your media server is told.
+            {t('library.useFileModal.linkPlan', {
+              defaultValue:
+                'The track points at this file. The wishlist entry goes and your media server is told.',
+            })}
           </p>
         </div>
       ) : null}
@@ -803,58 +1030,92 @@ export function isIdTag(field: string): boolean {
 }
 
 function MovePreview({ preview }: { preview: SlotMovePreview }) {
+  const { t } = useTranslation();
   const { source, path, tags } = preview;
   const [showIds, setShowIds] = useState(false);
   const named = tags.changes.filter((change) => !isIdTag(change.field));
   const ids = tags.changes.filter((change) => isIdTag(change.field));
   const rows = showIds ? [...named, ...ids] : named;
   return (
-    <section className={styles.plan} data-testid="move-track-preview" aria-label="What happens">
-      <h4 className={styles.planHeading}>What happens</h4>
+    <section
+      className={styles.plan}
+      data-testid="move-track-preview"
+      aria-label={t('library.useFileModal.whatHappens', { defaultValue: 'What happens' })}
+    >
+      <h4 className={styles.planHeading}>
+        {t('library.useFileModal.whatHappens', { defaultValue: 'What happens' })}
+      </h4>
       <p className={styles.planSentence}>
-        &quot;{source.title}&quot; leaves {source.album_title || 'its album'} and fills this slot.
-        Its file moves, nothing is copied.
+        {t('library.useFileModal.moveSentence', {
+          defaultValue:
+            '"{{title}}" leaves {{album}} and fills this slot. Its file moves, nothing is copied.',
+          title: source.title,
+          album:
+            source.album_title || t('library.useFileModal.itsAlbum', { defaultValue: 'its album' }),
+        })}
         {preview.source_album_left_empty
-          ? ` ${source.album_title || 'Its old album'} has nothing else on it, so it leaves your library.`
+          ? ` ${t('library.useFileModal.oldAlbumLeft', {
+              defaultValue: '{{album}} has nothing else on it, so it leaves your library.',
+              album:
+                source.album_title ||
+                t('library.useFileModal.itsOldAlbum', { defaultValue: 'Its old album' }),
+            })}`
           : ''}
       </p>
       <div>
-        <div className={styles.planLabel}>File</div>
+        <div className={styles.planLabel}>
+          {t('library.useFileModal.file', { defaultValue: 'File' })}
+        </div>
         {path.new && !path.unchanged ? (
           <dl className={styles.move} data-testid="move-track-file">
-            <dt>From</dt>
+            <dt>{t('library.useFileModal.from', { defaultValue: 'From' })}</dt>
             <dd title={path.current}>{path.current}</dd>
-            <dt>To</dt>
+            <dt>{t('library.useFileModal.to', { defaultValue: 'To' })}</dt>
             <dd className={styles.moveTo} title={path.new}>
               {path.new}
             </dd>
           </dl>
         ) : (
           <dl className={styles.move} data-testid="move-track-file">
-            <dt>Stays at</dt>
+            <dt>{t('library.useFileModal.staysAt', { defaultValue: 'Stays at' })}</dt>
             <dd title={path.current}>{path.current}</dd>
           </dl>
         )}
         {path.new && path.unchanged ? (
-          <div className={styles.note}>It is already where this album puts it.</div>
+          <div className={styles.note}>
+            {t('library.useFileModal.alreadyInPlace', {
+              defaultValue: 'It is already where this album puts it.',
+            })}
+          </div>
         ) : null}
         {!path.new && path.reason ? <div className={styles.note}>{path.reason}</div> : null}
         {path.collision ? (
           <div className={styles.note}>
-            Another file of this album is already at that path, so it stays.
+            {t('library.useFileModal.collisionNote', {
+              defaultValue: 'Another file of this album is already at that path, so it stays.',
+            })}
           </div>
         ) : null}
       </div>
       {preview.read_only ? null : (
         <div>
-          <div className={styles.planLabel}>Tags</div>
+          <div className={styles.planLabel}>
+            {t('library.useFileModal.tags', { defaultValue: 'Tags' })}
+          </div>
           {tags.changes.length ? (
             <>
-              <table className={styles.tags} aria-label="Tags that change">
+              <table
+                className={styles.tags}
+                aria-label={t('library.useFileModal.tagsThatChange', {
+                  defaultValue: 'Tags that change',
+                })}
+              >
                 <thead>
                   <tr>
-                    <th scope="col">Tag</th>
-                    <th scope="col">Now → After</th>
+                    <th scope="col">{t('library.useFileModal.tag', { defaultValue: 'Tag' })}</th>
+                    <th scope="col">
+                      {t('library.useFileModal.nowAfter', { defaultValue: 'Now → After' })}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -871,16 +1132,31 @@ function MovePreview({ preview }: { preview: SlotMovePreview }) {
                   onClick={() => setShowIds((v) => !v)}
                 >
                   {showIds
-                    ? 'Hide the ids'
+                    ? t('library.useFileModal.hideIds', { defaultValue: 'Hide the ids' })
                     : named.length
-                      ? `and ${ids.length} ${ids.length === 1 ? 'id' : 'ids'}`
-                      : `${ids.length} ${ids.length === 1 ? 'id changes' : 'ids change'}`}
+                      ? t('library.useFileModal.andIds', {
+                          count: ids.length,
+                          defaultValue_one: 'and {{count}} id',
+                          defaultValue_other: 'and {{count}} ids',
+                        })
+                      : t('library.useFileModal.idChanges', {
+                          count: ids.length,
+                          defaultValue_one: '{{count}} id changes',
+                          defaultValue_other: '{{count}} ids change',
+                        })}
                 </button>
               ) : null}
             </>
           ) : (
             <div className={styles.note}>
-              {tags.error ? `Tags: ${tags.error}` : 'The tags already match this slot.'}
+              {tags.error
+                ? t('library.useFileModal.tagsError', {
+                    defaultValue: 'Tags: {{error}}',
+                    error: tags.error,
+                  })
+                : t('library.useFileModal.tagsMatch', {
+                    defaultValue: 'The tags already match this slot.',
+                  })}
             </div>
           )}
         </div>

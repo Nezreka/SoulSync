@@ -3,6 +3,7 @@ import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useProfile } from '@/platform/shell/route-controllers';
 
 import type { LibrarySearch as SongsSearch } from '../-library-v2.songs';
@@ -125,6 +126,7 @@ export function LibrarySearchInput({
   value: string;
   onChange: (next: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <span className={extras.searchWrap}>
       <input
@@ -146,8 +148,8 @@ export function LibrarySearchInput({
         <button
           type="button"
           className={extras.searchClear}
-          aria-label="Clear search"
-          title="Clear"
+          aria-label={t('library.index.clearSearch', { defaultValue: 'Clear search' })}
+          title={t('library.index.clear', { defaultValue: 'Clear' })}
           onClick={() => onChange('')}
         >
           ×
@@ -161,10 +163,16 @@ export function LibrarySearchInput({
 
 /** All, A-Z and #: the first letter of the name (or title). */
 export function LibraryAlphabetBar() {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   return (
-    <div className={extras.alphabet} id="alphabet-selector" role="group" aria-label="First letter">
+    <div
+      className={extras.alphabet}
+      id="alphabet-selector"
+      role="group"
+      aria-label={t('library.index.firstLetterAria', { defaultValue: 'First letter' })}
+    >
       {ALPHABET.map((letter) => (
         <button
           key={letter}
@@ -176,7 +184,11 @@ export function LibraryAlphabetBar() {
             void navigate({ search: (prev) => ({ ...prev, letter, page: 1 }), replace: true })
           }
         >
-          {letter === 'all' ? 'All' : letter === '#' ? '#' : letter.toUpperCase()}
+          {letter === 'all'
+            ? t('library.index.all', { defaultValue: 'All' })
+            : letter === '#'
+              ? '#'
+              : letter.toUpperCase()}
         </button>
       ))}
     </div>
@@ -200,24 +212,44 @@ type LibraryFilterSearch = {
 };
 
 /** #2107: the collection filter's choices, in the menu and on the chips */
-const COMPLETION_LABELS: Record<LibraryV2CompletionFilter, string> = {
-  '': 'All',
-  complete: 'Complete',
-  incomplete: 'Missing tracks',
-  none_owned: 'Nothing owned',
-  unchecked: 'Not checked',
-};
+function completionLabel(value: LibraryV2CompletionFilter): string {
+  switch (value) {
+    case 'complete':
+      return i18nT('library.index.completionComplete', { defaultValue: 'Complete' });
+    case 'incomplete':
+      return i18nT('library.index.completionIncomplete', { defaultValue: 'Missing tracks' });
+    case 'none_owned':
+      return i18nT('library.index.completionNoneOwned', { defaultValue: 'Nothing owned' });
+    case 'unchecked':
+      return i18nT('library.index.completionUnchecked', { defaultValue: 'Not checked' });
+    default:
+      return i18nT('library.index.all', { defaultValue: 'All' });
+  }
+}
 
-const CREDIT_LABELS = {
-  '': 'Release artists',
-  featured: 'Featured only',
-  all: 'Both',
-} as const;
+function creditLabel(value: string): string {
+  if (value === 'featured')
+    return i18nT('library.index.creditFeatured', { defaultValue: 'Featured only' });
+  if (value === 'all') return i18nT('library.index.creditAll', { defaultValue: 'Both' });
+  return i18nT('library.index.creditReleaseArtists', { defaultValue: 'Release artists' });
+}
 
 function rangeLabel(min: number | undefined, max: number | undefined, unit = ''): string {
-  if (min !== undefined && max !== undefined) return `${min}${unit} to ${max}${unit}`;
-  if (min !== undefined) return `${min}${unit} or more`;
-  return `${max}${unit} or fewer`;
+  if (min !== undefined && max !== undefined)
+    return i18nT('library.index.rangeTo', {
+      min: `${min}${unit}`,
+      max: `${max}${unit}`,
+      defaultValue: '{{min}} to {{max}}',
+    });
+  if (min !== undefined)
+    return i18nT('library.index.rangeOrMore', {
+      min: `${min}${unit}`,
+      defaultValue: '{{min}} or more',
+    });
+  return i18nT('library.index.rangeOrFewer', {
+    max: `${max}${unit}`,
+    defaultValue: '{{max}} or fewer',
+  });
 }
 
 /** a from / to pair of number boxes, applied a moment after typing stops */
@@ -234,6 +266,7 @@ function RangeRow({
   limit?: number;
   onChange: (min: number | undefined, max: number | undefined) => void;
 }) {
+  const { t } = useTranslation();
   const [low, setLow] = useState(min === undefined ? '' : String(min));
   const [high, setHigh] = useState(max === undefined ? '' : String(max));
   const timer = useRef<number | undefined>(undefined);
@@ -257,21 +290,29 @@ function RangeRow({
         min={0}
         max={limit}
         placeholder="0"
-        aria-label={`${label} from`}
+        aria-label={t('library.index.rangeFromAria', {
+          label,
+          defaultValue: '{{label}} from',
+        })}
         value={low}
         onChange={(e) => {
           setLow(e.target.value);
           apply(e.target.value, high);
         }}
       />
-      <span aria-hidden="true">to</span>
+      <span aria-hidden="true">{t('library.index.rangeToWord', { defaultValue: 'to' })}</span>
       <input
         type="number"
         inputMode="numeric"
         min={0}
         max={limit}
-        placeholder={limit === undefined ? 'any' : String(limit)}
-        aria-label={`${label} to`}
+        placeholder={
+          limit === undefined ? t('library.index.rangeAny', { defaultValue: 'any' }) : String(limit)
+        }
+        aria-label={t('library.index.rangeToAria', {
+          label,
+          defaultValue: '{{label}} to',
+        })}
         value={high}
         onChange={(e) => {
           setHigh(e.target.value);
@@ -285,10 +326,23 @@ function RangeRow({
 /** dev's lists: the artist list filters by the Watchlist, the album list by
  *  the Wishlist (Library v2 called both "monitoring") */
 function listLabels(albums: boolean) {
-  const list = albums ? 'Wishlist' : 'Watchlist';
+  if (albums) {
+    return {
+      heading: i18nT('library.index.listWishlist', { defaultValue: 'Wishlist' }),
+      labels: {
+        all: i18nT('library.index.all', { defaultValue: 'All' }),
+        monitored: i18nT('library.index.onWishlist', { defaultValue: 'On Wishlist' }),
+        unmonitored: i18nT('library.index.notOnWishlist', { defaultValue: 'Not on Wishlist' }),
+      },
+    } as const;
+  }
   return {
-    heading: list,
-    labels: { all: 'All', monitored: `On ${list}`, unmonitored: `Not on ${list}` },
+    heading: i18nT('library.index.listWatchlist', { defaultValue: 'Watchlist' }),
+    labels: {
+      all: i18nT('library.index.all', { defaultValue: 'All' }),
+      monitored: i18nT('library.index.onWatchlist', { defaultValue: 'On Watchlist' }),
+      unmonitored: i18nT('library.index.notOnWatchlist', { defaultValue: 'Not on Watchlist' }),
+    },
   } as const;
 }
 type MonitoringValue = 'all' | 'monitored' | 'unmonitored';
@@ -298,23 +352,25 @@ type MonitoringValue = 'all' | 'monitored' | 'unmonitored';
 function reviewLabels(albums: boolean) {
   return albums
     ? ({
-        heading: 'Locked',
-        group: 'Filter by lock',
-        unreviewed: 'Unlocked',
-        reviewed: 'Locked',
+        heading: i18nT('library.index.reviewLocked', { defaultValue: 'Locked' }),
+        group: i18nT('library.index.filterByLock', { defaultValue: 'Filter by lock' }),
+        unreviewed: i18nT('library.index.reviewUnlocked', { defaultValue: 'Unlocked' }),
+        reviewed: i18nT('library.index.reviewLocked', { defaultValue: 'Locked' }),
       } as const)
     : ({
-        heading: 'Reviewed',
-        group: 'Filter by review',
-        unreviewed: 'Not reviewed',
-        reviewed: 'Reviewed',
+        heading: i18nT('library.index.reviewHeading', { defaultValue: 'Reviewed' }),
+        group: i18nT('library.index.filterByReview', { defaultValue: 'Filter by review' }),
+        unreviewed: i18nT('library.index.reviewNotReviewed', { defaultValue: 'Not reviewed' }),
+        reviewed: i18nT('library.index.reviewReviewed', { defaultValue: 'Reviewed' }),
       } as const);
 }
 
 function sourceFilterLabel(value: string): string {
   const missing = value.startsWith('!');
   const label = SOURCE_LABELS[value.replace(/^!/, '')] ?? value.replace(/^!/, '');
-  return missing ? `No ${label} match` : `Has ${label}`;
+  return missing
+    ? i18nT('library.index.noSourceMatch', { source: label, defaultValue: 'No {{source}} match' })
+    : i18nT('library.index.hasSourceMatch', { source: label, defaultValue: 'Has {{source}}' });
 }
 
 /**
@@ -323,6 +379,7 @@ function sourceFilterLabel(value: string): string {
  * one of them just reading "All". what's on shows as chips under the toolbar.
  */
 export function LibraryFilterMenu({ albums = false }: { albums?: boolean }) {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const [open, setOpen] = useState(false);
@@ -372,17 +429,24 @@ export function LibraryFilterMenu({ albums = false }: { albums?: boolean }) {
         aria-haspopup="dialog"
         onClick={() => setOpen((value) => !value)}
       >
-        <LineIcon name="filter" /> Filters
+        <LineIcon name="filter" /> {t('library.index.filters', { defaultValue: 'Filters' })}
         {active ? <span className={extras.filterCount}>{active}</span> : null}
       </button>
       {open ? (
-        <div className={extras.filterPanel} role="dialog" aria-label="Filters">
+        <div
+          className={extras.filterPanel}
+          role="dialog"
+          aria-label={t('library.index.filters', { defaultValue: 'Filters' })}
+        >
           <section>
             <h4>{listLabels(albums).heading}</h4>
             <div
               className={extras.segmented}
               role="group"
-              aria-label={`Filter by ${listLabels(albums).heading}`}
+              aria-label={t('library.index.filterByAria', {
+                what: listLabels(albums).heading,
+                defaultValue: 'Filter by {{what}}',
+              })}
             >
               {(['all', 'monitored', 'unmonitored'] as MonitoringValue[]).map((value) => (
                 <button
@@ -398,27 +462,35 @@ export function LibraryFilterMenu({ albums = false }: { albums?: boolean }) {
           </section>
           {albums ? null : (
             <section>
-              <h4>Collection</h4>
-              <div className={extras.segmented} role="group" aria-label="Filter by collection">
-                {(Object.keys(COMPLETION_LABELS) as LibraryV2CompletionFilter[]).map((value) => (
-                  <button
-                    key={value || 'all'}
-                    type="button"
-                    aria-pressed={search.completion === value}
-                    onClick={() => set({ completion: value })}
-                  >
-                    {COMPLETION_LABELS[value]}
-                  </button>
-                ))}
+              <h4>{t('library.index.collectionHeading', { defaultValue: 'Collection' })}</h4>
+              <div
+                className={extras.segmented}
+                role="group"
+                aria-label={t('library.index.filterByCollection', {
+                  defaultValue: 'Filter by collection',
+                })}
+              >
+                {(['', 'complete', 'incomplete', 'none_owned', 'unchecked'] as const).map(
+                  (value) => (
+                    <button
+                      key={value || 'all'}
+                      type="button"
+                      aria-pressed={search.completion === value}
+                      onClick={() => set({ completion: value })}
+                    >
+                      {completionLabel(value)}
+                    </button>
+                  ),
+                )}
               </div>
               <RangeRow
-                label="Missing tracks"
+                label={t('library.index.rangeMissing', { defaultValue: 'Missing tracks' })}
                 min={search.missingMin}
                 max={search.missingMax}
                 onChange={(min, max) => set({ missingMin: min, missingMax: max })}
               />
               <RangeRow
-                label="Complete %"
+                label={t('library.index.rangeCompletePct', { defaultValue: 'Complete %' })}
                 min={search.pctMin}
                 max={search.pctMax}
                 limit={100}
@@ -428,8 +500,12 @@ export function LibraryFilterMenu({ albums = false }: { albums?: boolean }) {
           )}
           {albums ? null : (
             <section>
-              <h4>Artists</h4>
-              <div className={extras.segmented} role="group" aria-label="Which artists">
+              <h4>{t('library.index.artistsHeading', { defaultValue: 'Artists' })}</h4>
+              <div
+                className={extras.segmented}
+                role="group"
+                aria-label={t('library.index.whichArtists', { defaultValue: 'Which artists' })}
+              >
                 {(['', 'featured', 'all'] as const).map((value) => (
                   <button
                     key={value || 'release'}
@@ -437,14 +513,18 @@ export function LibraryFilterMenu({ albums = false }: { albums?: boolean }) {
                     aria-pressed={search.credit === value}
                     title={
                       value === 'featured'
-                        ? 'Artists only credited on other people’s tracks'
+                        ? t('library.index.creditFeaturedTitle', {
+                            defaultValue: 'Artists only credited on other people’s tracks',
+                          })
                         : value === ''
-                          ? 'Artists with releases of their own (the usual list)'
+                          ? t('library.index.creditReleaseTitle', {
+                              defaultValue: 'Artists with releases of their own (the usual list)',
+                            })
                           : undefined
                     }
                     onClick={() => set({ credit: value })}
                   >
-                    {CREDIT_LABELS[value]}
+                    {creditLabel(value)}
                   </button>
                 ))}
               </div>
@@ -462,8 +542,14 @@ export function LibraryFilterMenu({ albums = false }: { albums?: boolean }) {
                 }
               >
                 <span>
-                  <strong>Could be better</strong>
-                  <small>Only artists with tracks below their quality profile</small>
+                  <strong>
+                    {t('library.index.couldBeBetter', { defaultValue: 'Could be better' })}
+                  </strong>
+                  <small>
+                    {t('library.index.couldBeBetterHint', {
+                      defaultValue: 'Only artists with tracks below their quality profile',
+                    })}
+                  </small>
                 </span>
                 <span className={extras.switch} aria-hidden="true" />
               </button>
@@ -474,7 +560,7 @@ export function LibraryFilterMenu({ albums = false }: { albums?: boolean }) {
             <div className={extras.segmented} role="group" aria-label={reviewLabels(albums).group}>
               {(
                 [
-                  ['', 'All'],
+                  ['', t('library.index.all', { defaultValue: 'All' })],
                   ['unreviewed', reviewLabels(albums).unreviewed],
                   ['reviewed', reviewLabels(albums).reviewed],
                 ] as const
@@ -492,13 +578,17 @@ export function LibraryFilterMenu({ albums = false }: { albums?: boolean }) {
           </section>
           {albums && (
             <section>
-              <h4>Holiday music</h4>
-              <div className={extras.segmented} role="group" aria-label="Holiday music">
+              <h4>{t('library.index.holidayMusic', { defaultValue: 'Holiday music' })}</h4>
+              <div
+                className={extras.segmented}
+                role="group"
+                aria-label={t('library.index.holidayMusic', { defaultValue: 'Holiday music' })}
+              >
                 {(
                   [
-                    ['', 'All'],
-                    ['hide', 'Hide holiday'],
-                    ['only', 'Only holiday'],
+                    ['', t('library.index.all', { defaultValue: 'All' })],
+                    ['hide', t('library.index.hideHoliday', { defaultValue: 'Hide holiday' })],
+                    ['only', t('library.index.onlyHoliday', { defaultValue: 'Only holiday' })],
                   ] as const
                 ).map(([value, label]) => (
                   <button
@@ -514,25 +604,35 @@ export function LibraryFilterMenu({ albums = false }: { albums?: boolean }) {
             </section>
           )}
           <section>
-            <h4>Metadata match</h4>
+            <h4>{t('library.index.metadataMatch', { defaultValue: 'Metadata match' })}</h4>
             <select
-              aria-label="Filter by metadata source"
+              aria-label={t('library.index.filterByMetadataSource', {
+                defaultValue: 'Filter by metadata source',
+              })}
               className={`${styles.select} ${extras.filterSelect}`}
               value={search.source}
               onChange={(e) => set({ source: e.target.value })}
             >
-              <option value="">Any</option>
-              <optgroup label="Missing a match">
+              <option value="">{t('library.index.any', { defaultValue: 'Any' })}</option>
+              <optgroup
+                label={t('library.index.missingAMatch', { defaultValue: 'Missing a match' })}
+              >
                 {sources.map((s) => (
                   <option key={`!${s}`} value={`!${s}`}>
-                    No {SOURCE_LABELS[s]}
+                    {t('library.index.noSource', {
+                      source: SOURCE_LABELS[s],
+                      defaultValue: 'No {{source}}',
+                    })}
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="Matched to">
+              <optgroup label={t('library.index.matchedTo', { defaultValue: 'Matched to' })}>
                 {sources.map((s) => (
                   <option key={s} value={s}>
-                    Has {SOURCE_LABELS[s]}
+                    {t('library.index.hasSource', {
+                      source: SOURCE_LABELS[s],
+                      defaultValue: 'Has {{source}}',
+                    })}
                   </option>
                 ))}
               </optgroup>
@@ -552,6 +652,7 @@ export function LibraryActiveFilters({
   albums?: boolean;
   count?: number;
 }) {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const set = (patch: Partial<LibraryFilterSearch>) =>
@@ -565,7 +666,11 @@ export function LibraryActiveFilters({
     });
   }
   if (!albums && search.quality === 'upgradable') {
-    chips.push({ key: 'quality', label: 'Could be better', clear: { quality: '' } });
+    chips.push({
+      key: 'quality',
+      label: t('library.index.couldBeBetter', { defaultValue: 'Could be better' }),
+      clear: { quality: '' },
+    });
   }
   if (search.source) {
     chips.push({ key: 'source', label: sourceFilterLabel(search.source), clear: { source: '' } });
@@ -580,41 +685,65 @@ export function LibraryActiveFilters({
   if (albums && search.holiday) {
     chips.push({
       key: 'holiday',
-      label: search.holiday === 'only' ? 'Only holiday music' : 'No holiday music',
+      label:
+        search.holiday === 'only'
+          ? t('library.index.onlyHolidayMusic', { defaultValue: 'Only holiday music' })
+          : t('library.index.noHolidayMusic', { defaultValue: 'No holiday music' }),
       clear: { holiday: '' },
     });
   }
   if (!albums && search.completion) {
     chips.push({
       key: 'completion',
-      label: COMPLETION_LABELS[search.completion],
+      label: completionLabel(search.completion),
       clear: { completion: '' },
     });
   }
   if (!albums && (search.missingMin !== undefined || search.missingMax !== undefined)) {
     chips.push({
       key: 'missing',
-      label: `Missing ${rangeLabel(search.missingMin, search.missingMax)}`,
+      label: t('library.index.missingChip', {
+        range: rangeLabel(search.missingMin, search.missingMax),
+        defaultValue: 'Missing {{range}}',
+      }),
       clear: { missingMin: undefined, missingMax: undefined },
     });
   }
   if (!albums && (search.pctMin !== undefined || search.pctMax !== undefined)) {
     chips.push({
       key: 'pct',
-      label: `Complete ${rangeLabel(search.pctMin, search.pctMax, '%')}`,
+      label: t('library.index.completeChip', {
+        range: rangeLabel(search.pctMin, search.pctMax, '%'),
+        defaultValue: 'Complete {{range}}',
+      }),
       clear: { pctMin: undefined, pctMax: undefined },
     });
   }
   if (!albums && search.credit) {
-    chips.push({ key: 'credit', label: CREDIT_LABELS[search.credit], clear: { credit: '' } });
+    chips.push({
+      key: 'credit',
+      label: creditLabel(search.credit),
+      clear: { credit: '' },
+    });
   }
   if (chips.length === 0) return null;
   return (
     <div className={extras.chips}>
       {count !== undefined ? (
         <span className={extras.chipsCount}>
-          {count.toLocaleString()} {albums ? 'album' : 'artist'}
-          {count === 1 ? '' : 's'}
+          {albums
+            ? t('library.index.albumCount', {
+                count,
+                formatted: count.toLocaleString(),
+                defaultValue_one: '{{formatted}} album',
+                defaultValue_other: '{{formatted}} albums',
+              })
+            : t('library.index.artistCount', {
+                count,
+                formatted: count.toLocaleString(),
+                defaultValue_one: '{{formatted}} artist',
+                defaultValue_other: '{{formatted}} artists',
+              })}
         </span>
       ) : null}
       {chips.map((chip) => (
@@ -622,7 +751,10 @@ export function LibraryActiveFilters({
           key={chip.key}
           type="button"
           className={extras.chip}
-          aria-label={`Remove filter: ${chip.label}`}
+          aria-label={t('library.index.removeFilterAria', {
+            label: chip.label,
+            defaultValue: 'Remove filter: {{label}}',
+          })}
           onClick={() => set(chip.clear)}
         >
           {chip.label}
@@ -648,7 +780,7 @@ export function LibraryActiveFilters({
             })
           }
         >
-          Clear all
+          {t('library.index.clearAll', { defaultValue: 'Clear all' })}
         </button>
       ) : null}
     </div>
@@ -659,14 +791,17 @@ export function LibraryActiveFilters({
 
 /** Library Radio: the whole library shuffled, similar tracks keep coming. */
 export function LibraryRadioButton() {
+  const { t } = useTranslation();
   return (
     <button
       type="button"
       className={styles.btnGhost}
-      title="Library Radio: shuffle your whole library, similar tracks keep auto-queuing"
+      title={t('library.index.radioTitle', {
+        defaultValue: 'Library Radio: shuffle your whole library, similar tracks keep auto-queuing',
+      })}
       onClick={() => void window.startLibraryRadio?.()}
     >
-      <LineIcon name="radio" /> Radio
+      <LineIcon name="radio" /> {t('library.index.radio', { defaultValue: 'Radio' })}
     </button>
   );
 }
@@ -674,14 +809,17 @@ export function LibraryRadioButton() {
 /** #2128: the recycle bin was three clicks deep in Downloads. this goes
  *  straight to it (Downloads, Review, Deleted). */
 export function LibraryRecycleBinButton({ media = 'music' }: { media?: 'music' | 'video' }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
-  const label = 'Recycle bin: deleted files you can still restore';
+  const label = t('library.index.recycleBinTitle', {
+    defaultValue: 'Recycle bin: deleted files you can still restore',
+  });
   return (
     <button
       type="button"
       className={`${styles.btnGhost} ${extras.iconButton}`}
       title={label}
-      aria-label="Recycle bin"
+      aria-label={t('library.index.recycleBin', { defaultValue: 'Recycle bin' })}
       onClick={() => void navigate({ to: '/active-downloads', search: { media, open: 'recycle' } })}
     >
       <LineIcon name="trash" />
@@ -707,6 +845,7 @@ export function useSongsSearchFromRoute(): SongsSearch {
 /** A search that found no artists or albums: the songs above did, or look
  *  it up online. Nothing without a search. */
 export function LibrarySearchFallback({ noun: _noun }: { noun: string }) {
+  const { t } = useTranslation();
   const { profileId } = useProfile();
   const songsSearch = useSongsSearchFromRoute();
   const q = songsSearch.q.trim();
@@ -723,7 +862,8 @@ export function LibrarySearchFallback({ noun: _noun }: { noun: string }) {
       className={extras.searchOnline}
       onClick={() => window._handoffLibrarySearchToEnhancedSearch?.(q)}
     >
-      🔍 Search online for <span>&quot;{q}&quot;</span> →
+      {t('library.index.searchOnline', { defaultValue: '🔍 Search online for' })}{' '}
+      <span>&quot;{q}&quot;</span> →
     </button>
   );
 }
@@ -746,6 +886,7 @@ export function ProviderBadges({
   ids: Record<string, string> | undefined;
   entity: 'artist' | 'album';
 }) {
+  const { t } = useTranslation();
   if (!ids) return null;
   const keys = filterJiosaavnEntries(
     Object.keys(BADGE_ABBR)
@@ -767,7 +908,7 @@ export function ProviderBadges({
             href={url}
             target="_blank"
             rel="noreferrer"
-            title={`Open on ${label}`}
+            title={t('library.index.openOn', { source: label, defaultValue: 'Open on {{source}}' })}
             onClick={(e) => e.stopPropagation()}
           >
             {body}
@@ -795,6 +936,7 @@ function ClassicBadge({
   entity: 'artist' | 'album';
   id: string;
 }) {
+  const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
   const url = getServiceUrl(service, entity, id);
   const label = SOURCE_LABELS[service] ?? service;
@@ -817,7 +959,7 @@ function ClassicBadge({
       href={url}
       target="_blank"
       rel="noreferrer"
-      title={`Open on ${label}`}
+      title={t('library.index.openOn', { source: label, defaultValue: 'Open on {{source}}' })}
       onClick={(e) => e.stopPropagation()}
     >
       {mark}
@@ -869,6 +1011,7 @@ export function ArtistCardPlayButton({
   artist: LibraryV2ArtistSummary;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const [pending, setPending] = useState(false);
   const play = async () => {
     if (pending) return;
@@ -876,22 +1019,41 @@ export function ArtistCardPlayButton({
     try {
       const state = await loadTopTracks(artist.id, artist.name);
       if (!state.tracks.length) {
-        window.showToast?.(`No top tracks found for ${artist.name}`, 'info');
+        window.showToast?.(
+          t('library.index.noTopTracks', {
+            name: artist.name,
+            defaultValue: 'No top tracks found for {{name}}',
+          }),
+          'info',
+        );
         return;
       }
       const tracks = state.tracks.map((track) => {
         const artistName = trackArtistLabel(track, artist.name);
         return {
           ...track,
+          // stays english: it goes on to the server (docs/i18n.md)
           title: track.title || track.name || 'Unknown Track',
           name: track.name || track.title || 'Unknown Track',
           artist: artistName,
           artists: track.artists?.length ? track.artists : [{ name: artistName }],
         };
       });
-      await window.playTrackList?.(tracks, `${artist.name}: Top Tracks`);
+      await window.playTrackList?.(
+        tracks,
+        t('library.index.topTracksPlaylist', {
+          name: artist.name,
+          defaultValue: '{{name}}: Top Tracks',
+        }),
+      );
     } catch {
-      window.showToast?.(`Could not play ${artist.name}'s top tracks`, 'error');
+      window.showToast?.(
+        t('library.index.topTracksPlayFailed', {
+          name: artist.name,
+          defaultValue: "Could not play {{name}}'s top tracks",
+        }),
+        'error',
+      );
     } finally {
       setPending(false);
     }
@@ -900,8 +1062,11 @@ export function ArtistCardPlayButton({
     <button
       type="button"
       className={className}
-      aria-label={`Play ${artist.name}'s top tracks`}
-      title="Play top tracks"
+      aria-label={t('library.index.playTopTracksAria', {
+        name: artist.name,
+        defaultValue: "Play {{name}}'s top tracks",
+      })}
+      title={t('library.index.playTopTracks', { defaultValue: 'Play top tracks' })}
       disabled={pending}
       onClick={(e) => {
         e.stopPropagation();
@@ -921,6 +1086,7 @@ export function AlbumCardPlayButton({
   album: LibraryV2AlbumListItem;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
   const canPlay = album.tracks_present > 0;
@@ -931,12 +1097,27 @@ export function AlbumCardPlayButton({
       const detail = await queryClient.fetchQuery(libraryV2AlbumQueryOptions(album.id));
       const rows = queueableRows(albumQueueRows(detail, album.artist_name ?? ''));
       if (!rows.length) {
-        window.showToast?.(`No playable tracks in ${album.title}`, 'info');
+        window.showToast?.(
+          t('library.index.noPlayableTracks', {
+            title: album.title,
+            defaultValue: 'No playable tracks in {{title}}',
+          }),
+          'info',
+        );
         return;
       }
-      await window.playTrackList?.(rows, album.title || 'Album');
+      await window.playTrackList?.(
+        rows,
+        album.title || t('library.index.album', { defaultValue: 'Album' }),
+      );
     } catch {
-      window.showToast?.(`Could not play ${album.title}`, 'error');
+      window.showToast?.(
+        t('library.index.playAlbumFailed', {
+          title: album.title,
+          defaultValue: 'Could not play {{title}}',
+        }),
+        'error',
+      );
     } finally {
       setPending(false);
     }
@@ -945,8 +1126,17 @@ export function AlbumCardPlayButton({
     <button
       type="button"
       className={className}
-      aria-label={`Play ${album.title}`}
-      title={canPlay ? 'Play' : 'No files in the library for this release'}
+      aria-label={t('library.index.playAlbumAria', {
+        title: album.title,
+        defaultValue: 'Play {{title}}',
+      })}
+      title={
+        canPlay
+          ? t('library.index.play', { defaultValue: 'Play' })
+          : t('library.index.noFilesForRelease', {
+              defaultValue: 'No files in the library for this release',
+            })
+      }
       disabled={pending || !canPlay}
       onClick={(e) => {
         e.stopPropagation();
@@ -966,6 +1156,7 @@ export function ArtistCardExtras({
   artist: LibraryV2ArtistSummary;
   upgradable?: number;
 }) {
+  const { t } = useTranslation();
   return (
     <span className={extras.cardExtras}>
       <ArtistCardPlayButton artist={artist} />
@@ -973,9 +1164,14 @@ export function ArtistCardExtras({
       {upgradable ? (
         <span
           className={extras.upgradable}
-          title="Tracks below their quality profile, which an upgrade could replace"
+          title={t('library.index.upgradableTitle', {
+            defaultValue: 'Tracks below their quality profile, which an upgrade could replace',
+          })}
         >
-          {upgradable} could be better
+          {t('library.index.upgradableCount', {
+            upgradable,
+            defaultValue: '{{upgradable}} could be better',
+          })}
         </span>
       ) : null}
     </span>

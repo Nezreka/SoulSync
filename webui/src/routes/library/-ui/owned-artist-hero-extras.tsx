@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { ArtistAbout, ArtistInfo } from '../../artist-detail/-artist-detail.types';
 
@@ -22,7 +23,12 @@ export function lastfmTagsOf(payload: RecordPayload | undefined): unknown {
   return payload?.record?.enrichment?.lastfm?.tags ?? payload?.record?.lastfm_tags ?? null;
 }
 
-const TAG_LABELS = { lastfm: 'Last.fm tags', musicbrainz: 'MusicBrainz tags' } as const;
+const TAG_LABELS = {
+  lastfm: i18nT('library.artistHeroExtras.lastfmTags', { defaultValue: 'Last.fm tags' }),
+  musicbrainz: i18nT('library.artistHeroExtras.musicbrainzTags', {
+    defaultValue: 'MusicBrainz tags',
+  }),
+} as const;
 
 export function OwnedArtistHeroExtras({
   artistId,
@@ -36,6 +42,7 @@ export function OwnedArtistHeroExtras({
   /** the artist payload's about block: the fallback tags when last.fm has none */
   about?: ArtistAbout | null;
 }) {
+  const { t } = useTranslation();
   const recordQuery = useQuery({
     queryKey: [...LIBRARY_V2_QUERY_KEY, 'artist-record', artistId],
     queryFn: () => readJson<RecordPayload>(apiClient.get(`artist/${artistId}/record`)),
@@ -66,7 +73,10 @@ export function OwnedArtistHeroExtras({
       ) : null}
       {tagChips.length ? <AboutSourceNote tagsSource={tagsSource} /> : null}
       {formats.length ? (
-        <div className="artist-formats" aria-label="Formats">
+        <div
+          className="artist-formats"
+          aria-label={t('library.artistHeroExtras.formats', { defaultValue: 'Formats' })}
+        >
           {formats.map((format) => (
             <span className="artist-format-tag" key={format}>
               {format}

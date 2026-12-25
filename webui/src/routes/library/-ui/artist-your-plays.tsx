@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
+
 import {
   type ArtistYourPlays as Plays,
   artistYourPlaysQueryOptions,
@@ -10,26 +12,41 @@ import {
 } from '../-artist-your-plays';
 import styles from './artist-your-plays.module.css';
 
-function plural(n: number, one: string, many: string): string {
-  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+function playsLabel(n: number): string {
+  return i18nT('library.artistPlays.playsCount', {
+    count: n,
+    formatted: n.toLocaleString('en-US'),
+    defaultValue_one: '{{formatted}} play',
+    defaultValue_other: '{{formatted}} plays',
+  });
 }
 
 function monthName(key: string, style: 'short' | 'long'): string {
   const [year, month] = key.split('-').map(Number);
-  return new Date(year, month - 1, 1).toLocaleString('en-US', {
+  return new Date(year, month - 1, 1).toLocaleString(dateLocale(), {
     month: style,
     ...(style === 'long' ? { year: 'numeric' } : {}),
   });
 }
 
 function Months({ months }: { months: Plays['months'] }) {
+  const { t } = useTranslation();
   if (!months.length) return null;
   const peak = Math.max(1, ...months.map((m) => m.plays));
   return (
-    <figure className={styles.months} aria-label="Your plays per month, the last 12 months">
+    <figure
+      className={styles.months}
+      aria-label={t('library.artistPlays.monthsAria', {
+        defaultValue: 'Your plays per month, the last 12 months',
+      })}
+    >
       <div className={styles.bars}>
         {months.map((m) => {
-          const tip = `${monthName(m.month, 'long')}: ${plural(m.plays, 'play', 'plays')}`;
+          const tip = t('library.artistPlays.monthTip', {
+            defaultValue: '{{month}}: {{plays}}',
+            month: monthName(m.month, 'long'),
+            plays: playsLabel(m.plays),
+          });
           return (
             <span key={m.month} className={styles.col} title={tip} aria-label={tip}>
               <span
@@ -64,6 +81,7 @@ export function ArtistYourPlays({
   plays?: boolean;
   mostPlayed?: boolean;
 }) {
+  const { t } = useTranslation();
   const options = artistYourPlaysQueryOptions(artistId);
   const query = useQuery({ ...options, enabled: options.enabled && (showPlays || showMost) });
   const plays = query.data;
@@ -73,23 +91,50 @@ export function ArtistYourPlays({
   return (
     <section
       className={showPlays && most ? styles.panel : `${styles.panel} ${styles.panelSingle}`}
-      aria-label={`You and ${artistName}`}
+      aria-label={t('library.artistPlays.youAnd', {
+        defaultValue: 'You and {{artist}}',
+        artist: artistName,
+      })}
     >
       {showPlays ? (
         <div className={styles.card}>
-          <p className={styles.eyebrow}>You and {artistName}</p>
+          <p className={styles.eyebrow}>
+            {t('library.artistPlays.youAnd', {
+              defaultValue: 'You and {{artist}}',
+              artist: artistName,
+            })}
+          </p>
           <p className={styles.total}>
             <b>{plays.play_count.toLocaleString('en-US')}</b>
-            <span>{plays.play_count === 1 ? 'play' : 'plays'}</span>
+            <span>
+              {t('library.artistPlays.playNoun', {
+                count: plays.play_count,
+                defaultValue_one: 'play',
+                defaultValue_other: 'plays',
+              })}
+            </span>
           </p>
           <ul className={styles.facts}>
             <li>{rankLabel(plays.rank, plays.artists_played)}</li>
-            {plays.first_played ? <li>First listened {monthYear(plays.first_played)}</li> : null}
+            {plays.first_played ? (
+              <li>
+                {t('library.artistPlays.firstListened', {
+                  defaultValue: 'First listened {{date}}',
+                  date: monthYear(plays.first_played),
+                })}
+              </li>
+            ) : null}
             {plays.last_played ? (
               <li>
-                Last played {sinceLabel(plays.last_played)}
+                {t('library.artistPlays.lastPlayed', {
+                  defaultValue: 'Last played {{when}}',
+                  when: sinceLabel(plays.last_played),
+                })}
                 {plays.plays_30d
-                  ? ` · ${plays.plays_30d.toLocaleString('en-US')} in the last 30 days`
+                  ? t('library.artistPlays.last30Days', {
+                      defaultValue: ' · {{formatted}} in the last 30 days',
+                      formatted: plays.plays_30d.toLocaleString('en-US'),
+                    })
                   : ''}
               </li>
             ) : null}
@@ -99,7 +144,9 @@ export function ArtistYourPlays({
       ) : null}
       {most ? (
         <div className={styles.most}>
-          <p className={styles.eyebrow}>You play most</p>
+          <p className={styles.eyebrow}>
+            {t('library.artistPlays.youPlayMost', { defaultValue: 'You play most' })}
+          </p>
           <ol className={styles.tracks}>
             {plays.top_tracks.map((track, index) => {
               const body = (
@@ -115,10 +162,15 @@ export function ArtistYourPlays({
                       {track.title}
                     </span>
                     <span className={styles.sub}>
-                      {track.last_played ? `last played ${sinceLabel(track.last_played)}` : ''}
+                      {track.last_played
+                        ? t('library.artistPlays.lastPlayedLower', {
+                            defaultValue: 'last played {{when}}',
+                            when: sinceLabel(track.last_played),
+                          })
+                        : ''}
                     </span>
                   </span>
-                  <span className={styles.count}>{plural(track.play_count, 'play', 'plays')}</span>
+                  <span className={styles.count}>{playsLabel(track.play_count)}</span>
                 </>
               );
               return (
@@ -129,7 +181,16 @@ export function ArtistYourPlays({
                       to="/library"
                       search={(previous) => ({ ...previous, album: track.album_id ?? undefined })}
                       className={styles.row}
-                      title={track.album ? `Open ${track.album}` : 'Open the album'}
+                      title={
+                        track.album
+                          ? t('library.artistPlays.openAlbum', {
+                              defaultValue: 'Open {{album}}',
+                              album: track.album,
+                            })
+                          : t('library.artistPlays.openTheAlbum', {
+                              defaultValue: 'Open the album',
+                            })
+                      }
                     >
                       {body}
                     </Link>
