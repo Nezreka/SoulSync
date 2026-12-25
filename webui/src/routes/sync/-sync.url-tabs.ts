@@ -6,6 +6,8 @@
  * data in, data out; fetches live in -sync.api.ts, DOM in the components.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { UrlHistoryEntry } from './-sync.urls';
 
 import { wrongTabError } from './-sync.url-detect';
@@ -31,10 +33,18 @@ export function asString(value: unknown, fallback = ''): string {
 
 /** parseYouTubePlaylist 8810-8819. */
 export function youtubeUrlError(url: string): string | null {
-  if (!url) return 'Please enter a YouTube playlist URL';
+  if (!url)
+    return i18nT('sync.tabs.enterYoutubeUrl', {
+      defaultValue: 'Please enter a YouTube playlist URL',
+    });
   if (!url.includes('youtube.com/playlist') && !url.includes('music.youtube.com/playlist')) {
     // A good link for a DIFFERENT tab gets named, not rejected as invalid.
-    return wrongTabError(url, 'youtube') ?? 'Please enter a valid YouTube playlist URL';
+    return (
+      wrongTabError(url, 'youtube') ??
+      i18nT('sync.tabs.invalidYoutubeUrl', {
+        defaultValue: 'Please enter a valid YouTube playlist URL',
+      })
+    );
   }
   return null;
 }
@@ -43,7 +53,13 @@ export function youtubeUrlError(url: string): string | null {
 export function deezerInputResult(
   rawUrl: string,
 ): { ok: true; id: string } | { ok: false; error: string } {
-  if (!rawUrl) return { ok: false, error: 'Please paste a Deezer playlist URL' };
+  if (!rawUrl)
+    return {
+      ok: false,
+      error: i18nT('sync.tabs.enterDeezerUrl', {
+        defaultValue: 'Please paste a Deezer playlist URL',
+      }),
+    };
   const id = extractDeezerPlaylistId(rawUrl);
   if (!id) {
     // A share link is valid — it just hides its id behind a redirect the
@@ -52,16 +68,20 @@ export function deezerInputResult(
     if (isDeezerShareUrl(rawUrl)) {
       return {
         ok: false,
-        error:
-          'That is a Deezer share link, which hides the playlist id. Open it in a ' +
-          'browser and paste the deezer.com/playlist/... address it lands on.',
+        error: i18nT('sync.tabs.deezerShareLink', {
+          defaultValue:
+            'That is a Deezer share link, which hides the playlist id. Open it in a browser and paste the deezer.com/playlist/... address it lands on.',
+        }),
       };
     }
     return {
       ok: false,
       error:
         wrongTabError(rawUrl, 'deezer') ??
-        'Invalid Deezer playlist URL. Expected format: deezer.com/playlist/{id}',
+        i18nT('sync.tabs.invalidDeezerUrl', {
+          defaultValue: 'Invalid Deezer playlist URL. Expected format: deezer.com/playlist/{{id}}',
+          id: '{id}',
+        }),
     };
   }
   return { ok: true, id };
@@ -69,7 +89,8 @@ export function deezerInputResult(
 
 /** parseSpotifyPublicUrl 6615-6625. */
 export function spotifyPublicUrlError(url: string): string | null {
-  if (!url) return 'Please enter a Spotify URL';
+  if (!url)
+    return i18nT('sync.tabs.enterSpotifyUrl', { defaultValue: 'Please enter a Spotify URL' });
   if (
     !url.includes('open.spotify.com/playlist') &&
     !url.includes('open.spotify.com/album') &&
@@ -77,7 +98,10 @@ export function spotifyPublicUrlError(url: string): string | null {
     !url.startsWith('spotify:album:')
   ) {
     return (
-      wrongTabError(url, 'spotify_public') ?? 'Please enter a valid Spotify playlist or album URL'
+      wrongTabError(url, 'spotify_public') ??
+      i18nT('sync.tabs.invalidSpotifyUrl', {
+        defaultValue: 'Please enter a valid Spotify playlist or album URL',
+      })
     );
   }
   return null;
@@ -85,7 +109,7 @@ export function spotifyPublicUrlError(url: string): string | null {
 
 /** parseITunesLinkUrl 7637-7650 — including the vanilla's 'a iTunes' typo. */
 export function itunesLinkUrlError(url: string): string | null {
-  if (!url) return 'Please enter a iTunes URL';
+  if (!url) return i18nT('sync.tabs.enterItunesUrl', { defaultValue: 'Please enter a iTunes URL' });
   const lowerUrl = url.toLowerCase();
   if (
     !lowerUrl.includes('itunes.apple.com') &&
@@ -97,7 +121,12 @@ export function itunesLinkUrlError(url: string): string | null {
     !lowerUrl.startsWith('applemusic:track:') &&
     !lowerUrl.startsWith('applemusic:playlist:')
   ) {
-    return wrongTabError(url, 'itunes_link') ?? 'Please enter a valid iTunes or Apple Music URL';
+    return (
+      wrongTabError(url, 'itunes_link') ??
+      i18nT('sync.tabs.invalidItunesUrl', {
+        defaultValue: 'Please enter a valid iTunes or Apple Music URL',
+      })
+    );
   }
   return null;
 }
@@ -199,7 +228,12 @@ export function spotifyPublicCardIcon(playlist: UrlTabPlaylist): string {
 
 export function spotifyPublicTypeBadge(playlist: UrlTabPlaylist): CardTypeBadge {
   const isAlbum = playlist.type === 'album';
-  return { text: isAlbum ? 'Album' : 'Playlist', color: isAlbum ? '#b3b3b3' : '#1DB954' };
+  return {
+    text: isAlbum
+      ? i18nT('sync.tabs.badgeAlbum', { defaultValue: 'Album' })
+      : i18nT('sync.tabs.badgePlaylist', { defaultValue: 'Playlist' }),
+    color: isAlbum ? '#b3b3b3' : '#1DB954',
+  };
 }
 
 /** createITunesLinkCard 7753-7766: album grey; playlist/track Apple pink. */
@@ -211,7 +245,11 @@ export function itunesLinkCardIcon(playlist: UrlTabPlaylist): string {
 export function itunesLinkTypeBadge(playlist: UrlTabPlaylist): CardTypeBadge {
   const isAlbum = playlist.type === 'album';
   return {
-    text: isAlbum ? 'Album' : playlist.type === 'playlist' ? 'Playlist' : 'Track',
+    text: isAlbum
+      ? i18nT('sync.tabs.badgeAlbum', { defaultValue: 'Album' })
+      : playlist.type === 'playlist'
+        ? i18nT('sync.tabs.badgePlaylist', { defaultValue: 'Playlist' })
+        : i18nT('sync.tabs.badgeTrack', { defaultValue: 'Track' }),
     color: isAlbum ? '#b3b3b3' : '#fa586a',
   };
 }

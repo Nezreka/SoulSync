@@ -30,6 +30,7 @@ from core.prowlarr_client import (
     ProwlarrClient,
     ProwlarrSearchResult,
 )
+from core.quality.release_format import is_video_release
 
 
 PROWLARR_SOURCES = frozenset({"usenet", "torrent"})
@@ -260,7 +261,15 @@ class ProwlarrAcquisitionAdapter:
         self.source = str(source or "").strip().lower()
         if self.source not in PROWLARR_SOURCES:
             raise ValueError("Prowlarr acquisition source must be usenet or torrent")
-        self.client = client or ProwlarrClient()
+        # torrent sources get jackett's indexers too (#2860); usenet stays
+        # prowlarr's, jackett has no usenet
+        if client is None:
+            if self.source == "torrent":
+                from core.indexer_client import IndexerClient
+                client = IndexerClient()
+            else:
+                client = ProwlarrClient()
+        self.client = client
         self.parser = parser or ProwlarrCandidateParser(self.source)
         if self.parser.source != self.source:
             raise ValueError("Prowlarr adapter/parser source mismatch")
@@ -276,11 +285,12 @@ class ProwlarrAcquisitionAdapter:
         query = criteria.text_query.strip()
         if not query:
             raise ValueError("acquisition request has no searchable catalog terms")
-        return await self.client.search(
+        results = await self.client.search(
             query,
             categories=DEFAULT_MUSIC_CATEGORIES,
             indexer_ids=parse_indexer_ids(self._indexer_ids_getter()),
         )
+        return [r for r in results if not is_video_release(r.title, r.categories)]
 
 
 def default_usenet_search_adapter() -> ProwlarrAcquisitionAdapter:

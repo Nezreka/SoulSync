@@ -92,6 +92,27 @@ def _prefer_better_copies(tracks: list, server_type: str, media_client) -> list:
     return out
 
 
+def _settle_on_server(matched, server_type: str, media_client, say=None, stop=None) -> None:
+    """what each match is on the server right now, put on the match itself,
+    since the write, the readback and the review all read it there.
+
+    the better copy of a recording takes the place of the matched one (#2679,
+    opt-in). it used to be swapped in for the write alone: the readback then
+    looked for the other id, called every such song missing from the server,
+    and the playlist was synced again at every run. and an id the server
+    doesn't know any more becomes the one it has for that file now: a renamed
+    or moved file is a new song to Jellyfin (core/library/live_ids.py)."""
+    placed = [result for result in matched if result.plex_track is not None]
+    better = _prefer_better_copies([result.plex_track for result in placed], server_type, media_client)
+    for result, track in zip(placed, better, strict=True):
+        result.plex_track = track
+    from core.library.live_ids import find_live_ids
+    live = find_live_ids(media_client, server_type, [result.plex_track for result in placed],
+                         say=say, stop=stop)
+    for position, server_id in live.items():
+        placed[position].plex_track = _ServerTrackRef(server_id, placed[position].plex_track)
+
+
 class _ServerTrackRef:
     """a db-backed server's playlist entry: its own id, the song's names"""
 
@@ -160,11 +181,18 @@ class NotOnServerTrack:
     """a match the library has and the media server doesn't know yet (#2235).
 
     no ratingKey, so nothing is sent for it: the dedupe skips it and the
-    readback reports it not_on_server. the title is kept for the review."""
+    readback reports it not_on_server. the title is kept for the review, and
+    the library row so the server can be asked for that very file before the
+    write (core/library/live_ids.py)."""
 
     def __init__(self, db_track):
         self.ratingKey = None
         self.id = None
+        row_id = getattr(db_track, 'id', None)
+        # with no server id the track object carries its library row's id
+        self.library_row_id = (
+            row_id if isinstance(row_id, int) and getattr(db_track, 'server_id_known', None) is False
+            else None)
         self.title = getattr(db_track, 'title', '') or ''
         self.artist = getattr(db_track, 'artist_name', '') or ''
         self.album = getattr(db_track, 'album_title', '') or ''
@@ -915,6 +943,20 @@ class PlaylistSyncService:
                     failed_tracks=unmatched_count,
                 )
 
+                def _looking_up(count):
+                    self._update_progress(
+                        playlist.name,
+                        f"Finding {count} song{'' if count == 1 else 's'} on {server_type.title()} again",
+                        "", 78, 5, 4,
+                        total_tracks=total_tracks,
+                        matched_tracks=len(matched_tracks),
+                        failed_tracks=unmatched_count,
+                    )
+
+                await run_blocking(lambda: _settle_on_server(
+                    matched_tracks, server_type, media_client, say=_looking_up,
+                    stop=lambda: self._is_cancelled(playlist.name)))
+
                 # Get the actual media server track objects
                 media_tracks = [r.plex_track for r in matched_tracks if r.plex_track]
                 logger.info(f"Creating playlist with {len(media_tracks)} matched tracks")
@@ -939,7 +981,6 @@ class PlaylistSyncService:
                 # Deduplicate by ratingKey — media servers silently drop duplicates,
                 # and pushing dupes made every sync re-add the same track (#905). The
                 # dispatch below sends THIS deduped list, never the raw `valid_tracks`.
-                valid_tracks = _prefer_better_copies(valid_tracks, server_type, media_client)
                 plex_tracks = _dedupe_by_rating_key(valid_tracks)
                 _kept, folds = _fold_matches_by_rating_key(
                     [r for r in matched_tracks if r.plex_track is not None and hasattr(r.plex_track, 'ratingKey')])
@@ -1472,6 +1513,27 @@ class PlaylistSyncService:
             logger.debug("wishlist add limit: bell not rung", exc_info=True)
         return True
 
+    @staticmethod
+    def _known_recording(database, spotify_track, original_track_data) -> tuple:
+        """what the library knows about this exact recording, and its own wish
+        for it when it's an open track of an album you have. never raises."""
+        from contextlib import closing
+
+        from core.library2.recording_presence import recording_ids, recording_presence, wish_payload
+        try:
+            ids = recording_ids(spotify_track, original_track_data)
+            if not ids or database is None:
+                return None, None
+            with closing(database._get_connection()) as conn:
+                known = recording_presence(
+                    conn, ids, duration_ms=getattr(spotify_track, 'duration_ms', None),
+                    profile_id=_sync_profile_id.get() or 1)
+                wish = wish_payload(conn, known["track_id"]) if known and known["state"] == "wanted" else None
+                return known, wish
+        except Exception as exc:  # noqa: BLE001 - no answer is the usual wish
+            logger.debug("recording lookup for '%s' skipped: %s", getattr(spotify_track, 'name', '?'), exc)
+            return None, None
+
     def _wishlist_unmatched(self, playlist, unmatched_tracks, *, add_to_wishlist=True) -> int:
         """put the tracks the library doesn't have on the wishlist, returns
         how many went on. a db write per track, so the sync runs this off the
@@ -1522,15 +1584,12 @@ class PlaylistSyncService:
                     owned = find_owned_match(
                         getattr(wishlist_service, 'database', None), spotify_track.name, spotify_track.artists,
                         getattr(spotify_track, 'album', None), config_manager.get_active_media_server(),
-                        strict_identity=True,
+                        strict_identity=True, duration_ms=getattr(spotify_track, 'duration_ms', None),
                     )
                 if owned:
                     match_result.owned_in_library = True
                     logger.info("Skipping wishlist for already-owned recording: %s", spotify_track.name)
                     wishlist_covered_count += 1  # you have it: nothing is missing
-                    continue
-
-                if not add_to_wishlist:
                     continue
 
                 # Check if we have original track data with full album objects
@@ -1540,8 +1599,28 @@ class PlaylistSyncService:
                         str(getattr(spotify_track, "source_track_id", None) or spotify_track.id)
                     )
 
+                # the same recording under another edition's name (#2946)
+                known, library_wish = self._known_recording(
+                    getattr(wishlist_service, 'database', None), spotify_track, original_track_data)
+                if known and known["state"] == "owned":
+                    match_result.owned_in_library = True
+                    logger.info("Skipping wishlist for '%s': the library has this recording (track %s)",
+                                spotify_track.name, known["track_id"])
+                    wishlist_covered_count += 1
+                    continue
+
+                if not add_to_wishlist:
+                    continue
+
+                if known and known["state"] == "removed" and not _sync_user_initiated.get():
+                    logger.info("Skipping wishlist for '%s': you deleted it from the library", spotify_track.name)
+                    drop_reasons["deleted by you"] = drop_reasons.get("deleted by you", 0) + 1
+                    continue
+
                 # Use original data if available (preserves album images), otherwise convert
-                if original_track_data:
+                if library_wish:
+                    spotify_track_data = library_wish
+                elif original_track_data:
                     spotify_track_data = original_track_data
                 else:
                     spotify_track_data = {
@@ -1567,7 +1646,8 @@ class PlaylistSyncService:
                         'playlist_name': playlist.name,
                         'playlist_id': playlist.id,
                         'sync_type': 'automatic_sync',
-                        'timestamp': datetime.now().isoformat()
+                        'timestamp': datetime.now().isoformat(),
+                        **({'lib2_track_id': known["track_id"]} if library_wish else {}),
                     },
                     profile_id=_sync_profile_id.get() or 1,
                     user_initiated=_sync_user_initiated.get(),
@@ -1924,8 +2004,14 @@ class PlaylistSyncService:
 
             # Try each artist (same as modal logic), then the playlist's own
             # names for them (#2222). the library's other names for each are
-            # check_track_exists' own alias retry
-            for artist in (sync_artist_names(spotify_track) or spotify_track.artists):
+            # check_track_exists' own alias retry. a song nobody has by its
+            # title gets a second round by its length: "Sandstorm" is the
+            # library's "Sandstorm (Radio Edit)" when both run 3:45
+            from core.library2.same_cut import find_same_cut
+            _names = list(sync_artist_names(spotify_track) or spotify_track.artists)
+            _length = getattr(spotify_track, 'duration_ms', None)
+            for artist, by_length in ([(name, False) for name in _names]
+                                      + [(name, True) for name in _names if _length]):
                 if self._cancelled:
                     return None, 0.0
 
@@ -1955,6 +2041,13 @@ class PlaylistSyncService:
                         artist_candidates = self._get_or_fetch_artist_candidates(
                             candidate_pool, db, _try_artist, active_server,
                         )
+                        if by_length:
+                            _cand_track, _cand_conf = find_same_cut(
+                                db, _try_title, _try_artist, _length, server_source=active_server,
+                                album=_sync_album, candidates=artist_candidates)
+                            if _cand_conf > confidence:
+                                db_track, confidence = _cand_track, _cand_conf
+                            continue
                         _cand_track, _cand_conf = db.check_track_exists(
                             _try_title, _try_artist,
                             confidence_threshold=0.7, server_source=active_server,
@@ -1976,7 +2069,7 @@ class PlaylistSyncService:
                     # pool, finds it at 1.0 and calls it owned, so the song was
                     # neither on the playlist nor downloaded. ask the same way
                     # here before calling it missing, so the two always agree.
-                    if confidence < 0.7:
+                    if confidence < 0.7 and not by_length:
                         for _try_title, _try_artist in _attempts:
                             _cand_track, _cand_conf = db.check_track_exists(
                                 _try_title, _try_artist,

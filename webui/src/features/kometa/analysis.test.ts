@@ -4,7 +4,7 @@ import { it, expect } from 'vitest';
 
 import { analyze } from './analysis';
 import { readSources } from './files';
-import { match } from './match';
+import { match, NONE } from './match';
 
 const root = {
   path: 'config.yml',
@@ -37,20 +37,37 @@ it('inventories by source, inherits template keys, and keeps provider data local
   ]);
   expect(report.entries[2].unknown).toEqual(['mystery']);
   expect(report.entries[2].keys).toContain('trakt_list');
-  expect(report.issues).toHaveLength(2);
+  // what a source needs is its own list now, not a warning
+  expect(report.issues).toEqual([]);
+  expect(report.sources.map((s) => s.status)).toEqual(['found', 'unknown', 'found', 'remote']);
   expect(JSON.stringify(report)).not.toContain('private');
   expect(analyze(fixture)).toEqual(report);
 });
 it('requires unambiguous section, title and server identity', () => {
   const [action, off, custom] = analyze(fixture).entries;
   const hit = { section: 'Movies', name: 'Action', server_id: '3', managed: false, count: 12 };
-  expect(match(action, [hit])).toMatchObject({ status: 'Possible match', id: '3' });
+  expect(match(action, [hit])).toEqual({ status: 'Exact match', group: 'in', hit });
   expect(match(action, [hit, hit]).status).toBe('Ambiguous');
   expect(match(action, [hit], 'Other').status).toBe('No exact match');
   expect(match(action, [{ ...hit, managed: true }]).status).toBe('Already managed');
   expect(match(action, [{ ...hit, smart: true }]).status).toBe('Smart collection');
   expect(match(off, [hit]).status).toBe('Inventory only');
-  expect(match(custom, [hit]).status).toBe('Review title');
+  // a library with no section, and one nobody compared, aren't "missing"
+  expect(match(action, [hit], '')).toEqual({ status: 'Unmapped', group: 'unmapped' });
+  expect(match(action, null)).toEqual({ status: 'Not compared' });
+  // its title comes with a template behind it: found, and theirs to confirm
+  const other = { ...hit, name: 'Custom', server_id: '4' };
+  expect(match(custom, [hit, other])).toEqual({
+    status: 'Possible match',
+    group: 'check',
+    hit: other,
+  });
+  expect(match(custom, [hit]).group).toBe('absent');
+  expect(match(custom, [hit, other], 'Movies', '4').status).toBe('Confirmed match');
+  expect(match(custom, [hit, other], 'Movies', '3').hit).toBe(hit);
+  expect(match(custom, [hit, other], 'Movies', NONE).group).toBe('absent');
+  // an answer for one that's gone since is no answer
+  expect(match(custom, [hit, other], 'Movies', '99').status).toBe('Possible match');
 });
 it('rejects ambiguous roots and never exposes broken YAML excerpts', () => {
   expect(() => analyze([root, { ...root, path: 'config.yaml' }])).toThrow(/Multiple/);

@@ -15,6 +15,8 @@ import { useOnboarding } from './store';
 
 const HOST_ID = 'soulsync-onboarding-root';
 export const READY_EVENT = 'soulsync:onboarding-ready';
+/** finished or put off: the app is there now (helper.js points at the ? then) */
+export const CLOSED_EVENT = 'soulsync:onboarding-closed';
 
 declare global {
   interface Window {
@@ -54,6 +56,7 @@ export function mountOnboardingHost(): void {
 
   useOnboarding.subscribe((state, prev) => {
     if (!prev.open || state.open || prev.preview) return;
+    window.dispatchEvent(new Event(CLOSED_EVENT));
     const done = window._onSetupWizardComplete;
     window._onSetupWizardComplete = null;
     if (typeof done === 'function') done();

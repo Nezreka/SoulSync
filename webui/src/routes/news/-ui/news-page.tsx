@@ -8,6 +8,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { NewsMode, NewsStory } from '../-news.api';
 
 import {
@@ -26,6 +28,7 @@ import s from './news.module.css';
 import { StoryCard } from './story-card';
 
 export function NewsPage() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [mode, setMode] = useState<NewsMode>('for-you');
   const [group, setGroup] = useState('');
@@ -40,23 +43,38 @@ export function NewsPage() {
   const save = useMutation({
     mutationFn: (story: NewsStory) => saveStory(story.id),
     onSuccess: () => {
-      window.showToast?.('Saved to your inbox', 'success');
+      window.showToast?.(
+        t('news.page.toastSaved', { defaultValue: 'Saved to your inbox' }),
+        'success',
+      );
       void qc.invalidateQueries({ queryKey: NEWS_KEY });
       window.refreshDiscoverInboxBadge?.();
     },
-    onError: () => window.showToast?.("Couldn't save it", 'error'),
+    onError: () =>
+      window.showToast?.(
+        t('news.page.toastSaveError', { defaultValue: "Couldn't save it" }),
+        'error',
+      ),
   });
   const turnOn = useMutation({
     mutationFn: () => setNewsEnabled(true),
     onSuccess: () => qc.invalidateQueries({ queryKey: NEWS_KEY }),
-    onError: () => window.showToast?.("Couldn't turn music news on", 'error'),
+    onError: () =>
+      window.showToast?.(
+        t('news.page.toastTurnOnError', { defaultValue: "Couldn't turn music news on" }),
+        'error',
+      ),
   });
 
   const notify = useQuery({ queryKey: [...NEWS_KEY, 'notify'], queryFn: fetchNewsNotify });
   const setNotify = useMutation({
     mutationFn: (on: boolean) => setNewsNotify(on),
     onSuccess: (res) => qc.setQueryData([...NEWS_KEY, 'notify'], res),
-    onError: () => window.showToast?.("Couldn't save that", 'error'),
+    onError: () =>
+      window.showToast?.(
+        t('news.page.toastNotifyError', { defaultValue: "Couldn't save that" }),
+        'error',
+      ),
   });
 
   const pick = (next: NewsMode) => {
@@ -70,27 +88,38 @@ export function NewsPage() {
     <div className={s.page} data-testid="news-page">
       <header className={s.head}>
         <div>
-          <div className={s.eyebrow}>News</div>
-          <h1 className={s.h1}>Music news</h1>
+          <div className={s.eyebrow}>{t('news.page.eyebrow', { defaultValue: 'News' })}</div>
+          <h1 className={s.h1}>{t('news.page.title', { defaultValue: 'Music news' })}</h1>
           <div className={s.headMeta}>
             {data?.refreshing
-              ? 'Checking the feeds…'
+              ? t('news.page.checkingFeeds', { defaultValue: 'Checking the feeds…' })
               : data?.last_run
-                ? `Checked ${ago(data.last_run)}`
+                ? t('news.page.checkedAt', {
+                    ago: ago(data.last_run),
+                    defaultValue: 'Checked {{ago}}',
+                  })
                 : ''}
           </div>
         </div>
         <div className={s.tools}>
-          <div className={s.seg} role="group" aria-label="Stories">
+          <div
+            className={s.seg}
+            role="group"
+            aria-label={t('news.page.storiesGroup', { defaultValue: 'Stories' })}
+          >
             {(['for-you', 'top'] as const).map((m) => (
               <button key={m} type="button" aria-pressed={mode === m} onClick={() => pick(m)}>
-                {m === 'for-you' ? 'For you' : 'Top stories'}
+                {m === 'for-you'
+                  ? t('news.page.forYou', { defaultValue: 'For you' })
+                  : t('news.page.topStories', { defaultValue: 'Top stories' })}
               </button>
             ))}
           </div>
           <label
             className={s.notify}
-            title="A notification when a story is about an artist on your watchlist"
+            title={t('news.page.notifyHint', {
+              defaultValue: 'A notification when a story is about an artist on your watchlist',
+            })}
           >
             <input
               type="checkbox"
@@ -99,19 +128,25 @@ export function NewsPage() {
               disabled={!notify.data || setNotify.isPending}
               onChange={(e) => setNotify.mutate(e.target.checked)}
             />
-            <span>Tell me about artists I watch</span>
+            <span>
+              {t('news.page.notifyLabel', { defaultValue: 'Tell me about artists I watch' })}
+            </span>
           </label>
           {data?.admin ? (
             <button type="button" className={s.btn} onClick={() => setFeedsOpen(true)}>
-              Feeds
+              {t('news.page.feedsButton', { defaultValue: 'Feeds' })}
             </button>
           ) : null}
         </div>
       </header>
 
       {groups.length > 1 ? (
-        <div className={s.groups} role="group" aria-label="Kind of site">
-          {[{ id: '', label: 'All' }, ...groups].map((g) => (
+        <div
+          className={s.groups}
+          role="group"
+          aria-label={t('news.page.kindOfSite', { defaultValue: 'Kind of site' })}
+        >
+          {[{ id: '', label: t('news.page.all', { defaultValue: 'All' }) }, ...groups].map((g) => (
             <button
               key={g.id || 'all'}
               type="button"
@@ -136,7 +171,7 @@ export function NewsPage() {
 
       {data && !data.enabled ? (
         <div className={s.empty}>
-          <p>Music news is off.</p>
+          <p>{t('news.page.off', { defaultValue: 'Music news is off.' })}</p>
           {data.admin ? (
             <button
               type="button"
@@ -144,17 +179,23 @@ export function NewsPage() {
               disabled={turnOn.isPending}
               onClick={() => turnOn.mutate()}
             >
-              Turn it on
+              {t('news.page.turnOn', { defaultValue: 'Turn it on' })}
             </button>
           ) : (
-            <p className={s.note}>An admin can turn it on.</p>
+            <p className={s.note}>
+              {t('news.page.adminCanTurnOn', { defaultValue: 'An admin can turn it on.' })}
+            </p>
           )}
         </div>
       ) : q.isError && !data ? (
-        <div className={s.empty}>Couldn’t load the news. Try again in a moment.</div>
+        <div className={s.empty}>
+          {t('news.page.loadError', {
+            defaultValue: 'Couldn’t load the news. Try again in a moment.',
+          })}
+        </div>
       ) : !data ? (
         <div className={s.empty} aria-busy="true">
-          Loading the news…
+          {t('news.page.loadingNews', { defaultValue: 'Loading the news…' })}
         </div>
       ) : !stories.length ? (
         <div className={s.empty}>
@@ -162,15 +203,23 @@ export function NewsPage() {
             <>
               <p>
                 {data.refreshing
-                  ? 'Checking the feeds for news about your artists…'
-                  : 'Nothing about your artists in the last 30 days.'}
+                  ? t('news.page.checkingForYou', {
+                      defaultValue: 'Checking the feeds for news about your artists…',
+                    })
+                  : t('news.page.nothingAboutArtists', {
+                      defaultValue: 'Nothing about your artists in the last 30 days.',
+                    })}
               </p>
               <button type="button" className={s.btn} onClick={() => pick('top')}>
-                See top stories
+                {t('news.page.seeTopStories', { defaultValue: 'See top stories' })}
               </button>
             </>
           ) : (
-            <p>{data.refreshing ? 'Fetching the first stories…' : 'No stories yet.'}</p>
+            <p>
+              {data.refreshing
+                ? t('news.page.fetchingFirst', { defaultValue: 'Fetching the first stories…' })
+                : t('news.page.noStories', { defaultValue: 'No stories yet.' })}
+            </p>
           )}
         </div>
       ) : (
@@ -188,15 +237,22 @@ export function NewsPage() {
               disabled={q.isFetching}
               onClick={() => setLimit((n) => Math.min(n + NEWS_PAGE, 100))}
             >
-              {q.isFetching ? 'Loading…' : 'Show more'}
+              {q.isFetching
+                ? t('news.page.loadingMore', { defaultValue: 'Loading…' })
+                : t('news.page.showMore', { defaultValue: 'Show more' })}
             </button>
           ) : null}
           <p className={s.note}>
             {mode === 'for-you'
-              ? 'Stories that name an artist on your Watchlist, one you play a lot, or one in your library. '
+              ? t('news.page.noteForYou', {
+                  defaultValue:
+                    'Stories that name an artist on your Watchlist, one you play a lot, or one in your library. ',
+                })
               : ''}
-            Headlines and summaries from each site’s feed; the story opens on the site. Kept for 30
-            days.
+            {t('news.page.noteAbout', {
+              defaultValue:
+                'Headlines and summaries from each site’s feed; the story opens on the site. Kept for 30 days.',
+            })}
           </p>
         </>
       )}

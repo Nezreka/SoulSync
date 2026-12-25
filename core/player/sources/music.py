@@ -174,6 +174,27 @@ def better_copy_file(track_id: Any) -> Optional[dict]:
         return {"path": found.path, **_twin_label(conn, twin)}
 
 
+def moved_file(track_id: Any, sent: str) -> Optional[str]:
+    """for a player that plays by path and kept an old one (a queue saved
+    before the files moved): the file the song has on disk now. None while
+    ``sent`` is still one of its files, and for a song this profile may not
+    play, the same check as locate()"""
+    from core.connect.may_play import may_play_track
+    from database.music_database import get_database
+    try:
+        tid = int(track_id)
+    except (TypeError, ValueError):
+        return None
+    with get_database()._get_connection() as conn:
+        files = _track_files(conn, tid)
+        if any(f[0] == sent for f in files):
+            return None
+        if not may_play_track(conn, tid, scope=_scope(), hide_explicit=hides_explicit()):
+            return None
+        found = _from_files(files, tid)
+    return found.path if found else None
+
+
 def locate(item_id: str) -> Source:
     from database.music_database import get_database
 

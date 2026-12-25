@@ -31,7 +31,7 @@ from __future__ import annotations
 from core.repair_jobs import register_job
 from core.library2.retag import RETAG_SOURCES
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, drop_hand_tagged_albums, scope_findings_only,
+    JobContext, JobResult, RepairJob, close_clean_findings, drop_hand_tagged_albums, scope_findings_only,
     scoped_file_subjects, stop_or_pause,
 )
 from utils.logging_config import get_logger
@@ -45,25 +45,7 @@ _BATCH = 100
 
 
 def _resolve_clean(db, job_id: str, track_ids: list) -> None:
-    """A track whose tags now check out has nothing left to fix. Its open
-    finding stayed open forever: a check that changed (a joiner or a curly
-    apostrophe no longer counts) left thousands of rows nobody could act on."""
-    if not track_ids:
-        return
-    conn = db._get_connection()
-    try:
-        ids = [f"lib2:{t}" for t in track_ids]
-        conn.execute(
-            "UPDATE repair_findings SET status = 'resolved', user_action = 'obsolete', "
-            "resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
-            "WHERE job_id = ? AND status = 'pending' AND finding_type = 'library_retag' "
-            f"AND entity_type = 'track' AND entity_id IN ({','.join('?' for _ in ids)})",
-            [job_id, *ids])
-        conn.commit()
-    except Exception as exc:  # noqa: BLE001 - tidying old rows never fails a scan
-        logger.debug("[Library Re-tag] resolving clean findings failed: %s", exc)
-    finally:
-        conn.close()
+    close_clean_findings(db, job_id, 'library_retag', 'track', [f"lib2:{t}" for t in track_ids])
 
 
 def judged_files(subjects) -> dict:
@@ -316,7 +298,7 @@ class LibraryRetagJob(RepairJob):
                                  entry.get("file_path"), entry["error"])
                     result.errors += 1
                     continue
-                if not entry.get("has_changes"):
+                if not entry.get("has_changes") and not entry.get('refiled'):
                     clean.append(int(entry['track_id']))
                     continue
                 diff = entry.get("diff") or []
@@ -325,13 +307,26 @@ class LibraryRetagJob(RepairJob):
                 title = entry.get("title") or subject.get("title") or "Unknown"
                 if fill != 'off' and not options['auto_apply']:
                     entry = self._fill(context, entry, files, fill, batch_id, options, result)
-                    if not entry.get('has_changes'):
+                    if not entry.get('has_changes') and not entry.get('refiled'):
                         clean.append(int(entry['track_id']))
                         continue
                     diff = entry.get("diff") or []
                     manual_fields = [d.get("field") for d in diff if d.get("manual")]
-                if options['auto_apply']:
-                    stats = retag.write_tags(context.db, [entry['track_id']], options=options,
+                # an album artist "fill missing" may not replace: a finding in
+                # that mode too, whatever is written on its own
+                refiled = entry.get('refiled') or []
+                if options['auto_apply'] and entry.get('has_changes'):
+                    # a year or genre the settings leave alone is not written
+                    # here either, as for an applied finding (#2955)
+                    write_options = options
+                    loud = retag.stored_diff_options({'diff': diff, 'validation': entry.get('validation')})
+                    if loud is not None:
+                        write_options = {**options, 'fields': loud['fields']}
+                        if not loud['fields'] and not refiled:
+                            clean.append(int(entry['track_id']))
+                            continue
+                    stats = {} if not write_options.get('fields', True) else retag.write_tags(
+                        context.db, [entry['track_id']], options=write_options,
                         protect_hand_tagged=True, file_ids=[f['file_id'] for f in files if f.get('file_id')],
                         lyrics_value=entry.get('lyrics_value'), record_changes=True)
                     result.errors += stats.get('failed', 0)
@@ -348,9 +343,17 @@ class LibraryRetagJob(RepairJob):
                             context.report_change(finding_type='library_retag', action='applied_tags',
                                 entity_type='track', entity_id=f"lib2:{entry['track_id']}",
                                 file_path=entry.get('file_path'), details={'file_ids': [f.get('file_id') for f in files]})
-                        continue
+                        if not refiled:
+                            continue
+                        entry = {**entry, 'diff': []}
                 if not context.create_finding:
                     continue
+                shown = options
+                if refiled:
+                    shown = retag.refiled_options(options, entry)
+                    entry = {**entry, 'diff': [*entry['diff'], *({**d, 'changed': True} for d in refiled)]}
+                    diff = entry['diff']
+                    manual_fields = [d.get("field") for d in diff if d.get("manual")]
                 try:
                     inserted = context.create_finding(
                         job_id=self.job_id,
@@ -364,7 +367,7 @@ class LibraryRetagJob(RepairJob):
                         details={
                             "track_id": entry["track_id"],
                             "enrichment_depth": depth,
-                            "retag_options": options,
+                            "retag_options": shown,
                             "file_ids": [f['file_id'] for f in files if f.get('file_id')],
                             "lyrics_value": entry.get('lyrics_value'),
                             "title": title,

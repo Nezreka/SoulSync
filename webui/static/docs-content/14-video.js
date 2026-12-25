@@ -149,7 +149,7 @@ Video downloads flow through your configured indexers and clients. Grabs are ran
 
 Some connection settings are genuinely **shared** because they're one physical resource:
 
-- **Prowlarr indexers** — configured once, surfaced on the shared Indexers tab
+- **Prowlarr and Jackett indexers** — configured once, surfaced on the shared Indexers tab
 - **Torrent / usenet download clients** — the same client instances serve both sides
 - **slskd** — the shared slskd block covers both music and video
 
@@ -778,6 +778,8 @@ A title with no profile of its own uses its kind's default: set **New movies use
 | **Anime** | Absolute numbering and anime-specific matching |
 
 Both the quality profile and series type ride the download pipeline for every future grab and upgrade of that title. See [Quality Profiles & Formats](#vdl-quality).
+
+**Packs numbered another way.** Some shows are cut differently than TMDB has them: Dragon Ball Z Kai is 6 seasons in one country and 3 in another, and a DVD release can split seasons its own way. A season pack numbered like that would land on the wrong episodes. In a show's **Details**, **Packs numbered by** lists the other orders TMDB keeps for the show (DVD, story arc, another country's seasons). Pick the one your packs follow and their SxxEyy is read through it: each file goes in where TMDB has that episode, so the library, the guide and watch state stay on TMDB's numbering. A file numbered past what that order lists is left in the download, never filed by its raw numbers. **TMDB's own numbering** (the default) turns it off. The order is read from TMDB once when you pick it and kept with the show.
 `
         },
         {
@@ -1567,6 +1569,28 @@ Then **sync** them to your server as Plex **Collections** or Jellyfin **BoxSets*
 
 The manager shows you what's *missing* from a collection — and lets you **wishlist the gaps in one click**. You can also import/export collection definitions and **adopt** collections that already exist on the server.
 
+## Collections already on your server
+
+**Collections** lists everything SoulSync manages, as posters (the slider sets their size) or as a list. With more than a handful they start out in groups: **Type** sorts them into seasonal, charts, franchises, studios, networks, directors and so on, **Library** by the library they're in, and **Server headings** the way your server shows them. The names under the toolbar jump to a group, and a click on a group's title folds it away. Sort, grouping, view and folded groups are remembered.
+
+Tick a poster to select it, **Shift**-click another to take everything between. Then **Move to a group**: pick one or type a new name, and your own groups come first on the page. **Sort automatically** puts them back. You can also turn the daily sync on or pause it for all of them, or delete them from SoulSync.
+
+If your server's list is split up by empty collections, the way Kometa's separators do, those are read as headings and each collection is shown under the one it follows. **Choose headings** corrects what was read, or makes any other collection a heading. **As on the server** in the sort menu keeps the server's own order.
+
+**On server** lists every collection your server has, SoulSync's, Kometa's or yours. Narrow it by library, smart or regular, who manages it, how many items it holds and title; filters add up, and clicking a badge on a row filters by it. Sort by title, item count, type or who manages it.
+
+Click a row to select it, **Shift**-click another to take everything between, and use the arrow keys, Space and Ctrl+A if you'd rather not use the mouse. Select all takes only what the filters show, and anything selected that a filter now hides is counted at the bottom. **Adopt** hands collections to SoulSync as they are. **Delete** names what goes first, and never touches the movies and shows inside.
+
+Adopting and deleting run in the background. The bar at the bottom shows how many are done and which one it's on, and you can leave the page: it keeps going, shows in **Activity**, and the bar is there again when you come back. When it's done you get a list of anything it left alone or couldn't read, with the reason.
+
+## Reviewing a Kometa setup
+
+**More, Review Kometa configuration** starts from \`config.yml\` alone. It lists every file the configuration reads and asks only for the ones it needs: upload them together, one at a time, or point it at a folder. Files Kometa ships are recognised, web addresses are fetched only when you press Fetch, and artwork is never needed. If the Kometa folder is on the server, type its path; keys and tokens stay there.
+
+The result shows which lists Collection Studio could take over whole, which would lose settings, which only Kometa can run, and which to check because a template decides what they're made of. Templates are filled in the way Kometa does it, so a builder a template offers and a collection doesn't use isn't counted.
+
+**Compare with Plex** sorts the collections into in Plex, possible, not in Plex, more than one, title not known and no section. **Possible** means the title is there but a template or variable is behind it: open the row and confirm it, or choose the Plex collection yourself. Titles only a Kometa run can put together are never counted as missing. It's a review: your answers stay in it and in the downloaded report, and nothing in Plex, Kometa or SoulSync changes.
+
 A list collection (franchise, universe, chart, keyword or imported list) can also **wishlist its missing titles on every sync** — the *Wishlist members I don't own* box in the editor, or *Wishlist the movies I'm missing* when creating from a preset pack. It's always off unless you tick it, and the picker tells you how many titles that means before you create anything. Imported collections always land with it off.
 
 ## Artwork
@@ -1620,7 +1644,7 @@ Each collection hands a title to the wishlist **once**. Remove it from the wishl
 
 ![Video Library Maintenance: run a check and work through the findings buckets](vtool-repair.jpg)
 
-The video **Tools** page is the same page as music's: **Findings**, **Jobs** and **History** for library maintenance (admins only), and **Tools** (Library Scan, Server Scan, the Overlay and Collection Studios, Backups and Mass Rename). Findings work the same way on both sides, see [Repair & Maintenance](#dash-repair).
+The video **Tools** page is the same page as music's: **Findings**, **Jobs** and **History** for library maintenance (admins only), and **Tools** (Library Scan, Server Scan, the Overlay and Collection Studios and Mass Rename). Findings work the same way on both sides, see [Repair & Maintenance](#dash-repair).
 
 On the video side, **Fix all safe** only runs fixes that change SoulSync's own data. Anything that renames or recycles a file (Naming, Watched Cleanup) or starts a download (Missing Episodes, Collections, Quality Upgrades, Broken Files, Missing Subtitles), and Wrong Matches (which title a file is, your call), is left for you to fix by type, and a file-changing fix asks before it runs. Duplicate Copies stays review-only.
 
@@ -1724,9 +1748,7 @@ The **activity button** at the bottom right opens Server Activity from any page.
             title: 'Backups',
             lede: 'On-demand or scheduled backups of the video database — restore or download when needed.',
             body: `
-Take **on-demand or scheduled backups** of the video database, then restore or download them when needed.
-
-![The Backups card in video Tools, with an existing snapshot and restore](vtool-backups.jpg)
+Backups of the video database are in **Settings > System > Backups**, with every other database's. Take one there, download one, or restore one; the nightly automation keeps a rolling set.
 
 > [!DANGER]
 > A restore **replaces the entire database** — and it's **staged, not instant**: the swap happens on the next restart, with the current database set aside (kept, not deleted). Backup endpoints are admin-only, and you should verify a backup's integrity before restoring over a live system.
@@ -1996,6 +2018,9 @@ Base path: \`/api/video\`. **Admin-only** for every method.
 | POST | \`/overlays/apply\`, \`/overlays/cleanup\`, \`/overlays/filter/preview\` | Render & write overlays to the server; remove them |
 | GET/POST | \`/overlays/logopack\`, \`/overlays/upload\`, \`/overlays/preview\` | Logo packs, uploads, preview filmstrip |
 | GET/POST/PUT/DELETE | \`/collections...\` | Collection CRUD, presets, preview, members, missing |
+| POST | \`/collections/bulk\` | Put many in a group, or turn them on or off: \`{ids, shelf?, enabled?}\` |
+| GET/POST | \`/collections/order\`, \`/collections/order/refresh\` | The server's collections in its own order; read them again |
+| PUT | \`/collections/headings\` | Say whether a server collection is a heading: \`{server_id, heading}\` |
 | POST | \`/collections/{id}/sync\`, \`/collections/sync\`, \`/collections/server/adopt\` | Sync collections to Plex/Jellyfin; adopt existing |
 | POST | \`/collections/{id}/wishlist_missing\`, \`/collections/posters/regenerate\` | Wishlist gaps; regenerate posters |
 | GET/PUT | \`/collections/artwork/default\` | The artwork source adopted collections default to |

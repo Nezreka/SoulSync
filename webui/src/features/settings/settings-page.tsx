@@ -24,6 +24,8 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { useSidesOff } from '@/platform/features';
+
 import type { SettingsTabProps } from './host';
 
 import { SETTINGS_TABS } from './host';
@@ -277,10 +279,13 @@ function LoadFailed() {
 
 // ── the page ──
 
-/** the pills of the open tab that this side shows (the open one always) */
-function pillsOf(def: TabDef, state: NavState, side: SettingsSide) {
+/** the pills of the open tab that this side shows, without those of a side
+ *  that's off for the whole server (the open one always) */
+function pillsOf(def: TabDef, state: NavState, side: SettingsSide, off: string[]) {
   return viewsFor(def, side).filter(
-    (view) => !view.side || view.side === side || view.key === state.view,
+    (view) =>
+      view.key === state.view ||
+      ((!view.side || view.side === side) && !(view.of && off.includes(view.of))),
   );
 }
 
@@ -299,7 +304,7 @@ export function SettingsPage({
   const attention = useSourcesAttention();
   const key = legacyKey(state);
   const def = tabDef(state.tab);
-  const pills = pillsOf(def, state, side);
+  const pills = pillsOf(def, state, side, useSidesOff());
 
   // a visit starts with no tab open and none opened yet, as the first did:
   // the next visit's tabs mount as on the first

@@ -61,6 +61,9 @@ describe('photo viewer keys', () => {
     first.focus();
     fireEvent.click(first);
     expect(screen.getByText('1 / 3')).toBeTruthy();
+    // alt+left and alt+right are back and forward
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ArrowRight', altKey: true });
+    expect(screen.getByText('1 / 3')).toBeTruthy();
     act(() => {
       fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ArrowRight' });
     });

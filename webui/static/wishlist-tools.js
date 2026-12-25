@@ -2460,7 +2460,7 @@ function renderDownloadAuditHero(entry) {
     const pills = [];
     if (entry.download_source) pills.push(_auditHeroPill('source', entry.download_source));
     if (entry.quality) pills.push(_auditHeroPill('quality', entry.quality));
-    const _vsLabels = { verified: 'Verified', unverified: 'Unverified', force_imported: 'Force-imported', human_verified: 'Human verified' };
+    const _vsLabels = { verified: 'Verified', unverified: 'Unverified', force_imported: 'Force-imported', human_verified: 'Human verified', id_matched: 'Matched by ID' };
     if (entry.verification_status && _vsLabels[entry.verification_status]) {
         pills.push(_auditHeroPill('verify', _vsLabels[entry.verification_status], entry.verification_status));
     } else if (entry._quarantined) {
@@ -2999,6 +2999,7 @@ function auditVerifyStatus(entry) {
     if (entry._quarantined) return 'error';
     if (entry.verification_status === 'human_verified') return 'complete';
     if (entry.verification_status === 'verified') return 'complete';
+    if (entry.verification_status === 'id_matched') return 'complete';
     if (entry.verification_status === 'force_imported') return 'partial';
     if (entry.verification_status === 'unverified') return 'partial';
     return auditStatusFromAcoustid(entry.acoustid_result);
@@ -3016,6 +3017,9 @@ function buildVerificationDetail(entry) {
     }
     if (entry.verification_status === 'unverified') {
         return 'Imported but not hard-confirmed: AcoustID could not verify this file (ambiguous / cross-script metadata / no fingerprint match). Review it under Unverified/Quarantine on the Downloads page.';
+    }
+    if (entry.verification_status === 'id_matched') {
+        return 'Matched by ID: AcoustID has no entry for this song, and the file\'s MusicBrainz ID and length match. The AcoustID scanner keeps checking it.';
     }
     if (entry.verification_status === 'verified') {
         return 'AcoustID fingerprint matched the expected track.';
@@ -4986,12 +4990,12 @@ const TOOL_HELP_CONTENT = {
             <ol>
                 <li>A <strong>60 second debounce</strong> groups rapid requests — if multiple downloads finish close together, only one scan is triggered</li>
                 <li>After the debounce, your media server is told to scan</li>
-                <li>SoulSync waits <strong>~5 minutes</strong> (your media server doesn't report when it's finished, so this is an assumed completion time)</li>
+                <li>SoulSync waits until your media server is finished. Navidrome says so itself, Plex and Jellyfin are asked after <strong>5 minutes</strong></li>
                 <li>The <strong>Library Scan Done</strong> event fires, which can trigger follow-up actions like a database update</li>
             </ol>
 
             <h4>Default use</h4>
-            <p>The system automation <strong>Auto-Scan After Downloads</strong> uses this action to automatically scan your library when a batch download completes. You can disable that automation if you prefer to scan manually.</p>
+            <p>The system automation <strong>Auto-Scan After Downloads</strong> uses this action to automatically scan your library when a batch download completes. While it is on, SoulSync also asks for one scan after Organize, an undo or a fixed file path moved files. You can disable that automation if you prefer to scan manually.</p>
 
             <h4>Note</h4>
             <p>Jellyfin and Navidrome often detect new files automatically, but the scan ensures nothing is missed.</p>
@@ -5417,35 +5421,6 @@ const TOOL_HELP_CONTENT = {
             <p>You can add up to 3 then-actions per automation. For example: Fire Signal + Discord notification + Telegram notification — all run after the action completes.</p>
         `
     },
-    'backup-manager': {
-        title: 'Backup Manager',
-        content: `
-            <h4>What does this tool do?</h4>
-            <p>The Backup Manager lets you create, view, download, restore, and delete database backups directly from the dashboard.</p>
-
-            <h4>Features</h4>
-            <ul>
-                <li><strong>Backup Now:</strong> Create an instant backup of the current database using SQLite's hot-copy API</li>
-                <li><strong>Download:</strong> Download any backup file to your local machine</li>
-                <li><strong>Restore:</strong> Roll back the database to a previous backup state</li>
-                <li><strong>Delete:</strong> Remove old backups you no longer need</li>
-            </ul>
-
-            <h4>Auto-Backups</h4>
-            <p>SoulSync automatically creates a backup every 3 days via the automation engine. Up to 5 rolling backups are kept (oldest are removed when the limit is exceeded).</p>
-
-            <h4>Restore Safety</h4>
-            <p>When you restore from a backup, a <strong>safety backup</strong> of your current database is created first. This means you can always undo a restore if something goes wrong.</p>
-
-            <h4>Stats Explained</h4>
-            <ul>
-                <li><strong>Last Backup:</strong> When the most recent backup was created</li>
-                <li><strong>Backups:</strong> Total number of backup files available</li>
-                <li><strong>Latest Size:</strong> Size of the most recent backup</li>
-                <li><strong>DB Size:</strong> Current size of the live database</li>
-            </ul>
-        `
-    },
     'metadata-cache': {
         title: 'Metadata Cache',
         content: `
@@ -5471,23 +5446,6 @@ const TOOL_HELP_CONTENT = {
                 <li><strong>Albums:</strong> Total cached album records</li>
                 <li><strong>Tracks:</strong> Total cached track records</li>
                 <li><strong>Hits:</strong> Total number of times cached data was served instead of making an API call</li>
-            </ul>
-        `
-    },
-    'video-backups': {
-        title: 'Video Database Backups',
-        content: `
-            <h4>What is this?</h4>
-            <p>Automatic safety copies of the video library database (matches, wishlist, watchlist, settings — everything). A backup is taken on a schedule and kept in rotation; you can also take one on demand with <strong>Back up now</strong>.</p>
-
-            <h4>Restoring</h4>
-            <p>Restoring is <em>staged</em>: the backup you pick is applied on the next app restart, and the database it replaces is kept next to it as a <code>.pre-restore</code> copy — so even a restore is reversible. You can cancel a staged restore any time before restarting.</p>
-
-            <h4>Good to know</h4>
-            <ul>
-                <li>Backups only cover the video database — your actual media files are never touched.</li>
-                <li>The newest 8 backups are kept; older ones rotate out automatically.</li>
-                <li>Download a backup from the list to keep an off-machine copy.</li>
             </ul>
         `
     },

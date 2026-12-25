@@ -39,6 +39,7 @@ import re
 import time
 from typing import Any, Dict, Iterable, List, Optional
 
+from core.download_plugins.release_identity import normalize_infohash
 from utils.logging_config import get_logger
 
 logger = get_logger("video.acq_guard")
@@ -103,11 +104,12 @@ def ref_entries(cand: Dict[str, Any]) -> List[str]:
     a Soulseek file the peer and path"""
     out: List[str] = []
     h = str(cand.get("info_hash") or "").strip().lower()
+    h = normalize_infohash(h) or h
     if not h:
         for field in ("magnet_uri", "download_url"):
-            m = re.search(r"xt=urn:btih:([0-9a-fA-F]{40})", str(cand.get(field) or ""))
-            if m:
-                h = m.group(1).lower()
+            m = re.search(r"xt=urn:btih:([0-9a-z]+)", str(cand.get(field) or ""), re.I)
+            h = normalize_infohash(m.group(1)) if m else None
+            if h:
                 break
     if h:
         out.append("hash:" + h)

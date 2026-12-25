@@ -45,7 +45,8 @@ const DYNAMIC: Record<string, { classes: string[]; reason: string }[]> = {
 const matches = (pattern: string, name: string) =>
   pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : name === pattern;
 
-const IMPORT = /import\s+(\w+)\s+from\s+'(\.[^']+\.module\.css)'/g;
+// relative ('./x.module.css') or by its full name ('@/routes/.../x.module.css')
+const IMPORT = /import\s+(\w+)\s+from\s+'((?:\.|@\/)[^']+\.module\.css)'/g;
 
 /** module path → the identifiers and sources of every file that imports it */
 function importers(): Map<string, { ident: string; source: string }[]> {
@@ -54,7 +55,9 @@ function importers(): Map<string, { ident: string; source: string }[]> {
   for (const file of code) {
     const source = read(file);
     for (const [, ident, path] of source.matchAll(IMPORT)) {
-      const target = normalize(join(dirname(file), path)).replace(/\\/g, '/');
+      const target = (
+        path.startsWith('@/') ? join('src', path.slice(2)) : normalize(join(dirname(file), path))
+      ).replace(/\\/g, '/');
       out.set(target, [...(out.get(target) ?? []), { ident, source }]);
       // `export { s }` hands the module on: files importing `{ s }` from here use it too.
       if (new RegExp(`export\\s*\\{[^}]*\\b${ident}\\b`).test(source)) {

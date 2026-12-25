@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type { DiscoverMix } from './-discover.mixes';
 
 /**
@@ -8,10 +10,13 @@ import type { DiscoverMix } from './-discover.mixes';
 
 /** 'Good morning' and so on, from the viewer's own clock. */
 export function greeting(hour: number): string {
-  if (hour >= 5 && hour < 12) return 'Good morning';
-  if (hour >= 12 && hour < 17) return 'Good afternoon';
-  if (hour >= 17 && hour < 22) return 'Good evening';
-  return 'Up late';
+  if (hour >= 5 && hour < 12)
+    return i18nT('discover.greeting.morning', { defaultValue: 'Good morning' });
+  if (hour >= 12 && hour < 17)
+    return i18nT('discover.greeting.afternoon', { defaultValue: 'Good afternoon' });
+  if (hour >= 17 && hour < 22)
+    return i18nT('discover.greeting.evening', { defaultValue: 'Good evening' });
+  return i18nT('discover.greeting.upLate', { defaultValue: 'Up late' });
 }
 
 /** the mood that suits the hour, for the grid's time-of-day tile. */
@@ -29,8 +34,9 @@ export type QuickTile = { kind: 'flow' } | { kind: 'mix'; mix: DiscoverMix };
 
 /**
  * flow first (it's the one-tap button), then on repeat, the first two daily
- * mixes, the mood for this hour, repeat rewind, a blend, then more daily
- * mixes. only what exists; never padded with filler.
+ * mixes, what you play at this time of the week (the mood for this hour when
+ * there's no such habit), repeat rewind, a blend, then more daily mixes. only
+ * what exists; never padded with filler.
  */
 export function quickTiles(mixes: DiscoverMix[], moods: DiscoverMix[], hour: number): QuickTile[] {
   const byKey = new Map([...mixes, ...moods].map((m) => [m.key, m]));
@@ -39,7 +45,7 @@ export function quickTiles(mixes: DiscoverMix[], moods: DiscoverMix[], hour: num
     byKey.get('on_repeat'),
     daily[0],
     daily[1],
-    byKey.get(moodForHour(hour)),
+    byKey.get('moment') ?? byKey.get(moodForHour(hour)),
     byKey.get('repeat_rewind'),
     mixes.find((m) => m.key.startsWith('blend_')),
     ...daily.slice(2),

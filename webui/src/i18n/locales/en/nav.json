@@ -6,6 +6,9 @@
     "automations": {
       "title": "Automations"
     },
+    "charts": {
+      "title": "Charts"
+    },
     "chat": {
       "title": "Chat"
     },
@@ -16,6 +19,7 @@
       "title": "Dashboard"
     },
     "discover": {
+      "pages": "Discover pages",
       "title": "Discover"
     },
     "downloads": {
@@ -62,6 +66,11 @@
     "help": {
       "title": "Help & Docs"
     },
+    "hub": {
+      "downloads": "Downloads",
+      "maintenance": "Maintenance",
+      "wanted": "Wanted"
+    },
     "hydrabase": {
       "title": "Hydrabase"
     },
@@ -73,6 +82,9 @@
     },
     "library": {
       "title": "Library"
+    },
+    "news": {
+      "title": "News"
     },
     "player": {
       "open": "Open Player",
@@ -101,6 +113,11 @@
     },
     "side": {
       "audio": "Audio",
+      "collapse": "Collapse sidebar",
+      "games": "Games",
+      "switch": "Switch between Audio, Video and Games",
+      "taglineGames": "Retro Games & Emulation",
+      "taglineVideo": "Movies, TV & YouTube",
       "video": "Video"
     },
     "stats": {

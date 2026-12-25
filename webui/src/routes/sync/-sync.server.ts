@@ -7,6 +7,8 @@
  * one file reads it, so it becomes ordinary React state.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface ServerPlaylist {
   id: string;
   name: string;
@@ -38,6 +40,8 @@ export type ServerPlaylistScope = 'admin' | 'own' | 'shared';
 export interface ServerPlaylistsResponse {
   success?: boolean;
   error?: string;
+  /** the media server doesn't answer: what to do is in Settings, Connections */
+  not_connected?: boolean;
   server_type?: string;
   playlists?: ServerPlaylist[];
   /** #1542: playlists owned by other server admins (navidrome only) */
@@ -72,10 +76,14 @@ export function splitServerPlaylists(
   return { synced, unsynced };
 }
 
-/** 'Server Playlists (Plex)' — the server type, first letter upper (76-78). */
+/** 'Server Playlists (Plex)' — the server type, first letter upper (76-78).
+ *  Without one (still loading, or not connected) no empty brackets. */
 export function serverTabTitle(serverType: string | null | undefined): string {
-  const name = serverType ? serverType.charAt(0).toUpperCase() + serverType.slice(1) : '';
-  return `Server Playlists (${name})`;
+  if (!serverType) return i18nT('sync.tabs.serverPlaylists', { defaultValue: 'Server Playlists' });
+  return i18nT('sync.server.tabTitle', {
+    defaultValue: 'Server Playlists ({{server}})',
+    server: serverType.charAt(0).toUpperCase() + serverType.slice(1),
+  });
 }
 
 /**
@@ -263,7 +271,14 @@ export async function locateMirrorOnServer(mirrorId: number): Promise<MirrorServ
     ]);
     const data = (await serverRes.json()) as ServerPlaylistsResponse;
     if (!data.success || !data.playlists) {
-      return { status: 'error', message: data.error || 'Could not reach your media server' };
+      return {
+        status: 'error',
+        message:
+          data.error ||
+          i18nT('sync.server.couldNotReachServer', {
+            defaultValue: 'Could not reach your media server',
+          }),
+      };
     }
     const rows = (await mirroredRes.json()) as unknown;
     const mirror = Array.isArray(rows)
@@ -277,7 +292,12 @@ export async function locateMirrorOnServer(mirrorId: number): Promise<MirrorServ
   } catch (error) {
     return {
       status: 'error',
-      message: error instanceof Error ? error.message : 'Could not reach your media server',
+      message:
+        error instanceof Error
+          ? error.message
+          : i18nT('sync.server.couldNotReachServer', {
+              defaultValue: 'Could not reach your media server',
+            }),
     };
   }
 }
@@ -377,17 +397,19 @@ export function compareServerIcon(serverType: string | null | undefined): string
 
 /** 298 / 312 — 'Server' and 'Source' are the fallbacks, not empty strings. */
 export function compareServerLabel(serverType: string | null | undefined): string {
-  return serverType ? serverType.charAt(0).toUpperCase() + serverType.slice(1) : 'Server';
+  return serverType
+    ? serverType.charAt(0).toUpperCase() + serverType.slice(1)
+    : i18nT('sync.server.serverFallback', { defaultValue: 'Server' });
 }
 
 export function compareSourceLabel(
   source: string | null | undefined,
   hasMirrored: boolean,
 ): string {
-  if (!hasMirrored) return 'Source';
+  if (!hasMirrored) return i18nT('sync.server.sourceFallback', { defaultValue: 'Source' });
   if (source === 'newpipe') return 'NewPipe';
-  const s = source || 'source';
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  if (!source) return i18nT('sync.server.sourceFallback', { defaultValue: 'Source' });
+  return source.charAt(0).toUpperCase() + source.slice(1);
 }
 
 export interface CompareStats {
@@ -412,16 +434,48 @@ export function compareStats(tracks: readonly CompareTrack[]): CompareStats {
  * so extra server tracks never dilute the ratio; they get their own clause.
  */
 export function compareFooterText(stats: CompareStats): string {
-  const base = `${stats.matched}/${stats.matched + stats.missing} matched`;
-  return stats.extra > 0 ? `${base} · ${stats.extra} extra on server` : base;
+  const total = stats.matched + stats.missing;
+  if (stats.extra > 0) {
+    return i18nT('sync.server.footerWithExtra', {
+      defaultValue: '{{matched}}/{{total}} matched · {{extra}} extra on server',
+      matched: stats.matched,
+      total,
+      extra: stats.extra,
+    });
+  }
+  return i18nT('sync.server.footerMatched', {
+    defaultValue: '{{matched}}/{{total}} matched',
+    matched: stats.matched,
+    total,
+  });
 }
 
 /** The four pill labels (373-378). */
 export function compareFilterLabel(filter: string, stats: CompareStats): string {
-  if (filter === 'all') return `All (${stats.total})`;
-  if (filter === 'matched') return `Matched (${stats.matched})`;
-  if (filter === 'missing') return `Missing (${stats.missing})`;
-  if (filter === 'extra') return `Extra (${stats.extra})`;
+  if (filter === 'all') {
+    return i18nT('sync.server.filterAll', {
+      count: stats.total,
+      defaultValue: 'All ({{count}})',
+    });
+  }
+  if (filter === 'matched') {
+    return i18nT('sync.server.filterMatched', {
+      count: stats.matched,
+      defaultValue: 'Matched ({{count}})',
+    });
+  }
+  if (filter === 'missing') {
+    return i18nT('sync.server.filterMissing', {
+      count: stats.missing,
+      defaultValue: 'Missing ({{count}})',
+    });
+  }
+  if (filter === 'extra') {
+    return i18nT('sync.server.filterExtra', {
+      count: stats.extra,
+      defaultValue: 'Extra ({{count}})',
+    });
+  }
   return filter;
 }
 
@@ -454,12 +508,18 @@ export function sharedServerRows(tracks: readonly CompareTrack[]): Map<number, n
 
 /** The pill that shows only those rows. */
 export function compareSharedLabel(sharedRows: number): string {
-  return `Same song (${sharedRows})`;
+  return i18nT('sync.server.sharedLabel', {
+    count: sharedRows,
+    defaultValue: 'Same song ({{count}})',
+  });
 }
 
 /** The mark on a shared row: which other source tracks it stands for. */
 export function compareSharedMark(others: readonly number[]): string {
-  return `Same song as ${others.map((n) => `#${n}`).join(', ')}`;
+  return i18nT('sync.server.sharedMark', {
+    defaultValue: 'Same song as {{refs}}',
+    refs: others.map((n) => `#${n}`).join(', '),
+  });
 }
 
 /** Why the two columns' counts differ, for the footer. */
@@ -468,19 +528,31 @@ export function compareSharedText(shared: ReadonlyMap<number, readonly number[]>
   let songs = 0;
   for (const others of shared.values()) songs += 1 / (others.length + 1);
   const onServer = Math.round(songs);
-  return (
-    `${shared.size} source tracks are ${onServer === 1 ? 'one song' : `${onServer} songs`} ` +
-    `on the server, so it holds ${shared.size - onServer} fewer`
-  );
+  if (onServer === 1) {
+    return i18nT('sync.server.sharedTextOneSong', {
+      count: shared.size,
+      defaultValue:
+        '{{count}} source tracks are one song on the server, so it holds {{fewer}} fewer',
+      fewer: shared.size - onServer,
+    });
+  }
+  return i18nT('sync.server.sharedTextSongs', {
+    count: shared.size,
+    defaultValue:
+      '{{count}} source tracks are {{songs}} songs on the server, so it holds {{fewer}} fewer',
+    songs: onServer,
+    fewer: shared.size - onServer,
+  });
 }
 
 /** The header meta line (301). */
 export function compareMetaText(data: CompareResponse): string {
-  return (
-    `${compareServerLabel(data.server_type)} · ` +
-    `${data.server_track_count || 0} server tracks · ` +
-    `${data.source_track_count || 0} source tracks`
-  );
+  return i18nT('sync.server.metaText', {
+    defaultValue: '{{server}} · {{serverTracks}} server tracks · {{sourceTracks}} source tracks',
+    server: compareServerLabel(data.server_type),
+    serverTracks: data.server_track_count || 0,
+    sourceTracks: data.source_track_count || 0,
+  });
 }
 
 /**
@@ -623,7 +695,9 @@ export interface ServerMutationResponse {
 
 /** 771: the same overlay serves both entry points, titled by mode. */
 export function searchModalTitle(mode: ServerSearchMode): string {
-  return mode === 'replace' ? 'Swap Track' : 'Add Track to Server';
+  return mode === 'replace'
+    ? i18nT('sync.server.searchTitleSwap', { defaultValue: 'Swap Track' })
+    : i18nT('sync.server.searchTitleAdd', { defaultValue: 'Add Track to Server' });
 }
 
 export interface SearchSeed {
@@ -670,7 +744,11 @@ export function searchBitrateText(bitrate: number | null | undefined): string {
 
 /** 855 — pluralised, and 1 result really does read '1 result'. */
 export function searchResultsHeaderText(count: number): string {
-  return `${count} result${count !== 1 ? 's' : ''}`;
+  return i18nT('sync.server.resultCount', {
+    count,
+    defaultValue_one: '{{count}} result',
+    defaultValue_other: '{{count}} results',
+  });
 }
 
 /**
@@ -906,8 +984,8 @@ export async function removeServerTrack(
 
 /**
  * Delete the whole server playlist — SoulSync-made or not. The name rides
- * along because the id the page holds can be stale (Plex and Jellyfin
- * delete-recreate on edit); the backend re-resolves by name when it is.
+ * along because the id the page holds can be stale (Plex deletes and makes a
+ * playlist again on edit); the backend re-resolves by name when it is.
  */
 export async function deleteServerPlaylist(
   playlistId: string,
@@ -1000,7 +1078,16 @@ export function m3uFileName(playlistName: string | null | undefined): string {
  * no path to write for it. The note only calls that out when some were lost.
  */
 export function m3uExportNote(found: number, total: number): string {
-  return found < total ? ` (${found}/${total} in library)` : ` (${found} tracks)`;
+  return found < total
+    ? i18nT('sync.server.m3uNoteLibrary', {
+        defaultValue: ' ({{found}}/{{total}} in library)',
+        found,
+        total,
+      })
+    : i18nT('sync.server.m3uNoteTracks', {
+        defaultValue: ' ({{found}} tracks)',
+        found,
+      });
 }
 
 export interface M3uResponse {
@@ -1036,7 +1123,9 @@ export async function exportServerM3u(
   });
   const data = (await response.json()) as M3uResponse;
   if (!response.ok || data.success === false) {
-    throw new Error(data.error || 'Export failed');
+    throw new Error(
+      data.error || i18nT('sync.server.exportFailed', { defaultValue: 'Export failed' }),
+    );
   }
   return data;
 }
@@ -1088,7 +1177,10 @@ export function canAlignServer(serverType: string | null | undefined): boolean {
  * copy of the same output.
  */
 export function orderModalTitle(serverType: string | null | undefined): string {
-  return `${compareServerLabel(serverType)} playlist order`;
+  return i18nT('sync.server.orderTitle', {
+    defaultValue: '{{server}} playlist order',
+    server: compareServerLabel(serverType),
+  });
 }
 
 /**
@@ -1139,9 +1231,14 @@ export function removeConfirmOptions(track: CompareTrack | undefined): {
   destructive: boolean;
 } {
   return {
-    title: 'Remove Track',
-    message: `Remove "${track?.server_track?.title || 'this track'}" from this playlist?`,
-    confirmText: 'Remove',
+    title: i18nT('sync.server.removeConfirmTitle', { defaultValue: 'Remove Track' }),
+    message: i18nT('sync.server.removeConfirmMessage', {
+      defaultValue: 'Remove "{{title}}" from this playlist?',
+      title:
+        track?.server_track?.title ||
+        i18nT('sync.server.removeConfirmThisTrack', { defaultValue: 'this track' }),
+    }),
+    confirmText: i18nT('sync.server.removeConfirmButton', { defaultValue: 'Remove' }),
     destructive: true,
   };
 }

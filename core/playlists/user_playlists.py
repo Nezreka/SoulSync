@@ -49,7 +49,9 @@ LIKED_NAME = 'Liked Songs'
 # only an old random-hash mirror or a release doesn't (has_upstream).
 # 'metasync' charts are pushed by the MetaSync node each week
 # (core/metasync_charts.py updates every copy), never pulled.
-NO_UPSTREAM_SOURCES = ('file', USER_PLAYLIST_SOURCE, 'newpipe', 'metasync')
+# 'soulsync_mix' is a mix you kept: a copy of that day, on purpose, or one that
+# renews with its recipe (core/personalized/recipe_playlist, has_upstream).
+NO_UPSTREAM_SOURCES = ('file', USER_PLAYLIST_SOURCE, 'newpipe', 'metasync', 'soulsync_mix')
 
 # sources the pipeline won't run at all (it 400s them). user playlists are
 # NOT in here, they get the whole pipeline. beatport is decided per mirror
@@ -62,6 +64,9 @@ PIPELINE_SKIPPED_SOURCES = ('file',)
 def has_upstream(playlist) -> bool:
     """whether a mirror has a source refresh can pull it from again."""
     source = (playlist or {}).get('source', '')
+    if source == 'soulsync_mix':
+        from core.personalized.recipe_playlist import recipe_of
+        return recipe_of(playlist) is not None
     if source in NO_UPSTREAM_SOURCES:
         return False
     if source == 'beatport':

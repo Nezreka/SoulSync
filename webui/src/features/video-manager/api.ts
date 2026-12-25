@@ -248,6 +248,37 @@ export interface TitleDetail {
   hands_off?: boolean;
 }
 
+/** an order TMDB keeps for a show besides its own (#2861) */
+export interface EpisodeGroup {
+  id: string;
+  name: string;
+  type_name: string;
+  seasons: number;
+  episodes: number;
+  description: string;
+}
+
+export interface PackNumbering {
+  current: { id: string; name: string } | null;
+  groups: EpisodeGroup[];
+  note?: string;
+}
+
+export function fetchPackNumbering(id: number): Promise<PackNumbering> {
+  return send<PackNumbering>(`/api/video/detail/show/${id}/pack-numbering`);
+}
+
+/** null puts the show's packs back on TMDB's own numbering */
+export function savePackNumbering(
+  id: number,
+  groupId: string | null,
+): Promise<{ current: { id: string; name: string } | null; episodes?: number }> {
+  return send(`/api/video/detail/show/${id}/pack-numbering`, {
+    method: 'PUT',
+    body: JSON.stringify({ group_id: groupId }),
+  });
+}
+
 export function fetchTitleDetail(kind: TitleKind, id: number): Promise<TitleDetail> {
   return send<TitleDetail>(`/api/video/detail/${kind}/${id}`);
 }

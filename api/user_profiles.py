@@ -781,8 +781,14 @@ def delete_profile(profile_id):
 
         success = database.delete_profile(profile_id)
         if success:
-            from api.profiles import _sweep_video_profile_data
+            from api.profiles import (
+                _sweep_games_profile_data,
+                _sweep_player_profile_data,
+                _sweep_video_profile_data,
+            )
             _sweep_video_profile_data(profile_id)
+            _sweep_player_profile_data(profile_id)
+            _sweep_games_profile_data(profile_id)
             try:
                 from core import ui_features
                 ui_features.clear(database, profile_id)
@@ -986,6 +992,26 @@ def set_current_profile_theme():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+def _forget_ended_profile() -> bool:
+    """take a profile that was signed out elsewhere ("sign out everywhere", a
+    new password) out of this session. the next request would end the whole
+    session, and the pin just typed with it, and ask for it a second time.
+    says whether there was one."""
+    pid = session.get('profile_id')
+    if pid is None:
+        return False
+    from core.security.devices import device_is_live
+    from core.security.session_epoch import session_is_current
+    database = get_database()
+    if (session_is_current(pid, session.get('profile_epoch', 0),
+                           lambda p: (database.get_profile(p) or {}).get('session_epoch', 0))
+            and device_is_live(session.get('device_id'), database.get_profile_device)):
+        return False
+    for _k in ('profile_id', 'profile_epoch', 'device_id', 'device_owner', 'login_authenticated'):
+        session.pop(_k, None)
+    return True
+
+
 @bp.route('/api/profiles/verify-launch-pin', methods=['POST'])
 @public
 def verify_launch_pin():
@@ -1012,8 +1038,10 @@ def verify_launch_pin():
             return jsonify({'success': False, 'error': 'Invalid PIN'}), 401
 
         _launch_pin_limiter.record_success(_ip, "pin:1")
+        ended = _forget_ended_profile()
         session['launch_pin_verified'] = True
-        return jsonify({'success': True})
+        # profile_required: the page picks a profile again before it starts
+        return jsonify({'success': True, 'profile_required': ended})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -1422,7 +1450,7 @@ def get_my_listening_privacy():
 @bp.route('/api/profiles/me/listening-privacy', methods=['POST'])
 @self_only
 def set_my_listening_privacy():
-    """{share_listening: bool} / {private_session: bool} / {asked: true}.
+    """{share_listening: bool} / {share_plays: bool} / {private_session: bool} / {asked: true}.
     only the caller's own profile: nobody, an admin included, can say yes
     for someone else"""
     try:
@@ -1437,11 +1465,15 @@ def set_my_listening_privacy():
             # blends on everyone's shelf change with one person's answer
             try:
                 from api.discover_routes import invalidate_discover_shelf_cache
+                from core.player.discovery import forget_for_you
                 invalidate_discover_shelf_cache('get_for_you_mixes')
+                forget_for_you()
             except Exception as e:  # noqa: BLE001 - the cache runs out on its own
                 logger.debug(f"for-you cache drop failed: {e}")
         elif body.get('asked'):
             privacy.mark_asked(db, pid)
+        if 'share_plays' in body:
+            privacy.set_share_plays(db, pid, bool(body['share_plays']))
         if 'private_session' in body:
             privacy.set_private_session(db, pid, bool(body['private_session']))
         return jsonify({'success': True, **_listening_privacy_payload(pid)})
@@ -1722,22 +1754,33 @@ def _sides_changed():
         logger.debug("sides not nudged: %s", e)
 
 
+def _my_features(db, profile_id):
+    """what this profile sees: its own choice, and what's off for everyone"""
+    from core import sides, ui_features
+    body = {'success': True, **ui_features.profile_payload(db, profile_id)}
+    # the sides off for the whole server (#2783): their sections leave the
+    # player's nav for everyone, and the menu here (#2973)
+    off = sides.off_sides()
+    body['sides_off'] = off
+    # (a profile that has only that side keeps its menu: the page says why)
+    body['hidden_pages'] = ui_features.hidden_pages(
+        body['off'] + [side for side in off if side in body['offered']])
+    # install-wide, so only an admin sees or changes it
+    if is_admin_request():
+        body['background'] = ui_features.background_state(db)
+        body['music_only'] = ui_features.music_only_state(db, profile_id)
+    else:
+        # their own switch for it would do nothing
+        body['offered'] = [f for f in body['offered'] if f not in off]
+    return body
+
+
 @bp.route('/api/profiles/me/features', methods=['GET'])
 @self_only
 def get_profile_features():
     """the hideable parts of soulsync, the presets, and what's off for me"""
-    from core import ui_features
     try:
-        db, pid = get_database(), get_current_profile_id()
-        body = {'success': True, **ui_features.profile_payload(db, pid)}
-        # the sides off for the whole server (#2783): their sections leave
-        # the player's nav for everyone
-        from core import sides
-        body['sides_off'] = sides.off_sides()
-        # install-wide, so only an admin sees or changes it
-        if is_admin_request():
-            body['background'] = ui_features.background_state(db)
-        return jsonify(body)
+        return jsonify(_my_features(get_database(), get_current_profile_id()))
     except Exception as e:
         logger.error("features read failed: %s", e)
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -1767,12 +1810,9 @@ def save_profile_features():
                 return jsonify({'success': False, 'error': error or 'Send off, preset, purposes or reset'}), 400
             ui_features.save_off(db, profile_id, off)
         _sides_changed()
-        body = {'success': True, **ui_features.profile_payload(db, profile_id)}
-        if is_admin_request():
-            # hiding a part can make it hidden for everyone, the pause line
-            # in the picker follows straight away
-            body['background'] = ui_features.background_state(db)
-        return jsonify(body)
+        # hiding a part can make it hidden for everyone, the pause line in
+        # the picker follows straight away
+        return jsonify(_my_features(db, profile_id))
     except Exception as e:
         logger.error("features save failed: %s", e)
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -1886,24 +1926,36 @@ def set_feature_defaults():
 @admin_only
 def set_feature_background():
     """pause a part's background jobs (#1909). admin only, install-wide. it
-    only bites while every profile has the part hidden."""
-    from core import ui_features
+    only bites while every profile has the part hidden. {music_only: true}
+    turns every side but music off, whoever uses it (#2973)."""
+    from core import sides, ui_features
     if not is_admin_request():
         return jsonify({'success': False, 'error': 'Admin only'}), 403
     data = request.json or {}
     feature = data.get('feature')
-    if feature not in ui_features.BACKGROUND_FEATURES:
+    music_only = data.get('music_only')
+    if not isinstance(music_only, bool) and feature not in ui_features.BACKGROUND_FEATURES:
         return jsonify({'success': False, 'error': 'That part has no background pause'}), 400
+    turns_on = not (music_only if isinstance(music_only, bool) else data.get('paused'))
+    if turns_on and sides.music_only_env():
+        return jsonify({'success': False, 'fixed': True,
+                        'error': f'{sides.MUSIC_ONLY_ENV} is set on this server, so it runs music only. '
+                                 'Take it out and restart to change this here.'}), 409
     # free up space or a restore is swapping this side's files (#2783): a
     # turn-on now would start its workers on a database that's going
-    from core import sides
-    if not data.get('paused') and sides.maintenance_running():
+    if turns_on and sides.maintenance_running():
         return jsonify({'success': False, 'busy': True,
                         'error': 'Free up space or a restore is running. Try again when it finishes.'}), 409
     try:
         db = get_database()
-        ui_features.set_paused(db, feature, bool(data.get('paused')))
-        return jsonify({'success': True, 'background': ui_features.background_state(db)})
+        if isinstance(music_only, bool):
+            ui_features.set_music_only(db, music_only)
+        else:
+            ui_features.set_paused(db, feature, bool(data.get('paused')))
+        # the answers below are asked for right away, not up to 15 s old
+        sides.forget()
+        return jsonify({'success': True, 'background': ui_features.background_state(db),
+                        'music_only': ui_features.music_only_state(db, get_current_profile_id())})
     except Exception as e:
         logger.error("background pause save failed: %s", e)
         return jsonify({'success': False, 'error': str(e)}), 500

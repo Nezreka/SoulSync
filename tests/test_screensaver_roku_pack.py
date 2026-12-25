@@ -570,3 +570,89 @@ def test_missing_release_does_not_block_a_different_version(server, monkeypatch)
     rp.locate("city.json", version=V2)
     _wait_idle()
     assert rp.read_manifest(server["data"])["version"] == V2
+
+
+def test_a_scripts_volume_from_an_older_image_doesnt_hide_the_pack_scripts_2890(tmp_path):
+    """#2890: /app/scripts is a docker volume; one made by an older image
+    had no screensaver_pack, and every pack check failed. the image's own
+    copy is read instead, and the version is the same"""
+    import shutil
+    _inputs(tmp_path)
+    v = rp.source_fingerprint(tmp_path)
+    shipped = tmp_path / rp.IMAGE_PACK_SCRIPTS
+    shutil.copytree(tmp_path / rp.PACK_SCRIPTS, shipped)
+    shutil.rmtree(tmp_path / rp.PACK_SCRIPTS)
+    assert rp.source_fingerprint(tmp_path) == v
+    assert rp._inputs_stamp(tmp_path)
+
+
+def test_the_image_copies_the_pack_scripts_outside_the_scripts_volume_2890():
+    dockerfile = (rp.ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert f"scripts/screensaver_pack/ /app/{rp.IMAGE_PACK_SCRIPTS}" in dockerfile
+    assert '"/app/scripts"' in dockerfile  # the user scripts volume stays
+
+
+# ── the light masks ───────────────────────────────────────────────────
+
+
+def _pack_script():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("city_pack_script", rp.ROOT / "scripts" / "screensaver_pack" / "pack.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _mask(size, lights):
+    from PIL import Image
+
+    img = Image.new("RGBA", size, (0, 0, 0, 0))
+    for box in lights:
+        img.paste((255, 220, 150, 200), box)
+    return img
+
+
+def test_a_light_mask_gets_its_lit_part_and_where_it_sits(tmp_path):
+    from PIL import Image
+
+    pack = _pack_script()
+    mask = _mask((360, 360), [(100, 200, 131, 214), (220, 240, 221, 241)])
+    (tmp_path / "bake" / "raw").mkdir(parents=True)
+    mask.save(tmp_path / "bake" / "raw" / "emit-world-night-3-0.png")
+    out = pack.pack_actors(tmp_path / "bake", tmp_path / "out", {"emit-world-night-3-0": {"ax": 0, "ay": 0}})
+    sprite = out["emit-world-night-3-0"]
+    # an app that doesn't know the lit part still finds the whole mask where it was
+    assert (sprite["file"], sprite["w"], sprite["h"]) == ("sprites/emit-world-night-3-0.png", 360, 360)
+    assert Image.open(tmp_path / "out" / "fhd" / sprite["file"]).size == (360, 360)
+
+    lit = sprite["lit"]
+    assert lit["w"] * lit["h"] < 0.06, "it covers little more than the light"
+    # put back where it says, it is the mask again
+    whole = Image.new("RGBA", mask.size, (0, 0, 0, 0))
+    whole.paste(Image.open(tmp_path / "out" / "fhd" / lit["file"]), (round(lit["x"] * 360), round(lit["y"] * 360)))
+    assert whole.tobytes() == mask.tobytes()
+    # and the 2/3 copy is the same place in whole pixels
+    small = Image.open(tmp_path / "out" / "hd" / lit["file"])
+    assert small.size == (round(lit["w"] * 240), round(lit["h"] * 240))
+    assert abs(lit["x"] * 240 - round(lit["x"] * 240)) < 0.01
+
+
+def test_light_at_the_edge_of_a_mask_stays_inside_it(tmp_path):
+    pack = _pack_script()
+    lit = pack.lit_part(_mask((425, 142), [(0, 0, 9, 9), (416, 133, 425, 142)]), "emit-towers-0", tmp_path)
+    assert (lit["x"], lit["y"], lit["w"], lit["h"]) == (0, 0, 1, 1)
+
+
+def test_a_mask_with_no_light_says_there_is_nothing_to_draw(tmp_path):
+    pack = _pack_script()
+    assert pack.lit_part(_mask((360, 360), []), "emit-world-night-4-1", tmp_path) == {"w": 0, "h": 0}
+    assert not (tmp_path / "fhd").exists()
+
+
+def test_the_moving_lights_keep_their_one_file(tmp_path):
+    pack = _pack_script()
+    (tmp_path / "raw").mkdir()
+    _mask((24, 24), [(8, 8, 16, 16)]).save(tmp_path / "raw" / "emit-motion-gold.png")
+    out = pack.pack_actors(tmp_path, tmp_path / "out", {"emit-motion-gold": {"ax": 0, "ay": 0}})
+    assert "lit" not in out["emit-motion-gold"]

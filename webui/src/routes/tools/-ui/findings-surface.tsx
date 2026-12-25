@@ -206,6 +206,10 @@ const SORT_OPTIONS = [
   { value: 'path', label: 'File path' },
 ] as const;
 
+const TYPE_DUPLICATE_RELEASES = 'native_duplicate_releases';
+/** many at once: the server merges the pairs it can prove and leaves the rest */
+const MERGE_PROVEN = 'merge-proven';
+
 /** #2179: duplicates a Keep Best all can't act on by itself, first */
 const NEEDS_YOU_SORT = { value: 'needs_you', label: 'Needs you first' } as const;
 
@@ -937,13 +941,7 @@ export function FindingsSurface({
   const bulkFix = useCallback(async () => {
     if (selected.size === 0) return;
     const byId = new Map((items || []).map((finding) => [finding.id, finding]));
-    const ids = [...selected].filter(
-      (id) => byId.get(id)?.finding_type !== 'native_duplicate_releases',
-    );
-    if (ids.length !== selected.size) {
-      toast('Review each duplicate release and select the release group to keep.', 'info');
-      if (!ids.length) return;
-    }
+    const ids = [...selected];
     const typeOf = (id: number) => byId.get(id)?.finding_type;
     const withType = (findingType: string) => ids.filter((id) => typeOf(id) === findingType);
 
@@ -1016,6 +1014,18 @@ export function FindingsSurface({
       }
     }
 
+    const releaseIds = video ? [] : withType(TYPE_DUPLICATE_RELEASES);
+    if (releaseIds.length) {
+      const confirmed = await window.showConfirmDialog?.({
+        title: 'Review Merge Duplicate Releases',
+        message:
+          `${releaseIds.length.toLocaleString()} selected. ${typeInfo(TYPE_DUPLICATE_RELEASES)?.confirm || ''}`.trim(),
+        confirmText: 'Merge',
+        destructive: false,
+      });
+      if (!confirmed) return;
+    }
+
     // #2179: what goes through and what needs you, before anything runs.
     // differently named pairs are listed, and confirmed only when ticked
     const nativeDuplicateIds = withType('native_duplicate_tracks');
@@ -1078,6 +1088,7 @@ export function FindingsSurface({
         else if (findingType === TYPE_ACOUSTID && acoustidAction) fixAction = acoustidAction;
         else if (findingType === TYPE_QUALITY && qualityAction) fixAction = qualityAction;
         else if (findingType === 'native_duplicate_tracks') fixAction = nativeDuplicateAction;
+        else if (findingType === TYPE_DUPLICATE_RELEASES) fixAction = MERGE_PROVEN;
         // Backfill "Add to Wishlist" falls through with no action — the fix
         // handler already adds to the wishlist by default.
 
@@ -1114,7 +1125,7 @@ export function FindingsSurface({
       skipped,
       otherArtistSkipped,
       partial,
-      nativeDuplicateIds.length
+      nativeDuplicateIds.length || releaseIds.length
         ? { needs: needsYou, only: nativeDuplicateIds.length === ids.length }
         : undefined,
     );
@@ -1137,10 +1148,6 @@ export function FindingsSurface({
    */
   const fixGroup = useCallback(
     async (group: FindingGroup, info: FindingTypeInfo | undefined) => {
-      if (group.finding_type === 'native_duplicate_releases') {
-        toast('Review each duplicate release and select the release group to keep.', 'info');
-        return;
-      }
       if (video && group.finding_type === TYPE_SHELF_LIFE) {
         // whole titles go: the picker shows them, then one typed phrase
         setShelfLifePick(null);
@@ -1340,6 +1347,8 @@ export function FindingsSurface({
         }
       } else if (!(await confirmDefault())) {
         return;
+      } else if (group.finding_type === TYPE_DUPLICATE_RELEASES) {
+        fixAction = MERGE_PROVEN;
       }
 
       try {
@@ -1721,6 +1730,7 @@ export function FindingsSurface({
     <div className="repair-findings-bulk running" id="repair-findings-bulk">
       <span className="repair-bulk-count" id="repair-bulk-count">
         Fixing {bulkRun.done} / {bulkRun.total}&hellip;
+        {bulkRun.waiting ? ` ${bulkRun.waiting}.` : ''}
       </span>
       <button
         className="btn btn--sm btn--secondary"
@@ -2238,6 +2248,7 @@ export function FindingsSurface({
           onReopenGroup={(group, info) => void reopenGroup(group, info)}
           onSetAutoFix={(findingType, on) => void switchAutoFix(findingType, on)}
           busy={Boolean(bulkRun?.running)}
+          loading={!groupsLoaded}
         >
           {findingList}
         </FindingsInbox>

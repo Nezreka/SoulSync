@@ -11,7 +11,8 @@ and says it in one shape, and the view lists them side by side:
     link {href, label}, controls, owner
 
 ``owner`` is the profile the job is for, None for the server's own. a
-member sees their own jobs, an admin every one. a control (cancel, pause,
+member sees their own jobs and the ones that hold up EVERYONE (the library
+upgrade), an admin every one. a control (cancel, pause,
 resume) is offered only when the source can do it to this job right now
 (capability) and the viewer may (authorization: an admin, or the owner of a
 job that is theirs where its source lets members control their own). the
@@ -45,6 +46,8 @@ RUNNING_STATES = ("running", "queued", "cancelling")
 WAITING_STATES = ("paused", "interrupted")
 FINISHED_STATES = ("done", "failed", "cancelled")
 ACTIONS = ("cancel", "pause", "resume")
+#: the owner of a server job that holds everybody up: a member sees it too
+EVERYONE = -1
 
 #: how far back the history goes, and how many rows each SOURCE may bring:
 #: every source reads its own window, so a busy one never pushes the rest out
@@ -84,7 +87,7 @@ class Source:
     history: Optional[Callable[[float, int, HistoryAsk], List[Dict[str, Any]]]] = None
     control: Optional[Callable[[str, str], Optional[Dict[str, Any]]]] = None
     actions: tuple = ()
-    #: the sources a member can ever have jobs in; the rest are the server's
+    #: the sources a member can ever see jobs in; the rest are the server's
     per_profile: bool = False
     #: a member may control their own jobs here; elsewhere controls are an admin's
     member_controls: bool = False
@@ -141,8 +144,9 @@ def reset() -> None:
 
 
 def notify(owner: Optional[int] = None) -> None:
-    """a job started, changed state or finished: open views fetch again.
-    the nudge carries nothing, so it says nothing about anyone's jobs"""
+    """a job started, changed state or finished: open views fetch again,
+    those of ``owner`` (EVERYONE: all) and the admins'. the nudge carries
+    nothing, so it says nothing about anyone's jobs"""
     if _emit is None:
         return
     try:
@@ -226,8 +230,9 @@ def job(source: str, job_id: Any, *, type: str, title: str, state: str,
 
 def may_see(viewer: Viewer, item: Dict[str, Any]) -> bool:
     """an admin sees every job. a member only their own: a job with no owner
-    is the server's, and the server's jobs are an admin's to see"""
-    if viewer.is_admin:
+    is the server's, and the server's jobs are an admin's to see, unless they
+    hold up everyone"""
+    if viewer.is_admin or item.get("owner") == EVERYONE:
         return True
     owner = item.get("owner")
     return owner is not None and viewer.profile_id is not None and int(owner) == int(viewer.profile_id)
@@ -254,6 +259,8 @@ def can(source: Optional[Source], item: Dict[str, Any], action: str) -> bool:
 def _public(viewer: Viewer, item: Dict[str, Any]) -> Dict[str, Any]:
     source = get_source(item.get("source", ""))
     out = {k: v for k, v in item.items() if k != "actions"}
+    if out.get("owner") == EVERYONE:
+        out["owner"] = None
     out["controls"] = [a for a in (item.get("actions") or ())
                        if can(source, item, a) and may_control(viewer, item)]
     return out

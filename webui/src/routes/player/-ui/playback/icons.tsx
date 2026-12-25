@@ -21,12 +21,26 @@ export const RepeatOneIcon = () => (
   </Icon>
 );
 
+export const EndlessIcon = () => (
+  <Icon>
+    <path d="M12 12c-1.9-2.6-3.7-4-5.8-4a4 4 0 0 0 0 8c2.1 0 3.9-1.4 5.8-4 1.9-2.6 3.7-4 5.8-4a4 4 0 0 1 0 8c-2.1 0-3.9-1.4-5.8-4z" />
+  </Icon>
+);
+
 export const VolumeIcon = ({ level }: { level: 0 | 1 | 2 }) => (
   <Icon>
     <path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4z" fill="currentColor" />
     {level === 0 ? <path d="m16 9.5 5 5M21 9.5l-5 5" /> : null}
     {level >= 1 ? <path d="M15.5 9a4 4 0 0 1 0 6" /> : null}
     {level === 2 ? <path d="M18 6.5a7.5 7.5 0 0 1 0 11" /> : null}
+  </Icon>
+);
+
+export const HeadphonesIcon = () => (
+  <Icon>
+    <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
+    <path d="M4 14.5h2.5a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5.5A1.5 1.5 0 0 1 4 18.5z" />
+    <path d="M20 14.5h-2.5a1 1 0 0 0-1 1V19a1 1 0 0 0 1 1h1a1.5 1.5 0 0 0 1.5-1.5z" />
   </Icon>
 );
 

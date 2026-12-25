@@ -16,7 +16,7 @@ one a search would have returned, so the caller stores it unchanged.
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, List, Optional
 
 from utils.logging_config import get_logger
 
@@ -46,21 +46,24 @@ def artists_agree(wanted: Iterable[Any], got: Iterable[Any]) -> bool:
     return any(w in h or h in w for w in want for h in have)
 
 
-def _spotify_isrc(client: Any, code: str) -> Optional[Any]:
-    from core.spotify_client import Track as SpotifyTrack
-
+def _spotify_items(client: Any, code: str, limit: int = 5) -> List[dict]:
     if client is None or not getattr(client, 'sp', None):
-        return None
+        return []
     # the isrc: field needs the real api. the no-auth path can't do it, and a
     # free-text search for the code would match nothing useful
     try:
         if not client.is_spotify_authenticated() or client._free_active():
-            return None
+            return []
     except Exception:
-        return None
-    results = client.sp.search(q=f"isrc:{code}", type="track", limit=5)
-    items = ((results or {}).get('tracks') or {}).get('items') or []
-    for raw in items:
+        return []
+    results = client.sp.search(q=f"isrc:{code}", type="track", limit=limit)
+    return ((results or {}).get('tracks') or {}).get('items') or []
+
+
+def _spotify_isrc(client: Any, code: str) -> Optional[Any]:
+    from core.spotify_client import Track as SpotifyTrack
+
+    for raw in _spotify_items(client, code):
         if raw and raw.get('id'):
             try:
                 from core.metadata.cache import get_metadata_cache
@@ -72,8 +75,8 @@ def _spotify_isrc(client: Any, code: str) -> Optional[Any]:
     return None
 
 
-def _deezer_isrc(client: Any, code: str) -> Optional[Any]:
-    from core.deezer_client import DeezerClient, Track as DeezerTrack
+def _deezer_item(client: Any, code: str) -> Optional[dict]:
+    from core.deezer_client import DeezerClient
 
     if not isinstance(client, DeezerClient):
         return None
@@ -81,7 +84,14 @@ def _deezer_isrc(client: Any, code: str) -> Optional[Any]:
     raw = client._api_get(f"/track/isrc:{code}", use_token=False)
     if not isinstance(raw, dict) or raw.get('error') or not raw.get('id'):
         return None
-    return DeezerTrack.from_deezer_track(raw)
+    return raw
+
+
+def _deezer_isrc(client: Any, code: str) -> Optional[Any]:
+    from core.deezer_client import Track as DeezerTrack
+
+    raw = _deezer_item(client, code)
+    return DeezerTrack.from_deezer_track(raw) if raw else None
 
 
 def _musicbrainz_isrc(client: Any, code: str, artists: Iterable[Any]) -> Optional[Any]:
@@ -89,6 +99,27 @@ def _musicbrainz_isrc(client: Any, code: str, artists: Iterable[Any]) -> Optiona
     # recording whose artist agrees when several share the code.
     lookup = getattr(client, 'track_by_isrc', None)
     return lookup(code, artists=artists) if callable(lookup) else None
+
+
+def releases_with(isrc: Any, source: str, client: Any) -> List[Any]:
+    """the releases of ``source`` the song of this isrc is on, as its own
+    album objects. finds a release without its artist or title being right.
+    [] when the source knows none, or can't look a song up by isrc; raises
+    when it doesn't answer."""
+    code = clean_isrc(isrc)
+    if not code or client is None:
+        return []
+    if source == 'spotify':
+        from core.spotify_client import Album as SpotifyAlbum
+        albums = [(raw or {}).get('album') or {} for raw in _spotify_items(client, code, limit=10)]
+        return [SpotifyAlbum.from_spotify_album(album) for album in albums if album.get('id')]
+    if source == 'deezer':
+        # one track a code, and its album without a track count or a date
+        album_id = ((_deezer_item(client, code) or {}).get('album') or {}).get('id')
+        album = client.get_album(str(album_id)) if album_id else None
+        return [album] if album else []
+    lookup = getattr(client, 'albums_by_isrc', None) if source == 'musicbrainz' else None
+    return lookup(code) if callable(lookup) else []
 
 
 def isrc_match(

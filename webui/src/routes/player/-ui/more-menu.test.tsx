@@ -111,6 +111,7 @@ describe('the More menu', () => {
       'Add to playlist',
       'Download',
       'Info',
+      "Don't learn my taste from this",
       'Report an issue',
     ]);
     expect(document.activeElement).toBe(items[0]);

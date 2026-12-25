@@ -26,6 +26,11 @@
   color: var(--pl-text);
 }
 
+.ctl:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .ctl[aria-pressed='true'],
 .ctl[data-active='true'] {
   color: var(--accent-light-ink);
@@ -639,6 +644,10 @@ a.nowTitle:hover {
   margin: 0;
   font-size: calc(var(--u) * 1.15);
   font-weight: 700;
+}
+
+.queueTogether {
+  margin-left: auto;
 }
 
 .queueLabel {

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { TasteGap, WeekSummary } from '../-discover.pulse';
 
 import { tasteGapLine } from '../-discover.pulse';
@@ -83,9 +85,9 @@ export function useCountUp(target: number, run: boolean, ms = 1100): number {
     // read the clock here, not the frame's timestamp: that one isn't on
     // performance.now's clock everywhere, and a mismatch stalls the count
     const tick = () => {
-      const t = Math.min(1, (performance.now() - start) / ms);
-      setValue(Math.round(target * (1 - Math.pow(1 - t, 3))));
-      if (t < 1) raf = requestAnimationFrame(tick);
+      const p = Math.min(1, (performance.now() - start) / ms);
+      setValue(Math.round(target * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
@@ -101,6 +103,7 @@ export interface WeekBannerProps {
 
 /** your week in music: the number, the shape of the week, who you played most. */
 export function WeekBanner({ week, onPlayTop, playing = false }: WeekBannerProps) {
+  const { t } = useTranslation();
   const up = week.change !== null && week.change >= 0;
   const artist = week.topArtist;
   const [ref, seen] = useSeenOnce<HTMLElement>();
@@ -109,7 +112,7 @@ export function WeekBanner({ week, onPlayTop, playing = false }: WeekBannerProps
     <section
       ref={ref}
       className={`dsc-pulse dsc-week${seen ? ' in-view' : ''}`}
-      aria-label="Your week in music"
+      aria-label={t('discover.pulseBanners.weekTitle', { defaultValue: 'Your week in music' })}
     >
       {artist?.image_url ? (
         <div
@@ -119,23 +122,41 @@ export function WeekBanner({ week, onPlayTop, playing = false }: WeekBannerProps
         />
       ) : null}
       <div className="dsc-week-main">
-        <span className="dsc-pulse-eyebrow">Your week in music</span>
+        <span className="dsc-pulse-eyebrow">
+          {t('discover.pulseBanners.weekTitle', { defaultValue: 'Your week in music' })}
+        </span>
         <div className="dsc-week-figure">
           <strong aria-label={fmt.format(week.plays)}>{fmt.format(shown)}</strong>
-          <span>plays</span>
+          <span>{t('discover.pulseBanners.playsWord', { defaultValue: 'plays' })}</span>
           {week.change !== null ? (
             <span
               className={`dsc-week-change ${up ? 'up' : 'down'}`}
-              title="Compared with the 7 days before"
+              title={t('discover.pulseBanners.changeTitle', {
+                defaultValue: 'Compared with the 7 days before',
+              })}
             >
               {up ? '↑' : '↓'} {Math.abs(week.change)}%
             </span>
           ) : null}
         </div>
         <p className="dsc-week-sub">
-          {fmt.format(week.artists)} artists
-          {week.streak > 1 ? ` · ${week.streak}-day streak` : ''}
-          {week.topGenre ? ` · mostly ${week.topGenre.toLowerCase()}` : ''}
+          {t('discover.pulseBanners.artistsCount', {
+            count: week.artists,
+            defaultValue: '{{artists}} artists',
+            artists: fmt.format(week.artists),
+          })}
+          {week.streak > 1
+            ? ` · ${t('discover.pulseBanners.streak', {
+                count: week.streak,
+                defaultValue: '{{count}}-day streak',
+              })}`
+            : ''}
+          {week.topGenre
+            ? ` · ${t('discover.pulseBanners.mostly', {
+                defaultValue: 'mostly {{genre}}',
+                genre: week.topGenre.toLowerCase(),
+              })}`
+            : ''}
         </p>
         <div className="dsc-pulse-actions">
           {week.topTracks.length > 0 ? (
@@ -148,11 +169,13 @@ export function WeekBanner({ week, onPlayTop, playing = false }: WeekBannerProps
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                 <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
               </svg>
-              {playing ? 'Starting…' : 'Play your top tracks'}
+              {playing
+                ? t('discover.pulseBanners.starting', { defaultValue: 'Starting…' })
+                : t('discover.pulseBanners.playTop', { defaultValue: 'Play your top tracks' })}
             </button>
           ) : null}
           <a className="dsc-pulse-btn" href="/stats">
-            Your stats
+            {t('discover.pulseBanners.yourStats', { defaultValue: 'Your stats' })}
           </a>
         </div>
       </div>
@@ -163,7 +186,12 @@ export function WeekBanner({ week, onPlayTop, playing = false }: WeekBannerProps
             <div
               className="dsc-week-day"
               key={d.date}
-              title={`${d.date}: ${fmt.format(d.plays)} plays`}
+              title={t('discover.pulseBanners.dayTitle', {
+                date: d.date,
+                count: d.plays,
+                defaultValue: '{{date}}: {{plays}} plays',
+                plays: fmt.format(d.plays),
+              })}
             >
               <div className="dsc-week-bar-slot">
                 <div
@@ -191,10 +219,18 @@ export function WeekBanner({ week, onPlayTop, playing = false }: WeekBannerProps
               {artist.name.slice(0, 1)}
             </span>
           )}
-          <span className="dsc-week-top-label">On repeat</span>
+          <span className="dsc-week-top-label">
+            {t('discover.pulseBanners.onRepeat', { defaultValue: 'On repeat' })}
+          </span>
           <span className="dsc-week-top-name">{artist.name}</span>
           {artist.play_count ? (
-            <span className="dsc-week-top-plays">{fmt.format(artist.play_count)} plays</span>
+            <span className="dsc-week-top-plays">
+              {t('discover.pulseBanners.playsCount', {
+                count: artist.play_count,
+                defaultValue: '{{plays}} plays',
+                plays: fmt.format(artist.play_count),
+              })}
+            </span>
           ) : null}
         </div>
       ) : null}
@@ -204,7 +240,10 @@ export function WeekBanner({ week, onPlayTop, playing = false }: WeekBannerProps
 
 /** the chart as a sentence, for screen readers. */
 export function daysLabel(week: WeekSummary): string {
-  return `Plays per day: ${week.days.map((d) => `${d.date} ${d.plays}`).join(', ')}`;
+  return i18nT('discover.pulseBanners.daysLabel', {
+    defaultValue: 'Plays per day: {{days}}',
+    days: week.days.map((d) => `${d.date} ${d.plays}`).join(', '),
+  });
 }
 
 export interface TasteGapBannerProps {
@@ -214,26 +253,32 @@ export interface TasteGapBannerProps {
 
 /** the genre you play far more than you own, with the way to fix it. */
 export function TasteGapBanner({ gap, onExplore }: TasteGapBannerProps) {
+  const { t } = useTranslation();
   const played = Math.round(gap.playedPct);
   const owned = Math.round(gap.ownedPct * 10) / 10;
   // both bars on one scale, the track a little longer than the bigger one
   const scale = (pct: number) =>
     `${Math.max(1, Math.round((pct / (gap.playedPct * 1.15)) * 100))}%`;
   return (
-    <section className="dsc-pulse dsc-gap" aria-label="Taste gap">
-      <span className="dsc-pulse-eyebrow">Your collection is missing</span>
+    <section
+      className="dsc-pulse dsc-gap"
+      aria-label={t('discover.pulseBanners.tasteGapAria', { defaultValue: 'Taste gap' })}
+    >
+      <span className="dsc-pulse-eyebrow">
+        {t('discover.pulseBanners.missingEyebrow', { defaultValue: 'Your collection is missing' })}
+      </span>
       <h3 className="dsc-gap-genre">{gap.genre}</h3>
       <p className="dsc-gap-line">{tasteGapLine(gap)}</p>
       <div className="dsc-gap-bars">
         <div className="dsc-gap-row">
-          <span>Your plays</span>
+          <span>{t('discover.pulseBanners.yourPlays', { defaultValue: 'Your plays' })}</span>
           <div className="dsc-gap-track">
             <div className="dsc-gap-fill played" style={{ width: scale(gap.playedPct) }} />
           </div>
           <b>{played}%</b>
         </div>
         <div className="dsc-gap-row">
-          <span>Your library</span>
+          <span>{t('discover.pulseBanners.yourLibrary', { defaultValue: 'Your library' })}</span>
           <div className="dsc-gap-track">
             <div className="dsc-gap-fill" style={{ width: scale(gap.ownedPct) }} />
           </div>
@@ -242,7 +287,10 @@ export function TasteGapBanner({ gap, onExplore }: TasteGapBannerProps) {
       </div>
       <div className="dsc-pulse-actions">
         <button type="button" className="dsc-pulse-btn" onClick={() => onExplore(gap.genre)}>
-          Explore {gap.genre.toLowerCase()}
+          {t('discover.pulseBanners.explore', {
+            defaultValue: 'Explore {{genre}}',
+            genre: gap.genre.toLowerCase(),
+          })}
         </button>
       </div>
     </section>

@@ -429,6 +429,81 @@ describe('settings: a library picks its indexers (#2029 step 4)', () => {
     const put = calls(fetcher).find((c) => c[1]?.method === 'PUT');
     expect(JSON.parse(put![1]!.body as string).indexer_ids).toEqual([7]);
   });
+
+  /** the third library's box, and the server's answers for its list */
+  async function boxWith(answer: () => Promise<Response>) {
+    const { doc, fetcher } = setup();
+    fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/prowlarr/indexers') return answer();
+      if (init?.method) return new Response(JSON.stringify({ success: false }), { status: 400 });
+      if (url === '/api/video/libraries/folders') {
+        return new Response(JSON.stringify({ libraries: LIBRARIES, genres: [] }));
+      }
+      return new Response(JSON.stringify({ success: true }));
+    });
+    await waitFor(() => expect(doc.querySelectorAll('.video-library-row').length).toBe(3));
+    const box = () => doc.querySelectorAll<HTMLDetailsElement>('.video-library-indexers')[2];
+    const toggle = (open: boolean) => {
+      box().open = open; // and the browser says "toggle"
+    };
+    const asked = () => calls(fetcher).filter((c) => c[0] === '/api/prowlarr/indexers').length;
+    return { doc, box, toggle, asked };
+  }
+  const NZBGEEK = { id: 3, name: 'NZBgeek', protocol: 'usenet' };
+  const list = (indexers: object[]) =>
+    new Response(JSON.stringify({ success: true, indexers }), { status: 200 });
+
+  it('a list that comes just as the cards are drawn again is still shown', async () => {
+    let come: (r: Response) => void = () => {};
+    const { doc, box, toggle } = await boxWith(() => new Promise((r) => (come = r)));
+    toggle(true);
+    await waitFor(() => expect(box().textContent).toContain('Loading…'));
+    // the answer lands between a new card's first drawing and its effects
+    const before = box();
+    const seen = new MutationObserver(() => {
+      if (box() && box() !== before) come(list([NZBGEEK]));
+    });
+    seen.observe(doc.body, { childList: true, subtree: true });
+    // a refused save puts every card back as the server has it
+    void videoDownloads.change({ movies_path: '/nope' });
+    await waitFor(() => expect(box()).not.toBe(before));
+    seen.disconnect();
+    toggle(true);
+    await waitFor(() => expect(box().textContent).toContain('NZBgeek'));
+  });
+
+  it('a list that could not be loaded says so, and is asked for again', async () => {
+    const answers = [
+      () => Promise.reject(new TypeError('offline')),
+      async () => new Response('busy', { status: 503 }),
+      async () => list([NZBGEEK]),
+    ];
+    const { box, toggle, asked } = await boxWith(() => answers.shift()!());
+    for (const times of [1, 2]) {
+      toggle(true);
+      await waitFor(() => expect(box().textContent).toContain("Couldn't load the indexers"));
+      expect(asked()).toBe(times);
+      toggle(false);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    toggle(true);
+    await waitFor(() => expect(box().textContent).toContain('NZBgeek'));
+    // and one that came is kept
+    toggle(false);
+    await new Promise((r) => setTimeout(r, 20));
+    toggle(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked()).toBe(3);
+  });
+
+  it('none set up is not an error', async () => {
+    const { box, toggle } = await boxWith(
+      async () =>
+        new Response(JSON.stringify({ success: false, error: 'Set up Prowlarr', indexers: [] })),
+    );
+    toggle(true);
+    await waitFor(() => expect(box().textContent).toContain('No Prowlarr indexers'));
+  });
 });
 
 describe('settings: automatic search and upgrades per library (#2029 step 5)', () => {

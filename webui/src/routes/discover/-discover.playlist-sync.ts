@@ -17,6 +17,8 @@
  * The duplication is also removed — one map, both paths.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** `setInterval(..., 500)` (11483). */
 export const SYNC_POLL_MS = 500;
 /** The status block hides 3s after completion (11403, 11477). */
@@ -57,14 +59,30 @@ export const SYNC_TRACK_SOURCES: Record<PlaylistType, string> = {
  * minutes later should not claim a season it did not compute.
  */
 export const PLAYLIST_DISPLAY_NAMES: Record<PlaylistType, string> = {
-  release_radar: 'Fresh Tape',
-  discovery_weekly: 'The Archives',
-  seasonal_playlist: 'Seasonal Mix',
-  popular_picks: 'Popular Picks',
-  hidden_gems: 'Hidden Gems',
-  discovery_shuffle: 'Discovery Shuffle',
-  listening_mix: 'Your Listening Mix', //  DIVERGENCE — absent from the vanilla
-  build_playlist: 'Custom Playlist',
+  get release_radar() {
+    return i18nT('discover.playlistSync.freshTape', { defaultValue: 'Fresh Tape' });
+  },
+  get discovery_weekly() {
+    return i18nT('discover.playlistSync.theArchives', { defaultValue: 'The Archives' });
+  },
+  get seasonal_playlist() {
+    return i18nT('discover.playlistSync.seasonalMix', { defaultValue: 'Seasonal Mix' });
+  },
+  get popular_picks() {
+    return i18nT('discover.playlistSync.popularPicks', { defaultValue: 'Popular Picks' });
+  },
+  get hidden_gems() {
+    return i18nT('discover.playlistSync.hiddenGems', { defaultValue: 'Hidden Gems' });
+  },
+  get discovery_shuffle() {
+    return i18nT('discover.playlistSync.discoveryShuffle', { defaultValue: 'Discovery Shuffle' });
+  },
+  get listening_mix() {
+    return i18nT('discover.playlistSync.listeningMix', { defaultValue: 'Your Listening Mix' });
+  },
+  get build_playlist() {
+    return i18nT('discover.playlistSync.customPlaylist', { defaultValue: 'Custom Playlist' });
+  },
 };
 
 /** Unknown types fall back to the raw key rather than an empty toast. */
@@ -73,11 +91,17 @@ export function playlistDisplayName(playlistType: string): string {
 }
 
 export function syncCompleteToast(playlistType: string): string {
-  return `${playlistDisplayName(playlistType)} sync complete!`;
+  return i18nT('discover.playlistSync.syncComplete', {
+    defaultValue: '{{name}} sync complete!',
+    name: playlistDisplayName(playlistType),
+  });
 }
 
 export function noTracksToast(playlistName: string): string {
-  return `No tracks available for ${playlistName}`;
+  return i18nT('discover.playlistSync.noTracks', {
+    defaultValue: 'No tracks available for {{name}}',
+    name: playlistName,
+  });
 }
 
 /**
@@ -287,7 +311,10 @@ export function syncButtonState(running: boolean): SyncButtonState {
 export const PLAYLIST_DOWNLOAD_NO_TRACKS = noTracksToast;
 
 export function playlistDownloadFailed(message: string): string {
-  return `Failed to open download modal: ${message}`;
+  return i18nT('discover.playlistSync.downloadFailed', {
+    defaultValue: 'Failed to open download modal: {{message}}',
+    message,
+  });
 }
 
 /**

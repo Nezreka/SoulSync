@@ -15,6 +15,7 @@ import {
   streak,
   watermill,
 } from './city-life';
+import { CityMotion } from './city-motion';
 import {
   section,
   celestial,
@@ -24,7 +25,6 @@ import {
   bird,
   trim,
 } from './city-seasons';
-import { expedition } from './expeditions';
 import { marquee, painting, snowScene, sparkle, winterCar } from './festive';
 import { SeasonalPaint, festiveRail } from './seasonal-paint';
 import { streetSecret, drawSecret } from './street-secrets';
@@ -92,7 +92,7 @@ function roomActivity(phase: number, bedtime: number, key: number) {
 // Neighbors share a clock. Allocate its four TV switch pairs across
 // adjacent strips. Web towers use the spaces between street-level fades.
 export function windowTrack(name: string, slot: number) {
-  switch (name) {
+  switch (name.replace(/^(town\d|more\d?)/, '')) {
     case 'palace':
       return { offset: 0, stride: 2 };
     case 'shops':
@@ -1225,8 +1225,10 @@ export class Journey {
    * moves on.
    */
   private skyCache: { key: string; image: Baked } | null = null;
+  private readonly motion = new CityMotion();
   /** let the baked sky and caption go (the renderer stopped or resumed) */
   releaseCaches() {
+    this.motion.clear();
     release(this.skyCache?.image);
     this.skyCache = null;
     release(this.captionShadow?.image);
@@ -1325,6 +1327,9 @@ export class Journey {
       Math.min(1, ease(Math.min(progress, 1 - progress) * 25) * (1 - clouds * 0.78)),
     );
     this.sky(w, hour, clouds, h);
+    const winter = h === 'christmas';
+    const night = day ? 0 : Math.max(0, 1 - clouds * 0.85);
+    this.motion.draw(c, 'sky', 'sky', 0, w, t, night, winter);
     this.probe?.mark('sky');
     c.save();
     for (let j = 0; j < 2; j++) {
@@ -1459,8 +1464,10 @@ export class Journey {
         (d === 'beacon' || d === 'cruise') &&
         x < w + plan.coastOverlap &&
         x + block > -plan.coastOverlap
-      )
+      ) {
         this.bay(x, d === 'beacon', w, calm && !day ? i : undefined);
+        this.motion.draw(c, 'water', d, x, w, t, night, winter);
+      }
     }
     this.probe?.mark('bay');
     const lap = Math.floor(scroll / (spacing * (route.length + Number(!!h))));
@@ -1542,6 +1549,9 @@ export class Journey {
     }
     this.probe?.mark('greenway');
     this.road(w, scroll);
+    for (let i = first - 1; i <= last; i++) {
+      this.motion.draw(c, 'street', district(i, h), i * spacing - scroll, w, t, night, winter);
+    }
     this.probe?.mark('road');
     for (let i = first; i <= last; i++) {
       const zone = district(i, h);
@@ -1573,9 +1583,11 @@ export class Journey {
     streak(this, w, t);
     this.probe?.mark('curio + streak');
     this.traffic(w, t);
-    if (h === 'christmas') {
-      for (let i = first - 1; i <= last + 1; i++)
-        if (section(i, h) === null) winterFlurries(this, i * spacing - scroll, w, t);
+    if (h === 'christmas' && weather !== 'snow' && weather !== 'rain') {
+      const lapWidth = spacing * (route.length + 1);
+      const distance =
+        mod(scroll + w / 2 - 4 * spacing - block / 2 + lapWidth / 2, lapWidth) - lapWidth / 2;
+      winterFlurries(this, distance, w, t);
     }
     this.probe?.mark('traffic');
     c.restore();
@@ -1602,18 +1614,18 @@ export class Journey {
         // Last continuous opaque row in each 2172 x 724 source. Tuck four
         // pixels under the pavement so sampling never reveals the back plate.
         const foot = facadeFeet[name];
-        const base = !this.holiday && foot ? 951 + ((724 - foot) * width) / 2172 : bottom;
-        if (!this.holiday && foot) {
+        const base = foot ? 951 + ((724 - foot) * width) / 2172 : bottom;
+        if (foot) {
           // The painted lawns and stoops have feathered edges. Extend their
           // earth or paving underneath, leaving the bridge openings clear.
           const lawn = strip.district === 'neighborhood';
-          const ground = lawn ? '#384133' : '#79616a';
+          const ground = this.holiday === 'christmas' ? '#aeb4cd' : lawn ? '#384133' : '#79616a';
           this.box(
             Math.floor(x),
             933,
             Math.ceil(x + width) - Math.floor(x),
             16,
-            this.wash(933, 943, ground + '00', ground),
+            this.wash(933, 939, ground + '00', ground),
           );
         }
         this.facade(name, x, base, width, i * spacing + left, this.time);
@@ -1823,6 +1835,7 @@ export class Journey {
     key: number,
     ratio: number,
     frame?: number,
+    guestsOnly = false,
   ) {
     const c = this.c,
       // The TV panels are held for seconds. Sampling curtain motion and
@@ -1830,10 +1843,25 @@ export class Journey {
       t = frame === undefined ? this.time : 0,
       alpha = c.globalAlpha;
     if (!this.holiday && rooms.length && entrances[name]) this.porchActivity(name, key);
+    // Seasonal panes use atlas coordinates and share the street clock.
+    const building = name.replace(/^(town\d|more\d?)/, '');
     const track = windowTrack(name, key - this.seed * 37);
     const clock = key + name.charCodeAt(0) * 103 + name.length;
     rooms.forEach(([u, v, w, h], i) => {
-      const { light, crossing, arrival } = facadeRoomLife(t, clock, i, rooms.length, frame, track);
+      const life = facadeRoomLife(t, clock, i, rooms.length, frame, track);
+      const { light, arrival } = life;
+      // TV glass is held for several seconds. Export an arriving guest separately
+      // so the clients can ease them across only the pane that just lit up.
+      if (
+        guestsOnly &&
+        (frame === undefined ||
+          !light ||
+          !arrival ||
+          frame % 2 !== 0 ||
+          facadeRoomLife(t, clock, i, rooms.length, mod(frame - 1, 8), track).light)
+      )
+        return;
+      const crossing = guestsOnly ? 0.5 : frame === undefined ? life.crossing : -1;
       // Tint the glass only. The lit state reveals the actual painted room.
       if (light < 1) {
         c.globalAlpha = alpha * (1 - light);
@@ -1849,13 +1877,13 @@ export class Journey {
         c.globalAlpha *= 0.61 + 0.23 * wave(t * 1.19) + 0.16 * wave(t * 2.6);
         this.glow(u + w / 2, v + h / 2, w, '#76caff78');
         c.globalAlpha = alpha * light;
-      } else if (w >= 15 && light > 0) {
+      } else if (!guestsOnly && w >= 15 && light > 0) {
         // Warm spill fades with the switch and never stays behind on dark panes.
         c.globalAlpha *= 1 - this.daylight;
         this.glow(u + w * 0.5, v + h * 0.6, Math.max(w, h) * 0.88, '#ffbf5a1e');
         c.globalAlpha = alpha * light;
       }
-      if (w >= 6 && h >= 9 && !tv) {
+      if (!guestsOnly && w >= 6 && h >= 9 && !tv) {
         c.save();
         c.beginPath();
         c.rect(u, v, w, h);
@@ -1884,7 +1912,7 @@ export class Journey {
         c.restore();
       }
       if (h < 8 || tv) return;
-      const downtown = Object.hasOwn(storefronts, name);
+      const downtown = Object.hasOwn(storefronts, building);
       if (crossing <= 0 || crossing >= 1) {
         c.save();
         c.beginPath();
@@ -1938,14 +1966,14 @@ export class Journey {
       c.clip();
       const cx = u - h * 0.3 + (w + h * 0.6) * (i % 2 ? crossing : 1 - crossing);
       const stride = crossing * (w / h + 0.6) * 8;
-      const size = downtown ? Math.min(11, h * 0.6) : h;
+      const size = Math.min(w * 0.94, h * (downtown ? 0.58 : 0.72), ratio === 1 ? 24 : 15);
       c.translate(
         cx,
         v +
           (h - size) * 0.82 +
           size * (0.27 + hash(key + i + 23) * 0.15 + 0.022 * Math.cos(2 * stride)),
       );
-      c.scale(size * (i % 2 ? 1 : -1) * (arrival ? -1 : 1), size);
+      c.scale(guestsOnly ? size : size * (i % 2 ? 1 : -1) * (arrival ? -1 : 1), size);
       c.fillStyle = '#271e32';
       c.globalAlpha *= downtown ? 0.5 : 0.8;
       // A single filled profile keeps head, shoulders and swinging arm at the same opacity.
@@ -2028,7 +2056,8 @@ export class Journey {
 
   // Coordinates in the manifest are measured on each uncropped strip at 640px.
   private facade(name: string, x: number, bottom: number, width: number, slot: number, t: number) {
-    if (painting(this, name, x + width / 2, bottom > 960 ? 951 : bottom - 40, width)) return true;
+    if (painting(this, name, x + width / 2, facadeFeet[name] ? 951 : bottom - 40, width))
+      return true;
     const img = this.art.get(name + '.png');
     if (!img || !this.stamp(name, x, bottom, width)) return false;
     // Secondary stacks on the split-level and the last two bungalows.
@@ -2229,93 +2258,6 @@ export class Journey {
     c.restore();
   }
 
-  shoal(w: number, t: number) {
-    const age = mod(t, 81);
-    if (age > 39) return;
-    const c = this.c;
-    c.save();
-    const x = ((w + 750) * age) / 39 - 375;
-    for (let i = 0; i < 54; i++) {
-      const a = i * 2.399 + t * 0.22,
-        r = Math.sqrt(i / 54),
-        u = x + 215 * Math.cos(a) * r;
-      const y = 340 + 120 * Math.sin(u * 0.004 + t * 0.45) + 78 * Math.sin(a) * r;
-      const shine = wave(a * 3 + t * 2);
-      c.globalAlpha = 0.25 + shine * 0.6;
-      const color = i % 4 ? '#71dce0' : '#ffd492';
-      c.save();
-      c.translate(u, y);
-      c.rotate(0.45 * Math.cos(u * 0.004 + t * 0.45));
-      const tail = Math.sin(8 * t + i) * 2.1;
-      this.oval(0, 0, 8, 2.4, color);
-      this.path(color, 0, -6, 0, -13, tail - 3, -13, tail + 3);
-      this.oval(4, -0.4, 0.85, 0.85, ink);
-      c.restore();
-      if (shine > 0.94) this.glow(u, y, 15, '#85faff91');
-    }
-    c.restore();
-  }
-
-  constellation(w: number, t: number) {
-    const age = mod(t, 92) - 26;
-    if (age <= 0 || age >= 21) return;
-    const c = this.c;
-    const turn = Math.floor(t / 92) + this.seed;
-    c.save();
-    const opacity = Math.min(1, age / 4, (21 - age) / 5);
-    const x = w * (0.25 + 0.5 * hash(turn)) - age * 2;
-    const y = 195 + hash(turn + 2) * 380;
-    const points = [0, 0];
-    for (let i = 0; i < 8; i++) {
-      const u = x + (hash(turn + i + 5) - 0.5) * Math.min(412, w * 0.38),
-        v = y + hash(turn + i + 14) * 199;
-      c.globalAlpha = opacity * Math.min(1, Math.max(0, age - i * 0.55));
-      if (i) this.path('#bddcff68', 1.4, points[0], points[1], u, v);
-      this.glow(u, v, 18, '#95c4ffc0');
-      this.oval(u, v, 2.6, 2.6, '#fff8ec');
-      points[0] = u;
-      points[1] = v;
-    }
-    c.restore();
-  }
-  landmark(id: 'sea' | 'voyage', w: number, t: number) {
-    expedition(this, id, w, t);
-  }
-  garden(center: number, y: number, t: number) {
-    const c = this.c;
-    const x = center - 370;
-    c.save();
-    this.stamp('saturn', center - 925, 789, 960);
-    const satellites = (near: boolean) => {
-      for (let k = 0; k < 3; k++) {
-        const a = (k * tau) / 3 + t / 11;
-        if (Math.sin(a) >= 0 !== near) continue;
-        const b = x + 370 + 420 * Math.cos(a),
-          v = y + 117 * Math.sin(a);
-        c.globalAlpha = near ? 0.96 : 0.55;
-        for (let n = 1; n <= 7; n++) {
-          const past = a - n * 0.009;
-          this.oval(
-            x + 370 + 420 * Math.cos(past),
-            y + 117 * Math.sin(past),
-            2 - n * 0.18,
-            1.1,
-            '#94ebff66',
-          );
-        }
-        this.glow(b, v, near ? 27 : 17, '#85e7ffbc');
-        this.oval(b, v, near ? 4 : 2.8, 2.5, ice);
-      }
-    };
-    if (this.art.has('orbit.png')) satellites(false);
-    c.globalAlpha = 0.86;
-    if (!this.facade('orbit', x, y + 245, 740, 851, t)) {
-      c.restore();
-      return;
-    }
-    satellites(true);
-    c.restore();
-  }
   /**
    * the find's caption, with its 6px ink shadow. a live shadowBlur
    * blurs the glyphs again every frame (slow on android's web view),
@@ -2380,57 +2322,20 @@ export class Journey {
     this.captionShadow = { key, image, x: left, y: top };
     return this.captionShadow;
   }
-  find(id: string, w: number, t: number) {
-    if (id !== 'sea' && id !== 'city' && id !== 'voyage') return;
+  find(w: number, t: number) {
     const target = streetFind(w, t, this.seed, this.holiday);
-    if (id === 'city' && (!target.visible || !this.art.has('curios.png'))) return;
-    if (id !== 'city' && !this.art.has('relics.png')) return;
+    if (!target.visible || !this.art.has('curios.png')) return;
     const phase = mod(t, plan.findPeriod) - plan.findStart;
     if (phase < 0 || phase >= plan.findDuration) return;
-    const turn = Math.floor(t / plan.findPeriod) + this.seed,
-      k = mod(turn, plan.find[id].length);
     const c = this.c;
     c.save();
-    c.globalAlpha =
-      id === 'city' ? target.opacity : Math.min(1, phase / 2, (plan.findDuration - phase) / 2);
+    c.globalAlpha = target.opacity;
     c.fillStyle = '#fff7edce';
     c.font = '400 31px system-ui';
     c.shadowColor = ink;
-    const clue =
-      id === 'city'
-        ? plan.find.city[target.id] +
-          '  &  ' +
-          plan.find.city[streetFind(w, t, this.seed, this.holiday, true).id]
-        : plan.find[id][k];
+    const second = streetFind(w, t, this.seed, this.holiday, true);
+    const clue = plan.find.city[target.id] + '  &  ' + plan.find.city[second.id];
     this.shadowedText('Find: ' + clue, 48, w < 920 ? 147 : 76, Math.max(100, w - 100));
-    if (id === 'city') {
-      c.restore();
-      return;
-    }
-    const sea = id === 'sea';
-    const slot = k + (sea ? 0 : 6);
-    const width = [65, 59, 54, 75, 62, 74, 59, 54, 66, 57, 53, 76][slot];
-    const travel = Math.min(w * 0.53, plan.findDuration * (sea ? 11 : 14));
-    const x =
-      width +
-      hash(turn + 3) * Math.max(0, w - 2 * width - travel) +
-      travel * (1 - phase / plan.findDuration);
-    const y = sea ? 908 + hash(turn + 7) * 104 : 185 + hash(turn + 4) * 465;
-    if (!sea) {
-      const p = phase / plan.findDuration;
-      const scale = (0.9 * p) / (1.08 - p);
-      const side = hash(turn + 3) > 0.5 ? 1 : -1;
-      c.globalAlpha = 1;
-      c.translate(w / 2 + side * w * 0.24 * scale, 410 + (hash(turn + 4) - 0.5) * 175 * scale);
-      c.scale(scale, scale);
-      c.rotate(k === 2 || k === 5 ? 0.12 * Math.sin(t * 0.5) : t * 0.24);
-    } else c.translate(x, y);
-    if (sea && k === 4) {
-      c.translate(0, -320 + 16 * Math.sin(t * 0.53));
-      c.rotate(Math.sin(t * 0.37) * 0.23);
-    } else if (sea) this.oval(0, -2, width * 0.49, 5, '#00182784');
-    c.globalAlpha *= 0.84;
-    this.cutout('relics', plan.relics[slot], 0, sea ? 0 : width / 2, width);
     c.restore();
   }
   cutout(name: string, rect: number[], x: number, y: number, width: number) {
@@ -2970,7 +2875,15 @@ export class Journey {
       tile.height = 654;
       const ctx = tile.getContext('2d');
       if (!ctx) return;
-      ctx.drawImage(img, 0, 0);
+      // The original slope begins in autumn. Mirror the snowy end around
+      // the firs so the snow cover continues on both sides of the village.
+      const mid = tile.width / 2;
+      ctx.drawImage(img, mid, 0, mid, tile.height, mid, 0, mid, tile.height);
+      ctx.save();
+      ctx.translate(tile.width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, mid, 0, mid, tile.height, mid, 0, mid, tile.height);
+      ctx.restore();
       ctx.globalCompositeOperation = 'destination-in';
       const taper = ctx.createLinearGradient(0, 0, tile.width, 0);
       for (const [at, alpha] of [
@@ -3128,7 +3041,7 @@ export class Journey {
       else this.facade('barn', u + 104, 897, 890, k, this.time);
       if (k === 2 && u + 250 > 0 && u + 90 < w) {
         watermill(this, u + 169, this.time);
-        if (!this.holiday) this.shimmer(u + 168, 863, 86, 5);
+        this.shimmer(u + 168, 863, 86, 5);
       }
     }
     herd(this, x, w, index, this.time);
@@ -3177,7 +3090,8 @@ export class Journey {
       c.save();
       c.translate(center, track);
       c.scale(-side, 1);
-      this.cutout('parks', plan.parks[1], 0, 15, span);
+      if (!winter || !painting(this, 'forest', 0, 34, span))
+        this.cutout('parks', plan.parks[1], 0, 15, span);
       c.restore();
     }
     // The snow sprite includes a transparent apron. Bury its uneven edge
@@ -3232,7 +3146,7 @@ export class Journey {
     this.box(x, track - 3, block, 1, '#e2b893');
     // Paint the intact bore beneath the train. Only the front layer
     // has a clearance mask, so the sky cannot show through the opening.
-    const tunnel = this.art.get('tunnel.png');
+    const tunnel = (winter && this.art.get('fest-tunnel.png')) || this.art.get('tunnel.png');
     if (tunnel)
       for (const side of [-1, 1]) {
         const portal = side === 1 ? x + block - 494 : x + 494;
@@ -3338,7 +3252,9 @@ export class Journey {
     }
   }
   stamp(name: string, x: number, bottom: number, width: number) {
-    const img = this.art.get(name + '.png');
+    const img =
+      (name === 'cove' && this.holiday === 'christmas' && this.art.get('fest-cove.png')) ||
+      this.art.get(name + '.png');
     if (!img) return false;
     const h = (width * img.height) / img.width;
     this.c.drawImage(

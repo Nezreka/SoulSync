@@ -16,7 +16,8 @@ import { GameStream } from '@/routes/games/-ui/game-stream';
 
 import {
   fetchGameChat,
-  fetchGameSession,
+  fetchProfileNames,
+  fetchWatchedSession,
   joinGameCoop,
   openGameHelp,
   takeGameControl,
@@ -38,13 +39,19 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
 
   const sessionQuery = useQuery({
     queryKey: ['games', 'session', sessionId],
-    queryFn: () => fetchGameSession(sessionId),
+    queryFn: () => fetchWatchedSession(sessionId),
     refetchInterval: 4000,
   });
   const chatQuery = useQuery({
     queryKey: ['games', 'session', sessionId, 'chat'],
     queryFn: () => fetchGameChat(sessionId),
     refetchInterval: 4000,
+  });
+
+  const namesQuery = useQuery({
+    queryKey: ['games', 'profile-names'],
+    queryFn: fetchProfileNames,
+    staleTime: 60_000,
   });
 
   const jumpToLive = () => {
@@ -133,13 +140,24 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
             <button className={styles.buttonPlain} type="button" onClick={jumpToLive}>
               Jump to live
             </button>
-            <button
-              className={styles.buttonPlain}
-              type="button"
-              onClick={() => requestControl.mutate()}
-            >
-              {sess.handoff_state === 'HELP_OPEN' ? 'Take control' : 'Request control'}
-            </button>
+            {sess.host_profile_id === sessionQuery.data?.current_profile_id ? (
+              <Link
+                className={styles.buttonPlain}
+                to="/player/games/play/$gameId"
+                params={{ gameId: String(sess.game_id) }}
+                title="The game moves from the other screen to this one"
+              >
+                Play it here
+              </Link>
+            ) : (
+              <button
+                className={styles.buttonPlain}
+                type="button"
+                onClick={() => requestControl.mutate()}
+              >
+                {sess.handoff_state === 'HELP_OPEN' ? 'Take control' : 'Request control'}
+              </button>
+            )}
             {sess.coop_available ? (
               <button className={styles.button} type="button" onClick={() => joinCoop.mutate()}>
                 Join Co-op
@@ -157,6 +175,7 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
             videoRef={videoRef}
             videoClass={styles.viewportVideo}
             placeholderClass={styles.viewportPlaceholder}
+            buttonClass={styles.button}
           />
         </div>
         <aside className={styles.sidePanel}>
@@ -165,7 +184,7 @@ export function GamesWatchPage({ sessionId }: { sessionId: string }) {
             <ul className={styles.chatList}>
               {messages.map((m) => (
                 <li key={m.id} className={styles.chatRow}>
-                  <b>P{m.profile_id}:</b> {m.body}
+                  <b>{namesQuery.data?.get(m.profile_id) ?? 'Someone'}:</b> {m.body}
                 </li>
               ))}
             </ul>

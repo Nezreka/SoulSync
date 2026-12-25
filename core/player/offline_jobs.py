@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from core import child_processes
 from core.player import offline_catalog as C
 from core.player import offline_store as S
 from core.player.playable import Refused
@@ -226,6 +227,13 @@ def _job_from(prep_id: str, quality: str, item_type: str, item_id: str, p: Dict[
         job.input = source.path if source.mode == "file" else source.url
         if job.media == "video":
             job.video = dict(source.private)
+            if source.mode == "file":
+                try:
+                    from api.player_stream import _video_facts
+                    for k, v in _video_facts(source).items():
+                        job.video.setdefault(k, v)
+                except Exception:  # noqa: BLE001 - best-effort: DB fields still plan
+                    logger.debug("couldn't read offline video facts", exc_info=True)
             job.text_subs = _text_subs(source)
     return job
 
@@ -423,7 +431,8 @@ def _video_plan(job: Job):
     info = job.video
     return T.plan(info.get("video_codec"), info.get("audio_codec"), quality=VIDEO_TO_TRANSCODE[job.quality],
                   hdr=info.get("dynamic_range"), height=info.get("height"),
-                  codec_facts={k: info[k] for k in ("bit_depth", "profile", "bitrate_kbps") if info.get(k)})
+                  codec_facts={k: info[k] for k in ("bit_depth", "profile", "pix_fmt", "interlaced", "bitrate_kbps")
+                               if info.get(k)})
 
 
 def _video_cmd(ffmpeg: str, job: Job, out: str, enc: Any = None, cpu_decode: bool = False) -> List[str]:
@@ -436,7 +445,7 @@ def _video_cmd(ffmpeg: str, job: Job, out: str, enc: Any = None, cpu_decode: boo
     if cpu_decode:
         plan = plan.cpu_decoded()
     enc = (enc if enc is not None else T.encoder(ffmpeg)) if not plan.copy_video else ("libx264", "CPU", [], "")
-    tonemap = plan.tonemap and T.has_filter(ffmpeg, "zscale")
+    tonemap = plan.tonemap and T.can_tonemap(ffmpeg)
     pre, on_gpu, _dec = T.gpu_input(enc, plan, tonemap)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", *pre]
     cmd += ["-i", job.input, "-map", "0:v:0", "-map", "0:a:0?"]
@@ -446,7 +455,9 @@ def _video_cmd(ffmpeg: str, job: Job, out: str, enc: Any = None, cpu_decode: boo
     if plan.copy_video:
         cmd += ["-c:v", "copy"]
     else:
-        cmd += T._video_args(enc, plan, tonemap, on_gpu)
+        from core.player import hwaccel
+        # offline jobs fall back to configured slots (never hog live playback)
+        cmd += T._video_args(enc, plan, tonemap, on_gpu, threads=hwaccel.cpu_threads())
     cmd += ["-c:a", "aac", "-b:a", VIDEO_AUDIO, "-ac", "2"]
     if job.text_subs:
         cmd += ["-c:s", "mov_text"]
@@ -467,7 +478,7 @@ def _convert_video(ffmpeg: str, job: Job, out: str, progress: Callable[[float], 
     except RuntimeError as e:
         if enc.key == "cpu":
             raise
-        _pre, _gpu, hw_decode = T.gpu_input(enc, plan, plan.tonemap and T.has_filter(ffmpeg, "zscale"))
+        _pre, _gpu, hw_decode = T.gpu_input(enc, plan, plan.tonemap and T.can_tonemap(ffmpeg))
         err = str(e)
         _unlink(out)
         if hw_decode is not None and (hwaccel.decode_refused(err) or not hwaccel.encoder_failed(err, enc)):
@@ -545,9 +556,11 @@ def parse_progress(line: str, duration: float) -> Optional[float]:
 def _ffmpeg(cmd: List[str], duration: float, progress: Callable[[float], None]) -> None:
     """run it to the end, reporting how far it got every couple of seconds"""
     import tempfile
+    from core.player import hwaccel
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL,  # noqa: S603 - our own argv
-                                text=True, errors="replace")
+                                text=True, errors="replace", env=child_processes.env())
+        hwaccel.lower_priority(proc.pid)
         last = 0.0
         assert proc.stdout is not None
         for line in proc.stdout:

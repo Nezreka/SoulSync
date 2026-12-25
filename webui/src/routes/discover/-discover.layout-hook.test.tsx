@@ -34,13 +34,14 @@ function makeWrapper() {
 }
 
 describe('defaultDiscoverLayout', () => {
-  it('is the current page order: 25 sections, all enabled', () => {
+  it('is the current page order: 26 sections, all enabled', () => {
     const entries = defaultDiscoverLayout();
-    expect(entries).toHaveLength(25);
+    expect(entries).toHaveLength(26);
     expect(entries.every((e) => e.enabled)).toBe(true);
     expect(entries.map((e) => e.id)).toEqual([
       'your-mixes-section',
       'mood-mixes-section',
+      'sound-mixes-section',
       'adv-wave',
       'listening-recs-section',
       'recommended-artists-section',
@@ -74,6 +75,7 @@ describe('layoutSectionsByZone', () => {
     expect(byZone['for-you']).toEqual([
       'your-mixes-section',
       'mood-mixes-section',
+      'sound-mixes-section',
       'adv-wave',
       'listening-recs-section',
       'recommended-artists-section',

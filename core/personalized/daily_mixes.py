@@ -571,8 +571,9 @@ def _session_plays(database, owner: int, names: Set[str],
     resolved: Dict[str, Optional[str]] = {}
     conn = database._get_connection()
     try:
+        from core.personalized.left_out import plays_from
         rows = conn.execute(
-            "SELECT artist, played_at FROM listening_history "
+            f"SELECT artist, played_at FROM {plays_from(conn)} "
             "WHERE +profile_id = ? AND played_at >= ? AND artist IS NOT NULL "
             "ORDER BY played_at",
             (owner, since)).fetchall()
@@ -630,9 +631,11 @@ def _owned_tracks_for(database, artist_names: Sequence[str],
         if owner is not None and rows:
             # listening_history links a play to the catalogue by lib2_track_id;
             # db_track_id is the media server's own id
+            from core.personalized.left_out import plays_from
+            of = plays_from(conn)
             for chunk in _chunks([r[0] for r in rows], 900):
                 for tid, n in conn.execute(
-                        f"SELECT lib2_track_id, COUNT(*) FROM listening_history "
+                        f"SELECT lib2_track_id, COUNT(*) FROM {of} "
                         f"WHERE +profile_id = ? AND lib2_track_id IN ({','.join('?' * len(chunk))}) "
                         f"GROUP BY lib2_track_id", [owner, *chunk]).fetchall():
                     plays[str(tid)] = n
@@ -680,23 +683,26 @@ def _discovery_tracks_for(database, artist_names: Sequence[str], profile_id: int
     put an owned artist's song in a mix as 'discovery' and let a 'silo'
     nobody asked for in."""
     out: Dict[str, List[dict]] = {}
-    if not artist_names:
+    names = [str(a).strip() for a in artist_names if str(a or "").strip()]
+    if not names:
         return out
     owned = owned or set()
-    with database._get_connection() as conn:
-        cur = conn.cursor()
-        placeholders = ",".join("?" * len(artist_names))
-        cur.execute(
-            f"""
-            SELECT track_name, artist_name, album_name, album_cover_url,
-                   duration_ms, popularity, artist_genres, track_data_json
-            FROM discovery_pool
-            WHERE profile_id = ? AND LOWER(artist_name) IN ({placeholders})
-            ORDER BY popularity DESC
-            """,
-            [profile_id, *[_norm(a) for a in artist_names]])
-        seen = set()
-        for row in cur.fetchall():
+    # Callers pass Python-lowered names. SQLite LOWER() folds only A-Z, so
+    # LOWER(artist_name) IN ('пилот') misses a pool row stored as ПилОт.
+    # The first probe binds SQLite's own fold and can use the index. A
+    # non-ASCII name it misses is casefolded against that profile's
+    # non-ASCII rows, and only when the first probe did not already hit.
+    from core.library2.title_match import sqlite_lower
+    probes = list(dict.fromkeys(sqlite_lower(name) for name in names))
+    select = """
+        SELECT track_name, artist_name, album_name, album_cover_url,
+               duration_ms, popularity, artist_genres, track_data_json
+        FROM discovery_pool
+    """
+    seen: Set[str] = set()
+
+    def take(rows) -> None:
+        for row in rows:
             r = dict(row)
             artist = _norm(r["artist_name"])
             if len(out.get(artist, [])) >= per_artist:
@@ -734,6 +740,24 @@ def _discovery_tracks_for(database, artist_names: Sequence[str], profile_id: int
                 genres = []
             track["_genres"] = [str(g) for g in genres] if isinstance(genres, list) else []
             out.setdefault(artist, []).append(track)
+
+    with database._get_connection() as conn:
+        cur = conn.cursor()
+        placeholders = ",".join("?" * len(probes))
+        cur.execute(
+            select + f" WHERE profile_id = ? AND LOWER(artist_name) IN ({placeholders})"
+            " ORDER BY popularity DESC",
+            [profile_id, *probes])
+        take(cur.fetchall())
+        missing = [name for name in names if not name.isascii() and _norm(name) not in out]
+        if missing:
+            wanted = {name.casefold() for name in missing}
+            cur.execute(
+                select + " WHERE profile_id = ? AND artist_name GLOB '*[^ -~]*'"
+                " ORDER BY popularity DESC",
+                (profile_id,))
+            take(row for row in cur.fetchall()
+                 if str(dict(row)["artist_name"] or "").casefold() in wanted)
     return out
 
 
@@ -855,8 +879,8 @@ def generate_daily_mixes(database, profile_id: int = 1, *,
 
     today = today or date.today()
     owner = listening_owner(database, profile_id)
-    top = database.get_top_artists('all', 200, profile_id=profile_id) or []
-    recent_plays = database.get_top_artists('30d', 200, profile_id=profile_id) or []
+    top = database.get_top_artists('all', 200, profile_id=profile_id, taste=True) or []
+    recent_plays = database.get_top_artists('30d', 200, profile_id=profile_id, taste=True) or []
     from core.discovery.favorite_seeds import favorite_artist_units
     favorites = favorite_artist_units(database, profile_id)
     seeds = build_recency_weighted_seeds(
@@ -928,6 +952,13 @@ def generate_daily_mixes(database, profile_id: int = 1, *,
         return near
 
     scored = [neighbourhood([_norm(a) for a in c['artists']]) for c in clusters]
+    if taste.genre_leans():
+        from core.discovery.genre_blocks import artist_genres
+        as_spelled = {_norm(s.get('name')): s.get('name') for rows in similars.values() for s in rows or []}
+        near_genres = artist_genres(database, {as_spelled.get(n, n) for near in scored for n in near})
+        for near in scored:
+            for n in near:
+                near[n] *= taste.genre_factor(near_genres.get(n), n)
     nears = [sorted(near, key=lambda n: (-near[n], n)) for near in scored]
     # discovery: unowned similar artists, an artist you asked for less of just
     # isn't in it, and one only a single far member points at isn't either

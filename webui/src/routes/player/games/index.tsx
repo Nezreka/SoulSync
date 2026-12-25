@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 
 import { appURL } from '@/platform/url-base';
 import { CONSOLE_BRAND_RGB, ConsoleLogo, ConsoleWordmark } from '@/routes/games/-ui/console-logos';
+import { RemotePlayShelf } from '@/routes/games/-ui/remote-play-shelf';
 
 import type { PlayerGame } from '../-player.api';
 
@@ -373,12 +374,10 @@ function PlayerGamesPage() {
         />
       </div>
 
-      {catalogQ.isLoading ? (
-        <div className={k.skeleton} style={{ height: '48vh', margin: '0 var(--pl-gutter)' }} />
-      ) : null}
+      {catalogQ.isLoading ? <div className={k.skeleton} style={{ height: '48vh' }} /> : null}
 
       {catalogQ.isError ? (
-        <div style={{ padding: '0 var(--pl-gutter)' }}>
+        <div>
           {/* the server says why: games off for this profile (403), not set up (409) */}
           {catalogErrorStatus(catalogQ.error) === 403 ? (
             <Empty title="Games are off for this profile">
@@ -395,8 +394,11 @@ function PlayerGamesPage() {
         </div>
       ) : null}
 
+      {/* a paired PC or PS5 needs no games in the library */}
+      {data && games.length === 0 ? <RemotePlayShelf variant="player" /> : null}
+
       {data && !data.ready && games.length === 0 ? (
-        <div style={{ padding: '0 var(--pl-gutter)' }}>
+        <div>
           <Empty title="Games setup isn’t finished yet">
             {sections.isAdmin ? (
               <>
@@ -417,7 +419,7 @@ function PlayerGamesPage() {
       ) : null}
 
       {data && data.ready && games.length === 0 ? (
-        <div style={{ padding: '0 var(--pl-gutter)' }}>
+        <div>
           <Empty title="No verified games in your library yet">
             {sections.isAdmin ? (
               <>
@@ -606,6 +608,7 @@ function PlayerGamesPage() {
           {continueCards.length > 0 ? (
             <CardRail title="Continue playing" cards={continueCards} />
           ) : null}
+          <RemotePlayShelf variant="player" />
           {favoriteCards.length > 0 ? <CardRail title="Favorites" cards={favoriteCards} /> : null}
 
           {systems.length > 0 ? (
@@ -819,7 +822,7 @@ function PlayerGamesPage() {
           </div>
 
           {filteredGames.length === 0 ? (
-            <div style={{ padding: '0 var(--pl-gutter)' }}>
+            <div>
               <Empty title="No games match these filters">
                 Try clearing a console, genre, or quick filter.
               </Empty>

@@ -29,12 +29,84 @@ DEFAULT_LOCALES = REPO_ROOT / "webui" / "src" / "i18n" / "locales"
 DEFAULT_SRC = REPO_ROOT / "webui" / "src"
 
 # t('settings:appearance.language.title') / t("language.title")
-_KEY_CALL = re.compile(r"""\b(?:i18n)?t\(\s*(['"])([A-Za-z0-9_.:\-]+)\1""")
+_KEY_CALL = re.compile(r"""\b(?:i18nT|t)\(\s*(['"])([A-Za-z0-9_.:\-]+)\1""")
+# i18next's plural keys carry a suffix (`…_one`, `…_other`); the call asks for
+# `key` with `count` and `defaultValue_one: '…'` beside it, so the catalog key
+# the code needs is the suffixed one, not the bare path.
+_PLURAL_SUFFIX = re.compile(r"defaultValue(_[a-z]+)\s*:")
+
+
+def options_at(text: str, start: int) -> str:
+    """The `{...}` options object of a call, skipping quotes while bracing.
+
+    Only whitespace and a comma may separate the key from the brace: `t('x')`
+    with no options must not pick up the next object literal in the file.
+    """
+    i = start
+    while i < len(text) and text[i] in " \t\r\n,":
+        i += 1
+    if i >= len(text) or text[i] != "{":
+        return ""
+    start = i
+    i = start
+    depth = 0
+    quote = None
+    j = i
+    while j < len(text):
+        c = text[j]
+        if quote:
+            if c == "\\":
+                j += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c in "'\"`":
+            quote = c
+        elif c in "{([":
+            depth += 1
+        elif c in "})]":
+            depth -= 1
+            if depth == 0:
+                return text[i:j + 1]
+        j += 1
+    return text[i:]
+
+
+def depth_at(options: str, stop: int) -> int:
+    """Brace depth at `stop` inside an options object, ignoring quoted text."""
+    depth = 0
+    quote = None
+    i = 0
+    while i < stop:
+        c = options[i]
+        if quote:
+            if c == "\\":
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c in "'\"`":
+            quote = c
+        elif c in "{([":
+            depth += 1
+        elif c in "})]":
+            depth -= 1
+        i += 1
+    return depth
+
+
 # Files that actually own an i18n `t`: importing the module or the hook. Without
 # this gate, unrelated `t` variables (timers, handlers) would be read as keys.
 _I18N_FILE = re.compile(r"from\s+['\"]@/i18n['\"]|useTranslation\s*\(")
 # Test files ask for keys too, but a key used only by a test is not a page.
 _SKIP_SUFFIXES = (".test.ts", ".test.tsx", ".d.ts")
+
+
+def _shape(value: str) -> str:
+    """Whitespace inside a line collapsed, line breaks kept — a multiline
+    default must still agree with the catalog line for line."""
+    lines = value.replace("\r\n", "\n").strip().split("\n")
+    return "\n".join(" ".join(line.split()) for line in lines)
 
 
 def flatten(tree: dict, prefix: str = "") -> dict[str, str]:
@@ -74,11 +146,25 @@ def keys_used_by_code(src: Path, default_namespace: str = "common") -> dict[str,
             continue
         if not _I18N_FILE.search(text):
             continue
-        for _, raw in _KEY_CALL.findall(text):
+        where = str(path.relative_to(REPO_ROOT))
+        for match in _KEY_CALL.finditer(text):
+            raw = match.group(2)
             key = raw.replace(":", ".") if ":" in raw else raw
             if "." not in key:
                 continue                      # a bare word is not a dotted catalog path
-            used.setdefault(key, []).append(str(path.relative_to(REPO_ROOT)))
+            options = options_at(text, match.end())
+            suffixes = sorted(
+                {
+                    m.group(1)
+                    for m in _PLURAL_SUFFIX.finditer(options)
+                    if depth_at(options, m.start()) == 1
+                }
+            )
+            if suffixes:
+                for suffix in suffixes:
+                    used.setdefault(key + suffix, []).append(where)
+            else:
+                used.setdefault(key, []).append(where)
 
     # The shell does not go through the TypeScript helper: the template calls
     # t() while rendering, and the classic scripts call __t() at runtime. A key
@@ -101,15 +187,17 @@ def keys_used_by_code(src: Path, default_namespace: str = "common") -> dict[str,
 
 
 _SHELL_CALL = re.compile(r"__t\(\s*'([\w.]+)'\s*,\s*'((?:[^'\\]|\\.)*)'")
-_CALL_START = re.compile(r"t\(\s*'([\w.]+)'\s*,\s*\{")
-_DEFAULT_STRING = re.compile(r"defaultValue:\s*(?:'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\")", re.S)
+_CALL_START = re.compile(r"""\b(?:i18nT|t)\(\s*(['"])([\w.:\-]+)\1""")
+_DEFAULT_STRING = re.compile(r"""defaultValue(_[a-z]+)?:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")""", re.S)
 
 
 def defaults_in_code(src: Path) -> dict[str, str]:
     """Every `t('key', {..., defaultValue: 'English'})` in the sources.
 
-    The window is deliberately small: a call's object literal is short, and a
-    wider search would pair a key with the next component's default.
+    The options object is matched with its own braces, so a default is paired
+    with its own key even in a file that renders a dozen calls side by side.
+    Plural calls carry `defaultValue_one` / `defaultValue_other`; each lands
+    under the suffixed key i18next will look up.
     """
     found: dict[str, str] = {}
     for path in src.rglob("*"):
@@ -120,15 +208,16 @@ def defaults_in_code(src: Path) -> dict[str, str]:
         except OSError:
             continue
         for match in _CALL_START.finditer(text):
-            key = match.group(1)
-            window = text[match.end():match.end() + 900]
-            if window.count("t('") > 3:
-                continue
-            default = _DEFAULT_STRING.search(window)
-            if not default:
-                continue
-            raw = default.group(1) if default.group(1) is not None else default.group(2)
-            found.setdefault(key.replace(":", "."), raw.replace("\\'", "'").replace('\\"', '"'))
+            key = match.group(2).replace(":", ".")
+            options = options_at(text, match.end())
+            for default in _DEFAULT_STRING.finditer(options):
+                if depth_at(options, default.start()) != 1:
+                    continue
+                raw = default.group(2) if default.group(2) is not None else default.group(3)
+                name = key + (default.group(1) or "")
+                found.setdefault(
+                    name, raw.replace("\\'", "'").replace('\\"', '"').replace("\\n", "\n")
+                )
 
     # The classic scripts carry the English as the second positional argument:
     # __t('shell.common.done', 'Done'). Same rule — the catalog has to agree.
@@ -190,8 +279,8 @@ def main() -> int:
     #    the button and the catalog disagree (it happened: "Install model" in the
     #    code, "Download model" in en).
     for key, text in sorted(defaults_in_code(args.src).items()):
-        expected = " ".join(text.split())
-        actual = " ".join(str(source.get(key, "")).split())
+        expected = _shape(text)
+        actual = _shape(str(source.get(key, "")))
         if key in source and actual != expected:
             problems.append(f"en differs from defaultValue: {key}\n      code: {expected}\n      en:   {actual}")
 

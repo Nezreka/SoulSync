@@ -15,6 +15,7 @@ import {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  delete window.SOULSYNC_SIDES_OFF;
 });
 
 const base: DlHeaderProps = {
@@ -73,6 +74,38 @@ describe('the Music | Video switch', () => {
     expect(ctx.setMedia).toHaveBeenCalledWith('video');
     fireEvent.click(screen.getByRole('tab', { name: 'Games' }));
     expect(ctx.setMedia).toHaveBeenCalledWith('games');
+  });
+
+  it('leaves out a side this profile hid, but never the open one', () => {
+    window.SoulSyncFeatures = {
+      isOn: (id: string) => id !== 'video',
+      get: () => ({ loaded: true, off: ['video'], hiddenPages: [], payload: null }),
+    } as unknown as Window['SoulSyncFeatures'];
+    try {
+      withSwitch();
+      expect(screen.queryByRole('tab', { name: 'Video' })).toBeNull();
+      expect(screen.getByRole('tab', { name: 'Games' })).toBeTruthy();
+      cleanup();
+      withSwitch({ media: 'video' });
+      expect(screen.getByRole('tab', { name: 'Video' })).toBeTruthy();
+    } finally {
+      delete window.SoulSyncFeatures;
+    }
+  });
+
+  it('leaves out a side that is off for the whole server, but never the open one', () => {
+    window.SOULSYNC_SIDES_OFF = ['games'];
+    withSwitch();
+    expect(screen.queryByRole('tab', { name: 'Games' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Video' })).toBeTruthy();
+    cleanup();
+    window.SOULSYNC_SIDES_OFF = ['games', 'video'];
+    withSwitch({ media: 'video' }); // an old link
+    expect(screen.getByRole('tab', { name: 'Video' }).getAttribute('aria-selected')).toBe('true');
+    cleanup();
+    // only music: nothing to switch between
+    withSwitch();
+    expect(screen.queryByRole('tablist', { name: 'Downloads media' })).toBeNull();
   });
 
   it('is left out when the page renders a side on its own', () => {

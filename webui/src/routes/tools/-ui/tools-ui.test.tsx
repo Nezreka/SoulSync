@@ -1,5 +1,5 @@
 /**
- * Card chrome + the five launcher cards.
+ * Card chrome + the four launcher cards.
  *
  * Most of these assert the DOM CONTRACT rather than looks: the card ids that
  * helper.js anchors on, the `page` class that must NOT be present, and the fact
@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   BlacklistCard,
-  ConfigMigrationCard,
   DiscoveryPoolCard,
   ManualLibraryMatchCard,
   MetadataCacheCard,
@@ -175,12 +174,6 @@ describe('launcher cards call the vanilla modals', () => {
       'openManualLibraryMatchTool',
       'Open Library Match',
     ],
-    [
-      'config migration',
-      <ConfigMigrationCard key="c" />,
-      'openConfigExportModal',
-      'Export / Import Config',
-    ],
     ['blacklist', <BlacklistCard key="b" />, 'openBlacklistModal', 'View Blacklist'],
   ])('%s', async (_name, element, globalName, label) => {
     const spy = vi.fn();
@@ -309,7 +302,7 @@ describe('ToolsPage shell', () => {
     expect(screen.getByRole('heading', { name: 'Tools' })).toBeTruthy();
     // The subtitle also says what this page ISN'T, because Issues and
     // library maintenance read as duplicates of each other otherwise (#1210).
-    expect(screen.getByText(/Library maintenance, scans and backups/)).toBeTruthy();
+    expect(screen.getByText(/Library maintenance and scans/)).toBeTruthy();
     expect(screen.getByText(/Hand-reported\s+problems live on the Issues page/)).toBeTruthy();
     await flush();
   });
@@ -321,7 +314,8 @@ describe('ToolsPage shell', () => {
       cards: [...section.querySelectorAll('.tool-card')].map((card) => card.id),
     }));
     // Section order and per-section card order both come from index.html.
-    // The eleven vanilla cards, plus Update File Locations and Filled Tags
+    // The vanilla cards (less backups and moving install, which are in
+    // Settings), plus Update File Locations and Filled Tags
     // (the maintenance hero is a separate block, not a card).
     expect(sections).toEqual([
       {
@@ -348,14 +342,17 @@ describe('ToolsPage shell', () => {
       },
       {
         title: 'Management',
-        cards: [
-          'backup-manager-card',
-          'config-migration-card',
-          'metadata-cache-card',
-          'blacklist-card',
-        ],
+        cards: ['metadata-cache-card', 'blacklist-card'],
       },
     ]);
+    await flush();
+  });
+
+  it('says where backups are instead of offering a second place for them', async () => {
+    render(<ToolsPage />);
+    expect(screen.getByRole('link', { name: 'Settings', hidden: true }).getAttribute('href')).toBe(
+      '/settings?tab=system&view=backups',
+    );
     await flush();
   });
 

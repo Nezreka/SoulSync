@@ -361,13 +361,17 @@ def _match_titles(rows: List[Dict[str, Any]], entries: List[Dict[str, Any]],
     """each catalogue track to the one tracklist entry that is the same
     recording (``dedup_title_key``), else the one clearly most like it. An
     entry two tracks claim is nobody's: a guess is worse than no number."""
-    from core.library2.importer import dedup_title_key
+    from core.library2.importer import dedup_title_key, normalize_name
     from core.text.fold import title_similarity
     keys = [dedup_title_key(e['title']) for e in entries]
     claims: Dict[int, List[int]] = {}
     for row in rows:
         own = dedup_title_key(row['title'])
         exact = [i for i, key in enumerate(keys) if key and key == own]
+        if len(exact) > 1:
+            # the song twice, once with a guest: the title as written (#2950)
+            written = normalize_name(row['title'] or '')
+            exact = [i for i in exact if normalize_name(entries[i]['title']) == written] or exact
         if len(exact) == 1:
             claims.setdefault(exact[0], []).append(int(row['id']))
             continue

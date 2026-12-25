@@ -89,7 +89,10 @@ describe('the preview', () => {
     const fx = previewEffects();
     const rows = await applyDraft(draft(), fx, () => undefined);
     expect(calls.filter((c) => WRITES.test(c.path))).toEqual([]);
-    expect(calls.some((c) => c.path.endsWith('/onboarding/check-paths'))).toBe(true);
+    const looked = calls.filter((c) => c.path.endsWith('/onboarding/check-paths'));
+    expect(looked).toHaveLength(1);
+    // a look makes no folder, and the preview must not either
+    expect(looked[0].body).not.toHaveProperty('create');
     expect(fx.log).toContain('settings');
     expect(rows.every((r) => r.state === 'ok')).toBe(true);
   });
@@ -103,6 +106,15 @@ describe('a real install', () => {
     const follow = writes.find((c) => c.path === '/api/watchlist/add');
     // the id picked earlier came from whatever catalogue was active then
     expect(follow?.body).toMatchObject({ artist_id: 'id-Radiohead', artist_name: 'Radiohead' });
+  });
+
+  it('makes the folders the folder step said get created', async () => {
+    // nothing else does before the first download, and with no media server
+    // the library folder is what "connected" means
+    await applyDraft(draft(), realEffects, () => undefined);
+    const looked = calls.filter((c) => c.path.endsWith('/onboarding/check-paths'));
+    expect(looked).toHaveLength(1);
+    expect(looked[0].body).toMatchObject({ create: true, paths: { library: './Transfer' } });
   });
 
   it('never marks setup complete on its own, that waits for Open SoulSync', async () => {

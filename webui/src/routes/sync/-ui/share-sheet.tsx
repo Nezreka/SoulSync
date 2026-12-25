@@ -9,6 +9,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { timeAgo } from '../-sync.mirrored';
 import { Face } from '../../../features/playlists/faces';
 import {
@@ -23,9 +25,9 @@ import own from './share-sheet.module.css';
 
 type MemberRole = 'editor' | 'viewer';
 
-const ROLE_WORDS: Record<MemberRole, string> = {
-  editor: 'Can edit',
-  viewer: 'Can play',
+const ROLE_WORDS: Record<MemberRole, () => string> = {
+  editor: () => i18nT('sync.playlist.roleEditor', { defaultValue: 'Can edit' }),
+  viewer: () => i18nT('sync.playlist.roleViewer', { defaultValue: 'Can play' }),
 };
 
 export interface ShareSheetProps {
@@ -37,6 +39,7 @@ export interface ShareSheetProps {
 }
 
 export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetProps) {
+  const { t } = useTranslation();
   const [data, setData] = useState<PlaylistSharing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,7 +54,14 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
         if (live) setData(got);
       })
       .catch((err: unknown) => {
-        if (live) setError(err instanceof Error ? err.message : 'Could not load who has it');
+        if (live)
+          setError(
+            err instanceof Error
+              ? err.message
+              : i18nT('sync.playlist.couldNotLoadSharing', {
+                  defaultValue: 'Could not load who has it',
+                }),
+          );
       });
     return () => {
       live = false;
@@ -74,12 +84,16 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
         setData(await change());
         onChanged();
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'That did not work');
+        setError(
+          err instanceof Error
+            ? err.message
+            : t('sync.playlist.thatDidNotWork', { defaultValue: 'That did not work' }),
+        );
       } finally {
         setBusy(false);
       }
     },
-    [onChanged],
+    [onChanged, t],
   );
 
   const isOwner = data?.role === 'owner';
@@ -104,12 +118,23 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
     if (!data?.me) return;
     const ok = window.showConfirmDialog
       ? await window.showConfirmDialog({
-          title: `Leave ${name}?`,
-          message: `It goes from your playlists. ${data.owner.name ?? 'The owner'} can add you again.`,
-          confirmText: 'Leave',
+          title: t('sync.playlist.leaveConfirmTitle', {
+            defaultValue: 'Leave {{name}}?',
+            name,
+          }),
+          message: t('sync.playlist.leaveConfirmMessage', {
+            defaultValue: 'It goes from your playlists. {{owner}} can add you again.',
+            owner: data.owner.name ?? t('sync.playlist.theOwner', { defaultValue: 'The owner' }),
+          }),
+          confirmText: t('sync.playlist.leave', { defaultValue: 'Leave' }),
           destructive: true,
         })
-      : window.confirm(`Leave ${name}?`);
+      : window.confirm(
+          t('sync.playlist.leaveConfirmTitle', {
+            defaultValue: 'Leave {{name}}?',
+            name,
+          }),
+        );
     if (!ok) return;
     setBusy(true);
     try {
@@ -117,7 +142,11 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
       onChanged(true);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not leave');
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('sync.playlist.couldNotLeave', { defaultValue: 'Could not leave' }),
+      );
       setBusy(false);
     }
   };
@@ -125,12 +154,24 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
   const takeOff = async (memberId: number, memberName: string) => {
     const ok = window.showConfirmDialog
       ? await window.showConfirmDialog({
-          title: `Take ${memberName} off?`,
-          message: `${memberName} won't see ${name} anymore. Songs they added stay.`,
-          confirmText: 'Take off',
+          title: t('sync.playlist.takeOffConfirmTitle', {
+            defaultValue: 'Take {{member}} off?',
+            member: memberName,
+          }),
+          message: t('sync.playlist.takeOffConfirmMessage', {
+            defaultValue: "{{member}} won't see {{name}} anymore. Songs they added stay.",
+            member: memberName,
+            name,
+          }),
+          confirmText: t('sync.playlist.takeOff', { defaultValue: 'Take off' }),
           destructive: true,
         })
-      : window.confirm(`Take ${memberName} off?`);
+      : window.confirm(
+          t('sync.playlist.takeOffConfirmTitle', {
+            defaultValue: 'Take {{member}} off?',
+            member: memberName,
+          }),
+        );
     if (ok) void run(() => removePlaylistMember(playlistId, memberId));
   };
 
@@ -139,7 +180,7 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
       <button
         type="button"
         className={styles.scrim}
-        aria-label="Close sharing"
+        aria-label={t('sync.playlist.closeSharing', { defaultValue: 'Close sharing' })}
         tabIndex={-1}
         onClick={onClose}
       />
@@ -147,15 +188,22 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
         className={`playlist-share-sheet ${styles.sheet}`}
         role="dialog"
         aria-modal="true"
-        aria-label={`Who has ${name}`}
+        aria-label={t('sync.playlist.whoHas', {
+          defaultValue: 'Who has {{name}}',
+          name,
+        })}
       >
         <div className={styles.sheetHead}>
           <div>
-            <h2 className={styles.sheetTitle}>{isOwner ? 'Share' : 'Shared playlist'}</h2>
+            <h2 className={styles.sheetTitle}>
+              {isOwner
+                ? t('sync.playlist.share', { defaultValue: 'Share' })
+                : t('sync.playlist.sharedPlaylist', { defaultValue: 'Shared playlist' })}
+            </h2>
             <p className={styles.sheetSub}>{name}</p>
           </div>
           <button type="button" className={styles.done} onClick={onClose}>
-            Done
+            {t('sync.playlist.done', { defaultValue: 'Done' })}
           </button>
         </div>
 
@@ -164,23 +212,31 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
             {error}
           </p>
         ) : null}
-        {!data && !error ? <p className={own.note}>Loading…</p> : null}
+        {!data && !error ? (
+          <p className={own.note}>{t('sync.playlist.loading', { defaultValue: 'Loading…' })}</p>
+        ) : null}
 
         {data?.refusal ? <p className={own.note}>{data.refusal}</p> : null}
 
         {data && !data.refusal ? (
           <>
-            <div className={styles.groupLabel}>People</div>
+            <div className={styles.groupLabel}>
+              {t('sync.playlist.people', { defaultValue: 'People' })}
+            </div>
             <div className={styles.group}>
               <div className={styles.row}>
                 <span className={own.person}>
                   <Face face={data.owner} size={32} />
                   <span className={`${styles.rowText} ${own.stacked}`}>
                     <span className={styles.rowTitle}>
-                      {data.owner.name ?? 'Someone'}
-                      {data.me === data.owner.id ? ' (you)' : ''}
+                      {data.owner.name ?? t('sync.playlist.someone', { defaultValue: 'Someone' })}
+                      {data.me === data.owner.id
+                        ? t('sync.playlist.youSuffix', { defaultValue: ' (you)' })
+                        : ''}
                     </span>
-                    <span className={styles.rowDesc}>Owner</span>
+                    <span className={styles.rowDesc}>
+                      {t('sync.playlist.owner', { defaultValue: 'Owner' })}
+                    </span>
                   </span>
                 </span>
               </div>
@@ -191,10 +247,12 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
                     <span className={`${styles.rowText} ${own.stacked}`}>
                       <span className={styles.rowTitle}>
                         {m.name}
-                        {data.me === m.id ? ' (you)' : ''}
+                        {data.me === m.id
+                          ? t('sync.playlist.youSuffix', { defaultValue: ' (you)' })
+                          : ''}
                       </span>
                       {isOwner ? null : (
-                        <span className={styles.rowDesc}>{ROLE_WORDS[m.role]}</span>
+                        <span className={styles.rowDesc}>{ROLE_WORDS[m.role]()}</span>
                       )}
                     </span>
                   </span>
@@ -202,7 +260,10 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
                     <span className={own.actions}>
                       <select
                         className={`${styles.field} ${own.roleField}`}
-                        aria-label={`What ${m.name ?? 'they'} can do`}
+                        aria-label={t('sync.playlist.whatCanDoName', {
+                          defaultValue: 'What {{name}} can do',
+                          name: m.name ?? t('sync.playlist.they', { defaultValue: 'they' }),
+                        })}
                         value={m.role}
                         disabled={busy}
                         onChange={(e) =>
@@ -211,16 +272,21 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
                           )
                         }
                       >
-                        <option value="editor">{ROLE_WORDS.editor}</option>
-                        <option value="viewer">{ROLE_WORDS.viewer}</option>
+                        <option value="editor">{ROLE_WORDS.editor()}</option>
+                        <option value="viewer">{ROLE_WORDS.viewer()}</option>
                       </select>
                       <button
                         type="button"
                         className={`${styles.link} ${styles.linkQuiet}`}
                         disabled={busy}
-                        onClick={() => void takeOff(m.id, m.name ?? 'them')}
+                        onClick={() =>
+                          void takeOff(
+                            m.id,
+                            m.name ?? t('sync.playlist.them', { defaultValue: 'them' }),
+                          )
+                        }
                       >
-                        Remove
+                        {t('sync.playlist.remove', { defaultValue: 'Remove' })}
                       </button>
                     </span>
                   ) : data.me === m.id ? (
@@ -230,7 +296,7 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
                       disabled={busy}
                       onClick={() => void leave()}
                     >
-                      Leave
+                      {t('sync.playlist.leave', { defaultValue: 'Leave' })}
                     </button>
                   ) : null}
                 </div>
@@ -239,19 +305,25 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
 
             {isOwner ? (
               <>
-                <div className={styles.groupLabel}>Add someone</div>
+                <div className={styles.groupLabel}>
+                  {t('sync.playlist.addSomeone', { defaultValue: 'Add someone' })}
+                </div>
                 <div className={styles.group}>
                   <div className={styles.row}>
                     {listed ? (
                       candidates.length ? (
                         <select
                           className={`${styles.field} ${own.grow}`}
-                          aria-label="Profile to add"
+                          aria-label={t('sync.playlist.profileToAdd', {
+                            defaultValue: 'Profile to add',
+                          })}
                           value={pick}
                           disabled={busy}
                           onChange={(e) => setPick(e.target.value)}
                         >
-                          <option value="">Pick a profile</option>
+                          <option value="">
+                            {t('sync.playlist.pickAProfile', { defaultValue: 'Pick a profile' })}
+                          </option>
                           {candidates.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.name}
@@ -259,13 +331,21 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
                           ))}
                         </select>
                       ) : (
-                        <span className={styles.rowDesc}>Everyone here already has it</span>
+                        <span className={styles.rowDesc}>
+                          {t('sync.playlist.everyoneHasIt', {
+                            defaultValue: 'Everyone here already has it',
+                          })}
+                        </span>
                       )
                     ) : (
                       <input
                         className={`${styles.field} ${own.grow}`}
-                        aria-label="Profile name"
-                        placeholder="Their profile name"
+                        aria-label={t('sync.playlist.profileName', {
+                          defaultValue: 'Profile name',
+                        })}
+                        placeholder={t('sync.playlist.theirProfileName', {
+                          defaultValue: 'Their profile name',
+                        })}
                         value={typed}
                         disabled={busy}
                         onChange={(e) => setTyped(e.target.value)}
@@ -278,13 +358,15 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
                       <span className={own.actions}>
                         <select
                           className={`${styles.field} ${own.roleField}`}
-                          aria-label="What they can do"
+                          aria-label={t('sync.playlist.whatTheyCanDo', {
+                            defaultValue: 'What they can do',
+                          })}
                           value={role}
                           disabled={busy}
                           onChange={(e) => setRole(e.target.value as MemberRole)}
                         >
-                          <option value="editor">{ROLE_WORDS.editor}</option>
-                          <option value="viewer">{ROLE_WORDS.viewer}</option>
+                          <option value="editor">{ROLE_WORDS.editor()}</option>
+                          <option value="viewer">{ROLE_WORDS.viewer()}</option>
                         </select>
                         <button
                           type="button"
@@ -292,22 +374,26 @@ export function ShareSheet({ playlistId, name, onClose, onChanged }: ShareSheetP
                           disabled={busy || (listed ? !pick : !typed.trim())}
                           onClick={add}
                         >
-                          Add
+                          {t('sync.playlist.add', { defaultValue: 'Add' })}
                         </button>
                       </span>
                     )}
                   </div>
                 </div>
                 <p className={own.note}>
-                  Editors add, remove and reorder songs. Everyone on it can play it and make their
-                  own copy. Only you can rename, sync or delete it.
+                  {t('sync.playlist.sharingNote', {
+                    defaultValue:
+                      'Editors add, remove and reorder songs. Everyone on it can play it and make their own copy. Only you can rename, sync or delete it.',
+                  })}
                 </p>
               </>
             ) : null}
 
             {data.activity.length ? (
               <>
-                <div className={styles.groupLabel}>Lately</div>
+                <div className={styles.groupLabel}>
+                  {t('sync.playlist.lately', { defaultValue: 'Lately' })}
+                </div>
                 <ul className={own.activity}>
                   {data.activity.map((a, i) => (
                     <li key={`${a.at}-${i}`} className={own.line}>

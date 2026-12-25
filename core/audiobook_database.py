@@ -28,7 +28,8 @@ import threading
 import weakref
 import time
 import unicodedata
-from typing import Any, Dict, List, Optional, Set
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set
 
 from utils.logging_config import get_logger
 
@@ -204,6 +205,68 @@ def _json_load(raw: Any) -> List[Any]:
         return []
 
 
+def _alone(name: str) -> Callable[..., Any]:
+    """sqlite3.Cursor's method, while nobody closes its connection"""
+    method = getattr(sqlite3.Cursor, name)
+
+    def step(self, *args: Any) -> Any:
+        with self.connection.using:
+            return method(self, *args)
+    return step
+
+
+class _Cursor(sqlite3.Cursor):
+    execute, executemany, executescript = map(_alone, ("execute", "executemany", "executescript"))
+    fetchone, fetchmany, fetchall = map(_alone, ("fetchone", "fetchmany", "fetchall"))
+    __next__, close = map(_alone, ("__next__", "close"))
+
+
+class _Connection(sqlite3.Connection):
+    """One thread's connection, that another may close (a restore does).
+
+    Never while a statement runs on it: python goes on with the closed one and
+    crashes, and the whole server with it. ``using`` is held for every step."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.using = threading.RLock()
+        self._cursors: "weakref.WeakSet[_Cursor]" = weakref.WeakSet()
+
+    def cursor(self, factory: Any = _Cursor) -> sqlite3.Cursor:
+        with self.using:
+            cursor = super().cursor(factory)
+            self._cursors.add(cursor)
+        return cursor
+
+    def execute(self, *args: Any) -> sqlite3.Cursor:
+        return self.cursor().execute(*args)
+
+    def executemany(self, *args: Any) -> sqlite3.Cursor:
+        return self.cursor().executemany(*args)
+
+    def executescript(self, *args: Any) -> sqlite3.Cursor:
+        return self.cursor().executescript(*args)
+
+    def commit(self) -> None:
+        with self.using:
+            super().commit()
+
+    def rollback(self) -> None:
+        with self.using:
+            super().rollback()
+
+    def __exit__(self, *exc: Any) -> Any:
+        with self.using:
+            return super().__exit__(*exc)
+
+    def close(self) -> None:
+        with self.using:
+            # one read half way would keep the file open
+            for cursor in list(self._cursors):
+                cursor.close()
+            super().close()
+
+
 class AudiobookDatabase:
     """Thin SQLite wrapper for the audiobook subsystem.
 
@@ -239,34 +302,39 @@ class AudiobookDatabase:
             directory = os.path.dirname(self.db_path)
             if directory:
                 os.makedirs(directory, exist_ok=True)
-            # still one per thread; not tied to it so close_all() can close it
-            conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            # WAL so a long search pass writing rows never blocks the page
-            # reading them. Same reason the rest of the app uses it.
-            try:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.execute("PRAGMA synchronous=NORMAL")
-            except sqlite3.Error as exc:
-                logger.debug("Could not set pragmas on the audiobook db: %s", exc)
-            with self._conns_lock:
-                # a thread that's gone took its connection's only use along:
-                # close it now (the thread-local used to let it be collected)
-                keep = []
-                for ref, c in self._conns:
-                    t = ref()
-                    if t is not None and t.is_alive():
-                        keep.append((ref, c))
-                    else:
-                        try:
-                            c.close()
-                        except Exception:  # noqa: BLE001 - it was never going to be used again
-                            logger.debug("audiobook db: a dead thread's connection didn't close",
-                                         exc_info=True)
-                keep.append((weakref.ref(threading.current_thread()), conn))
-                self._conns = keep
-                self._local.gen = self._gen
+            with _open_lock:   # not while the file is exchanged (file_away)
+                conn = self._open()
             self._local.conn = conn
+        return conn
+
+    def _open(self) -> sqlite3.Connection:
+        # still one per thread; not tied to it so close_all() can close it
+        conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False, factory=_Connection)
+        conn.row_factory = sqlite3.Row
+        # WAL so a long search pass writing rows never blocks the page
+        # reading them. Same reason the rest of the app uses it.
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.Error as exc:
+            logger.debug("Could not set pragmas on the audiobook db: %s", exc)
+        with self._conns_lock:
+            # a thread that's gone took its connection's only use along:
+            # close it now (the thread-local used to let it be collected)
+            keep = []
+            for ref, c in self._conns:
+                t = ref()
+                if t is not None and t.is_alive():
+                    keep.append((ref, c))
+                else:
+                    try:
+                        c.close()
+                    except Exception:  # noqa: BLE001 - it was never going to be used again
+                        logger.debug("audiobook db: a dead thread's connection didn't close",
+                                     exc_info=True)
+            keep.append((weakref.ref(threading.current_thread()), conn))
+            self._conns = keep
+            self._local.gen = self._gen
         return conn
 
     def close(self) -> None:
@@ -1533,6 +1601,8 @@ class AudiobookDatabase:
 
 _default_db: Optional[AudiobookDatabase] = None
 _db_lock = threading.Lock()
+#: taken to open a connection, and for as long as the file is exchanged
+_open_lock = threading.RLock()
 
 
 def subsystem_in_use(db_path: str = DEFAULT_DB_PATH) -> bool:
@@ -1559,6 +1629,26 @@ def get_audiobook_db() -> AudiobookDatabase:
             if _default_db is None:
                 _default_db = AudiobookDatabase()
     return _default_db
+
+
+@contextmanager
+def file_away() -> Iterator[None]:
+    """For whoever exchanges or deletes the database file: every connection to
+    it is closed, and nobody opens one until this ends (they wait).
+
+    One opened in the middle made an empty database at that path, and its -wal
+    stayed beside the file put there next: the restored library read as the
+    empty one.
+
+    The shared handle is dropped and the file isn't made again here: no file is
+    how the audiobook side knows it was never used, so its monitor stays asleep.
+    """
+    global _default_db
+    with _db_lock, _open_lock:
+        db, _default_db = _default_db, None
+        if db is not None:
+            db.close_all()
+        yield
 
 
 def _reset_for_tests(db_path: Optional[str] = None) -> AudiobookDatabase:

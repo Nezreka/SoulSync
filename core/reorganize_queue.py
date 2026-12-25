@@ -543,6 +543,12 @@ class ReorganizeQueue:
                     self._persist(item)
                 continue
 
+            if summary.get('status') == 'stopped':
+                # the server goes down while files of this album still waited to
+                # move (#2978). its saved row stays, so the next start does them
+                logger.info(f"[Queue] '{item.album_title}' waits for the next start")
+                break
+
             with self._cond:
                 item.moved = int(summary.get('moved', 0))
                 item.skipped = int(summary.get('skipped', 0))
@@ -693,6 +699,15 @@ def get_queue() -> ReorganizeQueue:
             except Exception as e:
                 logger.error(f"[Queue] Restore failed, starting empty: {e}")
         return _singleton
+
+
+def has_work() -> bool:
+    """an album is being organized or waits for it. Never makes the queue."""
+    queue = _singleton
+    if queue is None:
+        return False
+    totals = queue.snapshot()['totals']
+    return bool(totals['running'] or totals['queued'])
 
 
 def reset_queue_for_tests() -> None:

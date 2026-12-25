@@ -81,3 +81,33 @@ def test_track_id_wins_when_both_are_given(client, fake_db):
     # similar-tracks is the more specific ask.
     client.get('/api/library/radio?track_id=t9&library=1')
     assert fake_db.calls[0][0] == 'seeded'
+
+
+def test_a_set_answers_with_a_whole_queue_its_own_song_first(client, monkeypatch, tmp_path):
+    from core.library_scope import invalidate_library_scope_cache
+    from core.radio import smart
+    from database.music_database import MusicDatabase
+    db = MusicDatabase(str(tmp_path / 'm.db'))
+    monkeypatch.setattr(web_server, 'get_database', lambda: db)
+    monkeypatch.setattr('database.music_database.get_database', lambda *a, **k: db)
+    invalidate_library_scope_cache()
+    with db._get_connection() as conn:
+        for a in (1, 2):
+            conn.execute("INSERT INTO lib2_artists (id, name) VALUES (?, ?)", (a, f'Artist {a}'))
+            conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (?, ?, ?)", (a, f'Album {a}', a))
+            for n in range(9):
+                t = a * 100 + n
+                conn.execute("INSERT INTO lib2_tracks (id, title, album_id, duration) VALUES (?,?,?,1000)", (t, f'Song {t}', a))
+                conn.execute("INSERT INTO lib2_track_files (track_id, path, is_primary, file_state) "
+                             "VALUES (?,?,1,'active')", (t, f'/m/{t}.flac'))
+        conn.commit()
+    monkeypatch.setattr(smart, 'pick', lambda *a, **k: [{'id': 200 + n} for n in range(9)])
+    body = client.get('/api/library/radio?kind=album&id=1&limit=9').get_json()
+    ids = [t['id'] for t in body['tracks']]
+    assert body['success'] is True and ids[0] in range(100, 109) and ids[1:] == list(range(200, 209))
+    # a row the player can start as it is
+    assert body['tracks'][0]['file_path'] == f'/m/{ids[0]}.flac' and body['tracks'][0]['artist'] == 'Artist 1'
+    assert client.get('/api/library/radio?kind=album&id=77').get_json() == {'success': True, 'tracks': []}
+    for bad in ('kind=movie&id=1', 'kind=album', 'kind=album&id=x'):
+        assert client.get(f'/api/library/radio?{bad}').status_code == 400
+    invalidate_library_scope_cache()

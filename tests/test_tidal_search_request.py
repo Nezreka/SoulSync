@@ -11,6 +11,7 @@ app.log. #1290 found what it was objecting to: tidal retired
 import types
 
 import pytest
+import requests
 
 import core.tidal_client as tidal_mod
 from core.tidal_client import TidalClient, _clean_search_query
@@ -196,15 +197,88 @@ def test_search_artist_returns_none_on_a_400_instead_of_raising():
     assert client.search_artist('Anyone') is None
 
 
-def test_search_album_and_track_ask_for_their_own_include():
-    calls = []
-    client = _client(_Response(payload={}), calls)
+def _answers(*responses):
+    """a client whose requests are answered in this order, and what it asked"""
+    calls, left = [], list(responses)
+    client = _client(None, calls)
+    client.session = types.SimpleNamespace(get=lambda url, params=None, headers=None, timeout=None: (
+        calls.append((url.rsplit('/v2/', 1)[-1], params)), left.pop(0))[1])
+    return client, calls
 
-    client.search_album('Artist', 'Album')
-    client.search_track('Artist', 'Title')
 
-    assert calls[0]['params']['include'] == 'albums'
-    assert calls[1]['params']['include'] == 'tracks'
-    # artist + title are joined into the one query
-    assert calls[0]['params']['filter[query]'] == 'Artist Album'
-    assert calls[1]['params']['filter[query]'] == 'Artist Title'
+def _row(kind, row_id, title, *artists):
+    return {'type': kind, 'id': row_id, 'attributes': {'title': title, 'isrc': f'ISRC{row_id}'},
+            'relationships': {'artists': {'data': [{'type': 'artists', 'id': one} for one in artists]}}}
+
+
+_NAMES = [{'type': 'artists', 'id': '10', 'attributes': {'name': 'Binary Finary'}},
+          {'type': 'artists', 'id': '20', 'attributes': {'name': 'iamalex'}}]
+
+
+@pytest.mark.parametrize('find, kind', [('find_albums', 'albums'), ('find_tracks', 'tracks')])
+def test_a_search_brings_its_hits_whole_and_with_their_artists(find, kind):
+    """a search links to the artists and never names them (#2974): the second
+    request does, for all its hits at once and in the search's order"""
+    client, calls = _answers(
+        _Response(payload={'data': [{'relationships': {kind: {'data': [{'id': '2'}, {'id': '1'}]}}}],
+                           'included': [{'type': kind, 'id': '1'}, {'type': kind, 'id': '2'}]}),
+        _Response(payload={'data': [_row(kind, '1', '1998', '10'), {'type': kind}, _row(kind, '2', '1998', '20', '10')],
+                           'included': _NAMES}))
+
+    found = getattr(client, find)('iamalex', '1998')
+
+    assert calls[0][1]['include'] == kind and calls[0][1]['filter[query]'] == 'iamalex 1998'
+    assert calls[1] == (kind, {'countryCode': 'US', 'include': 'artists', 'filter[id]': '2,1'})
+    assert [(one['id'], [artist['name'] for artist in one['artists']]) for one in found] == [
+        ('2', ['iamalex', 'Binary Finary']), ('1', ['Binary Finary'])]
+    assert found[0]['artist'] == {'id': '20', 'name': 'iamalex'} and found[0]['isrc'] == 'ISRC2'
+
+
+def test_nothing_found_is_one_request():
+    client, calls = _answers(_Response(payload={'included': []}))
+    assert client.find_tracks('iamalex', '1998') == [] and len(calls) == 1
+
+
+@pytest.mark.parametrize('responses', [
+    [_Response(status_code=400, text='nope')],
+    [_Response(payload={'included': [{'type': 'tracks', 'id': '1'}]}), _Response(status_code=500, text='down')],
+])
+def test_no_answer_is_no_empty_result(responses):
+    """"nothing found" is remembered for a month, a failure isn't"""
+    client, _calls = _answers(*responses)
+    with pytest.raises(requests.RequestException):
+        client.find_tracks('iamalex', '1998')
+
+
+def test_the_song_behind_an_isrc():
+    client, calls = _answers(_Response(payload={'data': [_row('tracks', '7', '1998', '20')], 'included': _NAMES}))
+    assert [one['artist']['name'] for one in client.tracks_by_isrc('GBAAA9800001')] == ['iamalex']
+    assert calls == [('tracks', {'countryCode': 'US', 'include': 'artists', 'filter[isrc]': 'GBAAA9800001'})]
+
+
+def test_an_isrc_tidal_refuses_from_the_start_is_not_asked_again():
+    client, calls = _answers(_Response(status_code=400, text='unknown filter'))
+    assert client.tracks_by_isrc('GBAAA9800001') == [] and client.tracks_by_isrc('GBAAA9800002') == []
+    assert len(calls) == 1
+
+
+def test_one_odd_isrc_does_not_end_the_look_ups():
+    song = {'data': [_row('tracks', '7', '1998', '20')], 'included': _NAMES}
+    client, calls = _answers(_Response(payload=song), _Response(status_code=400, text='bad value'),
+                             _Response(payload=song))
+    assert [len(client.tracks_by_isrc(code)) for code in ('A', 'B', 'C')] == [1, 0, 1] and len(calls) == 3
+
+
+@pytest.mark.parametrize('get, kind', [('get_album', 'albums'), ('get_track', 'tracks')])
+def test_one_by_its_id_names_its_artists(get, kind):
+    client, calls = _answers(_Response(payload={'data': _row(kind, '1', '1998', '20'), 'included': _NAMES}))
+    assert getattr(client, get)('1')['artists'] == [{'id': '20', 'name': 'iamalex'}]
+    assert calls == [(f'{kind}/1', {'countryCode': 'US', 'include': 'artists'})]
+
+
+def test_one_by_its_id_comes_without_names_rather_than_not_at_all():
+    client, calls = _answers(_Response(status_code=400, text='unknown include'),
+                             _Response(payload={'data': _row('albums', '1', '1998', '20')}))
+    album = client.get_album('1')
+    assert album['title'] == '1998' and 'artists' not in album
+    assert calls[1] == ('albums/1', {'countryCode': 'US'})

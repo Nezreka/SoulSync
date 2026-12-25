@@ -368,12 +368,13 @@ The card at the top of **My Account** says which one you are on.
 
 ## Who sees your listening
 
-Your plays are yours. Two switches under **My Account → Your listening** (the admin has them too):
+Your plays are yours. Three switches under **My Account → Your listening** (the admin has them too):
 
 - **Share my listening**: off for everyone, including profiles that existed before this switch. A **Blend** on Discover (a mix of what you and someone else play) is only made when you both have it on. The first time you open Made For You, Discover asks once; **Not now** stops the asking and leaves it off. With several people sharing, you get blends with the three whose taste is closest to yours (most artists in common).
+- **Show what I play**: off until you turn it on, and separate from sharing, which only ever says yes to blends. With it on, everyone else's player gets two playlists of yours under **People here**: what you've played most in the last 30 days, and what you played lately. Their own blocked artists and hidden explicit songs stay out of them.
 - **Private session**: while it's on, what you play in SoulSync's player isn't saved at all, so it never reaches your stats, mixes, blends or scrobbles. It turns itself off after 6 hours. Plays you make in a Plex, Jellyfin or Navidrome app are read from the server's own history, so those still count. For one playlist instead of everything, turn on **Don't count plays from this playlist** in that playlist's Settings.
 
-Profiles without a listening source of their own all play into the shared history, so that history only counts as shared when **everyone** on it has Share my listening on. Profiles that are turned off don't count. Install-wide shelves (the seasonal Rewind) read the shared history plus the own history of people who share; your mix recipes only ever read your own plays.
+Profiles without a listening source of their own all play into the shared history, so that history only counts as shared when **everyone** on it has Share my listening on (Show what I play works the same way). Profiles that are turned off don't count. Install-wide shelves (the seasonal Rewind) read the shared history plus the own history of people who share; your mix recipes only ever read your own plays.
 
 ## Your sidebar weather
 
@@ -567,13 +568,21 @@ With **Let them change it** on, they can change what shows in **Customize**, and
 
 A profile that can only use the video side can't hide it, since it would have nothing left.
 
+## Music only
+
+Only here for the music? An admin finds **Music only** at the top of the same window. One switch turns Movies & TV, Audiobooks, Podcasts and Games off for the whole server: they leave everyone's menu, and none of their workers or automations run. Their settings, automations and background tasks leave those lists too. It asks first when someone else still uses one of them. Nothing is deleted, and switching it back puts everything as it was, no restart.
+
+Whoever runs the server can set it from outside too: \`SOULSYNC_MUSIC_ONLY=1\` in the environment (Docker compose has a line for it) keeps it on. The switch then only shows that, and setup doesn't ask what you'll use SoulSync for.
+
+Want music and podcasts? Turn **Music only** on, then podcasts back on under its own switch.
+
 ## Turning a side off for the whole server
 
 SoulSync stays one app, and a side you don't use doesn't load at all. Once **every** profile has Movies & TV, Audiobooks, Podcasts or Games hidden, an admin sees **Turn it off for the whole server** under it. On, that side is off: none of its workers start, not at boot and not later. For Movies & TV that is the video download monitor, the import folder and folder watch, library repair, skip markers, preview thumbnails and chapter pictures, subtitles, video enrichment, the seerr request loop and every video automation, and no scans of a Plex or Jellyfin you connected for music. For Games it is the games download monitor and the games automations; for Audiobooks the audiobook download monitor and the ReadMeABook poller. Their code isn't even loaded: the side's pages and api answer from a small stand-in until it's turned on, and turning it on loads it right then.
 
 Nothing breaks: a link or bookmark into it (\`/video-library\`, \`/games\`, a player page) opens a short page that says it's turned off, with a **Turn it back on** button for admins, and counts on the dashboard and the apps' shelves just come back empty. Its rows leave everyone's home in the web player, the apps and Roku, its tools leave the MCP list, and player setup skips its steps. Anything that would start work on it (a scan, a grab, a setting saved) answers that the side is off. Health says so once instead of checking its folders. Turn it back on and its home rows come back where each person had them, on or off as they were, even if they rearranged home in between.
 
-Switch **Turn it off for the whole server** back off and it starts within seconds, no restart. That switch is the only way back: someone showing it again in their own picker only changes what they see, and its pages tell them it's turned off. Setup turns off what you didn't pick it for: answer music only and the video side stays still. Apps can ask which sides run at \`GET /api/sides\`.
+Switch **Turn it off for the whole server** back off and it starts within seconds, no restart. That switch is the only way back: while the side is off it's gone from everyone's menu, whatever they picked for themselves, and a saved link into it says it's turned off. Setup turns off what you didn't pick it for: answer music only and the video side stays still. Apps can ask which sides run at \`GET /api/sides\`.
 
 ## Free up space
 
@@ -594,18 +603,35 @@ First-run setup asks what SoulSync is for and starts you off with the rest hidde
             title: 'Devices: Listen Anywhere',
             lede: 'Pair a phone, a car or a speaker app with a one-time code. Each device picks a profile and can only play.',
             body: `
-**Settings > Devices** is where an admin pairs music apps with this server. It is for admins only.
+**Settings > Devices** is where an admin pairs phones, TVs and music apps with this server. It is for admins only, and has four parts:
+
+- **Paired devices**: add one, and everything already paired.
+- **Reach from outside**: whether devices get in away from home, the router and your addresses.
+- **Music apps**: sign a Subsonic or OpenSubsonic app in.
+- **Friend servers**: another person's SoulSync, linked with yours.
 
 ## Add a device
 
 1. Click **Add a device**. SoulSync shows a code like \`7KQ4-M2XD-9FHA-T3VB\` and a QR with the same thing in it.
-2. Type the code into the app, or scan the square. The code works **once**, for **10 minutes**. At most 20 codes wait at a time; cancel one you don't need under **Codes waiting to be used**.
-3. The app shows this server's **fingerprint** (12 characters). Check it matches the one under **This server** (and under Settings > System > Security). That is how you know it found this server and not another.
+2. Type the code into the app, or scan the square. The code works **once**, for **10 minutes**. At most 20 codes wait at a time; they are listed over your devices, each with a **Cancel**.
+3. The app shows this server's **fingerprint** (12 characters). Check it matches the one under **Reach from outside > This server** (and under Settings > System > Security). That is how you know it found this server and not another.
 4. The app asks which profile it is for. A profile with a PIN asks for it, and in login mode the profile's password is asked for. Wrong tries are slowed down the same way as signing in.
 
 A device that hasn't picked its profile yet shows as **No profile picked yet** with the time it has left. If nobody picks one within 15 minutes, it is dropped and needs a new code.
 
 The code is checked on this server, never stored as itself, and pairing only works over https or from your home network.
+
+## Link a device with the code on its screen
+
+Typing 16 characters on a TV remote is a chore, so a TV (or a phone) can go the other way: choose **Sign in with a code** in the app and it shows a short code like \`ABC-123\`.
+
+1. In the player, open **Settings > Link a device** on your phone or computer and type that code.
+2. SoulSync shows the device's name and app. Approve it only if it's the device in front of you, or press **Not mine**. Approving asks you to confirm it's you, like other big changes.
+3. The device checks this server's fingerprint and finishes on its own screen.
+
+The short code lasts 10 minutes. Five codes that don't work in an hour stop that profile from trying for a while. Your server has to be connected to connect.ssync.net for this; the app's code never reaches your server any other way, and the answer is sealed for that one device, so the service can't read it.
+
+**Let people link their own devices** (in the same place, for admins) is off by default. Off: only admins link devices this way, and the device picks its profile as with any code. On: everyone with **Use music apps** can link their own TV or phone, and it joins as them, with no profile to pick.
 
 ## What a paired device can do
 
@@ -615,12 +641,19 @@ It acts as the profile it picked, **only to listen**: browse the library, play, 
 
 ## Unpairing
 
-- **Unpair** next to a device stops it at once.
+- Click a device to open it: **Unpair** stops it at once. **Rename** is there too, with the address it last connected from.
+- Tick several and press **Unpair** to stop them together.
 - **Sign out everywhere** on a profile, a new password, or turning the profile off unpairs that profile's devices too. Deleting a profile removes its devices.
 
-## Invite a person
+## Finding one in a long list
 
-**Invite a person** at the bottom is the same list as **Settings > People > Invites**: a link someone opens to make their own profile, following the template you pick. It works once and runs out after the time you choose (a week unless you change it). They then sign in like anyone else and pair their own devices. Person invites never use device codes.
+With nine devices or more you can search by name, person or address, show one person's or one kind, and sort them. The list shows 25 at a time.
+
+To clear out old ones, press **not used in 90 days** over the list (it shows when there are any), tick them all and press **Unpair**. A device that was never used counts from the day it was paired.
+
+## Someone new
+
+A new person needs a profile first. **Send them an invite link** under the list opens **Settings > People > Invites**: a link someone opens to make their own profile, following the template you pick. It works once and runs out after the time you choose (a week unless you change it). They then sign in like anyone else and pair their own devices. Person invites never use device codes.
 `
         },
         {
@@ -631,21 +664,50 @@ It acts as the profile it picked, **only to listen**: browse the library, play, 
 A paired device is given every address this server answers on, home ones first:
 
 - **Local**: found on their own. The address your browser is using, when it is a home one, and this machine's home-network addresses.
-- **Remote**: one address for outside your home. Type it under **This server** in Settings > Devices.
+- **Remote**: one address for outside your home. Type it under **Your own address** in Settings > Devices > Reach from outside.
 - **Extra**: any others, one per line (a Tailscale name, say).
 
 ## Ways in from outside
 
 Nothing is opened on your router unless you ask. Pick one:
 
-- **Automatic remote access (UPnP / NAT-PMP)**: off by default. Switch it on in Settings > Devices and SoulSync asks your router to open its app port (8443, or 8444 and up when the router uses 8443 itself) and shows the address it got. Not every router allows it; when none answers it says so and you forward the port yourself. In Docker, publish that port (see docker-compose.yml).
+- **Automatic remote access (UPnP / NAT-PMP)**: off by default. Switch it on in Settings > Devices > Reach from outside and SoulSync asks your router to open its app port (8443, or 8444 and up when the router uses 8443 itself) and shows the address it got. Not every router allows it; when none answers it says so and you forward the port yourself. In Docker, publish that port (see docker-compose.yml).
 - **Forward a port** on your router to this server, and put https in front of it (a reverse proxy with a certificate).
-- **Cloudflare Tunnel**: runs next to SoulSync, gives it an https address, no ports opened. Set it up from **Reach from anywhere** (see [Remote access when your ISP blocks incoming connections](#docs/remote-blocked)).
+- **Cloudflare Tunnel**: runs next to SoulSync, gives it an https address, no ports opened. Set it up from **Ways in without opening a port** (see [Remote access when your ISP blocks incoming connections](#docs/remote-blocked)).
 - **Tailscale**: your phone and this server on one private network. SoulSync finds it on the server by itself and lists its addresses. Every device that listens needs Tailscale too.
 - **Your own domain** with a reverse proxy (Caddy, nginx, Traefik) and a certificate.
 
 > [!WARNING]
 > A remote address that starts with **http://** gets a loud warning. Over plain http, passwords, tokens and everything you play cross the internet readable by anyone on the way. Use https.
+
+## Friend servers
+
+Link your SoulSync with a friend's, in **Settings > Devices > Friend servers**. The two servers then talk straight to each other. **Linking shares nothing by itself**: open **Sharing** on the friend and tick what they get.
+
+1. One of you presses **Make a code** and sends the code to the other. It links one server, once, and runs out after ten minutes.
+2. The other presses **I have a code**, types it and presses **Find**.
+3. Compare the fingerprint it shows with the one your friend sees next to their code. If they match, press **It matches, link them**.
+
+- **Only one of the two needs to be reachable from outside.** If the friend's server can't be reached, do it the other way round: they type your code.
+- **What you can share:** any of your movie and TV libraries, and **Music**. Music is your shared library's artists, albums and songs. Playlists, likes, ratings, wishlists, listening history and anyone's own library are never shared.
+- **Everyone on your server can visit a friend's place** from the server switcher, people you add later too. Untick anyone in **Sharing**.
+- **Your people keep their own limits there.** A profile's age limit, the kinds it can see and **Hide explicit music** all hold at a friend's place, on top of the friend's own limit. The stricter one wins.
+- **What you watch and play there is yours.** It goes in your history here, and the friend's server records nothing about you. A title or song you have too is marked on your own copy.
+- **Copies to keep** are off until the admin sharing turns them on, in **Sharing > Copies they can keep**: **Ask me each time** or **Automatic**, with a daily limit each for movies, episodes and songs. See below.
+- **Unlink** ends it for both of you right away. If the other server is off, it finds out the next time it says hello.
+- When a home gets a new address, the two find each other again through \`connect.ssync.net\`. It only passes on a sealed note it can't read: no media, no library and no list of friends goes through it.
+- A friend code can't pair a phone or a TV, and a device code can't link a server.
+
+The card shows up once this server is connected to \`connect.ssync.net\`. Only admins see it.
+
+### Copies from a friend
+
+When a friend lets you keep copies, an admin visiting them gets **Copy to our server** on their movies, episodes, seasons, albums and songs. The copy is named, tagged and filed by your own SoulSync, like any download.
+
+- **With Ask me each time**, it waits on their **Requests** page until they press **Approve** or **Decline**. A show or an album is one line to answer. Yours waits on your Requests page, where you can cancel it.
+- **It comes in slowly on purpose.** A movie takes about as long as it plays, a song about a quarter of that, so copying never uses more of your friend's upload than watching would. The friend sets one speed for all copies together, and people streaming from them come first.
+- **Search a friend for your wishlist:** tick **Search ... for what's on the wishlist** in **Sharing > Copies from ...**. They're asked last, after your own sources. To ask them sooner, add **Friend servers** to the order in **Settings > Downloads > Sources**. Your wishlist never leaves your server: SoulSync keeps a list of what they have and looks through it here.
+- If a friend's server goes away part way, the copy waits and carries on from where it stopped.
 
 ## Remote access certificates
 
@@ -667,9 +729,9 @@ So it also shows the same link as a QR. Turn wifi off on your phone and open it.
         {
             id: 'remote-blocked',
             title: 'Remote Access When Your ISP Blocks Incoming Connections',
-            lede: 'Behind CGNAT or a second router, no port forward works. Two free ways around it, set up from Settings > Devices.',
+            lede: 'Behind CGNAT or a second router, no port forward works. Two free ways around it, set up from Settings > Devices > Reach from outside.',
             body: `
-**Reach from anywhere** in Settings > Devices answers one question: can the app and your browser get to this server away from home? If not, it says why:
+**Settings > Devices > Reach from outside** answers one question: can the app and your browser get to this server away from home? If not, it says why:
 
 - **CGNAT**: your internet provider shares one public address between many homes. Your router's own internet address is in \`100.64.0.0/10\`, or isn't the address the internet sees. Opening a port can't help. Some providers give you a public IPv4 address if you ask.
 - **A router in front of your router** (the provider's box plus your own): a port opened on yours stops at the one in front. Bridge mode on the front one fixes it.
@@ -716,7 +778,7 @@ Many music apps can play from a server that speaks the **Subsonic** or **OpenSub
 
 ## Set one up
 
-1. Go to **Settings > Devices > Set up a music app** (admins only).
+1. Go to **Settings > Devices > Music apps** (admins only).
 2. Pick **whose music** it plays. Only profiles with **Use music apps** are listed (off on the Kids template; an admin can turn it on per profile).
 3. Give it a name (Phone, Car) and click **Set it up**.
 4. SoulSync shows the **server** address, the **username** (the profile's name), an **app password** and an **API key**, plus a QR with all of it. They are shown **once**. Copy them into the app now.
@@ -742,6 +804,8 @@ The app shows up under **Paired devices**. **Unpair** it and it stops at once; s
 - Cover art, lyrics (the file's own, a .lrc next to it, then LRCLib; synced lyrics stay synced), artist bios, similar songs and top songs.
 - **Starring** a song adds it to the profile's **Liked Songs**. Albums and artists can be starred and rated too. Starring a song the profile doesn't have adds it to the wishlist for a profile that may download, or makes a request for one that may only ask.
 - **Playlists**: the profile's own playlists can be made and edited in the app. Mirrored playlists and the Daily Mixes show up too, read-only. Syncing the Daily Mixes to your media server as well? Turn off **Show Daily Mixes as playlists** under **Set up a music app** so they don't show twice. A mix the profile keeps as a playlist of the same name only shows once.
+- **Play counts** are the profile's own when it has a listening history of its own, the server's otherwise. Compilations stay one album: each song names its performer and the album's artist.
+- **Radio** in the app (similar songs, instant mix) is the same radio SoulSync's own player has.
 - **Plays** are recorded in SoulSync for that profile, the same as the web player: they feed Listening stats and mixes, and are scrobbled when the profile scrobbles. A **private session** keeps them out. What is playing now goes to Last.fm and ListenBrainz too. A finished listen of a song you don't own yet (played from search) counts the same way.
 - **Show missing album tracks** (under **Show unowned songs and stream on the fly**): an album's tracks you don't have show in it too, in their place, and play on the fly. A song you already have as a single or on another release stays out, so nothing streams that's already on disk. Starring or replaying one gets it for that album (an admin's star wants that exact track, like its heart on the album page).
 - **Show artists and albums you don't have** (also under on the fly, off by default): search lists artists and albums from Deezer after yours, an artist you don't have opens with their releases, top songs and picture, an album you don't have plays on the fly (a song you own plays from your copy), and your own artists' pages list the releases you don't have too. Opening one never downloads anything or touches your library or Watchlist. Starring one makes it a favourite, nothing more.

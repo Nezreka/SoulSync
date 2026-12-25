@@ -217,6 +217,14 @@ def _context_download_marker(context: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+def marker_context(context: Mapping[str, Any]) -> Dict[str, Any]:
+    """What ``reconcile_persistent_grabs`` reads of a quarantine context."""
+    from core.acquisition.manual_grab import GRAB_MARKER
+
+    marker = _context_download_marker(context)
+    return {GRAB_MARKER: marker} if marker else {}
+
+
 def _quarantine_markers(entries: Iterable[Mapping[str, Any]]) -> Dict[str, str]:
     result: Dict[str, str] = {}
     for entry in entries:

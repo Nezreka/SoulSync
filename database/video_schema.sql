@@ -423,6 +423,10 @@ CREATE TABLE IF NOT EXISTS media_files (
     atmos          INTEGER,          -- Dolby Atmos audio present
     audio_languages    TEXT,         -- 'ja,en' audio track languages (NULL = not probed, '' = none tagged)
     subtitle_languages TEXT,         -- embedded subtitle tracks, same shape
+    bit_depth          INTEGER,      -- probed video bit depth (8 | 10 | 12)
+    pix_fmt            TEXT,         -- probed pixel format ('yuv420p', 'yuv420p10le', ...)
+    interlaced         INTEGER,      -- 1 when stored as interlaced fields, 0 when progressive
+    video_bitrate_kbps INTEGER,      -- probed video stream bitrate in kbps
     added_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK ((movie_id IS NOT NULL) + (episode_id IS NOT NULL) + (video_id IS NOT NULL) = 1)
 );
@@ -990,6 +994,7 @@ CREATE TABLE IF NOT EXISTS collection_definitions (
     server_art_error TEXT,                            -- last fetch error (the cached image is kept)
     custom_poster_url TEXT,                           -- a poster url set by hand (Custom); poster_url holds only the generated route
     adopt_meta       TEXT,                            -- adopted: the server's sort/mode/summary/pinned as last known (JSON)
+    shelf            TEXT,                            -- the group it was put in on the collections page (NULL = worked out, #2942)
     created_at       TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -1018,6 +1023,27 @@ CREATE TABLE IF NOT EXISTS collection_sync (
     members_sig    TEXT,                             -- signature of resolved members + settings
     member_count   INTEGER NOT NULL DEFAULT 0,
     synced_at      TEXT
+);
+
+-- the media server's collections as last listed, in the order it shows them
+-- (#2942). its empty separators are read as headings, and each collection knows
+-- the one it stands under. filled whenever the server is listed for something
+-- else, or asked to. marked: somebody said it is (1) or isn't (0) a heading.
+CREATE TABLE IF NOT EXISTS collection_server_order (
+    server_source  TEXT NOT NULL,
+    server_id      TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    sort_title     TEXT,
+    section        TEXT,                             -- the library it's in (plex)
+    media_type     TEXT,
+    count          INTEGER NOT NULL DEFAULT 0,
+    smart          INTEGER NOT NULL DEFAULT 0,
+    place          INTEGER NOT NULL,
+    is_heading     INTEGER NOT NULL DEFAULT 0,
+    heading        TEXT,
+    marked         INTEGER,
+    seen_at        TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (server_source, server_id)
 );
 
 -- what each collection holds in the library, resolved ahead of time for the

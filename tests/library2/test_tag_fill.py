@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from contextlib import closing
 from types import SimpleNamespace
@@ -402,6 +403,45 @@ def test_a_file_that_just_changed_is_left_alone(lib):
     _left_alone(lib, 'in_progress')
 
 
+def test_navidrome_finds_a_file_that_just_moved_before_it_is_filled(lib, monkeypatch):
+    """#2978: asked before the file's lock is taken, and planned again after a wait"""
+    from core.library import server_look
+    from core.metadata.common import get_file_lock
+    observe(lib)
+    asked, plans = [], []
+    plan_file = tag_fill.plan_file
+    monkeypatch.setattr(tag_fill, 'plan_file', lambda *a, **k: plans.append(1) or plan_file(*a, **k))
+
+    def before_tags(paths, **_how):
+        free = []
+
+        def somebody_else():
+            lock = get_file_lock(str(paths[0]))
+            free.append(lock.acquire(blocking=False))
+            if free[0]:
+                lock.release()
+        thread = threading.Thread(target=somebody_else)
+        thread.start()
+        thread.join(5)
+        asked.append(free[0])
+        return True if len(asked) == 1 else None
+
+    monkeypatch.setattr(server_look, 'before_tags', before_tags)
+    done = tag_fill.fill_file(lib.db, 1, mode='fill', config=lib.config)
+    assert done.get('written'), done
+    assert asked[0] is True and len(plans) == 2
+
+
+def test_an_import_fills_its_own_files_without_asking_navidrome(lib, monkeypatch):
+    """#2978: they are new to it, and a download must not wait for a scan"""
+    from core.library import server_look
+    from core.library2.validation import fill_known_blanks
+    asked = []
+    monkeypatch.setattr(server_look, 'before_tags', lambda paths, **_how: asked.append(paths))
+    assert fill_known_blanks(lib.db, [1], config=lib.config) == 1
+    assert asked == []
+
+
 def test_a_file_another_writer_holds_is_left_alone(lib):
     import threading
     from core.metadata.common import get_file_lock
@@ -782,3 +822,26 @@ def test_retag_off_keeps_only_what_fill_writes_and_fill_closes_it(lib):
     drain(lib)
     assert tags(lib).get('genre')
     assert [f for f in findings(lib) if f['status'] == 'pending'] == []
+
+
+def test_a_pass_looks_at_so_many_files_and_the_next_goes_on_after_them(lib, monkeypatch):
+    """skipped files did not count: with a million open findings and few
+    blanks to fill, one pass walked them all (14 minutes for one tag) and
+    the repair worker's idle time never reached the long passes"""
+    import json as _json
+    with closing(lib.db._get_connection()) as conn, conn:
+        conn.executemany(
+            "INSERT INTO repair_findings(job_id, finding_type, status, details_json) "
+            "VALUES('library_retag','library_retag','pending',?)",
+            [(_json.dumps({'file_ids': [1000 + i]}),) for i in range(50)])
+    looked = []
+    monkeypatch.setattr(tag_fill, 'fill_file',
+                        lambda _db, file_id, **k: looked.append(file_id) or {'skip': 'nothing'})
+    drain(lib, look_limit=20)
+    assert looked == list(range(1000, 1020))
+    drain(lib, look_limit=20)
+    assert looked[20:] == list(range(1020, 1040))
+    drain(lib, look_limit=20)
+    assert looked[40:] == list(range(1040, 1050))
+    drain(lib, look_limit=20)            # the end reached: from the start again
+    assert looked[50:] == list(range(1000, 1020))

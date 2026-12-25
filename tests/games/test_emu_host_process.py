@@ -12,7 +12,9 @@ import random
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -65,6 +67,9 @@ for line in sys.stdin:
     if req.get("cmd") == "stop":
         print(json.dumps({"ok": True, "stopped": True}), flush=True)
         break
+    if req.get("cmd") == "fall over":
+        sys.stderr.write("out of memory\n")
+        sys.exit(1)
     time.sleep(0.002)    # long enough for interleaved requests to cross
     print(json.dumps({"ok": True, "echo": req.get("tag")}), flush=True)
 '''
@@ -226,8 +231,47 @@ def test_a_host_that_dies_mid_game_is_noticed(fake_host, tmp_path):
     h = _spawn(tmp_path, _core(tmp_path, "ok_core.so"))
     h.native_proc.kill()
     h.native_proc.wait(timeout=5)
-    assert h.send_rpc("stats").get("simulated") is True
+    got = h.send_rpc("stats")
+    assert got["ok"] is False and got["error"].startswith("The game host stopped")
     assert h.unavailable_reason.startswith("The game host stopped")
+    # nothing of a game that isn't running is said to have worked
+    assert h.capture_state_bytes() == b""
+    assert h.load_state_bytes(b"state") is False
+    assert h.swap_disc(1) is False and h.active_disc_index == 0
+    assert h.resume() is False
+
+
+def test_a_host_that_crashed_between_two_requests_isnt_a_missing_one(fake_host, tmp_path):
+    h = _spawn(tmp_path, _core(tmp_path, "ok_core.so"))
+    h.native_proc.kill()
+    h.native_proc.wait(timeout=5)
+    offer = h.negotiate_webrtc_offer("v=0")
+    assert offer["error"].startswith("The game host stopped") and offer["reason"] == "host_failed"
+
+
+def test_a_windows_crash_is_called_one(monkeypatch):
+    crashed = SimpleNamespace(poll=lambda: 0xC0000005)
+    said = emu_host._host_exit_reason(crashed, deque(["[emu-host] encoder: h264_nvenc"]))
+    assert said == "The game host stopped (exit 3221225477): it crashed (access violation)"
+
+
+def test_a_game_that_closed_itself_is_no_crash():
+    quit_ = SimpleNamespace(poll=lambda: emu_host.CLOSED_ITSELF)
+    assert emu_host._host_exit_reason(quit_, deque(["core: Bye", "the game closed itself: "])) == "The game closed itself."
+    said = emu_host._host_exit_reason(quit_, deque(["the game closed itself: GBA mode isn't supported.", "[emu-host] done"]))
+    assert said == "The game closed itself: GBA mode isn't supported."
+    assert emu_host.reason_code(said) == "host_failed"
+
+
+def test_a_host_s_last_words_are_waited_for(fake_host, tmp_path, monkeypatch):
+    # its end was noticed before its last line was read, and the reason stayed
+    read = emu_host._drain_stderr
+    monkeypatch.setattr(emu_host, "_drain_stderr", lambda proc, *a: (proc.wait(), time.sleep(0.3), read(proc, *a)))
+    h = _spawn(tmp_path, _core(tmp_path, "ok_core.so"))
+    h.native_proc.stdin.write('{"cmd": "fall over"}\n')
+    h.native_proc.stdin.flush()
+    h.native_proc.wait(timeout=20)
+    assert "out of memory" in h.why_unavailable()
 
 
 def test_the_windows_build_is_found_beside_its_dlls(tmp_path, monkeypatch):

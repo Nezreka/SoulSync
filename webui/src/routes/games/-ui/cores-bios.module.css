@@ -2,60 +2,6 @@
    Uses full-width console brand header strips so official vector logos read
    crisply at a glance with subtle per-console ambient glow. */
 
-.stack {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  min-width: 0;
-}
-
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 20px 22px;
-  border: 1px solid var(--line-a08);
-  border-radius: var(--radius-card);
-  background: rgb(var(--c18-rgb));
-}
-
-.sectionHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-}
-
-.headLeft {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: -0.015em;
-  color: var(--text-1);
-}
-
-.sub {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text-secondary);
-}
-
-.headActions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 /* ── BIOS upload dropzone ───────────────────────────────────────────────── */
 
 .dropzone {
@@ -451,10 +397,6 @@
 }
 
 @media (max-width: 700px) {
-  .section {
-    padding: 16px;
-  }
-
   .biosGrid,
   .coreGrid {
     grid-template-columns: 1fr;

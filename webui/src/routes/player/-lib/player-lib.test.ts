@@ -474,6 +474,8 @@ describe('round two helpers', () => {
     expect(ago('2026-11-20T08:00:00Z', now)).toBe('today');
     expect(ago('2026-11-17T12:00:00Z', now)).toBe('3 days ago');
     expect(ago('2024-11-01T12:00:00Z', now)).toBe('2 years ago');
+    // SQLite's own way of writing UTC
+    expect(ago('2026-11-17 12:00:00', now)).toBe(ago('2026-11-17T12:00:00Z', now));
   });
 
   it('more like this ranks shared genres, then rating, never itself', async () => {
@@ -623,6 +625,24 @@ describe('the guide, round two', () => {
       'genre-drama',
     ]);
     expect(numbered.filter((c) => matchesFilter(c, 'video', favs))).toHaveLength(2);
+  });
+
+  it('puts the seasonal channels first and moves no other number', async () => {
+    const { numberChannels, matchesFilter } = await import('./channels');
+    const base = { blurb: '', pool: [] as GuideItem[] };
+    const numbered = numberChannels([
+      { ...base, id: 'genre-drama', name: 'Drama', kind: 'genre' },
+      { ...base, id: 'season-christmas-movies', name: 'Christmas movies', kind: 'season' },
+      { ...base, id: 'season-christmas-kids', name: 'Christmas for kids', kind: 'season' },
+    ]);
+    expect(numbered.map((c) => [c.id, c.number])).toEqual([
+      ['season-christmas-movies', 11],
+      ['season-christmas-kids', 12],
+      ['genre-drama', 101],
+    ]);
+    expect(numbered.filter((c) => matchesFilter(c, 'kids', new Set())).map((c) => c.id)).toEqual([
+      'season-christmas-kids',
+    ]);
   });
 
   it('turns a server music channel into a music channel with album art', async () => {

@@ -46,6 +46,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
 from utils.logging_config import get_logger
+from core.i18n import tr
 
 logger = get_logger("discovery.news")
 
@@ -84,6 +85,31 @@ GROUPS: Dict[str, str] = {
     "industry": "Industry",
     "custom": "Added by you",
 }
+
+# GROUPS is the English source (and stable ids); the labels the API hands the
+# page are translated at serialization time, in the request's language.
+GROUP_LABEL_KEYS: Dict[str, str] = {
+    "major": "news.feeds.groupMajor",
+    "indie": "news.feeds.groupIndie",
+    "hip-hop": "news.feeds.groupHipHop",
+    "pop": "news.feeds.groupPop",
+    "electronic": "news.feeds.groupElectronic",
+    "rock": "news.feeds.groupRockPunk",
+    "metal": "news.feeds.groupMetal",
+    "country": "news.feeds.groupCountryRoots",
+    "jazz": "news.feeds.groupJazz",
+    "classical": "news.feeds.groupClassical",
+    "latin": "news.feeds.groupLatin",
+    "live": "news.feeds.groupLive",
+    "industry": "news.feeds.groupIndustry",
+    "custom": "news.feeds.groupCustom",
+}
+
+
+def group_label(group: str) -> str:
+    """A group's label in the request's language; an unknown group keeps its id."""
+    key = GROUP_LABEL_KEYS.get(group)
+    return tr(key) if key else GROUPS.get(group, group)
 
 # every one of these answered valid rss on Dec 2 2026 with stories from the
 # last few weeks. the ones that didn't (404, 403, html, a dead feed, broken
@@ -665,11 +691,21 @@ def store_stories(conn, feed_id: int, stories: List[Dict[str, Any]], now: float)
 
 
 def prune(conn, now: float) -> None:
-    conn.execute("DELETE FROM news_articles WHERE published < ?", (now - KEEP_DAYS * 86400,))
-    conn.execute("DELETE FROM news_articles WHERE id IN (SELECT id FROM news_articles "
-                 "ORDER BY published DESC, id DESC LIMIT -1 OFFSET ?)", (MAX_ARTICLES,))
-    conn.execute("DELETE FROM news_matches WHERE NOT EXISTS "
-                 "(SELECT 1 FROM news_articles a WHERE a.id = news_matches.article_id)")
+    """drop stories too old or over the cap, and matches left without one.
+    what goes is looked up first and deleted by key: the searches walk both
+    tables, and on a busy disk they held the write lock for 10 s"""
+    gone = [r[0] for r in conn.execute("SELECT id FROM news_articles WHERE published < ?",
+                                       (now - KEEP_DAYS * 86400,)).fetchall()]
+    gone += [r[0] for r in conn.execute(
+        "SELECT id FROM news_articles WHERE published >= ? ORDER BY published DESC, id DESC LIMIT -1 OFFSET ?",
+        (now - KEEP_DAYS * 86400, MAX_ARTICLES)).fetchall()]
+    orphans = [r[0] for r in conn.execute(
+        "SELECT DISTINCT article_id FROM news_matches WHERE NOT EXISTS "
+        "(SELECT 1 FROM news_articles a WHERE a.id = news_matches.article_id)").fetchall()]
+    if gone:
+        conn.executemany("DELETE FROM news_articles WHERE id = ?", [(i,) for i in gone])
+    if gone or orphans:
+        conn.executemany("DELETE FROM news_matches WHERE article_id = ?", [(i,) for i in {*gone, *orphans}])
 
 
 def refresh_feeds(database, http=None, *, force: bool = False, now: Optional[float] = None,
@@ -713,6 +749,8 @@ def refresh_feeds(database, http=None, *, force: bool = False, now: Optional[flo
             # an added feed with no name takes the one it calls itself
             if not feed.get("builtin") and res.get("title") and feed.get("name") == _host(feed["url"]):
                 conn.execute("UPDATE news_feeds SET name = ? WHERE id = ?", (res["title"][:80], feed["id"]))
+    # apart from the stories above, so its searches run with no write open
+    with _conn(database) as conn:
         prune(conn, now)
     return {"asked": len(due), "new": new, "failed": failed}
 
@@ -1023,6 +1061,37 @@ def _library_artists(conn) -> List[Dict[str, Any]]:
     return out
 
 
+# the owned artists of a library are found by walking it: instant on a small
+# one, 45-105 s on 1.2M files, and asked again for every batch of new stories.
+# a slow answer is kept for 60 times what it cost, up to two hours.
+_LIBRARY_KEEP_FACTOR = 60.0
+_LIBRARY_KEEP_MAX_S = 2 * 3600.0
+_LIBRARY_SLOW_S = 1.0
+# (database, scope) -> (built at, seconds it took, artists)
+_library_kept: Dict[Tuple[str, str], Tuple[float, float, List[Dict[str, Any]]]] = {}
+
+
+def _library_artists_kept(database, scope: Any) -> List[Dict[str, Any]]:
+    """_library_artists, not walked again while a slow answer is still good.
+    callers only read the rows"""
+    key = (str(getattr(database, "database_path", id(database))), str(scope))
+    hit = _library_kept.get(key)
+    if hit and time.monotonic() - hit[0] < min(_LIBRARY_KEEP_MAX_S, _LIBRARY_KEEP_FACTOR * hit[1]):
+        return hit[2]
+    conn = database._get_connection()
+    try:
+        started = time.monotonic()
+        library = _library_artists(conn)
+        took = time.monotonic() - started
+    finally:
+        conn.close()
+    if library and took >= _LIBRARY_SLOW_S:
+        _library_kept[key] = (time.monotonic(), took, library)
+    else:
+        _library_kept.pop(key, None)
+    return library
+
+
 def profile_artists(database, profile_id: int) -> List[Dict[str, Any]]:
     """a profile's artists for news: watchlist, most played (12 months), and
     the library it reads. one entry per act, the strongest reason kept."""
@@ -1052,12 +1121,9 @@ def profile_artists(database, profile_id: int) -> List[Dict[str, Any]]:
             by_name.setdefault(norm(n), hit)
 
     try:
-        with library_scope(library_scope_for_profile(profile_id)):
-            conn = database._get_connection()
-            try:
-                library = _library_artists(conn)
-            finally:
-                conn.close()
+        scope = library_scope_for_profile(profile_id)
+        with library_scope(scope):
+            library = _library_artists_kept(database, scope)
     except Exception as exc:  # noqa: BLE001
         logger.debug("news: library read failed: %s", exc)
         library = []
@@ -1084,7 +1150,7 @@ def profile_artists(database, profile_id: int) -> List[Dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001
         logger.debug("news: watchlist read failed: %s", exc)
     try:
-        for a in database.get_top_artists("12m", TOP_PLAYED, profile_id=profile_id) or []:
+        for a in database.get_top_artists("12m", TOP_PLAYED, profile_id=profile_id, taste=True) or []:
             if a.get("name"):
                 add(with_library(a["name"], {}), "played")
     except Exception as exc:  # noqa: BLE001
@@ -1327,7 +1393,7 @@ def feed_list(database) -> List[Dict[str, Any]]:
         state = ("off" if not f["enabled"] else "failing" if f["fails"] else
                  "ok" if f["ok_at"] else "waiting")
         out.append({"id": f["id"], "url": f["url"], "name": f["name"], "group": f["grp"],
-                    "group_label": GROUPS.get(f["grp"], f["grp"]), "enabled": bool(f["enabled"]),
+                    "group_label": group_label(f["grp"]), "enabled": bool(f["enabled"]),
                     "builtin": bool(f["builtin"]), "state": state, "fails": f["fails"],
                     "error": f["last_error"] if f["fails"] else None,
                     "checked_at": _iso(f["fetched_at"]) if f["fetched_at"] else None,
@@ -1341,7 +1407,7 @@ def groups(database) -> List[Dict[str, Any]]:
     with _conn(database) as conn:
         have = {r[0]: r[1] for r in conn.execute(
             "SELECT grp, COUNT(*) FROM news_feeds WHERE enabled = 1 GROUP BY grp").fetchall()}
-    return [{"id": g, "label": label, "feeds": have[g]} for g, label in GROUPS.items() if g in have]
+    return [{"id": g, "label": group_label(g), "feeds": have[g]} for g in GROUPS if g in have]
 
 
 QUIET_FAILS = 3              # a hiccup or two stays quiet
@@ -1546,7 +1612,7 @@ def start_worker(get_database: Callable[[], Any]) -> None:
     threading.Thread(target=loop, name="music-news", daemon=True).start()
 
 
-__all__ = ["DEFAULT_FEEDS", "GROUPS", "Matcher", "add_feed", "ambiguous", "feed_list", "fetch_feed",
-           "groups", "inbox_items", "match_profile", "parse_feed", "profile_artists", "read_stories",
-           "refresh_feeds", "remove_feed", "run_once", "set_feed_enabled", "set_group_enabled",
-           "start_worker"]
+__all__ = ["DEFAULT_FEEDS", "GROUPS", "GROUP_LABEL_KEYS", "Matcher", "add_feed", "ambiguous", "feed_list",
+           "fetch_feed", "group_label", "groups", "inbox_items", "match_profile", "parse_feed",
+           "profile_artists", "read_stories", "refresh_feeds", "remove_feed", "run_once",
+           "set_feed_enabled", "set_group_enabled", "start_worker"]

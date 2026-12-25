@@ -51,6 +51,7 @@ const KEYED_SERVICES = new Set([
   'amazon',
   'torrent',
   'usenet',
+  'friend',
 ]);
 
 /**
@@ -77,6 +78,7 @@ export function SourceColumn({
   expected,
   onOverride,
   cannotGrab,
+  isHad,
 }: {
   column: SourceColumnData;
   selectedIdx: number | null;
@@ -85,6 +87,8 @@ export function SourceColumn({
   expected: InspectorExpected;
   onOverride: (row: InspectorCandidate) => void;
   cannotGrab?: GrabRule;
+  /** the song came from this file before */
+  isHad?: (row: InspectorCandidate) => boolean;
 }) {
   const [showRejected, setShowRejected] = useState(false);
   const { rejected } = column;
@@ -133,6 +137,7 @@ export function SourceColumn({
                     </div>
                     <ListenButton row={c} expected={expected} />
                     {isRec ? <span className="rdl-src-recommended">Best</span> : null}
+                    {isHad?.(c) ? <span className="rdl-src-detail">You had this one</span> : null}
                   </div>
                   <CandidateDetails row={c} source={column.source} />
                   <div className="rdl-src-conf-bar">

@@ -11,6 +11,7 @@ import { HttpResponse, http, server } from '@/test/msw';
 import { browserHref, FinishSetupCard } from './checklist-card';
 import { takeSetupPlaylistLink } from './handoff';
 import { mountOnboardingHost, wireSetupPreviewControls } from './host';
+import { Onboarding } from './onboarding';
 import { emptyDraft } from './plan';
 import { ReadyStep } from './steps/ready';
 import { neighbours, stripSecrets, useOnboarding } from './store';
@@ -36,7 +37,132 @@ afterEach(() => {
   act(() => useOnboarding.getState().close());
 });
 
+describe('a server set to music only (#2973)', () => {
+  afterEach(() => {
+    delete window.SOULSYNC_MUSIC_ONLY;
+  });
+
+  it('is welcomed to a home for music', () => {
+    const lead = () => {
+      useOnboarding.getState().begin({});
+      const { container, unmount } = render(<Onboarding />);
+      const said = within(container).getByText(/^One home for your music/).textContent;
+      unmount();
+      return said;
+    };
+    expect(lead()).toContain('music, movies, TV and YouTube. Setup takes');
+    window.SOULSYNC_MUSIC_ONLY = true;
+    expect(lead()).toContain('One home for your music. Setup takes');
+  });
+
+  it("isn't asked what it's for", async () => {
+    window.SOULSYNC_MUSIC_ONLY = true;
+    const st = useOnboarding.getState();
+    st.begin({ startAt: 'account' });
+    st.update((d) => {
+      d.account = { ...d.account, name: 'Boulder', pin: '1234' };
+    });
+    const view = within(render(<Onboarding />).container);
+    const steps = view.getByRole('navigation', { name: 'Setup steps' });
+    expect(within(steps).queryByText("What it's for")).toBeNull();
+    expect(view.getByText('Step 1 of 7')).toBeInTheDocument();
+    fireEvent.click(view.getByRole('button', { name: 'Continue' }));
+    expect(useOnboarding.getState().step).toBe('server');
+    fireEvent.click(view.getByRole('button', { name: 'Back' }));
+    expect(useOnboarding.getState().step).toBe('account');
+    await waitFor(() => expect(useOnboarding.getState().env).not.toBeNull());
+  });
+
+  it('a setup left open before it was set goes on with music alone', () => {
+    const st = useOnboarding.getState();
+    st.begin({ startAt: 'purpose' });
+    st.update((d) => {
+      d.purposes = ['music', 'video', 'games'];
+      d.folders.library = '/music';
+    });
+    st.go('games');
+    st.close();
+    window.SOULSYNC_MUSIC_ONLY = true;
+    st.begin({});
+    const now = useOnboarding.getState();
+    expect(now.draft.purposes).toEqual(['music']);
+    expect(now.draft.folders.library).toBe('/music');
+    // not on a step that's gone, with no way on or back
+    expect(now.step).toBe('welcome');
+    expect(neighbours('account', now.draft)).toEqual({ prev: 'welcome', next: 'server' });
+  });
+});
+
 describe('the saved draft', () => {
+  it('keeps unfinished sign-ins across Continue and Back only in the open wizard (#2859)', async () => {
+    const st = useOnboarding.getState();
+    st.begin({ startAt: 'sources' });
+    const view = within(render(<Onboarding />).container);
+    const click = (name: string | RegExp) => fireEvent.click(view.getByRole('button', { name }));
+    const fill = (label: string, value: string) =>
+      fireEvent.change(view.getByLabelText(label), { target: { value } });
+
+    click(/^Qobuz/);
+    fill('Qobuz email', 'listener@example.com');
+    fill('Password', 'pending-password');
+    click(/^Deezer/);
+    fill('ARL token', 'pending-token');
+    click('Continue');
+    fireEvent.click(view.getByRole('radio', { name: /Spotify/ }));
+    fill('Client secret', 'pending-secret');
+    click('Back');
+    expect(view.getByLabelText('Password')).toHaveValue('pending-password');
+    expect(view.getByLabelText('Qobuz email')).toHaveValue('listener@example.com');
+    expect(view.getByLabelText('ARL token')).toHaveValue('pending-token');
+    click('Continue');
+    expect(view.getByLabelText('Client secret')).toHaveValue('pending-secret');
+    await waitFor(() => expect(useOnboarding.getState().env).not.toBeNull());
+    expect(localStorage.getItem(DRAFT_KEY)).not.toMatch(/pending-|listener@example/);
+    expect(JSON.stringify(sessionStorage)).not.toMatch(/pending-|listener@example/);
+    click('Finish later');
+    expect(JSON.stringify(useOnboarding.getState().draft)).not.toMatch(/pending-|listener@example/);
+  });
+
+  it('discards the pending Qobuz credentials after a successful sign-in', async () => {
+    server.use(http.post('*/api/qobuz/auth/login', () => HttpResponse.json({ success: true })));
+    const st = useOnboarding.getState();
+    st.begin({ startAt: 'sources' });
+    st.update((d) => {
+      d.chain = ['qobuz'];
+      d.qobuz = { email: 'listener@example.com', password: 'pending-password' };
+    });
+    const view = within(render(<Onboarding />).container);
+    fireEvent.click(view.getByRole('button', { name: 'Sign in' }));
+    await view.findByText('Signed in');
+    expect(useOnboarding.getState().draft.qobuz).toBeUndefined();
+  });
+
+  it('a repeat open keeps the live API key, and so does a reopen in the same page (#2859)', () => {
+    const st = useOnboarding.getState();
+    st.begin({ startAt: 'sources' });
+    st.update((d) => {
+      d.slskd = { url: 'http://slskd:5030', apiKey: 'pending-key', connected: true };
+    });
+    st.next();
+    st.begin({});
+    st.back();
+    expect(useOnboarding.getState().draft.slskd.apiKey).toBe('pending-key');
+    st.update((d) => {
+      d.qobuz = { email: 'me@example.com', password: 'pending-pw' };
+    });
+    st.close();
+    st.begin({});
+    expect(useOnboarding.getState().draft.slskd.apiKey).toBe('pending-key');
+    expect(useOnboarding.getState().draft.qobuz).toEqual({
+      email: 'me@example.com',
+      password: 'pending-pw',
+    });
+    // storage still holds neither
+    const raw = window.localStorage.getItem('soulsync:onboarding-draft') ?? '';
+    expect(raw).not.toContain('pending-key');
+    expect(raw).not.toContain('pending-pw');
+  });
+
   it('keeps no secret, ever', () => {
     const d = emptyDraft();
     d.account.pin = '1234';

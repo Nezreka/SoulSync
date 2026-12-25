@@ -38,6 +38,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from core.downloads.album_context import download_contexts
 from core.downloads.track_metadata_backfill import hydrate_download_metadata
 from core.imports.context import has_real_album_name
 from core.download_plugins.release_identity import (
@@ -741,8 +742,11 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
         # Failed-download blocklist — skip files that terminally failed import
         # before (quarantine retries exhausted). Fail-open, like the check above.
         try:
-            from core.downloads.failed_blocklist import is_candidate_blocked
-            if is_candidate_blocked(deps.get_database(), candidate):
+            from core.downloads.failed_blocklist import is_candidate_blocked, unblock_candidate
+            if user_manual_pick:
+                # picked by hand is a retry of this very file
+                unblock_candidate(deps.get_database(), candidate)
+            elif is_candidate_blocked(deps.get_database(), candidate):
                 logger.info(f"[Modal Worker] Skipping failed-blocklisted file: {source_key}")
                 _note_start_failure(task_id, 'on the failed-download blocklist')
                 continue
@@ -809,111 +813,11 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                     track_info = raw_track_info if isinstance(raw_track_info, dict) else {}
                     task_profile_id = download_tasks[task_id].get('profile_id', 1) or 1
 
-            # Use explicit album/artist context if available (from artist album downloads)
-            has_explicit_context = track_info and track_info.get('_is_explicit_album_download', False)
-
+            # which album this is and whose it is, the same answer every way in gets
+            spotify_artist_context, spotify_album_context, has_explicit_context = download_contexts(
+                track, track_info, get_database=deps.get_database)
             if has_explicit_context:
-                # Use the real Spotify album/artist data from the UI
-                explicit_album = track_info.get('_explicit_album_context', {})
-                explicit_artist = track_info.get('_explicit_artist_context', {})
-                # Normalize artist context if it's a plain string (e.g. from wishlist spotify_data)
-                if isinstance(explicit_artist, str):
-                    explicit_artist = {'name': explicit_artist}
-
-                spotify_artist_context = {
-                    'id': explicit_artist.get('id', 'explicit_artist'),
-                    'name': explicit_artist.get('name', track.artists[0] if track.artists else 'Unknown'),
-                    'genres': explicit_artist.get('genres', [])
-                }
-                # Handle both image_url formats (direct string or images array)
-                album_image_url = None
-                if explicit_album.get('image_url'):
-                    # Backend API returns image_url as direct string
-                    album_image_url = explicit_album.get('image_url')
-                elif explicit_album.get('images'):
-                    # Fallback: images array format from Spotify API
-                    album_image_url = explicit_album.get('images', [{}])[0].get('url')
-
-                spotify_album_context = {
-                    'id': explicit_album.get('id', 'explicit_album'),
-                    'name': explicit_album.get('name', track.album),
-                    'release_date': explicit_album.get('release_date', ''),
-                    'image_url': album_image_url,
-                    'total_tracks': explicit_album.get('total_tracks', 0),
-                    'total_discs': explicit_album.get('total_discs', 1),
-                    'album_type': explicit_album.get('album_type', 'album'),
-                    'album_type_locked': bool(explicit_album.get('album_type_locked')),
-                    # the release's runtime: $albumtype's store rule (5 tracks, 44 min is an album)
-                    'duration_ms': explicit_album.get('duration_ms') or 0,
-                    'artists': explicit_album.get('artists', [{'name': spotify_artist_context.get('name', '')}]),
-                    # #2068: the album's explicit flag, for $explicit in a folder.
-                    # the batch works it out over every track (_album_explicit)
-                    'explicit': (explicit_album.get('explicit')
-                                 if explicit_album.get('explicit') is not None
-                                 else track_info.get('_album_explicit')),
-                }
                 logger.info(f"[Explicit Context] Using real album data: '{spotify_album_context['name']}' ({spotify_album_context['album_type']}, {spotify_album_context['total_discs']} disc(s))")
-            else:
-                # Fallback to generic context for playlists/wishlists
-                # Extract album metadata from track_info if available (discovery enriches tracks with full album objects)
-                fallback_album = track_info.get('album', {}) if track_info else {}
-                if isinstance(fallback_album, str):
-                    fallback_album = {'name': fallback_album}
-                elif not isinstance(fallback_album, dict):
-                    fallback_album = {}
-                fallback_image_url = None
-                fallback_images = fallback_album.get('images', [])
-                if fallback_album.get('image_url'):
-                    fallback_image_url = fallback_album['image_url']
-                elif fallback_images and isinstance(fallback_images, list) and len(fallback_images) > 0:
-                    fallback_image_url = fallback_images[0].get('url') if isinstance(fallback_images[0], dict) else None
-                spotify_artist_context = {'id': 'from_sync_modal', 'name': track.artists[0] if track.artists else 'Unknown', 'genres': []}
-                # Preserve album-level artists for consistent folder naming. left
-                # empty when the track's album carries none: the source backfill
-                # below fills the album's real credit, and only then does the
-                # track artist stand in (#1385: a soundtrack filed under whichever
-                # singer's song was downloaded)
-                _fallback_album_artists = fallback_album.get('artists', []) or []
-                spotify_album_context = {
-                    'id': fallback_album.get('id', 'from_sync_modal'),
-                    'name': fallback_album.get('name', '') or track.album,
-                    'release_date': fallback_album.get('release_date', ''),
-                    'image_url': fallback_image_url,
-                    # 'album' only after the backfill below, so a search track
-                    # that sent no type gets its album's real one (#1605)
-                    'album_type': fallback_album.get('album_type') or None,
-                    'album_type_locked': bool(fallback_album.get('album_type_locked')),
-                    'duration_ms': fallback_album.get('duration_ms') or 0,
-                    'total_tracks': fallback_album.get('total_tracks', 0),
-                    'total_discs': fallback_album.get('total_discs', 1),
-                    'artists': _fallback_album_artists
-                }
-
-            # #915: parity with Reorganize / manual Enrich. If the album context is lean
-            # (no release_date) and the user's PRIMARY metadata source isn't Spotify, hydrate
-            # it from that source — the same place a reorganize reads — so the download's
-            # $year folder, release_date and album_type match instead of dropping the year /
-            # defaulting to YYYY-01-01 and forcing a manual reorganize afterwards.
-            try:
-                from core.downloads.track_metadata_backfill import backfill_album_context_from_source
-                from core.metadata import registry as _meta_registry
-                from core.metadata.album_tracks import get_album_for_source as _get_album_for_source
-                backfill_album_context_from_source(
-                    spotify_album_context, _meta_registry.get_primary_source(), _get_album_for_source,
-                    album_source=(track_info or {}).get('source') or (track_info or {}).get('_source'),
-                )
-            except Exception as _bf_err:  # noqa: BLE001 — never let backfill break a download
-                logger.debug("[Context] primary-source album backfill skipped: %s", _bf_err)
-            if not spotify_album_context.get('album_type'):
-                spotify_album_context['_album_type_known'] = False
-                spotify_album_context['album_type'] = 'album'
-            if not spotify_album_context.get('artists'):
-                # a wishlist album with no credit falls back to ONE singer for
-                # the whole album, so a failed lookup still keeps one folder (#1616)
-                _fb_album_artist = (track_info or {}).get('_fallback_album_artist') or (
-                    track.artists[0] if track.artists else '')
-                if _fb_album_artist:
-                    spotify_album_context['artists'] = [{'name': _fb_album_artist}]
 
             download_payload = candidate.__dict__
 
@@ -1253,6 +1157,9 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                                     'quality': getattr(candidate, 'quality', '') or '',
                                     'bitrate': getattr(candidate, 'bitrate', None),
                                     'size': getattr(candidate, 'size', None),
+                                    # the file's own names: a give-up blocks it by them
+                                    'artist': getattr(candidate, 'artist', None),
+                                    'title': getattr(candidate, 'title', None),
                                     'confidence': round(float(getattr(candidate, 'confidence', 0) or 0), 2),
                                     'queue_length': getattr(candidate, 'queue_length', None),
                                     'free_upload_slots': getattr(candidate, 'free_upload_slots', None),
@@ -1285,6 +1192,10 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                     return False
 
                 logger.info(f"[Modal Worker] Download started successfully for '{filename}'. Download ID: {download_id}")
+                with tasks_lock:
+                    # another source had a better copy after all
+                    if task_id in download_tasks:
+                        download_tasks[task_id].pop('upgrade_settled', None)
                 return True  # Success!
             else:
                 from core.acquisition.manual_grab import fail_prepared_correlated_grab
@@ -1340,6 +1251,11 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                 _conn.close()
             logger.info("[Modal Worker] Upgrade for '%s' found nothing better: %d wishlist row(s) "
                         "step aside until its next turn", track.name, removed)
+            # the end of the batch puts failed songs back on the Wishlist, and
+            # undid this a few minutes later (#2957)
+            with tasks_lock:
+                if task_id in download_tasks:
+                    download_tasks[task_id]['upgrade_settled'] = True
         except Exception as e:  # noqa: BLE001 - the next run asks again, as before
             logger.debug("upgrade attempt settle failed: %s", e)
     return False

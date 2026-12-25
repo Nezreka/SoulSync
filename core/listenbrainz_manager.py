@@ -23,6 +23,20 @@ RADIO_SOURCE_NAMES = {'lastfm': 'Last.fm', 'deezer': 'Deezer'}
 def radio_playlist_title(seed_track: str, seed_artist: str, source: str = 'lastfm') -> str:
     return f"{RADIO_SOURCE_NAMES.get(source, 'Last.fm')} Radio: {seed_track} by {seed_artist}"
 
+
+def _recording_mbid(track: Dict) -> Optional[str]:
+    for identifier in track.get('identifier', []):
+        if 'musicbrainz.org/recording/' in identifier:
+            return identifier.split('/')[-1]
+    return None
+
+
+def _song_key(recording_mbid: Optional[str], title: str, artist: str):
+    """what makes two playlist rows the same song: the recording, or the
+    name when listenbrainz doesn't know the recording"""
+    return recording_mbid or (title, artist)
+
+
 class ListenBrainzManager:
     """Manages caching of ListenBrainz data in local database"""
 
@@ -34,7 +48,7 @@ class ListenBrainzManager:
 
     def _ensure_tables(self):
         """Ensure ListenBrainz tables exist in the database"""
-        conn = sqlite3.connect(self.db_path)
+        conn = self._get_db_connection()
         cursor = conn.cursor()
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS listenbrainz_playlists (
@@ -72,13 +86,21 @@ class ListenBrainzManager:
         # title (this week's and "last week's" exploration, #2291)
         cursor.execute("PRAGMA table_info(listenbrainz_playlists)")
         if "source_created" not in {r[1] for r in cursor.fetchall()}:
-            cursor.execute("ALTER TABLE listenbrainz_playlists ADD COLUMN source_created TEXT")
+            try:
+                cursor.execute("ALTER TABLE listenbrainz_playlists ADD COLUMN source_created TEXT")
+            except sqlite3.OperationalError as e:
+                # discover asks for several shelves at once: another request
+                # added it between the look and here
+                if "duplicate column" not in str(e).lower():
+                    conn.close()
+                    raise
         conn.commit()
         conn.close()
 
     def _get_db_connection(self):
-        """Get database connection"""
-        return sqlite3.connect(self.db_path)
+        """Get database connection. It waits for the write lock as long as the
+        rest of the app does, sqlite3's own default is 5 s"""
+        return sqlite3.connect(self.db_path, timeout=30.0)
 
     def update_all_playlists(self) -> Dict:
         """
@@ -265,9 +287,13 @@ class ListenBrainzManager:
         if not tracks:
             logger.debug(f"Fetching full details for playlist '{title}'...")
             full_playlist = self.client.get_playlist_details(playlist_mbid)
-            if full_playlist:
-                playlist = full_playlist.get('playlist', full_playlist)
-                tracks = playlist.get('track', [])
+            if not full_playlist:
+                # a failed fetch, not an empty playlist: keep the songs we have
+                # (one we don't have yet is picked up by the next update)
+                logger.warning(f"No details for playlist '{title}', keeping what is cached")
+                return "skipped"
+            playlist = full_playlist.get('playlist', full_playlist)
+            tracks = playlist.get('track', [])
 
         track_count = len(tracks)
 
@@ -287,8 +313,16 @@ class ListenBrainzManager:
         if existing:
             db_id, db_track_count, last_updated = existing
 
-            # Skip if track count hasn't changed (playlist content likely the same)
-            if db_track_count == track_count:
+            # skip when it holds the same songs in the same order. the count
+            # alone missed one song swapped for another
+            cursor.execute("""
+                SELECT recording_mbid, track_name, artist_name FROM listenbrainz_tracks
+                WHERE playlist_id = ? ORDER BY position
+            """, (db_id,))
+            cached = [_song_key(*row) for row in cursor.fetchall()]
+            incoming = [_song_key(_recording_mbid(t), t.get('title', 'Unknown Track'),
+                                  t.get('creator', 'Unknown Artist')) for t in tracks]
+            if db_track_count == track_count and cached == incoming:
                 logger.debug(f"Playlist '{title}' unchanged, skipping")
                 # Even on the skip path, make sure the rolling-series
                 # mirror placeholder exists — otherwise users whose LB
@@ -300,61 +334,91 @@ class ListenBrainzManager:
                 return "skipped"
 
             logger.info(f"Playlist '{title}' changed ({db_track_count} → {track_count} tracks), updating...")
-
-            # Delete old tracks
-            cursor.execute("DELETE FROM listenbrainz_tracks WHERE playlist_id = ?", (db_id,))
-
-            # Update playlist metadata
-            cursor.execute("""
-                UPDATE listenbrainz_playlists
-                SET title = ?, creator = ?, track_count = ?, source_created = ?,
-                    last_updated = CURRENT_TIMESTAMP
-                WHERE id = ?
-            """, (title, creator, track_count, _source_created(playlist), db_id))
-
-            playlist_id = db_id
-            result_type = "updated"
-
         else:
             logger.info(f"New playlist '{title}', adding to database...")
-
-            # Insert new playlist
-            cursor.execute("""
-                INSERT INTO listenbrainz_playlists
-                (playlist_mbid, title, creator, playlist_type, track_count, annotation_data, profile_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (
-                playlist_mbid,
-                title,
-                creator,
-                playlist_type,
-                track_count,
-                json.dumps(playlist.get('annotation', {})),
-                self.profile_id
-            ))
-            cursor.execute("UPDATE listenbrainz_playlists SET source_created = ? WHERE id = ?",
-                           (_source_created(playlist), cursor.lastrowid))
-
-            playlist_id = cursor.lastrowid
-            result_type = "new"
-
-        # Fetch and cache tracks with cover art
-        if tracks:
-            self._cache_tracks(playlist_id, playlist_mbid, tracks, cursor)
-
-        # Ensure a rolling-series mirror row exists for known LB series
-        # (Daily Jams / Weekly Jams / Weekly Exploration / Top Discoveries / Top
-        # Missed Recordings). The Auto-Sync sidebar then surfaces the
-        # rolling entry as schedulable even before the user has
-        # explicitly discovered any per-period card — first scheduled
-        # refresh fills tracks via the LB adapter's synthetic-id
-        # resolution.
-        self._ensure_rolling_series_mirror(cursor, title)
-
-        conn.commit()
         conn.close()
 
-        return result_type
+        # the covers come from the network, up to 3 s each. they are fetched
+        # before the first write: from there on nobody else can write to the
+        # music database, and that used to last until the last cover was in
+        rows = self._track_rows(tracks) if tracks else []
+        return self._store_playlist(playlist, playlist_mbid, playlist_type, title, creator, rows)
+
+    def _store_playlist(self, playlist: Dict, playlist_mbid: str, playlist_type: str,
+                        title: str, creator: str, rows: List[Dict]) -> str:
+        """Write a playlist and its tracks in one short transaction. Returns
+        'updated' or 'new'."""
+        conn = self._get_db_connection()
+        try:
+            cursor = conn.cursor()
+            # the lock first, then the look: two shelves can ask for the same new
+            # playlist at once, and the second one updates what the first stored
+            cursor.execute("BEGIN IMMEDIATE")
+            cursor.execute("""
+                SELECT id FROM listenbrainz_playlists
+                WHERE playlist_mbid = ? AND profile_id = ?
+            """, (playlist_mbid, self.profile_id))
+            existing = cursor.fetchone()
+
+            if existing:
+                playlist_id = existing[0]
+                cursor.execute("DELETE FROM listenbrainz_tracks WHERE playlist_id = ?", (playlist_id,))
+                cursor.execute("""
+                    UPDATE listenbrainz_playlists
+                    SET title = ?, creator = ?, track_count = ?, source_created = ?,
+                        last_updated = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                """, (title, creator, len(rows), _source_created(playlist), playlist_id))
+                result_type = "updated"
+            else:
+                cursor.execute("""
+                    INSERT INTO listenbrainz_playlists
+                    (playlist_mbid, title, creator, playlist_type, track_count, annotation_data, profile_id,
+                     source_created)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    playlist_mbid,
+                    title,
+                    creator,
+                    playlist_type,
+                    len(rows),
+                    json.dumps(playlist.get('annotation', {})),
+                    self.profile_id,
+                    _source_created(playlist),
+                ))
+                playlist_id = cursor.lastrowid
+                result_type = "new"
+
+            cursor.executemany("""
+                INSERT INTO listenbrainz_tracks
+                (playlist_id, position, track_name, artist_name, album_name,
+                 duration_ms, recording_mbid, release_mbid, album_cover_url, additional_metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [(
+                playlist_id,
+                row['position'],
+                row['track_name'],
+                row['artist_name'],
+                row['album_name'],
+                row['duration_ms'],
+                row['recording_mbid'],
+                row['release_mbid'],
+                row['album_cover_url'],
+                row['additional_metadata'],
+            ) for row in rows])
+
+            # Ensure a rolling-series mirror row exists for known LB series
+            # (Daily Jams / Weekly Jams / Weekly Exploration / Top Discoveries / Top
+            # Missed Recordings). The Auto-Sync sidebar then surfaces the
+            # rolling entry as schedulable even before the user has
+            # explicitly discovered any per-period card — first scheduled
+            # refresh fills tracks via the LB adapter's synthetic-id
+            # resolution.
+            self._ensure_rolling_series_mirror(cursor, title)
+            conn.commit()
+            return result_type
+        finally:
+            conn.close()
 
     def _ensure_rolling_mirrors_from_cache(self, cursor):
         """Walk every cached LB playlist row + ensure its rolling
@@ -423,22 +487,17 @@ class ListenBrainzManager:
         except Exception as exc:
             logger.debug(f"Rolling-series mirror ensure skipped: {exc}")
 
-    def _cache_tracks(self, playlist_id: int, playlist_mbid: str, tracks: List[Dict], cursor):
+    def _track_rows(self, tracks: List[Dict]) -> List[Dict]:
         """
-        Cache tracks for a playlist, including fetching cover art URLs in parallel
+        A playlist's tracks as they are stored, cover art URLs fetched in
+        parallel. This waits on the network: never with a transaction open.
         """
         logger.info(f"Caching {len(tracks)} tracks with cover art...")
 
         # First pass: extract track data
         track_data_list = []
         for idx, track in enumerate(tracks):
-            # Get recording MBID
-            recording_mbid = None
-            identifiers = track.get('identifier', [])
-            for identifier in identifiers:
-                if 'musicbrainz.org/recording/' in identifier:
-                    recording_mbid = identifier.split('/')[-1]
-                    break
+            recording_mbid = _recording_mbid(track)
 
             # Get extension data
             extension = track.get('extension', {})
@@ -467,25 +526,7 @@ class ListenBrainzManager:
         # Second pass: fetch cover art in parallel
         self._fetch_cover_art_parallel(track_data_list)
 
-        # Third pass: insert into database
-        for track_data in track_data_list:
-            cursor.execute("""
-                INSERT INTO listenbrainz_tracks
-                (playlist_id, position, track_name, artist_name, album_name,
-                 duration_ms, recording_mbid, release_mbid, album_cover_url, additional_metadata)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                playlist_id,
-                track_data['position'],
-                track_data['track_name'],
-                track_data['artist_name'],
-                track_data['album_name'],
-                track_data['duration_ms'],
-                track_data['recording_mbid'],
-                track_data['release_mbid'],
-                track_data['album_cover_url'],
-                track_data['additional_metadata']
-            ))
+        return track_data_list
 
     def _fetch_cover_art_parallel(self, track_data_list: List[Dict]):
         """Fetch cover art URLs in parallel using threading"""

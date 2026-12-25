@@ -626,6 +626,64 @@ async function openDownloadMissingModalForYouTube(virtualPlaylistId, playlistNam
     hideLoadingOverlay();
 }
 
+// ── play it when it's ready ──────────────────────────────────────────────────
+// a song or an album on its way can go into the player as it comes in
+// (playWhenReady in media-player.js): a button in the window while it runs,
+// and the same on a note when the window is closed
+
+function showWhenReadyButton(playlistId, tracks) {
+    const process = activeDownloadProcesses[playlistId];
+    const cancelBtn = document.getElementById(`cancel-all-btn-${playlistId}`);
+    if (!process || !cancelBtn || !tracks.length) return;
+    process.whenReady = {
+        tracks,
+        name: tracks.length === 1 ? tracks[0].name : (process.album?.name || process.playlist.name),
+    };
+    let btn = document.getElementById(`when-ready-btn-${playlistId}`);
+    if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'download-control-btn secondary';
+        btn.id = `when-ready-btn-${playlistId}`;
+        btn.onclick = () => toggleWhenReady(playlistId);
+        cancelBtn.before(btn);
+    }
+    refreshWhenReadyButton(playlistId);
+}
+
+// the wording follows the player, and it goes when the download is over
+function refreshWhenReadyButton(playlistId) {
+    const btn = document.getElementById(`when-ready-btn-${playlistId}`);
+    if (!btn) return;
+    const process = activeDownloadProcesses[playlistId];
+    btn.style.display = process?.status === 'running' ? 'inline-block' : 'none';
+    btn.textContent = whenReadyLabel(process?.batchId);
+    btn.setAttribute('aria-pressed', String(isWaitingToPlay(process?.batchId)));
+}
+
+function toggleWhenReady(playlistId) {
+    const process = activeDownloadProcesses[playlistId];
+    if (!process?.batchId || !process.whenReady) return;
+    if (isWaitingToPlay(process.batchId)) cancelPlayWhenReady(process.batchId);
+    else playWhenReady(process.batchId, process.whenReady.tracks, process.whenReady.name);
+    refreshWhenReadyButton(playlistId);
+}
+
+// once: closing the window again doesn't ask again
+function offerWhenReady(playlistId) {
+    const process = activeDownloadProcesses[playlistId];
+    if (!process.whenReady || process.whenReady.offered || isWaitingToPlay(process.batchId)) return;
+    process.whenReady.offered = true;
+    const { tracks, name } = process.whenReady;
+    showToast(`Downloading ${name}`, 'info', null, {
+        journal: false,
+        action: {
+            label: whenReadyLabel(process.batchId),
+            run: () => playWhenReady(process.batchId, tracks, name),
+        },
+    });
+}
+
 async function closeDownloadMissingModal(playlistId) {
     const process = activeDownloadProcesses[playlistId];
     if (!process) {
@@ -640,6 +698,7 @@ async function closeDownloadMissingModal(playlistId) {
     // If the process is running, just hide the modal.
     // If it's idle, complete, or cancelled, perform a full cleanup.
     if (process.status === 'running') {
+        offerWhenReady(playlistId);
         console.log(`Hiding active download modal for playlist ${playlistId}.`);
         process.modalElement.style.display = 'none';
 
@@ -2048,6 +2107,7 @@ async function startMissingTracksProcess(playlistId) {
         }
 
         startModalDownloadPolling(playlistId);
+        if (_isAlbumContext || _isSearchTrack) showWhenReadyButton(playlistId, selectedTracks);
     } catch (error) {
         showToast(`Failed to start process: ${error.message}`, 'error');
         process.status = 'cancelled';
@@ -3062,6 +3122,8 @@ function processModalStatusUpdate(playlistId, data) {
     // This function contains ALL the existing polling logic from startModalDownloadPolling
     // Extracted so it can be called from both individual and batched polling
     const process = activeDownloadProcesses[playlistId];
+    // once this update is through, whatever way it ends
+    queueMicrotask(() => refreshWhenReadyButton(playlistId));
     if (!process) {
         console.debug(`⚠️ [Status Update] No process found for ${playlistId}, skipping update`);
         return;
@@ -3285,6 +3347,8 @@ function processModalStatusUpdate(playlistId, data) {
                             statusText += ' <span class="verif-badge verif-ok" title="AcoustID verified: audio fingerprint matches the expected track.">✔</span>';
                         } else if (task.verification_status === 'human_verified') {
                             statusText += ' <span class="verif-badge verif-human" title="Human verified: you confirmed this file is the right track.">🛡✔</span>';
+                        } else if (task.verification_status === 'id_matched') {
+                            statusText += ' <span class="verif-badge verif-human" title="Matched by ID: AcoustID has no entry for this song, and its MusicBrainz ID and length match.">✔</span>';
                         }
                         completedCount++;
                         break;
@@ -4920,7 +4984,7 @@ function _taskCount(value, fallback = 0) {
     return Number.isFinite(n) ? n : fallback;
 }
 
-function _taskCardHTML(title, pct, line, cls = '', actionHTML = '') {
+function _taskCardHTML(title, pct, line, cls = '', actionHTML = '', note = '') {
     const safePct = _taskHasPct(pct) ? _taskClampPct(pct) : 0;
     return `
         <div class="${_taskCardClass(cls, pct)}">
@@ -4930,6 +4994,7 @@ function _taskCardHTML(title, pct, line, cls = '', actionHTML = '') {
             </div>
             <div class="notif-active-bar"><div class="notif-active-fill" ${_taskFillStyle(pct, safePct)}></div></div>
             <div class="notif-active-sub">${line}${actionHTML}</div>
+            ${note ? `<div class="notif-active-note">${_escToast(note)}</div>` : ''}
         </div>`;
 }
 
@@ -5650,6 +5715,10 @@ function _patchOverlayActive() {
 // ("Fetching full discography...") is said once, not kept (#2191)
 // opts.action = { label, page } or { label, run } gives the note one thing to
 // do, on the toast and in the panel
+// opts.duration is how long it stands, opts.onClose runs once when it leaves
+// (its clock, a click, a fourth toast): src/platform/undo.ts. such a toast is
+// never dropped as a repeat, somebody waits for it to close
+// true when it is on screen
 const _TOAST_MAX = 3;                       // more than this and the bell counts, the screen does not fill
 const _TOAST_MS = { success: 3800, info: 3800, warning: 6000, error: 8000 };
 
@@ -5657,8 +5726,18 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     const toastKey = `${type}:${message}`;
     const now = Date.now();
 
-    // Deduplication — suppress identical toasts within 5 seconds
-    if (_recentToastKeys.has(toastKey) && now - _recentToastKeys.get(toastKey) < 5000) return;
+    // Deduplication — suppress identical toasts within 5 seconds. one somebody
+    // waits for (onClose) always stands. one with a button is about something
+    // new (its Undo undoes this edit, not the last one), so it takes the
+    // standing one's place instead
+    const onClose = opts && typeof opts.onClose === 'function' ? opts.onClose : null;
+    const again = _recentToastKeys.has(toastKey) && now - _recentToastKeys.get(toastKey) < 5000;
+    if (again && !onClose) {
+        if (!(opts && opts.action && opts.action.label)) return false;
+        document.querySelectorAll('#toast-container .toast-compact').forEach((el) => {
+            if (el.dataset.key === toastKey) _dismissToast(el);
+        });
+    }
     _recentToastKeys.set(toastKey, now);
     for (const [k, t] of _recentToastKeys) { if (now - t > 10000) _recentToastKeys.delete(k); }
 
@@ -5678,7 +5757,7 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     }
 
     const container = document.getElementById('toast-container');
-    if (!container) return;
+    if (!container) return false;
 
     // up to three stand, newest nearest the bell. a fourth takes the oldest's
     // place: the count on the bell is what says there were more
@@ -5688,6 +5767,7 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     const kind = _notifIcons[type] ? type : 'info';
     const toast = document.createElement('div');
     toast.className = `toast-compact toast-${kind}`;
+    toast.dataset.key = toastKey;
     toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
     toast.innerHTML = `<span class="toast-compact-icon">${_notifIcons[kind]}</span>`
         + `<span class="toast-compact-msg">${_notifMessageHTML(message)}</span>`;
@@ -5704,7 +5784,7 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
     else if (helpSection) addButton('Learn more', () => { if (typeof navigateToDocsSection === 'function') navigateToDocsSection(helpSection); });
 
     // the line along the bottom is the time left. it stops while you point at it
-    const life = (_TOAST_MS[kind] || 3800) + (helpSection || action ? 1500 : 0);
+    const life = (opts && opts.duration) || (_TOAST_MS[kind] || 3800) + (helpSection || action ? 1500 : 0);
     const timer = document.createElement('span');
     timer.className = 'toast-compact-timer';
     timer.style.animationDuration = life + 'ms';
@@ -5718,16 +5798,19 @@ function showToast(message, type = 'success', helpSection = null, opts = null) {
         toast._fallback = setTimeout(() => _dismissToast(toast), life);
     });
     toast.onclick = () => _dismissToast(toast);
+    toast._onClose = onClose;
 
     container.appendChild(toast);
     requestAnimationFrame(() => toast.classList.add('toast-enter'));
     _notifState.currentToast = toast;
+    return true;
 }
 
 function _dismissToast(toast) {
     if (!toast || toast.classList.contains('toast-exit')) return;
     clearTimeout(toast._fallback);
     toast.classList.add('toast-exit');
+    if (toast._onClose) toast._onClose();
     setTimeout(() => { toast.remove(); }, 260);
     if (_notifState.currentToast === toast) _notifState.currentToast = null;
 }
@@ -5759,8 +5842,10 @@ function _escToast(s) { const d = document.createElement('div'); d.textContent =
 function _updateNotifBadge() {
     const badge = document.getElementById('notif-bell-badge');
     if (badge) {
-        badge.textContent = _notifState.unreadCount > 99 ? '99+' : _notifState.unreadCount;
-        badge.style.display = _notifState.unreadCount > 0 ? '' : 'none';
+        const n = _notifState.unreadCount;
+        // a failed upgrade marks the bell for as long as it stands
+        badge.textContent = n > 99 ? '99+' : n || '!';
+        badge.style.display = n > 0 || _upgradeFailed() ? '' : 'none';
     }
 }
 
@@ -5941,8 +6026,9 @@ function toggleNotifPanel() {
 // a member's own, an admin's every one. the bell glows while any runs, counts
 // them on its Activity button, and pins a card for the ones it has no card of
 // its own for (indexing a games collection, syncing catalogs, the backup
-// download, the library upgrade). the button and "See all" open the Activity
-// drawer (src/features/activity), which shows them all with their history.
+// download, the library upgrade and the work it leaves for later). the button
+// and "See all" open the Activity drawer (src/features/activity), which shows
+// them all with their history.
 // a page load reads the list once, so a job started before a refresh lights
 // the bell again; the server's 'jobs:changed' nudge (core.js) reads it again.
 // only what goes on by itself (running, queued, cancelling) lights the bell and
@@ -5974,6 +6060,34 @@ function _activitySaw(payload) {
     if (btn) { btn.title = _activityButtonTitle(); btn.setAttribute('aria-label', _activityButtonTitle()); }
     _updateOverlayBell();
     _patchOverlayActive();
+    _sayUpgradeFailed();
+}
+
+// downloads, sync and automations wait for the library upgrade: a failed one
+// is said once, and the bell keeps a mark until it runs again
+let _upgradeFailureSaid = false;
+
+function _upgradeFailed() {
+    return (_activityJobs.jobs || []).some(j => j.source === 'library-upgrade' && j.state === 'interrupted');
+}
+
+function _sayUpgradeFailed() {
+    if (!_notifState.panelOpen) _updateNotifBadge();
+    if (!_upgradeFailed() || _upgradeFailureSaid) return;
+    _upgradeFailureSaid = true;
+    showToast('The library upgrade failed. Downloads, sync and automations wait for it.', 'error', null,
+        { history: false, action: { label: 'See why', run: () => { if (!_notifState.panelOpen) _openNotifPanel(); } } });
+}
+
+function _retryLibraryUpgrade(btn) {
+    btn.disabled = true;
+    btn.textContent = 'Retrying…';
+    const refused = d => showToast((d && d.error) || "Couldn't start the upgrade again", 'error');
+    fetch('/api/library/v2/import', { method: 'POST' })
+        .then(r => r.json().catch(() => null))
+        .then(d => { if (!d || !d.success) refused(d); })
+        .catch(() => refused())
+        .finally(_seedActivityJobs);
 }
 
 // several nudges in a row (a job's start, its first checkpoint) read once
@@ -6001,6 +6115,7 @@ function _activityRan(seconds) {
 function _activityCardHTML(j, waiting) {
     const p = j.progress;
     const pct = p && p.total ? (Number(p.done) / Number(p.total)) * 100 : null;
+    if (j.source === 'library-upgrade') return _upgradeCardHTML(j, waiting, pct);
     const bits = [waiting ? (j.state === 'interrupted' ? 'Stopped by a restart' : 'Paused') : j.phase, j.scope]
         .filter(Boolean).map(_escToast);
     if (p && p.total && p.unit !== 'bytes' && p.unit !== '%') {
@@ -6011,6 +6126,23 @@ function _activityCardHTML(j, waiting) {
     const line = `<span class="notif-active-line">${bits.join(' · ') || _escToast(j.type)}</span>`;
     return _taskCardHTML(j.title || j.type, pct, line, waiting ? 'done' : '',
         `<button type="button" class="notif-active-link" onclick="_openJobsActivity()">${waiting ? 'Resume in Activity' : 'Open Activity'}</button>`);
+}
+
+// the library upgrade and the work behind it: what it means for you has a
+// line of its own, and a failed one starts again right here
+function _upgradeCardHTML(j, failed, pct) {
+    const p = j.progress;
+    const said = failed ? j.error
+        : [j.phase, p && p.total ? `${Number(p.done).toLocaleString()} of ${Number(p.total).toLocaleString()}` : ''].filter(Boolean).join(' · ');
+    const line = `<span class="notif-active-line" title="${_escAttr(said || '')}">${_escToast(said || '')}</span>`;
+    if (!failed) {
+        return _taskCardHTML(j.title, pct, line, '',
+            '<button type="button" class="notif-active-link" onclick="_openJobsActivity()">Open Activity</button>', j.summary);
+    }
+    const admin = _notifViewerIsAdmin();
+    return _taskCardHTML(j.title, pct, line, 'error',
+        admin ? '<button type="button" class="notif-active-link" onclick="_retryLibraryUpgrade(this)">Retry now</button>' : '',
+        admin ? j.phase : `${j.phase} Ask an admin to retry it.`);
 }
 
 // the running jobs the bell has no card of its own for

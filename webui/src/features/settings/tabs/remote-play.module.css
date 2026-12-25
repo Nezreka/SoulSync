@@ -1,0 +1,348 @@
+/* remote play in Settings: the card, its pairing form and the "who can play" dialog */
+.card,
+.dialog {
+  display: grid;
+  gap: 16px;
+  color: var(--text-1);
+  font-size: 13.5px;
+}
+.card {
+  padding: 14px 16px 18px;
+}
+.card :is(p, h3, ol, ul),
+.dialog :is(p, h3, ol, ul) {
+  margin: 0;
+}
+.hint {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.error {
+  padding: 10px 14px;
+  border: 1px solid rgba(var(--danger-rgb), 0.45);
+  border-radius: var(--radius-lg);
+  background: rgba(var(--danger-rgb), 0.12);
+}
+.card button,
+.dialog button,
+.done {
+  padding: 8px 14px;
+  background: var(--elev-a06);
+  color: var(--text-1);
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.card button:hover,
+.dialog button:hover,
+.done:hover {
+  border-color: var(--line-a25);
+}
+.card button:disabled,
+.dialog button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.card button.primary,
+.dialog button.primary {
+  background: rgba(var(--accent-rgb), 0.85);
+  border-color: transparent;
+}
+.dialog button.danger,
+.card button.danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.card :is(button, input, select, summary):focus-visible,
+.dialog :is(button, input, select):focus-visible,
+.done:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+.card :is(input:not([type='checkbox']), select),
+.dialog :is(input:not([type='checkbox']), select) {
+  min-width: 0;
+  padding: 9px 12px;
+  background: var(--well-a28);
+  color: var(--text-1);
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-control);
+  font: inherit;
+}
+.dialog option,
+.card option {
+  background: var(--bg-raised);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* the paired consoles and PCs */
+.hosts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 14px;
+}
+.host {
+  display: grid;
+  align-content: start;
+  overflow: hidden;
+  background: var(--elev-a03);
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+}
+.hostWide {
+  grid-column: 1 / -1;
+}
+.hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 118px;
+  padding: 14px 18px;
+  overflow: hidden;
+  color: var(--text-bright);
+  background:
+    radial-gradient(circle at 85% 40%, rgba(var(--brand-rgb), 0.55), transparent 62%),
+    linear-gradient(120deg, rgba(var(--brand-rgb), 0.2), transparent 80%);
+}
+.hero img,
+.hero svg {
+  flex: 0 0 auto;
+  width: 128px;
+  height: 92px;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 14px rgba(var(--black-rgb, 0, 0, 0), 0.5));
+}
+.hero strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+}
+.hero small {
+  color: var(--fg-a78);
+  font-size: 12px;
+}
+.hostBody {
+  display: grid;
+  gap: 12px;
+  padding: 14px 18px 16px;
+}
+.cog {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.cog svg {
+  width: 15px;
+  height: 15px;
+}
+.spacer {
+  flex: 1;
+}
+
+/* found on the network, one line each */
+.found {
+  display: grid;
+  overflow: hidden;
+  list-style: none;
+  padding: 0;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-lg);
+}
+.found li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+}
+.found li + li {
+  border-top: 1px solid var(--line-a08);
+}
+.found span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 26px 20px;
+  text-align: center;
+  border: 1px dashed var(--line-a18);
+  border-radius: var(--radius-card);
+}
+.byHand summary {
+  color: var(--text-secondary);
+  font-weight: 700;
+  cursor: pointer;
+}
+.devices {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.devices strong {
+  display: block;
+  margin-bottom: 2px;
+}
+
+/* pairing */
+.pair {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  background: var(--elev-a03);
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-lg);
+}
+.pair ol {
+  display: grid;
+  gap: 5px;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+.pair a {
+  color: rgb(var(--accent-rgb));
+}
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.fields label {
+  display: grid;
+  flex: 1 1 150px;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.card input.pin,
+.dialog input.pin {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.22em;
+}
+
+/* who can play */
+.people {
+  display: grid;
+  overflow: hidden;
+  list-style: none;
+  padding: 0;
+  background: var(--elev-a03);
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+}
+.people li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 14px;
+}
+.people li + li {
+  border-top: 1px solid var(--line-a08);
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  background: var(--avatar, var(--elev-a12));
+  border-radius: var(--radius-circle);
+  font-weight: 800;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.personName {
+  flex: 1;
+  min-width: 90px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.as {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+.tag {
+  padding: 4px 10px;
+  color: var(--text-secondary);
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+}
+.switch {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  margin: 0;
+  appearance: none;
+  background: var(--elev-a12);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+.switch::after {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  background: var(--text-bright);
+  border-radius: var(--radius-circle);
+  content: '';
+  transition: transform 140ms ease;
+}
+.switch:checked {
+  background: rgb(var(--accent-rgb));
+}
+.switch:checked::after {
+  transform: translateX(18px);
+}
+.accounts {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.accounts > :is(ul, form, p) {
+  width: 100%;
+}
+.accounts h3 {
+  font-size: 15px;
+}
+.dialog input.rename {
+  flex: 1;
+  background: transparent;
+  border-color: transparent;
+  font-weight: 700;
+}
+.dialog input.rename:is(:hover, :focus) {
+  border-color: var(--line-a18);
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch::after {
+    transition: none;
+  }
+}

@@ -294,6 +294,10 @@ ENV SOULSYNC_COMMIT_SHA=${COMMIT_SHA}
 COPY --chown=soulsync:soulsync . .
 COPY --chown=soulsync:soulsync --from=webui-builder /app/webui/static/dist /app/webui/static/dist
 COPY --chown=soulsync:soulsync --from=roku-city-pack /pack /app/webui/static/screensaver/roku
+# /app/scripts is the user scripts volume: one made by an older image hides
+# the scripts this one ships. the screensaver pack's own scripts (the app
+# fingerprints them) get a copy outside it (#2890, core/screensaver/roku_pack.py)
+COPY --chown=soulsync:soulsync scripts/screensaver_pack/ /app/share/screensaver_pack/
 
 # .br and .gz copies of every web UI text file (js, css, svg, json...), at max
 # compression: the server sends them to browsers that take them, so the first

@@ -338,11 +338,12 @@ def _repoint(conn, old: str, new: str, track_id: Optional[int]) -> int:
 
 
 def _move_file(src: str, dst: str) -> None:
-    from core.library import own_writes
+    from core.library import own_writes, server_look
     own_writes.note(src, dst)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.move(src, dst)
     own_writes.note(src, dst)
+    server_look.moved(dst, src)
 
 
 def put_back(db, src: str, dst: str, *, track_id: Optional[int], roots: List[Root],
@@ -383,15 +384,20 @@ def _tidy_after(moved_dirs: Dict[str, set]) -> None:
 
 
 def undo_batch(db, batch_id: str, *, config_manager: Any = None,
-               progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, Any]:
+               progress: Optional[Callable[[int, int], None]] = None,
+               say: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
     """put a run's moves back, newest first. a move whose file went
-    somewhere else since, or whose old place is taken, stays and says why"""
+    somewhere else since, or whose old place is taken, stays and says why.
+    ``say`` is told what it waits for before the first one"""
     roots = library_roots(config_manager)
     with closing(db._get_connection()) as conn:
         ensure_schema(conn)
         rows = conn.execute(
             "SELECT id, track_id, src, dst, sidecars_json FROM repair_file_moves"
             " WHERE batch_id=? AND undone_at IS NULL ORDER BY id DESC", (batch_id,)).fetchall()
+    # #2978: tags written since the move reach Navidrome before the files go back
+    from core.library import server_look
+    server_look.before_move([row[3] for row in rows], say=say)
     done = 0
     kept: List[Dict[str, str]] = []
     dirs: Dict[str, set] = {}
@@ -523,7 +529,8 @@ def _past_state(src: str, dst: str, src_root: Optional[Root]) -> str:
 
 def restore_past_moves(db, config_manager: Any = None, *, from_roots: Optional[Iterable[str]] = None,
                        progress: Optional[Callable[[int, int], None]] = None,
-                       should_stop: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
+                       should_stop: Optional[Callable[[], bool]] = None,
+                       say: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
     """move the restorable ones back, each checked again here. journaled as
     one ``restore`` batch, so this can be undone too"""
     roots = library_roots(config_manager)
@@ -553,6 +560,8 @@ def restore_past_moves(db, config_manager: Any = None, *, from_roots: Optional[I
         if wanted is not None and src_root.key not in wanted:
             continue
         todo.append((finding_id, details, src, dst, src_root, dst_root))
+    from core.library import server_look
+    server_look.before_move([item[3] for item in todo], say=say, stop=should_stop)
     batch = f"restore-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     restored, skipped = 0, 0
     dirs: Dict[str, set] = {}

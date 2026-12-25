@@ -25,6 +25,7 @@ import { useCallback, useState } from 'react';
 
 import { fetchSinCharts, openSinChart, type SinChart } from '@/features/metasync/charts';
 import { SinChartCard } from '@/features/metasync/sin-chart-card';
+import { useTranslation } from '@/i18n';
 import { thumb } from '@/platform/artwork-thumb';
 import { getShellBridge } from '@/platform/shell/bridge';
 
@@ -75,6 +76,7 @@ function RailCard({
   onArtistClick,
   actions,
 }: RailCardProps) {
+  const { t } = useTranslation();
   // Fallback ladder, one rung per failure: cover -> the artist's art -> ♫.
   // History thumb URLs can be stale or media-server-authed and die in the
   // browser even when they exist, so the second image matters as much as the
@@ -106,7 +108,10 @@ function RailCard({
       <div className="ya-card-gradient" />
       {owned && (
         <div className="ya-card-badges">
-          <div className="discover-album-badge owned" title="In your library">
+          <div
+            className="discover-album-badge owned"
+            title={t('dashboard.content.owned', { defaultValue: 'In your library' })}
+          >
             ✓
           </div>
         </div>
@@ -119,7 +124,10 @@ function RailCard({
           <button
             type="button"
             className="ya-card-sub ya-card-sub--link"
-            title={`Open ${sub}`}
+            title={t('dashboard.rail.openArtistLabel', {
+              defaultValue: 'Open {{artist}}',
+              artist: sub,
+            })}
             onClick={(event) => {
               // The card's own onOpen plays/opens the ALBUM — the artist
               // line must not trigger both.
@@ -145,6 +153,7 @@ const CONTENT_REFRESH_MS = 120_000;
 type BandTab = 'recent' | 'fresh' | 'charts';
 
 export function ContentBand() {
+  const { t } = useTranslation();
   const [albums, setAlbums] = useState<RecentlyAddedAlbum[]>([]);
   const [releases, setReleases] = useState<FreshRelease[]>([]);
   const [charts, setCharts] = useState<SinChart[]>([]);
@@ -187,18 +196,30 @@ export function ContentBand() {
   // floating beside a small subtitle.
   const feedTitle =
     active === 'recent'
-      ? 'Recently Added'
+      ? t('dashboard.content.tabRecent', { defaultValue: 'Recently Added' })
       : active === 'fresh'
-        ? 'Fresh Releases'
-        : 'SoulSync Charts';
+        ? t('dashboard.content.tabFresh', { defaultValue: 'Fresh Releases' })
+        : t('dashboard.content.tabCharts', { defaultValue: 'SoulSync Charts' });
   const feedCount =
     active === 'recent' ? albums.length : active === 'fresh' ? releases.length : charts.length;
   const feedCountLabel =
     active === 'recent'
-      ? `${feedCount} new`
+      ? t('dashboard.content.countNew', {
+          count: feedCount,
+          defaultValue_one: '{{count}} new',
+          defaultValue_other: '{{count}} new',
+        })
       : active === 'fresh'
-        ? `${feedCount} release${feedCount === 1 ? '' : 's'}`
-        : `${feedCount} chart${feedCount === 1 ? '' : 's'}`;
+        ? t('dashboard.content.countReleases', {
+            count: feedCount,
+            defaultValue_one: '{{count}} release',
+            defaultValue_other: '{{count}} releases',
+          })
+        : t('dashboard.content.countCharts', {
+            count: feedCount,
+            defaultValue_one: '{{count}} chart',
+            defaultValue_other: '{{count}} charts',
+          });
 
   return (
     <article className="dash-card dash-card--rail">
@@ -210,15 +231,28 @@ export function ContentBand() {
           </h2>
           <span className="dash-rail-subtitle">
             {active === 'recent'
-              ? 'the latest albums to land in your library'
+              ? t('dashboard.content.subRecent', {
+                  defaultValue: 'the latest albums to land in your library',
+                })
               : active === 'charts'
-                ? 'what the SoulSync network is collecting this week — open one to sync or download'
+                ? t('dashboard.content.subCharts', {
+                    defaultValue:
+                      'what the SoulSync network is collecting this week — open one to sync or download',
+                  })
                 : fromDiscover
-                  ? 'new music picked for you — follow artists to tune this'
-                  : 'new music from artists you watch'}
+                  ? t('dashboard.content.subFreshDiscover', {
+                      defaultValue: 'new music picked for you — follow artists to tune this',
+                    })
+                  : t('dashboard.content.subFresh', {
+                      defaultValue: 'new music from artists you watch',
+                    })}
           </span>
         </div>
-        <div className="dash-band-tabs" role="tablist" aria-label="Choose feed">
+        <div
+          className="dash-band-tabs"
+          role="tablist"
+          aria-label={t('dashboard.content.chooseFeed', { defaultValue: 'Choose feed' })}
+        >
           <button
             type="button"
             role="tab"
@@ -227,7 +261,7 @@ export function ContentBand() {
             style={hasRecent ? undefined : { display: 'none' }}
             onClick={() => setTab('recent')}
           >
-            Recently Added
+            {t('dashboard.content.tabRecent', { defaultValue: 'Recently Added' })}
           </button>
           <button
             type="button"
@@ -237,7 +271,7 @@ export function ContentBand() {
             style={hasFresh ? undefined : { display: 'none' }}
             onClick={() => setTab('fresh')}
           >
-            Fresh Releases
+            {t('dashboard.content.tabFresh', { defaultValue: 'Fresh Releases' })}
           </button>
           <button
             type="button"
@@ -247,7 +281,7 @@ export function ContentBand() {
             style={hasCharts ? undefined : { display: 'none' }}
             onClick={() => setTab('charts')}
           >
-            SoulSync Charts
+            {t('dashboard.content.tabCharts', { defaultValue: 'SoulSync Charts' })}
           </button>
         </div>
       </div>
@@ -263,7 +297,11 @@ export function ContentBand() {
               sub={album.artistName}
               caption={relativeAge(album.addedAt, now)}
               badge={fileBadge(album.quality, album.source)}
-              titleAttr={`Play ${album.albumName} — ${album.artistName}`}
+              titleAttr={t('dashboard.rail.playTitle', {
+                defaultValue: 'Play {{title}} — {{artist}}',
+                title: album.albumName,
+                artist: album.artistName,
+              })}
               onArtistClick={() => void openArtistFromRail({ name: album.artistName })}
               actions={
                 <RailCardActions
@@ -311,7 +349,15 @@ export function ContentBand() {
               name={release.albumName}
               sub={release.artistName}
               caption={release.releaseDate}
-              badge={release.trackCount ? `${release.trackCount} tracks` : undefined}
+              badge={
+                release.trackCount
+                  ? t('dashboard.content.trackCount', {
+                      count: release.trackCount,
+                      defaultValue_one: '{{count}} track',
+                      defaultValue_other: '{{count}} tracks',
+                    })
+                  : undefined
+              }
               onArtistClick={() =>
                 void openArtistFromRail({
                   name: release.artistName,

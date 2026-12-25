@@ -15,7 +15,7 @@ function stub(body: unknown, status = 200) {
 
 describe('ServerFingerprint', () => {
   it('groups the 12 characters in fours', () => {
-    expect(groupFingerprint('ae0396a668c3')).toBe('ae03 96a6 68c3');
+    expect(groupFingerprint('ae0396a668c3')).toBe('AE03-96A6-68C3');
   });
 
   it('shows the fingerprint from the server', async () => {
@@ -27,7 +27,7 @@ describe('ServerFingerprint', () => {
     const { container } = render(<ServerFingerprint load />);
     await waitFor(() =>
       expect(container.querySelector('#security-server-fingerprint code')?.textContent).toBe(
-        'ae03 96a6 68c3',
+        'AE03-96A6-68C3',
       ),
     );
   });

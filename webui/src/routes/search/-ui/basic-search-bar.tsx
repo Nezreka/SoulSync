@@ -1,4 +1,5 @@
 import { Spinner } from '@/components/primitives';
+import { useTranslation } from '@/i18n';
 
 import type { BasicSource } from '../-basic.types';
 
@@ -37,6 +38,7 @@ export function BasicSearchBar({
   onCancel: () => void;
   onSelectSource: (name: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <form
       className={`${styles.searchBox} bs-search-bar`}
@@ -56,8 +58,12 @@ export function BasicSearchBar({
         className={styles.input}
         type="text"
         id="downloads-search-input"
-        placeholder="Search artists, albums, tracks…"
-        aria-label="Search download sources"
+        placeholder={t('search.basic.searchPlaceholder', {
+          defaultValue: 'Search artists, albums, tracks…',
+        })}
+        aria-label={t('search.basic.searchAria', {
+          defaultValue: 'Search download sources',
+        })}
         autoComplete="off"
         spellCheck={false}
         value={query}
@@ -66,19 +72,22 @@ export function BasicSearchBar({
       />
       {searching ? (
         <>
-          <Spinner className={styles.spinner} label="Searching" />
+          <Spinner
+            className={styles.spinner}
+            label={t('search.basic.searching', { defaultValue: 'Searching' })}
+          />
           <button
             id="downloads-cancel-btn"
             className={styles.cancelButton}
             type="button"
             onClick={onCancel}
           >
-            Cancel
+            {t('search.basic.cancel', { defaultValue: 'Cancel' })}
           </button>
         </>
       ) : (
         <button id="downloads-search-btn" className={styles.goButton} type="submit">
-          Search
+          {t('search.basic.searchButton', { defaultValue: 'Search' })}
         </button>
       )}
     </form>
@@ -103,6 +112,7 @@ function SourcePicker({
   singleSource: boolean;
   onSelect: (name: string) => void;
 }) {
+  const { t } = useTranslation();
   if (!sources.length) return null;
   const current =
     (singleSource ? sources[0] : sources.find((s) => s.name === activeSource)) ?? sources[0];
@@ -117,7 +127,7 @@ function SourcePicker({
             <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.6" />
           </svg>
           <select
-            aria-label="Search source"
+            aria-label={t('search.basic.sourcePickerAria', { defaultValue: 'Search source' })}
             value={current.name}
             onChange={(event) => onSelect(event.target.value)}
           >

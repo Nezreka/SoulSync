@@ -22,11 +22,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { takePendingMirroredOpen } from '@/features/metasync/charts';
 import { takeSetupPlaylistLink } from '@/features/onboarding/handoff';
+import { useTranslation } from '@/i18n';
 
 import type { MirroredMatch, ServerPlaylist } from '../-sync.server';
 import type { SyncTabId } from '../-sync.shell';
 
 import { recordServerLink } from '../-sync.api';
+import { syncHistoryDownloadArtist } from '../-sync.history';
 import { metadataSourceLabel } from '../-sync.modal-core';
 import { locateMirrorOnServer } from '../-sync.server';
 import { normalizeSyncTab } from '../-sync.shell';
@@ -72,6 +74,7 @@ declare global {
 }
 
 export function SyncPage() {
+  const { t } = useTranslation();
   const page = useSyncPage();
   const [autoSyncOpen, setAutoSyncOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
@@ -103,8 +106,12 @@ export function SyncPage() {
   /** Add › Start fresh: bumping one opens that tab's create row */
   const [createMine, setCreateMine] = useState(0);
   const [createRequest, setCreateRequest] = useState(0);
-  const startNew = useCallback((kind: 'user' | 'requests') => {
-    if (kind === 'user') {
+  const [createSmart, setCreateSmart] = useState(0);
+  const startNew = useCallback((kind: 'user' | 'smart' | 'requests') => {
+    if (kind === 'smart') {
+      openTab.current?.('my-playlists');
+      setCreateSmart((n) => n + 1);
+    } else if (kind === 'user') {
       openTab.current?.('my-playlists');
       setCreateMine((n) => n + 1);
     } else {
@@ -174,31 +181,40 @@ export function SyncPage() {
    * Server Playlists tab opens, already paired with this mirror, so a swap
    * there is saved as this mirror's match and the next sync keeps it.
    */
-  const openServerEditor = useCallback(async (mirrorId: number, name?: string) => {
-    const found = await locateMirrorOnServer(mirrorId);
-    if (found.status === 'error') {
-      window.showToast?.(found.message, 'error');
-      return false;
-    }
-    if (found.status === 'not-synced') {
-      // nothing on the server to edit yet, but which library track each song
-      // will sync as can be checked and changed now (#1958)
-      if (!found.mirror) {
-        const title = name || 'This playlist';
-        window.showToast?.(`${title} isn't on your server yet`, 'info');
+  const openServerEditor = useCallback(
+    async (mirrorId: number, name?: string) => {
+      const found = await locateMirrorOnServer(mirrorId);
+      if (found.status === 'error') {
+        window.showToast?.(found.message, 'error');
         return false;
       }
-      setCompare(null);
-      setPresync(found.mirror);
+      if (found.status === 'not-synced') {
+        // nothing on the server to edit yet, but which library track each song
+        // will sync as can be checked and changed now (#1958)
+        if (!found.mirror) {
+          const title = name || t('sync.shell.thisPlaylist', { defaultValue: 'This playlist' });
+          window.showToast?.(
+            t('sync.shell.notOnServerYet', {
+              defaultValue: "{{title}} isn't on your server yet",
+              title,
+            }),
+            'info',
+          );
+          return false;
+        }
+        setCompare(null);
+        setPresync(found.mirror);
+        openTab.current?.('server');
+        return true;
+      }
+      if (found.serverType) recordServerLink(found.mirror.id, found.playlist.id, found.serverType);
+      setPresync(null);
+      setCompare({ playlist: found.playlist, mirrored: found.mirror });
       openTab.current?.('server');
       return true;
-    }
-    if (found.serverType) recordServerLink(found.mirror.id, found.playlist.id, found.serverType);
-    setPresync(null);
-    setCompare({ playlist: found.playlist, mirrored: found.mirror });
-    openTab.current?.('server');
-    return true;
-  }, []);
+    },
+    [t],
+  );
   // A SoulSync chart opened from the dashboard or Discover lands here with its
   // (already matched) playlist to show (features/metasync/charts.ts). The
   // mirrored tab registers its opener in a child effect, which runs before
@@ -239,7 +255,7 @@ export function SyncPage() {
           images: entry.thumb_url ? [{ url: entry.thumb_url }] : [],
           total_tracks: entry.total_tracks,
         },
-        entry.artist_context ?? { id: 'resync_artist', name: 'Various Artists' },
+        syncHistoryDownloadArtist(entry.artist_context),
         false,
         entry.sync_type === 'album' ? 'artist_album' : 'playlist',
       );
@@ -275,8 +291,14 @@ export function SyncPage() {
         showMirroredDetail(mirrorId);
         window.showToast?.(
           already
-            ? `${name} is already in SoulSync`
-            : `Imported ${name}. It's identifying in the background`,
+            ? t('sync.shell.alreadyInSoulsync', {
+                defaultValue: '{{name}} is already in SoulSync',
+                name,
+              })
+            : t('sync.shell.importedIdentifying', {
+                defaultValue: "Imported {{name}}. It's identifying in the background",
+                name,
+              }),
           already ? 'info' : 'success',
         );
       },
@@ -285,17 +307,25 @@ export function SyncPage() {
         page.reloadMirrored();
       },
       openEditor: openServerEditor,
+      showMine: () => {
+        openTab.current?.('my-playlists');
+        page.reloadMirrored();
+      },
       landMine: (playlistId, name) => {
         openTab.current?.('my-playlists');
         page.reloadMirrored();
         showMineDetail(playlistId);
         window.showToast?.(
-          `${name} is in My Playlists. It's yours to edit, and it won't change with the source`,
+          t('sync.shell.landedMine', {
+            defaultValue:
+              "{{name}} is in My Playlists. It's yours to edit, and it won't change with the source",
+            name,
+          }),
           'success',
         );
       },
     }),
-    [page, showMirroredDetail, showMineDetail, openServerEditor],
+    [page, showMirroredDetail, showMineDetail, openServerEditor, t],
   );
 
   const onImported = useCallback(() => {
@@ -374,6 +404,7 @@ export function SyncPage() {
         registerReload={page.registerMirroredReload}
         registerOpenDetail={registerOpenMineDetail}
         createSignal={createMine}
+        smartSignal={createSmart}
       />
     ),
     'request-lists': (

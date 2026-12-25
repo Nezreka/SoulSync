@@ -1619,7 +1619,7 @@ their native add APIs). Returns immediately — the sync runs on a worker thread
 | playlist_name | string | yes | — | Display name for the synced playlist. |
 | tracks | array | yes | — | The full track list to sync (same track-payload shape as \`GET /playlists/<playlist_id>\` returns). Must be non-empty. |
 | image_url | string | no | \`""\` | Cover art URL stored with the sync job. |
-| sync_mode | string | no | Settings › Playlist sync mode (\`replace\` if unset) | \`replace\` — delete the server playlist and recreate it from the source track list; \`append\` — keep user-added tracks already on the server playlist and only add missing ones; \`reconcile\` — supported mode, resolved per \`core/sync/playlist_edit.py:normalize_sync_mode\`. An explicit per-request value wins over the configured default; an unrecognized value falls back to \`replace\`. |
+| sync_mode | string | no | Settings › Playlist sync mode (\`replace\` if unset) | \`replace\` — the server playlist holds exactly the source's tracks afterwards, in their order (it is changed in place, not made again); \`append\` — keep user-added tracks already on the server playlist and only add missing ones; \`reconcile\` — supported mode, resolved per \`core/sync/playlist_edit.py:normalize_sync_mode\`. An explicit per-request value wins over the configured default; an unrecognized value falls back to \`replace\`. |
 
 **Response**
 
@@ -5077,6 +5077,7 @@ Every emit below is server → client, pushed from a background thread — none 
 | \`video:repair:progress\` | S→C | repair snapshot | Video repair worker progress. |
 | \`collections:sync\` | S→C | sync job state | Video collection sync progress. |
 | \`collections:cleanup\` | S→C | cleanup state | Video collection server-cleanup progress. |
+| \`collections:adopt\` | S→C | adopt job state | Progress of adopting collections that are already on the server. |
 | \`collections:artwork\` | S→C | poster-gen state | Collection artwork generation progress. |
 | \`collections:server-art\` | S→C | refresh state | Collection artwork from server refresh progress. |
 

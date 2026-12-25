@@ -23,6 +23,7 @@ diagnostics.
 
 from __future__ import annotations
 
+import atexit
 import collections
 import os
 import re
@@ -33,6 +34,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from core import child_processes
 from utils.logging_config import get_logger
 
 logger = get_logger("player.live.relay")
@@ -304,6 +306,13 @@ def default_cache_root() -> str:
         return os.path.join(tempfile.gettempdir(), "soulsync-live")
 
 
+# all that a relay writes: how a folder a killed server left is told from
+# anything else in a cache folder somebody picked. one in use changes every
+# few seconds
+_WRITTEN = re.compile(r"(?:stream\.m3u8|seg_\d+\.ts)(?:\.tmp)?|ffmpeg\.log")
+LEFT_AFTER_S = 3600.0
+
+
 class LiveRelaySupervisor:
     """Owns all active live-channel HLS sessions and their idle reaper."""
 
@@ -325,6 +334,7 @@ class LiveRelaySupervisor:
         self._spawner = spawner or self._spawn_ffmpeg
         # the last relays stopped and why (#2699)
         self._stops: collections.deque = collections.deque(maxlen=20)
+        self._cleared = False
 
     def _root(self) -> str:
         """where segments go: the cache folder picked in the playback
@@ -341,7 +351,7 @@ class LiveRelaySupervisor:
         # never logged by us; ffmpeg's lines are read back sanitized
         log = open(os.path.join(work_dir, "ffmpeg.log"), "wb")  # noqa: SIM115 - the process owns it
         try:
-            return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log)
+            return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log, env=child_processes.env())
         finally:
             log.close()
 
@@ -388,6 +398,9 @@ class LiveRelaySupervisor:
                     f"All {cap} live streams are in use ({', '.join(h['channel_name'] for h in holders)}).",
                     holders=holders)
             work_dir = os.path.join(self._root(), cid)
+            # ffmpeg goes on with the list it finds: after a killed server that
+            # was yesterday's broadcast
+            shutil.rmtree(work_dir, ignore_errors=True)
             os.makedirs(work_dir, exist_ok=True)
             proc = self._spawner(dict(channel, _plan=plan), work_dir)
             sess = LiveSession(
@@ -406,7 +419,34 @@ class LiveRelaySupervisor:
             )
             self._sessions[cid] = sess
             logger.info("live relay plan: %s: %s", sess.channel_name, plan.get("reason"))
+            if not self._cleared:
+                self._cleared = True
+                threading.Thread(target=self.clear_left, name="live-leftovers", daemon=True).start()
             return self._public(sess)
+
+    def clear_left(self) -> int:
+        """remove the channels a killed server left: hours of tv that stayed on
+        the disk until the same channel was watched again"""
+        gone = 0
+        try:
+            folders = [e for e in os.scandir(self._root()) if e.is_dir(follow_symlinks=False)]
+        except OSError:
+            return 0
+        for folder in folders:
+            with self._lock:
+                if folder.name in self._sessions:
+                    continue
+                try:
+                    files = list(os.scandir(folder.path))
+                    if files and all(_WRITTEN.fullmatch(f.name) and time.time() - f.stat().st_mtime > LEFT_AFTER_S
+                                     for f in files):
+                        shutil.rmtree(folder.path)
+                        gone += 1
+                except OSError as exc:
+                    logger.debug("live relay leftovers in %s: %s", folder.name, exc)
+        if gone:
+            logger.info("live relay: removed %d channel(s) a stopped server left", gone)
+        return gone
 
     def _release_elsewhere(self, viewer_id: str, keep: str, now: float) -> None:
         """the viewer tuned ``keep``: it isn't watching anything else"""
@@ -710,6 +750,8 @@ def get_supervisor() -> LiveRelaySupervisor:
     with _SUP_LOCK:
         if _SUPERVISOR is None:
             _SUPERVISOR = LiveRelaySupervisor()
+            # the server stopping: a relay left running keeps its tuner for good
+            atexit.register(_SUPERVISOR.stop_all)
         return _SUPERVISOR
 
 

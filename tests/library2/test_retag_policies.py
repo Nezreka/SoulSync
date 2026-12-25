@@ -665,3 +665,32 @@ def test_2476_the_preview_hides_a_quiet_row():
                'diff': [{'file_key': 'year', 'field': 'Year', 'changed': True, 'file_value': '2016-06'},
                         {'file_key': 'total_discs', 'field': 'Disc total', 'changed': True}]}
     assert [r['key'] for r in _retag_preview_rows(details, None)] == ['total_discs']
+
+
+def test_2955_a_job_finding_with_the_jobs_options_leaves_a_quiet_year_alone(native_audio):
+    """the Re-tag job stores its options in every finding it files, so the
+    #2476 rule has to hold for a finding that carries them too"""
+    n = native_audio
+    audio = File(n.path)
+    audio['date'] = ['2015-12-15']
+    audio.save()
+    worker = object.__new__(RepairWorker)
+    worker.db, worker._config_manager, worker.transfer_folder = n.db, n.cfg, None
+    details = _job_finding(n, {'year': 'differs', 'title': 'mismatch'}, ['year', 'title'])
+    details['retag_options'] = retag.retag_options({'depth': 'light'})
+    result = worker._fix_library_retag('track', f'lib2:{n.track}', n.path, details)
+    assert result['success'], result
+    assert File(n.path)['title'] == ['One Dance']
+    assert File(n.path)['date'] == ['2015-12-15']
+
+
+def test_2955_a_job_finding_with_the_jobs_options_and_only_a_quiet_row_writes_nothing(native_audio):
+    n = native_audio
+    worker = object.__new__(RepairWorker)
+    worker.db, worker._config_manager, worker.transfer_folder = n.db, n.cfg, None
+    details = _job_finding(n, {'year': 'differs', 'genre': 'differs', 'title': 'correct'},
+                           ['year', 'genre'])
+    details['retag_options'] = retag.retag_options({'depth': 'light'})
+    result = worker._fix_library_retag('track', f'lib2:{n.track}', n.path, details)
+    assert result.get('skipped_by_design') and 'leave alone' in result['error'], result
+    assert File(n.path)['title'] == ['Handwritten file title']

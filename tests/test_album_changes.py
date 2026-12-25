@@ -164,6 +164,36 @@ def test_settings_change_forces_whole_pass(db):
     assert other.full and other.reason == "settings changed"
 
 
+def test_saving_the_form_unchanged_is_no_settings_change(db, monkeypatch):
+    """Save Settings sends every field of the job, its defaults included."""
+    from core.repair_jobs.library_retag import LibraryRetagJob
+
+    monkeypatch.setattr(album_changes, "CHANGED_ONLY_MIN_FILES", 0)
+
+    class _Cfg:
+        def __init__(self, **settings):
+            self.settings = settings
+
+        def get(self, key, default=None):
+            return self.settings
+
+    def run(**settings):
+        return changes_for_run(db, _Cfg(**settings), "library_retag")
+
+    run(cover_art="skip").record_run()
+    form = {**LibraryRetagJob.default_settings, "cover_art": "skip", "full_pass_days": 90}
+    assert run(**form).reason == "changed albums only"
+    # and back: a pass kept with every field written out
+    conn = db._get_connection()
+    conn.execute("UPDATE lib2_job_passes SET settings=?",
+                 (album_changes.settings_key({k: v for k, v in form.items() if k != "full_pass_days"}),))
+    conn.commit()
+    conn.close()
+    assert run(cover_art="skip").reason == "changed albums only"
+    # a real change still is one
+    assert run(**{**form, "mode": "fill_missing"}).reason == "settings changed"
+
+
 def test_changes_for_run_only_for_listed_unscoped_jobs(db, monkeypatch):
     class _Cfg:
         def __init__(self, settings):

@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Any
 from functools import wraps
 from dataclasses import dataclass
 from core.http_error_status import http_error_status
+from core.playlists import source_state
 from utils.logging_config import get_logger
 from core.settings import config_manager
 import json
@@ -99,6 +100,12 @@ def rate_limited(func):
         raise last_exception
     return wrapper
 
+def _could_still_load(e: Exception) -> bool:
+    """a read that failed on the way, not one tidal answered with a no"""
+    status = http_error_status(e)
+    return status is None or status in (401, 408, 429) or status >= 500
+
+
 @dataclass
 class Track:
     """Tidal track data structure compatible with existing Track objects"""
@@ -129,6 +136,8 @@ class Playlist:
     # didn't return (not in the account's region, or a batch that failed)
     skipped_videos: int = 0
     unavailable_tracks: int = 0
+    # a page or a batch didn't load, so there are songs missing here
+    incomplete: bool = False
     
     def __post_init__(self):
         if self.tracks is None:
@@ -185,6 +194,7 @@ class TidalClient:
         self.access_token = None
         self.refresh_token = None
         self.token_expires_at = 0
+        self._login_refused = False
         self.base_url = "https://openapi.tidal.com/v2"
         self.alt_base_url = "https://api.tidal.com/v1"  # Alternative API base
         self.auth_url = "https://login.tidal.com/authorize"
@@ -461,6 +471,7 @@ class TidalClient:
                 token_data = response.json()
                 self.access_token = token_data.get('access_token')
                 self.refresh_token = token_data.get('refresh_token')
+                self._login_refused = False
                 expires_in = token_data.get('expires_in', 3600)
                 self.token_expires_at = time.time() + expires_in - 60
                 
@@ -516,6 +527,7 @@ class TidalClient:
             if response.status_code == 200:
                 token_data = response.json()
                 self.access_token = token_data.get('access_token')
+                self._login_refused = False
                 expires_in = token_data.get('expires_in', 3600)
                 self.token_expires_at = time.time() + expires_in - 60
                 
@@ -532,6 +544,7 @@ class TidalClient:
                 logger.info("Successfully refreshed Tidal access token")
                 return True
             else:
+                self._login_refused = response.status_code in (400, 401)
                 logger.error(f"Failed to refresh Tidal token: {response.status_code} - {response.text}")
                 return False
                 
@@ -606,6 +619,13 @@ class TidalClient:
             return result
 
         return False
+
+    def needs_sign_in(self) -> bool:
+        """no account, or tidal refused its login. asks nobody: is_authenticated
+        is also False when tidal couldn't be reached to renew the token."""
+        if not self.access_token or getattr(self, '_login_refused', False):
+            return True
+        return time.time() >= self.token_expires_at and not self.refresh_token
 
     def disconnect(self):
         """Clear all saved Tidal auth state so the next OAuth flow
@@ -1071,7 +1091,7 @@ class TidalClient:
         )
 
         if response.status_code == 429:
-            raise Exception(f"Rate limited (429) on {label}")
+            raise requests.HTTPError(f"Rate limited (429) on {label}", response=response)
         if response.status_code == 200:
             return _order_included_by_relevance(response.json(), include)
 
@@ -1169,123 +1189,111 @@ class TidalClient:
             logger.error(f"Error searching Tidal artist: {e}")
             return None
 
-    @rate_limited
-    def search_album(self, artist: str, title: str) -> Optional[Dict]:
-        """Search for an album by artist + title. Returns first result as raw dict or None."""
+    def find_albums(self, artist: str, title: str) -> List[Dict[str, Any]]:
+        """the albums Tidal finds, its best first, each whole and with its artists"""
+        return self._find('albums', artist, title)
+
+    def find_tracks(self, artist: str, title: str) -> List[Dict[str, Any]]:
+        """the songs Tidal finds, its best first, each whole and with its artists"""
+        return self._find('tracks', artist, title)
+
+    _isrc_lookup = None  # True once it was answered, False when the first one was refused
+
+    def tracks_by_isrc(self, code: str) -> List[Dict[str, Any]]:
+        """the songs Tidal has under an isrc, whole and with their artists. A
+        short cut: a search finds them too, so a refusal is no error"""
+        if not code or self._isrc_lookup is False:
+            return []
         try:
-            if not self._ensure_valid_token():
-                return None
+            found = self._filtered('tracks', 'isrc', [code])
+        except requests.HTTPError as e:
+            if http_error_status(e) != 400:
+                raise
+            if self._isrc_lookup is None:
+                self._isrc_lookup = False
+            return []
+        self._isrc_lookup = True
+        return found
 
-            query = f"{artist} {title}" if artist else title
+    def _find(self, kind: str, artist: str, title: str) -> List[Dict[str, Any]]:
+        """A search answers with links to the artists, never with their names, so
+        the closest title won: another artist's song, one time in three (#2974).
+        The second request names them, and has all a look-up of each would bring.
 
-            data = self._search_results(query, 'albums', 'search_album')
-            if data is not None:
-                items = []
-                if 'albums' in data and isinstance(data['albums'], list):
-                    items = data['albums']
-                elif 'albums' in data and 'items' in data['albums']:
-                    items = data['albums']['items']
-                elif 'included' in data:
-                    items = [r for r in data['included'] if r.get('type') == 'albums']
-                if items:
-                    # Flatten all items and pick best title match
-                    from difflib import SequenceMatcher
-                    best_item = None
-                    best_score = 0.0
-                    for item in items:
-                        if 'attributes' in item and 'id' in item:
-                            flat = dict(item['attributes'])
-                            flat['id'] = item['id']
-                            # Preserve artist relationship for cross-verification
-                            try:
-                                rel_artists = item.get('relationships', {}).get('artists', {}).get('data', [])
-                                if rel_artists:
-                                    flat['artist'] = {'id': rel_artists[0].get('id')}
-                            except (AttributeError, IndexError, TypeError):
-                                pass
-                        else:
-                            flat = item
-                        item_title = flat.get('title', '')
-                        score = SequenceMatcher(None, title.lower(), item_title.lower()).ratio()
-                        if score > best_score:
-                            best_score = score
-                            best_item = flat
-                    return best_item
-            return None
-
-        except Exception as e:
-            if _is_rate_limit_error(e):
-                raise  # Let rate_limited decorator handle retry
-            logger.error(f"Error searching Tidal album: {e}")
-            return None
+        Raises when Tidal doesn't answer. That isn't "nothing found"."""
+        ids = self._search_ids(kind, f"{artist} {title}" if artist else title)
+        found = {str(record['id']): record for record in self._filtered(kind, 'id', ids)} if ids else {}
+        return [found[one] for one in ids if one in found]
 
     @rate_limited
-    def search_track(self, artist: str, title: str, artist_id: Optional[str] = None) -> Optional[Dict]:
-        """Search for a track by artist + title. Returns best matching result as raw dict or None.
+    def _search_ids(self, kind: str, query: str) -> List[str]:
+        if not _clean_search_query(query):
+            return []
+        if not self._ensure_valid_token():
+            raise requests.RequestException("Not authenticated with Tidal")
+        data = self._search_results(query, kind, f'{kind} search')
+        if data is None:
+            raise requests.RequestException(f"Tidal did not answer a search for {kind}")
+        ids = [str(item['id']) for item in data.get('included') or []
+               if isinstance(item, dict) and item.get('type') == kind and item.get('id')]
+        return ids[:self._COLLECTION_BATCH_SIZE]
 
-        When ``artist_id`` is provided (the library artist's known Tidal ID),
-        candidates carrying artist relationships that do not include ``artist_id``
-        are skipped so another artist's song with the same title cannot hijack
-        the track match and pollute its artist credits (#2456).
-        """
-        try:
-            if not self._ensure_valid_token():
-                return None
+    @rate_limited
+    def _filtered(self, kind: str, name: str, values: List[str]) -> List[Dict[str, Any]]:
+        """GET /albums or /tracks where ``name`` is one of ``values`` (20 at most)"""
+        if not self._ensure_valid_token():
+            raise requests.RequestException("Not authenticated with Tidal")
+        response = self.session.get(
+            f"{self.base_url}/{kind}",
+            params={'countryCode': 'US', 'include': 'artists', f'filter[{name}]': ','.join(values)},
+            headers={'accept': 'application/vnd.api+json'},
+            timeout=15,
+        )
+        if response.status_code != 200:
+            raise requests.HTTPError(f"Tidal {kind} by {name} failed: {response.status_code} - {response.text[:300]}",
+                                     response=response)
+        return self._records(response.json())
 
-            query = f"{artist} {title}" if artist else title
-            wanted_artist_id = str(artist_id).strip() if artist_id else None
-
-            data = self._search_results(query, 'tracks', 'search_track')
-            if data is not None:
-                items = []
-                if 'tracks' in data and isinstance(data['tracks'], list):
-                    items = data['tracks']
-                elif 'tracks' in data and 'items' in data['tracks']:
-                    items = data['tracks']['items']
-                elif 'included' in data:
-                    items = [r for r in data['included'] if r.get('type') == 'tracks']
-                if items:
-                    # Flatten all items and pick best title match
-                    from difflib import SequenceMatcher
-                    best_item = None
-                    best_score = 0.0
-                    for item in items:
-                        if 'attributes' in item and 'id' in item:
-                            flat = dict(item['attributes'])
-                            flat['id'] = item['id']
-                            # Preserve all artist relationships for cross-verification
-                            try:
-                                rel_artists = item.get('relationships', {}).get('artists', {}).get('data', [])
-                                rel_ids = [
-                                    str(a.get('id'))
-                                    for a in rel_artists
-                                    if isinstance(a, dict) and a.get('id')
-                                ]
-                                if rel_ids:
-                                    flat['artist'] = {'id': rel_ids[0]}
-                                    flat['artist_ids'] = rel_ids
-                            except (AttributeError, IndexError, TypeError):
-                                pass
-                        else:
-                            flat = dict(item) if isinstance(item, dict) else item
-                        cand_ids = [str(x) for x in (flat.get('artist_ids') or []) if x]
-                        if not cand_ids and isinstance(flat.get('artist'), dict) and flat['artist'].get('id'):
-                            cand_ids = [str(flat['artist']['id'])]
-                        if wanted_artist_id and cand_ids and wanted_artist_id not in cand_ids:
-                            continue
-                        item_title = flat.get('title', '')
-                        score = SequenceMatcher(None, title.lower(), item_title.lower()).ratio()
-                        if score > best_score:
-                            best_score = score
-                            best_item = flat
-                    return best_item
+    def _resource(self, kind: str, resource_id: str) -> Optional[Dict[str, Any]]:
+        """one album or track by its id, whole and with its artists. None when
+        Tidal has none"""
+        url, headers = f"{self.base_url}/{kind}/{resource_id}", {'accept': 'application/vnd.api+json'}
+        response = self.session.get(url, params={'countryCode': 'US', 'include': 'artists'},
+                                    headers=headers, timeout=10)
+        if response.status_code == 400:
+            # better without their names than not at all
+            response = self.session.get(url, params={'countryCode': 'US'}, headers=headers, timeout=10)
+        if response.status_code == 429:
+            raise requests.HTTPError(f"Rate limited (429) on one of the {kind}", response=response)
+        if response.status_code != 200:
+            logger.debug(f"Tidal {kind}/{resource_id} failed: {response.status_code}")
             return None
+        data = response.json()
+        return next(iter(self._records(data)), None) or data
 
-        except Exception as e:
-            if _is_rate_limit_error(e):
-                raise  # Let rate_limited decorator handle retry
-            logger.error(f"Error searching Tidal track: {e}")
-            return None
+    @staticmethod
+    def _records(payload: Any) -> List[Dict[str, Any]]:
+        """JSON:API albums or tracks as plain records. ``artists`` are those
+        credited, in order, ``[{"id", "name"}]``, and ``artist`` is the first"""
+        payload = payload if isinstance(payload, dict) else {}
+        rows = payload.get('data') or []
+        names = {
+            str(item.get('id')): str((item.get('attributes') or {}).get('name') or '').strip()
+            for item in payload.get('included') or []
+            if isinstance(item, dict) and item.get('type') == 'artists'
+        }
+        records = []
+        for row in rows if isinstance(rows, list) else [rows]:
+            if not isinstance(row, dict) or not row.get('id'):
+                continue
+            record = {**(row.get('attributes') or {}), 'id': row['id']}
+            refs = ((row.get('relationships') or {}).get('artists') or {}).get('data') or []
+            artists = [{'id': str(ref.get('id')), 'name': names[str(ref.get('id'))]}
+                       for ref in refs if isinstance(ref, dict) and names.get(str(ref.get('id')))]
+            if artists:
+                record.update(artists=artists, artist=artists[0])
+            records.append(record)
+        return records
 
     @rate_limited
     def get_artist(self, artist_id: str) -> Optional[Dict]:
@@ -1323,30 +1331,12 @@ class TidalClient:
 
     @rate_limited
     def get_album(self, album_id: str) -> Optional[Dict]:
-        """Get full album details by Tidal ID."""
+        """Get full album details by Tidal ID, with its artists."""
         try:
             if not self._ensure_valid_token():
                 return None
 
-            response = self.session.get(
-                f"{self.base_url}/albums/{album_id}",
-                params={'countryCode': 'US'},
-                headers={'accept': 'application/vnd.api+json'},
-                timeout=10
-            )
-
-            if response.status_code == 429:
-                raise Exception("Rate limited (429) on get_album")
-            if response.status_code == 200:
-                data = response.json()
-                if 'data' in data and 'attributes' in data.get('data', {}):
-                    result = dict(data['data'].get('attributes', {}))
-                    result['id'] = data['data'].get('id', album_id)
-                    return result
-                return data
-            else:
-                logger.debug(f"Tidal get_album failed: {response.status_code}")
-            return None
+            return self._resource('albums', album_id)
 
         except Exception as e:
             if _is_rate_limit_error(e):
@@ -1476,60 +1466,22 @@ class TidalClient:
         try:
             if not str(track_id or '').strip() or not self._ensure_valid_token():
                 return None
-            response = self.session.get(
-                f"{self.base_url}/tracks/{str(track_id).strip()}",
-                params={'countryCode': 'US', 'include': 'artists'},
-                headers={'accept': 'application/vnd.api+json'},
-                timeout=10,
-            )
-            if response.status_code == 429:
-                raise Exception("Rate limited (429) on track_artist_credits")
-            if response.status_code != 200:
-                logger.debug(f"Tidal track artists failed: {response.status_code}")
-                return None
-            data = response.json() or {}
+            record = self._resource('tracks', str(track_id).strip()) or {}
         except Exception as e:
             if _is_rate_limit_error(e):
                 raise  # the rate_limited decorator paces and retries
             logger.debug(f"Tidal track artists for {track_id} unavailable: {e}")
             return None
-        names = {
-            str(item.get('id')): str((item.get('attributes') or {}).get('name') or '').strip()
-            for item in data.get('included') or []
-            if isinstance(item, dict) and item.get('type') == 'artists'
-        }
-        refs = ((((data.get('data') or {}).get('relationships') or {})
-                 .get('artists') or {}).get('data') or [])
-        out = [{'id': str(ref.get('id')), 'name': names[str(ref.get('id'))]}
-               for ref in refs if isinstance(ref, dict) and names.get(str(ref.get('id')))]
-        return out or None
+        return record.get('artists') or None
 
     @rate_limited
     def get_track(self, track_id: str) -> Optional[Dict]:
-        """Get full track details by Tidal ID."""
+        """Get full track details by Tidal ID, with its artists."""
         try:
             if not self._ensure_valid_token():
                 return None
 
-            response = self.session.get(
-                f"{self.base_url}/tracks/{track_id}",
-                params={'countryCode': 'US'},
-                headers={'accept': 'application/vnd.api+json'},
-                timeout=10
-            )
-
-            if response.status_code == 429:
-                raise Exception("Rate limited (429) on get_track")
-            if response.status_code == 200:
-                data = response.json()
-                if 'data' in data and 'attributes' in data.get('data', {}):
-                    result = dict(data['data'].get('attributes', {}))
-                    result['id'] = data['data'].get('id', track_id)
-                    return result
-                return data
-            else:
-                logger.debug(f"Tidal get_track failed: {response.status_code}")
-            return None
+            return self._resource('tracks', track_id)
 
         except Exception as e:
             if _is_rate_limit_error(e):
@@ -1562,6 +1514,7 @@ class TidalClient:
                     tracks=collection_tracks,
                     owner={'name': 'You'},
                     public=False,
+                    incomplete=getattr(self, '_collection_cut_short', False),
                 )
 
             if not self._ensure_valid_token():
@@ -1596,6 +1549,7 @@ class TidalClient:
             MAX_PAGE_RETRIES = 3
             skipped_videos = 0
             unavailable_tracks = 0
+            incomplete = False
 
             while True:
                 page_num += 1
@@ -1618,11 +1572,15 @@ class TidalClient:
                             continue
                         else:
                             logger.error(f"Playlist pagination failed after {MAX_PAGE_RETRIES} retries, returning {total_fetched} tracks fetched so far")
+                            incomplete = True
                             break
                     else:
                         logger.error(f"Error fetching playlist page {page_num}: {e}")
+                        incomplete = True
                         break
 
+                if tracks_page is None:  # no answer, which isn't the end of the list
+                    incomplete = True
                 if not tracks_page or not tracks_page.get("data"):
                     logger.info("No more tracks found, stopping pagination")
                     break
@@ -1662,6 +1620,7 @@ class TidalClient:
                                 by_id[str(t.id)] = t
                         except Exception as e:
                             logger.error(f"Error fetching track details for page {page_num}: {e}")
+                            incomplete = incomplete or _could_still_load(e)
                             # Lose this chunk but keep going — remaining chunks/pages can still load
                             continue
 
@@ -1693,6 +1652,7 @@ class TidalClient:
                 public=playlist_attrs.get('accessType', '') == "PUBLIC",
                 skipped_videos=skipped_videos,
                 unavailable_tracks=unavailable_tracks,
+                incomplete=incomplete,
             )
 
             # Extract cover image URL from relationships (same logic as get_user_playlists_metadata_only)
@@ -1706,11 +1666,18 @@ class TidalClient:
             except Exception as _e:
                 logger.debug("tidal playlist image_url extract: %s", _e)
 
+            self._login_refused = False
             logger.info(f"Retrieved Tidal playlist '{playlist.name}' with {len(tracks)} tracks"
                         f" ({skipped_videos} videos skipped, {unavailable_tracks} tracks unavailable)")
             return playlist
 
         except Exception as e:
+            status = http_error_status(e)
+            if status == 401:
+                self._login_refused = True
+                source_state.note(source_state.SIGNED_OUT)
+            else:
+                source_state.note_status(status)
             logger.error(f"Error getting Tidal playlist {playlist_id}: {e}")
             return None
 
@@ -1831,13 +1798,14 @@ class TidalClient:
 
             return hydrated_tracks
 
-        except requests.exceptions.HTTPError:
+        except requests.exceptions.RequestException:
             raise  # Let HTTP errors (429, 503, etc.) propagate to rate_limited decorator for retry
         except Exception as e:
             logger.error(f"Error getting tracks batch: {e}")
             return []
 
-    def _parse_iso_duration(self, duration: str) -> int:
+    @staticmethod
+    def _parse_iso_duration(duration: str) -> int:
         """Convert ISO-8601 duration string (e.g., 'PT3M36S' or 'PT1H30M45S') to milliseconds"""
         if not duration or not duration.startswith("PT"):
             return 0
@@ -1989,6 +1957,7 @@ class TidalClient:
         # Reset on every call so a successful walk clears any stale flag
         # left from a prior failed attempt.
         self._collection_needs_reconnect = False
+        self._collection_cut_short = False
 
         if not self._ensure_valid_token():
             logger.debug("Tidal not authenticated — cannot fetch collection %s", expected_type)
@@ -2028,6 +1997,7 @@ class TidalClient:
                 )
             except Exception as e:
                 logger.warning(f"Tidal collection page request failed: {e}")
+                self._collection_cut_short = True
                 break
 
             # Rate limited mid-walk → retry the SAME cursor page with backoff
@@ -2050,9 +2020,11 @@ class TidalClient:
                     f"{MAX_PAGE_RETRIES} retries — returning {len(ids)} IDs "
                     f"(PARTIAL: the collection may be larger)"
                 )
+                self._collection_cut_short = True
                 break
 
             if resp.status_code != 200:
+                self._collection_cut_short = True
                 # 401/403 = scope/permission issue. Token predates the
                 # `collection.read` scope expansion or the user revoked
                 # it — flag for the UI hint and bail.
@@ -2075,6 +2047,7 @@ class TidalClient:
                 data = resp.json()
             except ValueError as e:
                 logger.debug(f"Tidal collection response not JSON: {e}")
+                self._collection_cut_short = True
                 break
 
             for item in data.get('data', []):
@@ -2155,6 +2128,7 @@ class TidalClient:
                     logger.debug(
                         f"Tidal collection batch hydration failed for IDs {batch}: {e}"
                     )
+                    self._collection_cut_short = getattr(self, '_collection_cut_short', False) or _could_still_load(e)
 
             logger.info(
                 f"Retrieved {len(hydrated)}/{len(track_ids)} tracks from Tidal Favorite Tracks"

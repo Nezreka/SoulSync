@@ -90,6 +90,19 @@ def _broken_gain(name: Any, values: Any) -> bool:
     return False
 
 
+def _bpm_ok(value: Any) -> bool:
+    """a tempo somebody measured. "0" (and 9999) is what a download carries
+    when nobody did: kept, players show 0 and nothing fills the real one,
+    because the file already has a bpm (#2954)"""
+    from core.library2.tag_cache import plausible_bpm
+    value = getattr(value, "text", value)
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    if isinstance(value, (bytes, bytearray)):
+        value = bytes(value).decode("utf-8", "replace")
+    return plausible_bpm(str(value).strip()) is not None
+
+
 def snapshot_kept_tags(audio_file: Any, symbols: Any) -> KeptSnapshot:
     """the recording's own facts in this file, to put back after the clear.
     call BEFORE ``tags.clear()``. [] when it has none."""
@@ -111,12 +124,15 @@ def snapshot_kept_tags(audio_file: Any, symbols: Any) -> KeptSnapshot:
                     snap.append(("id3", desc, frame))
             for frame_id in [f.id3 for f in fields if ":" not in f.id3] + list(_KEPT_RAW["id3"]):
                 for frame in tags.getall(frame_id):
-                    snap.append(("id3", frame_id, frame))
+                    if frame_id != tagfields.FIELDS["bpm"].id3 or _bpm_ok(frame):
+                        snap.append(("id3", frame_id, frame))
         else:
             keys = [tagfields._mp4_key(f.mp4) for f in fields] if kind == "mp4" else [f.vorbis for f in fields]
             keys += list(_KEPT_RAW[kind])
             lowered = {str(k).lower(): k for k in tags.keys()}
             seen = set()
+            bpm = tagfields.FIELDS["bpm"]
+            bpm_key = tagfields._mp4_key(bpm.mp4) if kind == "mp4" else bpm.vorbis
             for key in keys:
                 # Vorbis names are case-blind; an M4A's freeform names are
                 # matched the same way (replaygain_track_gain, REPLAYGAIN_...)
@@ -124,6 +140,8 @@ def snapshot_kept_tags(audio_file: Any, symbols: Any) -> KeptSnapshot:
                 if actual is not None and actual not in seen:
                     seen.add(actual)
                     value = tags[actual]
+                    if key == bpm_key and not _bpm_ok(value):
+                        continue
                     snap.append((kind, actual, list(value) if isinstance(value, (list, tuple)) else value))
             for key in list(tags.keys()):
                 name = key[len(_MP4_FREEFORM):] if kind == "mp4" and key.startswith(_MP4_FREEFORM) else \

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -145,24 +144,24 @@ def get_dashboard_tile_pictures():
     because the counts mostly arrive over the socket. Read-only."""
     try:
         from core.dashboard_tiles import (
-            watched_faces, watchlist_facts, wished_sleeves, wishlist_facts)
+            read_wishes, watched_faces, watchlist_facts, wished_sleeves, wishlist_facts)
         database = get_database()
         profile_id = get_current_profile_id()
-        # one read of the wishlist for both its tiles: it was read twice,
-        # and on a big wishlist each read is the slow part (#2613)
+        # one read of the wishlist for both its tiles, and only what they
+        # show: on a big wishlist it is the slow part (#2613, #2816)
         try:
-            wished = database.get_wishlist_tracks(profile_id=profile_id) or []
+            wished, newest = read_wishes(database, profile_id)
         except Exception as e:  # noqa: BLE001 - the tiles show nothing, as before
             logger.debug("dashboard tiles: wishlist unavailable: %s", e)
-            wished = []
+            wished, newest = [], []
         return jsonify({
             "success": True,
             "faces": watched_faces(database, profile_id),
-            "sleeves": wished_sleeves(database, profile_id, tracks=wished),
+            "sleeves": wished_sleeves(database, profile_id, tracks=newest),
             # what each count is made of, and the newest thing in it
             "facts": {
                 "watchlist": watchlist_facts(database, profile_id),
-                "wishlist": wishlist_facts(database, profile_id, tracks=wished),
+                "wishlist": wishlist_facts(database, profile_id, tracks=wished, recent=newest),
             },
         })
     except Exception as e:
@@ -1664,7 +1663,7 @@ def watchlist_artist_config(artist_id):
         if request.method == 'GET':
             database.backfill_watchlist_musicbrainz_ids_from_library(profile_id=get_current_profile_id())
             # Get current config from database
-            conn = sqlite3.connect(str(database.database_path))
+            conn = database._get_connection()
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT include_albums, include_eps, include_singles,
@@ -1731,7 +1730,7 @@ def watchlist_artist_config(artist_id):
 
             # Enrich with library artist data (banner, bio, style, mood, label)
             try:
-                conn2 = sqlite3.connect(str(database.database_path))
+                conn2 = database._get_connection()
                 cur2 = conn2.cursor()
                 # The library `artists` table uses `deezer_id` / `discogs_id` for
                 # those columns; only the `watchlist_artists` table uses the
@@ -1908,8 +1907,7 @@ def watchlist_artist_config(artist_id):
             # release types, lookback, metadata source and auto-download (P2-03).
             # Absent now means "keep", so a partial request really is partial
             # while a full form request behaves exactly as before.
-            conn = sqlite3.connect(str(database.database_path))
-            conn.row_factory = sqlite3.Row
+            conn = database._get_connection()
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT include_albums, include_eps, include_singles, include_live,
@@ -2170,7 +2168,7 @@ def watchlist_artist_link_provider(artist_id):
         # Empty provider_id = clear the match for this source
         is_clear = not new_provider_id
 
-        conn = sqlite3.connect(str(database.database_path))
+        conn = database._get_connection()
         cursor = conn.cursor()
 
         # Find the watchlist artist row

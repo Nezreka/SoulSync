@@ -231,6 +231,13 @@ afterEach(() => {
 
 /* ── the season bar ───────────────────────────────────────────────────────── */
 
+/** the side's stylesheet, read the same on windows (its checkout has CRLF) */
+const sideCss = () =>
+  readFileSync(resolve(process.cwd(), 'static/video/video-side.css'), 'utf8').replaceAll(
+    '\r\n',
+    '\n',
+  );
+
 describe('the season bar', () => {
   it('offers management on a season with nothing missing', async () => {
     render(
@@ -565,7 +572,7 @@ describe('an episode’s menu', () => {
     // title's line and squeezed it to a word a line, the date ran under the
     // badge. the phone block moves them to a second row; its selectors have to
     // reach the row React really draws, or the rule does nothing
-    const CSS = readFileSync(resolve(process.cwd(), 'static/video/video-side.css'), 'utf8');
+    const CSS = sideCss();
     const at = CSS.indexOf('@media (max-width: 620px) {\n    .vd-ep:not(.vd-ep--yt)');
     expect(at, 'the phone episode row block is gone').toBeGreaterThan(-1);
     const block = CSS.slice(at, CSS.indexOf('\n}', at));
@@ -727,7 +734,7 @@ describe('an opened episode', () => {
 
   it('hides the tail with a rule that matches what the button promises', () => {
     // the CSS cut-off and the count on the button have to agree
-    const CSS = readFileSync(resolve(process.cwd(), 'static/video/video-side.css'), 'utf8');
+    const CSS = sideCss();
     expect(CSS).toContain('> .vd-guest:nth-child(n + 9) { display: none; }');
   });
 

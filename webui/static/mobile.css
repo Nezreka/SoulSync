@@ -267,6 +267,23 @@
         width: 100%;
     }
 
+    /* a hub's tabs share the hamburger's row, right of it and as tall. */
+    .nav-hub-bar {
+        top: 16px;
+        left: 68px;
+        right: 12px;
+        max-width: calc(100% - 80px);
+        justify-content: flex-start;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .nav-hub-tab {
+        flex: none;
+        height: 34px;
+        padding: 0 12px;
+    }
+
     /* --- Phase 2: Dashboard --- */
 
     .dashboard-content {
@@ -4484,6 +4501,28 @@ body:has(.artist-map-container) #gsearch-bar {
     }
     .mm-row {
         margin: 1px 4px;
+    }
+    /* no hover here and no margin to spare: the boxes come with Select, and
+       the rows make room. the bar follows the page, clear of the floating
+       buttons, like the one on the Songs page */
+    .mm-list:not([data-picking]) .mm-row-check {
+        display: none;
+    }
+    .mm-list[data-picking] .mm-row {
+        padding-left: 36px;
+    }
+    .mm-list[data-picking] .mm-row-check {
+        left: 10px;
+        width: 18px;
+        height: 18px;
+    }
+    .mm-selectbar {
+        position: sticky;
+        bottom: 84px;
+        z-index: 2;
+        order: 1;
+        padding: 0 10px;
+        background: none;
     }
     /* Head labels sit over the row cells: rows are inset by their 4px
        margin, so the head's padding grows by the same 4px. */

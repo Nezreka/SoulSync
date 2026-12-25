@@ -161,12 +161,15 @@ def _raw_audio_save(audio_file: Any, symbols: Any, target: Any = None) -> None:
     save in place (the exact call used before #819, byte-for-byte unchanged); a
     path → save into that file (the atomic temp copy)."""
     if isinstance(audio_file.tags, symbols.ID3):
-        # ID3 inside an AIFF/WAVE container has no ID3v1 trailer. Its save
+        # ID3 inside an AIFF/WAVE/DSD container has no ID3v1 trailer. Its save
         # implementation accepts v2_version, but rejects MP3's v1 argument.
         from mutagen.aiff import AIFF
+        from mutagen.dsdiff import DSDIFF
+        from mutagen.dsf import DSF
         from mutagen.wave import WAVE
 
-        kwargs = {'v2_version': 4} if isinstance(audio_file, (AIFF, WAVE)) else {'v1': 0, 'v2_version': 4}
+        in_container = isinstance(audio_file, (AIFF, WAVE, DSF, DSDIFF))
+        kwargs = {'v2_version': 4} if in_container else {'v1': 0, 'v2_version': 4}
         audio_file.save(**kwargs) if target is None else audio_file.save(target, **kwargs)
     elif isinstance(audio_file, symbols.FLAC):
         # Mutagen removes the last 128 bytes when deleteid3=True
@@ -353,8 +356,9 @@ def save_audio_file(audio_file: Any, symbols: Any) -> bool:
     if path and _locked_against_tag_writes(path):
         return False
     if path:
-        # the folder watcher leaves a file SoulSync is retagging alone
-        from core.library import own_writes
+        # the folder watcher leaves a file SoulSync is retagging alone, and
+        # Navidrome gets to see its new tags before it moves (#2978)
+        from core.library import own_writes, server_look
         own_writes.note(path)
     if not path or not os.path.isfile(path):
         _raw_audio_save(audio_file, symbols)
@@ -395,6 +399,7 @@ def save_audio_file(audio_file: Any, symbols: Any) -> bool:
             raise _AudioIntegrityError("audio stream changed")
 
         os.replace(tmp, path)                 # atomic swap — original safe until here
+        server_look.tagged(path)
         return True
     except _AudioIntegrityError as bad:
         # The write produced a corrupt file. Abort — original untouched, no
@@ -445,6 +450,7 @@ def save_audio_file(audio_file: Any, symbols: Any) -> bool:
             hint = permission_hint(path)
             logger.error("[Atomic Save] cannot write %s: %s", path, hint)
             raise PermissionError(denied.errno or 13, f"Permission denied. {hint}", path) from denied
+        server_look.tagged(path)
         return True
 
 

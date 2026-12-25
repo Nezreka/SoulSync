@@ -22,6 +22,8 @@
     "@tanstack/react-form": "^1.29.1",
     "@tanstack/react-query": "^5.100.5",
     "@tanstack/react-router": "^1.168.24",
+    "butterchurn": "3.0.0-beta.5",
+    "butterchurn-presets": "3.0.0-beta.4",
     "clsx": "^2.1.1",
     "fflate": "^0.8.4",
     "hls.js": "^1.7.5",

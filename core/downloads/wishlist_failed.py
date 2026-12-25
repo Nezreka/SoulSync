@@ -75,6 +75,13 @@ def add_failed_tracks_to_wishlist(batch, permanently_failed_tracks, wishlist_ser
         try:
             track_name = failed_track_info.get('track_name', f'Track {i+1}')
 
+            # an upgrade that found nothing better is over until its next
+            # turn (#2725): the song has its file, it isn't wanted (#2957)
+            if failed_track_info.get('upgrade_settled'):
+                logger.info(f"[Wishlist Processing] {track_name}: the upgrade found nothing better, "
+                            "not put back on the wishlist")
+                continue
+
             # Wing-it stubs had no catalogue match, so re-adding them just
             # retries the same raw data — unless wishlist.wing_it_guesses is
             # on, which is exactly the choice to search the guess anyway.
@@ -172,7 +179,7 @@ def add_failed_tracks_to_wishlist(batch, permanently_failed_tracks, wishlist_ser
         skipped_names = []
         for failed_track_info in capped_tracks:
             skipped_names.append(str(failed_track_info.get('track_name', 'Unknown Track')))
-            if failed_track_info.get('attempt_stamped'):
+            if failed_track_info.get('attempt_stamped') or failed_track_info.get('upgrade_settled'):
                 continue
             try:
                 _record_failed_attempt(

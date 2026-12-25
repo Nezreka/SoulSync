@@ -10,6 +10,10 @@
  * there, and the page simply doesn't render it.
  */
 
+import { t as i18nT } from '@/i18n';
+
+import { dateLocale } from './-discover.locale';
+
 export interface StatsArtist {
   name: string;
   play_count?: number;
@@ -66,14 +70,15 @@ export interface WeekSummary {
   topTracks: StatsTrack[];
 }
 
-const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-
 /** 'S', 'M', ... for a yyyy-mm-dd, read as a calendar date (no timezone drift). */
 export function dayLetter(date: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
   if (!m) return '';
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  return DAY_LETTERS[d.getUTCDay()];
+  return new Intl.DateTimeFormat(dateLocale(), { weekday: 'narrow', timeZone: 'UTC' })
+    .format(d)
+    .slice(0, 1)
+    .toUpperCase();
 }
 
 /** your week, or null when there's no listening to talk about. */
@@ -142,8 +147,13 @@ export function tasteGap(stats: WeekStats | null | undefined): TasteGap | null {
 /** "3× more than you own it", or "and you own none of it". */
 export function tasteGapLine(gap: TasteGap): string {
   return gap.ratio > 0
-    ? `You play it ${gap.ratio}× more than you collect it`
-    : `You play it, but you don't own any of it yet`;
+    ? i18nT('discover.pulse.tasteGapRatio', {
+        defaultValue: 'You play it {{ratio}}× more than you collect it',
+        ratio: gap.ratio,
+      })
+    : i18nT('discover.pulse.tasteGapNoneOwned', {
+        defaultValue: "You play it, but you don't own any of it yet",
+      });
 }
 
 export interface SpotlightAlbum {
@@ -170,10 +180,14 @@ const norm = (s: string | undefined | null) => (s ?? '').trim().toLowerCase();
 /** 'album' / 'ep' / 'single' as the eyebrow says it */
 export function releaseKind(type: string | undefined): string {
   const t = norm(type);
-  if (t === 'ep') return 'New EP';
-  if (t === 'single') return 'New single';
-  if (t === 'compilation') return 'New compilation';
-  return 'New album';
+  if (t === 'ep') return i18nT('discover.pulse.releaseKindEp', { defaultValue: 'New EP' });
+  if (t === 'single') {
+    return i18nT('discover.pulse.releaseKindSingle', { defaultValue: 'New single' });
+  }
+  if (t === 'compilation') {
+    return i18nT('discover.pulse.releaseKindCompilation', { defaultValue: 'New compilation' });
+  }
+  return i18nT('discover.pulse.releaseKindAlbum', { defaultValue: 'New album' });
 }
 
 /**
@@ -199,8 +213,16 @@ export function pickSpotlight(
       plays: p,
       reason:
         p > 0
-          ? `You played ${album.artist_name} ${p} time${p === 1 ? '' : 's'} this week`
-          : `New from ${album.artist_name}`,
+          ? i18nT('discover.pulse.spotlightPlayed', {
+              count: p,
+              defaultValue: 'You played {{artist}} {{count}} times this week',
+              defaultValue_one: 'You played {{artist}} {{count}} time this week',
+              artist: album.artist_name,
+            })
+          : i18nT('discover.pulse.spotlightNew', {
+              defaultValue: 'New from {{artist}}',
+              artist: album.artist_name,
+            }),
     };
     if (!best) {
       best = cand;
@@ -222,19 +244,6 @@ export function pickSpotlight(
 export function shortDate(date: string | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date ?? '');
   if (!m) return '';
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  return `${months[Number(m[2]) - 1]} ${Number(m[3])}`;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }

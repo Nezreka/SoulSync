@@ -350,7 +350,11 @@ ADMIN_WRITES = ("/api/video/server", "/api/video/downloads/config",
                 "/api/video/subtitles/ai/bench")
 ADMIN_WRITE_SUFFIXES = ("/metadata", "/lock", "/refresh-art", "/monitor",
                         "/quality-profile", "/series-type", "/overrides", "/sync",
-                        "/identify", "/identify/release", "/padlock")
+                        "/identify", "/identify/release", "/padlock",
+                        # filing a show's extra as a special moves the file (#2857)
+                        "/special",
+                        # which order a show's packs are numbered by (#2861)
+                        "/pack-numbering")
 
 # actions that fetch something: "download right away" for the kind they name
 GET_PREFIXES = ("/api/video/downloads/grab", "/api/video/downloads/retry",

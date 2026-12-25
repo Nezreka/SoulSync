@@ -62,6 +62,7 @@ def materialize_track_intent(
     album_artist_name: Optional[str] = None,
     album_artist_provider_id: Optional[str] = None,
     album_type_said: bool = True,
+    duration_ms: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Resolve-or-create Artist/Release/Track, optionally pin an explicit
     track profile, mark the concrete track monitored/wanted, and return the
@@ -106,12 +107,19 @@ def materialize_track_intent(
     album_id = find_or_create_album(
         conn, release_artist_id, album_title or track_title,
         album_type=album_type, spotify_album_id=album_identity,
-        source=source, monitored=0, album_type_said=album_type_said)
+        source=source, monitored=0, album_type_said=album_type_said, song_id=track_identity)
 
     track_id = find_or_create_track(
         conn, album_id, artist_id, track_title,
         track_number=track_number, spotify_track_id=track_identity,
         disc_number=disc_number, source=source, monitored=1 if int(profile_id) == 1 else 0)
+    if duration_ms and int(duration_ms) > 0:
+        # the wish's own length, so the first file in (maybe the wrong song)
+        # doesn't become the length every later copy is judged by (#2865).
+        # only an empty one: the same rule as a file filling it (#2465)
+        conn.execute(
+            "UPDATE lib2_tracks SET duration=? WHERE id=? AND (duration IS NULL OR duration <= 0)",
+            (int(duration_ms), track_id))
     if release_artist_id != artist_id:
         # the performer, as the player and presence checks read it
         conn.execute(
@@ -298,6 +306,7 @@ def materialize_from_spotify_track(
         track_provider_id=track_id_raw,
         track_number=_int_or_none(spotify_track_data.get("track_number")),
         disc_number=_int_or_none(spotify_track_data.get("disc_number")),
+        duration_ms=_int_or_none(spotify_track_data.get("duration_ms")),
         source=source,
         album_artist_name=str(album_artist.get("name") or "").strip() or None,
         album_artist_provider_id=(str(album_artist["id"]) if album_artist.get("id") else None),

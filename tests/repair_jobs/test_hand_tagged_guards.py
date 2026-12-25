@@ -167,10 +167,10 @@ def test_metadata_gap_filler_and_cover_art_leave_a_hand_tagged_album_alone(tmp_p
     assert [a['album_id'] for a in missing_cover_art._drop_hand_tagged_albums(ctx, albums)] == [2]
 
 
-@pytest.mark.parametrize("module,needle", [
-    (metadata_gap_filler, 'drop_hand_tagged_albums('),
-    (missing_cover_art, '_drop_hand_tagged_albums('),
-])
-def test_the_gap_and_cover_jobs_lock_whole_albums(module, needle):
-    assert needle in inspect.getsource(module.__dict__[
-        'MetadataGapFillerJob' if module is metadata_gap_filler else 'MissingCoverArtJob'].scan)
+def test_the_gap_and_cover_jobs_lock_whole_albums():
+    # both ways the gap job picks its page go through _gap_subjects
+    assert 'drop_hand_tagged_albums(' in inspect.getsource(metadata_gap_filler._gap_subjects)
+    for picks in (metadata_gap_filler._next_gap_page,
+                  metadata_gap_filler.MetadataGapFillerJob._page_from_every_file):
+        assert '_gap_subjects(' in inspect.getsource(picks)
+    assert '_drop_hand_tagged_albums(' in inspect.getsource(missing_cover_art.MissingCoverArtJob.scan)

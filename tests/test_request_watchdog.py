@@ -1,6 +1,9 @@
 """When every request thread is held, the log says by what (SeadogsBooty: the
 whole ui and api hung at 2% cpu with nothing in the log)."""
 
+import logging
+import threading
+
 import pytest
 
 from core import request_watchdog as rw
@@ -103,6 +106,40 @@ def test_pages_and_the_healthcheck_still_get_the_reserve(monkeypatch):
         h.close()
 
 
+def test_the_log_names_what_holds_the_threads(monkeypatch):
+    monkeypatch.setitem(rw._shed, "logged", -1e9)
+    held = _busy(monkeypatch)
+    said = []
+    keep = logging.Handler()
+    keep.emit = lambda record: said.append(record.getMessage())
+    rw.logger.addHandler(keep)
+    try:
+        app = rw.track_requests(lambda env, start: start("200 OK", []) or [b"ok"])
+        assert _status(app, "/api/library/artists")[0].startswith("503")
+    finally:
+        rw.logger.removeHandler(keep)
+    assert "6 of 8 request threads taken" in said[0]
+    assert "6 x GET /api/slow" in said[0] and "oldest: GET /api/slow" in said[0]
+    for h in held:
+        h.close()
+
+
+def test_a_request_whose_thread_has_ended_leaves_the_list(monkeypatch):
+    """whatever kept its answer from being closed: the live server turned api
+    calls away for half an hour behind forty requests that were long over"""
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "16")
+    app = rw.track_requests(lambda env, start: _Closable([b""]))
+    for _ in range(6):
+        thread = threading.Thread(target=_call, args=(app, "/api/slow"))
+        thread.start()
+        thread.join()
+    here = _call(app, "/api/slow")
+    assert len(rw.snapshot()) == 7
+    rw.check(1000, {"full_since": None, "reported": None}, lambda _text: None)
+    assert len(rw.snapshot()) == 1                  # this thread still serves its one
+    here.close()
+
+
 def test_below_the_line_nothing_is_turned_away(monkeypatch):
     held = _busy(monkeypatch, hold=5)
     app = rw.track_requests(lambda env, start: start("200 OK", []) or [b"ok"])
@@ -191,7 +228,8 @@ def test_in_process_reads_are_not_turned_away_when_busy(monkeypatch):
     monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "8")
     app = _flask_app()
     for i in range(rw.capacity()):
-        rw._active[10_000 + i] = {"path": "/x", "method": "GET", "since": 0, "thread": "t"}
+        rw._active[10_000 + i] = {"path": "/x", "method": "GET", "since": 0, "thread": "t",
+                                  "owner": threading.current_thread()}
     assert app.test_client().get("/api/thing").status_code == 503
     assert rw.in_process_client(app).get("/api/thing").status_code == 200
 

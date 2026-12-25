@@ -1,9 +1,14 @@
+import type { ResponsePromise } from 'ky';
+
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
+
+import type { FilesDeleted } from '@/features/playlists/files-too';
+import type { SourceProblem } from '@/features/playlists/source-problem';
 
 import { apiClient, readJson, refusalText } from '@/app/api-client';
 import { appURL } from '@/platform/url-base';
 
-import type { Chapter } from './-engine/types';
+import type { Chapter, PlayItem } from './-engine/types';
 import type { HomeLayout, LayoutCatalog } from './-lib/home-layout';
 import type { ServerPremiere } from './-lib/premieres';
 import type { ServerResume } from './-lib/rails';
@@ -61,9 +66,10 @@ export const continueQuery = (itemTypes: string[] = []) =>
     queryFn: async () => {
       const body = await readJson<{ items?: ProgressRow[] }>(
         apiClient.get('player/continue', {
+          // with what you're part way through at a friend's: a card opens it there
           searchParams: itemTypes.length
-            ? { item_type: itemTypes.join(','), limit: 30 }
-            : { limit: 30 },
+            ? { item_type: itemTypes.join(','), limit: 30, friends: 1 }
+            : { limit: 30, friends: 1 },
         }),
       );
       return body.items ?? [];
@@ -155,6 +161,16 @@ export const guideCatalogQuery = () =>
     refetchInterval: 15 * 60_000,
   });
 
+/** visiting a friend: the kinds they share that this profile may see */
+export const sharedHereQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'shared-here'],
+    queryFn: () =>
+      apiClient.get('player/shared').json<{ movies: boolean; tv: boolean; music: boolean }>(),
+    staleTime: 5 * MINUTE,
+    retry: 1,
+  });
+
 // ── music (library v2) ─────────────────────────────────────────────────
 
 export const artistsQuery = (opts: {
@@ -243,6 +259,18 @@ export const songsQuery = (opts: {
     staleTime: 5 * MINUTE,
   });
 
+/** the same songs from all over the library for a seed: the guide's music channel
+ *  for a day (core/player/guide/assembly.py music_pool_path asks the same way) */
+export const seededSongsQuery = (seed: string, count: number) =>
+  queryOptions({
+    queryKey: ['player', 'music', 'songs', 'seeded', seed, count],
+    queryFn: () =>
+      apiClient
+        .get('library/v2/songs/shuffle', { searchParams: { count, seed } })
+        .json<{ songs?: LibSong[] }>(),
+    staleTime: 30 * MINUTE,
+  });
+
 export const artistQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'music', 'artist', id],
@@ -277,6 +305,8 @@ export interface PlaylistSummary {
   description: string | null;
   /** yours: you made it (editable); mirrored: from spotify, deezer and the rest */
   kind: 'yours' | 'mirrored';
+  /** fills itself from your library by rules: yours, but the rules pick the songs */
+  smart?: boolean;
   liked: boolean;
   source: string | null;
   owner: string | null;
@@ -288,11 +318,19 @@ export interface PlaylistSummary {
   role?: 'owner' | 'editor' | 'viewer';
   /** shared with you: whose it is */
   shared_by?: string | null;
+  /** why its service won't hand it over any more */
+  source_problem?: SourceProblem | null;
+  /** you pinned it: it leads your lists */
+  pinned?: boolean;
+  /** its place among the pinned ones, or in the order you dragged; null: none yet */
+  position?: number | null;
 }
 
 export interface PlaylistSong {
   /** 1-based, in order: what remove and reorder take */
   position: number;
+  /** which song it is, with its position: what the batch edit takes */
+  key?: string | null;
   title: string;
   artist: string;
   album: string;
@@ -337,7 +375,8 @@ export const playlistQuery = (id: number) =>
 
 // ── discovery playlists: soulsync's own (flow, daily mixes, fresh tape…) ──
 
-export type DiscoverSection = 'made' | 'fresh' | 'picks' | 'listenbrainz';
+/** a shelf as the server names it: made, sounds, fresh, picks, people… */
+export type DiscoverSection = string;
 
 export interface DiscoverCard {
   /** stable, url-safe: "flow", "daily-2", "lb-12" */
@@ -451,7 +490,11 @@ export const playlistEdits = {
     apiClient
       .post(`user-playlists/${id}/duplicate`, { json: name ? { name } : {} })
       .json<{ id: number }>(),
-  remove: async (id: number) => apiClient.delete(`mirrored-playlists/${id}`).json(),
+  /** files is a delete preview's token: the files it downloaded go too */
+  remove: async (id: number, files: string | null = null) =>
+    apiClient
+      .delete(`mirrored-playlists/${id}`, files ? { searchParams: { files } } : {})
+      .json<{ files?: FilesDeleted }>(),
   /** a mirrored playlist made yours: an editable copy, the mirror keeps syncing */
   copyMirror: async (id: number, name?: string) =>
     apiClient
@@ -482,6 +525,10 @@ export interface PlayerSettings {
   share_activity: boolean;
   autoplay_next: boolean;
   still_watching_after: number;
+  /** music goes on with songs like it when the queue runs out */
+  keep_music_going?: boolean;
+  /** songs in a playlist or mix that aren't in the library are found online */
+  play_missing_songs?: boolean;
   skip_intro?: SkipMode;
   skip_credits?: SkipMode;
   skip_recap?: SkipMode;
@@ -570,6 +617,42 @@ export const guidePremieresQuery = () =>
     staleTime: 2 * 60_000,
     refetchInterval: 5 * 60_000,
   });
+
+/** the holiday channels on today, from the same frozen pool as the rest */
+export const guideSeasonsQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'guide', 'seasons'],
+    queryFn: async () =>
+      (
+        await apiClient
+          .get('player/guide/seasons')
+          .json<{ channels?: import('./-lib/channels').ServerSeasonChannel[] }>()
+      ).channels ?? [],
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+
+export type SeasonsMode = 'season' | 'always' | 'off';
+
+export interface SeasonsConfig {
+  mode: SeasonsMode;
+  /** the holidays with channels on the guide now */
+  on: string[];
+  /** the next one, and the day its channels come on */
+  next: { name: string; from: string } | null;
+  can_edit: boolean;
+}
+
+export const seasonsConfigQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'seasons-config'],
+    queryFn: () => apiClient.get('player/guide/seasons/config').json<SeasonsConfig>(),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+export const saveSeasonsConfig = (mode: SeasonsMode) =>
+  apiClient.put('player/guide/seasons/config', { json: { mode } }).json<SeasonsConfig>();
 
 export async function saveCommercialsConfig(
   changes: Partial<Pick<CommercialsConfig, 'enabled' | 'era' | 'mode'>>,
@@ -725,9 +808,11 @@ export interface WatchParty {
   can_control: boolean;
   majority_ready?: boolean;
   title: string;
-  item_type: 'movie' | 'episode' | 'youtube';
+  /** 'track': a listening party (``music`` has its queue) */
+  item_type: 'movie' | 'episode' | 'youtube' | 'track';
   item_id: string;
   meta: ProgressMeta;
+  music?: PartyMusic | null;
   pee_break?: WatchPartyPeeBreak | null;
   resume_at?: number | null;
   pee_cooldown_remaining?: number;
@@ -748,11 +833,44 @@ export interface WatchParty {
   updated_at: number;
 }
 
+/** a song in a listening party's queue. one this profile may not play has no name */
+export interface PartySong {
+  id: number;
+  track_id: number | null;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  album_id: number | null;
+  artwork: string | null;
+  duration_ms: number;
+  added_by: number;
+  profile: WatchingSession['profile'];
+  may_play: boolean;
+}
+
+/** who adds songs: only the host, others by suggestion, anyone */
+export type PartyAdds = 'host' | 'suggest' | 'everyone';
+
+export interface PartyMusic {
+  /** the song that's on */
+  song_id: number;
+  adds: PartyAdds;
+  can_add: 'yes' | 'suggest' | 'no';
+  /** the last song is over, and nothing comes after it */
+  finished: boolean;
+  /** changes with the queue: name it, and the songs only come when they're new */
+  rev: number;
+  songs?: PartySong[];
+  suggestions?: PartySong[];
+  /** in the list of parties: just the one that's on */
+  song?: PartySong | null;
+}
+
 export const watchPartiesQuery = () =>
   queryOptions({
     queryKey: ['player', 'parties'],
     queryFn: async () =>
-      (await apiClient.get('player/parties').json<{ parties: WatchParty[] }>()).parties,
+      (await apiClient.get('player/parties?music=1').json<{ parties: WatchParty[] }>()).parties,
     staleTime: 4_000,
     refetchInterval: 6_000,
   });
@@ -772,14 +890,16 @@ export const watchPartyQuery = (partyId: string) =>
     retry: 1,
   });
 
+const partyUrl = (id: string, more = '') => `player/parties/${encodeURIComponent(id)}${more}`;
+/** a party as the server answers it; a refusal throws with its words */
+const partyOf = async (call: ResponsePromise<{ party: WatchParty }>): Promise<WatchParty> =>
+  (await readJson(call)).party;
+
 export const watchPartyApi = {
-  get: async (partyId: string): Promise<WatchParty> =>
-    (
-      await apiClient
-        .get(`player/parties/${encodeURIComponent(partyId)}`)
-        .json<{ party: WatchParty }>()
-    ).party,
-  create: async (payload: {
+  /** ``rev``: the listening party's queue as it is here already */
+  get: (partyId: string, rev?: number): Promise<WatchParty> =>
+    partyOf(apiClient.get(partyUrl(partyId, rev === undefined ? '' : `?rev=${rev}`))),
+  create: (payload: {
     title?: string;
     item_type: 'movie' | 'episode' | 'youtube';
     item_id: string;
@@ -788,43 +908,76 @@ export const watchPartyApi = {
     scheduled_for?: number | null;
     control_mode?: 'host' | 'everyone';
     lobby_music?: boolean;
+  }): Promise<WatchParty> => partyOf(apiClient.post('player/parties', { json: payload })),
+  /** a listening party with these songs (library ids), playing from ``index`` at ``position`` */
+  listen: (payload: {
+    tracks: number[];
+    index: number;
+    position: number;
+    title?: string;
+    adds: PartyAdds;
+    control_mode: 'host' | 'everyone';
+    invite?: number[];
   }): Promise<WatchParty> =>
-    (await apiClient.post('player/parties', { json: payload }).json<{ party: WatchParty }>()).party,
-  join: async (partyId: string, opts?: { ready?: boolean; rsvp?: boolean }): Promise<WatchParty> =>
-    (
-      await apiClient
-        .post(`player/parties/${encodeURIComponent(partyId)}/join`, { json: opts ?? {} })
-        .json<{ party: WatchParty }>()
-    ).party,
+    partyOf(apiClient.post('player/parties', { json: { item_type: 'track', ...payload } })),
+  /** songs for its queue, or up as suggestions. 'now': the first of them plays */
+  addSongs: (
+    partyId: string,
+    tracks: number[],
+    where: 'end' | 'next' | 'now',
+  ): Promise<{ party: WatchParty; added: 'queue' | 'suggested' }> =>
+    readJson(apiClient.post(partyUrl(partyId, '/songs'), { json: { tracks, where } })),
+  changeSong: (
+    partyId: string,
+    songId: number,
+    action: 'move' | 'remove' | 'accept' | 'dismiss',
+    before?: number | null,
+  ): Promise<WatchParty> =>
+    partyOf(
+      apiClient.post(partyUrl(partyId, `/songs/${songId}`), {
+        json: { action, before: before ?? null },
+      }),
+    ),
+  join: (partyId: string, opts?: { ready?: boolean; rsvp?: boolean }): Promise<WatchParty> =>
+    partyOf(apiClient.post(partyUrl(partyId, '/join'), { json: opts ?? {} })),
   leave: async (partyId: string): Promise<void> => {
-    await apiClient.post(`player/parties/${encodeURIComponent(partyId)}/leave`).json();
+    await readJson(apiClient.post(partyUrl(partyId, '/leave')));
   },
-  state: async (
+  state: (
     partyId: string,
     payload: {
-      action?: 'start' | 'play' | 'resume' | 'pause' | 'pee_break' | 'seek' | 'lobby' | 'end';
+      action?:
+        | 'start'
+        | 'play'
+        | 'resume'
+        | 'pause'
+        | 'pee_break'
+        | 'seek'
+        | 'lobby'
+        | 'end'
+        | 'next'
+        | 'previous'
+        | 'song';
       position?: number;
+      /** 'song': go to this one. 'next': only while this one is on */
+      song_id?: number;
       shuffle_lobby_music?: boolean;
       control_mode?: 'host' | 'everyone';
+      adds?: PartyAdds;
     },
-  ): Promise<WatchParty> =>
-    (
-      await apiClient
-        .post(`player/parties/${encodeURIComponent(partyId)}/state`, { json: payload })
-        .json<{ party: WatchParty }>()
-    ).party,
+  ): Promise<WatchParty> => partyOf(apiClient.post(partyUrl(partyId, '/state'), { json: payload })),
   chat: async (
     partyId: string,
     kind: 'chat' | 'reaction',
     body: string,
   ): Promise<WatchPartyMessage> =>
     (
-      await apiClient
-        .post(`player/parties/${encodeURIComponent(partyId)}/chat`, { json: { kind, body } })
-        .json<{ message: WatchPartyMessage }>()
+      await readJson<{ message: WatchPartyMessage }>(
+        apiClient.post(partyUrl(partyId, '/chat'), { json: { kind, body } }),
+      )
     ).message,
   remove: async (partyId: string): Promise<void> => {
-    await apiClient.delete(`player/parties/${encodeURIComponent(partyId)}`).json();
+    await readJson(apiClient.delete(partyUrl(partyId)));
   },
 };
 
@@ -1067,6 +1220,29 @@ export const lineupQuery = () =>
     staleTime: 5 * MINUTE,
   });
 
+/** POST /api/player/guide/channels/preview; programs are rows named by fields,
+ *  start and end in seconds after base_s */
+export interface ChannelPreview {
+  count: number;
+  hours: number;
+  blurb: string;
+  art: string[];
+  base_s: string;
+  fields?: string[];
+  programs: [
+    number,
+    number,
+    string,
+    string,
+    number | null,
+    string,
+    string,
+    string | null,
+    number,
+    string | null,
+  ][];
+}
+
 export const guideEdits = {
   add: async (scope: 'server' | 'mine', spec: import('./-lib/channels').ChannelSpec) =>
     (
@@ -1081,6 +1257,19 @@ export const guideEdits = {
         .json<{ channel: import('./-lib/channels').SavedChannel }>()
     ).channel,
   remove: async (id: string) => apiClient.delete(`player/guide/channels/${id}`).json(),
+  /** what a channel being made would air: counted, and its next hours as the guide will air them */
+  preview: async (
+    spec: import('./-lib/channels').ChannelSpec,
+    channelId?: string | null,
+    signal?: AbortSignal,
+  ) =>
+    apiClient
+      .post('player/guide/channels/preview', {
+        json: { spec, ...(channelId ? { channel_id: `made-${channelId}` } : {}) },
+        signal,
+        timeout: 30_000,
+      })
+      .json<ChannelPreview>(),
   saveLineup: async (entries: import('./-lib/channels').LineupEntry[]) =>
     (
       await apiClient
@@ -1201,14 +1390,23 @@ export interface LyricsTranslateResponse {
   error?: string;
 }
 
-export const lyricsQuery = (trackId: string) =>
+/** a song's lyrics. ``byName``: it isn't in the library, so by what it's called */
+export const lyricsQuery = (trackId: string, byName?: PlayItem | null) =>
   queryOptions({
     queryKey: ['player', 'lyrics', trackId],
     queryFn: async (): Promise<Lyrics> => {
-      const res = await apiClient.get(`player/lyrics/track/${trackId}`, {
-        throwHttpErrors: false,
-        timeout: 45_000,
-      });
+      const options = { throwHttpErrors: false, timeout: 45_000 };
+      const res = await (byName
+        ? apiClient.post('lyrics/fetch', {
+            ...options,
+            json: {
+              title: byName.title,
+              artist: byName.subtitle ?? '',
+              album: byName.parentTitle ?? '',
+              duration: Math.round(byName.duration ?? 0),
+            },
+          })
+        : apiClient.get(`player/lyrics/track/${trackId}`, options));
       return (await res.json()) as Lyrics;
     },
     staleTime: Number.POSITIVE_INFINITY,
@@ -1397,6 +1595,7 @@ export async function selectProfile(
   profileId: number,
   secret?: { pin?: string; password?: string },
 ): Promise<SelectResult> {
+  await window.finishRemovals?.();
   const res = await apiClient.post('profiles/select', {
     json: {
       profile_id: profileId,
@@ -2084,9 +2283,12 @@ export type WatchlistKind = 'movie' | 'show' | 'youtube';
 
 export interface WatchlistItem {
   item_type: WatchlistKind;
+  /** a library id, a youtube id, or "tmdb:<id>" for a title you don't own (#2845) */
   item_id: string;
   meta?: ProgressMeta | null;
   added_at: number;
+  /** the tmdb id when the server knows it */
+  tmdb_id?: number | null;
 }
 
 export const watchlistQuery = () =>
@@ -2109,6 +2311,143 @@ export async function removeFromWatchlist(item_type: WatchlistKind, item_id: str
   await apiClient.delete('player/watchlist', { searchParams: { item_type, item_id } });
 }
 
+// ── watchlist sync with plex, jellyfin and emby (#2845) ─────────────────
+
+export type WatchlistService = 'plex' | 'jellyfin';
+export type SyncDirection = 'import' | 'export' | 'both';
+
+export interface WatchlistSyncCounts {
+  added_here: number;
+  removed_here: number;
+  added_there: number;
+  removed_there: number;
+  not_on_service?: number;
+  waiting: number;
+  held: number;
+  here: number;
+  there: number;
+}
+
+export interface WatchlistSyncService {
+  service: WatchlistService;
+  available: boolean;
+  connected: boolean;
+  account: string;
+  direction: SyncDirection;
+  auto: boolean;
+  last_run: number | null;
+  last_ok: number | null;
+  last_error: string | null;
+  counts: WatchlistSyncCounts | null;
+  synced_once: boolean;
+  holds: string;
+  can_use_server_account?: boolean;
+  uses_server_account?: boolean;
+  user_set?: boolean;
+}
+
+export interface WatchlistSyncStatus {
+  enabled: boolean;
+  is_admin: boolean;
+  services: WatchlistSyncService[];
+}
+
+export interface SyncTitle {
+  kind: 'movie' | 'show';
+  tmdb_id: number;
+  title: string;
+  year: number | null;
+}
+
+export interface WatchlistSyncResult {
+  status: 'ok' | 'partial' | 'error' | 'preview';
+  error?: string;
+  counts?: WatchlistSyncCounts & { here?: number; there?: number };
+  warnings?: string[];
+  errors?: string[];
+  first_sync?: boolean;
+  to_watchlist?: SyncTitle[];
+  off_watchlist?: SyncTitle[];
+  to_service?: SyncTitle[];
+  off_service?: SyncTitle[];
+  held?: number;
+  services?: WatchlistSyncService[];
+}
+
+export const watchlistSyncQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'watchlist-sync'],
+    queryFn: () => apiClient.get('player/watchlist/sync').json<WatchlistSyncStatus>(),
+    staleTime: 30_000,
+  });
+
+/** what you play, on your Discord profile (core/playback/discord_status.py) */
+export interface DiscordStatus {
+  on: boolean;
+  /** there's an application ID to use */
+  ready: boolean;
+  /** the helper asked in the last half minute */
+  helper_connected: boolean;
+  /** an admin only, from here down: on the server's own Discord */
+  here?: boolean;
+  here_found?: boolean;
+  here_problem?: string;
+  application_id?: string;
+  built_in?: boolean;
+}
+
+export const discordStatusQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'discord'],
+    queryFn: () => apiClient.get('player/discord').json<DiscordStatus>(),
+    // is the helper there yet? only asked while the settings are open
+    refetchInterval: (q) => (q.state.data?.on ? 5000 : false),
+  });
+
+export const saveDiscordStatus = (changes: {
+  on?: boolean;
+  here?: boolean;
+  new_link?: boolean;
+  application_id?: string;
+}) => apiClient.put('player/discord', { json: changes }).json<DiscordStatus>();
+
+export const setWatchlistSyncEnabled = (enabled: boolean) =>
+  apiClient
+    .put('player/watchlist/sync/enabled', { json: { enabled } })
+    .json<{ enabled: boolean }>();
+
+export const startPlexWatchlistPin = () =>
+  apiClient.post('player/watchlist/sync/plex/pin').json<{ pin_id: number; url: string }>();
+
+export const checkPlexWatchlistPin = (pinId: number) =>
+  apiClient
+    .post(`player/watchlist/sync/plex/pin/${pinId}`)
+    .json<{ connected: boolean; services?: WatchlistSyncService[] }>();
+
+export const connectWatchlistService = (service: WatchlistService, serverAccount = false) =>
+  apiClient
+    .post(`player/watchlist/sync/${service}/connect`, { json: { server_account: serverAccount } })
+    .json<{ services: WatchlistSyncService[] }>();
+
+export const updateWatchlistSync = (
+  service: WatchlistService,
+  body: { direction?: SyncDirection; auto?: boolean },
+) =>
+  apiClient
+    .put(`player/watchlist/sync/${service}`, { json: body })
+    .json<{ services: WatchlistSyncService[] }>();
+
+export const disconnectWatchlistService = (service: WatchlistService) =>
+  apiClient.delete(`player/watchlist/sync/${service}`).json<{ services: WatchlistSyncService[] }>();
+
+export const runWatchlistSync = (
+  service: WatchlistService,
+  body: { preview?: boolean; force?: boolean } = {},
+) =>
+  apiClient
+    .post(`player/watchlist/sync/${service}/run`, { json: body, timeout: 120_000 })
+    .json<WatchlistSyncResult>();
+
 export interface ArtistQueueRow {
   track_id: number;
   track_title: string;
@@ -2120,12 +2459,18 @@ export interface ArtistQueueRow {
   file_state: 'active' | 'missing';
 }
 
-/** what an artist's play button queues: their tracks on disk, credits included */
-export async function artistQueue(artistId: number): Promise<ArtistQueueRow[]> {
+/** what an artist's play button queues: their tracks on disk, credits included.
+ *  more: they have more than these */
+export async function artistQueue(
+  artistId: number,
+): Promise<{ rows: ArtistQueueRow[]; more: boolean }> {
   const body = await apiClient
     .get(`library/v2/artists/${artistId}/play-queue`, { searchParams: { limit: 500 } })
-    .json<{ files?: ArtistQueueRow[] }>();
-  return (body.files ?? []).filter((f) => f.file_state === 'active');
+    .json<{ files?: ArtistQueueRow[]; pagination?: { has_next?: boolean } }>();
+  return {
+    rows: (body.files ?? []).filter((f) => f.file_state === 'active'),
+    more: Boolean(body.pagination?.has_next),
+  };
 }
 
 /** how an item plays: its length, parts and chapters (an audiobook's, read from its files) */
@@ -2513,3 +2858,58 @@ export function playTimeText(seconds: number | null | undefined): string {
   const m = Math.floor((s % 3600) / 60);
   return h ? `${h} h${m ? ` ${m} m` : ''}` : `${m} m`;
 }
+
+// ── link a device by the code on its screen (DESIGN-CONNECT 11) ──
+
+export interface DeviceLinkStatus {
+  success: boolean;
+  /** the connect service is reachable and hands out short codes */
+  available: boolean;
+  /** this profile may claim a code */
+  allowed: boolean;
+  words: string | null;
+  /** this server's fingerprint, for the device's Verify step; null when not allowed */
+  fingerprint: string | null;
+  /** the device joins as whoever approves it (the setting is on) */
+  binds_profile: boolean;
+  profile_name: string | null;
+  own_devices: boolean;
+  is_admin: boolean;
+}
+
+export interface DeviceLinkClaim {
+  claim_id: string;
+  code: string;
+  device_name: string;
+  app: string;
+  app_version: string;
+  binds_profile: boolean;
+  seconds_left: number;
+}
+
+export const deviceLinkQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'device-link'],
+    queryFn: () => apiClient.get('devices/link').json<DeviceLinkStatus>(),
+    staleTime: 15_000,
+  });
+
+export const claimDeviceCode = (code: string) =>
+  readJson<{ success: boolean; claim: DeviceLinkClaim; profile_name: string | null }>(
+    apiClient.post('devices/link/claim', { json: { code } }),
+  );
+
+export const approveDeviceLink = (claimId: string) =>
+  readJson<{ success: boolean; device_name: string; binds_profile: boolean }>(
+    apiClient.post(`devices/link/${encodeURIComponent(claimId)}/approve`),
+  );
+
+export const denyDeviceLink = (claimId: string) =>
+  readJson<{ success: boolean }>(
+    apiClient.post(`devices/link/${encodeURIComponent(claimId)}/deny`),
+  );
+
+export const setOwnDeviceLinking = (own_devices: boolean) =>
+  readJson<{ success: boolean; own_devices: boolean }>(
+    apiClient.put('devices/link/settings', { json: { own_devices } }),
+  );

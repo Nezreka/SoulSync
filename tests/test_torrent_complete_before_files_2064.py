@@ -33,7 +33,7 @@ class _Adapter:
 
 @pytest.fixture
 def plugin():
-    with patch('core.download_plugins.torrent.ProwlarrClient'):
+    with patch('core.download_plugins.torrent.IndexerClient'):
         yield TorrentDownloadPlugin()
 
 

@@ -68,7 +68,7 @@ def _file_rows_in_scope(
             chunk = ids[start:start + 500]
             marks = ",".join("?" for _ in chunk)
             rows.extend(conn.execute(
-                f"""SELECT id, track_id, path, size, file_state, missing_scan_count
+                f"""SELECT id, track_id, path, size, file_state, missing_scan_count, source
                       FROM lib2_track_files
                      WHERE id IN ({marks}) AND path IS NOT NULL AND path <> ''
                        AND COALESCE(file_state,'active')<>'deleted'""",
@@ -91,7 +91,7 @@ def _file_rows_in_scope(
             marks = ",".join("?" for _ in chunk)
             rows.extend(conn.execute(
                 f"""SELECT tf.id, tf.track_id, tf.path, tf.size, tf.file_state,
-                             tf.missing_scan_count
+                             tf.missing_scan_count, tf.source
                       FROM lib2_track_files tf
                    JOIN lib2_tracks t ON t.id = tf.track_id
                    WHERE t.album_id IN ({marks}) AND tf.path IS NOT NULL AND tf.path <> ''
@@ -100,7 +100,7 @@ def _file_rows_in_scope(
             ).fetchall())
         return rows
     return conn.execute(
-        """SELECT id, track_id, path, size, file_state, missing_scan_count
+        """SELECT id, track_id, path, size, file_state, missing_scan_count, source
              FROM lib2_track_files WHERE path IS NOT NULL AND path <> ''
               AND COALESCE(file_state,'active')<>'deleted'"""
     ).fetchall()
@@ -696,6 +696,17 @@ def _reconcile_drifted_paths(database, rows, *, stats, repair: bool):
     return repointed, ambiguous, [r for r in rows if int(r["id"]) not in done]
 
 
+def _made_up_server_path(row) -> bool:
+    """A relative path from Navidrome: built from the tags
+    (``Artist/Album/01-02 - Title.mp3``) while the player's "Report Real
+    Path" is off, never a place on disk. Its absence says nothing about the
+    song, so an unattended scan must not confirm it gone and have the song
+    downloaded again."""
+    path = str(row.get("path") or "")
+    return row.get("source") == "navidrome" and not path.startswith(("/", "\\")) \
+        and path[1:2] != ":"
+
+
 def _observe_missing(database, rows, *, stats, manual: bool, ambiguous,
                      presence=None, confirmed=None, confirmed_gone: bool = False,
                      outage_guard: bool = True, confirm_missing: bool = True) -> None:
@@ -769,7 +780,8 @@ def _observe_missing(database, rows, *, stats, manual: bool, ambiguous,
             "root_healthy": confirmed_gone or (
                 not mass and missing_path_root_is_healthy(row["path"])),
             "allow_confirm": (confirm_missing or confirmed_gone)
-                             and int(row["id"]) not in ambiguous,
+                             and int(row["id"]) not in ambiguous
+                             and (manual or not _made_up_server_path(row)),
             "force_confirm": bool(manual),
         }))
         if len(pending) >= _OBSERVATION_FLUSH_BATCH:

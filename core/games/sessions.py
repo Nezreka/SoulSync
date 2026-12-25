@@ -35,9 +35,9 @@ from pathlib import Path
 from typing import Any
 
 from core.games.bios import stage_verified_bios
-from core.games.clients import normalize_client_kind, require_play_capable
+from core.games.clients import ClientCapabilityError, normalize_client_kind, require_play_capable
 from core.games.cores import GamesCoreManager
-from core.games.emu_host import NO_HOST_REASON, EmuHostHandle, reason_code, spawn_emu_host
+from core.games.emu_host import EmuHostHandle, reason_code, spawn_emu_host
 from core.games.organization import clean_game_title, maybe_write_multidisc_m3u, sanitize_component
 from core.games.saves import GamesSaveManager
 from core.games.settings import GamesSettings
@@ -72,6 +72,14 @@ ANALOG_RECLAIM_HOLD_MS = 120
 # Resume state saved), and the liveness pass runs this often while any runs
 IDLE_PARK_SECONDS = 180
 REAP_EVERY_SECONDS = 30.0
+# a crash this soon after the Instant Resume state went in is its doing (a
+# liveness pass may be the first to notice)
+CRASHED_ON_RESUME_S = 60.0 + REAP_EVERY_SECONDS
+# a viewer who hasn't asked for the picture in this long has gone (a tab
+# closed, a TV switched off): the watch stream isn't encoded for nobody
+WATCH_GONE_SECONDS = 90.0
+# a request already on its way when a viewer left doesn't bring them back
+WATCH_LEFT_SECONDS = 10.0
 
 IDLE_WARNING_SECONDS = 45.0
 IDLE_RETURN_SECONDS = 60.0
@@ -106,6 +114,33 @@ def streaming_session_count() -> int:
     return sum(m.streaming_count() for m in list(_MANAGERS))
 
 
+def keep_places(within: float = 7.0) -> int:
+    """the server is about to stop: every game being played keeps its place,
+    all at once (a big console's takes seconds), and its host is put away. their
+    players' screens say why, and go on from there once the server is back. how
+    many were kept; a second caller waits for the first"""
+    with _keeping:
+        until = time.monotonic() + within
+        kept: list[str] = []
+        running = [(manager, sid) for manager in list(_MANAGERS) for sid in manager.stop_starting()]
+        started = []
+        for manager, sid in running:
+            t = threading.Thread(target=manager.keep_and_stop, args=(sid, kept), name=f"games-keep-{sid[:8]}", daemon=True)
+            try:
+                t.start()
+                started.append(t)
+            except RuntimeError:  # python starts no threads any more while it exits: one after the other
+                manager.keep_and_stop(sid, kept)
+        for t in started:
+            t.join(max(0.0, until - time.monotonic()))
+        if running:
+            logger.info("the server is stopping: %s of %s running games kept their place", len(kept), len(running))
+        return len(kept)
+
+
+_keeping = threading.Lock()
+
+
 def _tell_governor_slow(session_id: str, emu_fps: float, target_fps: float) -> None:
     try:
         from core.background_work.governor import get_governor
@@ -117,12 +152,60 @@ def _tell_governor_slow(session_id: str, emu_fps: float, target_fps: float) -> N
                 session_id[:8], emu_fps, target_fps)
 
 
+# why a session is over whose server went away under it
+RESTARTED = "SoulSync was restarted while you were playing."
+
+CRASHED_ON_RESUME_TOAST = (
+    "This game crashed twice going on from where you left off, so it started from its own save. "
+    "That spot is still among its save states."
+)
+NEWER_SAVE_TOAST = (
+    "Your in-game save is newer than the spot you left off at, so the game started from that save. "
+    "The older spot is still among its save states."
+)
+
+
 class ConcurrencyLimitError(RuntimeError):
     """Raised when active play sessions have reached ``max_concurrent_sessions``."""
 
 
 class SessionPermissionError(PermissionError):
     """Raised when a profile lacks permission for watch / handoff / co-op / play."""
+
+
+class SessionNotRunningError(RuntimeError):
+    """the game this session was playing has no host any more"""
+
+
+class GameDidNotStartError(RuntimeError):
+    """no game host, no emulator, or one that couldn't get the game up: in its
+    own words, with reason_code's ``code``"""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.code = reason_code(reason)
+
+
+class ServerStoppingError(RuntimeError):
+    """a start that came while the server is on its way out: the next one takes it"""
+
+
+class _CrashedOnResume(GameDidNotStartError):
+    """its Instant Resume state took the emulator down with it"""
+
+
+def _encoder_share(host: dict[str, Any]) -> float | None:
+    """how much of its time the video chip spends on this stream: what a frame
+    takes to encode, times the frames sent. 0 when the CPU does it"""
+    name = str(host.get("encoder") or "").lower()
+    if not name:
+        return None
+    if name.startswith(("libx26", "none", "cpu")):
+        return 0.0
+    took, fps = host.get("encode_ms"), host.get("sent_fps")
+    if took is None or fps is None:
+        return None
+    return round(min(100.0, max(0.0, float(took) - float(host.get("scale_ms") or 0.0)) * float(fps) / 10.0), 1)
 
 
 def _utc_now() -> str:
@@ -214,13 +297,40 @@ class GamesSessionManager:
         self._lock = threading.Lock()
         self._hosts: dict[str, EmuHostHandle] = {}
         self._reaper: threading.Thread | None = None
-        # starts one at a time: a second start of a game already running
-        # joins it instead of racing it to a second emulator
-        self._start_lock = threading.RLock()
+        # a player's Play, Pause, Park and End of a game one at a time: a second
+        # Play (a double click, another tab) waits for the first and joins it,
+        # instead of racing it to a second emulator, and one that comes while
+        # the game is ending goes on from the place that kept
+        self._game_locks: dict[tuple[int, int | None], Any] = {}
+        # and the places left and the BIOS files, one start at a time. not held
+        # while a game host starts: everybody else's game waited for it, minutes
+        # when a PS3 game started for the first time
+        self._place_lock = threading.Lock()
+        # session id -> (profile, system) of the games starting right now, which
+        # have their place and aren't in the database yet
+        self._starting: dict[str, tuple[int, str]] = {}
         self._watch_lock = threading.Lock()
+        # (session, profile, screen) -> when it last asked for the picture, and
+        # whether it's watching (False once it left)
+        self._watch_seen: dict[tuple[str, int, str | None], tuple[float, bool]] = {}
+        self._processes: dict[str, Any] = {}  # psutil's handle on each host
         self._controller_lock = threading.RLock()
         self._monitoring_players: set[str] = set()
+        # by session, who (profile, screen) isn't in their co-op seat any more:
+        # the seat when their connection went away (seat_back), None when they
+        # left it or were removed
+        self._left_seats: dict[str, dict[tuple[int, str | None], dict | None]] = {}
+        self._died_lock = threading.Lock()
+        # sessions a later press of Play came to: another screen, or a second try
+        # by whoever backed out of a slow start
+        self._joined: set[str] = set()
+        # (profile, game) -> how often in a row it crashed right after going on
+        # from its Instant Resume: twice, and the next start goes without
+        self._resume_crashes: dict[tuple[int, int], int] = {}
+        self._stopping = False
         _MANAGERS.add(self)
+        # still marked as played from before: that server is gone
+        self._end_orphans(RESTARTED)
 
     def streaming_count(self) -> int:
         """this manager's sessions with a running, unpaused emulator"""
@@ -398,7 +508,72 @@ class GamesSessionManager:
         return 1
 
     # ── Liveness: what's really running ────────────────────────────────
-    def _end_orphans(self) -> list[str]:
+    def _forget(self, session_id: str) -> None:
+        """everything kept in memory for a session that's over"""
+        with self._lock:
+            self._hosts.pop(session_id, None)
+        self._joined.discard(session_id)
+        for kept in (self._stats_samples, self._last_host_stats, self._stats_logged,
+                     self._slow_reported, self._processes, self._left_seats):
+            kept.pop(session_id, None)
+        with self._watch_lock:
+            for key in [k for k in self._watch_seen if k[0] == session_id]:
+                self._watch_seen.pop(key, None)
+        self.saves.drop_insurance(session_id)
+
+    def _note_sram(self, session_id: str, place: int | None = None) -> None:
+        """the battery save the host wrote, into the save manager's records, and
+        beside the Instant Resume (``place``) that was made with it"""
+        try:
+            with self.db.connect() as conn:
+                row = conn.execute(
+                    "SELECT host_profile_id, game_id FROM game_sessions WHERE id = ?", (session_id,)
+                ).fetchone()
+            if row is not None:
+                host = self.get_host(session_id)
+                self.saves.note_sram(
+                    int(row["host_profile_id"]), int(row["game_id"]), host.save_file if host else None)
+                if place is not None and host is not None:
+                    self.saves.note_left_with(place, host.saved_in)
+        except Exception:  # noqa: BLE001 - the save itself is on disk either way
+            logger.warning("game session %s: its battery save wasn't recorded", session_id[:8], exc_info=True)
+
+    def _not_on_the_way_out(self) -> None:
+        if self._stopping:
+            raise ServerStoppingError("SoulSync is restarting. Try again in a moment.")
+
+    def stop_starting(self) -> list[str]:
+        """no game starts any more; the sessions that have a host"""
+        self._stopping = True
+        with self._lock:
+            return list(self._hosts)
+
+    def keep_and_stop(self, session_id: str, kept: list[str]) -> None:
+        """one game put away for keep_places: into ``kept`` when its place is.
+        one that's still starting has no session yet: the place it had stays"""
+        try:
+            sess = self.get_session(session_id)
+            if sess is None:
+                return
+            with self._game_lock(sess["game_id"], sess["host_profile_id"]):  # an End on its way keeps it too
+                host = self.get_host(session_id)
+                if host is not None and self._stop_game(sess, host, "Instant Resume", why=RESTARTED) is not None:
+                    kept.append(session_id)
+        except Exception:
+            logger.exception("game session %s: its place wasn't kept", session_id[:8])
+
+    def _mark_ended(self, session_id: str, why: str | None = None) -> None:
+        """over, in the database. ``why`` when the game stopped by itself: its
+        player's screen says so, and offers to start it again"""
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP, "
+                "last_activity_at = CURRENT_TIMESTAMP, stopped = ? WHERE id = ? AND state != 'ended'",
+                (why, session_id),
+            )
+            conn.commit()
+
+    def _end_orphans(self, why: str | None = None) -> list[str]:
         """sessions marked playing or paused with no host behind them (the
         server restarted, or the host is gone) aren't running: they end, so
         they stop counting against the concurrent-session cap"""
@@ -411,37 +586,52 @@ class GamesSessionManager:
             for sid in orphans:
                 conn.execute(
                     "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP, "
-                    "last_activity_at = CURRENT_TIMESTAMP WHERE id = ? AND state IN ('playing', 'paused')",
-                    (sid,),
+                    "last_activity_at = CURRENT_TIMESTAMP, stopped = ? "
+                    "WHERE id = ? AND state IN ('playing', 'paused')",
+                    (why, sid),
                 )
             if orphans:
                 conn.commit()
         for sid in orphans:
+            self._forget(sid)
             logger.info("game session %s had no host behind it (server restart?): ended", sid[:8])
         return orphans
+
+    def _end_died(self) -> list[str]:
+        """sessions whose game host stopped under them end: what it saved while
+        it ran is on disk, and there's nothing more to take. one pass at a time:
+        the liveness pass and somebody's start counted one crash as two"""
+        with self._died_lock:
+            return self._end_died_now()
+
+    def _end_died_now(self) -> list[str]:
+        with self._lock:
+            hosts = [(sid, host) for sid, host in self._hosts.items() if sid not in self._starting]
+        died = [(sid, host) for sid, host in hosts if host.has_stopped]
+        for sid, host in died:
+            sess = self.get_session(sid) if host.resumed_at is not None else None
+            if sess is not None:
+                game = (int(sess["host_profile_id"]), int(sess["game_id"]))
+                soon = time.monotonic() - host.resumed_at < CRASHED_ON_RESUME_S
+                self._resume_crashes[game] = self._resume_crashes.get(game, 0) + 1 if soon else 0
+            why = host.why_unavailable()
+            self._mark_ended(sid, why)
+            self._note_sram(sid)
+            self._forget(sid)
+            host.stop()  # its folder of picture segments
+            logger.warning("game session %s: its host stopped (%s)", sid[:8], why)
+        return [sid for sid, _ in died]
 
     def reap_idle(self, *, idle_seconds: int = IDLE_PARK_SECONDS) -> dict[str, list[str]]:
         """one pass: orphans end, a host that died ends, a session whose
         stream is connected is alive, and one nobody has been on for
         idle_seconds is parked (its Instant Resume state saved first)"""
-        out: dict[str, list[str]] = {"ended": self._end_orphans(), "parked": [], "died": []}
+        out: dict[str, list[str]] = {"ended": self._end_orphans(), "parked": [], "died": self._end_died()}
         with self._lock:
             hosts = dict(self._hosts)
         for sid, host in hosts.items():
-            if host.native_proc is not None and not host.is_native:
-                # the host process stopped under the session: nothing to save from it
-                with self._lock:
-                    self._hosts.pop(sid, None)
-                with self.db.connect() as conn:
-                    conn.execute(
-                        "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP "
-                        "WHERE id = ? AND state IN ('playing', 'paused')",
-                        (sid,),
-                    )
-                    conn.commit()
-                logger.warning("game session %s: its host stopped (%s)", sid[:8], host.unavailable_reason)
-                out["died"].append(sid)
-                continue
+            self._note_sram(sid)
+            self._drop_gone_watchers(sid)
             if host.is_native and host.send_rpc("stats").get("webrtc_connected"):
                 # someone's watching the stream: alive, whatever the tab's timers do
                 with self.db.connect() as conn:
@@ -490,12 +680,13 @@ class GamesSessionManager:
 
     # ── Launch / Pause / Park / Resume / End (§6, §7, §8, §9) ───────────
     def active_session_count(self) -> int:
+        """games running or starting"""
         self._end_orphans()
+        with self._lock:
+            ids = set(self._starting)
         with self.db.connect() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM game_sessions WHERE state IN ('playing', 'paused')"
-            ).fetchone()
-        return int(row["n"])
+            rows = conn.execute("SELECT id FROM game_sessions WHERE state IN ('playing', 'paused')").fetchall()
+        return len(ids.union(r["id"] for r in rows))
 
     def _resolve_launch_target(self, game_id: int, system_code: str) -> tuple[str, int]:
         # the whole game: every owned disc of its set, disc by disc, each by
@@ -544,6 +735,7 @@ class GamesSessionManager:
         host_profile_id: int = 1,
         client_kind: str = "desktop",
         instant_resume: bool = True,
+        screen: str | None = None,
     ) -> dict[str, Any]:
         """Start (or Instant-Resume) a server-hosted play session.
 
@@ -551,35 +743,62 @@ class GamesSessionManager:
         already has running returns that session (a double click, a page that
         mounted twice, or a second tab), instead of a second emulator taking
         the other concurrent-session slot."""
-        with self._start_lock:
+        self._not_on_the_way_out()
+        self._unpack_first(int(game_id), int(host_profile_id))
+        with self._game_lock(game_id, host_profile_id):
             self._end_orphans()
+            self._end_died()
             running = self._live_session_for(int(game_id), int(host_profile_id))
             if running is not None:
                 host = self.get_host(running)
-                logger.info("game %s already running for profile %s: joining session %s",
-                            game_id, host_profile_id, running[:8])
-                return self._start_answer(running, host, resumed_from="running", toast=None)
-            return self._start_new_session(
-                game_id,
-                host_profile_id=host_profile_id,
-                client_kind=client_kind,
-                instant_resume=instant_resume,
-            )
+                try:
+                    if host is not None and host.paused:
+                        self.resume_session(running)
+                    self._hosted_from(running, screen)
+                    self._joined.add(running)
+                    logger.info("game %s already running for profile %s: joining session %s",
+                                game_id, host_profile_id, running[:8])
+                    return self._start_answer(running, host, resumed_from="running", toast=None)
+                except SessionNotRunningError as exc:
+                    # its host is stuck: it goes, and the game starts from its last save
+                    logger.warning("game session %s couldn't go on (%s): starting the game again", running[:8], exc)
+                    self.end_session(running)
+            with self._game_lock(game_id):  # two players' starts share its playlist and add-ons
+                return self._start_new_session(
+                    game_id,
+                    host_profile_id=host_profile_id,
+                    client_kind=client_kind,
+                    instant_resume=instant_resume,
+                    screen=screen,
+                )
+
+    def _game_lock(self, game_id: int, profile_id: int | None = None) -> Any:
+        return self._game_locks.setdefault((int(game_id), profile_id and int(profile_id)), threading.RLock())
+
+    def _unpack_first(self, game_id: int, profile_id: int) -> None:
+        """A game that sits in a zip or 7z is unpacked before it takes a place:
+        gigabytes of disc would keep somebody else's game out."""
+        if not self.get_permissions(profile_id)["can_play"]:
+            return  # the start itself says so
+        if any(r.get("archive_member") for r in self.db.owned_files_for_set(game_id)):
+            from core.games.organization import launch_files_by_disc
+
+            launch_files_by_disc(self.db, game_id, cache_dir=self.saves.saves_dir.parent / "external_cache")
 
     def _live_session_for(self, game_id: int, profile_id: int) -> str | None:
-        """this profile's running session of this game, with its host up"""
+        """this profile's session of this game with its host up, paused or
+        not: a second emulator on the same battery save would leave whichever
+        stopped last with the only copy"""
         with self.db.connect() as conn:
             rows = conn.execute(
                 "SELECT id FROM game_sessions WHERE game_id = ? AND host_profile_id = ? "
-                "AND state = 'playing' ORDER BY started_at DESC",
+                "AND state IN ('playing', 'paused') ORDER BY state = 'playing' DESC, started_at DESC",
                 (game_id, profile_id),
             ).fetchall()
         for r in rows:
             host = self.get_host(r["id"])
-            if host is None:
-                continue
-            if host.native_proc is not None and not host.is_native:
-                continue  # its host died: the liveness pass ends it
+            if host is None or host.has_stopped:
+                continue  # its host just died
             return r["id"]
         return None
 
@@ -606,6 +825,7 @@ class GamesSessionManager:
         host_profile_id: int,
         client_kind: str,
         instant_resume: bool,
+        screen: str | None = None,
     ) -> dict[str, Any]:
         kind = require_play_capable(client_kind)
         perms = self.get_permissions(host_profile_id)
@@ -617,30 +837,78 @@ class GamesSessionManager:
             raise ValueError(f"game {game_id} not found")
         system_code = str(game["system"])
 
-        # Concurrency governance (§6).
-        cap = self.settings.max_concurrent_sessions
-        running = self.active_session_count()
-        if running >= cap:
-            raise ConcurrencyLimitError(
-                f"Maximum concurrent sessions reached ({running}/{cap}). End or park an active session first."
-            )
+        session_id = uuid.uuid4().hex
+        staging_dir = self._take_place(session_id, system_code, int(host_profile_id))
+        try:
+            for again in (True, True, False):  # the third time goes without the state that took it down
+                try:
+                    return self._start_in_place(
+                        session_id, game_id, system_code, staging_dir,
+                        host_profile_id=host_profile_id, kind=kind, instant_resume=instant_resume, screen=screen,
+                    )
+                except _CrashedOnResume:
+                    if not again:
+                        raise
+                    self._let_go(session_id)
+        except BaseException:
+            self._let_go(session_id)
+            raise
+        finally:
+            with self._lock:
+                self._starting.pop(session_id, None)
 
-        # BIOS verification gate (§9) — blocks launch if required BIOS missing/wrong.
-        staging_dir = self.saves.saves_dir / "bios_staging" / system_code
-        if system_code in {"ps3", "xbox", "xbox360"}:
-            # each emulated disk has a single writer
-            with self.db.connect() as conn:
-                busy = conn.execute(
-                    "SELECT 1 FROM game_sessions WHERE host_profile_id = ? AND system_code = ? "
-                    "AND state IN ('playing', 'paused')",
-                    (host_profile_id, system_code),
-                ).fetchone()
-            if busy:
-                raise ConcurrencyLimitError("Exit the other game on this console before starting another.")
-            staging_dir = self.saves.saves_dir / "systems" / f"profile_{int(host_profile_id)}" / system_code
-            staging_dir.mkdir(parents=True, exist_ok=True)
-        stage_verified_bios(system_code, self.settings.bios_folder, staging_dir)
+    def _let_go(self, session_id: str) -> None:
+        """the host of a start that failed: it would run on with nobody knowing"""
+        host = self.get_host(session_id)
+        if host is not None:
+            self._forget(session_id)
+            host.stop()
 
+    def _take_place(self, session_id: str, system_code: str, profile_id: int) -> Path:
+        """one of the places for games at the same time, and the console's BIOS
+        files made ready: the folder they're in. raises without either"""
+        with self._place_lock:
+            # Concurrency governance (§6).
+            cap = self.settings.max_concurrent_sessions
+            running = self.active_session_count()
+            if running >= cap:
+                raise ConcurrencyLimitError(
+                    f"Maximum concurrent sessions reached ({running}/{cap}). End or park an active session first."
+                )
+
+            # BIOS verification gate (§9) — blocks launch if required BIOS missing/wrong.
+            staging_dir = self.saves.saves_dir / "bios_staging" / system_code
+            if system_code in {"ps3", "xbox", "xbox360"}:
+                # each emulated disk has a single writer
+                with self._lock:
+                    busy = (profile_id, system_code) in self._starting.values()
+                with self.db.connect() as conn:
+                    busy = busy or conn.execute(
+                        "SELECT 1 FROM game_sessions WHERE host_profile_id = ? AND system_code = ? "
+                        "AND state IN ('playing', 'paused')",
+                        (profile_id, system_code),
+                    ).fetchone()
+                if busy:
+                    raise ConcurrencyLimitError("Exit the other game on this console before starting another.")
+                staging_dir = self.saves.saves_dir / "systems" / f"profile_{profile_id}" / system_code
+                staging_dir.mkdir(parents=True, exist_ok=True)
+            stage_verified_bios(system_code, self.settings.bios_folder, staging_dir)
+            with self._lock:
+                self._starting[session_id] = (profile_id, system_code)
+            return staging_dir
+
+    def _start_in_place(
+        self,
+        session_id: str,
+        game_id: int,
+        system_code: str,
+        staging_dir: Path,
+        *,
+        host_profile_id: int,
+        kind: str,
+        instant_resume: bool,
+        screen: str | None,
+    ) -> dict[str, Any]:
         # Core installation check (§12) — zero bundled cores, routes to Settings if missing.
         core_info = self.cores.resolve_core_for_game(game_id, system_code)
         spec = core_info["spec"]
@@ -674,28 +942,56 @@ class GamesSessionManager:
         # probe only hosts that need a renderer decision
         import os
 
-        from core.games.core_options import declared_options, overrides_for
-        from core.games.emu_host import host_has_vulkan
+        from core.games import console_memory
+        from core.games.core_options import declared_options, overrides_for, still_offered
+        from core.games.emu_host import host_vulkan_cached
 
         trial = core_id == "lrps2" and os.getenv("SOULSYNC_LRPS2_VULKAN") == "1"
-        vulkan = self._allow_native_host and (trial or system_code in {"ps3", "xbox", "xbox360"}) and host_has_vulkan()
+        vulkan = self._allow_native_host and (trial or system_code in {"ps3", "xbox", "xbox360"}) and host_vulkan_cached()
         if self._allow_native_host and core_id == "xenia_edge" and not vulkan:
             raise ValueError("Xbox 360 requires an updated Vulkan game host and a Vulkan 1.1 GPU driver.")
 
         stream_height = self.settings.stream_resolution
         options: dict[str, str] = {}
         if self._allow_native_host:
+            options = console_memory.settings(core_id)
             try:
+                declared = declared_options(core_info["installed_path"], system_dir=staging_dir)
                 options = overrides_for(
                     core_id,
-                    declared_options(core_info["installed_path"], system_dir=staging_dir),
+                    declared,
                     stream_height=stream_height,
                     enhanced=self.settings.enhanced_graphics,
                     intro=self.settings.console_intro,
                     vulkan=vulkan, lrps2_vulkan=trial,
                 )
+                # the admin's own settings win over ours
+                options.update(still_offered(declared, core_info.get("settings") or {}))
             except Exception as exc:  # noqa: BLE001 - a game still starts on the core's own defaults
                 logger.warning("game settings for %s not built: %s", core_id, exc)
+        # the admin's number in the core's own setting is the one asked for
+        if spec.own_run_ahead in options:
+            chosen = options[spec.own_run_ahead]
+            req_ra = int(chosen) if chosen.isdigit() else 0
+
+        # each game has its own memory card, unless the admin set the core to
+        # one for every game: that one is in the console's folder
+        save_file = None
+        if console_memory.apart(core_id, system_code, options):
+            try:
+                save_file = self.saves.ready_save(
+                    host_profile_id, game_id, system=system_code, core_id=core_id, launch_path=launch_path,
+                    system_dir=Path(staging_dir),
+                )
+            except OSError as exc:
+                raise ValueError(
+                    f"This game's save couldn't be made ready ({exc.strerror or exc}). "
+                    "Check that the games saves folder can be written to and has room."
+                ) from exc
+        # looked at now: the game writes to it once it runs. on a unit all games
+        # share, an older place would undo what another one saved there since
+        saved_in = save_file or console_memory.in_every_state(core_id, Path(staging_dir))
+        saved_since = saved_in is not None and self.saves.saved_since_left(host_profile_id, game_id, saved_in)
 
         roster = None
         if core_id == "xenia_edge" and self._allow_native_host:
@@ -706,7 +1002,7 @@ class GamesSessionManager:
             except Exception:
                 logger.exception("Automatic Xbox sign-in unavailable, using original title settings")
 
-        session_id = uuid.uuid4().hex
+        target_bitrate_kbps = self.settings.stream_bitrate_for(system_code)
         host = spawn_emu_host(
             session_id=session_id,
             system_code=system_code,
@@ -716,15 +1012,24 @@ class GamesSessionManager:
             serialization_verified=core_info["serialization_verified"],
             requested_run_ahead=req_ra,
             system_dir=staging_dir,
-            save_dir=sram_dir,
+            save_dir=save_file.parent if save_file else sram_dir,
             sram_path=sram_file,
             allow_native=self._allow_native_host,
             stream_height=stream_height,
-            bitrate_kbps=self.settings.stream_bitrate_kbps,
+            bitrate_kbps=target_bitrate_kbps,
             high_quality=self.settings.high_quality_stream,
             core_options=options,
             roster=roster,
+            runs_ahead_itself=bool(spec.own_run_ahead),
         )
+        host.save_file, host.saved_in = save_file, saved_in
+        with self._lock:
+            self._hosts[session_id] = host
+        if host.unavailable_reason or host.has_stopped:
+            # no game, no session. there was one: it counted as a running game,
+            # Play joined it again and again, and leaving it put a stand-in
+            # where the game's Instant Resume had been
+            raise GameDidNotStartError(host.why_unavailable())
 
         # Instant Resume (§6 + §7): check core version tag before loading state!
         resume_toast: str | None = None
@@ -732,25 +1037,8 @@ class GamesSessionManager:
         if core_id in {"xemu", "rpcs3", "xenia_edge"}:
             resume_toast = "Use in-game saves before exiting. This core has no Instant Resume."
         elif instant_resume:
-            res = self.saves.latest_instant_resume(
-                host_profile_id,
-                game_id,
-                current_core_id=core_id,
-                current_core_version_hash=version_hash,
-            )
-            if res.get("loaded") and res.get("payload") and host.load_state_bytes(res["payload"]):
-                resumed_from = "instant_resume"
-            elif res.get("loaded") and res.get("payload"):
-                # the core refused the state: say so, and the game starts from
-                # its in-game save instead of pretending it resumed
-                logger.warning("game %s: the core refused the Instant Resume state, starting fresh", game_id)
-                resume_toast = "Couldn't resume where you left off, so the game started fresh."
-                resumed_from = "sram" if self.saves.read_sram(host_profile_id, game_id) is not None else "cold_boot"
-            elif res.get("skipped_version_mismatch"):
-                resume_toast = res.get("toast")
-                resumed_from = "sram_after_core_update"
-            elif self.saves.read_sram(host_profile_id, game_id) is not None:
-                resumed_from = "sram"
+            resumed_from, resume_toast = self._go_on(
+                host, int(host_profile_id), int(game_id), core_id, version_hash, saved_since=saved_since)
 
         slots = {
             "1": {
@@ -758,14 +1046,12 @@ class GamesSessionManager:
                 "client_kind": kind,
                 "local": True,
                 "connected_at": _utc_now(),
+                "screen": screen,
             }
         }
-        cpu_est = 12.0 if spec.tier == "tier1" else 42.0
-        if host.effective_run_ahead > 0:
-            cpu_est += 6.0 * host.effective_run_ahead
+        init_bitrate_kbps = int(target_bitrate_kbps)
 
-        with self._lock:
-            self._hosts[session_id] = host
+        self._not_on_the_way_out()  # told to stop while this started
         self._ensure_reaper()
 
         with self.db.connect() as conn:
@@ -788,9 +1074,9 @@ class GamesSessionManager:
                     int(host_profile_id),
                     disc_count,
                     host.effective_run_ahead,
-                    cpu_est,
-                    8.0,
-                    18000,
+                    0.0,  # both measured once it runs (host_stats)
+                    0.0,
+                    init_bitrate_kbps,
                     json.dumps(slots),
                     json.dumps({"rtt_ms": 0.0, "decode_ms": 4.0, "jitter_ms": 0.5, "packet_loss_pct": 0.0}),
                 ),
@@ -799,46 +1085,186 @@ class GamesSessionManager:
 
         return self._start_answer(session_id, host, resumed_from=resumed_from, toast=resume_toast)
 
+    def _go_on(
+        self, host: EmuHostHandle, profile_id: int, game_id: int, core_id: str, version_hash: str, *, saved_since: bool
+    ) -> tuple[str, str | None]:
+        """back to where the player left off: what the game goes on from, and
+        what to tell them about it"""
+        def own_save() -> str:
+            return "sram" if self.saves.read_sram(profile_id, game_id) is not None else "cold_boot"
+
+        game = (profile_id, game_id)
+        if self._resume_crashes.get(game, 0) > 1:
+            del self._resume_crashes[game]  # it would never open again
+            self.saves.set_resume_aside(profile_id, game_id, "Where it crashed")
+            return own_save(), CRASHED_ON_RESUME_TOAST
+        if saved_since:
+            self.saves.set_resume_aside(profile_id, game_id, "Older than your in-game save")
+            return "sram", NEWER_SAVE_TOAST
+        res = self.saves.latest_instant_resume(
+            profile_id,
+            game_id,
+            current_core_id=core_id,
+            current_core_version_hash=version_hash,
+        )
+        if res.get("loaded") and res.get("payload"):
+            if host.load_state_bytes(res["payload"]):
+                host.resumed_at = time.monotonic()
+                return "instant_resume", None
+            if host.has_stopped:
+                self._resume_crashes[game] = self._resume_crashes.get(game, 0) + 1
+                raise _CrashedOnResume(host.why_unavailable())
+            # the core refused the state: say so, and the game starts from
+            # its in-game save instead of pretending it resumed
+            logger.warning("game %s: the core refused the Instant Resume state, starting fresh", game_id)
+            return own_save(), "Couldn't resume where you left off, so the game started fresh."
+        if res.get("skipped_version_mismatch"):
+            return "sram_after_core_update", res.get("toast")
+        return own_save(), res.get("toast")  # its file is gone
+
     def get_host(self, session_id: str) -> EmuHostHandle | None:
         with self._lock:
             return self._hosts.get(session_id)
 
-    def webrtc_config(self, session_id: str) -> dict[str, Any]:
+    def webrtc_config(self, session_id: str, *, client_is_lan: bool = False) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
         host = self.get_host(session_id)
+        ended = sess["state"] == "ended"
+        live = not ended and host is not None and host.is_native
+        why = None
+        if not live:
+            why = sess["stopped"] or (
+                "This game has ended." if ended else host.why_unavailable() if host is not None else None)
         return {
             "session_id": session_id,
-            "native_host": bool(host and host.is_native),
+            "native_host": live,
             # why not, in words and as a code the play page titles (#black
             # screen with "binary not present" while the host was there)
-            **({"unavailable_reason": host.unavailable_reason or NO_HOST_REASON,
-                "reason": reason_code(host.unavailable_reason)}
-               if host is not None and not host.is_native else {}),
-            "ice_servers": self.settings.ice_servers(),
+            **({"unavailable_reason": why, "reason": reason_code(why)} if why else {}),
+            "ice_servers": self.settings.ice_servers(client_is_lan=client_is_lan),
             "encode": host.encode_config() if host else None,
             "webrtc": {
                 "signaling_mode": "p2p_connect_ssync",
                 "playout_delay_hint_s": 0.0,
-                "data_channel": {"label": "input", "ordered": False, "maxRetransmits": 0},
+                "data_channel": {"label": "soulsync-input", "ordered": False, "maxRetransmits": 0},
             },
         }
 
+    # A profile can be signed in on several devices (every kid on "Kids"), so a
+    # player is a profile on a screen: the paired device or browser asking, as
+    # api/games/sessions.py names it. None when it can't be told apart.
     @staticmethod
-    def _peer_slot(sess: dict, profile_id: int) -> int:
+    def _seat_of(sess: dict, profile_id: int, screen: str | None) -> int | None:
+        """the co-op seat this screen was given"""
+        for key, player in sess["slots"].items():
+            if (screen and int(key) > 1 and not player.get("local")
+                    and player.get("profile_id") == profile_id and player.get("screen") == screen):
+                return int(key)
+        return None
+
+    def _peer_slot(self, sess: dict, profile_id: int, screen: str | None = None) -> int:
+        """whose connection this is: 0 the host's own, else the seat it was given"""
+        seat = self._seat_of(sess, profile_id, screen)
+        if seat:
+            return seat
+        if profile_id == sess["driver_profile_id"] != sess["host_profile_id"]:
+            return 1
+        if screen and (profile_id, screen) in self._left_seats.get(sess["id"], ()):
+            # on the host's own profile it would take over the host's picture
+            raise SessionPermissionError("You're not in this game any more. Join it again to play on.")
         if profile_id == sess["host_profile_id"]:
             return 0
-        if profile_id == sess["driver_profile_id"]:
-            return 1
         for key, player in sess["slots"].items():
-            if int(key) > 1 and not player.get("local") and player.get("profile_id") == profile_id:
+            if (int(key) > 1 and not player.get("local") and player.get("profile_id") == profile_id
+                    and not (screen and player.get("screen"))):
                 return int(key)
         raise ValueError("No controller is assigned to this profile.")
 
+    @_controller_change
+    def _hosted_from(self, session_id: str, screen: str | None) -> None:
+        """the game is on this screen now: it started it, or took it over from
+        another device on the same profile"""
+        if not screen:
+            return
+        sess = self.get_session(session_id)
+        first = (sess or {}).get("slots", {}).get("1")
+        if not first or first.get("screen") == screen:
+            return
+        seat = self._seat_of(sess, int(sess["host_profile_id"]), screen)
+        if seat:
+            self.leave_coop_slot(session_id, slot=seat, actor_profile_id=int(sess["host_profile_id"]))
+            sess = self.get_session(session_id) or sess
+        self._left_seats.get(session_id, {}).pop((int(sess["host_profile_id"]), screen), None)
+        slots = {**sess["slots"], "1": {**first, "screen": screen}}
+        with self.db.connect() as conn:
+            conn.execute("UPDATE game_sessions SET slots_json = ? WHERE id = ?", (json.dumps(slots), session_id))
+            conn.commit()
+
     def negotiate_webrtc_offer(
         self, session_id: str, *, sdp: str, sdp_type: str = "offer", audio_sync: bool = True,
-        native_sync: bool = False, profile_id: int | None = None,
+        native_sync: bool = False, profile_id: int | None = None, client_address: str = "",
+        host_header: str = "", client_ip: str = "", via_cloudflare: bool = False,
+        pixel_scale: bool = False, screen: str | None = None,
+    ) -> dict[str, Any]:
+        """the host's answer, made reachable across Docker, Tailscale, and WAN NAT (#2852):
+        ``client_address`` / ``host_header`` tell us how the device reached SoulSync."""
+        from core.games.stream_network import is_lan_client
+
+        lan = is_lan_client(client_ip, via_cloudflare=via_cloudflare) if (client_ip or via_cloudflare) else False
+        wan = bool(via_cloudflare or (client_ip and not lan))
+        res = self._negotiate_webrtc_offer(
+            session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync,
+            native_sync=native_sync, profile_id=profile_id, ports=self.settings.stream_udp_ports,
+            client_is_lan=lan, wan=wan, pixel_scale=pixel_scale, screen=screen,
+        )
+        return self.reachable_answer(
+            res, client_address, host_header=host_header, client_ip=client_ip, via_cloudflare=via_cloudflare,
+        )
+
+    def reachable_answer(
+        self,
+        res: Any,
+        client_address: str = "",
+        *,
+        host_header: str = "",
+        client_ip: str = "",
+        via_cloudflare: bool = False,
+    ) -> Any:
+        """a host's WebRTC answer with the published-port copies of its candidates,
+        and the network hint when a device can't reach it (#2852; play and watch)"""
+        if not isinstance(res, dict) or not res.get("ok") or not res.get("sdp"):
+            return res
+        from core.games.stream_network import (
+            CLOUDFLARE_GAME_HINT,
+            advertise,
+            resolve_advertise_address,
+            unreachable_hint,
+        )
+
+        ports = self.settings.stream_udp_ports
+        address = resolve_advertise_address(
+            self.settings.stream_advertise_address,
+            host_header or client_address,
+            client_ip=client_ip,
+            via_cloudflare=via_cloudflare,
+        )
+        res = dict(res)
+        res["sdp"] = advertise(str(res["sdp"]), address, ports)
+        if via_cloudflare and not self.settings.turn_urls and not ports:
+            res["network_hint"] = CLOUDFLARE_GAME_HINT
+        else:
+            hint = unreachable_hint(str(res["sdp"]), client_address or address, ports)
+            if hint:
+                res["network_hint"] = hint
+        return res
+
+    def _negotiate_webrtc_offer(
+        self, session_id: str, *, sdp: str, sdp_type: str, audio_sync: bool,
+        native_sync: bool, profile_id: int | None, ports: tuple[int, int] | None,
+        client_is_lan: bool = False, wan: bool = False, pixel_scale: bool = False,
+        screen: str | None = None,
     ) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
@@ -846,20 +1272,29 @@ class GamesSessionManager:
         host = self.get_host(session_id)
         if host is None:
             raise ValueError("session is not running")
-        slot = self._peer_slot(sess, profile_id) if profile_id is not None else 0
+        ice = self.settings.ice_servers(client_is_lan=client_is_lan)
+        slot = self._peer_slot(sess, profile_id, screen) if profile_id is not None else 0
+        if not slot and profile_id == sess["host_profile_id"]:
+            self._hosted_from(session_id, screen)
         if slot:
             if not host.player_rtc:
                 raise ValueError("Update the game host to support remote controllers.")
             return host.send_rpc("webrtc_offer", peer_slot=slot, peer_profile=profile_id,
-                                 sdp=sdp, type=sdp_type, ice_servers=self.settings.ice_servers(),
-                                 audio_sync=audio_sync, native_sync=native_sync and audio_sync)
+                                 sdp=sdp, type=sdp_type, ice_servers=ice,
+                                 audio_sync=audio_sync, native_sync=native_sync and audio_sync,
+                                 **({"port_range": list(ports)} if ports else {}),
+                                 **({"wan": True} if wan else {}),
+                                 **({"pixel_scale": True} if pixel_scale else {}))
         return host.negotiate_webrtc_offer(
-            sdp, sdp_type, ice_servers=self.settings.ice_servers(), audio_sync=audio_sync,
-            native_sync=native_sync,
+            sdp, sdp_type, ice_servers=ice, audio_sync=audio_sync,
+            native_sync=native_sync, port_range=ports,
+            **({"wan": True} if wan else {}),
+            **({"pixel_scale": True} if pixel_scale else {}),
         )
 
     def add_webrtc_ice(
-        self, session_id: str, *, candidate: str, mid: str = "", profile_id: int | None = None
+        self, session_id: str, *, candidate: str, mid: str = "", profile_id: int | None = None,
+        screen: str | None = None,
     ) -> dict[str, Any]:
         host = self.get_host(session_id)
         if host is None:
@@ -868,7 +1303,7 @@ class GamesSessionManager:
             sess = self.get_session(session_id)
             if not sess:
                 raise ValueError("session not found")
-            slot = self._peer_slot(sess, profile_id)
+            slot = self._peer_slot(sess, profile_id, screen)
             if slot:
                 if not host.player_rtc:
                     raise ValueError("Update the game host to support remote controllers.")
@@ -912,8 +1347,11 @@ class GamesSessionManager:
         telemetry = json.loads(row.pop("telemetry_json") or "{}")
         max_slots = self.max_coop_slots(int(row["game_id"]))
         boxart = self.db.art_for(int(row["game_id"]), "boxart")
+        from core.games.settings import SYSTEMS_3D
+
         return {
             **row,
+            "is_2d": str(row.get("system_code") or "").strip().lower() not in SYSTEMS_3D,
             "slots": slots,
             "viewers": viewers,
             "viewer_count": len(viewers),
@@ -924,86 +1362,113 @@ class GamesSessionManager:
             "hls_url": f"/api/games/sessions/{row['id']}/hls/index.m3u8",
             "insurance_checkpoints": self.saves.list_insurance(row["id"]),
             "boxart_path": boxart["local_path"] if boxart else None,
+            # why it stopped by itself. None while it runs, and however else it ended
+            "stopped": host.why_unavailable() if host and host.has_stopped else row["stopped"],
         }
 
-    def pause_or_park(self, session_id: str, *, park: bool = False) -> dict[str, Any]:
+    def resume_session(self, session_id: str) -> dict[str, Any]:
+        """a paused game goes on from where it stopped"""
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
         host = self.get_host(session_id)
-        if host is not None:
-            # Snapshot Instant Resume state on pause/park (§6).
-            payload = host.capture_state_bytes()
-            # a host that couldn't save (hung, or the core refused) keeps the
-            # last real Instant Resume instead of writing an empty one
-            if payload:
-                self.saves.save_state(
-                    profile_id=int(sess["host_profile_id"]),
-                    game_id=int(sess["game_id"]),
-                    core_id=sess["core_id"],
-                    core_version_hash=sess["core_version_hash"],
-                    payload=payload,
-                    kind="instant_resume",
-                    slot=0,
-                    session_id=session_id,
-                    label="Instant Resume",
-                )
-            if park and not payload:
-                return self.end_session(session_id)
-            host.save_sram()
-            host.pause()
-            if park:
-                host.stop()
-                with self._lock:
-                    self._hosts.pop(session_id, None)
-
-        new_state = "parked" if park else "paused"
-        new_handoff = HANDOFF_PARKED if park else sess["handoff_state"]
+        if host is None or host.has_stopped or sess["state"] not in ("playing", "paused"):
+            raise SessionNotRunningError("This game isn't running any more. Start it again to go on.")
+        if not host.resume():
+            raise SessionNotRunningError("The game host isn't answering.")
         with self.db.connect() as conn:
             conn.execute(
-                "UPDATE game_sessions SET state = ?, handoff_state = ?, last_activity_at = CURRENT_TIMESTAMP "
-                "WHERE id = ?",
-                (new_state, new_handoff, session_id),
+                "UPDATE game_sessions SET state = 'playing', last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (session_id,),
             )
             conn.commit()
         return self.get_session(session_id) or {}
 
-    def end_session(self, session_id: str, *, save_sram: bytes | None = None) -> dict[str, Any]:
+    def _keep_place(self, sess: dict[str, Any], host: EmuHostHandle, label: str) -> int | None:
+        """the game's Instant Resume state, its id. a host that couldn't save
+        (hung, or the core refused) keeps the last real one instead of an empty
+        one: None"""
+        payload = host.capture_state_bytes()
+        if not payload:
+            return None
+        profile_id, game_id = int(sess["host_profile_id"]), int(sess["game_id"])
+        state = self.saves.save_state(
+            profile_id=profile_id,
+            game_id=game_id,
+            core_id=sess["core_id"],
+            core_version_hash=sess["core_version_hash"],
+            payload=payload,
+            kind="instant_resume",
+            slot=0,
+            session_id=sess["id"],
+            label=label,
+        )
+        self._resume_crashes.pop((profile_id, game_id), None)
+        return int(state["id"])
+
+    def _stop_game(
+        self, sess: dict[str, Any], host: EmuHostHandle, label: str, *, why: str | None = None
+    ) -> int | None:
+        """the game stops, its place and its save kept first: that place's id.
+        ``why`` is said before the picture goes: its player's screen asks at once"""
+        host.pause()
+        place = self._keep_place(sess, host, label)
+        if why:
+            self._mark_ended(sess["id"], why)
+        host.stop()
+        self._note_sram(sess["id"], place)
+        self._forget(sess["id"])
+        return place
+
+    def pause_or_park(self, session_id: str, *, park: bool = False, left_early: bool = False) -> dict[str, Any]:
+        """left_early: whoever pressed Play was gone before the game was up. it
+        stays for somebody who came to it meanwhile"""
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
-        host = self.get_host(session_id)
-        if host is not None:
-            payload = host.capture_state_bytes()
-            # a host that couldn't save (hung, or the core refused) keeps the
-            # last real Instant Resume instead of writing an empty one
-            if payload:
-                self.saves.save_state(
-                    profile_id=int(sess["host_profile_id"]),
-                    game_id=int(sess["game_id"]),
-                    core_id=sess["core_id"],
-                    core_version_hash=sess["core_version_hash"],
-                    payload=payload,
-                    kind="instant_resume",
-                    slot=0,
-                    session_id=session_id,
-                    label="Session End Resume",
-                )
-            host.stop()
-            with self._lock:
-                self._hosts.pop(session_id, None)
-        if save_sram is not None:
-            self.saves.write_sram(int(sess["host_profile_id"]), int(sess["game_id"]), save_sram)
+        with self._game_lock(sess["game_id"], sess["host_profile_id"]):
+            sess = self.get_session(session_id) or sess
+            if sess["state"] not in ("playing", "paused"):
+                return sess  # it was ended or put away while this waited: it stays that way
+            if left_early and session_id in self._joined:
+                return sess
+            host = self.get_host(session_id)
+            if host is not None:
+                # stopped first: a big console's state takes seconds to write, and
+                # the game used to run on under it
+                host.pause()
+                # Snapshot Instant Resume state on pause/park (§6).
+                place = self._keep_place(sess, host, "Instant Resume")
+                if park and place is None:
+                    return self.end_session(session_id)
+                host.save_sram()
+                if park:
+                    host.stop()
+                self._note_sram(session_id, place)
+                if park:
+                    self._forget(session_id)
 
-        with self.db.connect() as conn:
-            conn.execute(
-                "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP, "
-                "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (session_id,),
-            )
-            conn.commit()
+            new_state = "parked" if park else "paused"
+            new_handoff = HANDOFF_PARKED if park else sess["handoff_state"]
+            with self.db.connect() as conn:
+                conn.execute(
+                    "UPDATE game_sessions SET state = ?, handoff_state = ?, last_activity_at = CURRENT_TIMESTAMP "
+                    "WHERE id = ?",
+                    (new_state, new_handoff, session_id),
+                )
+                conn.commit()
+        return self.get_session(session_id) or {}
+
+    def end_session(self, session_id: str) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        with self._game_lock(sess["game_id"], sess["host_profile_id"]):
+            host = self.get_host(session_id)
+            place = self._stop_game(sess, host, "Session End Resume") if host is not None else None
+            self._mark_ended(session_id)
         result = self.get_session(session_id) or {}
-        if host is not None and not payload:
+        if host is not None and place is None:
             result["toast"] = "Exited without a resume state. Use the game's own save feature before exiting."
         return result
 
@@ -1014,8 +1479,8 @@ class GamesSessionManager:
         if disc_index < 0 or disc_index >= int(sess["disc_count"]):
             raise ValueError(f"disc_index {disc_index} out of range (0..{int(sess['disc_count']) - 1})")
         host = self.get_host(session_id)
-        if host is not None:
-            host.swap_disc(disc_index)
+        if host is not None and not host.swap_disc(disc_index):
+            raise ValueError(f"The game didn't take disc {disc_index + 1}. The disc before it is still in.")
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE game_sessions SET active_disc_index = ?, last_activity_at = CURRENT_TIMESTAMP "
@@ -1102,7 +1567,7 @@ class GamesSessionManager:
         if sess is None:
             raise ValueError("session not found")
         if int(guest_profile_id) == int(sess["host_profile_id"]):
-            raise ValueError("host cannot accept their own help request")
+            raise ValueError("It's your own profile's game. Press Play on it to play it here, or join co-op.")
         if any(p.get("profile_id") == guest_profile_id for p in sess["slots"].values()):
             raise ValueError("Leave your co-op slot before taking control.")
         host = self.get_host(session_id)
@@ -1152,18 +1617,20 @@ class GamesSessionManager:
             return {"accepted": False, "reason": reason, "latency": latency, "session": reverted}
 
         # §8 Invariants #4 & #5: RAM-buffered insurance snapshot into 3-slot ring buffer.
+        # a core that keeps no states hands over without one
         host = self.get_host(session_id)
-        snapshot_bytes = host.capture_state_bytes() if host else b"state"
-        self.saves.snapshot_insurance_ram(
-            session_id=session_id,
-            profile_id=int(sess["host_profile_id"]),
-            game_id=int(sess["game_id"]),
-            core_id=sess["core_id"],
-            core_version_hash=sess["core_version_hash"],
-            payload=snapshot_bytes,
-            label=f"Before handoff to profile {guest_profile_id}",
-            async_flush=True,
-        )
+        snapshot_bytes = host.capture_state_bytes() if host else b""
+        if snapshot_bytes:
+            self.saves.snapshot_insurance_ram(
+                session_id=session_id,
+                profile_id=int(sess["host_profile_id"]),
+                game_id=int(sess["game_id"]),
+                core_id=sess["core_id"],
+                core_version_hash=sess["core_version_hash"],
+                payload=snapshot_bytes,
+                label="Before the handoff",
+                async_flush=True,
+            )
 
         # §8 Invariants #1 & #3: increment handoff_epoch + inject zero-input frame.
         updated = self._transition_handoff(
@@ -1176,7 +1643,7 @@ class GamesSessionManager:
         self.post_chat(
             session_id,
             guest_profile_id,
-            f"Control passed to profile {guest_profile_id} (insurance snapshot saved)",
+            "has the controller now",  # after their name, like everything they say
             kind="system",
         )
         return {"accepted": True, "latency": latency, "session": updated}
@@ -1283,11 +1750,18 @@ class GamesSessionManager:
             current_core_id=sess["core_id"],
             current_core_version_hash=sess["core_version_hash"],
         )
-        if res.get("loaded") and res.get("payload"):
+        return self.load_into_host(session_id, res)
+
+    def load_into_host(self, session_id: str, res: dict[str, Any]) -> dict[str, Any]:
+        """a checked state (saves.load_state_checked) into the running game;
+        the answer says loaded only when the core took it"""
+        if res.get("loaded"):
             host = self.get_host(session_id)
-            if host is not None:
-                host.load_state_bytes(res["payload"])
-        return {k: v for k, v in res.items() if k != "payload"}
+            if host is None or host.has_stopped:
+                res = {"loaded": False, "error": "This game isn't running."}
+            elif not host.load_state_bytes(res.get("payload") or b""):
+                res = {"loaded": False, "error": "The game couldn't load this state, and went on as it was."}
+        return {k: v for k, v in res.items() if k not in ("payload", "state")}
 
     # ── Co-op Slots P2–P4 (§8) ──────────────────────────────────────────
     def _monitor_players(self, sid: str, host: EmuHostHandle) -> None:
@@ -1331,7 +1805,7 @@ class GamesSessionManager:
                                 if slot == 1:
                                     self.guest_disconnect(sid, guest_profile_id=pid)
                                 else:
-                                    self.leave_coop_slot(sid, slot=slot, actor_profile_id=pid)
+                                    self.leave_coop_slot(sid, slot=slot, actor_profile_id=pid, lost=True)
             except Exception:
                 logger.exception("Remote controller monitor failed for %s", sid[:8])
             with self._controller_lock:
@@ -1348,7 +1822,10 @@ class GamesSessionManager:
         slot: int | None = None,
         client_kind: str = "desktop",
         local: bool = False,
+        screen: str | None = None,
     ) -> dict[str, Any]:
+        """A seat for another player. Several devices on one profile are each a
+        player of their own; one asking again gets the seat it has."""
         kind = require_play_capable(client_kind)
         if not local:
             perms = self.get_permissions(profile_id)
@@ -1362,16 +1839,25 @@ class GamesSessionManager:
             raise ValueError("This game is single-player only (Watch / Handoff only; no co-op slots).")
 
         slots = dict(sess["slots"])
-        if local and profile_id != sess["host_profile_id"]:
+        first = (slots.get("1") or {}).get("screen")
+        if local and (profile_id != sess["host_profile_id"] or (screen and first and screen != first)):
             raise SessionPermissionError("Only the host can add a local controller.")
-        if not local and (profile_id in (sess["host_profile_id"], sess["driver_profile_id"])
-                          or any(v["profile_id"] == profile_id for v in slots.values())):
-            raise ValueError("This profile already has a controller.")
+        # the same profile somewhere else: on the host's device, or in a seat
+        same = [v for n, v in slots.items() if v["profile_id"] == profile_id and (n == "1" or not v.get("local"))]
+        if not local and (same or profile_id == sess["driver_profile_id"]):
+            if screen and first == screen and profile_id == sess["host_profile_id"]:
+                raise ValueError("You're already playing this game on this device.")
+            if not screen or not same or not all(v.get("screen") for v in same):
+                raise ValueError("This profile already has a controller.")
         host = self.get_host(session_id)
         if not local and host and host.is_native and not host.player_rtc:
             raise ValueError("Update the game host to support remote controllers.")
         roster = host.roster if host else None
-        chosen = roster.choose(0 if local else profile_id, slots, slot, max_players) if roster else slot
+        chosen = None if local else self._seat_of(sess, profile_id, screen)
+        if chosen:
+            slots.pop(str(chosen))
+        else:
+            chosen = roster.choose(0 if local else profile_id, slots, slot, max_players) if roster else slot
         if chosen is None:
             for candidate in range(2, max_players + 1):
                 if str(candidate) not in slots:
@@ -1387,7 +1873,9 @@ class GamesSessionManager:
             "client_kind": kind,
             "local": bool(local),
             "connected_at": _utc_now(),
+            "screen": screen,
         }
+        self._left_seats.get(session_id, {}).pop((profile_id, screen), None)
         ra_active = 0
         if host is not None:
             host.bind_slot(chosen, profile=0 if local else profile_id)
@@ -1403,14 +1891,30 @@ class GamesSessionManager:
                 (json.dumps(slots), ra_active, session_id),
             )
             conn.commit()
-        if roster and not local:
+        if roster and not local and not same:
             roster.remember(profile_id)
         return {"slot": chosen, "session": self.get_session(session_id)}
 
+    def seat_back(self, session_id: str, *, profile_id: int, screen: str | None = None) -> None:
+        """A co-op player whose connection went away (the TV slept, the wifi
+        dropped, Home was pressed) sits where it sat, unless someone else does."""
+        kept = self._left_seats.get(session_id, {}).get((profile_id, screen))
+        if not kept:
+            return
+        sess = self.get_session(session_id)
+        if sess is None or str(kept["slot"]) in sess["slots"]:
+            return
+        try:
+            self.join_coop_slot(session_id, profile_id=profile_id, screen=screen, **kept)
+            logger.info("game session %s: player %s is back", session_id[:8], kept["slot"])
+        except (ValueError, ClientCapabilityError, SessionPermissionError) as exc:
+            logger.info("game session %s: no seat to come back to: %s", session_id[:8], exc)
+
     @_controller_change
     def leave_coop_slot(
-        self, session_id: str, *, slot: int, actor_profile_id: int
+        self, session_id: str, *, slot: int, actor_profile_id: int, screen: str | None = None, lost: bool = False
     ) -> dict[str, Any]:
+        """lost: its connection went away, so it may come back (seat_back)"""
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
@@ -1422,7 +1926,14 @@ class GamesSessionManager:
             return sess
         if int(actor_profile_id) not in (int(sess["host_profile_id"]), int(occupant["profile_id"])):
             raise SessionPermissionError("Only the host or the slot occupant can leave this slot.")
+        theirs = occupant.get("screen")
+        if screen and screen != theirs and (int(actor_profile_id), screen) in self._left_seats.get(session_id, ()):
+            # it's leaving a seat it lost: whoever has it now stays
+            raise SessionPermissionError("Only the host or the slot occupant can leave this slot.")
         slots.pop(str(slot), None)
+        if not occupant.get("local"):
+            self._left_seats.setdefault(session_id, {})[(int(occupant["profile_id"]), theirs)] = (
+                {"slot": int(slot), "client_kind": occupant["client_kind"]} if lost else None)
         host = self.get_host(session_id)
         ra_active = 0
         if host is not None:
@@ -1439,7 +1950,8 @@ class GamesSessionManager:
 
     # ── Spectating (Watching Now + LL-HLS) & Chat (§8, §10) ─────────────
     def join_watcher(
-        self, session_id: str, *, profile_id: int, client_kind: str = "desktop", prefer_rtc: bool = False
+        self, session_id: str, *, profile_id: int, client_kind: str = "desktop",
+        prefer_rtc: bool = False, client_is_lan: bool = False, screen: str | None = None,
     ) -> dict[str, Any]:
         perms = self.get_permissions(profile_id)
         if not perms["can_watch"]:
@@ -1450,19 +1962,53 @@ class GamesSessionManager:
         updated = self._update_watcher(session_id, profile_id, {
             "profile_id": int(profile_id), "client_kind": kind, "joined_at": _utc_now(),
             "transport": "webrtc" if rtc else "hls",
-        })
+        }, screen)
         return {
             "session": updated,
-            "watch_ice": self.settings.ice_servers() if rtc else None,
+            "watch_ice": self.settings.ice_servers(client_is_lan=client_is_lan) if rtc else None,
             "hls_url": f"/api/games/sessions/{session_id}/hls/index.m3u8",
             "can_request_control": perms["can_request_control"] and kind != "roku",
             "can_join_coop": perms["can_join_coop"] and bool(updated and updated["coop_available"]) and kind != "roku",
         }
 
-    def leave_watcher(self, session_id: str, *, profile_id: int) -> dict[str, Any]:
-        return self._update_watcher(session_id, profile_id, None)
+    def leave_watcher(self, session_id: str, *, profile_id: int, screen: str | None = None) -> dict[str, Any]:
+        return self._update_watcher(session_id, profile_id, None, screen)
 
-    def _update_watcher(self, session_id: str, profile_id: int, entry: dict | None) -> dict:
+    def watcher_seen(
+        self, session_id: str, profile_id: int, *, hls: bool = False, screen: str | None = None
+    ) -> None:
+        """a viewer asked for the picture: they're still there. one who was
+        dropped while their TV slept, or whose profile left on another screen,
+        is counted again (hls: the stream only runs while someone counts)"""
+        key = (session_id, int(profile_id), screen)
+        now = time.monotonic()
+        with self._watch_lock:
+            at, there = self._watch_seen.get(key, (0.0, False))
+            if there or not hls:
+                self._watch_seen[key] = (now, there)
+                return
+        if at and now - at < WATCH_LEFT_SECONDS:
+            return
+        try:
+            self._update_watcher(session_id, profile_id, {
+                "profile_id": int(profile_id), "client_kind": "tv", "joined_at": _utc_now(), "transport": "hls",
+            }, screen)
+        except ValueError:
+            logger.debug("viewer of a session that's gone: %s", session_id[:8])
+
+    def _drop_gone_watchers(self, session_id: str) -> None:
+        now = time.monotonic()
+        with self._watch_lock:
+            gone = [who for (sid, *who), (at, there) in self._watch_seen.items()
+                    if sid == session_id and there and now - at > WATCH_GONE_SECONDS]
+        for pid, screen in gone:
+            logger.info("game session %s: viewer %s hasn't asked for the picture in a while, dropped",
+                        session_id[:8], pid)
+            self._update_watcher(session_id, pid, None, screen)
+
+    def _update_watcher(
+        self, session_id: str, profile_id: int, entry: dict | None, screen: str | None = None
+    ) -> dict:
         # Keep concurrent joins from losing a viewer or disabling another viewer's muxer.
         with self._watch_lock:
             with self.db.connect() as conn:
@@ -1470,12 +2016,14 @@ class GamesSessionManager:
                 if row is None:
                     raise ValueError("session not found")
                 viewers = [v for v in json.loads(row["viewers_json"] or "[]")
-                           if int(v["profile_id"]) != int(profile_id)]
+                           if (int(v["profile_id"]), v.get("screen")) != (int(profile_id), screen)]
                 if entry is not None:
-                    viewers.append(entry)
+                    viewers.append({**entry, "screen": screen})
                 conn.execute("UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
                              (json.dumps(viewers), session_id))
                 conn.commit()
+            now = time.monotonic()
+            self._watch_seen[(session_id, int(profile_id), screen)] = (now, entry is not None)
             host = self.get_host(session_id)
             if host is not None:
                 host.set_watchers(sum(v.get("transport") != "webrtc" for v in viewers))
@@ -1523,6 +2071,7 @@ class GamesSessionManager:
             return None
         now = time.monotonic()
         prev = self._stats_samples.get(session_id)
+        cpu_pct = self._cpu_share(session_id, host)
         self._stats_samples[session_id] = (now, int(st.get("frames_emulated") or 0),
                                            int(st.get("frames_encoded") or 0))
         rate = st.get("rate") if isinstance(st.get("rate"), dict) else {}
@@ -1535,14 +2084,29 @@ class GamesSessionManager:
         out = {
             "emu_fps": emu_fps,
             "sent_fps": sent_fps,
+            "cpu_pct": cpu_pct,
             "target_fps": round(float(st.get("drc_core_fps") or 0), 2) or None,
             "frame_ms": st.get("frame_ms"),
             "readback_ms": st.get("readback_ms"),
+            "scale_ms": st.get("scale_ms"),
             "encode_ms": st.get("encode_ms"),
+            "emu_to_send_ms": st.get("emu_to_send_ms"),
             "frame_budget_ms": st.get("frame_budget_ms"),
             "frames_skipped": st.get("frames_skipped"),
+            # how far from its time a frame starts, and the worst lately
+            "frame_late_ms": st.get("frame_late_ms"),
+            "frame_late_max_ms": st.get("frame_late_max_ms"),
+            # why the last battery save isn't on disk ("" when it is)
+            "save_error": st.get("save_error") or None,
+            "video_codec": st.get("video_codec"),
             "encoder": st.get("encoder"),
             "renderer": st.get("renderer"),
+            "stream_width": st.get("stream_width"),
+            "stream_height": st.get("stream_height"),
+            "is_2d": st.get("is_2d"),
+            "zero_copy_requested": st.get("zero_copy_requested"),
+            "zero_copy_active": st.get("zero_copy_active"),
+            "zero_copy_frames": st.get("zero_copy_frames"),
             "paused": st.get("paused"),
             "waiting_for_viewer": st.get("waiting_for_viewer"),
             "webrtc_connected": st.get("webrtc_connected"),
@@ -1563,6 +2127,23 @@ class GamesSessionManager:
         }
         self._last_host_stats[session_id] = (now, out)
         return out
+
+    def _cpu_share(self, session_id: str, host: EmuHostHandle) -> float | None:
+        """how much of the whole machine's processor this game's host uses,
+        since the last time it was asked (None the first time)"""
+        try:
+            import os
+
+            import psutil
+
+            proc = self._processes.get(session_id)
+            if proc is None:
+                proc = self._processes[session_id] = psutil.Process(host.native_proc.pid)
+                proc.cpu_percent(None)
+                return None
+            return round(proc.cpu_percent(None) / max(1, os.cpu_count() or 1), 1)
+        except Exception:  # noqa: BLE001 - it ended between frames, or psutil isn't there
+            return None
 
     HOST_STATS_FRESH_S = 4.0
 
@@ -1646,11 +2227,21 @@ class GamesSessionManager:
                     host.get("audio_lag_ms"), host.get("audio_gaps"), host.get("audio_drops"),
                     host.get("audio_expired_packets"),
                 )
+        live_bitrate = None
+        live_gpu_pct = None
+        live_cpu_pct = None
+        if host is not None:
+            if isinstance(host.get("bitrate_kbps"), (int, float)) and host["bitrate_kbps"] > 0:
+                live_bitrate = int(host["bitrate_kbps"])
+            live_gpu_pct = _encoder_share(host)
+            live_cpu_pct = host.get("cpu_pct")
         with self.db.connect() as conn:
+            # what wasn't measured this time stays as it was
             conn.execute(
-                "UPDATE game_sessions SET telemetry_json = ?, last_activity_at = CURRENT_TIMESTAMP "
-                "WHERE id = ?",
-                (json.dumps(merged), session_id),
+                "UPDATE game_sessions SET telemetry_json = ?, bitrate_kbps = COALESCE(?, bitrate_kbps), "
+                "gpu_encode_pct = COALESCE(?, gpu_encode_pct), cpu_cost_pct = COALESCE(?, cpu_cost_pct), "
+                "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (json.dumps(merged), live_bitrate, live_gpu_pct, live_cpu_pct, session_id),
             )
             conn.commit()
         return merged

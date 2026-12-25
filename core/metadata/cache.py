@@ -160,6 +160,7 @@ _cache_lock = threading.Lock()
 
 
 _backfill_done = False
+_GENRE_BACKFILL_DELAY_SECONDS = 900.0
 
 def get_metadata_cache():
     """Get or create the singleton MetadataCache instance."""
@@ -173,7 +174,11 @@ def get_metadata_cache():
         _backfill_done = True
         try:
             import threading
-            threading.Thread(target=_cache_instance.backfill_deezer_album_genres, daemon=True).start()
+            # not at once: it reads every cached deezer album, and the first
+            # minutes after a start everything else waits for the disk
+            later = threading.Timer(_GENRE_BACKFILL_DELAY_SECONDS, _cache_instance.backfill_deezer_album_genres)
+            later.daemon = True
+            later.start()
         except Exception as e:
             logger.debug("start deezer genres backfill failed: %s", e)
     return _cache_instance
@@ -191,17 +196,36 @@ _TOUCH_FLUSH_SECONDS = 15.0
 # delete held it for 15s+ while every enrichment worker queued (Nov 1 2026).
 _MAINTENANCE_CHUNK = 500
 
+# a commit alone lets nobody in: a writer that waits for the lock sleeps up to
+# 100 ms between tries, and the next chunk had it again by then. on a slow disk
+# (14 indexes per row) the chunks held it for minutes and other writers ran out
+# of their 30 s. so a rest follows each chunk, as long as the chunk took, and a
+# slow chunk makes the next ones smaller.
+_CHUNK_TARGET_SECONDS = 0.5
+_CHUNK_MIN_ROWS = 25
+_REST_MIN_SECONDS = 0.15
+_REST_MAX_SECONDS = 5.0
 
-def _delete_ids_in_chunks(conn, table: str, ids) -> int:
+
+def _delete_ids_in_chunks(conn, table: str, ids, *, clock=time.monotonic, sleep=time.sleep) -> int:
     cursor = conn.cursor()
-    removed = 0
-    for i in range(0, len(ids), _MAINTENANCE_CHUNK):
-        chunk = list(ids[i:i + _MAINTENANCE_CHUNK])
+    removed = start = 0
+    size = _MAINTENANCE_CHUNK
+    while start < len(ids):
+        chunk = list(ids[start:start + size])
+        began = clock()
         cursor.execute(f"DELETE FROM {table} WHERE id IN ({','.join('?' * len(chunk))})", chunk)
         removed += max(cursor.rowcount, 0)
         conn.commit()
+        took = clock() - began
+        start += len(chunk)
+        if took > _CHUNK_TARGET_SECONDS:
+            size = max(_CHUNK_MIN_ROWS, size // 2)
+        elif took < _CHUNK_TARGET_SECONDS / 4:
+            size = min(_MAINTENANCE_CHUNK, size * 2)
+        if start < len(ids):
+            sleep(min(_REST_MAX_SECONDS, max(_REST_MIN_SECONDS, took)))
     return removed
-
 
 
 # rows written per transaction by store_entities_bulk
@@ -838,8 +862,14 @@ class MetadataCache:
                 cursor.execute("SELECT COUNT(*) as cnt FROM metadata_cache_searches")
                 stats['searches'] = cursor.fetchone()['cnt']
 
-                # Oldest and newest
-                cursor.execute("SELECT MIN(created_at) as oldest, MAX(created_at) as newest FROM metadata_cache_entities")
+                # Oldest and newest: the first and the last row. an entry gets its id
+                # and its created_at together and storing it again makes a new row, so
+                # both run the same way. MIN and MAX read the whole table, raw_json
+                # and all: 23 s on 250k entries
+                cursor.execute("""
+                    SELECT (SELECT created_at FROM metadata_cache_entities ORDER BY id LIMIT 1) AS oldest,
+                           (SELECT created_at FROM metadata_cache_entities ORDER BY id DESC LIMIT 1) AS newest
+                """)
                 row = cursor.fetchone()
                 if row:
                     stats['oldest'] = row['oldest']

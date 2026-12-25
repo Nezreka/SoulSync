@@ -1,3 +1,4 @@
+import { useTranslation } from '@/i18n';
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import type {
@@ -57,10 +58,11 @@ export function ArtWebPanel({ children }: { children: React.ReactNode }) {
   );
 }
 
-function CloseRow({ onClose, label = '✕ Close' }: { onClose: () => void; label?: string }) {
+function CloseRow({ onClose, label }: { onClose: () => void; label?: string }) {
+  const { t } = useTranslation();
   return (
     <button type="button" className="artweb-panel-close" onClick={onClose}>
-      {label}
+      {label ?? t('discover.artistWeb.closeRow', { defaultValue: '✕ Close' })}
     </button>
   );
 }
@@ -85,8 +87,16 @@ export function ArtWebArtistCard({
   onExpand,
   onExploreInMap,
 }: ArtWebArtistCardProps) {
-  const pop = miniStat('Popularity', card.popularity, 270);
-  const conn = miniStat('Connections', card.connections);
+  const { t } = useTranslation();
+  const pop = miniStat(
+    t('discover.artistWeb.statPopularity', { defaultValue: 'Popularity' }),
+    card.popularity,
+    270,
+  );
+  const conn = miniStat(
+    t('discover.artistWeb.statConnections', { defaultValue: 'Connections' }),
+    card.connections,
+  );
   return (
     <>
       <CloseRow onClose={onClose} />
@@ -134,7 +144,7 @@ export function ArtWebArtistCard({
             className="artweb-btn-primary"
             onClick={() => onPlayRadio(card.key)}
           >
-            ▶ Play radio
+            {t('discover.artistWeb.playRadio', { defaultValue: '▶ Play radio' })}
           </button>
         )}
         {card.canExpand && (
@@ -145,7 +155,11 @@ export function ArtWebArtistCard({
             style={{ background: card.color }}
             onClick={() => onExpand(card.key)}
           >
-            {card.expanded ? 'Expanded ✓' : 'Expand connections ✦'}
+            {card.expanded
+              ? t('discover.artistWeb.expandExpanded', { defaultValue: 'Expanded ✓' })
+              : t('discover.artistWeb.expandConnections', {
+                  defaultValue: 'Expand connections ✦',
+                })}
           </button>
         )}
         <button
@@ -154,11 +168,13 @@ export function ArtWebArtistCard({
           style={card.canExpand ? undefined : { background: card.color }}
           onClick={() => onExploreInMap(card.label)}
         >
-          Explore in Artist Map →
+          {t('discover.artistWeb.exploreInMap', { defaultValue: 'Explore in Artist Map →' })}
         </button>
         {card.detailPath && (
           <a className="artweb-btn-link" href={card.detailPath}>
-            Open artist page (discography)
+            {t('discover.artistWeb.openArtistPage', {
+              defaultValue: 'Open artist page (discography)',
+            })}
           </a>
         )}
       </div>
@@ -175,20 +191,31 @@ export interface ArtWebGenreCardProps {
 }
 
 export function ArtWebGenreCard({ card, onClose, onGoToArtist }: ArtWebGenreCardProps) {
+  const { t } = useTranslation();
   return (
     <>
       <CloseRow onClose={onClose} />
-      <div className="artweb-card-kicker">Genre</div>
+      <div className="artweb-card-kicker">
+        {t('discover.artistWeb.genreKicker', { defaultValue: 'Genre' })}
+      </div>
       <div className="artweb-card-title" style={{ color: card.color }}>
         {card.genre}
       </div>
       {/* The TOTAL, not the thirty listed — a big genre has to read honestly. */}
       <div className="artweb-card-sub">
-        {card.total} artist{card.total === 1 ? '' : 's'} in your library
+        {t('discover.artistWeb.genreCount', {
+          count: card.total,
+          defaultValue: '{{count}} artists in your library',
+          defaultValue_one: '{{count}} artist in your library',
+        })}
       </div>
-      <div className="artweb-card-kicker artweb-card-kicker-spaced">Top artists</div>
+      <div className="artweb-card-kicker artweb-card-kicker-spaced">
+        {t('discover.artistWeb.genreTopArtists', { defaultValue: 'Top artists' })}
+      </div>
       {card.members.length === 0 ? (
-        <div className="artweb-card-empty">No artists</div>
+        <div className="artweb-card-empty">
+          {t('discover.artistWeb.noArtists', { defaultValue: 'No artists' })}
+        </div>
       ) : (
         card.members.map((m, i) => (
           <button
@@ -226,6 +253,7 @@ export function ArtWebDiscoveryCard({
   onTogglePreview,
   onAddToWatchlist,
 }: ArtWebDiscoveryCardProps) {
+  const { t } = useTranslation();
   // no watchlist part, no add button (#2209)
   const mayWatch = usePermNotOff('music.watchlist');
   const color = WEB_DISCOVERY_COLOR;
@@ -245,7 +273,7 @@ export function ArtWebDiscoveryCard({
         </div>
         <div className="artweb-card-name">{card.label}</div>
         <div className="artweb-card-badge" style={{ color, borderColor: webHexToRgba(color, 0.5) }}>
-          Not in your library
+          {t('discover.artistWeb.notInLibrary', { defaultValue: 'Not in your library' })}
         </div>
       </div>
 
@@ -291,12 +319,14 @@ export function ArtWebDiscoveryCard({
             style={{ background: color }}
             onClick={() => onAddToWatchlist(card.key)}
           >
-            + Add to watchlist
+            {t('discover.artistWeb.addToWatchlist', { defaultValue: '+ Add to watchlist' })}
           </button>
         ) : null}
         {card.detailPath && (
           <a className="artweb-btn-link" href={card.detailPath}>
-            Open artist page (discography)
+            {t('discover.artistWeb.openArtistPage', {
+              defaultValue: 'Open artist page (discography)',
+            })}
           </a>
         )}
       </div>
@@ -313,13 +343,23 @@ export interface ArtWebPathCardProps {
 }
 
 export function ArtWebPathCard({ rows, onDone, onCameraTo }: ArtWebPathCardProps) {
+  const { t } = useTranslation();
   const { hops, via } = artWebPathSummary(rows.map((r) => r.key));
   return (
     <>
-      <CloseRow onClose={onDone} label="✕ Done" />
-      <div className="artweb-card-kicker">Connection path</div>
+      <CloseRow
+        onClose={onDone}
+        label={t('discover.artistWeb.pathDone', { defaultValue: '✕ Done' })}
+      />
+      <div className="artweb-card-kicker">
+        {t('discover.artistWeb.connectionPath', { defaultValue: 'Connection path' })}
+      </div>
       <div className="artweb-card-title">
-        {hops} hop{hops === 1 ? '' : 's'} apart
+        {t('discover.artistWeb.hopsApart', {
+          count: hops,
+          defaultValue: '{{count}} hops apart',
+          defaultValue_one: '{{count}} hop apart',
+        })}
       </div>
       {/* The sentence comes from the summary, not a second copy of the rule. */}
       <div className="artweb-card-sub">{via}</div>
@@ -354,6 +394,7 @@ export function ArtWebPathCard({ rows, onDone, onCameraTo }: ArtWebPathCardProps
  * — so the page holds the open flag and this is only rendered when it is set.
  */
 export function ArtWebHelpModal({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   return (
     <div
       id="artweb-help-overlay"
@@ -365,35 +406,69 @@ export function ArtWebHelpModal({ onClose }: { onClose: () => void }) {
     >
       <div className="artmap-shortcuts-modal artweb-help-modal">
         <div className="artmap-shortcuts-header">
-          <h3>Artist Web — Guide</h3>
-          <button type="button" className="watch-all-close" aria-label="Close" onClick={onClose}>
+          <h3>{t('discover.artistWeb.helpTitle', { defaultValue: 'Artist Web — Guide' })}</h3>
+          <button
+            type="button"
+            className="watch-all-close"
+            aria-label={t('discover.artistWeb.helpCloseAria', { defaultValue: 'Close' })}
+            onClick={onClose}
+          >
             ×
           </button>
         </div>
         <div className="artweb-help-body">
           <div className="artweb-help-section">
-            <h4>Three lenses</h4>
+            <h4>{t('discover.artistWeb.helpThreeLenses', { defaultValue: 'Three lenses' })}</h4>
             <p>
-              <b>Genre</b> — your artists grouped by genre. <b>Communities</b> — clusters found from
-              who&apos;s actually similar to whom, named by each cluster&apos;s hub artist.{' '}
-              <b>Discovery</b> — your library (blue) wired to unowned similar artists (amber) you
-              could add.
+              <b>{t('discover.artistWeb.helpGenreWord', { defaultValue: 'Genre' })}</b>
+              {t('discover.artistWeb.helpGenreDesc', {
+                defaultValue: ' — your artists grouped by genre. ',
+              })}
+              <b>{t('discover.artistWeb.helpCommunitiesWord', { defaultValue: 'Communities' })}</b>
+              {t('discover.artistWeb.helpCommunitiesDesc', {
+                defaultValue:
+                  " — clusters found from who's actually similar to whom, named by each cluster's hub artist. ",
+              })}
+              <b>{t('discover.artistWeb.helpDiscoveryWord', { defaultValue: 'Discovery' })}</b>
+              {t('discover.artistWeb.helpDiscoveryDesc', {
+                defaultValue:
+                  ' — your library (blue) wired to unowned similar artists (amber) you could add.',
+              })}
             </p>
           </div>
           <div className="artweb-help-section">
-            <h4>Explore</h4>
+            <h4>{t('discover.artistWeb.helpExplore', { defaultValue: 'Explore' })}</h4>
             <p>
-              <b>Hover</b> to identify a node · <b>click</b> an artist for details + play. On
-              Discovery, click a candidate to add it to your watchlist, or an owned node to grow its
-              frontier.
+              <b>{t('discover.artistWeb.helpHoverWord', { defaultValue: 'Hover' })}</b>
+              {t('discover.artistWeb.helpHoverDesc', { defaultValue: ' to identify a node · ' })}
+              <b>{t('discover.artistWeb.helpClickWord', { defaultValue: 'click' })}</b>
+              {t('discover.artistWeb.helpClickDesc', {
+                defaultValue:
+                  ' an artist for details + play. On Discovery, click a candidate to add it to your watchlist, or an owned node to grow its frontier.',
+              })}
             </p>
           </div>
           <div className="artweb-help-section">
-            <h4>Tools</h4>
+            <h4>{t('discover.artistWeb.helpTools', { defaultValue: 'Tools' })}</h4>
             <p>
-              <b>Path</b> — click two artists to trace how they connect · <b>Size by</b> Popular /
-              Links / Influence · <b>Edges</b> — strong connections only · <b>Filter</b> — by genre.
-              The <b>legend</b> (bottom-left) decodes the colors.
+              <b>{t('discover.artistWeb.helpPathWord', { defaultValue: 'Path' })}</b>
+              {t('discover.artistWeb.helpPathDesc', {
+                defaultValue: ' — click two artists to trace how they connect · ',
+              })}
+              <b>{t('discover.artistWeb.helpSizeByWord', { defaultValue: 'Size by' })}</b>
+              {t('discover.artistWeb.helpSizeByDesc', {
+                defaultValue: ' Popular / Links / Influence · ',
+              })}
+              <b>{t('discover.artistWeb.helpEdgesWord', { defaultValue: 'Edges' })}</b>
+              {t('discover.artistWeb.helpEdgesDesc', {
+                defaultValue: ' — strong connections only · ',
+              })}
+              <b>{t('discover.artistWeb.helpFilterWord', { defaultValue: 'Filter' })}</b>
+              {t('discover.artistWeb.helpFilterDesc', { defaultValue: ' — by genre. The ' })}
+              <b>{t('discover.artistWeb.helpLegendWord', { defaultValue: 'legend' })}</b>
+              {t('discover.artistWeb.helpLegendDesc', {
+                defaultValue: ' (bottom-left) decodes the colors.',
+              })}
             </p>
           </div>
           <div className="artmap-shortcuts-grid">
@@ -432,13 +507,18 @@ export function ArtWebPathHint({ html }: { html: string }) {
 
 /** The one-time first-run pill (7825-7845). */
 export function ArtWebFirstRunHint({ fading }: { fading: boolean }) {
+  const { t } = useTranslation();
   return (
     <div
       id="artweb-firstrun-hint"
       className="artweb-hint artweb-firstrun-hint"
       style={{ opacity: fading ? 0 : 1 }}
     >
-      Hover to identify · click an artist to explore · <b>?</b> for the guide
+      {t('discover.artistWeb.firstRunPrefix', {
+        defaultValue: 'Hover to identify · click an artist to explore · ',
+      })}
+      <b>?</b>
+      {t('discover.artistWeb.firstRunSuffix', { defaultValue: ' for the guide' })}
     </div>
   );
 }

@@ -85,7 +85,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!dismissed) {
             fetch('/api/setup/status')
                 .then((r) => (r.ok ? r.json() : null))
-                .then((d) => { if (d && d.setup_complete === false) _helperShowFirstLaunchTip(); })
+                .then((d) => {
+                    if (!d || d.setup_complete !== false) return;
+                    // the setup guide covers the app, and its Continue stands in this corner
+                    if (document.getElementById('soulsync-onboarding-root')?.firstChild) {
+                        window.addEventListener('soulsync:onboarding-closed', _helperShowFirstLaunchTip, { once: true });
+                    } else _helperShowFirstLaunchTip();
+                })
                 .catch(() => { /* no answer, no nag */ });
         }
     }, 2500);

@@ -6,6 +6,9 @@
     "automations": {
       "title": "Автоматизации"
     },
+    "charts": {
+      "title": "Чарты"
+    },
     "chat": {
       "title": "Чат"
     },
@@ -16,6 +19,7 @@
       "title": "Панель"
     },
     "discover": {
+      "pages": "Страницы Находок",
       "title": "Находки"
     },
     "downloads": {
@@ -62,6 +66,11 @@
     "help": {
       "title": "Справка"
     },
+    "hub": {
+      "downloads": "Загрузки",
+      "maintenance": "Обслуживание",
+      "wanted": "Желаемое"
+    },
     "hydrabase": {
       "title": "Hydrabase"
     },
@@ -73,6 +82,9 @@
     },
     "library": {
       "title": "Библиотека"
+    },
+    "news": {
+      "title": "Новости"
     },
     "player": {
       "open": "Открыть плеер",
@@ -101,6 +113,11 @@
     },
     "side": {
       "audio": "Аудио",
+      "collapse": "Свернуть панель",
+      "games": "Игры",
+      "switch": "Переключение разделов: Аудио, Видео, Игры",
+      "taglineGames": "Ретро-игры и эмуляция",
+      "taglineVideo": "Фильмы, ТВ и YouTube",
       "video": "Видео"
     },
     "stats": {

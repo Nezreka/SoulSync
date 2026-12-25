@@ -533,6 +533,7 @@
 
 .dlc-shield-ok { color: var(--success); }
 .dlc-shield-human { color: #60a5fa; }
+.dlc-shield-id { color: var(--fg-a78); }
 .dlc-shield-warn { color: var(--warning); }
 
 /* actions */

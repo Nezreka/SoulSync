@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SavedChannel } from './channels';
 
 import { decodeCatalog } from './catalog';
-import { applyLineup, channelArt, marathonItems } from './channels';
+import { applyLineup, channelArt, marathonItems, marathonSeasons, type FullShow } from './channels';
 import { guideChannelList, scheduledChannels } from './guide-assembly';
 import { sharedCommercials } from './guide-schedule';
 import { programsInWindow, setGuideClock } from './schedule';
@@ -51,16 +51,17 @@ export function runGuide({ now, from, to, inputs }: ParityInputs): any {
     art: song.album_id ? albumArt(song.album_id) : null,
   }));
   const made: SavedChannel[] = inputs.made_list ?? [];
-  const marathons = new Map<
-    number,
-    { title: string; episodes: ReturnType<typeof marathonItems> }
-  >();
+  const marathons = new Map<number, FullShow>();
   for (const [id, raw] of Object.entries(inputs.shows ?? {})) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const show: any = (raw as any).display_title
       ? { ...(raw as any), title: (raw as any).display_title }
       : raw;
-    marathons.set(Number(id), { title: show.title, episodes: marathonItems(show) });
+    marathons.set(Number(id), {
+      title: show.title,
+      episodes: marathonItems(show),
+      seasons: marathonSeasons(show),
+    });
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const people: Record<string, any> = inputs.people ?? {};
@@ -77,6 +78,7 @@ export function runGuide({ now, from, to, inputs }: ParityInputs): any {
     studioCollections: inputs.collections ?? [],
     musicPool,
     playlists: (inputs.playlists ?? []).slice(0, PLAYLIST_CHANNELS),
+    seasons: inputs.seasons ?? [],
     musicChannels: inputs.music_channels ?? [],
     made,
     marathons,

@@ -30,7 +30,8 @@ TABLES_WITH_PROFILES = ("watch_progress", "player_continue_dismissals", "player_
                         "player_notifications", "player_notification_pending",
                         "player_notification_prefs", "player_video_playlists",
                         "player_ratings", "player_reviews", "player_review_helpful",
-                        "player_rate_prompts")
+                        "player_rate_prompts", "player_watchlist_links", "player_watchlist_sync_state",
+                        "player_discord")
 
 
 def default_path() -> str:

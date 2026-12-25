@@ -1,6 +1,8 @@
 import type { InboxItem } from './-discover.inbox';
 import type { RecentAlbum } from './-discover.recent-releases';
 
+import { dateLocale } from './-discover.locale';
+
 /**
  * the poster row: loud, flat colour cards like spotify's campaign tiles. one
  * for a show coming up, one for a release, one for who you played most this
@@ -102,10 +104,11 @@ export function posterDay(value: string | undefined): PosterDay | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}/.test(value)) return null;
   const d = new Date(`${value.slice(0, 10)}T00:00:00`);
   if (Number.isNaN(d.getTime())) return null;
+  const locale = dateLocale();
   return {
-    month: d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase(),
+    month: d.toLocaleDateString(locale, { month: 'short' }).toUpperCase(),
     day: String(d.getDate()),
-    weekday: d.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase(),
+    weekday: d.toLocaleDateString(locale, { weekday: 'short' }).toUpperCase(),
   };
 }
 

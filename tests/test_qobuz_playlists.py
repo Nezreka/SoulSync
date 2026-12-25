@@ -233,15 +233,13 @@ def test_qobuz_mirror_refresh_preserves_rows_on_fetch_failure(
     playlist = db.get_mirrored_playlist(mirror_id)
     refreshed, errors = _refresh_playlists([playlist], db, deps, None, skip_discovery=True)
     after = db.get_mirrored_playlist_tracks(mirror_id)
-    if outcome == 'empty':
-        assert (refreshed, errors) == (1, [])
-        assert after == []
-    else:
-        assert refreshed == 0
-        assert len(errors) == 1
-        assert 'no tracks returned from source' in errors[0]
-        assert any(p.get('log_type') == 'error' for p in progress)
-        assert after == before
+    assert refreshed == 0
+    assert len(errors) == 1
+    # an answered empty list is what a failed read looks like too, so it keeps them
+    assert ('the source came back empty' if outcome == 'empty'
+            else 'no tracks returned from source') in errors[0]
+    assert any(p.get('log_type') == 'error' for p in progress)
+    assert after == before
 
 
 # ---------------------------------------------------------------------------

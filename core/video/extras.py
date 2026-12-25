@@ -195,9 +195,59 @@ def title_extras(db, kind: str, item_id: int, *, fs: Optional[_FS] = None, **kw)
     return out
 
 
+_RELEASE_TAIL = re.compile(
+    r"(?i)[\s._-]+(?:\d{3,4}p|web[\s._-]?(?:dl|rip)?|bluray|blu[\s._-]?ray|bdrip|dvdrip|hdtv|"
+    r"x26[45]|h[\s.]?26[45]|hevc|aac|ac3|dts|remux|proper|repack)\b.*$")
+_BRACKETED = re.compile(r"\[[^\]]*\]|\([^)]*\)")
+
+
+def _name_key(name: Any, show_title: Any = None) -> str:
+    """an extra's file name as a title: no extension, release tags, brackets,
+    or the show's own name in front"""
+    from core.video.release_parse import normalize_title
+    stem = os.path.splitext(os.path.basename(str(name or "")))[0]
+    stem = _RELEASE_TAIL.sub("", _BRACKETED.sub(" ", stem))
+    key = normalize_title(stem)
+    show = normalize_title(show_title) if show_title else ""
+    if show and key.startswith(show + " "):
+        key = key[len(show) + 1:]
+    return key
+
+
+def special_for(name: Any, specials: List[Dict[str, Any]], show_title: Any = None) -> Optional[int]:
+    """the special (season 0) an extra is, by its title, or None (#2857).
+
+    ``specials``: [{episode_number, title}]. the file's name has to be the
+    special's title, or end with it ('Gold Rush - The Dirt - Gold Fever' is
+    'Gold Fever'); a title of one short word only counts whole. one special
+    only: two that fit is a guess, and a guess files the wrong episode"""
+    from core.video.release_parse import normalize_title
+    key = _name_key(name, show_title)
+    if not key:
+        return None
+    hits = set()
+    for sp in specials or []:
+        n, title = sp.get("episode_number"), normalize_title(sp.get("title"))
+        if n is None or not title or re.fullmatch(r"(?:episode|special|pilot)?\s*\d*", title):
+            continue
+        if key == title or (key.endswith(" " + title) and (" " in title or len(title) >= 8)):
+            hits.add(int(n))
+    return hits.pop() if len(hits) == 1 else None
+
+
+def with_special_guesses(extras: List[Dict[str, Any]], specials: List[Dict[str, Any]],
+                         show_title: Any = None) -> List[Dict[str, Any]]:
+    """each extra with ``special``: the special it looks like, for the page to
+    offer (#2857)"""
+    for e in extras:
+        e["special"] = special_for(e.get("filename"), specials, show_title)
+    return extras
+
+
 def public(extras: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """what a page gets: no paths"""
-    return [{k: e[k] for k in ("key", "kind", "name", "filename", "size_bytes")} for e in extras]
+    return [{k: e.get(k) for k in ("key", "kind", "name", "filename", "size_bytes", "special")
+             if k in e} for e in extras]
 
 
 def find(db, kind: str, item_id: int, key: str, **kw) -> Optional[Dict[str, Any]]:
@@ -206,3 +256,64 @@ def find(db, kind: str, item_id: int, key: str, **kw) -> Optional[Dict[str, Any]
         if e["key"] == str(key or ""):
             return e
     return None
+
+
+class SpecialError(ValueError):
+    """an extra that can't be filed as that special, in words for the person"""
+
+
+def file_as_special(db, show_id: int, key: str, episode: Any, *,
+                    spawn: Optional[Callable] = None, run: Optional[Callable] = None) -> Dict[str, Any]:
+    """file one of a show's extras as its special S00E``episode`` (#2857): the
+    file moves out of the extras folder and through the download importer
+    (naming template, subtitles, history), as a download of that special would"""
+    try:
+        episode = int(episode)
+    except (TypeError, ValueError):
+        raise SpecialError("Pick the special.") from None
+    ident = db.title_identity("show", show_id)
+    if not ident:
+        raise SpecialError("That show isn't in the library.")
+    if not ident.get("tmdb_id"):
+        raise SpecialError("This show has no TMDB match yet. Fix the match first.")
+    conn = db._get_connection()
+    try:
+        row = conn.execute("SELECT has_file, title FROM episodes WHERE show_id=? AND season_number=0 "
+                           "AND episode_number=?", (int(show_id), episode)).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise SpecialError("That special isn't in the show's list.")
+    if row[0]:
+        raise SpecialError("You already have that special.")
+    extra = find(db, "show", show_id, key)
+    if not extra:
+        raise SpecialError("That extra isn't in the show's folder any more.")
+    from core.video import import_folder
+    from core.video.locate_file import LocateError, _target_dir
+    path = extra["path"]
+    if import_folder.busy(path):
+        raise SpecialError("That file is being imported right now.")
+    full = {"kind": "show", "tmdb_id": int(ident["tmdb_id"]), "title": ident.get("title"),
+            "year": ident.get("year"), "poster_url": None, "season": 0, "episode": episode,
+            "scope": "episode", "picked": True, "transfer": "move"}
+    try:
+        full["target_dir"] = _target_dir(db, full, None)
+    except LocateError as e:
+        raise SpecialError(str(e)) from None
+    size = extra.get("size_bytes") or 0
+    entry = {"key": os.path.basename(path), "name": os.path.basename(path), "path": path,
+             "is_dir": False, "files": [{"path": path, "size_bytes": size}], "size": size,
+             "main": path}
+
+    def go():
+        try:
+            result = (run or import_folder.import_entry)(db, entry, full)
+            logger.info("extra %s filed as S00E%02d of show %s -> %s%s", path, episode, show_id,
+                        result.get("status"), (" (%s)" % result["error"]) if result.get("error") else "")
+        except Exception:   # noqa: BLE001 - the file stays where it was
+            logger.exception("filing extra %s as a special failed", path)
+
+    (spawn or import_folder._spawn)(go)
+    return {"status": "importing", "episode": episode, "title": row[1],
+            "message": "Filing it as S00E%02d. It shows on the Downloads page while it moves." % episode}

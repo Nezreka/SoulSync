@@ -442,6 +442,8 @@ export interface LibraryV2ArtistAliasMember {
   id: number;
   name: string;
   image_url: string | null;
+  /** #2948: its music is the main artist's, now and for new downloads */
+  music_moved?: boolean;
 }
 
 export interface LibraryV2TrackArtist {
@@ -797,18 +799,6 @@ export interface LibraryV2ImportState {
    * library migrated by a background worker, so this is the only thing that
    * can explain a still-empty page to the user. */
   bootstrap?: LibraryV2BootstrapState;
-  /** The upgrade's finishing work (credits, tracklists, tags) that runs after
-   * it, behind a library that already works. */
-  preparation?: LibraryV2PreparationState;
-}
-
-export interface LibraryV2PreparationState {
-  /** the one-time preparation after an upgrade, not the credit pass a restart repeats */
-  full?: boolean;
-  active: boolean;
-  stage: string | null;
-  current: number;
-  total: number;
 }
 
 export type LibraryV2BootstrapStatus =
@@ -846,6 +836,8 @@ export interface LibraryV2JobState {
   kind: string | null;
   current: number;
   total: number;
+  /** what it waits for right now, null while it works */
+  waiting?: string | null;
   result: Record<string, number | string | null> | null;
   error: string | null;
   started_at: number | null;
@@ -937,6 +929,7 @@ export type LibraryV2ArtistPageHeader = 'rich' | 'compact';
 export const LIBRARY_VIEW_SECTIONS = {
   your_plays: 'You and the artist',
   most_played: 'You play most',
+  connections: 'Members and related acts',
   similar_artists: 'Similar Artists',
   concerts: 'Concerts',
 } as const;

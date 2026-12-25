@@ -15,6 +15,8 @@
  * re-render on every mousemove and would be a rewrite, not a port.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export type ArtMapNodeId = number | string;
 
 /** A node as `_artMapLayoutIslands` writes it into `placed` (6018-6039). */
@@ -293,7 +295,10 @@ export function artMapGroupByGenre(
 ): { name: string; nodes: ArtMapRawNode[]; count: number }[] {
   const byGenre: Record<string, ArtMapRawNode[]> = {};
   for (const n of nodes) {
-    const g = n.genres && n.genres.length ? String(n.genres[0]) : 'Other';
+    const g =
+      n.genres && n.genres.length
+        ? String(n.genres[0])
+        : i18nT('discover.artistMap.otherGenre', { defaultValue: 'Other' });
     const key = g.replace(/\b\w/g, (c) => c.toUpperCase());
     (byGenre[key] = byGenre[key] || []).push(n);
   }
@@ -308,7 +313,11 @@ export function artMapGroupByGenre(
     const head = groups.slice(0, maxIslands - 1);
     const tail = groups.slice(maxIslands - 1);
     const tailNodes = tail.flatMap((g) => g.nodes);
-    head.push({ name: 'Other', nodes: tailNodes, count: tailNodes.length });
+    head.push({
+      name: i18nT('discover.artistMap.otherGenre', { defaultValue: 'Other' }),
+      nodes: tailNodes,
+      count: tailNodes.length,
+    });
     groups = head;
   }
   return groups;

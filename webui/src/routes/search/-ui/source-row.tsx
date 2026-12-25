@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { useFeatureOn } from '@/platform/features';
 import { useMusicVideosAllowed } from '@/platform/shell/my-permissions';
 
@@ -46,6 +47,7 @@ export function ModeTabs({
   catalogSource: string;
   onSelect: (source: string) => void;
 }) {
+  const { t } = useTranslation();
   const mode = modeOf(state.activeSource);
   // music videos switched off (#1909): no Videos tab, unless you're on it.
   // not part of this profile (#2166): no tab at all
@@ -63,8 +65,11 @@ export function ModeTabs({
     {
       mode: 'catalog',
       source: catalogSource,
-      label: 'Catalog',
-      hint: 'Artists, albums and tracks from a music catalogue. Downloads arrive tagged and filed.',
+      label: t('search.modeTabs.catalog', { defaultValue: 'Catalog' }),
+      hint: t('search.modeTabs.catalogHint', {
+        defaultValue:
+          'Artists, albums and tracks from a music catalogue. Downloads arrive tagged and filed.',
+      }),
       icon: <DiscIcon />,
     },
     ...(videosAllowed && (videosOn || mode === 'videos')
@@ -72,8 +77,8 @@ export function ModeTabs({
           {
             mode: 'videos' as const,
             source: 'youtube_videos',
-            label: 'Videos',
-            hint: 'Music videos from YouTube.',
+            label: t('search.modeTabs.videos', { defaultValue: 'Videos' }),
+            hint: t('search.modeTabs.videosHint', { defaultValue: 'Music videos from YouTube.' }),
             icon: <FilmIcon />,
           },
         ]
@@ -81,8 +86,10 @@ export function ModeTabs({
     {
       mode: 'files',
       source: 'soulseek',
-      label: 'Files',
-      hint: 'Search your download sources directly and pick the exact file.',
+      label: t('search.modeTabs.files', { defaultValue: 'Files' }),
+      hint: t('search.modeTabs.filesHint', {
+        defaultValue: 'Search your download sources directly and pick the exact file.',
+      }),
       icon: <FileIcon />,
     },
   ];
@@ -91,7 +98,7 @@ export function ModeTabs({
       className={styles.modes}
       id="enh-source-row"
       role="tablist"
-      aria-label="What to search"
+      aria-label={t('search.modeTabs.ariaLabel', { defaultValue: 'What to search' })}
       data-tour="search.modes"
     >
       {tabs.map((tab) => (
@@ -153,6 +160,7 @@ function AllSourcesItem({
   state: SearchControllerState;
   onSelect: () => void;
 }) {
+  const { t } = useTranslation();
   const members = unifiedMembers(catalogSources(state), state.configuredSources);
   // one source is not "all": there is nothing to bring together
   if (members.length < 2) return null;
@@ -165,8 +173,15 @@ function AllSourcesItem({
   );
   const note =
     active && progress.pending.length
-      ? `${progress.answered.length} of ${progress.total} answered`
-      : `${members.length} sources at once`;
+      ? t('search.sourceRow.allSourcesAnswered', {
+          defaultValue: '{{answered}} of {{total}} answered',
+          answered: progress.answered.length,
+          total: progress.total,
+        })
+      : t('search.sourceRow.allSourcesAtOnce', {
+          defaultValue: '{{count}} sources at once',
+          count: members.length,
+        });
   return (
     <button
       type="button"
@@ -174,7 +189,10 @@ function AllSourcesItem({
       aria-checked={active}
       className={styles.menuItem}
       data-source={ALL_SOURCES}
-      title="Ask every source that is set up and bring the answers together. The same release from several sources shows once."
+      title={t('search.sourceRow.allSourcesTitle', {
+        defaultValue:
+          'Ask every source that is set up and bring the answers together. The same release from several sources shows once.',
+      })}
       onClick={(event) => {
         event.stopPropagation();
         onSelect();
@@ -196,6 +214,7 @@ export function SourcePicker({
   onSelect: (source: string) => void;
   onOpenSettings: (source: string) => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const mode = modeOf(state.activeSource);
@@ -234,7 +253,10 @@ export function SourcePicker({
         data-tour="search.source"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Search with ${sourceLabel(current)}`}
+        aria-label={t('search.sourceRow.searchWithSource', {
+          defaultValue: 'Search with {{source}}',
+          source: sourceLabel(current),
+        })}
         onClick={(event) => {
           event.stopPropagation();
           setOpen((v) => !v);
@@ -245,8 +267,14 @@ export function SourcePicker({
         <CaretIcon className={styles.caret} />
       </button>
       {open ? (
-        <div className={styles.menu} role="menu" aria-label="Search with">
-          <div className={styles.menuHead}>Search with</div>
+        <div
+          className={styles.menu}
+          role="menu"
+          aria-label={t('search.sourceRow.searchWith', { defaultValue: 'Search with' })}
+        >
+          <div className={styles.menuHead}>
+            {t('search.sourceRow.searchWith', { defaultValue: 'Search with' })}
+          </div>
           <AllSourcesItem
             state={state}
             onSelect={() => {
@@ -259,11 +287,14 @@ export function SourcePicker({
             const served = state.fallbacks[source];
             const loading = state.loadingSources.has(source);
             const note = !configured
-              ? 'Not set up'
+              ? t('search.sourceRow.notSetUp', { defaultValue: 'Not set up' })
               : served
-                ? `Showing ${sourceLabel(served)}`
+                ? t('search.sourceRow.showingSource', {
+                    defaultValue: 'Showing {{source}}',
+                    source: sourceLabel(served),
+                  })
                 : loading
-                  ? 'Searching…'
+                  ? t('search.sourceRow.searching', { defaultValue: 'Searching…' })
                   : '';
             return (
               <button
@@ -275,7 +306,12 @@ export function SourcePicker({
                 data-source={source}
                 data-unconfigured={configured ? undefined : true}
                 title={
-                  configured ? undefined : `${sourceLabel(source)} isn't set up. Opens Settings.`
+                  configured
+                    ? undefined
+                    : t('search.sourceRow.notSetUpTitle', {
+                        defaultValue: "{{source}} isn't set up. Opens Settings.",
+                        source: sourceLabel(source),
+                      })
                 }
                 onClick={(event) => {
                   event.stopPropagation();

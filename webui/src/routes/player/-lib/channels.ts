@@ -11,6 +11,7 @@
 import { appURL } from '@/platform/url-base';
 
 import type {
+  CatalogEpisode,
   CatalogHome,
   CatalogMovie,
   CatalogShow,
@@ -24,6 +25,7 @@ import { youtubeThumb } from './images';
 import { backdropUrl, posterUrl, youtubeVideoHref } from './rails';
 
 export type ChannelKind =
+  | 'season'
   | 'type'
   | 'genre'
   | 'network'
@@ -63,6 +65,8 @@ export interface Channel {
   numberLabel?: string;
   /** how it's programmed for this profile (what it has seen, day parts): the guide and the tuner alike */
   schedule?: Omit<ScheduleOptions, 'ordered'>;
+  /** a made channel's own broadcast options (specAir), laid over the guide's shared ones */
+  air?: Pick<ScheduleOptions, 'daypart' | 'blocks' | 'rotateShows' | 'weights'>;
 }
 
 /** a channel needs this many distinct timed items before it gets a row */
@@ -530,7 +534,63 @@ export function serverMusicChannel(c: ServerMusicChannel): Channel | null {
   return out[0] ?? null;
 }
 
+/** a holiday's channel from the server (core/player/seasons.py): films by id,
+ *  and its episodes as rows, since the catalog holds only a sample of a show's */
+export interface ServerSeasonChannel {
+  id: string;
+  name: string;
+  holiday: string;
+  blurb: string;
+  movies: number[];
+  /** a catalog episode row and its show's id */
+  episodes: [...CatalogEpisode, showId: number][];
+}
+
+export function seasonChannel(c: ServerSeasonChannel, catalog: VideoCatalog): Channel | null {
+  const movies = new Map(catalog.movies.map((m) => [m.id, m]));
+  const shows = new Map(catalog.shows.map((s) => [s.id, s]));
+  const pool: GuideItem[] = c.movies.flatMap((id) => {
+    const movie = movies.get(id);
+    return movie ? [movieItem(movie)] : [];
+  });
+  for (const row of c.episodes) {
+    const show = shows.get(row[row.length - 1] as number);
+    if (show)
+      pool.push(...episodeItems({ ...show, episodes: [row.slice(0, -1) as CatalogEpisode] }));
+  }
+  const out: Channel[] = [];
+  add(out, { id: c.id, name: c.name, kind: 'season', blurb: c.blurb, pool });
+  return out[0] ?? null;
+}
+
 export type ChannelFilter = 'all' | 'favorites' | 'video' | 'music' | 'kids';
+
+/** networks made for kids: a live station or a library network channel by
+ *  one of these names is a kids channel. kept the same in the app
+ *  (GuideScreen.kt) and the roku (utilitylogic.brs). Nick at Nite is
+ *  Nickelodeon's grown-up night block, so it isn't one */
+const KIDS_NETWORK =
+  /\b(nick(elodeon)?( jr\.?)?|nicktoons|teennick|disney( channel| junior| jr\.?| xd)|cartoon ?network|cartoonito|boomerang|pbs kids|universal kids|sprout|discovery family|baby ?tv|babyfirst|duck ?tv|cbeebies|cbbc|treehouse|ytv|teletoon|nat ?geo kids|kidz|kids)\b/i;
+const NOT_KIDS = /\bnick at nite\b|\badult ?swim\b/i;
+/** a lineup group that says a station is for kids (not "family": that's
+ *  Hallmark and Freeform as often as cartoons) */
+const KIDS_GROUP = /\b(kids?|children'?s?|cartoons?|preschool|animation)\b/i;
+
+/** a channel for the Kids tab: the kids channels, a kids-only rule, and live
+ *  stations and networks made for kids (#kids-tab: Nickelodeon, Disney
+ *  Channel and the rest were left out) */
+export function isKidsChannel(channel: Channel): boolean {
+  if (channel.kind === 'kids') return true;
+  // "Christmas for kids", not every Christmas film
+  if (channel.kind === 'season') return channel.id.endsWith('-kids');
+  if (channel.kind === 'rule') return channel.blurb.includes('kids');
+  // TMDB's "Kids" genre (not Animation: that has the grown-up cartoons too)
+  if (channel.kind === 'genre') return /^kids$/i.test(channel.name.trim());
+  if (channel.kind !== 'live' && channel.kind !== 'network') return false;
+  if (NOT_KIDS.test(channel.name)) return false;
+  if (KIDS_NETWORK.test(channel.name)) return true;
+  return channel.kind === 'live' && (channel.groups ?? []).some((g) => KIDS_GROUP.test(g));
+}
 
 export function matchesFilter(
   channel: Channel,
@@ -545,13 +605,14 @@ export function matchesFilter(
     case 'video':
       return !channel.music;
     case 'kids':
-      return channel.kind === 'kids' || (channel.kind === 'rule' && channel.blurb.includes('kids'));
+      return isKidsChannel(channel);
     default:
       return true;
   }
 }
 
 export const CHANNEL_GROUPS: { kind: ChannelKind; label: string }[] = [
+  { kind: 'season', label: 'In season' },
   { kind: 'network', label: 'Networks' },
   { kind: 'pick', label: 'Picks' },
   { kind: 'server', label: 'Channels for everyone' },
@@ -567,13 +628,19 @@ export const CHANNEL_GROUPS: { kind: ChannelKind; label: string }[] = [
   { kind: 'music', label: 'Music' },
 ];
 
-/** channel numbers in guide order, from 101: stable while the library is */
+/** channel numbers in guide order, from 101: stable while the library is. the
+ *  seasonal ones are first, with numbers of their own (11, 12, ...), so a
+ *  holiday coming or going moves no other channel's number */
 export function numberChannels(channels: readonly Channel[]): Channel[] {
   const order = new Map(CHANNEL_GROUPS.map((g, i) => [g.kind, i]));
-  return channels
+  const sorted = channels
     .map((c, i) => ({ c, i }))
-    .sort((a, b) => (order.get(a.c.kind) ?? 99) - (order.get(b.c.kind) ?? 99) || a.i - b.i)
-    .map(({ c }, i) => ({ ...c, number: 101 + i }));
+    .sort((a, b) => (order.get(a.c.kind) ?? 99) - (order.get(b.c.kind) ?? 99) || a.i - b.i);
+  const seasonal = sorted.filter(({ c }) => c.kind === 'season').length;
+  return sorted.map(({ c }, i) => ({
+    ...c,
+    number: i < seasonal ? 11 + i : 101 + i - seasonal,
+  }));
 }
 
 // ── channels people make: a spec over the library ──────────────────────
@@ -596,6 +663,30 @@ export interface ChannelSpec {
   /** a channel of these people's work (actors, directors) */
   people: { id: number; name: string }[];
   order: 'shuffle' | 'in_order';
+  /** hand-picked: shows (only some seasons, if chosen), films, YouTube channels */
+  picks?: ChannelPick[];
+  /** kept off the channel, whatever the rules match */
+  exclude?: { type: ChannelPick['type']; id: number | string }[];
+  /** how it airs */
+  air?: ChannelAir;
+}
+
+/** something picked for a channel; weight is how often: 3 more, 2 normal, 1 less */
+export interface ChannelPick {
+  type: 'show' | 'movie' | 'youtube';
+  /** a show or film id; a YouTube channel id */
+  id: number | string;
+  seasons?: number[];
+  weight?: 1 | 2 | 3;
+}
+
+export interface ChannelAir {
+  /** a show's episodes back to back, 1 to 4 */
+  blocks?: number;
+  /** films only in the evening (6pm to 2am) */
+  daypart?: boolean;
+  /** every show (and the films, and each YouTube channel) takes turns */
+  rotate?: boolean;
 }
 
 /** the films and shows a channel's people are in (its people, together) */
@@ -675,6 +766,22 @@ export function specMatches(
 /** the words under a channel's name: what it's made of */
 export function specBlurb(spec: ChannelSpec, showTitle?: string | null): string {
   if (spec.show) return `${showTitle ?? 'one show'}, start to finish`;
+  const picks = spec.picks ?? [];
+  if (picks.length) {
+    const count = (t: ChannelPick['type']) => picks.filter((p) => p.type === t).length;
+    const shows = count('show');
+    const films = count('movie');
+    const yt = count('youtube');
+    const picked = [
+      shows ? `${shows} show${shows === 1 ? '' : 's'}` : '',
+      films ? `${films} film${films === 1 ? '' : 's'}` : '',
+      yt ? `${yt} YouTube channel${yt === 1 ? '' : 's'}` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    const rules = spec.kinds.length ? specBlurb({ ...spec, picks: [] }) : '';
+    return [picked, rules ? `plus ${rules}` : ''].filter(Boolean).join(' · ');
+  }
   return [
     (spec.people ?? []).map((p) => p.name).join(', '),
     spec.kinds.map((k) => (k === 'tv' ? 'TV' : k === 'youtube' ? 'YouTube' : 'movies')).join(' + '),
@@ -691,7 +798,117 @@ export function specBlurb(spec: ChannelSpec, showTitle?: string | null): string 
 }
 
 /** what a spec would air (the builder's live count; the channel's pool) */
+/** what a channel's picks put on it, in the order they were picked. a show
+ *  airs its every episode when fullShows has it (the catalog holds a sample) */
+export function pickItems(
+  spec: ChannelSpec,
+  catalog: VideoCatalog,
+  fullShows?: ReadonlyMap<number, FullShow> | null,
+): GuideItem[] {
+  const shows = new Map(catalog.shows.map((s) => [s.id, s]));
+  const movies = new Map(catalog.movies.map((m) => [m.id, m]));
+  const out: GuideItem[] = [];
+  for (const pick of spec.picks ?? []) {
+    const full = pick.type === 'show' ? fullShows?.get(pick.id as number) : undefined;
+    if (full) {
+      const seasons = pick.seasons ?? [];
+      const of = full.seasons ?? [];
+      out.push(
+        ...(seasons.length
+          ? full.episodes.filter((_, i) => of[i] != null && seasons.includes(of[i]))
+          : full.episodes),
+      );
+    } else if (pick.type === 'show' && shows.has(pick.id as number)) {
+      const show = shows.get(pick.id as number)!;
+      let items = episodeItems(show);
+      const seasons = pick.seasons ?? [];
+      if (seasons.length) {
+        const eps = show.episodes ?? [];
+        items = items.filter((_, i) => eps[i] && eps[i].length > 1 && seasons.includes(eps[i][1]));
+      }
+      out.push(...items);
+    } else if (pick.type === 'movie' && movies.has(pick.id as number)) {
+      out.push(movieItem(movies.get(pick.id as number)!));
+    } else if (pick.type === 'youtube') {
+      out.push(...catalog.youtube.filter((y) => y.channel_id === pick.id).map(youtubeItem));
+    }
+  }
+  return out;
+}
+
+/** how often each picked group airs, by rotation group (schedule.ts rotationGroup) */
+export function specWeights(spec: ChannelSpec): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const pick of spec.picks ?? []) {
+    let w: number = pick.weight || 2;
+    let key: string;
+    if (pick.type === 'show') key = `/player/tv/${pick.id}`;
+    else if (pick.type === 'movie') {
+      key = '__movies__';
+      w = Math.max(w, out[key] ?? 0);
+    } else if (pick.type === 'youtube')
+      key = 'yt:/player/youtube/' + encodeURIComponent(String(pick.id));
+    else continue;
+    out[key] = w;
+  }
+  return out;
+}
+
+/** a made channel's own broadcast options, or null for the guide's shared ones */
+export function specAir(spec: ChannelSpec): Channel['air'] | null {
+  const picks = spec.picks ?? [];
+  if (!spec.air && !picks.length) return null;
+  const air = spec.air ?? {};
+  const out: NonNullable<Channel['air']> = {
+    daypart: Boolean(air.daypart ?? !picks.length),
+    blocks: Math.floor(air.blocks || 1),
+    rotateShows: air.rotate !== false,
+  };
+  if (picks.length && out.rotateShows) out.weights = specWeights(spec);
+  return out;
+}
+
 export function specPool(
+  spec: ChannelSpec,
+  catalog: VideoCatalog,
+  now: number,
+  people?: PeopleTitles | null,
+  fullShows?: ReadonlyMap<number, FullShow> | null,
+): GuideItem[] {
+  let pool = rulePool(spec, catalog, now, people);
+  if (spec.picks?.length) {
+    const seen = new Set(pool.map((i) => i.key));
+    for (const item of pickItems(spec, catalog, fullShows))
+      if (!seen.has(item.key)) {
+        seen.add(item.key);
+        pool.push(item);
+      }
+  }
+  if (spec.exclude?.length) {
+    const showsOut = new Set(
+      spec.exclude.filter((x) => x.type === 'show').map((x) => `/player/tv/${x.id}`),
+    );
+    const moviesOut = new Set(
+      spec.exclude.filter((x) => x.type === 'movie').map((x) => `movie:${x.id}`),
+    );
+    const ytOut = new Set(
+      spec.exclude.filter((x) => x.type === 'youtube').map((x) => String(x.id)),
+    );
+    pool = pool.filter((item) => {
+      if (item.kind === 'episode' && item.href && showsOut.has(item.href)) return false;
+      if (item.kind === 'movie' && moviesOut.has(item.key)) return false;
+      if (item.kind === 'youtube') {
+        const cid = (item.href ?? '').split('?')[0].split('/').pop() ?? '';
+        if (ytOut.has(decodeURIComponent(cid))) return false;
+      }
+      return true;
+    });
+  }
+  return pool;
+}
+
+/** everything the channel's rules (its kinds and filters) match */
+export function rulePool(
   spec: ChannelSpec,
   catalog: VideoCatalog,
   now: number,
@@ -728,10 +945,14 @@ export function specChannel(
   now: number,
   marathon?: { title: string; episodes: GuideItem[] } | null,
   people?: PeopleTitles | null,
+  fullShows?: ReadonlyMap<number, FullShow> | null,
 ): Channel | null {
   const spec = saved.spec;
-  const pool = spec.show ? (marathon?.episodes ?? []) : specPool(spec, catalog, now, people);
+  const pool = spec.show
+    ? (marathon?.episodes ?? [])
+    : specPool(spec, catalog, now, people, fullShows);
   const out: Channel[] = [];
+  const air = spec.show ? null : specAir(spec);
   add(out, {
     id: `made-${saved.id}`,
     name: spec.name,
@@ -739,6 +960,7 @@ export function specChannel(
     blurb: specBlurb(spec, marathon?.title),
     pool,
     ordered: spec.order === 'in_order',
+    ...(air ? { air } : {}),
   });
   return out[0] ?? null;
 }
@@ -829,6 +1051,22 @@ export function marathonItems(show: {
           kind: 'episode',
         })),
     );
+}
+
+/** the season of each of marathonItems' episodes, in the same order */
+export function marathonSeasons(show: Parameters<typeof marathonItems>[0]): number[] {
+  return [...(show.seasons ?? [])]
+    .sort((a, b) => (a.season_number || 999) - (b.season_number || 999))
+    .flatMap((season) =>
+      season.episodes.filter((e) => e.owned !== false).map(() => season.season_number),
+    );
+}
+
+/** a show's every owned episode (marathonItems) and each one's season */
+export interface FullShow {
+  title: string;
+  episodes: GuideItem[];
+  seasons?: number[];
 }
 
 /** a channel's picture: four of its titles' artwork (fewer when that's all it has) */

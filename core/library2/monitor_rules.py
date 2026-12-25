@@ -280,12 +280,14 @@ _PROVENANCE_RANK = {PROVENANCE_USER: 5, PROVENANCE_WISHLIST: 4, PROVENANCE_CASCA
                     PROVENANCE_NEW_RELEASE: 3, PROVENANCE_FILE: 2, PROVENANCE_LEGACY: 0}
 
 
-def merge_rules_into(conn, entity_type: str, source_id: int, target_id: int) -> int:
+def merge_rules_into(conn, entity_type: str, source_id: int, target_id: int, *,
+                     keep: bool = False) -> int:
     """Move ``source_id``'s monitor rules onto ``target_id`` when two rows
     merge. Where both already have a rule for one profile, the one with the
     stronger provenance wins, its monitored value with it (a hand-made
     "monitor" over an import's "unmonitored"); an equal one keeps the
-    target's. Returns how many rules the target took from the source."""
+    target's. With ``keep`` the source has them after as before: one row
+    becomes two. Returns how many rules the target took from the source."""
     taken = 0
     for row in conn.execute(
             "SELECT id, profile_id, monitored, provenance FROM lib2_monitor_rules"
@@ -296,8 +298,11 @@ def merge_rules_into(conn, entity_type: str, source_id: int, target_id: int) -> 
             " WHERE entity_type=? AND entity_id=? AND profile_id=?",
             (entity_type, int(target_id), profile_id)).fetchone()
         if existing is None:
-            conn.execute("UPDATE lib2_monitor_rules SET entity_id=? WHERE id=?",
-                         (int(target_id), rule_id))
+            if keep:
+                record_rule(conn, entity_type, target_id, monitored, provenance, profile_id=profile_id)
+            else:
+                conn.execute("UPDATE lib2_monitor_rules SET entity_id=? WHERE id=?",
+                             (int(target_id), rule_id))
             taken += 1
             continue
         rank, their_rank = _PROVENANCE_RANK.get(provenance, 1), _PROVENANCE_RANK.get(existing[1], 1)
@@ -314,7 +319,8 @@ def merge_rules_into(conn, entity_type: str, source_id: int, target_id: int) -> 
             conn.execute("UPDATE lib2_monitor_rules SET monitored=1,"
                          " updated_at=CURRENT_TIMESTAMP WHERE id=?", (existing[0],))
             taken += 1
-        conn.execute("DELETE FROM lib2_monitor_rules WHERE id=?", (rule_id,))
+        if not keep:
+            conn.execute("DELETE FROM lib2_monitor_rules WHERE id=?", (rule_id,))
     return taken
 
 

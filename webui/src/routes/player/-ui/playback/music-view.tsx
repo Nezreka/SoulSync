@@ -15,6 +15,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayerState } from '../../-engine/engine';
 
 import {
@@ -29,11 +31,15 @@ import { chapterAt, clock } from '../../-engine/timeline';
 import { LONG_FORM } from '../../-engine/types';
 import { formatAudioQualityChip } from '../../-lib/audio-quality';
 import { fullArt } from '../../-lib/images';
+import { roomLine, useListening } from '../../-lib/listening';
+import { itemLine } from '../../-lib/missing-songs';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon, ShuffleIcon } from '../icons';
 import { PlayerLink } from '../kit';
 import { SongActions } from '../music/song-actions';
 import { RetryImg } from '../retry-img';
+import { ListenTogetherButton } from '../social/listen-together';
 import { inPlayer } from '../trailer';
+import { isKeyCombo, useSpacePressesButton } from './clicked-button';
 import { SleepMenu, SpeedMenu, VolumeControl } from './controls';
 import { EqPanel } from './eq-panel';
 import {
@@ -44,19 +50,20 @@ import {
   ForwardSecondsIcon,
   LyricsIcon,
   QueueIcon,
-  RepeatIcon,
-  RepeatOneIcon,
 } from './icons';
 import { LyricsPanel } from './lyrics-panel';
 import { MarkButton, useMarks } from './marks';
 import s from './music-view.module.css';
+import { OutputMenu } from './output-menu';
 import { PlayOnMenu } from './play-on-menu';
+import { startsSimilar } from './queue-panel';
+import { RepeatButton } from './repeat-button';
 import { SeekBar } from './seek-bar';
 import { StatsOverlay } from './stats';
 import { ChannelButtons } from './tuner';
 import { useLoading } from './use-loading';
 import { getEngine, usePlayer, useVideoOpen } from './use-player';
-import { cycleVisual, Visuals, VisualsMenu } from './visuals';
+import { cycleVisual, stepMilkdrop, Visuals, VisualsMenu } from './visuals';
 
 type Tab = 'lyrics' | 'queue' | 'chapters';
 
@@ -80,11 +87,11 @@ function UpNextList({ state }: { state: PlayerState }) {
     }
   }
 
-  if (!ahead.length) return <div className={s.lyricsEmpty}>Nothing after this.</div>;
-  return (
-    <div className={s.upNextWrap}>
-      {state.item?.type === 'track' && musicAhead >= 2 ? (
-        <div className={s.upNextHeader}>
+  const flows = musicAhead >= 2 && !state.room;
+  const header =
+    state.item?.type === 'track' && !visiting() ? (
+      <div className={s.upNextHeader}>
+        {flows ? (
           <button
             type="button"
             className={s.flowBtn}
@@ -93,23 +100,40 @@ function UpNextList({ state }: { state: PlayerState }) {
           >
             {flowing ? 'Ordering…' : 'Flow order'}
           </button>
-          {flowNote ? <span className={s.flowNote}>{flowNote}</span> : null}
-        </div>
-      ) : null}
+        ) : null}
+        <ListenTogetherButton />
+        {flowNote ? <span className={s.flowNote}>{flowNote}</span> : null}
+      </div>
+    ) : null;
+  if (!ahead.length)
+    return (
+      <div className={s.upNextWrap}>
+        {header}
+        <div className={s.lyricsEmpty}>Nothing after this.</div>
+      </div>
+    );
+  return (
+    <div className={s.upNextWrap}>
+      {header}
       <ol className={s.upNext}>
-        {ahead.slice(0, 200).map(({ item, index }) => {
-          return (
+        {ahead.slice(0, 200).map(({ item, index }, n) => {
+          return [
+            startsSimilar(ahead, n) ? (
+              <li key="similar" className={s.upNextLabel}>
+                More like this
+              </li>
+            ) : null,
             <li key={`${item.type}:${item.id}:${index}`}>
               <button type="button" className={s.upNextRow} onClick={() => engine.jump(index)}>
                 {item.artwork ? <RetryImg src={item.artwork} alt="" loading="lazy" /> : <span />}
                 <span className={s.upNextText}>
                   <span className={s.upNextTitle}>{item.title}</span>
-                  {item.subtitle ? <span className={s.upNextSub}>{item.subtitle}</span> : null}
+                  {itemLine(item) ? <span className={s.upNextSub}>{itemLine(item)}</span> : null}
                 </span>
                 <span className={s.upNextTime}>{item.duration ? clock(item.duration) : ''}</span>
               </button>
-            </li>
-          );
+            </li>,
+          ];
         })}
       </ol>
     </div>
@@ -209,6 +233,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const music = item.type === 'track';
   const long = LONG_FORM.has(item.type);
   const loading = useLoading(state);
+  const together = roomLine(useListening(), item);
   const marks = useMarks(item);
   const autoMixMode = useAutoMixMode();
   const mixLabel = formatMixLabel(state.transitionPlan);
@@ -232,11 +257,13 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const playing = state.status === 'playing' || state.status === 'buffering';
   const resting = useScreenSaver(music && playing);
   useWakeLock(playing);
+  const spacePresses = useSpacePressesButton();
   const chapterIndex = long ? chapterAt(state.chapters, state.position) : -1;
   const chapter = chapterIndex >= 0 ? state.chapters[chapterIndex] : null;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isKeyCombo(e)) return;
       const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select');
       if (
         typing ||
@@ -256,19 +283,21 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         l: () => music && setTab('lyrics'),
         q: () => setTab('queue'),
         v: () => music && cycleVisual(),
+        h: () => music && stepMilkdrop(false),
+        H: () => music && stepMilkdrop(true),
         m: () => engine.setMuted(!v.muted),
         Escape: onClose,
       };
       const fn = act[e.key];
       if (!fn) return;
-      if (e.key === ' ' && (e.target as HTMLElement | null)?.closest('button')) return;
+      if (e.key === ' ' && spacePresses(e.target)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       fn();
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [engine, music, onClose]);
+  }, [engine, music, onClose, spacePresses]);
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     ...(music ? [{ id: 'lyrics' as const, label: 'Lyrics', icon: <LyricsIcon /> }] : []),
@@ -287,7 +316,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
       aria-label={`Now playing ${item.title}`}
       data-resting={resting ? 'true' : undefined}
     >
-      <Visuals art={art} music={music} />
+      <Visuals art={art} music={music} title={item.title} />
 
       <header className={s.top}>
         <button
@@ -313,7 +342,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
           )}
         </div>
         <div className={s.topEnd}>
-          <PlayOnMenu state={state} />
+          {visiting() || item.missing || state.room ? null : <PlayOnMenu state={state} />}
           {music ? <VisualsMenu /> : null}
           <button
             type="button"
@@ -382,10 +411,16 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
                   {qualityChip.label}
                 </button>
               ) : null}
+              {item.missing ? (
+                <span className={s.qualityChip}>
+                  {state.source?.clip ? '30 s clip' : 'Not in your library'}
+                </span>
+              ) : null}
+              {together ? <div className={s.loading}>{together}</div> : null}
               {loading ? <div className={s.loading}>{loading.title}</div> : null}
               {state.status === 'error' ? <div className={s.error}>{state.error}</div> : null}
             </div>
-            {music ? <SongActions item={item} journeys /> : null}
+            {music && !item.barred && !visiting() ? <SongActions item={item} journeys /> : null}
           </div>
           <div className={s.seek}>
             <SeekBar
@@ -423,6 +458,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
                 className={s.side}
                 aria-label="Shuffle"
                 aria-pressed={state.queue.shuffle}
+                disabled={state.room}
                 onClick={() => engine.toggleShuffle()}
                 data-nav
               >
@@ -467,21 +503,12 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
                 <ForwardSecondsIcon n={30} />
               </button>
             ) : (
-              <button
-                type="button"
-                className={s.side}
-                aria-label={`Repeat ${state.queue.repeat}`}
-                aria-pressed={state.queue.repeat !== 'off'}
-                onClick={() => engine.cycleRepeat()}
-                data-nav
-              >
-                {state.queue.repeat === 'one' ? <RepeatOneIcon /> : <RepeatIcon />}
-              </button>
+              <RepeatButton state={state} className={s.side} />
             )}
           </div>
           <div className={s.extras}>
             <ChannelButtons state={state} />
-            {music ? (
+            {music && !visiting() && !state.room ? (
               <button
                 type="button"
                 className={s.autoMixPill}
@@ -497,8 +524,9 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
                 AutoMix: {autoMixModeLabel(autoMixMode)}
               </button>
             ) : null}
-            <MarkButton item={item} />
+            {visiting() || item.barred ? null : <MarkButton item={item} />}
             <VolumeControl volume={state.volume} muted={state.muted} />
+            <OutputMenu />
             {music ? (
               <button
                 type="button"
@@ -535,7 +563,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
             ))}
           </div>
           <div className={s.panelBody}>
-            {tab === 'lyrics' && music ? <LyricsPanel state={state} /> : null}
+            {tab === 'lyrics' && music && !item.barred ? <LyricsPanel state={state} /> : null}
             {tab === 'chapters' ? <ChapterList state={state} /> : null}
             {tab === 'queue' ? <UpNextList state={state} /> : null}
           </div>

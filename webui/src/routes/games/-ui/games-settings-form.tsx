@@ -109,7 +109,8 @@ type CredentialFieldKey =
   | 'screenscraper_password'
   | 'screenscraper_dev_id'
   | 'screenscraper_dev_password'
-  | 'turn_credential';
+  | 'turn_credential'
+  | 'turn_secret';
 
 export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
   const queryClient = useQueryClient();
@@ -140,6 +141,7 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
   const [turnUrl, setTurnUrl] = useState(play?.turn_url ?? '');
   const [turnUser, setTurnUser] = useState(play?.turn_username ?? '');
   const [turnCred, setTurnCred] = useState('');
+  const [turnSecret, setTurnSecret] = useState('');
   // credential fields the user marked for removal; the save sends ""
   const [cleared, setCleared] = useState<ReadonlySet<CredentialFieldKey>>(new Set());
 
@@ -170,6 +172,7 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
       setSsDevId('');
       setSsDevPassword('');
       setTurnCred('');
+      setTurnSecret('');
       setCleared(new Set());
       window.showToast?.(
         next.ready ? 'Games settings saved. Setup is complete.' : 'Games settings saved.',
@@ -215,6 +218,7 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
     credential('screenscraper_dev_id', ssDevId);
     credential('screenscraper_dev_password', ssDevPassword);
     credential('turn_credential', turnCred);
+    credential('turn_secret', turnSecret);
     save.mutate(body);
   };
 
@@ -428,7 +432,7 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
           />
           <FolderField
             label="Saves &amp; states folder (optional)"
-            help="Server-side SRAM, version-tagged save states, and backups."
+            help="In-game saves, save states and their backups, for every profile."
             value={savesFolder}
             onChange={setSavesFolder}
           />
@@ -467,6 +471,14 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
           onChange={typeInto(setTurnCred, 'turn_credential')}
           cleared={cleared.has('turn_credential')}
           onClear={() => markCleared('turn_credential')}
+        />
+        <CredentialField
+          label="TURN shared secret (optional, coturn ephemeral credentials)"
+          configured={Boolean(play?.turn_secret_configured)}
+          value={turnSecret}
+          onChange={typeInto(setTurnSecret, 'turn_secret')}
+          cleared={cleared.has('turn_secret')}
+          onClear={() => markCleared('turn_secret')}
         />
       </section>
 

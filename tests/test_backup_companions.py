@@ -215,3 +215,68 @@ def test_no_saves_says_nothing_and_a_failure_is_said_not_raised(tmp_path, monkey
     monkeypatch.setattr(dbi, "room_for", lambda *a, **k: "Not enough free space")
     out = bc.backup_game_saves("20261215_010203", 5)
     assert out == {"name": "game_saves", "ok": False, "error": "Not enough free space"}
+
+
+def test_every_consoles_saves_are_in_the_backup(tmp_path, monkeypatch):
+    """only sram/ was: the PS2's memory card, and what a PS3 or an Xbox 360
+    keeps on its own disk, were lost with the drive"""
+    import zipfile
+
+    _, saves = _games_with_saves(tmp_path, monkeypatch)
+    wanted = [
+        "bios_staging/ps2/pcsx2/memcards/Mcd001.ps2",
+        "bios_staging/dc/dc/vmu_save_A1.bin",
+        "sram/profile_1/User/GC/USA/Card A/01-GALE-SuperSmashBros.gci",
+        "sram/profile_3/Final Fantasy X (USA).ps2",
+        "systems/profile_1/ps3/rpcs3/dev_hdd0/home/00000001/savedata/BLUS30000/PARAM.SFO",
+        "systems/profile_1/ps3/rpcs3/dev_hdd0/home/00000001/trophy/NPWR00001_00/TROPUSR.DAT",
+        "systems/profile_1/xbox360/Xenia-Edge/content/E030000000000001/4D5307E6/00000001/save/data",
+        "systems/profile_1/xbox360/Xenia-Edge/content/E030000000000001/FFFE07D1/00010000/E030000000000001/Account",
+        "systems/profile_1/xbox360/Xenia-Edge/content/E030000000000001/4D5307E6/Headers/00000001/save.header",
+    ]
+    left_out = [
+        "bios_staging/ps2/pcsx2/bios/scph39001.bin",
+        "sram/profile_1/User/Cache/Shaders/big.cache",
+        "sram/profile_1/User/Logs/dolphin.log",
+        "systems/profile_1/ps3/rpcs3/dev_hdd0/game/BLUS30000/USRDIR/EBOOT.BIN",
+        "systems/profile_1/xbox360/Xenia-Edge/cache/4D5307E6/shaders.bin",
+        "systems/profile_1/xbox360/Xenia-Edge/content/0000000000000000/4D5307E6/00000002/dlc",
+        "systems/profile_1/xbox/xemu/xbox_hdd.qcow2",
+    ]
+    for name in wanted + left_out:
+        (saves / name).parent.mkdir(parents=True, exist_ok=True)
+        (saves / name).write_bytes(name.encode())
+    out = bc.backup_game_saves("20261223_010203", 5)
+    assert out["ok"] is True and "skipped" not in out
+    with zipfile.ZipFile(tmp_path / out["file"]) as z:
+        assert sorted(z.namelist()) == sorted([*wanted, "sram/profile_1/game_7.srm"])
+        assert z.read(wanted[0]) == wanted[0].encode()
+
+
+def test_a_save_a_running_game_holds_costs_the_others_nothing(tmp_path, monkeypatch):
+    import builtins
+    import zipfile
+
+    _, saves = _games_with_saves(tmp_path, monkeypatch)
+    held = saves / "sram" / "profile_1" / "held.ps2"
+    held.write_bytes(b"in use")
+    real_open = builtins.open
+
+    def locked(file, *a, **k):
+        if str(file).endswith("held.ps2"):
+            raise PermissionError(13, "in use by another process")
+        return real_open(file, *a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(builtins, "open", locked)
+        out = bc.backup_game_saves("20261223_010203", 5)
+    assert out["ok"] is True and out["skipped"] == ["sram/profile_1/held.ps2"]
+    with zipfile.ZipFile(tmp_path / out["file"]) as z:
+        assert z.namelist() == ["sram/profile_1/game_7.srm"]
+    # and when nothing at all can be read, that isn't a backup
+    (saves / "sram" / "profile_1" / "game_7.srm").unlink()
+    with monkeypatch.context() as m:
+        m.setattr(builtins, "open", locked)
+        out = bc.backup_game_saves("20261223_010204", 5)
+    assert out["ok"] is False and "none of the saves" in out["error"]
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".part") or "010204" in p.name]

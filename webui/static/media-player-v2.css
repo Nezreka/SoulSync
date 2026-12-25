@@ -149,6 +149,20 @@
     row-gap: 8px;
 }
 
+/* the minimize arrow stands in this corner: the last button lay under it.
+   narrow windows have the picture up here, the visuals have the row below */
+@media (min-width: 861px) {
+    #np-modal-overlay .np-modal:not(.npv2-visuals-on) .np-util-row {
+        gap: 6px;
+        padding-right: 46px;
+    }
+
+    /* all nine in one row beside the arrow, at the window's full width */
+    #np-modal-overlay .np-modal:not(.npv2-visuals-on) .np-util-btn {
+        padding-inline: 9px;
+    }
+}
+
 .np-util-btn.active {
     background: rgba(var(--np-ambient-r, 60), var(--np-ambient-g, 120), var(--np-ambient-b, 255), 0.28);
     border-color: rgba(255, 255, 255, 0.28);
@@ -486,6 +500,7 @@
 .theme-kaleido    { background: conic-gradient(from 20deg, #ff5e62, #f9d423, #39ff6a, #00c9ff, #7b2ff7, #ff4e50, #ff5e62); }
 .theme-warp       { background: radial-gradient(circle at 50% 50%, #ffffff 0 2%, transparent 3%), radial-gradient(circle at 50% 50%, rgba(123,47,247,.6) 0%, transparent 55%), rgb(var(--c4-rgb)); }
 .theme-nebula     { background: radial-gradient(circle at 25% 30%, #7b2ff7 0%, transparent 40%), radial-gradient(circle at 75% 65%, #00c9ff 0%, transparent 40%), radial-gradient(circle at 55% 85%, #ff4e50 0%, transparent 35%), rgb(var(--b4-rgb)); }
+.theme-milkdrop   { background: conic-gradient(from 30deg at 45% 55%, rgb(var(--accent-rgb)), rgb(var(--b4-rgb)), rgb(var(--accent-light-rgb)), rgb(var(--c8-rgb)), rgb(var(--accent-rgb))); }
 .theme-bloom      { background: radial-gradient(circle at 50% 50%, transparent 0 30%, #7b2ff7 38%, transparent 46%), radial-gradient(circle at 50% 50%, transparent 0 55%, #00c9ff 62%, transparent 70%), rgb(var(--c8-rgb)); }
 .theme-none       { background: linear-gradient(135deg, rgb(var(--d-2a2d3a-rgb)), rgb(var(--c18-rgb))); }
 

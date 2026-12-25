@@ -301,6 +301,36 @@ describe('automatic migration of an upgrading installation', () => {
     expect(described?.text).toContain('retries on its own');
   });
 
+  it('a failed one can be started again from here, also over a library with artists', async () => {
+    const asked: unknown[] = [];
+    server.use(
+      http.get('/api/library/v2/import/status', () =>
+        HttpResponse.json(
+          importState({
+            running: false,
+            stage: null,
+            bootstrap: bootstrapState({ status: 'failed', last_error: 'disk full' }),
+          }),
+        ),
+      ),
+      http.post('/api/library/v2/import', async ({ request }) => {
+        asked.push(await request.json());
+        return HttpResponse.json({ success: true, started: true });
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <LibraryV2CanWriteContext.Provider value>
+          <ImportButton hasArtists pollIntervalMs={20} />
+        </LibraryV2CanWriteContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry now' }));
+    await waitFor(() => expect(asked).toEqual([{ reset: false, force: false }]));
+  });
+
   it('invalidates the catalogue when the automatic migration finishes', async () => {
     // UI-01: the automatic migration reports itself as `bootstrap.running`,
     // never as `importState.running` — that flag belongs to a manual import

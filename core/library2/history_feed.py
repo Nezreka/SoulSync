@@ -666,6 +666,9 @@ def _check_verdict(
         # questions.
         label = "Skipped"
         default_reason = "Check skipped by force/retry import"
+    elif verification_status == "id_matched":
+        label = "Matched by ID"
+        default_reason = "AcoustID has no entry for this song. Its MusicBrainz recording and length match"
     elif acoustid_status == "skip":
         label = "Unverified"
         default_reason = (

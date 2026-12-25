@@ -40,14 +40,15 @@ import {
   syncGamesDat,
 } from '../-games.api';
 import { formatBytes } from '../-games.format';
-import { ImportMatch } from './import-match';
 import { CollectionSetup } from './collection-setup';
 import styles from './games-import.module.css';
+import { ImportMatch } from './import-match';
 import { IndexJobPanel } from './index-job-panel';
 import { useActiveGamesJobs } from './use-games-jobs';
 
 type ImportMode = 'organize' | 'connect';
 const MODE_KEY = 'games.import.mode';
+const ROWS = 100;
 
 function savedMode(): ImportMode | null {
   try {
@@ -146,6 +147,9 @@ export function scanStatusBadge(status: GamesImportScanItem['status']): {
       return { label: 'Add-on', tone: 'success' };
     case 'verified':
       return { label: 'Verified match', tone: 'success' };
+    case 'sheet':
+      // a .cue whose tracks all verified: it files beside them
+      return { label: 'Goes with its tracks', tone: 'success' };
     case 'already_owned':
       return { label: 'Already owned', tone: 'neutral' };
     case 'bad_dump':
@@ -297,6 +301,8 @@ export function GamesImportPage() {
       void queryClient.invalidateQueries({ queryKey: ['games', 'import', 'unverified'] });
       window.showToast?.('Dismissed unverified entry.', 'info');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const wishlistFromUnverifiedMut = useMutation({
@@ -305,6 +311,8 @@ export function GamesImportPage() {
       void queryClient.invalidateQueries({ queryKey: ['games', 'wishlist'] });
       window.showToast?.('Added game to Wishlist to find a verified DAT copy.', 'success');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const systemOptions = useMemo(() => {
@@ -317,15 +325,24 @@ export function GamesImportPage() {
     return Array.from(merged.entries()).map(([code, name]) => ({ code, name }));
   }, [dashboard.data]);
 
+  // a folder of thousands drew them all, and again at every tick of a scan
+  const [rowsShown, setRowsShown] = useState(ROWS);
+  useEffect(() => setRowsShown(ROWS), [filter]);
   const filteredScanItems = useMemo(() => {
     const items = scanPreview?.items ?? [];
     if (filter === 'all') return items;
     if (filter === 'verified')
-      return items.filter((i) => i.status === 'verified' || i.status === 'addon');
+      return items.filter(
+        (i) => i.status === 'verified' || i.status === 'addon' || i.status === 'sheet',
+      );
     if (filter === 'already_owned') return items.filter((i) => i.status === 'already_owned');
     if (filter === 'skipped') {
       return items.filter(
-        (i) => i.status !== 'verified' && i.status !== 'addon' && i.status !== 'already_owned',
+        (i) =>
+          i.status !== 'verified' &&
+          i.status !== 'addon' &&
+          i.status !== 'sheet' &&
+          i.status !== 'already_owned',
       );
     }
     return [];
@@ -793,7 +810,7 @@ export function GamesImportPage() {
                   </div>
                 ) : (
                   <div className={styles.list}>
-                    {filteredScanItems.map((item, idx) => {
+                    {filteredScanItems.slice(0, rowsShown).map((item, idx) => {
                       const badge =
                         item.relative_path && item.game_id
                           ? { label: 'Likely match', tone: 'warning' as const }
@@ -859,6 +876,11 @@ export function GamesImportPage() {
                         </div>
                       );
                     })}
+                    {filteredScanItems.length > rowsShown ? (
+                      <Button variant="ghost" onClick={() => setRowsShown((n) => n + ROWS)}>
+                        Show more ({(filteredScanItems.length - rowsShown).toLocaleString()} left)
+                      </Button>
+                    ) : null}
                   </div>
                 )}
               </section>

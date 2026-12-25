@@ -28,8 +28,9 @@ export function IndexersView({
   useEffect(() => {
     if (!active) return;
     void routingStore.loadRouting();
-    const rawUrl = store.getState().settings.prowlarr?.url;
-    const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    // either indexer manager has indexers to list (#2860)
+    const urls = [store.getState().settings.prowlarr?.url, store.getState().settings.jackett?.url];
+    const url = urls.some((u) => typeof u === 'string' && u.trim() !== '');
     if (url && routingStore.getState().indexersStatus === 'idle') {
       void routingStore.loadIndexers();
     }

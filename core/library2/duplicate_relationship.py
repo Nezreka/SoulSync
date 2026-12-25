@@ -117,7 +117,7 @@ def validate_duplicate_pair(
     def _track(track_id: int, label: str):
         row = conn.execute(
             """SELECT t.id, t.title, t.duration, t.isrc, t.musicbrainz_id,
-                      t.spotify_id, t.canonical_track_id,
+                      t.spotify_id, t.canonical_track_id, t.album_id,
                       al.primary_artist_id
                  FROM lib2_tracks t
                  JOIN lib2_albums al ON al.id=t.album_id
@@ -167,6 +167,13 @@ def validate_duplicate_pair(
 
     if _normalized_title(source["title"]) != _normalized_title(target["title"]) and not confirmed_recording:
         raise DuplicateRelationshipError("Track titles do not match")
+
+    from core.library2.guest_versions import album_has_both
+    if not confirmed_recording and any(
+            album_has_both(conn, album_id, source["title"], target["title"])
+            for album_id in {source["album_id"], target["album_id"]}):
+        # "Song" and "Song (feat. X)" are both on the album: two songs (#2950)
+        raise DuplicateRelationshipError("The album has both versions of this song")
 
     if not durations_compatible(source["duration"], target["duration"]):
         raise DuplicateRelationshipError("Track durations differ too much")

@@ -131,6 +131,13 @@ describe('AdlRow', () => {
       <AdlRow dl={row({ status: 'completed', verification_status: 'unverified' })} />,
     );
     expect(unv.container.querySelector('.dlc-shield-warn')).not.toBeNull();
+    cleanup();
+    const id = render(
+      <AdlRow dl={row({ status: 'completed', verification_status: 'id_matched' })} />,
+    );
+    expect(id.container.querySelector('.dlc-shield-id')?.getAttribute('title')).toContain(
+      'Matched by ID',
+    );
   });
 
   it('turns a podcast mime type into a format', () => {

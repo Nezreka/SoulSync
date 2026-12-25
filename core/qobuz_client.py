@@ -28,6 +28,7 @@ from core.settings import config_manager
 from core.async_utils import run_blocking
 
 # Import Soulseek data structures for drop-in replacement compatibility
+from core.playlists import source_state
 from core.download_plugins.types import TrackResult, AlbumResult, DownloadStatus
 from core.quality.source_map import quality_from_qobuz, quality_tier_for_source
 
@@ -626,6 +627,8 @@ class QobuzClient(DownloadSourcePlugin):
                 return None
             elif resp.status_code != 200:
                 self._last_refused_status = resp.status_code
+                if endpoint == 'playlist/get':
+                    source_state.note_status(resp.status_code)
                 # which id was refused: "album/get returned 400" alone can't
                 # be chased. ids only, never the signature or tokens
                 asked = {k: v for k, v in (params or {}).items()
@@ -657,39 +660,24 @@ class QobuzClient(DownloadSourcePlugin):
             logger.error(f"Error searching Qobuz artist: {e}")
             return None
 
-    def search_album(self, artist: str, title: str):
-        """Search for an album by artist + title. Returns first result as raw dict or None."""
-        try:
-            query = f"{artist} {title}" if artist else title
-            data = self._api_request('album/search', {
-                'query': query,
-                'limit': 1,
-            })
-            if data and 'albums' in data:
-                items = data['albums'].get('items', [])
-                if items:
-                    return items[0]
-            return None
-        except Exception as e:
-            logger.error(f"Error searching Qobuz album: {e}")
-            return None
+    def find_albums(self, artist: str, title: str) -> List[Dict[str, Any]]:
+        """the albums Qobuz finds, its best first, as raw dicts"""
+        return self._find('album', artist, title)
 
-    def search_track(self, artist: str, title: str):
-        """Search for a track by artist + title. Returns first result as raw dict or None."""
-        try:
-            query = f"{artist} {title}" if artist else title
-            data = self._api_request('track/search', {
-                'query': query,
-                'limit': 1,
-            })
-            if data and 'tracks' in data:
-                items = data['tracks'].get('items', [])
-                if items:
-                    return items[0]
-            return None
-        except Exception as e:
-            logger.error(f"Error searching Qobuz track: {e}")
-            return None
+    def find_tracks(self, artist: str, title: str) -> List[Dict[str, Any]]:
+        """the songs Qobuz finds, its best first, as raw dicts"""
+        return self._find('track', artist, title)
+
+    def _find(self, kind: str, artist: str, title: str) -> List[Dict[str, Any]]:
+        """Its first hit alone was another artist's one time in four (#2974):
+        the caller looks through ten. Raises when Qobuz doesn't answer, that
+        isn't "nothing found"."""
+        data = self._api_request(f'{kind}/search', {
+            'query': f"{artist} {title}" if artist else title, 'limit': 10})
+        if data is None:
+            raise http_requests.RequestException(f"Qobuz did not answer a search for {kind}s"
+                                                 + (": rate limit" if _qobuz_is_rate_limited() else ""))
+        return [hit for hit in (data.get(f'{kind}s') or {}).get('items') or [] if isinstance(hit, dict)]
 
     def get_artist(self, artist_id):
         """Get full artist details by Qobuz ID."""
@@ -1177,7 +1165,8 @@ class QobuzClient(DownloadSourcePlugin):
             # Stamp the Qobuz track id so a pasted-link manual search can float the
             # exact track to the top (#932). Without this the bubble never matched
             # and the linked track stayed buried among fuzzy lookalikes.
-            _source_metadata={'source': 'qobuz', 'track_id': str(track.get('id') or '')},
+            _source_metadata={'source': 'qobuz', 'track_id': str(track.get('id') or ''),
+                              'isrc': track.get('isrc')},
         )
 
         # Stamp real API quality so the global ranker sees actual
@@ -1342,7 +1331,8 @@ class QobuzClient(DownloadSourcePlugin):
             # Build output filename
             safe_name = re.sub(r'[<>:"/\\|?*]', '_', display_name)
             out_filename = f"{safe_name}.{extension}"
-            out_path = self.download_path / out_filename
+            from core.downloads.own_path import own_download_path
+            out_path = own_download_path(self.download_path / out_filename, download_id)
 
             # Check for shutdown
             if self.shutdown_check and self.shutdown_check():

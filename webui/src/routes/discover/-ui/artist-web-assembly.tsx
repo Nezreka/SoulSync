@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { WebLens } from '../-discover.artist-web';
 import type { WebKeyHost } from '../-discover.artist-web.lifecycle';
 import type { WebPathRow } from '../-discover.artist-web.panel';
@@ -19,7 +21,6 @@ import {
   WEB_FIRST_RUN_KEY,
   WEB_HINT_FADE_MS,
   WEB_HINT_MS,
-  WEB_PATH_PROMPT,
   WEB_SEARCH_LIMIT,
   webApplyHover,
   webApplySelection,
@@ -39,10 +40,6 @@ import {
 } from '../-discover.artist-web.controller';
 import { webStartFX } from '../-discover.artist-web.lifecycle';
 import {
-  WEB_PREVIEW_IDLE,
-  WEB_PREVIEW_LOADING,
-  WEB_PREVIEW_NONE,
-  WEB_PREVIEW_UNAVAILABLE,
   WEB_PREVIEW_VOLUME,
   webPathRows,
   webPreviewPlayingLabel,
@@ -105,6 +102,7 @@ export function ArtistWebAssembly({
   buildDetailPath,
   onToast,
 }: ArtistWebAssemblyProps) {
+  const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [pathMode, setPathMode] = useState(false);
   const [pathHint, setPathHint] = useState<string | null>(null);
@@ -115,7 +113,7 @@ export function ArtistWebAssembly({
   const [genreVersion, setGenreVersion] = useState(0);
   const [preview, setPreview] = useState<{ key: string | null; label: string; busy: boolean }>({
     key: null,
-    label: WEB_PREVIEW_IDLE,
+    label: i18nT('discover.artistWeb.previewBtnIdle', { defaultValue: '▶ Preview top track' }),
     busy: false,
   });
   const [artistThumb, setArtistThumb] = useState<{ key: string; url: string } | null>(null);
@@ -133,7 +131,11 @@ export function ArtistWebAssembly({
       }
       previewAudio.current = null;
     }
-    setPreview({ key: null, label: WEB_PREVIEW_IDLE, busy: false });
+    setPreview({
+      key: null,
+      label: i18nT('discover.artistWeb.previewBtnIdle', { defaultValue: '▶ Preview top track' }),
+      busy: false,
+    });
   }, []);
 
   /** DOM writes into the overlay's placeholder divs — the vanilla's own shape. */
@@ -221,9 +223,10 @@ export function ArtistWebAssembly({
       const g = artistWeb.graph;
       if (!tip || !g || !g.hasNode(nodeKey)) return;
       const model = webTooltip(g as never, nodeKey, thumbCache.current);
+      // Read the node kind, not the translated badge text.
       const img = model.imageUrl
         ? `<img class="artmap-tip-img" src="${model.imageUrl.replace(/"/g, '&quot;')}" alt="">`
-        : model.badge === 'Genre'
+        : g.getNodeAttribute(nodeKey, 'kind') === 'genre'
           ? ''
           : '<div class="artmap-tip-img artmap-tip-img-fallback">&#9835;</div>';
       const badge = model.badge ? `<span class="artmap-tip-badge">${model.badge}</span>` : '';
@@ -305,7 +308,11 @@ export function ArtistWebAssembly({
       if (!g) return;
       const step = webPathClick(g as never, node, findPath);
       if (step.kind === 'reject-hub') {
-        setPathHint('Pick artists, not genre hubs.');
+        setPathHint(
+          i18nT('discover.artistWeb.pickArtistsNotHubs', {
+            defaultValue: 'Pick artists, not genre hubs.',
+          }),
+        );
         return;
       }
       if (step.kind === 'start') {
@@ -348,7 +355,11 @@ export function ArtistWebAssembly({
     artistWeb.pathMode = true;
     clearSelection();
     webClearPath();
-    setPathHint(WEB_PATH_PROMPT);
+    setPathHint(
+      i18nT('discover.artistWeb.pathPrompt', {
+        defaultValue: 'Click an artist, then a second one, to trace how they connect.',
+      }),
+    );
   }, [exitPath, clearSelection]);
 
   // pathMode mirrors into the singleton the reducers read.
@@ -370,11 +381,13 @@ export function ArtistWebAssembly({
       (artistWeb.sigma as { refresh?: () => void } | null)?.refresh?.();
       if (!hits.length) {
         renderSearchDropdown(
-          '<div class="artist-map-search-item artist-map-search-empty">No artists found</div>',
+          '<div class="artist-map-search-item artist-map-search-empty">' +
+            i18nT('discover.artistWeb.searchEmpty', { defaultValue: 'No artists found' }) +
+            '</div>',
         );
         return;
       }
-      const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
       renderSearchDropdown(
         hits
           .slice(0, WEB_SEARCH_LIMIT)
@@ -382,7 +395,9 @@ export function ArtistWebAssembly({
             (n) =>
               `<div class="artist-map-search-item" data-web-focus="${esc(n.key)}">` +
               `<span class="artist-map-search-type similar">○</span>${esc(n.label)}` +
-              `<span class="artist-map-search-go">Focus &rarr;</span></div>`,
+              `<span class="artist-map-search-go">${i18nT('discover.artistWeb.searchFocusGo', {
+                defaultValue: 'Focus →',
+              })}</span></div>`,
           )
           .join(''),
       );
@@ -465,10 +480,20 @@ export function ArtistWebAssembly({
       const ids = g.getNodeAttribute(key, 'ids') as [string, string][] | undefined;
       const dz = webPreviewId(ids);
       if (!dz) {
-        setPreview({ key: null, label: WEB_PREVIEW_NONE, busy: false });
+        setPreview({
+          key: null,
+          label: i18nT('discover.artistWeb.previewBtnNone', {
+            defaultValue: 'No preview available',
+          }),
+          busy: false,
+        });
         return;
       }
-      setPreview({ key: null, label: WEB_PREVIEW_LOADING, busy: true });
+      setPreview({
+        key: null,
+        label: i18nT('discover.artistWeb.previewBtnLoading', { defaultValue: 'Loading preview…' }),
+        busy: true,
+      });
       const myGen = artistWeb.gen;
       try {
         const r = await fetch(`/api/graph/discovery/preview/${encodeURIComponent(dz)}`);
@@ -491,7 +516,13 @@ export function ArtistWebAssembly({
         setPreview({ key, label: webPreviewPlayingLabel(d.track), busy: false });
       } catch {
         stopPreview();
-        setPreview({ key: null, label: WEB_PREVIEW_UNAVAILABLE, busy: false });
+        setPreview({
+          key: null,
+          label: i18nT('discover.artistWeb.previewBtnUnavailable', {
+            defaultValue: 'Preview unavailable',
+          }),
+          busy: false,
+        });
       }
     },
     [preview.key, stopPreview],
@@ -506,7 +537,10 @@ export function ArtistWebAssembly({
       const pairs = a.ids ?? [];
       const pair = pairs.find((p) => p && p[0] === 'spotify') || pairs[0];
       if (!pair) {
-        onToast({ message: 'No id available', level: 'error' });
+        onToast({
+          message: i18nT('discover.artistWeb.toastNoId', { defaultValue: 'No id available' }),
+          level: 'error',
+        });
         return;
       }
       try {
@@ -521,11 +555,20 @@ export function ArtistWebAssembly({
         });
         const d = (await r.json()) as { success?: boolean; error?: string };
         if (!d.success) throw new Error(d.error || 'failed');
-        onToast({ message: `Added ${a.label} to watchlist`, level: 'success' });
+        onToast({
+          message: i18nT('discover.artistWeb.toastAdded', {
+            defaultValue: 'Added {{name}} to watchlist',
+            name: a.label,
+          }),
+          level: 'success',
+        });
         window.updateWatchlistCount?.();
       } catch (e) {
         onToast({
-          message: `Couldn't add: ${e instanceof Error ? e.message : String(e)}`,
+          message: i18nT('discover.artistWeb.toastAddFailed', {
+            defaultValue: "Couldn't add: {{error}}",
+            error: e instanceof Error ? e.message : String(e),
+          }),
           level: 'error',
         });
       }
@@ -591,7 +634,7 @@ export function ArtistWebAssembly({
               baseColor: WEB_OWNED_COLOR,
               forceLabel: true,
               kind: 'owned',
-              genre: 'Your library',
+              genre: i18nT('discover.artistWeb.genreYourLibrary', { defaultValue: 'Your library' }),
               artistId: n.id ?? null,
               thumb: n.thumb ?? null,
             });
@@ -604,7 +647,7 @@ export function ArtistWebAssembly({
               color: WEB_DISCOVERY_COLOR,
               baseColor: WEB_DISCOVERY_COLOR,
               kind: 'discovery',
-              genre: 'Discovery',
+              genre: i18nT('discover.artistWeb.genreDiscovery', { defaultValue: 'Discovery' }),
               image_url: n.image_url ?? null,
               genresList: n.genres ?? null,
               ids: n.ids ?? [],
@@ -635,7 +678,10 @@ export function ArtistWebAssembly({
         webRef.current.recountStats();
       } catch (e) {
         onToast({
-          message: `Expand failed: ${e instanceof Error ? e.message : String(e)}`,
+          message: i18nT('discover.artistWeb.toastExpandFailed', {
+            defaultValue: 'Expand failed: {{error}}',
+            error: e instanceof Error ? e.message : String(e),
+          }),
           level: 'error',
         });
       }
@@ -702,7 +748,14 @@ export function ArtistWebAssembly({
 
   return (
     <ArtWebOverlay
-      stats={web.settling ? `${web.stats} · settling…` : web.stats}
+      stats={
+        web.settling
+          ? i18nT('discover.artistWeb.statsSettling', {
+              defaultValue: '{{stats}} · settling…',
+              stats: web.stats,
+            })
+          : web.stats
+      }
       lens={web.lens}
       sizeBy={web.sizeBy}
       pathMode={pathMode}
@@ -755,7 +808,7 @@ export function ArtistWebAssembly({
               if (hostRef.current) void web.openWeb(hostRef.current, web.lens);
             }}
           >
-            Retry
+            {t('discover.artistWeb.retry', { defaultValue: 'Retry' })}
           </button>
         </div>
       )}
@@ -778,7 +831,12 @@ export function ArtistWebAssembly({
                 if (window.startArtistRadioById) {
                   void window.startArtistRadioById(artistId as string | number, label);
                 } else {
-                  onToast({ message: 'Player not available', level: 'error' });
+                  onToast({
+                    message: i18nT('discover.artistWeb.toastPlayerUnavailable', {
+                      defaultValue: 'Player not available',
+                    }),
+                    level: 'error',
+                  });
                 }
               }}
               onExpand={(key) => void expandNode(key)}

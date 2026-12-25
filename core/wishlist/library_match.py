@@ -23,6 +23,7 @@ Absence is not evidence here; a staging path is.
 
 from __future__ import annotations
 
+import json
 import re
 import os
 import unicodedata
@@ -184,12 +185,20 @@ def _same_artist(requested: str, db_track: Any, also_known_as: Any = ()) -> bool
     return bool(targets and any(artist_key(part) in targets for part in [credit, *parts, *collaborations]))
 
 
+def _same_album(requested: str, owned: str, require_album: Any) -> bool:
+    """An edition of the album will do, unless the wish is for this very one."""
+    if require_album != THIS_EDITION:
+        return _same_title(requested, owned)
+    key = _identity_key(requested)
+    return key == _identity_key(owned) if key else requested.casefold().strip() == owned.casefold().strip()
+
+
 def _strict_identity_matches(db_track: Any, track_name: str, artist_name: str,
-                             album: Optional[str], require_album: bool,
+                             album: Optional[str], require_album: Any,
                              aliases_for: Any = None) -> bool:
     matched_title = getattr(db_track, 'title', None)
     matched_album = getattr(db_track, 'album_title', None)
-    same_album = bool(album and matched_album and _same_title(album, matched_album))
+    same_album = bool(album and matched_album and _same_album(album, matched_album, require_album))
     if require_album and not same_album:
         return False
     album_context = matched_album if same_album else ''
@@ -201,10 +210,15 @@ def _strict_identity_matches(db_track: Any, track_name: str, artist_name: str,
 
 def find_owned_match(music_database, track_name: str, artists: Any, album: Optional[str],
                      active_server: str, *, confidence_threshold: float = 0.7,
-                     strict_identity: bool = False, require_album: bool = False,
+                     strict_identity: bool = False, require_album: Any = False,
+                     duration_ms: Any = None,
                      log=None, log_prefix: str = "[Wishlist]"
                      ) -> Optional[Tuple[Any, float, str]]:
     """``(db_track, confidence, matched_artist)`` for a track the library owns.
+    ``require_album`` is what ``wishlist_row_requires_album`` says of the wish.
+    With ``duration_ms`` a copy whose title only names the cut differently
+    ("Sandstorm (Radio Edit)") counts when it is equally long, as it does for
+    the sync.
 
     None when nothing matched, or when the only match is a staged file that the
     media server cannot see.
@@ -297,10 +311,11 @@ def find_owned_match(music_database, track_name: str, artists: Any, album: Optio
     # failed, and uses the existing album/candidate queries.
     if strict_identity and require_album and album and names and rejected_match:
         try:
+            from core.library2.guest_versions import is_other_song
             albums = music_database.search_albums(
                 title=_strip_metadata_annotations(album), artist='', limit=500, server_source=active_server)
             album_ids = [candidate.id for candidate in albums
-                         if _same_title(album, candidate.title)]
+                         if _same_album(album, candidate.title, require_album)]
             if album_ids:
                 for candidate in music_database.get_candidate_tracks_for_albums(album_ids):
                     # Library v2: owned means a live file. The row's
@@ -314,6 +329,8 @@ def find_owned_match(music_database, track_name: str, artists: Any, album: Optio
                         continue
                     if contains_staging_segment(getattr(candidate, 'file_path', None) or ''):
                         continue
+                    if is_other_song(music_database, track_name, candidate):
+                        continue
                     for artist_name in names:
                         if _strict_identity_matches(candidate, track_name, artist_name, album, True,
                                                     aliases_for):
@@ -322,15 +339,52 @@ def find_owned_match(music_database, track_name: str, artists: Any, album: Optio
         except Exception as exc:  # noqa: BLE001 - cleanup must leave the wish intact on lookup failure
             log.warning(f"{log_prefix} Album-scoped ownership lookup failed for '{track_name}': {exc}")
 
+    from core.library2.same_cut import find_same_cut
+    for artist_name in names if duration_ms else ():
+        candidate, confidence = find_same_cut(music_database, track_name, artist_name, duration_ms, album=album)
+        path = getattr(candidate, 'file_path', None) or ''
+        if (candidate is None or contains_staging_segment(path)
+                # not on the media server yet: the file itself has to be there
+                or getattr(candidate, 'id_kind', None) != 'server' and not (path and os.path.isfile(path))
+                or require_album and not _same_album(
+                    album or '', getattr(candidate, 'album_title', None) or '', require_album)):
+            continue
+        log.info(f"{log_prefix} Already owns '{track_name}' by {artist_name} as '{candidate.title}'")
+        return candidate, confidence, artist_name
+
     return None
 
 
 ALBUM_SCOPED_SOURCE_TYPES = frozenset({'album', 'discography', 'watchlist', 'watchlist_label'})
+#: what ``wishlist_row_requires_album`` answers when no other edition will do
+THIS_EDITION = 'this edition'
 
 
-def wishlist_row_requires_album(track) -> bool:
+def asks_for_its_edition(batch) -> bool:
+    """An album somebody force downloaded. The wish of its failed song keeps
+    which edition was asked for, never the force: a wishlist batch replaces
+    nothing."""
+    return bool(batch.get('is_album_download') and batch.get('force_replace'))
+
+
+def names_its_edition(track) -> bool:
+    """A song of an album somebody force downloaded. That is how the deluxe
+    comes to a library that has the standard album: the same song on the other
+    one didn't count then, and can't count for the song that failed (#2974).
+    The batch that asked writes ``this_edition`` into the wish."""
+    info = (track or {}).get('source_info')
+    if isinstance(info, str):
+        try:
+            info = json.loads(info)
+        except (ValueError, RecursionError):
+            return False
+    return isinstance(info, dict) and info.get('this_edition') is True
+
+
+def wishlist_row_requires_album(track) -> bool | str:
     """True when the wishlist row names a specific release whose ownership —
-    not just the song's — must be proven before cleanup (#1447).
+    not just the song's — must be proven before cleanup (#1447);
+    ``THIS_EDITION`` when owning another edition of it proves nothing either.
 
     Download Discography rows carry source_type="discography", watchlist rows
     "watchlist"/"watchlist_label", and each names the requested release in
@@ -339,7 +393,7 @@ def wishlist_row_requires_album(track) -> bool:
     """
     source_type = (track or {}).get('source_type')
     if source_type == 'album':
-        return True  # historical behavior, unchanged
+        return THIS_EDITION if names_its_edition(track) else True
     if source_type in ALBUM_SCOPED_SOURCE_TYPES:
         album = track.get('album', {})
         album_name = album.get('name') if isinstance(album, dict) else album
@@ -347,5 +401,5 @@ def wishlist_row_requires_album(track) -> bool:
     return False
 
 
-__all__ = ["artist_names", "find_owned_match", "wishlist_row_requires_album",
-           "ALBUM_SCOPED_SOURCE_TYPES"]
+__all__ = ["artist_names", "asks_for_its_edition", "find_owned_match", "names_its_edition",
+           "wishlist_row_requires_album", "ALBUM_SCOPED_SOURCE_TYPES", "THIS_EDITION"]

@@ -106,7 +106,8 @@ def test_the_video_order_is_re_read_on_arrival(view):
 
 def test_a_source_is_on_by_being_in_the_order(view, order):
     """No enable switch per source: there is nothing on the server to switch."""
-    assert "Switch" not in view.split("export function SourcesView", 1)[1]
+    # (KindSwitch picks which order is shown, it turns nothing on or off)
+    assert "<Switch" not in view.split("export function SourcesView", 1)[1]
     assert 'type="checkbox"' not in order
 
 
@@ -136,10 +137,10 @@ def test_a_row_says_where_it_sits_and_which_source_it_is(order, words):
 def test_the_logo_carries_the_row_and_nothing_is_an_emoji(words, view):
     look = words.split("export const SOURCE_LOOK", 1)[1].split("\n};", 1)[0]
     for source in ("soulseek", "youtube", "tidal", "qobuz", "hifi", "deezer_dl", "lidarr",
-                   "soundcloud", "torrent", "usenet", "extto", "prowlarr"):
+                   "soundcloud", "torrent", "usenet", "extto", "friend", "prowlarr"):
         assert re.search(rf"^  {source}: \{{", look, re.M), f"{source} has no look"
     # every one has a line icon for when there is no logo file
-    assert look.count("icon: '") == 12
+    assert look.count("icon: '") == 13
     # the dark marks are drawn white, in the order and under it alike
     for dark in ("tidal", "qobuz", "soundcloud"):
         block = look.split(f"  {dark}: {{", 1)[1].split("},", 1)[0]

@@ -129,6 +129,18 @@ def _album_title_similarity(expected: str, artist: str, year: str,
 
 def _album_search_queries(artist: str, album: str, year: str) -> list[str]:
     """Avoid repeating the same term for a self-titled Soulseek album."""
+    queries = _album_search_queries_raw(artist, album, year)
+    # "-Live-" in a title is a word to exclude on Soulseek (#2885)
+    from core.downloads.search_queries import strip_exclusion_dashes
+    out: list[str] = []
+    for query in queries:
+        query = strip_exclusion_dashes(query)
+        if query and query not in out:
+            out.append(query)
+    return out
+
+
+def _album_search_queries_raw(artist: str, album: str, year: str) -> list[str]:
     clean_artist = re.sub(r'\s*\(.*?\)', '', artist).strip()
     clean_artist = re.sub(
         r'\s*(feat\.?|ft\.?|featuring)\s+.*$', '', clean_artist,
@@ -316,7 +328,11 @@ def match_track_in_library(db, track_data, *, album_tracks_map, album_context,
         # whichever scores higher wins.
         best_sim = 0.0
         best_track = None
+        from core.library2.guest_versions import is_other_song
         for db_title_lower, db_track in album_tracks_map.items():
+            if is_other_song(db, track_name, db_track):
+                # "Song" is on disk, "Song (feat. X)" of the same album isn't (#2949)
+                continue
             sim_raw = db._string_similarity(track_name_lower, db_title_lower)
             sim_norm = db._string_similarity(normalized_title, db_title_lower) if normalized_title else 0.0
             sim = max(sim_raw, sim_norm)
@@ -358,6 +374,14 @@ def match_track_in_library(db, track_data, *, album_tracks_map, album_context,
             _alias_cache=alias_cache,
         )
         if db_track and track_confidence >= 0.7:
+            return True, track_confidence, db_track
+    # nobody has it by its title: the same cut under another name of it counts,
+    # as it does for the sync ("Sandstorm" and "Sandstorm (Radio Edit)")
+    from core.library2.same_cut import find_same_cut
+    for artist in artists if track_data.get('duration_ms') else ():
+        db_track, track_confidence = find_same_cut(
+            db, track_name, _artist_name_of(artist), track_data['duration_ms'], server_source=server_source)
+        if db_track:
             return True, track_confidence, db_track
     return False, 0.0, None
 

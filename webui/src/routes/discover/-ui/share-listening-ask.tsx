@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 /**
  * The one-time ask on Made For You: blends mix your plays with someone
  * else's, so they only happen when both of you say yes. Asked once; either
@@ -30,6 +32,7 @@ function say(message: string, kind: 'success' | 'error') {
 }
 
 export function ShareListeningAsk() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const privacy = useQuery({
     queryKey: SHARE_LISTENING_KEY,
@@ -54,22 +57,44 @@ export function ShareListeningAsk() {
       setGone(true);
       queryClient.setQueryData(SHARE_LISTENING_KEY, data);
       if (yes) {
-        say('Sharing your listening. Blends show up once someone else says yes too.', 'success');
+        say(
+          t('discover.shareListening.savedToast', {
+            defaultValue: 'Sharing your listening. Blends show up once someone else says yes too.',
+          }),
+          'success',
+        );
         void queryClient.invalidateQueries({ queryKey: ['discover', 'for-you'] });
       }
     } catch {
-      say("Couldn't save that. Try again.", 'error');
+      say(
+        t('discover.shareListening.saveFailedToast', {
+          defaultValue: "Couldn't save that. Try again.",
+        }),
+        'error',
+      );
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="discover-share-ask" role="region" aria-label="Share your listening">
+    <div
+      className="discover-share-ask"
+      role="region"
+      aria-label={t('discover.shareListening.regionAria', {
+        defaultValue: 'Share your listening',
+      })}
+    >
       <div className="discover-share-ask-text">
-        <strong>Make blends with people on this server?</strong> A blend is a mix of what you and
-        someone else play. It's only made when you both say yes, and you can turn it off any time in
-        My Account.
+        <strong>
+          {t('discover.shareListening.promptTitle', {
+            defaultValue: 'Make blends with people on this server?',
+          })}
+        </strong>{' '}
+        {t('discover.shareListening.promptBody', {
+          defaultValue:
+            "A blend is a mix of what you and someone else play. It's only made when you both say yes, and you can turn it off any time in My Account.",
+        })}
       </div>
       <div className="discover-share-ask-actions">
         <button
@@ -78,7 +103,7 @@ export function ShareListeningAsk() {
           disabled={busy}
           onClick={() => void answer(true)}
         >
-          Share my listening
+          {t('discover.shareListening.shareButton', { defaultValue: 'Share my listening' })}
         </button>
         <button
           type="button"
@@ -86,7 +111,7 @@ export function ShareListeningAsk() {
           disabled={busy}
           onClick={() => void answer(false)}
         >
-          Not now
+          {t('discover.shareListening.notNow', { defaultValue: 'Not now' })}
         </button>
       </div>
     </div>

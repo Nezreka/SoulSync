@@ -45,6 +45,7 @@ class JobRegistry:
                 "kind": kind,
                 "current": 0,
                 "total": max(0, int(total)),
+                "waiting": None,
                 "result": None,
                 "error": None,
                 "started_at": time.time(),
@@ -56,7 +57,7 @@ class JobRegistry:
             return self._copy(state)
 
     def update(self, job_id: str, **changes: Any) -> Dict[str, Any]:
-        allowed = {"current", "total", "result", "error"}
+        allowed = {"current", "total", "waiting", "result", "error"}
         invalid = set(changes) - allowed
         if invalid:
             raise ValueError("unsupported job state fields: " + ",".join(sorted(invalid)))

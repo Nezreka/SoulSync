@@ -3,6 +3,7 @@ import { Outlet } from '@tanstack/react-router';
 import { MediaPlayerBar } from '@/components/media-player-bar/media-player-bar';
 import { NotPartOfProfile } from '@/components/not-part-of-profile/not-part-of-profile';
 import { SideTurnedOff } from '@/components/not-part-of-profile/side-turned-off';
+import { useTranslation } from '@/i18n';
 import { useSideOff } from '@/platform/features';
 import { useHasAccess } from '@/platform/shell/my-permissions';
 import { useReactPageShell } from '@/platform/shell/route-controllers';
@@ -19,6 +20,7 @@ import styles from './audiobooks-page.module.css';
  * route.tsx so it can wrap this component.
  */
 export function AudiobooksLayout() {
+  const { t } = useTranslation();
   useReactPageShell('audiobooks');
   const { playback, togglePlay, closePlayer } = useAudiobookContext();
   const booksOn = useHasAccess('books');
@@ -32,7 +34,14 @@ export function AudiobooksLayout() {
       {playback && (
         <MediaPlayerBar
           title={playback.title}
-          subtitle={[playback.author, playback.narrator && `Narrated by ${playback.narrator}`]
+          subtitle={[
+            playback.author,
+            playback.narrator &&
+              t('audiobooks.layout.narratedBy', {
+                narrator: playback.narrator,
+                defaultValue: 'Narrated by {{narrator}}',
+              }),
+          ]
             .filter(Boolean)
             .join(' · ')}
           artworkUrl={playback.coverUrl}
@@ -40,7 +49,9 @@ export function AudiobooksLayout() {
           // the proxy forwards Range so the scrubber can actually seek.
           src={sampleStreamUrl(playback.sampleUrl)}
           isPlaying={playback.isPlaying}
-          ariaLabel="Audiobook sample player"
+          ariaLabel={t('audiobooks.layout.samplePlayerLabel', {
+            defaultValue: 'Audiobook sample player',
+          })}
           onTogglePlay={togglePlay}
           onClose={closePlayer}
         />

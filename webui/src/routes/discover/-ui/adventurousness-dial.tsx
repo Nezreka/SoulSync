@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import {
   advAreaPath,
   advNextPhase,
@@ -33,6 +35,7 @@ export interface AdventurousnessDialProps {
 const COMMIT_DEBOUNCE_MS = 320;
 
 export function AdventurousnessDial({ value, onChange, onCommit }: AdventurousnessDialProps) {
+  const { t } = useTranslation();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [phase, setPhase] = useState(0);
@@ -84,7 +87,7 @@ export function AdventurousnessDial({ value, onChange, onCommit }: Adventurousne
     <div className="adv-wave" id="adv-wave">
       <div className="adv-wave-head">
         <span className="adv-wave-label" id="adv-wave-label">
-          Adventurousness
+          {t('discover.adventurousnessDial.title', { defaultValue: 'Adventurousness' })}
         </span>
         <span className="adv-wave-state" id="adv-wave-state" style={{ color: styles.colorBright }}>
           {styles.state}
@@ -153,7 +156,11 @@ export function AdventurousnessDial({ value, onChange, onCommit }: Adventurousne
           step={0.01}
           value={styles.value}
           aria-labelledby="adv-wave-label"
-          aria-valuetext={`${styles.state}, ${Math.round(styles.value * 100)}%`}
+          aria-valuetext={t('discover.adventurousnessDial.valueText', {
+            defaultValue: '{{state}}, {{percent}}%',
+            state: styles.state,
+            percent: Math.round(styles.value * 100),
+          })}
           aria-describedby="adv-wave-help"
           onChange={(e) => slide(Number(e.target.value))}
         />
@@ -161,12 +168,22 @@ export function AdventurousnessDial({ value, onChange, onCommit }: Adventurousne
       {/* The two poles (index.html 4543-4546) — the first draft dropped them,
           leaving the dial with no explanation of what its ends mean. */}
       <div className="adv-wave-ends">
-        <span>Safe — artists you already like</span>
-        <span>Adventurous — deep cuts</span>
+        <span>
+          {t('discover.adventurousnessDial.safeEnd', {
+            defaultValue: 'Safe — artists you already like',
+          })}
+        </span>
+        <span>
+          {t('discover.adventurousnessDial.adventurousEnd', {
+            defaultValue: 'Adventurous — deep cuts',
+          })}
+        </span>
       </div>
       <p className="adv-wave-help" id="adv-wave-help">
-        Pushes globally popular artists down, so more obscure picks surface in Listening
-        Recommendations and Recommended Artists.
+        {t('discover.adventurousnessDial.help', {
+          defaultValue:
+            'Pushes globally popular artists down, so more obscure picks surface in Listening Recommendations and Recommended Artists.',
+        })}
       </p>
     </div>
   );

@@ -125,6 +125,8 @@ export interface Extra {
   name: string;
   filename: string;
   size_bytes: number | null;
+  /** a show's extra: the special (season 0 episode) it looks like, by title (#2857) */
+  special?: number | null;
 }
 
 export interface MovieLibrary {

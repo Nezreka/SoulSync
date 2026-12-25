@@ -41,26 +41,19 @@ def _worker_status_payload(library) -> dict:
     identically across Music, Video, and Games.
     """
     settings = library.settings
+    # of the games you have: the catalogs list tens of thousands nobody asked
+    # about, and against those the bar never moved
+    owned = "SELECT DISTINCT r.game_id FROM game_owned_files o JOIN game_roms r ON r.id = o.rom_id"
     with library.db.connect() as conn:
-        total_games = int(conn.execute("SELECT COUNT(*) FROM games").fetchone()[0])
-        igdb_matched = int(
-            conn.execute("SELECT COUNT(*) FROM game_metadata WHERE igdb_id IS NOT NULL").fetchone()[0]
-        )
-        igdb_no_match = int(
-            conn.execute(
-                "SELECT COUNT(*) FROM game_metadata WHERE enrichment_state = 'no_match'"
-            ).fetchone()[0]
-        )
-        igdb_errors = int(
-            conn.execute(
-                "SELECT COUNT(*) FROM game_metadata WHERE enrichment_state = 'failed'"
-            ).fetchone()[0]
-        )
-        ss_matched = int(
-            conn.execute(
-                "SELECT COUNT(DISTINCT game_id) FROM game_art WHERE source = 'screenscraper'"
-            ).fetchone()[0]
-        )
+        def count(sql: str) -> int:
+            return int(conn.execute(f"SELECT COUNT(*) FROM {sql}").fetchone()[0])
+
+        total_games = count(f"({owned})")
+        igdb_matched = count(f"game_metadata WHERE igdb_id IS NOT NULL AND game_id IN ({owned})")
+        igdb_no_match = count(f"game_metadata WHERE enrichment_state = 'no_match' AND game_id IN ({owned})")
+        igdb_errors = count(f"game_metadata WHERE enrichment_state = 'failed' AND game_id IN ({owned})")
+        ss_matched = count(f"(SELECT DISTINCT game_id FROM game_art WHERE source = 'screenscraper' "
+                           f"AND game_id IN ({owned}))")
 
     def _entry(svc: str, enabled: bool, matched: int, not_found: int, errors: int) -> dict:
         paused = library.db.get_setting(f"worker_paused_{svc}", "0") == "1"
@@ -351,13 +344,20 @@ def register_routes(bp):
         elif action == "run":
             library.db.set_setting(f"worker_paused_{svc}", "0")
             with _worker_lock:
-                already = _worker_running.get(svc, False)
+                # one pass asks both services: a second one asked them all again
+                already = any(_worker_running.values())
                 if not already:
                     _worker_running[svc] = True
             if not already:
                 def _run():
+                    from core.games.migration import games_needing_online
+
                     try:
-                        library.enrich_catalog()
+                        # your games, and only what they lack. it went through the whole
+                        # catalog, days of requests for games nobody has, and Pause did nothing
+                        library.enrichment.enrich_catalog(
+                            only_missing=True, game_ids=games_needing_online(library.db),
+                            should_stop=lambda: library.db.get_setting(f"worker_paused_{svc}", "0") == "1")
                     except Exception:  # noqa: BLE001
                         logger.exception("games background enrichment failed for %s", svc)
                     finally:

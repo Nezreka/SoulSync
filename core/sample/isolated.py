@@ -23,11 +23,12 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from typing import Any, Dict, Optional
 
+from core import child_processes
+from core.analysis import kernel_cache
 from utils.logging_config import get_logger
 
 logger = get_logger("sample.isolated")
@@ -45,6 +46,7 @@ IDLE_EXIT_S = _idle_exit_seconds()
 
 _LOCK = threading.Lock()
 _CHILD: Optional[subprocess.Popen] = None
+_KERNELS: Optional[kernel_cache.Folder] = None      # the child's own
 _LAST_USED = 0.0
 _REAPER: Optional[threading.Timer] = None
 # the file the child is on and since when (wall clock), for the tasks view
@@ -54,40 +56,57 @@ _LAST_TOOK: Optional[float] = None
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def _numba_cache_dir() -> str:
-    """where a fresh child finds the kernels the last one compiled. numba's
-    default is beside librosa's own files, which a container can't write."""
-    return os.environ.get("NUMBA_CACHE_DIR") or os.path.join(
-        tempfile.gettempdir(), "soulsync-numba-cache")
-
-
 def _child() -> subprocess.Popen:
-    global _CHILD
+    global _CHILD, _KERNELS
     if _CHILD is None or _CHILD.poll() is not None:
-        env = dict(os.environ)
-        env["NUMBA_CACHE_DIR"] = _numba_cache_dir()
+        if _KERNELS is not None:
+            _KERNELS.release()
+        # a fresh child finds what the last one compiled
+        _KERNELS = kernel_cache.claim()
+        env = child_processes.env(NUMBA_CACHE_DIR=_KERNELS.path)
         _CHILD = subprocess.Popen(
             [sys.executable, "-m", "core.sample.isolated"], cwd=_ROOT, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        child_processes.goes_first(_CHILD.pid)
     return _CHILD
 
 
 def _stop_child_locked() -> None:
     """end the child: closing its stdin ends its read loop, so it exits
     cleanly; one that doesn't is killed. caller holds _LOCK."""
-    global _CHILD
+    global _CHILD, _KERNELS
     child, _CHILD = _CHILD, None
-    if child is None or child.poll() is not None:
-        return
-    try:
-        child.stdin.close()
-    except OSError:
-        pass
-    try:
-        child.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        child.kill()
-        child.wait()
+    if child is not None and child.poll() is None:
+        try:
+            child.stdin.close()
+        except OSError:
+            pass
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+    kernels, _KERNELS = _KERNELS, None
+    if kernels is not None:
+        kernels.release()
+
+
+def _clear_after_crash_locked() -> bool:
+    """the child died on a file. its compiled code goes too, whatever was wrong
+    in there would take the next one down as well (core/analysis/kernel_cache.py).
+    False when the system killed it, out of memory: again would be the same.
+    caller holds _LOCK."""
+    child = _CHILD
+    if child is not None:
+        try:
+            child.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            child.kill()
+    again = child is None or child.returncode != -9
+    if again and _KERNELS is not None:
+        _KERNELS.forget()
+    _stop_child_locked()
+    return again
 
 
 def _arm_reaper_locked(delay: float) -> None:
@@ -139,25 +158,28 @@ def status() -> Dict[str, Any]:
 
 
 def analyze_track_isolated(file_path: str) -> Dict[str, Any]:
-    """``analyze_track`` in the child; raises RuntimeError on its failure or crash."""
-    global _CHILD, _LAST_USED, _BUSY, _DONE_AT, _LAST_TOOK
+    """``analyze_track`` in the child; raises RuntimeError on its failure, or
+    when it crashed on the file twice."""
+    global _LAST_USED, _BUSY, _DONE_AT, _LAST_TOOK
     with _LOCK:
-        child = _child()
-        started = time.time()
-        _BUSY = (os.path.basename(str(file_path)), started)
-        try:
-            child.stdin.write(json.dumps(file_path) + "\n")
-            child.stdin.flush()
-            line = child.stdout.readline()
-        except OSError:
-            line = ""
-        finally:
-            _BUSY = None
-            _DONE_AT = time.time()
-            _LAST_TOOK = _DONE_AT - started
+        line = ""
+        for _attempt in range(2):
+            child = _child()
+            started = time.time()
+            _BUSY = (os.path.basename(str(file_path)), started)
+            try:
+                child.stdin.write(json.dumps(file_path) + "\n")
+                child.stdin.flush()
+                line = child.stdout.readline()
+            except OSError:
+                line = ""
+            finally:
+                _BUSY = None
+                _DONE_AT = time.time()
+                _LAST_TOOK = _DONE_AT - started
+            if line or not _clear_after_crash_locked():
+                break
         if not line:
-            child.kill()
-            _CHILD = None
             raise RuntimeError("audio analysis crashed")
         _LAST_USED = time.monotonic()
         _arm_reaper_locked(IDLE_EXIT_S)

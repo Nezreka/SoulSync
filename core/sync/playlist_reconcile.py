@@ -9,6 +9,9 @@ two #768 fixes live in importable, covered code:
           duration corroboration when the artist strings share nothing
           (#1164: title alone pinned "XO" by John Mayer to "XO" by Eden
           Project at 100%).
+  Pass 1b the same cut under another name ("Sandstorm" / "Sandstorm (Radio
+          Edit)"): the artist agrees and both are equally long. The sync pairs
+          them, so this view has to.
   Pass 2  fuzzy match on ``"artist title"`` (SequenceMatcher >= 0.75).
   Extra   server tracks no source claimed -> ``match_status='extra'``.
 
@@ -240,6 +243,32 @@ def reconcile_playlist(
             })
             # Carry the canonical artist for the fuzzy pass.
             unmatched_source.append((idx, src_entry, _canon_artist or src_artist))
+
+    # Pass 1b: what the sync finds by its length. After pass 1, so a source row
+    # never takes the server track that carries another row's own title.
+    if unmatched_source:
+        from core.library2.same_cut import CONFIDENCE as _SAME_CUT, same_cut
+        still_unmatched = []
+        for combo_idx, src_entry, canon_artist in unmatched_source:
+            titles = {src_entry['name'], canonical_source_track(src_entry['name'], src_entry['artist'])[0]}
+            hit = next((j for j, svr in enumerate(server_tracks)
+                        if j not in used_server_indices
+                        and any(same_cut(title, src_entry.get('duration_ms'), svr.get('title', ''),
+                                         svr.get('duration')) for title in titles)
+                        and _artists_agree(canon_artist, svr.get('artist', ''))
+                        and not _rejected(src_entry['source_track_id'], j)), None)
+            if hit is None:
+                still_unmatched.append((combo_idx, src_entry, canon_artist))
+                continue
+            used_server_indices.add(hit)
+            combined[combo_idx] = {
+                'source_track': src_entry,
+                'server_track': server_tracks[hit],
+                'match_status': 'matched',
+                'confidence': _SAME_CUT,
+                'server_index': hit,
+            }
+        unmatched_source = still_unmatched
 
     # Pass 2: fuzzy match on remaining unmatched source tracks. Build the key
     # from the canonicalized title/artist so YouTube-shaped sources can pair.

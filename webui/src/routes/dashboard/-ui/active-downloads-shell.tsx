@@ -24,7 +24,10 @@
 
 import { useEffect } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 export function ActiveDownloadsShell() {
+  const { t } = useTranslation();
   useEffect(() => {
     void (async () => {
       try {
@@ -44,8 +47,14 @@ export function ActiveDownloadsShell() {
       data-card="active-downloads"
     >
       <header className="dash-card__head">
-        <h3 className="dash-card__title">Active Downloads</h3>
-        <p className="dash-card__sub">In-flight transfers from your sources.</p>
+        <h3 className="dash-card__title">
+          {t('dashboard.downloads.title', { defaultValue: 'Active Downloads' })}
+        </h3>
+        <p className="dash-card__sub">
+          {t('dashboard.downloads.sub', {
+            defaultValue: 'In-flight transfers from your sources.',
+          })}
+        </p>
       </header>
       <div className="dash-card__body">
         <div id="dashboard-downloads-container"></div>

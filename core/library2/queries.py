@@ -970,19 +970,26 @@ def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "titl
 
 
 def shuffle_song_ids(conn, *, count: int = 150, rounds: int = 8,
-                     rng: Optional[Any] = None) -> List[int]:
+                     rng: Optional[Any] = None, seed: str = "") -> List[int]:
     """songs from all over the caller's library in a random order, for
     "shuffle my library" (the app's home screen widget). ORDER BY RANDOM()
     would sort the whole catalogue; this draws random ids under the largest
     one and keeps those with a live file here: primary-key lookups, so a
     300k-track library answers in milliseconds. a sparse id space just
-    takes a few more draws; a tiny library falls back to all of it."""
+    takes a few more draws; a tiny library falls back to all of it.
+
+    ``seed`` draws the same songs in the same order each time (the guide's
+    music channel, a new seed a day). songs added or removed meanwhile change
+    only themselves: the range drawn from is rounded up, so a new largest id
+    doesn't move every draw."""
     import random as _random
-    rng = rng or _random.SystemRandom()
+    rng = _random.Random(seed) if seed else rng or _random.SystemRandom()
     count = max(1, min(int(count), 500))
     top = conn.execute("SELECT MAX(id) FROM lib2_tracks").fetchone()[0]
     if not top:
         return []
+    if seed:
+        top = 1 << int(top).bit_length()
     owned = f"EXISTS (SELECT 1 {_song_files_sql('t')})"
     picked: List[int] = []
     seen: set = set()
@@ -990,16 +997,17 @@ def shuffle_song_ids(conn, *, count: int = 150, rounds: int = 8,
         want = count - len(picked)
         if want <= 0:
             break
-        draw = {rng.randint(1, int(top)) for _ in range(min(4 * want + 50, 5000))} - seen
+        drawn = [rng.randint(1, int(top)) for _ in range(min(4 * want + 50, 5000))]
+        draw = set(drawn) - seen
         seen |= draw
         if not draw:
             continue
         rows = conn.execute(
             f"SELECT t.id FROM lib2_tracks t WHERE t.id IN (SELECT value FROM json_each(:ids)) AND {owned}",
             {"ids": json.dumps(sorted(draw))}).fetchall()
-        got = [int(r[0]) for r in rows]
-        rng.shuffle(got)
-        picked.extend(got[:want])
+        have = {int(r[0]) for r in rows}
+        # in the order drawn, which is random already
+        picked.extend([i for i in dict.fromkeys(drawn) if i in have][:want])
     if len(picked) < count and len(seen) >= int(top):
         return picked
     if not picked:
@@ -1011,12 +1019,12 @@ def shuffle_song_ids(conn, *, count: int = 150, rounds: int = 8,
     return picked
 
 
-def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = False,
-                  quality: str = "", profile_id: int = 1, limit: int = 50000) -> Dict[str, Any]:
-    """All matching track IDs for the Songs tab's current filters (#2339).
-    Uses the same predicates as list_songs so 'Select all matching' matches
-    what the user sees across every page."""
-    cap = max(1, min(int(limit), 100000))
+def song_filters(conn, *, search: str = "", letter: str = "all", dupes: bool = False,
+                 quality: str = "", profile_id: int = 1) -> tuple:
+    """(where, params, listed) for ``_SONG_FROM``: the songs with a live file
+    here that the Songs tab's filters leave, the same ones list_songs shows.
+    ``listed``: the filter is a list of ids already, so reading every match is
+    cheap"""
     where = [f"EXISTS (SELECT 1 {_song_files_sql('t')})"]
     params: Dict[str, Any] = {}
     if letter and letter != "all":
@@ -1069,6 +1077,16 @@ def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = 
                 title = f"{_fold_sql('t.title')} LIKE :like ESCAPE '\\'"
                 where.append(f"({title} OR {_fold_sql('t.track_artist')} LIKE :like ESCAPE '\\'"
                              f" OR {_fold_sql('ar.name')} LIKE :like ESCAPE '\\')")
+    return where, params, "unmet" in params or "hits" in params
+
+
+def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = False,
+                  quality: str = "", profile_id: int = 1, limit: int = 50000) -> Dict[str, Any]:
+    """All matching track IDs for the Songs tab's current filters (#2339).
+    Uses the same predicates as list_songs so 'Select all matching' matches
+    what the user sees across every page."""
+    cap = max(1, min(int(limit), 100000))
+    q = str(search or "").strip()
     unfiltered = not q and (not letter or letter == "all") and not dupes and not quality
     if unfiltered:
         from .sql_util import _LIVE_FILE
@@ -1081,6 +1099,8 @@ def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = 
             {"cap": cap + 1},
         ).fetchall()
     else:
+        where, params, _ = song_filters(conn, search=search, letter=letter, dupes=dupes,
+                                        quality=quality, profile_id=profile_id)
         base = f"{_SONG_FROM} WHERE {' AND '.join(where)}"
         rows = conn.execute(f"SELECT t.id {base} ORDER BY t.id LIMIT :cap", {**params, "cap": cap + 1}).fetchall()
     capped = len(rows) > cap

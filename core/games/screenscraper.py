@@ -145,6 +145,11 @@ class ScreenScraperClient:
     def enabled(self) -> bool:
         return bool(self.user and self.password)
 
+    def check(self) -> None:
+        """one lookup with the saved account ("no such game" is an answer too).
+        raises what's wrong with it"""
+        self._jeu_infos("snes", {"romnom": "Super Mario World (USA).sfc"})
+
     @staticmethod
     def supports_system(system: str) -> bool:
         """Whether ScreenScraper lookups exist for a catalog system.

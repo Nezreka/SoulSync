@@ -8,6 +8,10 @@
  * the backend predates the port and is not being re-contracted here.
  */
 
+import { t as i18nT } from '@/i18n';
+
+import type { FilesDeleted } from '../../features/playlists/files-too';
+import type { SourceProblem } from '../../features/playlists/source-problem';
 import type { PlaylistSharing } from '../../features/playlists/user-playlists';
 import type { ExportJob, ExportMode, ExportStartResponse } from './-sync.export';
 import type { SyncHistoryEntry, SyncHistoryResyncTrack } from './-sync.history';
@@ -20,12 +24,7 @@ import type { RawDiscoveryResult } from './-sync.transform';
 
 import { MIRRORS_CHANGED_EVENT } from './-sync.events';
 import { isServiceExport } from './-sync.export';
-import {
-  PIPELINE_RUN_FAILED,
-  PIPELINE_STATUS_FAILED,
-  SOURCE_REF_FAILED,
-  pipelineResponseError,
-} from './-sync.pipeline';
+import { pipelineResponseError } from './-sync.pipeline';
 
 /* ── Shared response shapes (fields the vanilla actually read) ────────────── */
 
@@ -73,11 +72,13 @@ async function readJson<T>(response: Response): Promise<T> {
       .replace(/\s+/g, ' ')
       .trim();
     const snippet = plain.slice(0, 160);
-    throw new Error(
-      response.ok
-        ? `Server returned a non-JSON response${snippet ? `: ${snippet}` : ''}`
-        : `Server returned ${response.status || 'an error'} instead of JSON${snippet ? `: ${snippet}` : ''}`,
-    );
+    const reason = response.ok
+      ? i18nT('sync.api.nonJsonResponse', { defaultValue: 'Server returned a non-JSON response' })
+      : i18nT('sync.api.errorInsteadOfJson', {
+          defaultValue: 'Server returned {{status}} instead of JSON',
+          status: response.status || i18nT('sync.api.anError', { defaultValue: 'an error' }),
+        });
+    throw new Error(snippet ? `${reason}: ${snippet}` : reason);
   }
 }
 
@@ -234,7 +235,13 @@ export async function fetchDeezerArlPlaylistTracks(
   const response = await fetch(`/api/deezer/arl-playlist/${playlistId}?async=1`);
   if (!response.ok) {
     const error = await readJson<{ error?: string }>(response);
-    return { error: error.error || 'Failed to fetch Deezer playlist' };
+    return {
+      error:
+        error.error ||
+        i18nT('sync.api.fetchDeezerPlaylistFailed', {
+          defaultValue: 'Failed to fetch Deezer playlist',
+        }),
+    };
   }
   const initial = await readJson<{
     pending?: boolean;
@@ -243,7 +250,12 @@ export async function fetchDeezerArlPlaylistTracks(
     error?: string;
   }>(response);
   if (!initial.pending) return initial.playlist ?? (initial as AccountPlaylistTracks);
-  if (!initial.job_id) return { error: 'Deezer playlist load did not return a job id' };
+  if (!initial.job_id)
+    return {
+      error: i18nT('sync.api.deezerLoadNoJobId', {
+        defaultValue: 'Deezer playlist load did not return a job id',
+      }),
+    };
   return pollDeezerPlaylistLoad<AccountPlaylistTracks>(initial.job_id);
 }
 
@@ -263,7 +275,12 @@ async function pollDeezerPlaylistLoad<T>(
     const statusResponse = await fetch(`/api/deezer/playlist-load/${jobId}`);
     if (!statusResponse.ok) {
       const error = await readJson<{ error?: string }>(statusResponse);
-      throw new Error(error.error || 'Failed to check Deezer playlist load');
+      throw new Error(
+        error.error ||
+          i18nT('sync.api.checkDeezerLoadFailed', {
+            defaultValue: 'Failed to check Deezer playlist load',
+          }),
+      );
     }
     const status = await readJson<{
       status?: string;
@@ -275,10 +292,16 @@ async function pollDeezerPlaylistLoad<T>(
     // load that takes a minute looked identical to one that had died
     if (onProgress && status.progress) onProgress(status.progress);
     if (status.status === 'complete' && status.playlist) return status.playlist;
-    if (status.status === 'error') throw new Error(status.error || 'Deezer playlist load failed');
+    if (status.status === 'error')
+      throw new Error(
+        status.error ||
+          i18nT('sync.api.deezerLoadFailed', { defaultValue: 'Deezer playlist load failed' }),
+      );
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
-  throw new Error('Deezer playlist load timed out');
+  throw new Error(
+    i18nT('sync.api.deezerLoadTimedOut', { defaultValue: 'Deezer playlist load timed out' }),
+  );
 }
 
 /** GET /api/sync/status/<id> — the ACCOUNT sync engine's status, not a vertical's. */
@@ -407,7 +430,12 @@ export async function fetchDeezerLinkPlaylist(
   const response = await fetch(`/api/deezer/playlist/${id}?async=1`);
   if (!response.ok) {
     const error = await readJson<{ error?: string }>(response);
-    throw new Error(error.error || 'Failed to fetch Deezer playlist');
+    throw new Error(
+      error.error ||
+        i18nT('sync.api.fetchDeezerPlaylistFailed', {
+          defaultValue: 'Failed to fetch Deezer playlist',
+        }),
+    );
   }
   const initial = await readJson<{
     pending?: boolean;
@@ -419,7 +447,12 @@ export async function fetchDeezerLinkPlaylist(
     if (initial.error) throw new Error(initial.error);
     return (initial.playlist ?? initial) as Record<string, unknown>;
   }
-  if (!initial.job_id) throw new Error('Deezer playlist load did not return a job id');
+  if (!initial.job_id)
+    throw new Error(
+      i18nT('sync.api.deezerLoadNoJobId', {
+        defaultValue: 'Deezer playlist load did not return a job id',
+      }),
+    );
   return pollDeezerPlaylistLoad<Record<string, unknown>>(initial.job_id, onProgress);
 }
 
@@ -428,7 +461,12 @@ export async function fetchYouTubePlaylists(): Promise<Record<string, unknown>[]
   const response = await fetch('/api/youtube/playlists');
   if (!response.ok) {
     const error = await readJson<{ error?: string }>(response);
-    throw new Error(error.error || 'Failed to fetch YouTube playlists');
+    throw new Error(
+      error.error ||
+        i18nT('sync.api.fetchYouTubePlaylistsFailed', {
+          defaultValue: 'Failed to fetch YouTube playlists',
+        }),
+    );
   }
   const data = await readJson<{ playlists?: Record<string, unknown>[] }>(response);
   return data.playlists ?? [];
@@ -455,7 +493,13 @@ export async function fetchSourcePlaylists(
   const response = await fetch(`/api/${base}/playlists`);
   if (!response.ok) {
     const error = await readJson<{ error?: string }>(response);
-    throw new Error(error.error || `Failed to fetch ${ACCOUNT_SOURCE_NOUN[base]} playlists`);
+    throw new Error(
+      error.error ||
+        i18nT('sync.api.fetchPlaylistsFailed', {
+          defaultValue: 'Failed to fetch {{source}} playlists',
+          source: ACCOUNT_SOURCE_NOUN[base],
+        }),
+    );
   }
   const data = await readJson<unknown>(response);
   return Array.isArray(data) ? data : ((data as { playlists?: unknown[] })?.playlists ?? []);
@@ -493,7 +537,12 @@ export async function fetchMirroredPlaylists(
   );
   if (!Array.isArray(data)) {
     const err = (data as { error?: string } | null)?.error;
-    throw new Error(err || 'Failed to load mirrored playlists');
+    throw new Error(
+      err ||
+        i18nT('sync.api.loadMirroredPlaylistsFailed', {
+          defaultValue: 'Failed to load mirrored playlists',
+        }),
+    );
   }
   return data as Record<string, unknown>[];
 }
@@ -546,6 +595,8 @@ export interface MirroredPlaylistDetail {
   mirrored_at?: string;
   /** what the source never handed over when it was mirrored (#1613). */
   source_skipped?: SourceSkipped | null;
+  /** why its service won't hand it over any more */
+  source_problem?: SourceProblem | null;
   tracks?: {
     id?: number;
     position?: number;
@@ -554,7 +605,7 @@ export interface MirroredPlaylistDetail {
     album_name?: string;
     duration_ms?: number;
     image_url?: string;
-    source_track_id?: string;
+    source_track_id?: string | null;
     /** when it joined the playlist; null for rows from before that was kept */
     added_at?: string | null;
     /** the profile that put it there (a shared playlist shows their face) */
@@ -625,15 +676,28 @@ function announceMirrorsChanged(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(MIRRORS_CHANGED_EVENT));
 }
 
-/** DELETE /api/mirrored-playlists/<id> (deleteMirroredPlaylist, 2023). */
+/** DELETE /api/mirrored-playlists/<id> (deleteMirroredPlaylist, 2023). files is
+ *  a delete preview's token: the files it downloaded go too. */
 export async function deleteMirroredPlaylist(
   playlistId: number | string,
-): Promise<{ success?: boolean; error?: string }> {
-  const result = await readJson<{ success?: boolean; error?: string }>(
-    await fetch(`/api/mirrored-playlists/${playlistId}`, { method: 'DELETE' }),
+  files: string | null = null,
+): Promise<{ success?: boolean; error?: string; files?: FilesDeleted }> {
+  const result = await readJson<{ success?: boolean; error?: string; files?: FilesDeleted }>(
+    await fetch(
+      `/api/mirrored-playlists/${playlistId}${files ? `?files=${encodeURIComponent(files)}` : ''}`,
+      { method: 'DELETE' },
+    ),
   );
   if (result && !result.error) announceMirrorsChanged();
   return result;
+}
+
+export interface DeletedPlaylists {
+  success?: boolean;
+  error?: string;
+  deleted?: number[];
+  not_deleted?: number[];
+  files?: FilesDeleted;
 }
 
 /**
@@ -643,17 +707,13 @@ export async function deleteMirroredPlaylist(
  */
 export async function deleteMirroredPlaylists(
   playlistIds: readonly number[],
-): Promise<{ success?: boolean; error?: string; deleted?: number[]; not_deleted?: number[] }> {
-  const result = await readJson<{
-    success?: boolean;
-    error?: string;
-    deleted?: number[];
-    not_deleted?: number[];
-  }>(
+  files: string | null = null,
+): Promise<DeletedPlaylists> {
+  const result = await readJson<DeletedPlaylists>(
     await fetch('/api/mirrored-playlists/batch-delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: playlistIds }),
+      body: JSON.stringify({ ids: playlistIds, ...(files ? { files } : {}) }),
     }),
   );
   if (result?.deleted?.length) announceMirrorsChanged();
@@ -671,7 +731,10 @@ export async function patchMirroredCustomName(
     body: JSON.stringify({ custom_name: customName }),
   });
   const data = await readJson<{ error?: string }>(response);
-  if (!response.ok || data.error) throw new Error(data.error || 'Failed to update name');
+  if (!response.ok || data.error)
+    throw new Error(
+      data.error || i18nT('sync.api.updateNameFailed', { defaultValue: 'Failed to update name' }),
+    );
   return data;
 }
 
@@ -692,7 +755,12 @@ export async function postCopyToRequestList(
     error?: string;
   }>(response);
   if (!response.ok || data.error)
-    throw new Error(data.error || 'Failed to copy playlist to request list');
+    throw new Error(
+      data.error ||
+        i18nT('sync.api.copyToRequestListFailed', {
+          defaultValue: 'Failed to copy playlist to request list',
+        }),
+    );
   return data;
 }
 
@@ -710,7 +778,12 @@ export async function patchRequestListSettings(
     response,
   );
   if (!response.ok || data.error)
-    throw new Error(data.error || 'Failed to update request list settings');
+    throw new Error(
+      data.error ||
+        i18nT('sync.api.updateRequestListSettingsFailed', {
+          defaultValue: 'Failed to update request list settings',
+        }),
+    );
   return data;
 }
 
@@ -776,7 +849,7 @@ export async function runMirroredPipeline(
         ...(opts.skipWishlist !== undefined ? { skip_wishlist: opts.skipWishlist } : {}),
       }),
     }),
-    PIPELINE_RUN_FAILED,
+    i18nT('sync.pipeline.runFailed', { defaultValue: 'Failed to start Auto-Sync' }),
   );
 }
 
@@ -786,7 +859,7 @@ export async function fetchMirroredPipelineStatus(
 ): Promise<MirroredPipelineState> {
   return readPipelineResponse(
     await fetch(`/api/mirrored-playlists/${playlistId}/pipeline/status`),
-    PIPELINE_STATUS_FAILED,
+    i18nT('sync.pipeline.statusFailed', { defaultValue: 'Failed to read Auto-Sync status' }),
   );
 }
 
@@ -801,7 +874,13 @@ export async function patchMirroredSourceRef(
     body: JSON.stringify({ source_ref: sourceRef }),
   });
   const data = await readJson<{ error?: string }>(response);
-  if (!response.ok || data.error) throw new Error(data.error || SOURCE_REF_FAILED);
+  if (!response.ok || data.error)
+    throw new Error(
+      data.error ||
+        i18nT('sync.pipeline.sourceRefFailed', {
+          defaultValue: 'Failed to update source reference',
+        }),
+    );
 }
 
 /* ── Playlist export (#903, stats-automations.js 662-819) ─────────────────── */
@@ -874,8 +953,12 @@ export async function resetSourceDiscovery(
     throw new Error(
       body.error ||
         (config.api.resetBody === 'fresh-reset'
-          ? 'Failed to reset Beatport chart'
-          : 'Failed to reset playlist'),
+          ? i18nT('sync.api.resetBeatportFailed', {
+              defaultValue: 'Failed to reset Beatport chart',
+            })
+          : i18nT('sync.api.resetPlaylistFailed', {
+              defaultValue: 'Failed to reset playlist',
+            })),
     );
   }
 }

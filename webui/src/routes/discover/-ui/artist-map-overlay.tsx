@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ArtMapInteractionHost } from '../-discover.artist-map.interaction';
 
 import { artMap } from '../-discover.artist-map';
@@ -109,6 +111,7 @@ export function ArtMapOverlay({
   onIslandNav,
   children,
 }: ArtMapOverlayProps) {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sidebarRef = useRef<HTMLDivElement | null>(null);
@@ -180,8 +183,12 @@ export function ArtMapOverlay({
           <button
             type="button"
             className="artmap-back"
-            title="Back to Discover (Esc)"
-            aria-label="Back to Discover"
+            title={t('discover.artistMap.overlayBackTitle', {
+              defaultValue: 'Back to Discover (Esc)',
+            })}
+            aria-label={t('discover.artistMap.overlayBackAria', {
+              defaultValue: 'Back to Discover',
+            })}
             onClick={onClose}
           >
             <svg
@@ -240,7 +247,9 @@ export function ArtMapOverlay({
             <input
               type="text"
               id="artist-map-search"
-              placeholder="Search artists... (S)"
+              placeholder={t('discover.artistMap.overlaySearchPlaceholder', {
+                defaultValue: 'Search artists... (S)',
+              })}
               onChange={(e) => onSearch(e.target.value)}
             />
           </div>
@@ -251,7 +260,9 @@ export function ArtMapOverlay({
             type="button"
             className="artmap-tool-btn"
             id="artmap-toggle-similar"
-            title="Toggle similar artists (H)"
+            title={t('discover.artistMap.overlayToggleSimilarTitle', {
+              defaultValue: 'Toggle similar artists (H)',
+            })}
             style={{ opacity: artMap._hideSimilar ? 0.4 : 1 }}
             onClick={onToggleSimilar}
           >
@@ -267,13 +278,13 @@ export function ArtMapOverlay({
               <circle cx="5" cy="19" r="3" />
               <circle cx="19" cy="19" r="3" />
             </svg>
-            <span>Filter</span>
+            <span>{t('discover.artistMap.overlayFilter', { defaultValue: 'Filter' })}</span>
           </button>
           <div className="artmap-zoom-group">
             <button
               type="button"
               className="artmap-tool-btn artmap-zoom"
-              title="Zoom in (+)"
+              title={t('discover.artistMap.overlayZoomInTitle', { defaultValue: 'Zoom in (+)' })}
               onClick={() => onZoom(1.3)}
             >
               +
@@ -281,7 +292,7 @@ export function ArtMapOverlay({
             <button
               type="button"
               className="artmap-tool-btn artmap-zoom"
-              title="Zoom out (-)"
+              title={t('discover.artistMap.overlayZoomOutTitle', { defaultValue: 'Zoom out (-)' })}
               onClick={() => onZoom(0.7)}
             >
               −
@@ -289,7 +300,7 @@ export function ArtMapOverlay({
             <button
               type="button"
               className="artmap-tool-btn artmap-zoom"
-              title="Fit to view (F)"
+              title={t('discover.artistMap.overlayFitTitle', { defaultValue: 'Fit to view (F)' })}
               onClick={onFitToView}
             >
               ⤢
@@ -298,8 +309,12 @@ export function ArtMapOverlay({
           <button
             type="button"
             className="artmap-tool-btn"
-            title="Keyboard shortcuts"
-            aria-label="Keyboard shortcuts"
+            title={t('discover.artistMap.overlayShortcutsTitle', {
+              defaultValue: 'Keyboard shortcuts',
+            })}
+            aria-label={t('discover.artistMap.overlayShortcutsAria', {
+              defaultValue: 'Keyboard shortcuts',
+            })}
             onClick={onShowShortcuts}
           >
             ⌨
@@ -311,11 +326,15 @@ export function ArtMapOverlay({
         {sidebarGenres && sidebarGenres.length > 0 && (
           <div ref={sidebarRef} className="artmap-genre-sidebar" id="artmap-genre-sidebar">
             <div className="artmap-genre-sidebar-header">
-              <span>Genres</span>
+              <span>
+                {t('discover.artistMap.overlayGenresHeading', { defaultValue: 'Genres' })}
+              </span>
               <input
                 type="text"
                 className="artmap-genre-sidebar-search"
-                placeholder="Filter..."
+                placeholder={t('discover.artistMap.overlayGenreFilterPlaceholder', {
+                  defaultValue: 'Filter...',
+                })}
                 value={genreFilter}
                 onChange={(e) => setGenreFilter(e.target.value)}
               />
@@ -346,8 +365,12 @@ export function ArtMapOverlay({
         <div id="artmap-island-nav" className="artmap-island-nav">
           <button
             type="button"
-            title="Previous genre (←)"
-            aria-label="Previous genre"
+            title={t('discover.artistMap.overlayPrevGenreTitle', {
+              defaultValue: 'Previous genre (←)',
+            })}
+            aria-label={t('discover.artistMap.overlayPrevGenreAria', {
+              defaultValue: 'Previous genre',
+            })}
             onClick={() => onIslandNav(-1)}
           >
             ◀
@@ -355,20 +378,31 @@ export function ArtMapOverlay({
           <button
             type="button"
             className="artmap-island-nav-current"
-            title="Jump to a genre"
+            title={t('discover.artistMap.overlayJumpGenreTitle', {
+              defaultValue: 'Jump to a genre',
+            })}
             onClick={() => setMenuOpen((open) => !open)}
           >
             <span className="artmap-island-nav-name" style={{ color: `hsl(${nav.hue},80%,80%)` }}>
               {nav.display} ▾
             </span>
             <span className="artmap-island-nav-meta">
-              {nav.count} artists · {nav.position} / {nav.total}
+              {t('discover.artistMap.overlayIslandMeta', {
+                count: nav.count,
+                position: nav.position,
+                total: nav.total,
+                defaultValue: '{{count}} artists · {{position}} / {{total}}',
+              })}
             </span>
           </button>
           <button
             type="button"
-            title="Next genre (→)"
-            aria-label="Next genre"
+            title={t('discover.artistMap.overlayNextGenreTitle', {
+              defaultValue: 'Next genre (→)',
+            })}
+            aria-label={t('discover.artistMap.overlayNextGenreAria', {
+              defaultValue: 'Next genre',
+            })}
             onClick={() => onIslandNav(1)}
           >
             ▶

@@ -4,7 +4,14 @@
  * React and fetching so it unit-tests directly.
  */
 
-import type { GamesLibraryItem, GamesMetadata } from './-games.types';
+import { stampText } from '@/lib/server-time';
+
+import type {
+  GamesLibraryItem,
+  GamesMetadata,
+  GamesSavesResponse,
+  GamesSaveStateRecord,
+} from './-games.types';
 
 export type OwnedState = 'owned' | 'partial' | 'missing';
 
@@ -74,12 +81,32 @@ export function playersLabel(metadata: GamesMetadata | null): string | null {
 
 /** The art placeholder's mark: the title's initials, never the full name twice. */
 export function initialsFor(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word.charAt(0).toUpperCase())
-    .join('');
+  // a dat name's (USA) or [b] isn't a word of the title
+  const title = name.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
+  const words = title.match(/[\p{L}\p{N}][^\s]*/gu) ?? name.match(/\S+/g) ?? ['?'];
+  return (words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase();
+}
+
+/** a save state by the name the player knows it: their quick saves are #1 to #4 */
+export function stateName(st: Pick<GamesSaveStateRecord, 'kind' | 'slot' | 'label'>): string {
+  if (st.kind === 'instant_resume') return 'Instant Resume';
+  // a slot is saved under its number from 0 ("Slot 0")
+  if (!st.label || /^Slot \d+$/.test(st.label)) return `Slot ${st.slot + 1}`;
+  return st.label;
+}
+
+/** what a game's own save is called on its console */
+export function saveName(saves: Pick<GamesSavesResponse, 'kind'>): string {
+  if (saves.kind === 'console') return 'In-game saves';
+  return saves.kind === 'card' ? 'Memory card' : 'Battery save';
+}
+
+/** the line under it: when it was last written, or why there's nothing to show */
+export function saveText(saves: Pick<GamesSavesResponse, 'kind' | 'note' | 'sram'>): string {
+  if (saves.sram)
+    return `Last saved ${stampText(saves.sram.updated_at)} · ${formatBytes(saves.sram.size)}`;
+  if (saves.kind === 'console') return saves.note;
+  return 'Nothing yet. Save inside the game and it shows up here.';
 }
 
 /** Bytes as the rom list shows them: exact under a KB, else one decimal. */

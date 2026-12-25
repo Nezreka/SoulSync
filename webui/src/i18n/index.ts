@@ -103,6 +103,23 @@ export function getLanguage(): string {
   return i18next.language || initialLanguage;
 }
 
+/** The locale to hand to Intl for a date or a time.
+ *
+ * English leaves it to the browser (`undefined`): most people who read English
+ * outside the US write the day first and use a 24 hour clock. Any other
+ * language names itself, so its months come out in it. A pack's folder may not
+ * be a valid tag (docs/i18n.md) and Intl throws on one, inside render: that
+ * leaves it to the browser too. */
+export function dateLocale(language: string = getLanguage()): string | undefined {
+  if (!language || language === 'en') return undefined;
+  try {
+    new Intl.DateTimeFormat(language);
+    return language;
+  } catch {
+    return undefined;
+  }
+}
+
 export { i18next };
 export { useTranslation } from 'react-i18next';
 

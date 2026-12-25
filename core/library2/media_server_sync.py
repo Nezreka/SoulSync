@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 from typing import Any, Dict, Optional
 
 from utils.logging_config import get_logger
@@ -321,6 +322,8 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
     already did it with more knowledge -- an import that carries a release id
     and has decided this is a different release of the same name (#1299).
     """
+    from core.library2.alias_filing import filing_id
+    artist_id = filing_id(cursor, artist_id)  # the server still says the alias's name (#2948)
     mapped_id = resolve_mapping(cursor, "album", server_source, server_id)
     row = ((mapped_id,) if mapped_id is not None else cursor.execute(
         "SELECT id FROM lib2_albums WHERE server_source=? AND server_id=? AND (? OR"
@@ -613,9 +616,13 @@ def server_track_names(track_obj: Any) -> Dict[str, Any]:
     if not isinstance(data, dict):
         data = {}
     artists = data.get("Artists") or []
-    artist = (getattr(track_obj, "grandparentTitle", None) or data.get("AlbumArtist")
-              or data.get("albumArtist") or data.get("displayAlbumArtist")
-              or data.get("artist") or (artists[0] if artists else None))
+    # the last one is the song's own artist, which Plex names when it is not
+    # the album's: an album folder's name is nobody's (#2930)
+    from core.text.release_folder import artist_among
+    artist = artist_among(
+        getattr(track_obj, "grandparentTitle", None), data.get("AlbumArtist"), data.get("albumArtist"),
+        data.get("displayAlbumArtist"), data.get("artist"), artists[0] if artists else None,
+        getattr(track_obj, "originalTitle", None)) or None
     return {
         "name": getattr(track_obj, "title", None),
         "artist": artist,
@@ -652,6 +659,8 @@ def identity_from_folders(path: str, roots: Dict[str, int]) -> Dict[str, Any]:
     deep under a root: then there is no artist folder to trust."""
     import re
     from core.imports.filename import parse_filename_metadata
+    from core.imports.folder_artist import is_disc_folder
+    from core.text.release_folder import is_release_folder
     text = str(path or "")
     best = max((p for p in roots if text.startswith(p)), key=len, default=None)
     # no root claims it (a watched folder the roots table doesn't list): the
@@ -659,15 +668,19 @@ def identity_from_folders(path: str, roots: Dict[str, int]) -> Dict[str, Any]:
     # Artist/Album/file
     rest = text[len(best):] if best is not None else text
     parts = [x for x in re.split(r"[\\/]", rest) if x]
+    if len(parts) > 3 and is_disc_folder(parts[-2]):
+        del parts[-2]  # Artist/Album/Disc 1/file
     if best is None:
         parts = parts[-3:]
     if len(parts) < 3:
         return {}
     artist, album = parts[-3].strip(), parts[-2].strip()
+    if is_release_folder(artist):
+        return {}  # an album's folder, not an artist's (#2930)
     if album.lower().startswith(artist.lower() + " - "):
         album = album[len(artist) + 3:].strip()
     year = None
-    m = re.match(r"^\(?(\d{4})\)?\s+(.+)$", album)
+    m = re.match(r"^[\[(]?(\d{4})[\])]?(?:\s+-)?\s+(.+)$", album)
     if m:
         year, album = m.group(1), m.group(2).strip()
     meta = parse_filename_metadata(parts[-1])
@@ -679,6 +692,33 @@ def identity_from_folders(path: str, roots: Dict[str, int]) -> Dict[str, Any]:
     if year:
         info["year"] = year
     return info
+
+
+def _taken_out_by_user(cursor, paths: tuple, path: str) -> bool:
+    """you removed this file from the library and chose to keep it on disk.
+    the media server still lists it, and the next scan brought it right back
+    (#2946). a file put there since is a new one and comes in as always; so
+    does anything you import yourself, that never asks this."""
+    try:
+        row = cursor.execute(
+            "SELECT MAX(o.completed_at) FROM lib2_file_delete_items i"
+            " JOIN lib2_file_delete_operations o ON o.id=i.operation_id"
+            " WHERE o.mode='database_only' AND i.status='removed'"
+            f" AND i.resolved_path IN ({','.join('?' * len(paths))})"
+            # what happened to the row last: a later delete or an import counts
+            f" AND EXISTS (SELECT 1 FROM lib2_track_files f WHERE f.path IN ({','.join('?' * len(paths))})"
+            "              AND f.file_state='deleted')", (*paths, *paths)).fetchone()
+    except sqlite3.OperationalError:
+        return False  # nothing was ever removed: the tables come with the first
+    if not row or not row[0]:
+        return False
+    try:
+        from datetime import datetime, timezone
+        removed = datetime.fromisoformat(str(row[0])).replace(tzinfo=timezone.utc).timestamp()
+        info = os.stat(path)
+        return max(info.st_mtime, info.st_ctime) <= removed
+    except (OSError, ValueError):
+        return True
 
 
 def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
@@ -710,8 +750,13 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
             f"SELECT 1 FROM lib2_track_files WHERE path IN ({','.join('?' * len(known))})"
             " AND COALESCE(file_state,'active')<>'deleted' LIMIT 1", known).fetchone():
         return False
+    if _taken_out_by_user(cursor, known, path):
+        logger.info("%s scan left out %s: you removed it from the library and kept the file",
+                    server_source, path)
+        return False
     from core.library2.library_roots import load_roots
     from core.library2.autolink import link_download_into_library_v2
+    from core.text.release_folder import artist_among
     roots = load_roots(cursor)
     if os.path.isfile(path):
         # a file the server shares outside SoulSync's own folders is still
@@ -725,7 +770,9 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
             logger.warning("%s scan left out %s: not playable audio (%s)",
                            server_source, path, tags["error"])
             return False
-        artist = tags.get("album_artist") or tags.get("artist")
+        # the album artist, unless an album folder's name was written there (#2930)
+        from core.imports.compilation import tagged_album_artist
+        artist = artist_among(tagged_album_artist(tags, path), tags.get("artist"))
         track_info = {"name": tags.get("title"), "artist": artist, "album": tags.get("album"),
                       "track_number": tags.get("track_number"),
                       "disc_number": tags.get("disc_number")} if artist and tags.get("title") else {}

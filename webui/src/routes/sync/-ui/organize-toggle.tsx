@@ -14,6 +14,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { fetchOrganizePreference, setOrganizePreference } from '../-sync.fix';
 
 export interface OrganizeToggleProps {
@@ -30,6 +32,7 @@ export interface OrganizeToggleProps {
 }
 
 export function OrganizeToggle({ playlistRef, source }: OrganizeToggleProps) {
+  const { t } = useTranslation();
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -51,7 +54,9 @@ export function OrganizeToggle({ playlistRef, source }: OrganizeToggleProps) {
     if (!ok) {
       setEnabled(!next);
       window.showToast?.(
-        'Could not save playlist folder preference (mirror this playlist first)',
+        t('sync.playlist.organizeSaveFailed', {
+          defaultValue: 'Could not save playlist folder preference (mirror this playlist first)',
+        }),
         'warning',
       );
     }
@@ -61,7 +66,10 @@ export function OrganizeToggle({ playlistRef, source }: OrganizeToggleProps) {
     <div className="modal-footer-organize">
       <label
         className="playlist-modal-organize-toggle"
-        title="Download into a playlist-named folder (Artist - Track) in your music library folder"
+        title={t('sync.playlist.organizeToggleTitle', {
+          defaultValue:
+            'Download into a playlist-named folder (Artist - Track) in your music library folder',
+        })}
       >
         <input
           type="checkbox"
@@ -69,7 +77,9 @@ export function OrganizeToggle({ playlistRef, source }: OrganizeToggleProps) {
           disabled={busy}
           onChange={(e) => void onChange(e.target.checked)}
         />
-        <span>Organize by playlist</span>
+        <span>
+          {t('sync.playlist.organizeByPlaylist', { defaultValue: 'Organize by playlist' })}
+        </span>
       </label>
     </div>
   );

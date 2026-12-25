@@ -24,6 +24,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -31,13 +32,14 @@ import { createPortal } from 'react-dom';
 
 import type { SettingsPayload } from '../settings-store';
 
+import { KindSwitch } from '../kinds';
+import { nav, useNav } from '../nav';
 import { settingsStore } from '../settings-store';
 import {
   Btn,
   Mark,
   Note,
   SectionLabel,
-  Segmented,
   Sheet,
   SheetFootSay,
   StatusWords,
@@ -594,6 +596,38 @@ function frameOf(open: { id: string; kind: Kind }) {
   );
 }
 
+/** the address names an open card (`&open=deezer`, from the dashboard's alerts):
+ *  its sheet opens once the cards are drawn, closes when the address moves on,
+ *  and closing it takes the name back out of the address */
+function useAddressCard(model: ServicesModel, drawn: boolean) {
+  const at = useNav();
+  const here = at.tab === 'connections' && at.view === 'services';
+  const wanted = here ? at.open : null;
+  useEffect(() => {
+    if (!wanted || !drawn) return;
+    const now = model.get().kind;
+    const kind = [now, ...(Object.keys(SERVICE_KINDS) as Kind[])].find((k) =>
+      frameOf({ id: wanted, kind: k }),
+    );
+    if (!kind) {
+      // not a service with a card: the list is the answer
+      nav.patch({ open: null });
+      return;
+    }
+    if (kind !== now) model.switchKind(kind);
+    model.open(wanted);
+    return () => {
+      if (model.get().open?.id === wanted) model.close();
+    };
+  }, [wanted, drawn, model]);
+  const openId = useServices(model).open?.id ?? null;
+  const was = useRef<string | null>(null);
+  useEffect(() => {
+    if (was.current && !openId && here && nav.get().open) nav.patch({ open: null });
+    was.current = openId;
+  }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 export function ServicesPart({
   model = servicesModel,
   opened = 0,
@@ -609,6 +643,7 @@ export function ServicesPart({
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [meta, setMeta] = useState<ServiceMeta | null>(null);
   const inputs = useStateInputs(opened);
+  useAddressCard(model, !!groups);
 
   // the tiles follow the side the page is on each time Settings opens, and
   // each load (the cards are other roots: let them draw the load first)
@@ -688,7 +723,7 @@ export function ServicesPart({
         hint="Accounts and API keys SoulSync connects to"
         action={
           state.version ? (
-            <Segmented
+            <KindSwitch
               id="svc-tabs"
               label="Which side's services"
               value={state.kind}

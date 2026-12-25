@@ -40,6 +40,24 @@ describe('the play HUD shows both sides', () => {
     expect(container.querySelector('[data-slow]')).toBeNull();
   });
 
+  it('names a PC’s picture and sound', () => {
+    const remote = {
+      video_codec: 'hevc',
+      upstream_rtt_ms: 1,
+      host_latency_ms: 8,
+      upstream_frames_lost: 0,
+      sent_kbps: 72000,
+      width: 3840,
+      height: 2160,
+    };
+    const line = (more: object) =>
+      render(
+        <GameHudLines telemetry={null} fallback={{}} remote={{ ...remote, ...more }} />,
+      ).container.querySelector('[data-hud="remote"]')?.textContent;
+    expect(line({ hdr: true, channels: 6 })).toContain('HEVC · 3840×2160 HDR · 5.1 sound');
+    expect(line({ channels: undefined })).toMatch(/^HEVC · 3840×2160 · server to it/);
+  });
+
   it('marks a game the server runs below its console rate', () => {
     const { container } = render(
       <GameHudLines telemetry={{ ...browser, host: { ...host, emu_fps: 12 } }} fallback={{}} />,
@@ -90,5 +108,30 @@ describe('the play HUD shows both sides', () => {
     const { container } = render(<GameHudLines telemetry={null} fallback={{ rtt_ms: 4 }} />);
     expect(container.textContent).toContain('RTT 4 ms');
     expect(container.querySelector('[data-hud="game"]')).toBeNull();
+  });
+
+  it('shows scale/pipeline timings, HEVC codec, and integer-scaled resolution', () => {
+    const { container } = render(
+      <GameHudLines
+        telemetry={{
+          ...browser,
+          host: {
+            ...host,
+            scale_ms: 0.4,
+            emu_to_send_ms: 5.1,
+            video_codec: 'hevc',
+            encoder: 'hevc_nvenc',
+            stream_width: 768,
+            stream_height: 672,
+          },
+        }}
+        fallback={{}}
+      />,
+    );
+    const text = container.textContent ?? '';
+    expect(text).toContain('scale 0.4 ms');
+    expect(text).toContain('pipeline 5.1 ms');
+    expect(text).toContain('768×672');
+    expect(text).toContain('HEVC · NVENC');
   });
 });

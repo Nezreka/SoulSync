@@ -236,7 +236,7 @@ def upgrade_basis(conn, track_id: int) -> Optional[Dict[str, Any]]:
     targets, _policy, _cutoff = profile_targets(effective_track_profile(conn, int(track_id)))
     rank = rank_candidate(quality, targets)[0] if targets else 0
     return {
-        "targets": targets, "rank": rank, "score": quality.tier_score(),
+        "targets": targets, "rank": rank, "score": quality.tier_score(), "quality": quality,
         "source": str(file_row.get("source") or "").strip().lower(),
         "added": _parse(file_row.get("added_at")),
     }
@@ -267,13 +267,17 @@ def candidate_refusal(basis: Optional[Dict[str, Any]], candidate: Any, *,
     if fmt not in _LOSSLESS and not getattr(quality, "bitrate", None):
         return None
     try:
-        from core.quality.model import rank_candidate
+        from core.quality.model import is_small_lossy_gain, rank_candidate
         rank = rank_candidate(quality, basis["targets"])[0] if basis["targets"] else 0
         score = quality.tier_score()
+        # the import refuses these too (decide_probed_upgrade): not downloaded
+        small = basis.get("quality") is not None and is_small_lossy_gain(basis["quality"], quality)
     except Exception:  # noqa: BLE001 - cannot rank it: let the import decide
         return None
     if rank > basis["rank"] or (rank == basis["rank"] and score <= basis["score"]):
         return "no better than the file you have"
+    if rank == basis["rank"] and small:
+        return "hardly better than the file you have"
     return None
 
 

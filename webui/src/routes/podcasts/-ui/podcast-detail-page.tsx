@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { Spinner } from '@/components/primitives';
+import { useTranslation } from '@/i18n';
 
 import type { PodcastEpisodeItem, PodcastShowDetail } from '../-podcasts.types';
 
@@ -17,6 +18,7 @@ interface PodcastDetailPageProps {
 }
 
 export function PodcastDetailPage({ podcastId }: PodcastDetailPageProps) {
+  const { t } = useTranslation();
   const { activePlayback, handlePlayEpisode, handleDownloadEpisode, downloads } =
     usePodcastContext();
 
@@ -110,7 +112,7 @@ export function PodcastDetailPage({ podcastId }: PodcastDetailPageProps) {
     return (
       <div className={styles.loadingContainer}>
         <Spinner size={32} tone="tinted" />
-        <p>Loading show and episodes…</p>
+        <p>{t('podcasts.detail.loading', { defaultValue: 'Loading show and episodes…' })}</p>
       </div>
     );
   }
@@ -119,7 +121,12 @@ export function PodcastDetailPage({ podcastId }: PodcastDetailPageProps) {
     return (
       <div className={styles.emptyContainer}>
         <span style={{ fontSize: 36 }}>🎙️</span>
-        <p>Podcast not found. It may have been removed or the feed may be unavailable.</p>
+        <p>
+          {t('podcasts.detail.notFound', {
+            defaultValue:
+              'Podcast not found. It may have been removed or the feed may be unavailable.',
+          })}
+        </p>
       </div>
     );
   }

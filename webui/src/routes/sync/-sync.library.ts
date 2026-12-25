@@ -13,7 +13,11 @@
  * a number its own filter would not produce.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { MirroredPlaylistRow } from './-sync.mirrored';
+
+import { inOwnOrder } from '../../features/playlists/own-order';
 
 export type LibraryFilter =
   | 'all'
@@ -33,9 +37,24 @@ export type LibraryFilter =
 
 /** Chip order, and the labels. `all` is first and always present. */
 export const LIBRARY_FILTERS: readonly { id: LibraryFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'attention', label: 'Needs attention' },
-  { id: 'running', label: 'Working' },
+  {
+    id: 'all',
+    get label() {
+      return i18nT('sync.library.filterAll', { defaultValue: 'All' });
+    },
+  },
+  {
+    id: 'attention',
+    get label() {
+      return i18nT('sync.library.filterAttention', { defaultValue: 'Needs attention' });
+    },
+  },
+  {
+    id: 'running',
+    get label() {
+      return i18nT('sync.library.filterRunning', { defaultValue: 'Working' });
+    },
+  },
   /**
    * "Discovered", not "Complete". The count behind it is discovered_count —
    * tracks the discovery step MATCHED to a source track — which is not the same
@@ -44,9 +63,24 @@ export const LIBRARY_FILTERS: readonly { id: LibraryFilter; label: string }[] = 
    * separate `in_library` figure for the stronger question; nothing on this
    * page reads it yet.
    */
-  { id: 'synced', label: 'Discovered' },
-  { id: 'scheduled', label: 'Scheduled' },
-  { id: 'unscheduled', label: 'Unscheduled' },
+  {
+    id: 'synced',
+    get label() {
+      return i18nT('sync.library.filterSynced', { defaultValue: 'Discovered' });
+    },
+  },
+  {
+    id: 'scheduled',
+    get label() {
+      return i18nT('sync.library.filterScheduled', { defaultValue: 'Scheduled' });
+    },
+  },
+  {
+    id: 'unscheduled',
+    get label() {
+      return i18nT('sync.library.filterUnscheduled', { defaultValue: 'Unscheduled' });
+    },
+  },
 ];
 
 /** How many of a row's tracks have been found. */
@@ -143,8 +177,9 @@ export function libraryIsRunning(row: MirroredPlaylistRow): boolean {
 /**
  * Something here would benefit from a human.
  *
- * Two ways in: the pipeline failed outright, or discovery finished short —
- * tracks the playlist claims to have that we could not find. A playlist nothing
+ * Three ways in: the pipeline failed outright, its source is gone or signed
+ * out, or discovery finished short — tracks the playlist claims to have that we
+ * could not find. A playlist nothing
  * has ever been attempted on is NOT "attention": it is untouched, and calling
  * every new mirror a problem would make the filter useless on day one.
  */
@@ -156,6 +191,8 @@ export function libraryNeedsAttention(row: MirroredPlaylistRow): boolean {
   // error above still wins, because a failed run needs a human whether or not
   // the poller has caught up.
   if (libraryIsRunning(row)) return false;
+  // its service won't hand it over: only a person can sign in or let it go
+  if (row.source_problem) return true;
   return libraryGap(row) !== 'none';
 }
 
@@ -298,17 +335,40 @@ export function librarySources(rows: readonly MirroredPlaylistRow[]): string[] {
  * "No playlists yet" instead of a row of zeroes pretending to be a report.
  */
 export function librarySummary(rows: readonly MirroredPlaylistRow[]): string {
-  if (rows.length === 0) return 'No playlists yet';
-  const parts = [`${rows.length} playlist${rows.length === 1 ? '' : 's'}`];
+  if (rows.length === 0) {
+    return i18nT('sync.library.summaryEmpty', { defaultValue: 'No playlists yet' });
+  }
+  const parts = [
+    i18nT('sync.library.summaryPlaylists', {
+      count: rows.length,
+      defaultValue_one: '{{count}} playlist',
+      defaultValue_other: '{{count}} playlists',
+    }),
+  ];
 
   const running = rows.filter(libraryIsRunning).length;
-  if (running > 0) parts.push(`${running} working`);
+  if (running > 0) {
+    parts.push(
+      i18nT('sync.library.summaryWorking', {
+        count: running,
+        defaultValue: '{{count}} working',
+      }),
+    );
+  }
 
   const missing = rows.reduce((sum, row) => {
     if (!libraryNeedsAttention(row)) return sum;
     return sum + Math.max(0, libraryTotal(row) - libraryDiscovered(row));
   }, 0);
-  if (missing > 0) parts.push(`${missing} track${missing === 1 ? '' : 's'} missing`);
+  if (missing > 0) {
+    parts.push(
+      i18nT('sync.library.summaryMissing', {
+        count: missing,
+        defaultValue_one: '{{count}} track missing',
+        defaultValue_other: '{{count}} tracks missing',
+      }),
+    );
+  }
 
   return parts.join(' · ');
 }
@@ -359,13 +419,39 @@ const STATE_RANK: Readonly<Record<LibraryCardState, number>> = {
   ok: 3,
 };
 
-export type LibrarySort = 'state' | 'name' | 'tracks' | 'recent';
+export type LibrarySort = 'own' | 'state' | 'name' | 'tracks' | 'recent';
 
 export const LIBRARY_SORTS: readonly { id: LibrarySort; label: string }[] = [
-  { id: 'state', label: 'Needs attention' },
-  { id: 'name', label: 'Name' },
-  { id: 'tracks', label: 'Track count' },
-  { id: 'recent', label: 'Recently synced' },
+  {
+    id: 'state',
+    get label() {
+      return i18nT('sync.library.sortState', { defaultValue: 'Needs attention' });
+    },
+  },
+  {
+    id: 'name',
+    get label() {
+      return i18nT('sync.library.sortName', { defaultValue: 'Name' });
+    },
+  },
+  {
+    id: 'tracks',
+    get label() {
+      return i18nT('sync.library.sortTracks', { defaultValue: 'Track count' });
+    },
+  },
+  {
+    id: 'recent',
+    get label() {
+      return i18nT('sync.library.sortRecentlySynced', { defaultValue: 'Recently synced' });
+    },
+  },
+  {
+    id: 'own',
+    get label() {
+      return i18nT('sync.library.sortYourOrder', { defaultValue: 'Your order' });
+    },
+  },
 ];
 
 /** The name a user sees, which is what sorting by "name" has to mean. */
@@ -387,12 +473,13 @@ function syncedAt(row: MirroredPlaylistRow): number {
  *
  * Every order falls back to STATE_RANK on a tie rather than to the incoming
  * order, so two playlists with the same track count still surface the broken
- * one first.
+ * one first. `own` is the order the person dragged them into.
  */
 export function librarySortedRows(
   rows: readonly MirroredPlaylistRow[],
   sort: LibrarySort = 'state',
 ): MirroredPlaylistRow[] {
+  if (sort === 'own') return inOwnOrder(rows);
   const byState = (a: MirroredPlaylistRow, b: MirroredPlaylistRow) =>
     STATE_RANK[libraryCardState(a)] - STATE_RANK[libraryCardState(b)];
 

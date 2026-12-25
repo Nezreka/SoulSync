@@ -115,7 +115,9 @@ function retagLibraryValue(reference: Details, key: string): string {
     album: reference.album_title,
     albumartist: reference.artist_name,
     genre: Array.isArray(reference.genres) ? reference.genres.join(', ') : reference.genres,
-    year: reference.year,
+    // what the check compared with: "2013" next to a library with 2013-10-09
+    // read as "differs from the library, which has 2013" (#2955)
+    year: reference.release_date || reference.year,
     track_number: reference.track_number,
     disc_number: reference.disc_number,
     total_tracks: reference.album_track_total,

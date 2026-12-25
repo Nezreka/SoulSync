@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { SearchVideo } from '../-search.types';
 
 import { formatVideoDuration, formatViewCount } from '../-search.helpers';
@@ -37,18 +39,21 @@ export function VideoGrid({
    *  card plays the video on YouTube instead of offering a dead download */
   onDownload?: (video: SearchVideo) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <section className={styles.section} id="enh-videos-section">
       <div className={styles.sectionHead}>
         <h2 className={styles.sectionTitle}>
-          Music videos
+          {t('search.videoGrid.title', { defaultValue: 'Music videos' })}
           <span className={styles.sectionCount} id="enh-videos-count">
             {videos.length}
           </span>
         </h2>
       </div>
       {!videos.length ? (
-        <p className={styles.stateText}>No music videos found.</p>
+        <p className={styles.stateText}>
+          {t('search.videoGrid.empty', { defaultValue: 'No music videos found.' })}
+        </p>
       ) : (
         <div className={styles.videos} id="enh-videos-list">
           {videos.map((video) => {
@@ -65,7 +70,15 @@ export function VideoGrid({
                 data-video-id={id}
                 data-state={state}
                 aria-label={
-                  onDownload ? `Download ${video.title}` : `Watch ${video.title} on YouTube`
+                  onDownload
+                    ? t('search.videoGrid.downloadNamed', {
+                        defaultValue: 'Download {{title}}',
+                        title: video.title,
+                      })
+                    : t('search.videoGrid.watchOnYouTube', {
+                        defaultValue: 'Watch {{title}} on YouTube',
+                        title: video.title,
+                      })
                 }
                 onClick={() => {
                   if (onDownload) {
@@ -133,7 +146,13 @@ export function VideoGrid({
                 </span>
                 <span className={styles.videoSub}>
                   {video.channel}
-                  {views ? ` · ${views} views` : ''}
+                  {views
+                    ? ` · ${t('search.videoGrid.viewCount', {
+                        defaultValue: '{{views}} views',
+                        views,
+                        count: video.view_count ?? 0,
+                      })}`
+                    : ''}
                 </span>
               </button>
             );

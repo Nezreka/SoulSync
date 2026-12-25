@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { BatchProgressState, BatchRow } from '../-discover.your-albums-actions';
 
 import {
-  BATCH_DONE_TEXT,
-  BATCH_PROCESSING_INFO,
   batchCardAnimationDelay,
   batchCardMeta,
   batchFooter,
@@ -58,6 +58,7 @@ export function YourAlbumsBatchModal({
   onSubmit,
   onClose,
 }: YourAlbumsBatchModalProps) {
+  const { t } = useTranslation();
   // The vanilla adds `visible` on the next frame (1825) so the CSS transition
   // runs; mounting straight to visible would skip it.
   const [visible, setVisible] = useState(false);
@@ -76,7 +77,11 @@ export function YourAlbumsBatchModal({
         <div className="discog-modal-hero">
           <div className="discog-modal-hero-overlay" />
           <div className="discog-modal-hero-content">
-            <h2 className="discog-modal-title">Add Missing Albums to Wishlist</h2>
+            <h2 className="discog-modal-title">
+              {t('discover.yourAlbums.batchModalTitle', {
+                defaultValue: 'Add Missing Albums to Wishlist',
+              })}
+            </h2>
             <p className="discog-modal-artist">{batchModalSubtitle(rows.length)}</p>
           </div>
           <button type="button" className="discog-modal-close" onClick={onClose}>
@@ -88,14 +93,14 @@ export function YourAlbumsBatchModal({
             <div className="discog-filters" />
             <div className="discog-select-actions">
               <button type="button" className="discog-select-btn" onClick={() => onSelectAll(true)}>
-                Select All
+                {t('discover.yourAlbums.selectAll', { defaultValue: 'Select All' })}
               </button>
               <button
                 type="button"
                 className="discog-select-btn"
                 onClick={() => onSelectAll(false)}
               >
-                Deselect All
+                {t('discover.yourAlbums.deselectAll', { defaultValue: 'Deselect All' })}
               </button>
             </div>
           </div>
@@ -170,12 +175,14 @@ export function YourAlbumsBatchModal({
             {phase === 'select'
               ? footer.info
               : phase === 'running'
-                ? BATCH_PROCESSING_INFO
+                ? t('discover.yourAlbums.batchProcessingInfo', {
+                    defaultValue: 'Processing... this may take a moment',
+                  })
                 : batchSummary(progress ?? { totalAdded: 0, totalSkipped: 0, items: {} }).info}
           </div>
           <div className="discog-footer-actions">
             <button type="button" className="discog-cancel-btn" onClick={onClose}>
-              Cancel
+              {t('discover.yourAlbums.cancel', { defaultValue: 'Cancel' })}
             </button>
             {/* Static home: the submit button stays mounted through every phase
                 (disabled while running) so Cancel never jumps. */}
@@ -184,12 +191,18 @@ export function YourAlbumsBatchModal({
               className="discog-submit-btn"
               id="your-albums-batch-submit-btn"
               disabled={phase === 'running' || phase === 'done' || footer.submitDisabled}
-              title={phase === 'running' ? 'Processing…' : undefined}
+              title={
+                phase === 'running'
+                  ? t('discover.yourAlbums.processingEllipsis', { defaultValue: 'Processing…' })
+                  : undefined
+              }
               onClick={onSubmit}
             >
               <span className="discog-submit-icon">⬇</span>
               <span id="your-albums-batch-submit-text">
-                {phase === 'done' ? BATCH_DONE_TEXT : footer.submitText}
+                {phase === 'done'
+                  ? t('discover.yourAlbums.batchDoneText', { defaultValue: 'Done' })
+                  : footer.submitText}
               </span>
             </button>
           </div>

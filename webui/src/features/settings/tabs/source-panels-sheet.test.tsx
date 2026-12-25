@@ -317,6 +317,7 @@ describe('one Test per thing', () => {
     expect(name('soundcloud-test-btn')).toBe('Check status');
     expect(name('hifi-test-btn')).toBe('Check status');
     expect(name('prowlarr-test-btn')).toBe('Test and load indexers');
+    expect(name('jackett-test-btn')).toBe('Test and load Jackett indexers');
     expect(name('hifi-instances-check-btn')).toBe('Check All Instances');
     // every button still on a panel that tests something is one of those
     const testing = [...document.querySelectorAll('[data-react-panel] button')]
@@ -329,6 +330,7 @@ describe('one Test per thing', () => {
         'Check status',
         'Check All Instances',
         'Test and load indexers',
+        'Test and load Jackett indexers',
       ].sort(),
     );
   });

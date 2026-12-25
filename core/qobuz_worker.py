@@ -3,7 +3,7 @@ import re
 import threading
 import time
 from difflib import SequenceMatcher
-from typing import Optional, Dict, Any
+from typing import Any, Callable, Dict, Optional
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
@@ -12,12 +12,14 @@ from database.music_database import MusicDatabase
 from core.qobuz_client import _qobuz_is_rate_limited
 from core.worker_utils import idle_backoff_seconds, interruptible_sleep
 from core.item_clock import ItemClock
+from core.library2.ours import Ours
 from core.library2.worker_support import (
     MATCHED,
     accept_artist_match,
     honor_stored_match,
     parent_artist_id,
     provider_id_conflict,
+    song_on_its_album,
 )
 
 logger = get_logger("qobuz_worker")
@@ -431,15 +433,17 @@ class QobuzWorker:
         self._update_track(track_id, full_track_dict, full_track_dict)
 
     def _process_album(self, album_id: int, album_name: str, artist_name: str, item: Dict[str, Any]):
-        """Process an album: search Qobuz, verify, fetch full details, store metadata"""
+        """Process an album: search Qobuz, keep the one that is ours, store its metadata"""
+        ours = Ours.album(self.db, album_id, 'qobuz', songs=self._tracklist)
         # Issue #501: honor manual matches. Pre-fix this just marked
         # status='matched' without refreshing metadata.
         _stored = honor_stored_match(
             self.db, entity_type='album', entity_id=album_id,
             service='qobuz',
-            fetch=self.client.get_album,
+            fetch=self._release,
             on_match=self._refresh_album_via_stored_id,
             log_prefix='Qobuz',
+            ours=ours,
         )
         if _stored:
             # L2-005: a stored ID the source could not confirm right now is
@@ -450,57 +454,44 @@ class QobuzWorker:
                 self.stats['matched'] += 1
             return
 
-        result = self.client.search_album(artist_name, album_name)
-
-        if result:
-            result_name = result.get('title', '')
-            if self._name_matches(album_name, result_name):
-                # Verify artist ID
-                result_artist = result.get('artist', {})
-                result_artist_id = result_artist.get('id') if result_artist else None
-                result_artist_name = result_artist.get('name') if result_artist else None
-                self._verify_artist_id(item, result_artist_id, result_artist_name)
-
-                # Fetch full album details
-                qobuz_album_id = result.get('id')
-                if not qobuz_album_id:
-                    self._mark_status('album', album_id, 'error')
-                    self.stats['errors'] += 1
-                    logger.warning(f"Qobuz search result for album '{album_name}' has no ID")
-                    return
-
-                full_album = None
-                try:
-                    full_album = self.client.get_album(qobuz_album_id)
-                except Exception as e:
-                    logger.warning(f"Failed to fetch full album details for '{album_name}': {e}")
-
-                if full_album is None:
-                    if _qobuz_is_rate_limited():
-                        logger.warning(f"Rate limited while fetching album '{album_name}', will retry")
-                        return
-                    self._mark_status('album', album_id, 'error')
-                    self.stats['errors'] += 1
-                    logger.warning(f"Album '{album_name}' matched but full details unavailable, will retry")
-                    return
-
-                self._update_album(album_id, result, full_album)
-                self.stats['matched'] += 1
-                logger.info(f"Matched album '{album_name}' -> Qobuz ID: {qobuz_album_id}")
-            else:
-                self._mark_status('album', album_id, 'not_found')
-                self.stats['not_found'] += 1
-                logger.debug(f"Name mismatch for album '{album_name}' (got '{result_name}')")
-        else:
-            if _qobuz_is_rate_limited():
-                logger.warning(f"Rate limited while searching album '{album_name}', will retry")
-                return
+        result = ours.pick(album_name, self.client.find_albums(artist_name, album_name),
+                           lambda title: self._name_matches(album_name, title))
+        if result is None:
             self._mark_status('album', album_id, 'not_found')
             self.stats['not_found'] += 1
             logger.debug(f"No match for album '{album_name}'")
+            return
+        artist = result.get('artist') or {}
+        self._verify_artist_id(item, artist.get('id'), artist.get('name'))
+        self._update_album(album_id, result, self._release(result['id']))
+        self.stats['matched'] += 1
+        logger.info(f"Matched album '{album_name}' -> Qobuz ID: {result['id']}")
+
+    def _whole(self, fetch: Callable[[Any], Any], qobuz_id: Any) -> Dict[str, Any]:
+        """a record with all Qobuz has. raises when it can't be had: a limit
+        leaves the item for later, anything else is an error to try again"""
+        record = fetch(qobuz_id)
+        if record is None:
+            raise RuntimeError(f"Qobuz has no details of {qobuz_id} right now"
+                               + (": rate limit" if _qobuz_is_rate_limited() else ""))
+        return record
+
+    def _release(self, qobuz_album_id: Any) -> Dict[str, Any]:
+        """an album with its songs, kept for the last ones: every song of it asks"""
+        cache, key = self.__dict__.setdefault('_releases', {}), str(qobuz_album_id)
+        if key not in cache:
+            release = self._whole(self.client.get_album, qobuz_album_id)
+            if len(cache) >= 64:
+                cache.clear()
+            cache[key] = release
+        return cache[key]
+
+    def _tracklist(self, qobuz_album_id: Any) -> list:
+        return (self._release(qobuz_album_id).get('tracks') or {}).get('items') or []
 
     def _process_track(self, track_id: int, track_name: str, artist_name: str, item: Dict[str, Any]):
-        """Process a track: search Qobuz, verify, fetch full details, store metadata"""
+        """Process a track: find the one that is ours, store its metadata"""
+        ours = Ours.song(self.db, track_id, 'qobuz', songs=self._tracklist)
         # Issue #501: honor manual matches.
         _stored = honor_stored_match(
             self.db, entity_type='track', entity_id=track_id,
@@ -508,6 +499,7 @@ class QobuzWorker:
             fetch=self.client.get_track,
             on_match=self._refresh_track_via_stored_id,
             log_prefix='Qobuz',
+            ours=ours,
         )
         if _stored:
             # L2-005: a stored ID the source could not confirm right now is
@@ -518,54 +510,22 @@ class QobuzWorker:
                 self.stats['matched'] += 1
             return
 
-        result = self.client.search_track(artist_name, track_name)
+        def fits(title: str) -> bool:
+            return self._name_matches(track_name, title)
 
-        if result:
-            result_name = result.get('title', '')
-            if self._name_matches(track_name, result_name):
-                # Verify artist ID
-                result_artist = result.get('artist', result.get('performer', {}))
-                result_artist_id = result_artist.get('id') if result_artist else None
-                result_artist_name = result_artist.get('name') if result_artist else None
-                self._verify_artist_id(item, result_artist_id, result_artist_name)
-
-                # Fetch full track details
-                qobuz_track_id = result.get('id')
-                if not qobuz_track_id:
-                    self._mark_status('track', track_id, 'error')
-                    self.stats['errors'] += 1
-                    logger.warning(f"Qobuz search result for track '{track_name}' has no ID")
-                    return
-
-                full_track = None
-                try:
-                    full_track = self.client.get_track(qobuz_track_id)
-                except Exception as e:
-                    logger.warning(f"Failed to fetch full track details for '{track_name}': {e}")
-
-                if full_track is None:
-                    if _qobuz_is_rate_limited():
-                        logger.warning(f"Rate limited while fetching track '{track_name}', will retry")
-                        return
-                    self._mark_status('track', track_id, 'error')
-                    self.stats['errors'] += 1
-                    logger.warning(f"Track '{track_name}' matched but full details unavailable, will retry")
-                    return
-
-                self._update_track(track_id, result, full_track)
-                self.stats['matched'] += 1
-                logger.info(f"Matched track '{track_name}' -> Qobuz ID: {qobuz_track_id}")
-            else:
-                self._mark_status('track', track_id, 'not_found')
-                self.stats['not_found'] += 1
-                logger.debug(f"Name mismatch for track '{track_name}' (got '{result_name}')")
-        else:
-            if _qobuz_is_rate_limited():
-                logger.warning(f"Rate limited while searching track '{track_name}', will retry")
-                return
+        # the album it is on first, a search last
+        result = (song_on_its_album(self.db, ours, track_name, fits)
+                  or ours.pick(track_name, self.client.find_tracks(artist_name, track_name), fits))
+        if result is None:
             self._mark_status('track', track_id, 'not_found')
             self.stats['not_found'] += 1
             logger.debug(f"No match for track '{track_name}'")
+            return
+        artist = result.get('artist') or result.get('performer') or {}
+        self._verify_artist_id(item, artist.get('id'), artist.get('name'))
+        self._update_track(track_id, result, self._whole(self.client.get_track, result['id']))
+        self.stats['matched'] += 1
+        logger.info(f"Matched track '{track_name}' -> Qobuz ID: {result['id']}")
 
     @staticmethod
     def _image(src: Dict[str, Any]) -> Optional[str]:

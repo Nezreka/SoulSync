@@ -243,3 +243,29 @@ def test_the_prune_takes_no_write_lock_when_nothing_is_stale(tmp_path: Path):
 
     assert not [s for s in statements if s.lstrip().upper().startswith(('DELETE', 'BEGIN'))]
     assert _surviving(db) == {('dead_file', 'lib2:1')}
+
+
+def test_the_startup_look_never_reads_the_pending_findings(tmp_path: Path):
+    """a million pending findings were read at every start, with the startup
+    waiting behind it, to find that none was a legacy one"""
+    db = _db(tmp_path)
+    conn = db._get_connection()
+    conn.executemany(
+        "INSERT INTO repair_findings (job_id, finding_type, severity, status, entity_type, entity_id, title) "
+        "VALUES ('library_retag', 'library_retag', 'info', 'pending', ?, ?, 't')",
+        [(kind, f'lib2:{n}') for kind in ('album', 'file', 'track') for n in range(2000)])
+    conn.commit()
+    steps = []
+    conn.set_progress_handler(lambda: steps.append(1), 100)     # every 100 steps of sqlite
+    types = ('dead_file', 'library_retag')
+    where = ("status = 'pending' AND finding_type IN (?,?) AND entity_id IS NOT NULL "
+             "AND entity_id <> '' AND entity_id NOT LIKE 'lib2:%'")
+    assert RepairWorker._has_legacy_subject(conn, where, types) is False
+    assert len(steps) < 20
+    for entity_id in ('7', 'zz'):           # before and after 'lib2:' in the index
+        conn.execute("INSERT INTO repair_findings (job_id, finding_type, severity, status, entity_type, "
+                     "entity_id, title) VALUES ('x', 'dead_file', 'info', 'pending', 'track', ?, 't')", (entity_id,))
+        assert RepairWorker._has_legacy_subject(conn, where, types) is True
+        conn.execute("DELETE FROM repair_findings WHERE entity_id=?", (entity_id,))
+    conn.set_progress_handler(None, 0)
+    conn.close()

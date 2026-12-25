@@ -8,7 +8,13 @@ machine pauses it on the spot, mid-song.
 the order, checked again before every song:
   1. songs someone just played (``bump``)
   2. songs added since it last looked, newest first
-  3. the rest of the library, newest to oldest
+  3. songs people here have played, the latest first, then songs in their
+     playlists: a big library takes weeks, and those are the ones a mix, a
+     radio or a crossfade needs
+  4. the rest of the library, newest to oldest
+
+a song whose file was replaced (an upgrade, a better copy) is analyzed
+again: its beat, mix points and waveform belong to the file.
 
 bpm and key: a file's own tag wins when it's sane (tags agreed with the
 providers' bpm 98% of the time on Boulder's library; the analysis 67%),
@@ -17,8 +23,8 @@ where they came from.
 
 tags in the files (music_analysis.write_tags): "new" (default) fills a
 missing bpm or key into files added since the setting started, "all" into
-every file, "off" none. only a missing tag is ever written, never a hand
-tagged file or album.
+every file, "off" none. only a missing tag is ever written (a bpm of 0 is a
+missing one), never a hand tagged file or album. each write is in the log.
 
 a song that fails is tried three times, a day apart. a file that can't be
 reached (a nas that's off) isn't a failure: it's left for the next pass, and
@@ -32,7 +38,7 @@ import collections
 import json
 import threading
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from core.background_work.live_counts import CAUGHT_UP
 from utils.logging_config import get_logger
@@ -52,6 +58,8 @@ UNREACHABLE_STREAK = 3       # this many unreachable in a row, their library fol
 FAIL_STREAK = 5              # this many failures in a row: something's wrong, rest
 REST_S = 600
 REST_MAX_S = 6 * 3600
+WANTED_EVERY_S = 1800        # how often the played and playlist songs are looked up again
+WANTED_BATCH = 500
 
 
 def _on(v: Any) -> bool:
@@ -75,8 +83,17 @@ def _live_file_sql(f: str = "f") -> str:
             f"AND COALESCE({f}.is_primary, 1) = 1")
 
 
-def _needs_sql(a: str = "a") -> str:
-    return (f"({a}.track_id IS NULL OR (COALESCE({a}.feature_version, 1) < :version "
+def _replaced_sql(a: str = "a", f: str = "f") -> str:
+    # what we know came from a file that isn't this song's any more. only one
+    # copy of a song plays (is_primary); if two ever say they do, the one
+    # analyzed stands, or they'd take turns for good
+    return (f"({a}.file_id IS NOT NULL AND {a}.file_id <> {f}.id AND NOT EXISTS ("
+            f"SELECT 1 FROM lib2_track_files old WHERE old.id = {a}.file_id "
+            f"AND old.track_id = {a}.track_id AND {_live_file_sql('old')}))")
+
+
+def _needs_sql(a: str = "a", f: str = "f") -> str:
+    return (f"({a}.track_id IS NULL OR {_replaced_sql(a, f)} OR (COALESCE({a}.feature_version, 1) < :version "
             f"AND ({a}.error IS NULL OR ({a}.attempts < {MAX_ATTEMPTS} "
             f"AND {a}.analyzed_at < :retry_before))))")
 
@@ -104,6 +121,40 @@ def next_file(conn, *, above: Optional[int] = None, below: Optional[int] = None,
              WHERE {' AND '.join(where) or '1=1'} AND {_live_file_sql('f')} AND {_needs_sql('a')}
              ORDER BY f.id DESC LIMIT 1""", params).fetchone()
     return dict(row) if row else None
+
+
+def wanted_files(conn, *, limit: Optional[int] = None, now: Optional[float] = None,
+                 skip: Any = ()) -> List[int]:
+    """files people here care about that still need analysis: what was played,
+    the latest first, then what's in a playlist"""
+    params = {"version": _version(), "retry_before": (now or time.time()) - RETRY_AFTER_S,
+              "limit": int(limit or WANTED_BATCH), "skip": json.dumps(sorted(int(x) for x in skip))}
+    limit = params["limit"]
+    need = (f"{_live_file_sql('f')} AND {_needs_sql('a')} "
+            "AND f.id NOT IN (SELECT value FROM json_each(:skip))")
+    played = conn.execute(
+        f"""SELECT f.id FROM (SELECT lib2_track_id AS track_id, MAX(played_at) AS last FROM listening_history
+                               WHERE lib2_track_id IS NOT NULL GROUP BY lib2_track_id) h
+              JOIN lib2_track_files f ON f.track_id = h.track_id
+              LEFT JOIN lib2_music_analysis a ON a.track_id = h.track_id
+             WHERE {need} ORDER BY h.last DESC LIMIT :limit""", params).fetchall()
+    out = [int(r[0]) for r in played]
+    if len(out) >= limit:
+        return out
+    # a playlist's link is the server's id or the catalogue's, by who wrote it
+    # (discovery/sync). read the wrong way it names some other song of the
+    # library, which only has its turn early
+    rows = conn.execute(
+        f"""WITH links AS (SELECT DISTINCT CAST(json_extract(extra_data, '$.library_track_id') AS TEXT) AS link
+                             FROM mirrored_playlist_tracks WHERE json_valid(extra_data)),
+                 songs AS (SELECT t.id FROM links JOIN lib2_tracks t ON t.legacy_track_id = links.link
+                           UNION SELECT t.id FROM links JOIN lib2_tracks t ON t.id = CAST(links.link AS INTEGER))
+            SELECT f.id FROM songs JOIN lib2_track_files f ON f.track_id = songs.id
+              LEFT JOIN lib2_music_analysis a ON a.track_id = songs.id
+             WHERE {need} ORDER BY f.id DESC LIMIT :limit""", params).fetchall()
+    known = set(out)
+    out += [int(r[0]) for r in rows if int(r[0]) not in known]
+    return out[:limit]
 
 
 def _tags(tags_json: Any) -> Dict[str, Any]:
@@ -191,8 +242,11 @@ def save_failure(conn, track_id: int, file_id: int, error: str) -> None:
     conn.execute(
         """INSERT INTO lib2_music_analysis (track_id, file_id, analyzed_at, attempts, error)
            VALUES (?, ?, ?, 1, ?)
-           ON CONFLICT(track_id) DO UPDATE SET file_id = excluded.file_id,
-               analyzed_at = excluded.analyzed_at, attempts = attempts + 1, error = excluded.error""",
+           ON CONFLICT(track_id) DO UPDATE SET
+               attempts = CASE WHEN file_id IS NULL OR file_id = excluded.file_id THEN attempts + 1 ELSE 1 END,
+               file_id = excluded.file_id, analyzed_at = excluded.analyzed_at, error = excluded.error,
+               feature_version = CASE WHEN file_id IS NULL OR file_id = excluded.file_id
+                                      THEN feature_version ELSE 0 END""",
         (int(track_id), int(file_id), time.time(), str(error)[:300]))
 
 
@@ -221,6 +275,9 @@ class MusicAnalysisWorker:
         self._priority: "collections.OrderedDict[int, int]" = collections.OrderedDict()
         self._seen_up_to: Optional[int] = None   # new arrivals are past this
         self._cursor: Optional[int] = None       # the backlog walks down from here
+        self._wanted: "collections.deque[int]" = collections.deque()   # played, then in playlists
+        self._wanted_at = 0.0
+        self._more_wanted = False                # the last look filled a whole batch
         self.stats = {"analyzed": 0, "failed": 0, "tags_written": 0, "unreachable": 0,
                       "missing": 0, "started": time.time()}
         self._unreachable: Dict[int, float] = {}  # file id -> when it couldn't be reached
@@ -296,8 +353,9 @@ class MusicAnalysisWorker:
         if self._gate is not None:
             return self._gate()
         try:
+            from core.analysis import isolated
             from core.background_work import HEAVY, get_governor
-            return get_governor().gate(JOB, HEAVY)
+            return get_governor().gate(JOB, HEAVY) or isolated.no_room()
         except Exception:  # noqa: BLE001
             return None
 
@@ -314,14 +372,9 @@ class MusicAnalysisWorker:
         with self._lock:
             while self._priority:
                 fid, _tid = self._priority.popitem(last=False)
-                row = conn.execute(
-                    f"""SELECT f.id, f.track_id, f.path, f.tags_json, f.added_at FROM lib2_track_files f
-                          LEFT JOIN lib2_music_analysis a ON a.track_id = f.track_id
-                         WHERE f.id = :fid AND {_live_file_sql('f')} AND {_needs_sql('a')}""",
-                    {"fid": fid, "version": _version(), "retry_before": time.time() - RETRY_AFTER_S}
-                ).fetchone()
+                row = self._if_needed(conn, fid)
                 if row:
-                    return dict(row)
+                    return row
         if self._seen_up_to is None:
             top = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0] or 0
             self._seen_up_to = int(top)
@@ -331,6 +384,9 @@ class MusicAnalysisWorker:
             return fresh
         top = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0] or 0
         self._seen_up_to = max(self._seen_up_to, int(top))
+        row = self._pick_wanted(conn, set(skip))
+        if row:
+            return row
         row = next_file(conn, below=self._cursor, skip=skip)
         if row:
             self._cursor = int(row["id"])
@@ -339,6 +395,36 @@ class MusicAnalysisWorker:
             # that's due another go or a file that came back
             self._cursor = self._seen_up_to + 1
         return row
+
+    @staticmethod
+    def _if_needed(conn, file_id: int) -> Optional[Dict[str, Any]]:
+        row = conn.execute(
+            f"""SELECT f.id, f.track_id, f.path, f.tags_json, f.added_at FROM lib2_track_files f
+                  LEFT JOIN lib2_music_analysis a ON a.track_id = f.track_id
+                 WHERE f.id = :fid AND {_live_file_sql('f')} AND {_needs_sql('a')}""",
+            {"fid": int(file_id), "version": _version(), "retry_before": time.time() - RETRY_AFTER_S}
+        ).fetchone()
+        return dict(row) if row else None
+
+    def _pick_wanted(self, conn, skip: set) -> Optional[Dict[str, Any]]:
+        """the next song people play or keep in a playlist, looked up a batch
+        at a time"""
+        now = time.time()
+        if now - self._wanted_at >= WANTED_EVERY_S or (self._more_wanted and not self._wanted):
+            self._wanted_at = now
+            try:
+                found = wanted_files(conn, skip=skip)
+            except Exception:  # noqa: BLE001 - the rest of the library still gets its turn
+                logger.debug("couldn't look up the played songs", exc_info=True)
+                found = []
+            self._wanted = collections.deque(found)
+            self._more_wanted = len(found) >= WANTED_BATCH
+        while self._wanted:
+            fid = self._wanted.popleft()
+            row = None if fid in skip else self._if_needed(conn, fid)
+            if row:
+                return row
+        return None
 
     def _rest(self, why: str, seconds: float) -> None:
         self._rest_until = time.time() + seconds
@@ -424,8 +510,10 @@ class MusicAnalysisWorker:
                 self.stats["tags_written"] += 1
             self._miss_streak = self._fail_streak = 0
             _invalidate_index()
-        except InterruptedError:  # the server is stopping: not the song's fault
-            self._rest("the server is stopping", REST_S)
+        except InterruptedError as exc:
+            # the server is stopping, it was paused for too long, there's no
+            # memory for it: not the song's fault
+            self._rest(str(exc) or "the server is stopping", REST_S)
             return False
         except Exception as exc:  # noqa: BLE001 - one bad song never stops the job
             if not resolve(row["path"]):  # the drive went away mid song
@@ -457,7 +545,11 @@ class MusicAnalysisWorker:
             added = _ts(row.get("added_at"))
             if added is None or added < since:
                 return False
-        need_bpm = chosen.get("bpm_source") == "analysis" and not _first(tags.get("bpm"))
+        # "0" is no tempo, and a file without one takes the provider's bpm the
+        # library already shows, not only our own guess (#2954)
+        from core.library2.tag_cache import plausible_bpm
+        need_bpm = (chosen.get("bpm_source") in ("analysis", "metadata")
+                    and plausible_bpm(_first(tags.get("bpm"))) is None)
         need_key = chosen.get("key_source") == "analysis" and not any(
             _first(tags.get(k)) for k in ("initialkey", "key", "tkey"))
         if not (need_bpm or need_key):
@@ -487,6 +579,9 @@ class MusicAnalysisWorker:
             with self.db._get_connection() as conn:
                 read_and_persist_tag_cache(conn, int(row["id"]), local)
                 conn.commit()
+            logger.info("Song analysis filled %s in %s",
+                        " and ".join(([f"BPM {int(round(bpm))}"] if bpm else []) + ([f"key {key}"] if key else [])),
+                        row["path"])
             return True
         except Exception as exc:  # noqa: BLE001 - the db keeps it either way
             logger.debug("couldn't write bpm/key into %s: %s", local, exc)

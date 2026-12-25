@@ -10,6 +10,8 @@ import { Link, useNavigate } from '@tanstack/react-router';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Skeleton } from '@/components/primitives';
+import { stampText } from '@/lib/server-time';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import {
@@ -18,10 +20,11 @@ import {
   enrichGame,
   fetchGameDetail,
   fetchGameSaves,
+  gameGetMessage,
   removeGamesWishlistItem,
   restoreGameBackup,
   searchGamesWishlistItem,
-  startGameSession,
+  wishlistGameTitle,
 } from '../-games.api';
 import {
   formatBytes,
@@ -30,9 +33,13 @@ import {
   ownedState,
   parseGenres,
   playersLabel,
+  saveName,
+  saveText,
 } from '../-games.format';
 import { GameAddons } from './addons';
+import { CoverImg } from './cover-img';
 import styles from './games.module.css';
+import { useStartGame } from './use-start-game';
 
 export function GameDetailPage({ gameId }: { gameId: number }) {
   const navigate = useNavigate();
@@ -40,6 +47,14 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
   const detail = useQuery({
     queryKey: ['games', 'detail', gameId],
     queryFn: () => fetchGameDetail(gameId),
+    // an owned game nothing has looked up yet is being looked up now (opening
+    // the page asks): check back for a minute so its art shows without a refresh
+    refetchInterval: (q) =>
+      q.state.data?.owned &&
+      (q.state.data.enrichment_state || 'pending') === 'pending' &&
+      q.state.dataUpdateCount < 15
+        ? 4000
+        : false,
   });
   const savesQuery = useQuery({
     queryKey: ['games', 'saves', gameId],
@@ -48,35 +63,30 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
   });
   const data = detail.data;
 
-  const playMut = useMutation({
-    mutationFn: () => startGameSession({ game_id: gameId, client_kind: 'desktop' }),
-    onSuccess: (res) => {
-      if (res.toast) window.showToast?.(res.toast, 'info');
-      void navigate({ to: '/games/play/$sessionId', params: { sessionId: res.session.id } });
-    },
-    onError: (err) => {
-      const msg = err instanceof Error ? err.message : 'Could not launch game.';
-      window.showToast?.(msg, 'error');
-      if (msg.toLowerCase().includes('settings')) {
-        void navigate({ to: '/games/settings' });
-      }
-    },
-  });
+  const { play, starting, label } = useStartGame();
+  /** what a game still needs is found there */
+  const toSettings = (err: Error) => {
+    if (/settings/i.test(err.message)) void navigate({ to: '/games/settings' });
+  };
 
   const backupMut = useMutation({
     mutationFn: () => backupGameSave(gameId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', gameId] });
-      window.showToast?.('SRAM save backed up.', 'success');
+      window.showToast?.('Save backed up.', 'success');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const restoreMut = useMutation({
     mutationFn: (backupId: number) => restoreGameBackup(backupId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'saves', gameId] });
-      window.showToast?.('SRAM backup restored.', 'success');
+      window.showToast?.('Backup restored.', 'success');
     },
+    onError: (err) =>
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error'),
   });
 
   const enrich = useMutation({
@@ -95,12 +105,30 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
     },
   });
 
+  const { isAdmin } = useMyPermissions();
   const addWish = useMutation({
-    mutationFn: (searchNow: boolean) =>
-      addGameToWishlist({ game_id: gameId, search_now: searchNow }),
+    // a member's goes by title: games.get decides (add, or a request)
+    mutationFn: async (searchNow: boolean) =>
+      isAdmin || !data
+        ? {
+            ...(await addGameToWishlist({ game_id: gameId, search_now: searchNow })),
+            byTitle: null,
+          }
+        : {
+            search: null,
+            byTitle: await wishlistGameTitle({
+              name: data.name,
+              system: data.system,
+              igdb_id: data.metadata?.igdb_id ?? null,
+              search_now: searchNow,
+            }),
+          },
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      if (res.search?.outcome === 'grabbed') {
+      if (res.byTitle) {
+        const msg = gameGetMessage(res.byTitle, data?.name ?? 'this game');
+        window.showToast?.(msg.text, msg.tone);
+      } else if (res.search?.outcome === 'grabbed') {
         window.showToast?.('Wishlisted and queued download.', 'success');
       } else if (res.search?.outcome === 'not_found') {
         window.showToast?.(res.search.reason || 'Wishlisted — not found yet.', 'info');
@@ -108,8 +136,11 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
         window.showToast?.('Added to games wishlist.', 'success');
       }
     },
-    onError: () => {
-      window.showToast?.('Could not add game to wishlist.', 'error');
+    onError: (err) => {
+      window.showToast?.(
+        err instanceof Error ? err.message : 'Could not add game to wishlist.',
+        'error',
+      );
     },
   });
 
@@ -173,11 +204,11 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
       <div className={styles.page}>
         <div className={styles.detailHead}>
           <div className={styles.detailArt}>
-            {data.boxart_url ? (
-              <img src={appURL(data.boxart_url)} alt="" />
-            ) : (
-              <div className={styles.cardPlaceholder}>{initialsFor(data.name)}</div>
-            )}
+            <CoverImg
+              src={data.boxart_url ? appURL(data.boxart_url) : null}
+              alt=""
+              fallback={<div className={styles.cardPlaceholder}>{initialsFor(data.name)}</div>}
+            />
           </div>
           <div className={styles.detailMain}>
             <PageHeader
@@ -196,10 +227,10 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
                     <button
                       className={styles.button}
                       type="button"
-                      disabled={playMut.isPending}
-                      onClick={() => playMut.mutate()}
+                      disabled={starting}
+                      onClick={() => play(gameId, { onError: toSettings })}
                     >
-                      {playMut.isPending ? 'Launching…' : 'Play'}
+                      {label('Play')}
                     </button>
                   ) : null}
                   {data.upgrade_reason === 'iso_to_chd' ? (
@@ -339,13 +370,12 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
           <>
             <h2 className={styles.sectionTitle}>Saves &amp; states</h2>
             <section className={styles.fieldGroup}>
-              <p className={styles.fieldGroupSub}>{savesQuery.data.note}</p>
+              {savesQuery.data.kind !== 'console' ? (
+                <p className={styles.fieldGroupSub}>{savesQuery.data.note}</p>
+              ) : null}
               <div className={styles.actionRow}>
                 <span className={styles.recentMeta}>
-                  Battery save (SRAM):{' '}
-                  {savesQuery.data.sram
-                    ? `${formatBytes(savesQuery.data.sram.size)} · updated ${savesQuery.data.sram.updated_at}`
-                    : 'None yet'}
+                  {saveName(savesQuery.data)}: {saveText(savesQuery.data)}
                 </span>
                 {savesQuery.data.sram ? (
                   <button
@@ -353,7 +383,7 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
                     type="button"
                     onClick={() => backupMut.mutate()}
                   >
-                    Back up SRAM
+                    Back up save
                   </button>
                 ) : null}
               </div>
@@ -365,7 +395,7 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
                         {st.label || `${st.kind} slot ${st.slot}`} · {st.core_id}
                       </span>
                       <Badge tone={st.compatible ? 'success' : 'warning'}>
-                        {st.compatible ? 'Compatible' : 'Core updated (SRAM fallback)'}
+                        {st.compatible ? 'Compatible' : 'Older core version'}
                       </Badge>
                     </li>
                   ))}
@@ -376,7 +406,7 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
                   {savesQuery.data.backups.map((b) => (
                     <li key={b.id} className={styles.recentRow}>
                       <span className={styles.recentMeta}>
-                        Backup ({b.reason}) · {formatBytes(b.size)} · {b.created_at}
+                        Backup ({b.reason}) · {formatBytes(b.size)} · {stampText(b.created_at)}
                       </span>
                       <button
                         className={styles.buttonPlain}

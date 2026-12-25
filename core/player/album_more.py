@@ -106,6 +106,35 @@ def featured_on_playlists(db: Any, album_id: int, profile_id: Optional[int]) -> 
     return out[:12]
 
 
+def _same_genre(conn: Any, album_id: int, genre: str, cap: int) -> List[int]:
+    """owned albums of ``genre``. every album begins looking somewhere else in
+    the library (always the same place for the same album): from the top it was
+    the same dozen under every album of a genre. an artist comes once, and
+    again only when there aren't enough others"""
+    last = conn.execute("SELECT MAX(id) FROM lib2_albums").fetchone()[0] or 0
+    start = int(album_id) * 2654435761 % (int(last) + 1)
+    want = cap * 8
+    found: List[Any] = []
+    for side in ("al.id > ?", "al.id <= ?"):
+        if len(found) >= want:
+            break
+        found += conn.execute(
+            "SELECT al.id, al.primary_artist_id FROM lib2_albums al "
+            f"WHERE {side} AND al.id != ? AND LOWER(COALESCE(al.genres, '')) LIKE ? "
+            "AND EXISTS (SELECT 1 FROM lib2_tracks t JOIN lib2_track_files f ON f.track_id = t.id "
+            "            WHERE t.album_id = al.id AND COALESCE(f.import_status, 'imported') = 'imported') "
+            "ORDER BY al.id LIMIT ?",
+            (start, int(album_id), f"%{genre.casefold()}%", want - len(found)),
+        ).fetchall()
+    seen: set = set()
+    first: List[int] = []
+    more: List[int] = []
+    for r in found:
+        (more if r[1] in seen else first).append(int(r[0]))
+        seen.add(r[1])
+    return (first + more)[:cap]
+
+
 def similar_albums_for_album(db: Any, album_id: int, limit: int = 12) -> List[Dict[str, Any]]:
     """Return sonically similar owned albums (excluding ``album_id``), falling back to shared genre."""
     cap = max(1, min(int(limit or 12), 24))
@@ -181,23 +210,14 @@ def similar_albums_for_album(db: Any, album_id: int, limit: int = 12) -> List[Di
                         first_genre = cleaned
                         break
             if first_genre:
-                g_rows = conn.execute(
-                    "SELECT DISTINCT al.id FROM lib2_albums al "
-                    "JOIN lib2_tracks t ON t.album_id = al.id "
-                    "JOIN lib2_track_files f ON f.track_id = t.id "
-                    "WHERE al.id != ? AND LOWER(COALESCE(al.genres, '')) LIKE ? "
-                    "AND COALESCE(f.import_status, 'imported') = 'imported' "
-                    "LIMIT ?",
-                    (int(album_id), f"%{first_genre.casefold()}%", cap),
-                ).fetchall()
-                ranked_ids = [int(r[0]) for r in g_rows]
+                ranked_ids = _same_genre(conn, album_id, first_genre, cap)
 
         if not ranked_ids:
             return []
 
         placeholders = ",".join("?" for _ in ranked_ids)
         alb_rows = conn.execute(
-            f"SELECT al.id, al.title, ar.name, al.year, al.image_url, al.explicit "
+            f"SELECT al.id, al.title, ar.name, al.year, al.explicit "
             f"FROM lib2_albums al "
             f"LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
             f"WHERE al.id IN ({placeholders})",
@@ -220,12 +240,14 @@ def similar_albums_for_album(db: Any, album_id: int, limit: int = 12) -> List[Di
             "title": str(r[1] or ""),
             "artist_name": str(r[2] or ""),
             "year": r[3],
-            "image_url": r[4],
+            # by its id: what's saved with the album is often the media server's
+            # own path, and nothing but the media server can open that
+            "image_url": f"/api/library/v2/artwork/album/{aid}?size=thumb",
             "remote_image_url": None,
             "score": avg_sc,
             "reason": reason,
             # the kids guard drops explicit cards from this answer (api/content_guard _DEEP)
-            "explicit": r[5],
+            "explicit": r[4],
         })
     return out
 

@@ -202,7 +202,10 @@ def _upnp_add_mapping(
     internal_port: int,
     internal_ip: str,
     lease_seconds: int,
+    protocol: str = "TCP",
+    description: str = "SoulSync Connect",
 ) -> bool:
+    proto = "UDP" if str(protocol).upper() == "UDP" else "TCP"
     status, _ = _soap_call(
         control_url,
         service_type,
@@ -210,11 +213,11 @@ def _upnp_add_mapping(
         {
             "NewRemoteHost": "",
             "NewExternalPort": str(external_port),
-            "NewProtocol": "TCP",
+            "NewProtocol": proto,
             "NewInternalPort": str(internal_port),
             "NewInternalClient": internal_ip,
             "NewEnabled": "1",
-            "NewPortMappingDescription": "SoulSync Connect",
+            "NewPortMappingDescription": description,
             "NewLeaseDuration": str(lease_seconds),
         },
     )
@@ -229,11 +232,11 @@ def _upnp_add_mapping(
             {
                 "NewRemoteHost": "",
                 "NewExternalPort": str(external_port),
-                "NewProtocol": "TCP",
+                "NewProtocol": proto,
                 "NewInternalPort": str(internal_port),
                 "NewInternalClient": internal_ip,
                 "NewEnabled": "1",
-                "NewPortMappingDescription": "SoulSync Connect",
+                "NewPortMappingDescription": description,
                 "NewLeaseDuration": "0",
             },
         )
@@ -241,7 +244,8 @@ def _upnp_add_mapping(
     return False
 
 
-def _upnp_delete_mapping(control_url: str, service_type: str, external_port: int) -> None:
+def _upnp_delete_mapping(control_url: str, service_type: str, external_port: int, protocol: str = "TCP") -> None:
+    proto = "UDP" if str(protocol).upper() == "UDP" else "TCP"
     _soap_call(
         control_url,
         service_type,
@@ -249,7 +253,7 @@ def _upnp_delete_mapping(control_url: str, service_type: str, external_port: int
         {
             "NewRemoteHost": "",
             "NewExternalPort": str(external_port),
-            "NewProtocol": "TCP",
+            "NewProtocol": proto,
         },
     )
 
@@ -262,8 +266,12 @@ def _natpmp_map(
     external_port: int,
     lease_seconds: int,
     timeout: float = 2.0,
+    protocol: str = "TCP",
 ) -> tuple[int, str | None] | None:
-    """Request a TCP mapping via NAT-PMP (RFC 6886). Returns (mapped_ext_port, ext_ip)."""
+    """Request a TCP or UDP mapping via NAT-PMP (RFC 6886). Returns (mapped_ext_port, ext_ip)."""
+    is_udp = str(protocol).upper() == "UDP"
+    opcode = 1 if is_udp else 2
+    expected_resp_op = 128 + opcode
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.bind((local_ip, 0))
@@ -277,11 +285,11 @@ def _natpmp_map(
                 ext_ip = socket.inet_ntoa(resp[8:12])
         except OSError:
             pass
-        # Map TCP (ver=0, op=2)
-        req = struct.pack("!BBHHHI", 0, 2, 0, internal_port, external_port, lease_seconds)
+        # Map UDP (op=1) or TCP (op=2)
+        req = struct.pack("!BBHHHI", 0, opcode, 0, internal_port, external_port, lease_seconds)
         sock.sendto(req, (gateway_ip, 5351))
         resp, _ = sock.recvfrom(64)
-        if len(resp) >= 16 and resp[1] == 130 and struct.unpack("!H", resp[2:4])[0] == 0:
+        if len(resp) >= 16 and resp[1] == expected_resp_op and struct.unpack("!H", resp[2:4])[0] == 0:
             _, _, _, _epoch, _int_p, mapped_ext, _lifetime = struct.unpack("!BBHIHHI", resp[:16])
             if mapped_ext > 0:
                 return mapped_ext, ext_ip
@@ -325,8 +333,12 @@ def _guess_gateway_ip(local_ip: str) -> str | None:
     return None
 
 
+MAX_UPNP_UDP_PORTS = 32
+
+
 class UpnpPortMapper:
-    """Manages an automatic UPnP IGD / NAT-PMP TCP port mapping for Connect."""
+    """Manages an automatic UPnP IGD / NAT-PMP TCP port mapping for Connect,
+    plus optional UDP port-range mappings for WebRTC game streaming."""
 
     def __init__(
         self,
@@ -334,17 +346,75 @@ class UpnpPortMapper:
         *,
         cert_fingerprint_provider: Callable[[], str | None] | None = None,
         lease_seconds: int = 3600,
+        udp_range_provider: Callable[[], tuple[int, int] | None] | None = None,
     ) -> None:
         self._internal_port = internal_port
         self._cert_fp_provider = cert_fingerprint_provider
         self._lease_seconds = lease_seconds
+        self._udp_range_provider = udp_range_provider
         self._lock = threading.Lock()
         self._mapping: PortMapping | None = None
+        self._udp_mapped: list[int] = []
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         # the last try didn't get an answer: the next one comes sooner. the
         # last mapping is kept meanwhile, its lease may well still hold
         self._failing = False
+
+    @property
+    def udp_ports(self) -> list[int]:
+        with self._lock:
+            return list(self._udp_mapped)
+
+    def _map_udp_ports(self, m: PortMapping, local_ip: str) -> list[int]:
+        """Map the configured game streaming UDP port range (capped at
+        MAX_UPNP_UDP_PORTS so routers aren't flooded) on the discovered gateway."""
+        if not self._udp_range_provider:
+            return []
+        try:
+            rng = self._udp_range_provider()
+        except Exception:  # noqa: BLE001
+            return []
+        if not rng:
+            return []
+        first, last = rng
+        count = min(MAX_UPNP_UDP_PORTS, last - first + 1)
+        mapped: list[int] = []
+        for port in range(first, first + count):
+            ok = False
+            if m.method == "upnp" and m.control_url and m.service_type:
+                ok = _upnp_add_mapping(
+                    m.control_url,
+                    m.service_type,
+                    external_port=port,
+                    internal_port=port,
+                    internal_ip=local_ip,
+                    lease_seconds=self._lease_seconds,
+                    protocol="UDP",
+                    description="SoulSync Games",
+                )
+            elif m.method == "natpmp" and m.gateway_ip:
+                res = _natpmp_map(
+                    local_ip,
+                    m.gateway_ip,
+                    internal_port=port,
+                    external_port=port,
+                    lease_seconds=self._lease_seconds,
+                    protocol="UDP",
+                )
+                ok = bool(res and res[0] == port)
+            if ok:
+                mapped.append(port)
+            else:
+                log.debug("connect upnp: router refused UDP port %d via %s; stopping UDP range map",
+                          port, m.method)
+                break
+        with self._lock:
+            self._udp_mapped = mapped
+        if mapped:
+            log.info("connect upnp: mapped %d game UDP port(s) (%d-%d) via %s",
+                     len(mapped), mapped[0], mapped[-1], m.method)
+        return mapped
 
     @property
     def mapping(self) -> PortMapping | None:
@@ -410,6 +480,7 @@ class UpnpPortMapper:
                     local_ip,
                     self._internal_port,
                 )
+                self._map_udp_ports(m, local_ip)
                 return m
 
         # 2. Fallback to NAT-PMP on gateway
@@ -456,6 +527,7 @@ class UpnpPortMapper:
                     local_ip,
                     self._internal_port,
                 )
+                self._map_udp_ports(m, local_ip)
                 return m
         return None
 
@@ -501,10 +573,17 @@ class UpnpPortMapper:
     def stop(self) -> None:
         self._stop.set()
         m = self.mapping
+        udp_ports = self.udp_ports
         if m and m.method == "upnp" and m.control_url and m.service_type:
             try:
                 _upnp_delete_mapping(m.control_url, m.service_type, m.external_port)
             except Exception as exc:  # noqa: BLE001
                 log.debug("connect upnp: delete mapping on stop failed: %s", exc)
+            for port in udp_ports:
+                try:
+                    _upnp_delete_mapping(m.control_url, m.service_type, port, protocol="UDP")
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("connect upnp: delete UDP mapping %d failed: %s", port, exc)
         with self._lock:
             self._mapping = None
+            self._udp_mapped = []

@@ -20,4 +20,23 @@ describe('the player notice', () => {
     expect(screen.queryByRole('status')).toBeNull();
     vi.useRealTimers();
   });
+
+  it('a button beside it: the same words about a newer edit bring their own undo', () => {
+    vi.useFakeTimers();
+    render(<NoticeHost />);
+    const first = vi.fn();
+    const second = vi.fn();
+    act(() => notify('Took out 3 songs', 'info', { label: 'Undo', run: first }));
+    act(() => notify('Took out 3 songs', 'info', { label: 'Undo', run: second }));
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+    // it stays longer than a plain one: there is something to press
+    act(() => {
+      vi.advanceTimersByTime(6000);
+    });
+    act(() => screen.getByRole('button', { name: 'Undo' }).click());
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Took out 3 songs')).toBeNull();
+    vi.useRealTimers();
+  });
 });

@@ -1,11 +1,11 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { server } from '@/test/msw';
 
 import { sendGameWebRtcOffer } from '../-games.api';
-import { GameStageMessage, gameStageTitle } from './game-stage-message';
+import { GameStageMessage, GameStartingMessage, gameStageTitle } from './game-stage-message';
 
 afterEach(cleanup);
 
@@ -75,7 +75,7 @@ describe('the game screen without a picture says why', () => {
         settingsHref={SETTINGS}
       />,
     );
-    expect(screen.getByRole('alert').textContent).toBe("The game couldn't start");
+    expect(screen.getByRole('alert').textContent).toBe('The game stopped');
     expect(screen.getByText(/snes9x_libretro\.dll/)).toBeTruthy();
   });
 
@@ -94,7 +94,28 @@ describe('the game screen without a picture says why', () => {
   });
 
   it('a stream that could not connect is told apart from a missing host', () => {
-    expect(gameStageTitle('error', null)).toBe("The stream couldn't connect");
+    expect(gameStageTitle('error', null)).toBe("The stream isn't connected");
+  });
+});
+
+describe('a start that takes a while', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('says it is starting at once, and what takes so long only when it does', () => {
+    vi.useFakeTimers();
+    render(<GameStartingMessage />);
+    expect(screen.getByRole('status').textContent).toBe('Starting the game…');
+    expect(screen.queryByText(/Still on it/)).toBeNull();
+    act(() => void vi.advanceTimersByTime(8_000));
+    expect(screen.getByText(/Still on it\. A zipped game is unpacked first/)).toBeTruthy();
+  });
+
+  it('and says so when it waits for the server instead', () => {
+    vi.useFakeTimers();
+    render(<GameStartingMessage away />);
+    act(() => void vi.advanceTimersByTime(8_000));
+    expect(screen.getByText('Waiting for SoulSync to come back…')).toBeTruthy();
+    expect(screen.queryByText(/Still on it/)).toBeNull();
   });
 });
 

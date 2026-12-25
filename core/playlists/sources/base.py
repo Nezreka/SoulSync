@@ -113,6 +113,8 @@ class PlaylistDetail:
 
     meta: PlaylistMeta
     tracks: List[NormalizedTrack] = field(default_factory=list)
+    # part of it didn't load. fine to look at, never what a mirror becomes
+    incomplete: bool = False
 
 
 class PlaylistSource(ABC):
@@ -165,6 +167,19 @@ class PlaylistSource(ABC):
         Default behavior is usually identical to ``get_playlist``.
         Sources whose refresh has side effects (e.g. ListenBrainz cache
         update, SoulSync Discovery regeneration) do real work here."""
+
+    def needs_sign_in(self) -> bool:
+        """Whether nobody is signed in to read this source any more.
+
+        Not the opposite of ``is_authenticated``: that is also False during a
+        rate limit or an outage, where signing in again wouldn't help. A client
+        that knows the difference has a ``needs_sign_in`` of its own. Never
+        asks the network, the playlist list calls it."""
+        if not self.requires_auth:
+            return False
+        client = self._client() if hasattr(self, '_client') else None
+        own = getattr(client, 'needs_sign_in', None)
+        return bool(own() if callable(own) else not self.is_authenticated())
 
     def discover_tracks(self, tracks: List[NormalizedTrack]) -> List[NormalizedTrack]:
         """Match raw tracks against a provider (Spotify / iTunes / etc.).
@@ -226,6 +241,8 @@ def to_mirror_track_dict(track: NormalizedTrack) -> Dict[str, Any]:
         "duration_ms": int(track.duration_ms or 0),
         "source_track_id": track.source_track_id or "",
     }
+    if track.image_url:
+        result["image_url"] = track.image_url
 
     extra = track.extra or {}
     matched_data = extra.get("matched_data")

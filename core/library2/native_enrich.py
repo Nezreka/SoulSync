@@ -684,6 +684,9 @@ def _apply_descriptive_metadata(
         if wrote_genres:
             from core.library2.genre_source import record_source
             record_source(conn, f"lib2_{entity_type}s", entity_id, provider)
+        if entity_type == "album" and (getattr(metadata, "release_date", None) or getattr(metadata, "year", None)):
+            from core.library2.album_facts import record_date_source
+            record_date_source(conn, entity_id, provider)
     return getattr(metadata, "image_url", None)
 
 
@@ -845,6 +848,12 @@ def enrich_native_entity_for_service(
             candidate_name = normalize_fn(candidate.get("name"))
             if not wanted or not candidate_name:
                 continue
+            if canonical == "artist" and candidate_key[0] == "musicbrainz":
+                # match_artist asked first and found nobody: a near miss of the
+                # name is not the artist without an owned album to say so (#2974)
+                from core.library2.musicbrainz_identity import NAME, how_it_answers
+                if how_it_answers(row["name"], candidate.get("name")) != NAME:
+                    continue
             if canonical != "artist":
                 # The fuzzy fold above erased whatever separates a slowed /
                 # sped-up / sequel release from its original, so the score alone
@@ -961,7 +970,11 @@ def enrich_native_entity_for_service(
                 "WHERE id=?", (image_url, int(entity_id)),
             )
     elif canonical == "album":
-        if not image_url:
+        from core.library2.album_facts import takes_cover
+        stored = conn.execute("SELECT image_url FROM lib2_albums WHERE id=?", (int(entity_id),)).fetchone()[0]
+        if not takes_cover(stored, actual_source):
+            image_url = stored
+        elif not image_url:
             conn.commit()  # artwork lookup is another provider call
             from core.library2.provider_adapters import fetch_artwork_url
             artwork = fetch_artwork_url(
@@ -1627,6 +1640,21 @@ def _clear_borrowed_identity(conn, artist_id: int, namespace: str,
     )
 
 
+def _artist_identity_rows(conn, page: int = 5000):
+    """every artist's provider ids, a page at a time: as one statement it took
+    45 s on a big library behind a slow disk, every artist's picture and
+    genres read along (#2649)"""
+    after = 0
+    while True:
+        rows = conn.execute(
+            "SELECT id, spotify_id, musicbrainz_id, external_ids FROM lib2_artists "
+            "WHERE id > ? ORDER BY id LIMIT ?", (after, page)).fetchall()
+        if not rows:
+            return
+        yield from rows
+        after = int(rows[-1]["id"])
+
+
 def release_borrowed_artist_identities(conn) -> Dict[str, Any]:
     """Take back provider identities that ended up on more than one artist.
 
@@ -1644,12 +1672,7 @@ def release_borrowed_artist_identities(conn) -> Dict[str, Any]:
     from core.library2.artist_aliases import resolve_alias_group
 
     holders: Dict[tuple, List[int]] = {}
-    rows = conn.execute(
-        "SELECT id, spotify_id, musicbrainz_id, external_ids, image_url, genres "
-        "FROM lib2_artists"
-    ).fetchall()
-    by_id = {int(row["id"]): row for row in rows}
-    for row in rows:
+    for row in _artist_identity_rows(conn):
         identity: Dict[str, str] = {}
         if row["spotify_id"]:
             identity["spotify"] = str(row["spotify_id"]).strip()
@@ -1690,7 +1713,8 @@ def release_borrowed_artist_identities(conn) -> Dict[str, Any]:
                 namespace, value, artist_ids,
             )
             continue
-        owner_row = by_id[owners[0]]
+        owner_row = conn.execute(
+            "SELECT id, image_url, genres FROM lib2_artists WHERE id=?", (owners[0],)).fetchone()
         for aid in artist_ids:
             if aid == owners[0]:
                 continue
@@ -1715,15 +1739,18 @@ def clear_placeholder_artist_images(conn) -> Dict[str, Any]:
     this. An artwork lock means the user chose the picture; that is never
     touched.
     """
-    from core.metadata.artist_image import is_placeholder_artist_image
+    from core.metadata.artist_image import checked_photo_urls, is_placeholder_artist_image
 
     rows = conn.execute(
         "SELECT id, image_url FROM lib2_artists "
         " WHERE image_url IS NOT NULL AND image_url <> '' "
         "   AND COALESCE(art_locked, 0) = 0"
     ).fetchall()
+    # and deezer's stand-in behind a redirect, as the photo scan found it (#2888)
+    checked = checked_photo_urls(conn)
     artist_ids = [int(row["id"]) for row in rows
-                  if is_placeholder_artist_image(row["image_url"])]
+                  if is_placeholder_artist_image(row["image_url"])
+                  or checked.get(str(row["image_url"])) is True]
     for artist_id in artist_ids:
         conn.execute(
             "UPDATE lib2_artists SET image_url=NULL, updated_at=CURRENT_TIMESTAMP "
@@ -2489,7 +2516,12 @@ def refresh_native_entity_metadata(conn, entity_type, entity_id, source_ids,
         old = conn.execute('SELECT release_date FROM lib2_albums WHERE id=?', (entity_id,)).fetchone()[0]
         from core.metadata.source import _more_precise_date
         metadata = replace(metadata, release_date=_more_precise_date(old, metadata.release_date))
-    _apply_descriptive_metadata(conn, entity_type, entity_id, metadata,
+    kept = metadata
+    if entity_type == 'album' and fill_identity_only:
+        # every provider is asked in turn: the last one must not win (#2951)
+        from core.library2.album_facts import keep_better
+        kept = keep_better(conn, entity_id, metadata, metadata.provider)
+    _apply_descriptive_metadata(conn, entity_type, entity_id, kept,
                                 fill_identity_only=fill_identity_only,
                                 provider=metadata.provider)
     if entity_type == 'track' and metadata.isrc:

@@ -225,6 +225,11 @@ def resolve_catalog_context(conn: Any, request: AcquisitionRequest) -> CatalogCo
     )
 
 
+def _friends_searched() -> bool:
+    from core import download_orchestrator as D
+    return D._default_orchestrator is not None and D._default_orchestrator.searches_friends()
+
+
 def load_effective_policy(
     conn: Any,
     quality_profile_id: int,
@@ -244,6 +249,7 @@ def load_effective_policy(
     source_policy = source_policy_from_settings(
         config_get,
         profile=profile,
+        friends=_friends_searched(),
     )
     return EffectivePolicy.from_profile(
         profile,

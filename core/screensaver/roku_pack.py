@@ -50,7 +50,7 @@ ART = "webui/static/screensaver"
 CODE_FILES = (
     f"{SAVER_SRC}/journey.ts",
     f"{SAVER_SRC}/city-life.ts",
-    f"{SAVER_SRC}/expeditions.ts",
+    f"{SAVER_SRC}/city-motion.ts",
     f"{SAVER_SRC}/holidays.ts",
     f"{SAVER_SRC}/weather.ts",
     f"{SAVER_SRC}/city-seasons.ts",
@@ -62,7 +62,7 @@ CODE_FILES = (
     "scripts/screensaver_pack/pack.py",
 )
 # the scene's sidewalk props road() stamps (manifest art, not journey.json's)
-PROPS = ("sp-hotdog.png", "sp-hydrant.png", "sp-mailbox.png", "sp-newsstand.png")
+PROPS = ("sleigh.png", "sp-hotdog.png", "sp-hydrant.png", "sp-mailbox.png", "sp-newsstand.png")
 URL_PREFIX = "/static/screensaver/roku/"
 RELEASES = "https://github.com/Nezreka/SoulSync/releases/download"
 ZIP_ASSET = "soulsync-roku-city.zip"
@@ -90,13 +90,31 @@ def art_files(root: Path = ROOT) -> list[str]:
     return [f"{ART}/journey.json", f"{ART}/manifest.json"] + [f"{ART}/{n}" for n in names]
 
 
+# the image's own copy of the pack scripts (Dockerfile). /app/scripts is the
+# user scripts volume, and a volume made by an older image hides the scripts
+# a newer one ships: every pack check failed with FileNotFoundError (#2890)
+PACK_SCRIPTS = "scripts/screensaver_pack/"
+IMAGE_PACK_SCRIPTS = "share/screensaver_pack/"
+
+
+def _input(root: Path, rel: str) -> Path:
+    """an input's file. the fingerprint still hashes ``rel``, so the version
+    is the same wherever the file is read from"""
+    path = root / rel
+    if rel.startswith(PACK_SCRIPTS) and not path.exists():
+        shipped = root / IMAGE_PACK_SCRIPTS / rel[len(PACK_SCRIPTS):]
+        if shipped.exists():
+            return shipped
+    return path
+
+
 def source_fingerprint(root: Path = ROOT) -> str:
     """the pack version: the first 16 hex of a sha256 over every input, in
     order, each as its path and its bytes (text with CRLF made LF, so a
     windows checkout and CI agree)"""
     h = hashlib.sha256()
     for rel in list(CODE_FILES) + art_files(root):
-        data = (root / rel).read_bytes()
+        data = _input(root, rel).read_bytes()
         if not rel.endswith(".png"):
             data = _text(data)
         h.update(rel.encode() + b"\0" + data + b"\0")
@@ -108,7 +126,7 @@ def _inputs_stamp(root: Path) -> tuple:
     file does"""
     out = []
     for rel in list(CODE_FILES) + art_files(root):
-        st = (root / rel).stat()
+        st = _input(root, rel).stat()
         out.append((rel, st.st_mtime_ns, st.st_size))
     return tuple(out)
 

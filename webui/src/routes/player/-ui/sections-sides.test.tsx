@@ -2,12 +2,25 @@
  * a side off for the whole server (#2783) leaves the player's nav, an
  * admin's too; with every side on the nav is what the permissions say.
  */
-import { renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook as render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { setPlace } from '@/platform/place';
+
+import { sharedHereQuery } from '../-player.api';
 import { useSections } from './sections';
 
 const saved = window.SoulSyncFeatures;
+let client = new QueryClient();
+const renderHook = <T,>(hook: () => T) =>
+  render(hook, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
 
 function sidesOff(off: string[] | undefined) {
   window.SoulSyncFeatures = {
@@ -18,6 +31,8 @@ function sidesOff(off: string[] | undefined) {
 
 afterEach(() => {
   window.SoulSyncFeatures = saved;
+  setPlace(null);
+  client = new QueryClient();
 });
 
 describe('player sections and off sides', () => {
@@ -60,6 +75,21 @@ describe('player sections and off sides', () => {
       podcasts: false,
       audiobooks: false,
       games: true,
+    });
+  });
+
+  it('at a friend’s place: what they share, never more than you may see here', () => {
+    sidesOff(['video']);
+    setPlace({ id: 3, name: 'Alex' });
+    client.setQueryData(sharedHereQuery().queryKey, { music: true, movies: true, tv: false });
+    expect(renderHook(() => useSections()).result.current).toMatchObject({
+      visiting: true,
+      music: true,
+      movies: false,
+      tv: false,
+      podcasts: false,
+      games: false,
+      isAdmin: false,
     });
   });
 });

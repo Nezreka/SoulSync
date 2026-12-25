@@ -9,6 +9,7 @@ import re
 import threading
 import unicodedata
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any, Optional
 
@@ -169,6 +170,30 @@ def _extract_year_from_release_date(release_date) -> str:
     if candidate.isdigit() and 1900 < int(candidate) <= 2100:
         return candidate
     return ""
+
+
+_MONTH_DAY_RE = re.compile(r"-(\d{2})(?:-(\d{2}))?(?!\d)")
+
+
+def _extract_date_from_release_date(release_date) -> str:
+    """``$date``: the release date as ``YYYY-MM-DD``, or as much of it as is real.
+
+    #3001: sources differ in what they know. Discogs has the year, others
+    ``2019-05`` or ``2019-00-00``, iTunes a whole timestamp. The year passes
+    the same check as ``$year``; a month, then a day, only follow when the
+    calendar has them.
+    """
+    year = _extract_year_from_release_date(release_date)
+    if not year:
+        return ""
+    found = _MONTH_DAY_RE.match(str(release_date)[4:])
+    if found is None or not 1 <= int(found.group(1)) <= 12:
+        return year
+    month = f"{year}-{found.group(1)}"
+    try:
+        return date(int(year), int(found.group(1)), int(found.group(2) or 0)).isoformat()
+    except ValueError:
+        return month
 
 
 def _get_itunes_client():
@@ -1269,6 +1294,7 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
         "discalways": f"{_disc_number:02d}",
         "discnumalways": str(_disc_number),
         "year": str(clean_context.get("year", "")),
+        "date": str(clean_context.get("date") or clean_context.get("year", "")),
         "quality": clean_context.get("quality", ""),
         "disambiguation": clean_context.get("disambiguation", ""),
         # #1536: the RECORDING's disambiguation, distinct from the album's
@@ -1324,6 +1350,8 @@ def _render_template(template: str, context: dict, modes, held: _HeldValues) -> 
     result = held.fill(result, "$cdnum", cdnum_value)
     result = held.fill(result, "$track", track_value)
     result = held.fill(result, "$year", str(clean_context.get("year", "")))
+    # #3001: a caller that only knows the year still dates the folder
+    result = held.fill(result, "$date", str(clean_context.get("date") or clean_context.get("year", "")))
 
     result = re.sub(r"\s+", " ", result)
     result = re.sub(r"\s*-\s*-\s*", " - ", result)
@@ -1995,14 +2023,11 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             "using the normal template destination instead.",
             source_info["original_file_path"])
 
-    year = ""
-    if album_context and album_context.get("release_date"):
-        year = _extract_year_from_release_date(album_context["release_date"])
-    if _path_distrusted:
-        # R4F3: the stranger's year (e.g. 2001) must not date the folder —
-        # use the track's own provider album year, or no year at all.
-        _own_release_date = _path_own_album.get("release_date") or ""
-        year = _extract_year_from_release_date(_own_release_date) if _own_release_date else ""
+    # R4F3: a stranger's year (e.g. 2001) must not date the folder — then it is
+    # the track's own provider album year, or no year at all.
+    release_date = ((_path_own_album if _path_distrusted else album_context) or {}).get("release_date") or ""
+    year = _extract_year_from_release_date(release_date)
+    full_date = _extract_date_from_release_date(release_date)
 
     raw_album_type = ""
     if not _path_distrusted:
@@ -2083,6 +2108,12 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             # #1299: the release's disambiguation the folder was built with, so
             # a reorganize keeps "Album (baby punk version)" apart from "Album"
             "disambiguation": str((album_context or {}).get("disambiguation") or "").strip(),
+            # the date behind the folder's year and the album's artists: the
+            # release's next song gets the same when its source is down (#2974)
+            "release_date": str(release_date) if year else "",
+            "artists": [] if _path_distrusted else [
+                str(name) for artist in (album_context or {}).get("artists") or ()
+                if (name := artist.get("name") if isinstance(artist, dict) else artist)],
         }
 
     # $atypes: every qualifier the release actually carries, bracketed, and
@@ -2202,11 +2233,16 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
 
         # Check if the release or album artist indicates a compilation
         from core.imports.compilation import is_various_artists_name
-        if (not raw_album_type or raw_album_type == "album") and (
+        if raw_album_type != "compilation" and (
             is_various_artists_name(_album_artist_name) or is_various_artists_name(artist_name)
         ):
+            # a single or an ep by various artists too: its file is tagged as
+            # a compilation either way, and it got a "Various Artists" artist
+            # folder next to the real artists (#2962). $albumtype still says
+            # Single or EP, that is what it is
+            if raw_album_type in ("", "album"):
+                album_type_display = "Compilation"
             raw_album_type = "compilation"
-            album_type_display = "Compilation"
 
         # $artist is the track's artist, $albumartist the album's. only checking
         # compilations named a label comp credited to its dj after the dj, while
@@ -2238,6 +2274,7 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             "track_number": track_number,
             "disc_number": disc_number,
             "year": year,
+            "date": full_date,
             "quality": context.get("_audio_quality", ""),
             "albumtype": album_type_display,
             "atypes": atypes_value,
@@ -2378,6 +2415,13 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
                 if album_context and album_context.get("total_tracks"):
                     _expected_tracks = _coerce_int(album_context.get("total_tracks"), 0) or None
                 from core.metadata.musicbrainz_tags import selected_release_id
+                from core.metadata.release_type import SONGS_SAY_ALBUM
+                # an "album" of a few songs that came with a deezer song is
+                # nobody's word on it. an EP the library knows as one got a
+                # second folder for it (#2974)
+                _nobody_said = (raw_album_type == "album" and not _type_locked
+                                and not (album_context or {}).get("_album_type_known")
+                                and _type_source in SONGS_SAY_ALBUM and (_expected_tracks or 0) <= 6)
                 reuse_folder = resolve_existing_album_folder(
                     db=get_database(),
                     transfer_dir=transfer_dir,
@@ -2391,7 +2435,7 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
                     disambiguation=template_context.get("disambiguation", ""),
                     # A single/EP sharing the album's title is a different
                     # release — never let it reuse the album's folder.
-                    incoming_album_type=raw_album_type,
+                    incoming_album_type="" if _nobody_said else raw_album_type,
                     # #2023: a layout with an artist folder never reuses an
                     # album folder that sits at the library root. no template
                     # (None) means the Artist/Artist - Album fallback below
@@ -2516,6 +2560,7 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         "total_discs": _single_total_discs,
         "media": _single_media,
         "year": year,
+        "date": full_date,
         "quality": context.get("_audio_quality", ""),
         "albumtype": album_type_display,
         "atypes": atypes_value,

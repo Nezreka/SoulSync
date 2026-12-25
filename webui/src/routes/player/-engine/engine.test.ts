@@ -1,64 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { FakeMedia } from '@/test/fake-media';
+
 import type { EngineDeps, Playable, SavedPosition, TrackPick } from './engine';
 import type { Tracks } from './tracks';
 import type { MediaKind, PlayItem } from './types';
 
 import { PlayerEngine, STILL_WATCHING_AFTER } from './engine';
-
-/** just enough of a media element: src, time, play/pause and its events */
-class FakeMedia {
-  attrs: Record<string, string> = {};
-  currentTime = 0;
-  duration = Number.NaN;
-  paused = true;
-  ended = false;
-  volume = 1;
-  muted = false;
-  playbackRate = 1;
-  preload = '';
-  buffered: { length: number; end: (i: number) => number } = { length: 0, end: () => 0 };
-  private handlers: Record<string, (() => void)[]> = {};
-  constructor(public kind: MediaKind) {}
-  set src(v: string) {
-    this.attrs.src = v;
-  }
-  get src() {
-    return this.attrs.src ?? '';
-  }
-  getAttribute(k: string) {
-    return this.attrs[k] ?? null;
-  }
-  removeAttribute(k: string) {
-    delete this.attrs[k];
-  }
-  load() {}
-  addEventListener(name: string, fn: () => void) {
-    (this.handlers[name] ??= []).push(fn);
-  }
-  emit(name: string) {
-    for (const fn of this.handlers[name] ?? []) fn();
-  }
-  async play() {
-    this.paused = false;
-    this.emit('loadedmetadata');
-    this.emit('playing');
-  }
-  pause() {
-    this.paused = true;
-    this.emit('pause');
-  }
-  /** the browser moving the clock along */
-  tick(to: number) {
-    this.currentTime = to;
-    this.emit('timeupdate');
-  }
-  finish() {
-    this.ended = true;
-    this.emit('ended');
-    this.ended = false;
-  }
-}
 
 function setup(opts: {
   playable?: (item: PlayItem, q?: string, pick?: TrackPick) => Playable;
@@ -66,9 +14,15 @@ function setup(opts: {
   slowPlayable?: (item: PlayItem) => Promise<Playable> | null;
   saved?: SavedPosition | null;
   tracks?: Tracks;
+  /** per copy: a file of its own languages */
+  tracksOf?: (item: PlayItem) => Tracks;
   listened?: EngineDeps['listened'];
   counted?: EngineDeps['counted'];
   level?: EngineDeps['level'];
+  moreLike?: EngineDeps['moreLike'];
+  moreShuffled?: EngineDeps['moreShuffled'];
+  prepare?: EngineDeps['prepare'];
+  passedOver?: EngineDeps['passedOver'];
 }) {
   const media: Partial<Record<MediaKind, FakeMedia>> = {};
   const saves: { id: string; position: number; finished: boolean }[] = [];
@@ -81,7 +35,7 @@ function setup(opts: {
       (await opts.slowPlayable?.(item)) ??
       opts.playable?.(item, q, pick) ?? { url: `/s/${item.type}/${item.id}`, duration: 100 },
     progress: async () => opts.saved ?? null,
-    tracks: async () => opts.tracks ?? { audio: [], subtitles: [] },
+    tracks: async (item) => opts.tracksOf?.(item) ?? opts.tracks ?? { audio: [], subtitles: [] },
     subtitle: async () => 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhi',
     // copied video starts at the keyframe before: here, the whole second below
     transcodeStart: async (_url, t) => ({ start: Math.floor(t), seek: Math.floor(t) + 0.3 }),
@@ -89,6 +43,10 @@ function setup(opts: {
     listened: opts.listened,
     counted: opts.counted,
     level: opts.level,
+    moreLike: opts.moreLike,
+    moreShuffled: opts.moreShuffled,
+    prepare: opts.prepare,
+    passedOver: opts.passedOver,
     store: { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v) },
     now: () => now,
     mediaSession: null,
@@ -362,6 +320,77 @@ describe('converted video', () => {
     expect(t.engine.getState().position).toBe(3001);
   });
 
+  it('two quick skips past what has arrived are two skips', async () => {
+    const t = setup({ playable: () => converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(1200);
+    t.engine.skip(30);
+    el.tick(1200.2); // the old stream plays until the new one is there
+    expect(t.engine.getState().position).toBe(1230);
+    t.engine.skip(30);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7&t=1260.30');
+    el.tick(1);
+    expect(t.engine.getState().position).toBe(1261);
+  });
+
+  it('a skip counts from the spot that was asked for, not from the keyframe before it', async () => {
+    const t = setup({ playable: () => converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    // keyframes every twelve seconds
+    const { deps } = t.engine as unknown as { deps: EngineDeps };
+    deps.transcodeStart = async (_url, at) => {
+      const key = Math.floor(at / 12) * 12;
+      return { start: key, seek: key };
+    };
+    const el = t.media.video!;
+    el.tick(1198);
+    t.engine.skip(10);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7&t=1200.00');
+    el.tick(0.5); // asked for 1208, it began at 1200: ten more from there is 1200 again
+    t.engine.skip(10);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7&t=1212.00');
+    el.tick(8); // past the asked 1218: its own clock counts again
+    t.engine.skip(10);
+    expect(t.engine.getState().position).toBe(1230);
+  });
+
+  it('back to what has arrived before the restart: it stays with the stream it has', async () => {
+    const t = setup({ playable: () => converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.buffered = { length: 1, end: () => 120 };
+    el.emit('progress');
+    t.engine.seek(3000);
+    t.engine.seek(60);
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&part=7');
+    el.tick(61);
+    expect(t.engine.getState().position).toBe(61);
+  });
+
+  it('a skip just before the next item does not move the next item', async () => {
+    const t = setup({ playable: (item) => ({ ...converted, url: `/t/movie/${item.id}` }) });
+    t.engine.playItems([movie('1'), movie('2')]);
+    await t.flush();
+    t.engine.seek(3000);
+    t.engine.next();
+    await t.flush();
+    await settle();
+    await t.flush();
+    expect(t.media.video!.src).toBe('/t/movie/2');
+  });
+
   it('a maybe file the browser cannot play switches to the converted stream at the same spot', async () => {
     const t = setup({
       playable: () => ({
@@ -380,6 +409,39 @@ describe('converted video', () => {
     expect(el.src).toBe('/t/movie/1?q=original&t=300.00');
     expect(t.engine.getState().status).not.toBe('error');
     expect(t.engine.getState().transcode?.reasons[0]).toMatch(/couldn't play it as it is/);
+  });
+
+  it('a remux-primary playable carrying a transcode block swaps to its full-convert fallback on media error', async () => {
+    const t = setup({
+      playable: () => ({
+        url: '/t/movie/1?q=original&codecs=h264,hevc',
+        duration: 6000,
+        transcode: { video: 'copy', audio: 'copy', reasons: [] },
+        fallback_url: '/t/movie/1?q=original&vcopy=0',
+        fallback_transcode: {
+          video: 'h264',
+          audio: 'aac',
+          reasons: ['HEVC video to H.264'],
+        },
+      }),
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(240);
+    el.emit('error');
+    await t.flush();
+    expect(el.src).toBe('/t/movie/1?q=original&vcopy=0&t=240.00');
+    expect(t.engine.getState().status).not.toBe('error');
+    expect(t.engine.getState().transcode).toEqual({
+      video: 'h264',
+      audio: 'aac',
+      reasons: ['HEVC video to H.264'],
+    });
+    // a second failure on the fallback itself lands on error instead of looping
+    el.emit('error');
+    await t.flush();
+    expect(t.engine.getState().status).toBe('error');
   });
 
   it('a file that needs converting but cannot be says why', async () => {
@@ -644,6 +706,77 @@ describe('tracks', () => {
     expect(t.media.video!.src).toBe('/s?audio=1&burn=');
     expect(s.subtitle).toBe('s0');
     expect(s.cues).toEqual([{ start: 1, end: 2, text: 'hi' }]);
+  });
+
+  it("the languages and subtitles are the picked copy's, not the clicked one's", async () => {
+    // file 10 is what the movie opens with: japanese first. auto plays file 77 of
+    // the 4k library's item, which has english first and one more subtitle
+    const [en, ja] = tracks.audio;
+    const first: Tracks = {
+      audio: [
+        { ...ja, index: 0, default: true },
+        { ...en, index: 1, default: false },
+      ],
+      subtitles: [],
+      file_id: 10,
+    };
+    const asked: unknown[] = [];
+    const read: unknown[] = [];
+    const subs: unknown[] = [];
+    const t = setup({
+      tracksOf: (i) => (
+        read.push([i.id, i.part]), i.part === '77' ? { ...tracks, file_id: 77 } : first
+      ),
+      playable: (_i, _q, pick) => (
+        asked.push({ audio: pick?.audio, pin: pick?.pin }),
+        {
+          url: `/s?audio=${pick?.audio}`,
+          duration: 100,
+          file_id: 77,
+          auto: { file_id: 77, item_id: 9, quality: 'original', converts: false, why: '' },
+        }
+      ),
+    });
+    const deps = (t.engine as unknown as { deps: EngineDeps }).deps;
+    deps.subtitle = async (i, id) => (subs.push([i.id, i.part, id]), 'WEBVTT');
+    t.store.set('audioLang', 'en');
+    t.store.set('subLang', 'en');
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    await t.flush();
+    expect(read).toEqual([
+      ['1', undefined],
+      ['9', '77'],
+    ]);
+    // english is the second sound of the one and the first of the other
+    expect(asked).toEqual([
+      { audio: 1, pin: undefined },
+      { audio: 0, pin: { item: '9', part: '77' } },
+    ]);
+    const s = t.engine.getState();
+    expect([s.audioTrack, s.subtitle, s.tracks?.subtitles.length]).toEqual([0, 's0', 2]);
+    expect(subs).toEqual([['9', '77', 's0']]);
+    expect(t.media.video!.src).toBe('/s?audio=0');
+    expect(s.item?.id).toBe('1');
+    // another sound of it: the same copy, nothing read again
+    t.media.video!.tick(40);
+    t.engine.setAudioTrack(1);
+    await t.flush();
+    expect(read.length).toBe(2);
+    expect(asked.at(-1)).toEqual({ audio: 1, pin: undefined });
+  });
+
+  it('the copy that was read plays: asked and read once', async () => {
+    let asked = 0;
+    let read = 0;
+    const t = setup({
+      tracksOf: () => (read++, { ...tracks, file_id: 10 }),
+      playable: () => (asked++, { url: '/s', duration: 100, file_id: 10 }),
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    await t.flush();
+    expect([asked, read]).toEqual([1, 1]);
   });
 
   it('switching audio or a picture subtitle reloads at the same spot; text does not', async () => {
@@ -1526,5 +1659,296 @@ describe('resume or start over', () => {
       expect(t.engine.getState().resumeAsk).toMatchObject({ key: 'episode:2' });
       expect(t.engine.getState().resumeAsk?.auto).toBeUndefined();
     });
+  });
+});
+
+describe('keeping the music going', () => {
+  const like = (...ids: string[]) =>
+    vi.fn(async (_r: readonly string[], _q: readonly string[]) => ids.map(track));
+  const ids = (t: ReturnType<typeof setup>) => t.engine.getState().queue.items.map((x) => x.id);
+
+  it('two songs from the end, more like the last few go on the end', async () => {
+    const moreLike = like('8', '9', '2');
+    const t = setup({ moreLike });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems(['1', '2', '3', '4'].map(track), 0);
+    await t.flush();
+    expect(moreLike).not.toHaveBeenCalled(); // three to go
+    t.engine.jump(1);
+    await t.flush();
+    expect(moreLike).toHaveBeenCalledTimes(1);
+    expect(moreLike).toHaveBeenCalledWith(['2', '1'], ['1', '2', '3', '4']);
+    expect(ids(t)).toEqual(['1', '2', '3', '4', '8', '9']); // never one that's there
+    const added = t.engine.getState().queue.items.slice(4);
+    expect(added.every((x) => x.similar && !x.radio)).toBe(true);
+    // a stall and back isn't another ask
+    t.media.audio!.emit('waiting');
+    t.media.audio!.emit('playing');
+    await t.flush();
+    expect(moreLike).toHaveBeenCalledTimes(1);
+  });
+
+  it('off, it ends where the queue does; a radio goes on anyway', async () => {
+    const moreLike = like('8');
+    const off = setup({ moreLike });
+    off.engine.configure({ keepMusicGoing: false });
+    off.engine.playItems([track('1')]);
+    await off.flush();
+    off.media.audio!.finish();
+    await off.flush();
+    expect(off.engine.getState().status).toBe('ended');
+    expect(moreLike).not.toHaveBeenCalled();
+    off.engine.playItems([{ ...track('1'), radio: true }]);
+    await off.flush();
+    expect(off.engine.getState().queue.items[1]).toMatchObject({ id: '8', radio: true });
+    expect(off.engine.getState().queue.items[1].similar).toBeUndefined();
+  });
+
+  it('never on repeat, for a video, or before something that isn’t music', async () => {
+    const moreLike = like('8');
+    const t = setup({ moreLike });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    t.engine.playItems([track('1'), { type: 'audiobook', id: 'b', title: 'b' }]);
+    await t.flush();
+    t.engine.cycleRepeat();
+    t.engine.playItems([track('1')]);
+    await t.flush();
+    expect(moreLike).not.toHaveBeenCalled();
+  });
+
+  it('an answer after the last song ended plays on from there', async () => {
+    let answer: (x: PlayItem[]) => void = () => {};
+    const t = setup({ moreLike: () => new Promise((r) => (answer = r)) });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems([track('1')]);
+    await t.flush();
+    t.media.audio!.finish();
+    await t.flush();
+    expect(t.engine.getState().status).toBe('ended');
+    answer([track('8')]);
+    await t.flush();
+    await t.flush();
+    expect(t.engine.getState().item?.id).toBe('8');
+    expect(t.engine.getState().status).toBe('playing');
+  });
+
+  it('an answer for a queue that was replaced changes nothing', async () => {
+    let answer: (x: PlayItem[]) => void = () => {};
+    const t = setup({ moreLike: () => new Promise((r) => (answer = r)) });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems([track('1')]);
+    await t.flush();
+    const old = answer;
+    t.engine.playItems([movie('5')]);
+    await t.flush();
+    old([track('8')]);
+    await t.flush();
+    expect(ids(t)).toEqual(['5']);
+  });
+
+  it('from a playlist that doesn’t count plays, these don’t either', async () => {
+    const t = setup({ moreLike: like('8') });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems([{ ...track('1'), playlistId: 7 }]);
+    await t.flush();
+    expect(t.engine.getState().queue.items[1]).toMatchObject({ id: '8', playlistId: 7 });
+  });
+
+  it('no answer leaves the queue as it is', async () => {
+    const t = setup({ moreLike: () => Promise.reject(new Error('offline')) });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems([track('1')]);
+    await t.flush();
+    expect(ids(t)).toEqual(['1']);
+  });
+});
+describe('a shuffle over more than the queue holds', () => {
+  const source = (after: string | null) => ({ view: { letter: 'b' }, seed: 's', after });
+  const songs = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => track(String(from + i)));
+  const ids = (t: ReturnType<typeof setup>) =>
+    t.engine.getState().queue.items.map((x) => Number(x.id));
+
+  async function playing(more: EngineDeps['moreShuffled'], first = 4) {
+    const t = setup({ moreShuffled: more, moreLike: async () => [track('999')] });
+    t.engine.configure({ keepMusicGoing: true });
+    t.engine.playItems(songs(1, first), 0, { source: source('4.9') });
+    t.engine.toggleShuffle();
+    await t.flush();
+    return t;
+  }
+
+  it('goes on from where it was, repeat or not, before it runs out', async () => {
+    const asked: unknown[] = [];
+    const t = await playing(async (from) => {
+      asked.push(from);
+      return { items: songs(5, 8), source: source(null) };
+    });
+    t.engine.setRepeat('all');
+    expect(asked).toEqual([]);
+    t.engine.jump(1);
+    await t.flush();
+    expect(asked).toEqual([source('4.9')]);
+    expect(ids(t).slice(4)).toEqual([5, 6, 7, 8]);
+    expect(t.engine.getState().queue.source).toEqual(source(null));
+    // none of them is a "similar song", and turning shuffle off keeps them all
+    expect(t.engine.getState().queue.items.some((x) => x.similar)).toBe(false);
+    t.engine.toggleShuffle();
+    expect(ids(t)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it('forgets what played long ago, and keeps the last fifty', async () => {
+    const t = await playing(async () => ({ items: songs(101, 150), source: source('4.99') }), 100);
+    const now = t.engine.getState().queue.items[98].id;
+    t.engine.jump(98);
+    await t.flush();
+    const q = t.engine.getState().queue;
+    expect(q.items).toHaveLength(50 + 2 + 50);
+    expect(q.items[q.index].id).toBe(now);
+    expect(q.index).toBe(50);
+    expect(q.unshuffled).toHaveLength(102);
+  });
+
+  it('a new round doesn’t start with what just played', async () => {
+    const t = await playing(async () => ({
+      items: [4, 9, 3, 8].map((n) => track(String(n))),
+      source: source('4.99'),
+    }));
+    t.engine.jump(2);
+    await t.flush();
+    expect(ids(t).slice(4)).toEqual([9, 8, 4, 3]);
+  });
+
+  it('nothing matches any more: the queue ends like any other', async () => {
+    const t = await playing(async () => ({ items: [], source: source(null) }));
+    t.engine.jump(3);
+    await t.flush();
+    expect(
+      ids(t)
+        .slice(0, 4)
+        .sort((a, b) => a - b),
+    ).toEqual([1, 2, 3, 4]);
+    expect(t.engine.getState().queue.source).toBeNull();
+  });
+
+  it('another queue, or a radio from here, ends it', async () => {
+    let answer: (x: { items: PlayItem[]; source: ReturnType<typeof source> }) => void = () => {};
+    const t = await playing(() => new Promise((r) => (answer = r)));
+    t.engine.jump(2);
+    await t.flush();
+    t.engine.replaceUpcoming([track('50'), track('51'), track('52')]);
+    expect(t.engine.getState().queue.source).toBeNull();
+    answer({ items: songs(5, 8), source: source('4.99') });
+    await t.flush();
+    expect(ids(t).slice(-3)).toEqual([50, 51, 52]);
+    t.engine.playItems(songs(60, 65));
+    expect(t.engine.getState().queue.source).toBeNull();
+  });
+
+  it('asks again when the server was away', async () => {
+    let up = false;
+    const t = await playing(async () => {
+      if (!up) throw new Error('offline');
+      return { items: songs(5, 8), source: source('4.99') };
+    });
+    t.engine.jump(2);
+    await t.flush();
+    expect(ids(t)).toHaveLength(4);
+    up = true;
+    t.engine.jump(3);
+    await t.flush();
+    expect(ids(t)).toHaveLength(8);
+  });
+});
+
+describe("songs that aren't in the library", () => {
+  const gone = (id: string): PlayItem => ({ ...track(id), missing: true });
+  const world = (dead: string[]) => {
+    const passed: [string, boolean][] = [];
+    const prepared: string[] = [];
+    const t = setup({
+      playable: (item) => {
+        if (dead.includes(item.id)) throw new Error(`${item.id} isn't in your library`);
+        return { url: `/s/${item.id}`, duration: 100 };
+      },
+      passedOver: (item, sound) => passed.push([item.id, sound]),
+      prepare: (item) => prepared.push(item.id),
+    });
+    return { ...t, passed, prepared };
+  };
+  const now = (t: ReturnType<typeof world>) => [
+    t.engine.getState().item?.id,
+    t.engine.getState().status,
+  ];
+
+  it('one nobody has is passed over', async () => {
+    const t = world(['a', 'b']);
+    t.engine.playItems([gone('a'), gone('b'), track('c')]);
+    await t.flush();
+    await t.flush();
+    expect(now(t)).toEqual(['c', 'playing']);
+    expect(t.passed).toEqual([
+      ['a', false],
+      ['b', false],
+    ]);
+  });
+
+  it('one whose sound does not play is passed over too', async () => {
+    const t = world([]);
+    t.engine.playItems([gone('a'), track('b')]);
+    await t.flush();
+    t.media.audio!.emit('error');
+    await t.flush();
+    expect(now(t)).toEqual(['b', 'playing']);
+    expect(t.passed).toEqual([['a', true]]);
+  });
+
+  it('a queue where nothing can be had says so and stops, on repeat too', async () => {
+    const t = world(['a', 'b']);
+    t.engine.setRepeat('all');
+    t.engine.playItems([gone('a'), gone('b')]);
+    for (let i = 0; i < 10; i++) await t.flush();
+    expect(t.passed.map(([id]) => id)).toEqual(['a', 'b']);
+    expect(t.engine.getState()).toMatchObject({
+      status: 'error',
+      error: "b isn't in your library",
+    });
+  });
+
+  it('a song of yours that fails still says so instead of being passed over', async () => {
+    const t = world(['a']);
+    t.engine.playItems([track('a'), track('b')]);
+    await t.flush();
+    expect(now(t)).toEqual(['a', 'error']);
+    expect(t.passed).toEqual([]);
+  });
+
+  it('the next one is got ready while this one plays, and again when it changes', async () => {
+    const t = world([]);
+    t.engine.playItems([track('a'), gone('b'), gone('c')]);
+    await t.flush();
+    t.media.audio!.tick(5);
+    t.media.audio!.tick(6);
+    expect(t.prepared).toEqual(['b']);
+    t.engine.move(2, 1);
+    t.media.audio!.tick(7);
+    expect(t.prepared).toEqual(['b', 'c']);
+  });
+
+  it('a clip is no play of the song', async () => {
+    const heard: string[] = [];
+    for (const clip of [true, false]) {
+      const t = setup({
+        playable: () => ({ url: '/clip', duration: 30, clip }),
+        listened: async (item) => (heard.push(`${item.id} ${clip}`), 1),
+      });
+      t.engine.playItems([gone('a')]);
+      await t.flush();
+      expect(t.engine.getState().source?.clip).toBe(clip);
+      t.media.audio!.tick(12);
+    }
+    expect(heard).toEqual(['a false']);
   });
 });

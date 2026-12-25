@@ -50,6 +50,10 @@ PROFILE_FACING_EXCEPTIONS = {
 # (the four marked "split literal" were always there: their SQL is split over
 # adjacent string literals, which the token reader saw one piece at a time)
 BACKGROUND_BASELINE = {
+    # an act a cut had made two of (#2974) takes the shared flag of the half
+    # that was followed, and a half somebody follows stays: the shared flag and
+    # every profile's rule are both read for that. rules are merged beside it
+    "core/library2/artist_identity_repair.py": 2,
     "core/library2/artist_rollup.py": 2,
     # artwork precache: covers of what the shared library owns or wants (split literal)
     "core/library2/artwork.py": 1,
@@ -59,6 +63,9 @@ BACKGROUND_BASELINE = {
     # +1: the shared library's re-expansion follows the shared artist row;
     # members' new releases come from their own watchlist scan (split literal)
     "core/library2/discography.py": 5,
+    # an artist only a stranger's list named (#2974) stays when somebody follows
+    # them: the shared flag and every profile's rule are both read for that
+    "core/library2/hand_back.py": 1,
     "core/library2/importer.py": 3,
     "core/library2/maintenance_subjects.py": 5,
     "core/library2/mb_reconcile.py": 1,

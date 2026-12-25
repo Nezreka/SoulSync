@@ -12,24 +12,29 @@ on:
   workflow_dispatch:
 
 jobs:
-  nightly:
+  # the dev commit this run is about. the tests and the image both use this one,
+  # so the image is exactly what was tested, also when dev has moved on by then
+  commit:
     if: github.repository == 'Nezreka/SoulSync'
     runs-on: ubuntu-latest
-    # Skip scheduled runs if dev branch has no new commits in the last 24h
-    # (pushes and manual triggers always run)
     permissions:
       contents: read
-      packages: write
+    outputs:
+      sha: ${{ steps.head.outputs.sha }}
+      skip: ${{ steps.recent.outputs.skip }}
 
     steps:
       - name: Checkout dev branch
         uses: actions/checkout@v6
         with:
-          ref: dev
+          ref: ${{ github.event_name == 'push' && github.sha || 'dev' }}
 
-      - name: Set lowercase owner
-        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - name: Note the commit
+        id: head
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      # Skip scheduled runs if dev branch has no new commits in the last 24h
+      # (pushes and manual triggers always run)
       - name: Check for recent commits (scheduled only)
         if: github.event_name == 'schedule'
         id: recent
@@ -44,40 +49,37 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Set up Python
-        if: steps.recent.outputs.skip != 'true'
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements-dev.txt
+  python:
+    needs: commit
+    if: needs.commit.outputs.skip != 'true'
+    uses: ./.github/workflows/python-tests.yml
+    with:
+      ref: ${{ needs.commit.outputs.sha }}
 
-      - name: Install ffmpeg
-        # the tagging, conversion and repair tests skip without it
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - name: Install dependencies and run tests
-        if: steps.recent.outputs.skip != 'true'
-        env:
-          PYTHONPATH: ${{ github.workspace }}
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt
-          # the tagging tests build their audio with ffmpeg; without it they skip
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-          python -m ruff check --output-format=github .
-          python -m compileall api core database services scripts web_server.py wsgi.py beatport_unified_scraper.py
-          ./scripts/run_tests_chunked.sh
+  # only after every test passed
+  image:
+    needs: [commit, python]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.commit.outputs.sha }}
+
+      - name: Set lowercase owner
+        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
 
       - name: Set up QEMU
-        if: steps.recent.outputs.skip != 'true'
         uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
-        if: steps.recent.outputs.skip != 'true'
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
-        if: steps.recent.outputs.skip != 'true'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -85,14 +87,14 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Generate build tag
-        if: steps.recent.outputs.skip != 'true'
         id: tag
+        env:
+          SHA: ${{ needs.commit.outputs.sha }}
         run: |
           echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHA::7}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push to GHCR
-        if: steps.recent.outputs.skip != 'true'
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -100,9 +102,10 @@ jobs:
           push: true
           pull: true
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # the image is what counts: a cache github couldn't save makes the next build slower, not this one wrong
+          cache-to: type=gha,mode=max,ignore-error=true
           build-args: |
-            COMMIT_SHA=${{ github.sha }}
+            COMMIT_SHA=${{ needs.commit.outputs.sha }}
           tags: |
             ghcr.io/${{ env.OWNER }}/soulsync:dev
             ghcr.io/${{ env.OWNER }}/soulsync:dev-${{ steps.tag.outputs.date }}-${{ steps.tag.outputs.short_sha }}

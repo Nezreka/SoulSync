@@ -217,7 +217,6 @@ describe('the video tools tab', () => {
       'video-server-scan-card',
       'video-overlay-studio-card',
       'video-collection-studio-card',
-      'video-backups-card',
       'video-rename-card',
       // admins: Leaving Soon (#2503)
       'video-leaving-soon-card',
@@ -309,30 +308,6 @@ describe('the video tools tab', () => {
         true,
       ),
     );
-  });
-
-  it('stages a restore only after the confirm', async () => {
-    routes({
-      '/api/video/backups/restore': { success: true },
-      '/api/video/backups': {
-        success: true,
-        pending_restore: false,
-        backups: [{ name: 'v1.db', created_at: '2026-10-26T03:00:00', size_bytes: 2_500_000 }],
-      },
-    });
-    confirmSpy.mockResolvedValueOnce(false);
-    render(<ToolsPage media="video" />);
-    await flush();
-    await flush();
-    fireEvent.click(screen.getByText('Restore'));
-    await flush();
-    expect(urls().some((url) => url.includes('/api/video/backups/restore'))).toBe(false);
-    fireEvent.click(screen.getByText('Restore'));
-    await flush();
-    const call = fetchMock.mock.calls.find(([url]) =>
-      String(url).includes('/api/video/backups/restore'),
-    );
-    expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({ name: 'v1.db' });
   });
 });
 

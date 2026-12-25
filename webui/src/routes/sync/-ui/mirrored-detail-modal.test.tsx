@@ -5,7 +5,7 @@
  * -sync.mirrored.test.ts.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { descriptionLink, MirroredDetailModal, placeCoverMenu } from './mirrored-detail-modal';
@@ -74,6 +74,23 @@ describe('MirroredDetailModal', () => {
   it('#1613: no note when nothing was skipped', () => {
     renderModal({ name: 'Whole', source: 'tidal', source_skipped: null, tracks: [] });
     expect(document.querySelector('.mm-skipped-note')).toBeNull();
+  });
+
+  it("says when its service won't hand it over, with a refresh right there", () => {
+    const onRefreshFromSource = vi.fn();
+    renderModal(
+      {
+        name: 'Gone',
+        source: 'youtube',
+        tracks: [],
+        source_problem: { kind: 'gone', text: 'Deleted on YouTube', detail: 'Your songs stay.' },
+      },
+      { onRefreshFromSource },
+    );
+    const note = screen.getByRole('note');
+    expect(note).toHaveTextContent('Deleted on YouTube');
+    fireEvent.click(within(note).getByRole('button', { name: 'Refresh' }));
+    expect(onRefreshFromSource).toHaveBeenCalledTimes(1);
   });
 
   it('shows the empty line rather than an empty list (1145)', () => {

@@ -189,6 +189,7 @@ export function ExpandedAlbumHeader({
       {confirmingDelete ? (
         <SmartDeleteDialog
           copy={ALBUM_DELETE_COPY}
+          what={{ album_ids: [Number(album.id)] }}
           onChoose={(choice) => void performDelete(choice as DeleteAlbumChoice)}
           onClose={() => setConfirmingDelete(false)}
         />

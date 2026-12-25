@@ -171,6 +171,41 @@ def current_rules() -> ProfileRules:
     return rules
 
 
+def rules_of(profile_id: int, db: Any = None) -> ProfileRules:
+    """a profile's music rules with no request to read them from: a list made
+    for it in the background holds what it may see, and nothing else. a
+    profile that can't be read gets nothing"""
+    from core import permissions as P
+    from core.library_scope import library_scope_for_profile
+    from core.permission_store import context_for
+    if db is None:
+        from database.music_database import get_database
+        db = get_database()
+    pid = int(profile_id)
+    try:
+        ctx = context_for(db, pid)
+        if ctx.get("is_admin"):
+            return ProfileRules(profile_id=pid, is_admin=True)
+        return ProfileRules(profile_id=pid, music_allowed=P.can(ctx, "music.access"),
+                            hide_explicit=P.can(ctx, "music.hide_explicit"),
+                            music_scope=library_scope_for_profile(pid))
+    except Exception:  # noqa: BLE001 - fail closed
+        logger.exception("profile_visibility: could not read the rules of profile %s", pid)
+        return ProfileRules(profile_id=pid, music_allowed=False, hide_explicit=True)
+
+
+def checker_for(conn: Any, profile_id: int, db: Any):
+    """for a list made in the background: which of these songs may the profile
+    see? None when that's all of them"""
+    from core.library2.sql_util import ANY_OWNER, separated
+    rules = rules_of(profile_id, db)
+    if not rules.music_allowed:
+        return lambda ids: set()
+    if not rules.hide_explicit and (rules.music_scope is None or separated(rules.music_scope) is ANY_OWNER):
+        return None
+    return lambda ids: visible_ids("track", ids, rules=rules, music_conn=conn)
+
+
 def _as_ints(ids: Iterable[Any]) -> List[int]:
     out: List[int] = []
     seen: Set[int] = set()

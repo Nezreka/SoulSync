@@ -857,7 +857,7 @@ def repair_bulk_fix_stop():
 
 _moves_lock = threading.Lock()
 _moves_state = {'status': 'idle', 'action': None, 'checked': 0, 'total': 0,
-                'result': None, 'error': None, 'stop': False}
+                'waiting': None, 'result': None, 'error': None, 'stop': False}
 
 
 def _moves_public():
@@ -870,11 +870,15 @@ def _moves_start(action, work):
         if _moves_state['status'] == 'running':
             return jsonify({'success': False, 'error': 'A move job is already running'}), 409
         _moves_state.update(status='running', action=action, checked=0, total=0,
-                            result=None, error=None, stop=False)
+                            waiting=None, result=None, error=None, stop=False)
 
     def progress(done, total):
         with _moves_lock:
-            _moves_state['checked'], _moves_state['total'] = int(done), int(total)
+            _moves_state.update(checked=int(done), total=int(total), waiting=None)
+
+    def say(words):
+        with _moves_lock:
+            _moves_state['waiting'] = words
 
     def should_stop():
         with _moves_lock:
@@ -882,7 +886,7 @@ def _moves_start(action, work):
 
     def run():
         try:
-            result = work(progress, should_stop)
+            result = work(progress, should_stop, say)
             with _moves_lock:
                 _moves_state.update(status='done', result=result)
         except Exception as exc:  # noqa: BLE001 - shown where it was asked
@@ -944,9 +948,9 @@ def repair_path_moves_undo(batch_id):
     if batch_id not in {b['batch_id'] for b in list_batches(db, limit=500)}:
         return jsonify({'success': False, 'error': 'No such batch'}), 404
     worker = _repair_worker()
-    return _moves_start('undo', lambda progress, _stop: undo_batch(
+    return _moves_start('undo', lambda progress, _stop, say: undo_batch(
         db, batch_id, config_manager=getattr(worker, '_config_manager', None),
-        progress=progress))
+        progress=progress, say=say))
 
 
 @bp.route('/api/repair/path-moves/past', methods=['GET'])
@@ -980,9 +984,9 @@ def repair_path_moves_restore():
                               or not all(isinstance(r, str) and r for r in roots)):
         return jsonify({'success': False, 'error': 'from_roots must be a list of folders'}), 400
     worker = _repair_worker()
-    return _moves_start('restore', lambda progress, stop: restore_past_moves(
+    return _moves_start('restore', lambda progress, stop, say: restore_past_moves(
         db, getattr(worker, '_config_manager', None), from_roots=roots,
-        progress=progress, should_stop=stop))
+        progress=progress, should_stop=stop, say=say))
 
 
 @bp.route('/api/repair/findings/bulk', methods=['POST'])

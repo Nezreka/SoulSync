@@ -17,6 +17,7 @@ from tests.games.test_games_profiles_and_onboarding import _make_games_app
 
 
 def _session(lib, game_id: int, sid: str, host: int, driver: int | None = None) -> None:
+    assert lib.sessions  # this server's own: one from before it started is over
     with lib.db.connect() as conn:
         conn.execute(
             "INSERT INTO game_sessions (id, game_id, system_code, core_id, core_version_hash, "
@@ -56,6 +57,15 @@ def test_someone_elses_session_cannot_be_ended_or_parked(tmp_path, monkeypatch):
     who["profile"] = 7
     assert client.post("/api/games/sessions/s-host7/end", json={}).status_code == 200
     assert lib.sessions.get_session("s-host7")["state"] == "ended"
+
+
+def test_a_player_who_left_early_says_so(tmp_path, monkeypatch):
+    client, lib, games, _who = _app(tmp_path, monkeypatch)
+    _session(lib, games["Kirby Super Star (USA)"], "s-slow", host=7)
+    lib.sessions._joined.add("s-slow")
+    park = lambda body: client.post("/api/games/sessions/s-slow/park", json=body).get_json()["session"]["state"]  # noqa: E731
+    assert park({"left_early": True}) == "playing"
+    assert park({}) == "parked"
 
 
 def test_an_admin_can_end_anyones_session(tmp_path, monkeypatch):

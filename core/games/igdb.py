@@ -225,6 +225,22 @@ def _parse_age_rating(raw: dict) -> str | None:
     return esrb or pegi
 
 
+def _words(title: str) -> tuple[str, ...]:
+    """A title's words with its punctuation gone: the catalog files
+    ``Final Fantasy X + X-2 - HD Remaster`` where IGDB has
+    ``Final Fantasy X/X-2 HD Remaster``, the same words in the same order."""
+    return tuple(re.findall(r"[a-z0-9]+", title.casefold().replace("&", " and ")))
+
+
+def _without_a_middle_part(title: str) -> set[tuple[str, ...]]:
+    """The title's words with one inner `` - `` part left out, first and last
+    kept: ``Final Fantasy XI - Online - Ultimate Collection`` is IGDB's
+    ``Final Fantasy XI: Ultimate Collection``. Only ever trusted on the
+    game's own platform."""
+    parts = [p for p in title.split(" - ") if p.strip()]
+    return {_words(" ".join(parts[:i] + parts[i + 1:])) for i in range(1, len(parts) - 1)}
+
+
 def _slugify(title: str) -> str:
     """IGDB's slug shape for a title: lowercase, runs of non-alnum → '-'."""
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
@@ -520,6 +536,20 @@ def _scope_to_platform(candidate: dict, platform_id: int | None) -> dict:
     return candidate
 
 
+def plain_error(error: Exception) -> str:
+    """Why IGDB gave nothing, for a page: a person's words, never a request's address and traceback."""
+    if isinstance(error, AuthError):
+        return "IGDB refused the client ID or secret"
+    if isinstance(error, NetworkError):
+        return "IGDB couldn't be reached"
+    if isinstance(error, HttpError):
+        status = getattr(error, "status", None)
+        return f"IGDB answered with an error ({status})" if status else "IGDB answered with an error"
+    if isinstance(error, NotConfiguredError):
+        return "IGDB isn't set up"
+    return "IGDB didn't answer"
+
+
 class IGDBClient:
     """IGDB lookups over the user's Twitch app credentials."""
 
@@ -550,6 +580,12 @@ class IGDBClient:
     @property
     def enabled(self) -> bool:
         return bool(self.client_id and self.client_secret)
+
+    def check(self) -> None:
+        """one small request with the saved keys. raises what's wrong with them"""
+        if not self.enabled:
+            raise NotConfiguredError("IGDB credentials are not configured")
+        self._igdb_post(API_URL, "fields id; limit 1;")
 
     # ── transport ───────────────────────────────────────────────────────
     def _throttle(self) -> None:
@@ -776,6 +812,25 @@ class IGDBClient:
         for pool in pools:
             for candidate in pool:
                 if candidate["slug"] and candidate["slug"] == wanted_slug:
+                    return _scope_to_platform(candidate, platform_id)
+        # the same words with other punctuation, any platform
+        wanted_words = _words(title)
+        for pool in pools:
+            for candidate in pool:
+                if any(_words(name) == wanted_words for name in
+                       [candidate["name"] or "", *candidate["_alternative_names"]]):
+                    return _scope_to_platform(candidate, platform_id)
+        # an inner part the catalog adds (`` - Online - ``): on the platform
+        # only, and searched by the head when the whole name finds nothing
+        shorter = _without_a_middle_part(title)
+        if shorter and platform_id is not None:
+            pool = [c for c in candidates if platform_id in c["platforms"]]
+            if not pool:
+                head = title.split(" - ", 1)[0]
+                pool = [c for c in self.search_games(head) if platform_id in c["platforms"]]
+            for candidate in pool:
+                if any(_words(name) in shorter for name in
+                       [candidate["name"] or "", *candidate["_alternative_names"]]):
                     return _scope_to_platform(candidate, platform_id)
         logger.debug("IGDB: no exact/slug match for %r among %d candidates",
                      title, len(candidates))

@@ -15,6 +15,8 @@
 import { QueryClient, QueryClientContext, QueryClientProvider } from '@tanstack/react-query';
 import { useCallback, useContext, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { MixAction } from '../../discover/-discover.mixes';
 
 import { fetchFlow } from '../../discover/-discover.api';
@@ -37,6 +39,7 @@ function getFallbackClient() {
 }
 
 function ListenBandInner() {
+  const { t } = useTranslation();
   const mixes = useDiscoverMixes();
   const tiles = useMemo(
     () => quickTiles(mixes.mixes, mixes.moodMixes, new Date().getHours()),
@@ -60,12 +63,22 @@ function ListenBandInner() {
         const tracks = res.tracks ?? [];
         if (!intent.isCurrent()) return;
         if (!tracks.length) {
-          window.showToast?.('Flow needs some listening history first', 'info');
+          window.showToast?.(
+            i18nT('dashboard.listen.flowNeedsHistory', {
+              defaultValue: 'Flow needs some listening history first',
+            }),
+            'info',
+          );
           return;
         }
         return playMixNow(tracks, 'Flow', intent);
       })
-      .catch(() => window.showToast?.("Couldn't start Flow. Try again.", 'error'))
+      .catch(() =>
+        window.showToast?.(
+          i18nT('dashboard.listen.flowFailed', { defaultValue: "Couldn't start Flow. Try again." }),
+          'error',
+        ),
+      )
       .finally(() => setFlowBusy(false));
   }, [flowBusy]);
 
@@ -86,12 +99,20 @@ function ListenBandInner() {
           }
           if (!intent.isCurrent()) return;
           if (!tracks?.length) {
-            window.showToast?.('Could not load tracks for that mix', 'error');
+            window.showToast?.(
+              i18nT('dashboard.listen.mixEmpty', {
+                defaultValue: 'Could not load tracks for that mix',
+              }),
+              'error',
+            );
             return;
           }
           await playMixNow(tracks, mix.title, intent);
         } catch {
-          window.showToast?.('Failed to play mix', 'error');
+          window.showToast?.(
+            i18nT('dashboard.listen.mixFailed', { defaultValue: 'Failed to play mix' }),
+            'error',
+          );
         } finally {
           if (pendingPlay.current === key) {
             pendingPlay.current = null;
@@ -109,7 +130,12 @@ function ListenBandInner() {
       const rows = modal.tracks ?? [];
       const track = rows[index];
       if (!track) {
-        window.showToast?.('That track is no longer in this mix', 'error');
+        window.showToast?.(
+          i18nT('dashboard.listen.trackGone', {
+            defaultValue: 'That track is no longer in this mix',
+          }),
+          'error',
+        );
         return;
       }
       const intent = beginPlayIntent();
@@ -166,10 +192,15 @@ function ListenBandInner() {
                   <i />
                   <i />
                 </span>
-                On air — your collection
+                {t('dashboard.listen.kicker', { defaultValue: 'On air — your collection' })}
               </span>
-              <strong>Library Radio</strong>
-              <span>Endless shuffle through your own collection — one click, infinite queue.</span>
+              <strong>{t('dashboard.listen.title', { defaultValue: 'Library Radio' })}</strong>
+              <span>
+                {t('dashboard.listen.sub', {
+                  defaultValue:
+                    'Endless shuffle through your own collection — one click, infinite queue.',
+                })}
+              </span>
             </span>
             <span className="listen-hero-play" aria-hidden="true">
               ▶

@@ -235,6 +235,8 @@ def _alias_aware_artist_sim(expected_artist: str, actual_artist: str,
         expected_artist, actual_artist, aliases=None,
         threshold=ARTIST_MATCH_THRESHOLD, similarity=similarity,
     )
+    if not matched and _same_name_in_one_script(expected_artist, actual_artist):
+        return 1.0
     if matched or aliases is None:
         return direct
     resolved = aliases() if callable(aliases) else aliases
@@ -259,6 +261,40 @@ def _alias_aware_artist_sim(expected_artist: str, actual_artist: str,
     if score < CLEAR_MISMATCH_THRESHOLD:
         score = max(score, _partial_credit_floor(expected_artist, actual_artist, resolved))
     return score
+
+
+def _name_in_both_scripts(name: str) -> tuple:
+    """``("二口魔菜", "Futakuchi Mana")`` for "二口魔菜 Futakuchi Mana", else ().
+
+    Only a name that is one run of each script: a credit that joins two acts
+    ("初音ミク & Kagamine Rin") or a word that mixes both is not one."""
+    words = str(name or "").split()
+    native = []
+    for word in words:
+        letters = [c for c in word if c.isalpha()]
+        latin = [c for c in letters if ord(c) < 0x250]
+        if not letters or (latin and len(latin) != len(letters)) or word.casefold().strip(".") in _CREDIT_WORDS:
+            return ()
+        native.append(not latin)
+    turns = [i for i in range(1, len(words)) if native[i] != native[i - 1]]
+    if len(turns) != 1:
+        return ()
+    return " ".join(words[:turns[0]]), " ".join(words[turns[0]:])
+
+
+_CREDIT_WORDS = frozenset({"feat", "ft", "featuring", "with", "and", "vs", "x", "cv", "presents", "dj", "mc"})
+
+
+def _same_name_in_one_script(a: str, b: str) -> bool:
+    """Whether one side writes the artist in both scripts and the other in one
+    of them: the source says "二口魔菜 Futakuchi Mana", MusicBrainz "二口魔菜"
+    (#2956). The half has to be the other name, letter for letter."""
+    halves_a, halves_b = _name_in_both_scripts(a), _name_in_both_scripts(b)
+    if not halves_a and not halves_b:
+        return False
+    names_a = {normalize(n) for n in (halves_a or (a,))} - {""}
+    names_b = {normalize(n) for n in (halves_b or (b,))} - {""}
+    return any(len(name) > 1 for name in names_a & names_b)
 
 
 def _partial_credit_floor(expected_artist: str, actual_artist: str, aliases) -> float:

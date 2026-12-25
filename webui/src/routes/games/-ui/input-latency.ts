@@ -114,3 +114,35 @@ export function intervalBufferMs(
   const d = (cur.jitterBufferDelay ?? 0) - (prev.jitterBufferDelay ?? 0);
   return Math.round((d / n) * 10000) / 10;
 }
+
+/**
+ * Rolling median of frame arrival -> displayed time (ms), computed from
+ * `requestVideoFrameCallback`'s `expectedDisplayTime - receiveTime`.
+ */
+export class FrameDisplayLatencyMeter {
+  private samples: number[] = [];
+  private readonly size: number;
+
+  constructor(size = 60) {
+    this.size = size;
+  }
+
+  noteFrame(receiveTimeMs: number | undefined, expectedDisplayTimeMs: number | undefined): void {
+    if (receiveTimeMs === undefined || expectedDisplayTimeMs === undefined) return;
+    const ms = expectedDisplayTimeMs - receiveTimeMs;
+    if (!Number.isFinite(ms) || ms < 0 || ms >= 1000) return;
+    this.samples.push(ms);
+    if (this.samples.length > this.size) this.samples.shift();
+  }
+
+  get count(): number {
+    return this.samples.length;
+  }
+
+  medianMs(): number | null {
+    if (!this.samples.length) return null;
+    const sorted = [...this.samples].sort((a, b) => a - b);
+    const v = sorted[Math.floor(sorted.length / 2)];
+    return Math.round(v * 10) / 10;
+  }
+}

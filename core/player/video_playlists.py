@@ -387,7 +387,17 @@ def resolve_up_next(vdb: Any, item_type: str, item_id: int, *, limit: int = 20) 
             ids = [int(m["id"]) for m in ordered_movies]
             if int(item_id) not in ids:
                 return {"reason": "none", "items": []}
-            after = ordered_movies[ids.index(int(item_id)) + 1 : ids.index(int(item_id)) + 1 + cap]
+            # another copy of this movie (a 4k one in its own library), or of one
+            # already in line, is not what plays next
+            def same(m):
+                return (str(m["title"] or "").strip().casefold(), m["year"])
+            here = ids.index(int(item_id))
+            seen, after = {same(m) for m in ordered_movies[: here + 1]}, []
+            for m in ordered_movies[here + 1 :]:
+                if same(m) not in seen:
+                    seen.add(same(m))
+                    after.append(m)
+            after = after[:cap]
             items = [
                 {
                     "item_type": "movie",

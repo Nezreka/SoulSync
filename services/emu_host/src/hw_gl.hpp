@@ -174,6 +174,35 @@ public:
         return true;
     }
 
+    // True if the scaled blit texture will be (re)allocated for out_w x out_h.
+    // Callers with registered GPU interop (CUDA/GL) must unregister before realloc.
+    bool will_resize_scaler(unsigned out_w, unsigned out_h) const {
+        return !scale_fbo_ || !scale_tex_ || out_w != scale_w_ || out_h != scale_h_;
+    }
+
+    // GPU-only scale + vertical flip into scale_tex_ (GL_RGBA8, top-down) with
+    // zero CPU readback. Returns the GL_TEXTURE_2D handle for CUDA/GL interop.
+    bool blit_to_scale_texture(unsigned w, unsigned h, unsigned out_w, unsigned out_h, GLuint *out_tex) {
+        if (!fbo_ || w == 0 || h == 0 || out_w == 0 || out_h == 0 || !gl_.BlitFramebuffer || !out_tex) {
+            return false;
+        }
+        w = std::min(w, fb_w_);
+        h = std::min(h, fb_h_);
+        if (!ensure_scaler(out_w, out_h)) return false;
+        GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+        if (scissor) glDisable(GL_SCISSOR_TEST);
+        gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, fbo_);
+        gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, scale_fbo_);
+        GLint y0 = hw_.bottom_left_origin ? static_cast<GLint>(out_h) : 0;
+        GLint y1 = hw_.bottom_left_origin ? 0 : static_cast<GLint>(out_h);
+        gl_.BlitFramebuffer(0, 0, static_cast<GLint>(w), static_cast<GLint>(h), 0, y0,
+                            static_cast<GLint>(out_w), y1, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        gl_.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        *out_tex = scale_tex_;
+        return true;
+    }
+
     // the stream-sized framebuffer the GPU scales each frame into
     bool ensure_scaler(unsigned w, unsigned h) {
         if (scale_fbo_ && w == scale_w_ && h == scale_h_) return true;
@@ -252,6 +281,16 @@ public:
 #endif
     }
 
+    // Windows tells every window what goes on (a setting that changed), and
+    // some programs wait for each answer: with a 3D game running they waited
+    // for this one, for as long as it ran
+    void answer_windows() {
+#if defined(_WIN32)
+        MSG msg;
+        while (wnd_ && PeekMessageW(&msg, wnd_, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+#endif
+    }
+
 private:
     bool have_context() const {
 #if defined(_WIN32)
@@ -278,11 +317,16 @@ private:
     }
 
 #if defined(_WIN32)
+    // the game ends when the server says so, not with a window nobody sees
+    static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+        return msg == WM_CLOSE ? 0 : DefWindowProcW(w, msg, wp, lp);
+    }
+
     bool create_context() {
         HINSTANCE inst = GetModuleHandleW(nullptr);
         WNDCLASSW wc{};
         wc.style = CS_OWNDC;
-        wc.lpfnWndProc = DefWindowProcW;
+        wc.lpfnWndProc = window_proc;
         wc.hInstance = inst;
         wc.lpszClassName = L"SoulSyncEmuHostGL";
         RegisterClassW(&wc);  // already registered is fine
@@ -491,6 +535,8 @@ public:
     const std::string &renderer() const { return error_; }
     const struct retro_hw_render_callback &callback() const { return hw_; }
     bool read_frame(unsigned, unsigned, const uint8_t **, ptrdiff_t *, unsigned = 0, unsigned = 0) { return false; }
+    bool will_resize_scaler(unsigned, unsigned) const { return false; }
+    bool blit_to_scale_texture(unsigned, unsigned, unsigned, unsigned, unsigned *) { return false; }
     static retro_proc_address_t proc(const char *) { return nullptr; }
     void make_current() {}
     void destroy() {}

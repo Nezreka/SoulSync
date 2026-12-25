@@ -1,0 +1,36 @@
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 6px 0 2px;
+  font-size: 14px;
+}
+.line p {
+  margin: 0;
+  color: var(--text-1);
+}
+.state,
+.problem {
+  margin-left: 10px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+.problem {
+  color: var(--danger-light);
+}
+.line button {
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a12);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.line button:hover {
+  background: var(--elev-a20);
+}

@@ -110,6 +110,10 @@ def client(monkeypatch):
     monkeypatch.setattr(P, "resolve", lambda t, i, part=None: sources[i])
     monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
     monkeypatch.setattr(T, "encoder", lambda ff: ("libx264", "CPU", [], ""))
+    # what the machine's own ffmpeg can do isn't the badges' business: a ci box
+    # whose probe came back empty lost the "SDR"
+    monkeypatch.setattr(T, "has_filter", lambda ff, name: True)
+    monkeypatch.setattr(T, "can_tonemap_dv5", lambda ff: True)
     monkeypatch.setattr(AQ, "policy", lambda: "ask")
     app = Flask(__name__)
 

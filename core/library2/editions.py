@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import unicodedata
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -441,6 +441,49 @@ def sync_default_edition(cursor: Any, album_id: int) -> bool:
     return True
 
 
+def _slot_facts(cursor: Any, edition_ids: List[int]) -> Dict[int, tuple]:
+    """edition id -> (its release tracks, how many are numbered, the highest disc)"""
+    return {row[0]: (row[1], row[2], row[3]) for row in cursor.execute(
+        "SELECT release_edition_id, COUNT(*), COUNT(track_number),"
+        " MAX(CASE WHEN track_number IS NOT NULL THEN COALESCE(disc_number,1) END)"
+        f" FROM lib2_release_tracks WHERE release_edition_id IN ({','.join(map(str, edition_ids))})"
+        " GROUP BY release_edition_id").fetchall()}
+
+
+def _editions_with_facts(cursor: Any, scope: str, page: int) -> Iterator[tuple]:
+    """(edition, its album, whether a position can be filled, its slot facts)
+    for every default edition in ``scope``, read a page at a time.
+
+    The pass runs every hour. It took the whole list in one statement (138 s on
+    a big library behind a slow disk, holding its snapshot all that time) and
+    then asked three more per edition (#2649)."""
+    after, page = 0, max(1, int(page))
+    editions: list = [None] * page
+    while len(editions) == page:
+        editions = cursor.execute(
+            "SELECT e.id, e.release_group_id, e.track_count, e.disc_count, e.spotify_id, e.musicbrainz_id"
+            f" FROM lib2_release_editions e WHERE e.is_default=1 AND e.id>? AND {scope}"
+            " ORDER BY e.id LIMIT ?", (after, page)).fetchall()
+        if not editions:
+            return
+        after = editions[-1]["id"]
+        ids = [e["id"] for e in editions]
+        marks = ",".join(map(str, ids))
+        albums = {row["id"]: row for row in cursor.execute(
+            f"SELECT {_EDITION_ALBUM_COLUMNS} FROM lib2_albums"
+            f" WHERE id IN ({','.join(str(e['release_group_id']) for e in editions)})").fetchall()}
+        fill = {row[0] for row in cursor.execute(
+            f"""SELECT DISTINCT rt.release_edition_id FROM lib2_release_tracks rt
+                  JOIN lib2_release_editions e ON e.id=rt.release_edition_id
+                  JOIN lib2_tracks t ON t.id=rt.track_id AND t.album_id=e.release_group_id
+                 WHERE rt.release_edition_id IN ({marks})
+                   AND ((rt.track_number IS NULL AND t.track_number IS NOT NULL)
+                        OR (rt.disc_number IS NULL AND t.disc_number IS NOT NULL))""").fetchall()}
+        slots = _slot_facts(cursor, ids)
+        for edition in editions:
+            yield edition, albums.get(edition["release_group_id"]), edition["id"] in fill, slots.get(edition["id"])
+
+
 def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None, *,
                        commit: Any = None, should_stop: Any = None,
                        batch: int = 200) -> int:
@@ -472,25 +515,9 @@ def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None, *,
              " WHERE t.album_id=e.release_group_id)")
     changed = 0
     pending = False
-    for index, edition in enumerate(cursor.execute(
-            "SELECT e.id, e.release_group_id, e.track_count, e.disc_count, e.spotify_id, e.musicbrainz_id"
-            f" FROM lib2_release_editions e WHERE e.is_default=1 AND {scope}").fetchall()):
-        if index and index % batch == 0:
-            if pending and commit is not None:
-                commit()
-                pending = False
-            if should_stop is not None and should_stop():
-                break
-        album = cursor.execute(f"SELECT {_EDITION_ALBUM_COLUMNS} FROM lib2_albums WHERE id=?",
-                               (edition["release_group_id"],)).fetchone()
+    for index, (edition, album, fill, slot_facts) in enumerate(_editions_with_facts(cursor, scope, batch)):
         # read first: an UPDATE that changes nothing still takes the write
         # lock, and the start-up sweep of 71k editions kept it 15s+ (Nov 1 2026)
-        needs_fill = cursor.execute(
-            """SELECT EXISTS (SELECT 1 FROM lib2_release_tracks rt JOIN lib2_tracks t ON t.id=rt.track_id
-                WHERE rt.release_edition_id=? AND t.album_id=?
-                  AND ((rt.track_number IS NULL AND t.track_number IS NOT NULL)
-                       OR (rt.disc_number IS NULL AND t.disc_number IS NOT NULL)))""",
-            (edition["id"], edition["release_group_id"])).fetchone()[0]
         filled = cursor.execute(
             """UPDATE lib2_release_tracks
                   SET track_number=COALESCE(track_number, (SELECT t.track_number FROM lib2_tracks t WHERE t.id=track_id)),
@@ -499,12 +526,11 @@ def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None, *,
                       SELECT t.id FROM lib2_tracks t WHERE t.album_id=?
                          AND ((lib2_release_tracks.track_number IS NULL AND t.track_number IS NOT NULL)
                               OR (lib2_release_tracks.disc_number IS NULL AND t.disc_number IS NOT NULL)))""",
-            (edition["id"], edition["release_group_id"])).rowcount if needs_fill else 0
+            (edition["id"], edition["release_group_id"])).rowcount if fill else 0
         count = _edition_track_count(album) or edition["track_count"]
-        slots, numbered, discs = cursor.execute(
-            "SELECT COUNT(*), COUNT(track_number),"
-            " MAX(CASE WHEN track_number IS NOT NULL THEN COALESCE(disc_number,1) END)"
-            " FROM lib2_release_tracks WHERE release_edition_id=?", (edition["id"],)).fetchone()
+        if filled:
+            slot_facts = _slot_facts(cursor, [edition["id"]]).get(edition["id"])
+        slots, numbered, discs = slot_facts or (0, 0, None)
         # an unnumbered extra row (an earlier single's copy) is no slot
         disc_count = discs if count and numbered and count in (slots, numbered) else edition["disc_count"]
         if (count, disc_count) != (edition["track_count"], edition["disc_count"]):
@@ -516,6 +542,13 @@ def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None, *,
         edition_changed = bool(filled or (count, disc_count) != (edition["track_count"], edition["disc_count"]))
         changed += edition_changed
         pending = pending or edition_changed
+        # a page done: saved before the next one is read
+        if (index + 1) % batch == 0:
+            if pending and commit is not None:
+                commit()
+                pending = False
+            if should_stop is not None and should_stop():
+                break
     return changed
 
 
@@ -652,6 +685,47 @@ def _fill_missing_hard_id(cursor: Any, recording_id: int, column: str,
                                   AND o.{column} <> '' AND o.id<>?)""",
         (value, int(recording_id), value, int(recording_id)))
     return int(cursor.rowcount or 0)
+
+
+def follow_track_isrc(cursor: Any, track_id: int, old: Any) -> None:
+    """The track's isrc was ``old``, a stranger's (#2974): its recording has it
+    from there. A recording no other track vouches for takes the new one. The
+    track moves when a recording has the new one already, or when the old one
+    is right for others who share nothing else with it. Does not commit."""
+    cursor = cursor if hasattr(cursor, "lastrowid") else cursor.cursor()
+    if not _sqlite_object(cursor, "table", "lib2_release_tracks"):
+        return
+    track = cursor.execute("SELECT title, duration, isrc, musicbrainz_id, spotify_id FROM lib2_tracks WHERE id=?",
+                           (int(track_id),)).fetchone()
+    title, duration, isrc, musicbrainz_id, spotify_id = tuple(track)
+    for (recording_id,) in cursor.execute(
+            "SELECT DISTINCT rec.id FROM lib2_release_tracks rt JOIN lib2_recordings rec ON rec.id=rt.recording_id"
+            " WHERE rt.track_id=? AND rec.isrc=?", (int(track_id), old)).fetchall():
+        target = _find_recording_by_hard_ids(cursor, isrc, None, None)
+        others = [tuple(row) for row in cursor.execute(
+            "SELECT t.musicbrainz_id, t.spotify_id FROM lib2_release_tracks rt JOIN lib2_tracks t ON t.id=rt.track_id"
+            " WHERE rt.recording_id=? AND t.id<>? AND t.isrc=?", (recording_id, int(track_id), old))]
+        if any(musicbrainz_id and other[0] == musicbrainz_id or spotify_id and other[1] == spotify_id
+               for other in others):
+            continue  # one recording with two isrcs
+        if target is None and not others:
+            cursor.execute("UPDATE lib2_recordings SET isrc=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                           (isrc or None, recording_id))
+            continue
+        # what it has of this track's goes along
+        cursor.execute(
+            "UPDATE lib2_recordings SET musicbrainz_id=NULLIF(musicbrainz_id, ?), spotify_id=NULLIF(spotify_id, ?)"
+            " WHERE id=?", (musicbrainz_id, spotify_id, recording_id))
+        if target is None:
+            cursor.execute("INSERT INTO lib2_recordings(title, duration, isrc) VALUES(?,?,?)",
+                           (title, duration, isrc or None))
+            target = int(cursor.lastrowid)
+        cursor.execute("UPDATE lib2_release_tracks SET recording_id=? WHERE recording_id=? AND track_id=?",
+                       (target, recording_id, int(track_id)))
+        cursor.execute("DELETE FROM lib2_recordings WHERE id=? AND NOT EXISTS"
+                       " (SELECT 1 FROM lib2_release_tracks WHERE recording_id=?)", (recording_id, recording_id))
+        for column, value in (("musicbrainz_id", musicbrainz_id), ("spotify_id", spotify_id)):
+            _fill_missing_hard_id(cursor, target, column, value)
 
 
 _IDENTITY_SELECT = """SELECT rt.id AS release_track_id, rt.recording_id, t.id AS track_id,

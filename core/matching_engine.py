@@ -15,9 +15,12 @@ from core.media_server.types import TrackInfo
 # from the new location.
 from core.download_plugins.types import TrackResult, AlbumResult
 # Pure text helpers, no cycle back here (core.text imports only core.text).
+from core.text.normalize import spell_out_umlauts
 from core.text.source_title import strip_artist_prefix
 from core.imports.context import is_placeholder_album
-from core.text.title_match import is_trailing_version_qualifier, numbers_conflict
+from core.matching.artist_aliases import symbol_name_in, symbol_names_match
+from core.matching.script_compat import has_strong_nonlatin
+from core.text.title_match import is_trailing_version_qualifier, numbers_conflict, strip_with_credits
 from core.text.track_prefix import strip_track_prefix
 
 
@@ -202,7 +205,7 @@ _DIFFERENT_VERSION_KEYWORDS = [
     'radio edit', 'radio version',  # Radio edits (different cut)
     'single edit',  # Single edits (different cut)
     'album edit',  # Album edits (different cut)
-    'instrumental', 'karaoke',  # Instrumental (different)
+    'instrumental', 'karaoke', 'off vocal',  # Instrumental (different)
     'extended', 'extended version',  # Extended (different length)
     'demo', 'rough cut',  # Demos (different recording)
 ]
@@ -274,6 +277,23 @@ class MusicMatchingEngine:
                     return True
         return False
 
+    # Two sides of a comparison are changed alike, so nothing is lost there. A
+    # search has only one side: these two are switched for its text (#2958).
+    _fold_chinese = True   # 葉 -> 叶, for a Traditional name filed as Simplified
+    _keep_in_words = ''    # characters kept inside a word: "M@GICAL", "A*wy"
+
+    def _search_writer(self, track):
+        """this engine, set to write search text for ``track``. Peers match
+        words as they are written, so "M@GICAL" isn't sent as "mgical", and a
+        Japanese song's kanji aren't sent in their Chinese form."""
+        import copy
+        writer = copy.copy(self)
+        names = [getattr(track, key, None) for key in ('name', 'album', 'album_name', 'album_title')]
+        names += list(getattr(track, 'artists', None) or [])
+        writer._fold_chinese = not any(isinstance(n, str) and _KANA_RE.search(n) for n in names)
+        writer._keep_in_words = '@*'
+        return writer
+
     def normalize_string(self, text: str) -> str:
         """
         Normalizes string by handling common stylizations, converting to ASCII,
@@ -320,7 +340,8 @@ class MusicMatchingEngine:
         if has_cjk:
             # CJK detected: fold Traditional -> Simplified Chinese (#2249) and keep CJK
             # characters intact while transliterating non-CJK spans around them (#2246).
-            text = _fold_traditional_chinese(text)
+            if self._fold_chinese:
+                text = _fold_traditional_chinese(text)
             text = re.sub(
                 r'[^\u2e80-\u9fff\u3040-\u30ff\uff00-\uffef\uac00-\ud7af]+',
                 lambda m: unidecode(m.group()),
@@ -352,6 +373,11 @@ class MusicMatchingEngine:
         # Include ':' so "T:T" becomes "T T" (matches "T_T" stored with underscores on Soulseek)
         text = re.sub(r'[._/\\&:\-]', ' ', text)
 
+        kept = re.escape(self._keep_in_words)
+        if kept:
+            # at the edge of a word it is a wildcard or a mention, not a letter
+            text = re.sub(rf'(?<!\w)[{kept}]+|[{kept}]+(?!\w)', ' ', text)
+
         # Keep alphanumeric characters, spaces, AND the '$' sign.
         # When CJK was detected upstream, also preserve CJK Unified
         # Ideographs / Hiragana / Katakana / Hangul / Halfwidth-Fullwidth
@@ -359,11 +385,11 @@ class MusicMatchingEngine:
         # comparable normalised form instead of an empty string.
         if has_cjk:
             text = re.sub(
-                r'[^a-z0-9\s$\u2e80-\u9fff\u3040-\u30ff\uff00-\uffef\uac00-\ud7af]',
+                rf'[^a-z0-9\s${kept}\u2e80-\u9fff\u3040-\u30ff\uff00-\uffef\uac00-\ud7af]',
                 '', text,
             )
         else:
-            text = re.sub(r'[^a-z0-9\s$]', '', text)
+            text = re.sub(rf'[^a-z0-9\s${kept}]', '', text)
         
         # Consolidate multiple spaces into one
         text = re.sub(r'\s+', ' ', text).strip()
@@ -371,16 +397,20 @@ class MusicMatchingEngine:
         return text
     
     def get_core_string(self, text: str) -> str:
-        """Returns a 'core' version of a string with only letters and numbers for a strict comparison."""
+        """Returns a 'core' version of a string with only letters and numbers for a strict comparison.
+
+        Letters of every script: normalize_string keeps Japanese, Chinese and
+        Korean as they are, and with only a-z0-9 kept "魔法少女A" and "別の歌A"
+        were both "a", two different songs matching at 0.99."""
         if not text:
             return ""
         # Use normalize_string first to get abbreviation expansion, then strip to core
-        normalized = self.normalize_string(text)
-        return re.sub(r'[^a-z0-9]', '', normalized)
+        normalized = self.normalize_string(unicodedata.normalize('NFC', text))
+        return re.sub(r'[\W_]+', '', normalized)
 
     def clean_title(self, title: str) -> str:
         """Cleans title by removing common extra info using regex for fuzzy matching."""
-        cleaned = title
+        cleaned = strip_with_credits(title)
         
         for pattern in self.title_patterns:
             cleaned = re.sub(pattern, '', cleaned, flags=re.IGNORECASE).strip()
@@ -640,10 +670,10 @@ class MusicMatchingEngine:
         candidate_duration_ms = candidate_duration_ms or 0
 
         # --- Artist Scoring ---
-        source_artists_cleaned = [self.clean_artist(a) for a in source_artists if a]
+        source_artists_cleaned = [(a, self.clean_artist(a)) for a in source_artists if a]
 
         best_artist_score = 0.0
-        for src_artist in source_artists_cleaned:
+        for raw_src_artist, src_artist in source_artists_cleaned:
             for raw_cand_artist in candidate_artists:
                 if not raw_cand_artist:
                     continue
@@ -660,6 +690,11 @@ class MusicMatchingEngine:
 
                 # Exact match against whole candidate artist string
                 if src_artist and (src_artist == cand_artist_cleaned or src_artist == cand_artist_normalized):
+                    best_artist_score = 1.0
+                    break
+
+                # "!!!" cleans to nothing: compare it as it is written
+                if symbol_names_match(raw_src_artist, raw_cand_artist):
                     best_artist_score = 1.0
                     break
 
@@ -1025,6 +1060,12 @@ class MusicMatchingEngine:
         Generate multiple search query variations for better matching.
         Returns queries in order of preference (cleaned titles first, then original).
         """
+        return self._search_writer(spotify_track)._build_download_queries(spotify_track)
+
+    _GUEST_CREDIT = re.compile(
+        r'\s*[\(\[]\s*(?:feat|ft|featuring)\b[^\)\]]*[\)\]]|\s+(?:feat|ft)\.\s.*$', re.IGNORECASE)
+
+    def _build_download_queries(self, spotify_track: SpotifyTrack) -> List[str]:
         # an apostrophe is sent as a space. every query here is built from
         # normalised text, and normalising DELETES apostrophes: "Don't Stop
         # Believin'" was searched as "dont stop believin". measured against
@@ -1074,10 +1115,18 @@ class MusicMatchingEngine:
                     queries.append(raw_short)
 
             # #2249: Traditional -> Simplified Chinese query variant
+            own_title = raw_short or effective_raw_title
             simp_artist = _fold_traditional_chinese(raw_artist)
-            simp_title = _fold_traditional_chinese(raw_short or effective_raw_title)
-            if simp_title != (raw_short or effective_raw_title) or simp_artist != raw_artist:
-                queries.append(f"{simp_artist} {simp_title}".strip())
+            simp_title = _fold_traditional_chinese(own_title)
+            if simp_title != own_title or simp_artist != raw_artist:
+                if self._fold_chinese:
+                    queries.append(f"{simp_artist} {simp_title}".strip())
+                else:
+                    # kana in the song: it is Japanese, no file has its names
+                    # in their Chinese form. the title by itself still goes
+                    # out, as it is written: it was the only query that found
+                    # 日本総大将, peers leave the singers out (#2971)
+                    simp_title = own_title
                 if len(simp_title) >= 2:
                     queries.append(simp_title)
 
@@ -1110,7 +1159,10 @@ class MusicMatchingEngine:
         if album_name and album_name.lower() not in ['single', 'ep', 'greatest hits']:
              # a spaced album ("モ　ミ　ア　ゲ") is one search word per
              # character: collapse it like the title (#2352, #2758)
-             album_clean = self.clean_album_name(_collapse_spaced_characters(album_name) or album_name)
+             album_text = _collapse_spaced_characters(album_name) or album_name
+             # a single named after its song carries the guest too, and
+             # "feat." was sent as the word "featured" (#2958)
+             album_clean = self.clean_album_name(self._GUEST_CREDIT.sub('', album_text).strip() or album_text)
              if album_clean:
                  # Standard query: Artist Album Title
                  queries.append(f"{artist} {album_clean} {self.clean_title(original_title)}".strip())
@@ -1194,6 +1246,13 @@ class MusicMatchingEngine:
             if original_track_clean not in [q.split(' ', 1)[1] for q in queries if ' ' in q]:
                 queries.append(f"{artist} {original_track_clean}".strip())
                 logger.debug(f"PRIORITY 3: Original query: '{artist} {original_track_clean}'")
+
+        # "\u00dcber den Wolken" is filed as "Ueber den Wolken" as often, and the
+        # queries above only say "uber"
+        as_written = (spotify_track.artists[0], original_title)
+        spelled_out = tuple(spell_out_umlauts(text) for text in as_written)
+        if spelled_out != as_written:
+            queries.append(f"{self.clean_artist(spelled_out[0])} {self.clean_title(spelled_out[1])}".strip())
 
         # PRIORITY 4: Clean title without artist (broadens results when artist name limits matches)
         if original_track_clean and original_track_clean not in [q.lower() for q in queries]:
@@ -1280,6 +1339,45 @@ class MusicMatchingEngine:
             return filename.split('||', 1)[1]
         return filename
 
+    # what people call the folder they share. "music" is near enough to "Muse"
+    # that every file in one had half an artist match
+    _SHARE_FOLDERS = frozenset({'music', 'musik', 'musica', 'musique', 'my music', 'audio', 'media', 'songs',
+                                'mp3', 'flac', 'lossless', 'shared', 'share', 'downloads', 'complete'})
+    _FOLDER_NOTES = re.compile(r'\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|【[^】]*】')
+
+    def _album_folder_named(self, album_name, filename) -> bool:
+        """is the file inside a folder of this album? "[2025.02.25] Legend-
+        Changer" and "Various Artists - [2025] [LZC-3029] - Legend-Changer" are
+        both the folder of "Legend-Changer". The file's own name doesn't count:
+        on a single it is the song's title."""
+        wanted = self.clean_album_name(album_name or '')
+        if not wanted:
+            return False
+        for folder in re.split(r'[/\\]', filename or '')[:-1]:
+            bare = self._FOLDER_NOTES.sub(' ', folder)
+            for part in (folder, bare, *re.split(r'\s+[-–—]\s+', bare)):
+                part = self.normalize_string(re.sub(r'^\s*(?:19|20)\d{2}(?:[.\-]\d{2}){0,2}(?=\s|$)', '', part))
+                if (part and not numbers_conflict(album_name, part)
+                        and SequenceMatcher(None, wanted, part).ratio() >= 0.85):
+                    return True
+        return False
+
+    def _artist_is_unreadable(self, track, album_name, filename) -> bool:
+        """does a missing artist say nothing about this file? Only for artists
+        all written in another script, and only in the album's own folder. When
+        the folders are in that script too, an album named after the song isn't
+        enough: a cover's single is called the same."""
+        artists = [a for a in (track.artists or []) if a]
+        if not artists or not all(has_strong_nonlatin(a) for a in artists):
+            return False
+        if not self._album_folder_named(album_name, filename):
+            return False
+        folders = ' '.join(re.split(r'[/\\]', filename or '')[:-1])
+        for name in (album_name, track.name):
+            folders = folders.replace(name or '', ' ')
+        return (not has_strong_nonlatin(folders)
+                or self.clean_album_name(album_name) != self.clean_title(track.name))
+
     @staticmethod
     def _candidate_song_text(candidate_text: str) -> str:
         """the song part of a result: no folders, extension, track number or
@@ -1298,6 +1396,8 @@ class MusicMatchingEngine:
         Uses full-string similarity matching (like Soularr) instead of substring matching
         to prevent false positives like "Girls" matching "Girls Girls Girls".
         """
+        if getattr(slskd_track, 'artist_unreadable', False):
+            slskd_track.artist_unreadable = False   # said again below, for this artist
         # Normalize the Spotify track info once for efficiency
         spotify_title_norm = self.normalize_string(spotify_track.name)
         spotify_artists_norm = [self.normalize_string(a) for a in spotify_track.artists]
@@ -1358,7 +1458,6 @@ class MusicMatchingEngine:
         # 2. Artist Score: Word-boundary matching for artists to prevent false positives
         # like "muse" matching "museum" or "art" matching "heart".
         # Falls back to similarity matching for misspellings/variations.
-        artist_score = 0.0
         best_artist_similarity = 0.0
 
         # Split original filename into segments for per-segment matching.
@@ -1379,6 +1478,11 @@ class MusicMatchingEngine:
         spotify_artists_norm = spotify_artists_norm + [
             r for r in (_romanize_kana_only(a) for a in spotify_track.artists) if r
         ]
+
+        # an artist that is only symbols ("!!!") normalises to nothing, so it is
+        # looked for in the segments as they are written
+        artist_score = 1.0 if any(symbol_name_in(a, seg) for a in spotify_track.artists
+                                  for seg in _artist_segments) else 0.0
 
         for artist in spotify_artists_norm:
             if not artist:
@@ -1401,7 +1505,7 @@ class MusicMatchingEngine:
                 # Comparing against the full filename dilutes the score because the artist
                 # name is a small fraction of "artist/album/track.flac".
                 for seg_norm in _artist_segments_norm:
-                    if not seg_norm:
+                    if not seg_norm or seg_norm in self._SHARE_FOLDERS:
                         continue
                     seg_ratio = SequenceMatcher(None, artist, seg_norm).ratio()
                     best_artist_similarity = max(best_artist_similarity, seg_ratio)
@@ -1472,6 +1576,20 @@ class MusicMatchingEngine:
                     album_bonus = max(album_bonus, self.album_field_match(
                         album_name, getattr(slskd_track, 'album', None)))
 
+        # A name in Japanese, Chinese, Korean... says nothing about a folder
+        # that spells it in Latin letters or files the song under its series
+        # ("Uma Musume/Legend-Changer/1-01 Legend-Changer.flac"): 0.19 is no
+        # score then, just two scripts compared. The album's own folder, the
+        # song's title in the file name and its length stand in for it, worth
+        # less than any copy that does name the artist. (#2958)
+        artist_unknown = (
+            not is_youtube and artist_score < 0.5 and has_word_boundary and duration_score == 1.0
+            and self._artist_is_unreadable(spotify_track, album_name, slskd_track.filename))
+        if artist_unknown:
+            artist_score = 0.5
+            # downloads/validation.py asks for the artist's name in the path too
+            slskd_track.artist_unreadable = True
+
         # 5. Special handling for short titles (high false positive risk)
         # Titles like "Run", "Love", "Girls", "Stay" need stricter artist matching.
         # Length alone is the risk signal — a short SUBSTRING is more likely to
@@ -1498,7 +1616,7 @@ class MusicMatchingEngine:
             _artist_in_song = any(
                 a and re.search(r'\b' + re.escape(a) + r'\b', _song_norm) for a in spotify_artists_norm)
             for seg_norm in _artist_segments_norm:
-                if seg_norm in _JUNK_ARTISTS and not _artist_in_song:
+                if seg_norm in _JUNK_ARTISTS and not _artist_in_song and not artist_unknown:
                     logger.debug(
                         f"Junk artist reject: '{spotify_track.name}' — path segment "
                         f"'{seg_norm}' in '{slskd_track.filename[:80]}'"
@@ -1716,7 +1834,11 @@ class MusicMatchingEngine:
                 'penalty': 0.12  # -12% penalty for acoustic
             },
             'instrumental': {
-                'patterns': [r'\binstrumental\b', r'\bkaraoke\b', r'\bminus one\b'],
+                # "(Off Vocal)", "(Inst.)", カラオケ, インストゥルメンタル, 伴奏: how
+                # Japanese and Chinese singles name the cut without the singer
+                'patterns': [r'\binstrumental\b', r'\bkaraoke\b', r'\bminus one\b',
+                             r'\boff[\s_-]*vocals?\b', r'[\(\[]\s*inst\b\.?[^\)\]]*[\)\]]',
+                             r'オフ・?ボーカル', r'カラオケ', r'インスト(?:ゥルメンタル|ルメンタル)?', r'伴奏'],
                 'penalty': 0.25  # -25% penalty for instrumentals (most different from original)
             },
             'clean': {
@@ -1910,6 +2032,9 @@ class MusicMatchingEngine:
                 r'[-–—]\s*instrumental\b',     # - Instrumental
                 r'\binstrumental\s+version\b', # Instrumental Version
             ]
+            if _wanted_version == 'instrumental':
+                # asked for by one of the other names: "Song (Off Vocal)"
+                instrumental_patterns.append(r'')
             has_instrumental_indicator = any(re.search(pattern, spotify_title_lower) for pattern in instrumental_patterns)
 
             if not has_instrumental_indicator:

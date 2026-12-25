@@ -111,7 +111,25 @@ Play needs the **game host**, the program that runs a game on your server and st
 - **Docker:** it's built into the image. Nothing to do.
 - **Windows (running SoulSync directly):** press **Install game host**. SoulSync downloads the build made for its own version, checks it, and puts it in place. After a SoulSync update it may say **Update ready**; press it again.
 - It uses your graphics card's video encoder when there is one (NVIDIA, AMD or Intel) and the processor otherwise.
+- **The picture follows your connection.** When it gets slower, the stream drops to a lower bitrate within a second or two, and climbs back when there's room again.
 - **3D systems** (PlayStation, N64, PlayStation 2, Dreamcast, GameCube, PSP) draw on your graphics card through OpenGL. On Windows that's the card's own driver. In Docker it needs the card passed to the container (the NVIDIA runtime, or \`/dev/dri\` for Intel and AMD).
+
+## Emulator versions and settings
+
+A new build of an emulator now and then breaks a game the one before played fine: black tracks, missing textures, a crash. So SoulSync keeps versions side by side, and an admin picks which game runs on which. Everyone who plays gets the choice.
+
+**One game on another version**
+
+1. In the emulator core list (**Emulation & BIOS**), open **Versions & settings** on the emulator.
+2. Pick **An older release** and press **Get it**, or **Use a file** for a core you have yourself.
+3. Open the game's page. Under **Per-Game Play Overrides**, pick the version in **Emulator version**.
+
+**Make default** moves every game that isn't held to a version of its own. **Update** gets today's build and makes it the default; the one before stays in the list to go back to. A version a game is held to can't be removed.
+
+**Settings.** The same window lists every setting the emulator has, for every game on it. **Show emulator settings for this game** on a game's page changes them for that one game, and wins over the emulator's. "Default" says what it is when you leave it alone. A setting the chosen version doesn't have is skipped, so a game always starts.
+
+> [!NOTE]
+> Save states and Instant Resume only load on the version that made them. Memory cards and battery saves work on all of them, so save inside the game before you switch.
 
 ## How a game looks
 
@@ -119,11 +137,45 @@ Play needs the **game host**, the program that runs a game on your server and st
 
 - **Stream quality:** 720p, 1080p (the default) or 1440p. The bandwidth follows: 8, 15 or 25 Mbps.
 - **Enhanced 3D graphics:** 3D games draw sharper than the console did, matched to the stream (a PS2 game at twice its resolution for 1080p), and PlayStation polygons stop wobbling. Off draws them at the console's own resolution.
+- **PC streaming picture:** the largest picture a gaming PC sends. Automatic matches the screen you play on, up to 4K at home and 1080p over the internet. Pick a smaller one for an older graphics card or slow Wi-Fi.
+- **PC streaming frame rate:** 60 a second, or up to 90 or 120 for a gaming PC on a fast screen. A screen that shows fewer gets fewer.
+- **HDR in PC and PS5 streaming:** on to begin with, for screens that show HDR and games that have it. Any other screen gets the normal picture.
+- **Surround sound from a PC:** 5.1 or 7.1 where you play through a receiver or a soundbar, stereo everywhere else.
 - **Console start-up intro:** the PlayStation logo or the PS2 towers play before the game, as on the real console. The first time a PS2 starts it asks for a language once, like a new console. Off goes straight to the game.
 
 A game waits at its first frame until you're watching, so nothing (the intro included) plays before your screen is ready.
 
+In the browser, **Fullscreen** puts the game on the whole screen. Move the mouse for **Pause**, **Save state**, **Stats** and **End game**; they go away by themselves, and the screen stays awake. A paused game says so and has **Resume** on it.
+
+Your keyboard plays as a controller. A game that came with a keyboard of its own (some Dreamcast ones) also shows **Type in the game**: turn it on and your keys type in the game. In the apps it's **Keyboard** in the in-game menu.
+
+In the app, a TV remote's **Back** opens the in-game menu. On a Shield a controller opens it too: hold its **Select** (View, Share or Create). A short press is the game's own Select. **Start** closes the menu again.
+
+If the connection drops, the game's last picture stays up while the player connects again by itself, for up to a minute and a half. A sign on the picture says when the connection is unsteady. If the same game is opened on another screen, this one stops and offers **Try again**.
+
+A game's own saves (memory cards, battery saves) are written to the server's disk while you play, a few seconds after the game writes them, not only when you end it. The Super Nintendo is the exception: its default emulator writes them when the game ends, so end the game before you switch the server off.
+
+Every profile has saves of its own. Each PlayStation and PlayStation 2 game has its own memory card too, so none fills up; a PS2 game you already played brings along what was on the old shared card. A sequel that looks for the first game's save needs the shared one: turn on **Shared Memory Cards** in the PS2 emulator's settings. GameCube, PSP, Sega CD, Dreamcast, PlayStation 3 and Xbox games keep their saves inside the console, all games together, as the real ones do, and the game's page says so. The Dreamcast's memory is shared by all profiles.
+
 While a game streams, the server's own background work (song analysis, intros and credits, preview thumbnails, loudness, the library's tag reads) waits until it ends, so the game keeps its CPU core and the graphics card. Enrichment keeps going. If the game still runs slow, that work stays off for 2 more minutes after. **Background work → Always** (System › Tasks) turns this off. On Windows the game host also runs a step above normal priority.
+
+## More than one player
+
+Turn on a second controller and press a button on it: it's player 2, on the same screen. The game takes as many as it has seats for, up to four, and each controller shakes for its own player. If a controller goes away its seat is free again. In a game for one, every controller plays along as player 1.
+
+- **In the browser**, a player's **×** in the co-op list hands their controller back to player 1. **Add a player here** lets it join again.
+- **In the app**, **Controllers** in the in-game menu switches between a player each and all player 1.
+- **On another screen**, a friend opens the game under **Watching now** and joins co-op from there. It works from the same profile too: when the kids share one, each TV or phone is a player of its own (Kids, Kids 2, Kids 3).
+- **Super Nintendo with three or four players:** the third controller plugs in a Multitap, for the games that know it.
+
+## Sticks and rumble
+
+- **PlayStation:** your controller is plugged in as a DualShock, so both sticks work and it shakes in games that do.
+- **Consoles without a stick** (NES, Super Nintendo, Genesis, Game Boy and so on): the left stick works as the d-pad too.
+- **A DualSense in Chrome or Edge on Windows:** the browser can't shake it by itself. Press **Connect DualSense for rumble** once and pick the controller. The button is there when a game first rumbles: above the picture, and in fullscreen with the controls that come when you move the mouse (in a PC game at the top edge). Or do it before you play: click the controller's name at the top of the Games page, then **Connect for rumble**. After that every game does it by itself. Over Bluetooth, other programs may not hear the controller afterwards until you turn it off and on again.
+- **A DualSense in the app:** on a Shield and most other TVs it only rumbles on a **USB cable**.
+
+In the app, the game also waits while you're somewhere else on the phone or TV, and goes on when you're back.
 
 ## A collection you already have (Batocera, RomM)
 
@@ -155,6 +207,8 @@ A GameCube or Wii disc in Dolphin's compressed formats (\`.rvz\`, \`.wia\`, \`.g
 
 On an owned game's page an admin can **Redownload** it (its files are deleted and a fresh verified copy is fetched) or **Delete** it (every disc and a disc set's playlist). Saves and Instant Resume are always kept.
 
+**Check your files.** **Games → Tools → Check every file** (admins) reads every owned game again and compares it with the catalog: files that changed or broke since they were filed, files that are gone, and files that can't be read. It takes a while on a big library, runs by itself, and can be stopped.
+
 ## Multi-disc games
 
 A game on several discs (Final Fantasy IX, Resident Evil) is one game. The library lists it once with its disc count, the Wishlist gets every disc (each verified on its own) and shows how many are filed, and it counts as owned when all of them are. Play starts with every disc loaded: when the game asks for the next one, switch discs from the play screen and carry on with the same save.
@@ -174,13 +228,77 @@ Each game you play is a **session** on the server.
 `
         },
         {
+            id: 'games-remote-play',
+            title: 'Remote play: PS5, PS4 and PC',
+            lede: 'Play your own console or PC from the Games page, a TV or a phone.',
+            body: `
+## Setting it up
+
+::: steps
+1. In **Settings → Library → Emulation & BIOS**, under **Remote play**, install the remote bridge.
+2. Turn on Remote Play on the PlayStation, or run Sunshine or Apollo on the PC. Then press **Find consoles and PCs** and add yours.
+3. Press **Pair** and follow the steps on the card. A PlayStation shows 8 digits and needs your PSN account ID (a long number, not your name). A PC takes a 4 digit PIN you make up and enter on its own page too.
+:::
+
+It then shows on the Games page and in the apps, with what it's doing now: ready, in rest mode, or who's playing. It needs none of the accounts or games the rest of Games does. **Play** wakes it first when it's asleep. A PC lists its games with their covers. A PC you paired a while ago may have to be played on once while it's on: SoulSync learns then how to wake it.
+
+## Picture and sound
+
+A **PC** streams in what your screen can show, up to 4K with HDR, and in 5.1 or 7.1 if you play through a receiver or a soundbar. A **PS5** streams in 1080p at 60 frames a second, with HDR and in stereo. The picture isn't converted on the way. While a PC streams in HDR, its own monitor is in HDR too.
+
+On a TV or phone, the in-game menu has **Picture**, **HDR** and **Speakers**, each where there's something to choose. The stream starts again with your pick when you go back to the game, and that device remembers it.
+
+**When the network is too slow** for a PC's picture, it would stand still. After a few seconds of that, SoulSync has the PC send a smaller one. The game keeps running, the picture stops for a moment more, and a line on it says what it was lowered to. For the next two hours that device starts with what fit. In the app, press **Picture** in the in-game menu to try the full one again at once.
+
+**Rest mode**, in the app's in-game menu and beside **End game** in the browser, ends the stream and puts a PS5 or PS4 to sleep. Press it twice.
+
+## A PC from the app
+
+Open the in-game menu for two things a PC needs and a controller doesn't have:
+
+- **Keyboard** puts a small keyboard over the picture and stays up until you close it. Pick keys with the D-pad and **A**, or a TV remote, or tap them on a phone. **X** deletes, **Y** is space, **LB** is Shift, **RB** shows symbols and F keys, **Start** is Enter. The sticks and triggers still work as the mouse, so you can click into a text box while it's up.
+- **Mouse mode** turns the controller into a mouse: left stick moves (hold **LB** for fine control), right trigger clicks, left trigger right-clicks, right stick scrolls. On a phone without a controller, the screen becomes a trackpad. Turn it off to play with the controller again. Starting **Desktop** turns it on by itself.
+
+A real keyboard or mouse works too, over Bluetooth or USB: connect it to the TV or phone and it's the PC's while you play.
+
+## A PC in the browser
+
+The mouse and keyboard are the PC's. **Mouse lock** is for games that turn the camera with the mouse: it uses the mouse's own movement, without this computer's pointer acceleration. In fullscreen, Chrome and Edge give the PC every key, Esc and Alt+Tab too: hold **Esc** to get out.
+
+Up to four controllers work on one PC, from the browser and the app. Each shows up on it as a controller of its own.
+
+## A PlayStation controller on a PC
+
+To the PC every controller is an Xbox one, because every PC game knows those. A DualSense or a DualShock can be a PlayStation one instead: pick it under **Controller type** in the app's in-game menu, or with **Controller** above the picture in the browser. Games that know PlayStation controllers then show the right buttons. Some games only know Xbox controllers: if one doesn't react, switch back. You can do that while you play, and each device remembers its own.
+
+## All of a DualSense
+
+A PS5 game can use everything on a DualSense: rumble, adaptive triggers, motion, both fingers on the touchpad and the color of its light. So can a PC game that knows the controller, except for the triggers, once **Controller type** says PlayStation.
+
+- **In the app**, plug it in with a **USB cable**. The TV or phone asks once whether SoulSync may use it. Over Bluetooth, Android passes on little more than the buttons and sticks.
+- **In Chrome and Edge**, press **Connect DualSense for full features** above the picture and pick it. After that it connects by itself whenever a stream starts, until you press the button again.
+
+Any other controller plays a PlayStation too. In the app its **Select** presses the touchpad, and **Create** is in the in-game menu.
+
+## Who can play
+
+The cog on a paired console, on the Games page or in Settings, says who may play it. Admins always can. Switch on anyone else and it shows up for them everywhere, TVs and phones included. They can only play: pairing, sharing and removing stay with admins. On a PC, whoever plays has the whole PC, so share that one with care.
+
+**More than one PSN account?** Sign in on the console as the next person, press **Add another account** behind the cog and pair it for them. Then pick who plays as which account, and everyone gets their own games, saves and passcode.
+
+A console plays to one screen at a time. When someone's on it, an admin can stop them or take over, and nobody else can start.
+
+**Play on TV and phone apps** is on to begin with. Turn it off and no TV or phone plays, whoever it belongs to. A profile without a PIN is open to whoever holds that remote.
+`
+        },
+        {
             id: 'games-existing-metadata',
             title: 'Bringing in existing metadata',
             lede: 'Reuse what Batocera, EmulationStation, ES-DE or RomM already scraped, without scraping it all again.',
             body: `
 ## When you need it
 
-Only for a collection another frontend already scraped. A new collection needs none of this: SoulSync scrapes new games as usual. Open **Games → Tools → Bring in existing metadata** (admins).
+Only for a collection another frontend already scraped. A new collection needs none of this: SoulSync scrapes new games as usual. Open **Games → Tools → Move from another launcher** (admins).
 
 Index the collection first (**Import → Use a collection where it sits**). Metadata only ever goes onto games SoulSync has verified against the DATs: a gamelist entry or a RomM record never adds a game, and never counts as a verified copy.
 
@@ -244,9 +362,22 @@ The core for that system isn't installed. **Open Games settings** goes to the co
 
 The game's system draws in 3D and this server's game host can't yet. Update the game host (**Emulation & BIOS → Game host**). In Docker, pass the graphics card to the container.
 
+## A game has black or missing textures, or runs wrong
+
+Try another version of its emulator: see **Emulator versions and settings**. If every version shows the same, change one emulator setting at a time on the game's page, starting with the renderer.
+
 ## "The game couldn't start"
 
 The game host started but the game didn't. The message under it is the host's own reason, for example a core that failed to load or a missing BIOS file.
+
+## "The stream couldn't reach your device" (Docker)
+
+The game started, but its picture travels over UDP, and in Docker's bridge network the game host only knows its container address. Publish a UDP port range and tell SoulSync about it:
+
+1. In your compose file, under \`ports:\`, add \`- "50000-50019:50000-50019/udp"\` and recreate the container.
+2. In **Settings → Connections → Games → Streaming from Docker**, set **Stream UDP ports** to \`50000-50019\`.
+
+SoulSync then offers the stream on the address you open it at. If that's a name or a proxy, set **Stream address** to the server's LAN IP. Twenty ports cover twenty streams at once (players and watchers together). Compose users can set \`SOULSYNC_GAMES_UDP_PORTS\` and \`SOULSYNC_GAMES_ADVERTISE_ADDRESS\` instead. Or skip all of it and run the container with \`network_mode: host\`.
 
 ## "Maximum concurrent sessions reached"
 

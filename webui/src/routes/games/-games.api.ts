@@ -5,11 +5,15 @@
  * the pages' useQuery queryFns (the podcasts pattern).
  */
 
-import { HTTPError } from 'ky';
+import { HTTPError, isNetworkError } from 'ky';
+
+import type { RemotePlaySession } from '@/features/settings/tabs/remote-bridge.api';
 
 import { apiClient, readJson } from '@/app/api-client';
 
 import type {
+  CoreSettings,
+  CoreVersions,
   GamesBlockedRelease,
   GamesBiosChecklist,
   GamesBiosUploadResult,
@@ -45,6 +49,12 @@ import type {
   GamesWishlistItem,
   GamesWishlistResponse,
 } from './-games.types';
+import type { SurroundSound } from './-ui/stream-offer';
+
+// what the server answers when it's done, not in the client's usual 10
+// seconds: it said "failed" while the server carried on. a running game has 45
+// seconds to save or load a state (core/games/emu_host.py)
+const LONG = 180_000;
 
 export function fetchGamesSetup(): Promise<GamesSetup> {
   return readJson<GamesSetup>(apiClient.get('games/setup'));
@@ -154,7 +164,12 @@ export function wishlistGameTitle(body: {
   requested?: boolean;
   already?: boolean;
 }> {
-  return readJson(apiClient.post('games/title/wishlist', { json: body }));
+  return readJson(
+    apiClient.post('games/title/wishlist', {
+      json: body,
+      timeout: body.search_now ? 60_000 : 20_000,
+    }),
+  );
 }
 
 /** what a Get did, in words: wishlisted (and grabbed), watched, or asked
@@ -195,7 +210,10 @@ export function removeGameFromLibrary(
   deleteFiles: boolean,
 ): Promise<{ forgotten: number; deleted: number; failed: string[] }> {
   return readJson(
-    apiClient.post(`games/library/${gameId}/remove`, { json: { delete_files: deleteFiles } }),
+    apiClient.post(`games/library/${gameId}/remove`, {
+      json: { delete_files: deleteFiles },
+      timeout: LONG,
+    }),
   );
 }
 
@@ -336,16 +354,9 @@ export function deleteGamesUnverifiedFile(id: number): Promise<{ deleted: boolea
 }
 
 export async function enrichGame(gameId: number): Promise<GamesEnrichOutcome> {
-  return readJson<GamesEnrichOutcome>(apiClient.post(`games/enrich/${gameId}`, { json: {} }));
-}
-
-export async function enrichGamesCatalog(system?: string): Promise<{
-  attempted: number;
-  enriched: number;
-  no_match: number;
-  failed: number;
-}> {
-  return readJson(apiClient.post('games/enrich', { json: system ? { system } : {} }));
+  return readJson<GamesEnrichOutcome>(
+    apiClient.post(`games/enrich/${gameId}`, { json: {}, timeout: LONG }),
+  );
 }
 
 export interface GamesWorkerState {
@@ -432,17 +443,13 @@ export async function searchGamesWishlistItem(wishlistId: number): Promise<{
   );
 }
 
-export async function searchAllGamesWishlist(system?: string): Promise<{
-  checked: number;
-  grabbed: number;
-  not_found: number;
-  fulfilled: number;
-  skipped: number;
-}> {
+/** Every monitored wish, one after the other. The server does it by itself. */
+export async function searchAllGamesWishlist(
+  system?: string,
+): Promise<{ started: boolean; busy?: boolean; paused?: string | null }> {
   return readJson(
     apiClient.post('games/wishlist/search-all', {
-      json: system ? { system } : {},
-      timeout: 120_000,
+      json: { background: true, ...(system ? { system } : {}) },
     }),
   );
 }
@@ -508,6 +515,7 @@ export async function retryGamesDownload(
   return readJson(
     apiClient.post(`games/downloads/${downloadId}/retry`, {
       json: opts.deleteFiles ? { delete_files: true } : {},
+      timeout: LONG,
     }),
   );
 }
@@ -558,7 +566,10 @@ export async function resetGamesWish(
  * left behind (touches no file) */
 export async function cleanupGamesWishLoop(wishlistId: number): Promise<GamesLoopCleanupReport> {
   return readJson(
-    apiClient.post(`games/downloads/wishes/${wishlistId}/loop-cleanup`, { json: {} }),
+    apiClient.post(`games/downloads/wishes/${wishlistId}/loop-cleanup`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
@@ -577,7 +588,9 @@ export async function keepWaitingGamesDownload(
 export async function cancelGamesDownload(
   downloadId: number,
 ): Promise<{ download: GamesDownloadItem }> {
-  return readJson(apiClient.post(`games/downloads/${downloadId}/cancel`, { json: {} }));
+  return readJson(
+    apiClient.post(`games/downloads/${downloadId}/cancel`, { json: {}, timeout: LONG }),
+  );
 }
 
 export async function deleteGamesDownload(
@@ -596,7 +609,7 @@ export async function pollGamesDownloads(): Promise<{
   failed: number;
   active: number;
 }> {
-  return readJson(apiClient.post('games/downloads/poll', { json: {} }));
+  return readJson(apiClient.post('games/downloads/poll', { json: {}, timeout: LONG }));
 }
 
 export async function sweepGamesSeeding(): Promise<{
@@ -604,7 +617,7 @@ export async function sweepGamesSeeding(): Promise<{
   released: number;
   seeding: number;
 }> {
-  return readJson(apiClient.post('games/downloads/seeding/sweep', { json: {} }));
+  return readJson(apiClient.post('games/downloads/seeding/sweep', { json: {}, timeout: LONG }));
 }
 
 // ── Watchlist & Tools (§4) ────────────────────────────────────────────────
@@ -649,7 +662,7 @@ export async function scanGamesWatchlist(): Promise<{
   matches_found: number;
   wishlisted_new: number;
 }> {
-  return readJson(apiClient.post('games/watchlist/scan', { json: {} }));
+  return readJson(apiClient.post('games/watchlist/scan', { json: {}, timeout: LONG }));
 }
 
 export async function scanSingleGamesWatch(watchId: number): Promise<{
@@ -657,7 +670,8 @@ export async function scanSingleGamesWatch(watchId: number): Promise<{
   matches_found: number;
   wishlisted_new: number;
 }> {
-  return readJson(apiClient.post(`games/watchlist/${watchId}/scan`, { json: {} }));
+  // it asks IGDB, page after page for a big studio
+  return readJson(apiClient.post(`games/watchlist/${watchId}/scan`, { json: {}, timeout: 60_000 }));
 }
 
 export function fetchGamesWatchlistConfig(): Promise<GamesWatchGlobalConfig> {
@@ -677,7 +691,35 @@ export async function resetGamesWatchlistDefaults(): Promise<{
   return readJson(apiClient.post('games/watchlist/config/reset', { json: {} }));
 }
 
-export function fetchGamesAudit(verify = false): Promise<{
+export interface GamesFileProblem {
+  game_id: number;
+  game_name: string;
+  system: string;
+  rom_name: string;
+}
+
+export interface GamesFileCheck {
+  status: 'idle' | 'running' | 'done' | 'stopped' | 'failed';
+  done?: number;
+  total?: number | null;
+  error?: string | null;
+  result?: {
+    healthy: boolean;
+    hash_drift: GamesFileProblem[];
+    hash_drift_count: number;
+    missing_on_disk: GamesFileProblem[];
+    missing_on_disk_count: number;
+    unreadable: GamesFileProblem[];
+    unreadable_count: number;
+  } | null;
+}
+
+/** Reading every file again: hours for a big library, so the server does it by itself. */
+export function gamesFileCheck(method: 'get' | 'post' | 'delete'): Promise<GamesFileCheck> {
+  return readJson(apiClient(`games/tools/file-check`, { method }));
+}
+
+export function fetchGamesAudit(): Promise<{
   systems: Array<{
     code: string;
     name: string;
@@ -686,11 +728,8 @@ export function fetchGamesAudit(verify = false): Promise<{
     partial_games: number;
     missing_games: number;
   }>;
-  hash_drift: Array<{ game_name: string; rom_name: string; system: string }>;
-  missing_on_disk: Array<{ game_name: string; rom_name: string; system: string }>;
-  healthy: boolean;
 }> {
-  return readJson(apiClient.get(verify ? 'games/tools/audit?verify=1' : 'games/tools/audit'));
+  return readJson(apiClient.get('games/tools/audit', { timeout: 60_000 }));
 }
 
 export function fetchGames1G1R(system: string): Promise<{
@@ -725,7 +764,7 @@ export async function migrateGamesFrontend(body: {
   folders_scanned: number;
   counts: { imported: number; already_present: number; skipped: number; failed: number };
 }> {
-  return readJson(apiClient.post('games/tools/migrate', { json: body }));
+  return readJson(apiClient.post('games/tools/migrate', { json: body, timeout: LONG }));
 }
 
 export function fetchGamesChdmanStatus(): Promise<GamesChdmanStatus> {
@@ -746,7 +785,10 @@ export function fetchGamesCores(): Promise<{ cores: GamesCoreItem[] }> {
 
 export async function installGamesCore(coreId: string): Promise<{ core: GamesCoreItem }> {
   return readJson(
-    apiClient.post(`games/cores/${encodeURIComponent(coreId)}/install`, { json: {} }),
+    apiClient.post(`games/cores/${encodeURIComponent(coreId)}/install`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
@@ -786,7 +828,7 @@ export async function uploadGamesBiosFiles(files: File[]): Promise<GamesBiosUplo
   for (const file of files) {
     form.append('files', file);
   }
-  return readJson(apiClient.post('games/bios/upload', { body: form }));
+  return readJson(apiClient.post('games/bios/upload', { body: form, timeout: false }));
 }
 
 export async function organizeGamesBios(): Promise<{
@@ -794,7 +836,7 @@ export async function organizeGamesBios(): Promise<{
   count: number;
   checklist: GamesBiosChecklist;
 }> {
-  return readJson(apiClient.post('games/bios/organize', { json: {} }));
+  return readJson(apiClient.post('games/bios/organize', { json: {}, timeout: LONG }));
 }
 
 export function fetchGamesLrps2Spike(): Promise<GamesLrps2Spike> {
@@ -810,11 +852,13 @@ export function fetchGameSaves(gameId: number): Promise<GamesSavesResponse> {
 }
 
 export async function backupGameSave(gameId: number): Promise<{ backup: { id: number } }> {
-  return readJson(apiClient.post(`games/saves/${gameId}/backup`, { json: {} }));
+  return readJson(apiClient.post(`games/saves/${gameId}/backup`, { json: {}, timeout: LONG }));
 }
 
 export async function restoreGameBackup(backupId: number): Promise<{ sram: { id: number } }> {
-  return readJson(apiClient.post(`games/saves/backups/${backupId}/restore`, { json: {} }));
+  return readJson(
+    apiClient.post(`games/saves/backups/${backupId}/restore`, { json: {}, timeout: LONG }),
+  );
 }
 
 export async function deleteGameSaveState(
@@ -825,9 +869,60 @@ export async function deleteGameSaveState(
 
 export async function saveGameOverride(
   gameId: number,
-  body: { core_id?: string | null; run_ahead_frames?: number | null; crt_shader?: string },
+  body: {
+    core_id?: string | null;
+    run_ahead_frames?: number | null;
+    crt_shader?: string;
+    core_version_hash?: string | null;
+    core_settings?: Record<string, string>;
+  },
 ): Promise<{ override: Record<string, unknown> }> {
   return readJson(apiClient.post(`games/overrides/${gameId}`, { json: body }));
+}
+
+// ── versions of one core, and its own settings (admins) ──────────────────
+
+const coreUrl = (coreId: string) => `games/cores/${encodeURIComponent(coreId)}`;
+
+export function fetchCoreVersions(coreId: string): Promise<CoreVersions> {
+  return readJson(apiClient.get(`${coreUrl(coreId)}/versions`));
+}
+
+export function fetchCoreReleases(coreId: string): Promise<{ releases: string[] }> {
+  return readJson(apiClient.get(`${coreUrl(coreId)}/releases`));
+}
+
+export function addCoreRelease(coreId: string, release: string): Promise<unknown> {
+  return readJson(apiClient.post(`${coreUrl(coreId)}/versions`, { json: { release } }));
+}
+
+export function uploadCoreVersion(coreId: string, file: File): Promise<CoreVersions> {
+  const body = new FormData();
+  body.append('file', file);
+  return readJson(apiClient.post(`${coreUrl(coreId)}/versions/upload`, { body, timeout: false }));
+}
+
+export function setDefaultCoreVersion(coreId: string, hash: string): Promise<CoreVersions> {
+  return readJson(apiClient.put(`${coreUrl(coreId)}/versions/${hash}/default`));
+}
+
+export function removeCoreVersion(coreId: string, hash: string): Promise<CoreVersions> {
+  return readJson(apiClient.delete(`${coreUrl(coreId)}/versions/${hash}`));
+}
+
+export function fetchCoreSettings(coreId: string, version?: string | null): Promise<CoreSettings> {
+  return readJson(
+    apiClient.get(`${coreUrl(coreId)}/settings`, {
+      searchParams: version ? { version } : {},
+    }),
+  );
+}
+
+export function saveCoreSettings(
+  coreId: string,
+  settings: Record<string, string>,
+): Promise<{ saved: Record<string, string> }> {
+  return readJson(apiClient.put(`${coreUrl(coreId)}/settings`, { json: { settings } }));
 }
 
 // ── Play Sessions, Handoff, Co-op & Spectating (§6, §8) ───────────────────
@@ -851,13 +946,18 @@ export interface GameStartError {
   code?: string;
   coreId?: string;
   sessions?: RunningGameSession[];
+  /** nobody was there to refuse it */
+  away?: boolean;
 }
+
+class ServerAwayError extends Error {}
 
 export function gameStartError(
   err: unknown,
   fallback = 'Could not launch game session.',
 ): GameStartError {
   const message = err instanceof Error && err.message ? err.message : fallback;
+  if (err instanceof ServerAwayError) return { message, away: true };
   if (!(err instanceof HTTPError) || !err.data || typeof err.data !== 'object') return { message };
   const data = err.data as { code?: unknown; core_id?: unknown; sessions?: unknown };
   return {
@@ -868,37 +968,224 @@ export function gameStartError(
   };
 }
 
-export async function startGameSession(body: {
-  game_id: number;
-  client_kind?: string;
-  instant_resume?: boolean;
-}): Promise<GamesSessionStartResponse> {
-  return readJson(apiClient.post('games/sessions/start', { json: body }));
+/** nobody there: no connection, a proxy that says so, or a server that's still
+ *  starting. what SoulSync itself says about a game has a code */
+function serverIsAway(err: unknown): boolean {
+  if (err instanceof HTTPError) return err.response.status >= 502 && !gameStartError(err).code;
+  return isNetworkError(err);
 }
 
-export function fetchGameSession(sessionId: string): Promise<{
+/** nginx and Cloudflare, when the server takes longer than they wait */
+function cutShort(err: unknown): boolean {
+  return err instanceof HTTPError && [504, 524].includes(err.response.status);
+}
+
+/** the browser and a proxy say it for developers. a server that's still starting
+ *  says so itself */
+function inPlainWords(err: unknown): unknown {
+  const itsOwn = err instanceof HTTPError && !!err.data && typeof err.data === 'object';
+  if (itsOwn || !serverIsAway(err)) return err;
+  if (cutShort(err)) return new Error('The game takes too long to start.');
+  return new ServerAwayError(UNREACHABLE);
+}
+
+/** asked on its own: a start takes minutes when all is well, and one to a
+ *  computer that's off just as long */
+async function serverState(): Promise<'up' | 'starting' | 'gone'> {
+  try {
+    const answer = await apiClient.get('startup-status', {
+      timeout: 5_000,
+      throwHttpErrors: false,
+    });
+    if (answer.status >= 500) return 'gone';
+    // one that has nothing to say about it answers too, so it's up
+    const said = await answer.json<{ status?: string } | null>().catch(() => null);
+    return said?.status === 'starting' ? 'starting' : 'up';
+  } catch {
+    return 'gone';
+  }
+}
+
+const UNREACHABLE = "Can't reach SoulSync.";
+/** a server that restarts is back sooner */
+const SERVER_BACK_MS = 60_000;
+/** as long as the apps wait for a start */
+const START_MS = 10 * 60_000;
+const ASK_EVERY_MS = 2_000;
+
+/** `again`: the game stopped, maybe because the server did. it's back in a
+ *  moment, so a press that comes too early counts too (`onAway`: it's waiting
+ *  for that). and a proxy that lost patience isn't the end of a start: asking
+ *  again joins it */
+export async function startGameSession(
+  body: { game_id: number; client_kind?: string; instant_resume?: boolean },
+  { again = false, onAway }: { again?: boolean; onAway?: (away: boolean) => void } = {},
+): Promise<GamesSessionStartResponse> {
+  const pressed = Date.now();
+  const within = (ms: number) => Date.now() - pressed < ms;
+  const pause = () => new Promise((resolve) => window.setTimeout(resolve, ASK_EVERY_MS));
+  for (let ask = again; ; ask = true) {
+    while (ask) {
+      const state = await serverState();
+      if (state === 'up') break;
+      if (!within(SERVER_BACK_MS)) {
+        throw new ServerAwayError(
+          state === 'starting' ? 'SoulSync is still starting.' : UNREACHABLE,
+        );
+      }
+      onAway?.(true);
+      await pause();
+    }
+    onAway?.(false);
+    try {
+      // a zipped disc is unpacked first, and a PS3 game gets three minutes
+      return await readJson(apiClient.post('games/sessions/start', { json: body, timeout: false }));
+    } catch (err) {
+      const goesOn = cutShort(err)
+        ? within(START_MS)
+        : again && serverIsAway(err) && within(SERVER_BACK_MS);
+      if (!goesOn) throw inPlainWords(err);
+    }
+    await pause();
+  }
+}
+
+export function isRemoteGameSession(sessionId: string): boolean {
+  return sessionId.startsWith('remote-');
+}
+
+type GameSessionAnswer = {
   current_profile_id?: number;
   session: GamesSession;
   quick_actions: Array<{ id: string; label: string }>;
-}> {
-  return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}`));
+};
+
+/** a PC's or a PlayStation's stream, as the play and watch pages know a game */
+function remoteAsGame(r: RemotePlaySession): GameSessionAnswer {
+  return {
+    session: {
+      id: r.session_id,
+      game_id: 0,
+      game_name: r.app_title || r.host_name,
+      system_code: r.kind === 'chiaki' ? 'ps5' : 'pc',
+      core_id: r.kind,
+      state: 'playing',
+      handoff_state: 'host_driving',
+      handoff_epoch: 1,
+      host_profile_id: r.host_profile_id,
+      driver_profile_id: r.host_profile_id,
+      active_disc_index: 0,
+      disc_count: 1,
+      run_ahead_active: 0,
+      slots: {},
+      viewers: [],
+      viewer_count: 0,
+      max_players: 1,
+      coop_available: false,
+      telemetry: {},
+      hls_url: '',
+      insurance_checkpoints: [],
+      // the console's own reason the stream ended (a PS5 asking for its
+      // passcode, remote play in use), shown instead of "no video"
+      remote_quit_reason: r.upstream_connected
+        ? null
+        : (r.quit_reason ?? r.unavailable_reason ?? null),
+      remote_stream: r.stream
+        ? {
+            ...r.stream,
+            width: r.width,
+            height: r.height,
+            hdr: r.hdr,
+            channels: r.sound?.channels,
+          }
+        : null,
+      remote_can_rest: Boolean(r.can_rest && r.native_bridge),
+      remote_pad_kinds: Boolean(r.pad_kinds && r.native_bridge),
+    } as unknown as GamesSession,
+    quick_actions: [],
+  };
+}
+
+export async function fetchGameSession(sessionId: string): Promise<GameSessionAnswer> {
+  if (!isRemoteGameSession(sessionId))
+    return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}`));
+  const { session } = await readJson<{ session: RemotePlaySession }>(
+    apiClient.get(`games/remote/sessions/${encodeURIComponent(sessionId)}`),
+  );
+  return remoteAsGame(session);
+}
+
+/** the session somebody watches. a PC's or a PlayStation's own page is for
+ *  whoever plays it: a watcher asks the list, where what they may watch is */
+export async function fetchWatchedSession(sessionId: string): Promise<GameSessionAnswer> {
+  if (!isRemoteGameSession(sessionId)) return fetchGameSession(sessionId);
+  const { sessions } = await readJson<{ sessions: RemotePlaySession[] }>(
+    apiClient.get('games/remote/sessions'),
+  );
+  const session = sessions.find((s) => s.session_id === sessionId);
+  if (!session) throw new Error('This stream has ended.');
+  return remoteAsGame(session);
+}
+
+/** the profiles' names by id, for who's playing and who's chatting */
+export async function fetchProfileNames(): Promise<Map<number, string>> {
+  const { profiles } = await readJson<{ profiles?: Array<{ id: number; name: string }> }>(
+    apiClient.get('profiles'),
+  );
+  return new Map((profiles ?? []).map((p) => [p.id, p.name]));
 }
 
 export async function pauseGameSession(sessionId: string): Promise<{ session: GamesSession }> {
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/pause`, { json: {} }),
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/pause`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
-export async function parkGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+/** a paused game plays on, from where it stood */
+export async function resumeGameSession(sessionId: string): Promise<{ session: GamesSession }> {
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/park`, { json: {} }),
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/resume`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
-export async function endGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+/** `leftEarly`: its player was gone before it was up. the server keeps it for
+ *  somebody who came to it meanwhile, or who pressed Play a second time */
+export async function parkGameSession(
+  sessionId: string,
+  { leftEarly = false } = {},
+): Promise<{ session: GamesSession }> {
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/park`, {
+      json: leftEarly ? { left_early: true } : {},
+      timeout: LONG,
+    }),
+  );
+}
+
+/** [rest]: a PlayStation goes to rest mode with it */
+export async function endGameSession(
+  sessionId: string,
+  rest = false,
+): Promise<{ session: GamesSession }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson(
+      apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/end`, {
+        json: rest ? { rest: true } : {},
+        timeout: LONG,
+      }),
+    );
+  }
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/end`, {
+      json: {},
+      timeout: LONG,
+    }),
   );
 }
 
@@ -909,6 +1196,7 @@ export async function swapGameDisc(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/disc`, {
       json: { disc_index: discIndex },
+      timeout: LONG,
     }),
   );
 }
@@ -920,6 +1208,7 @@ export async function saveGameSessionState(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/save-state`, {
       json: { slot, label: `Slot ${slot}` },
+      timeout: LONG,
     }),
   );
 }
@@ -931,6 +1220,7 @@ export async function loadGameSessionState(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/load-state`, {
       json: { state_id: stateId },
+      timeout: LONG,
     }),
   );
 }
@@ -948,6 +1238,7 @@ export async function beginGamePreflight(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/preflight/start`, {
       json: { client_kind: clientKind },
+      timeout: LONG,
     }),
   );
 }
@@ -959,24 +1250,65 @@ export async function completeGamePreflight(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/preflight/complete`, {
       json: body,
+      timeout: LONG,
     }),
   );
 }
 
-export async function takeGameControl(sessionId: string, controller: boolean) {
-  if (!controller) throw new Error('Connect a controller and press a button before taking control.');
+export function pingGameSession(sessionId: string): Promise<{ ok: boolean }> {
+  return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/ping`));
+}
+
+/** Measure transport RTT via lightweight no-DB pings (median of 3 probes) so
+ *  handoff preflight isn't skewed by a single DB-writing POST or cold TLS setup. */
+export async function measureGameSessionRttMs(
+  sessionId: string,
+  probes = 3,
+): Promise<number | null> {
+  const samples: number[] = [];
+  for (let i = 0; i < probes; i++) {
+    const t0 = performance.now();
+    try {
+      await pingGameSession(sessionId);
+      samples.push(Math.max(1, Math.round(performance.now() - t0)));
+    } catch {
+      return null;
+    }
+  }
+  if (!samples.length) return null;
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)];
+}
+
+export async function takeGameControl(
+  sessionId: string,
+  controller: boolean,
+  observedRttMs?: number,
+) {
+  if (!controller)
+    throw new Error('Connect a controller and press a button before taking control.');
+  const pingRtt =
+    typeof observedRttMs === 'number' && Number.isFinite(observedRttMs) && observedRttMs > 0
+      ? Math.round(observedRttMs)
+      : await measureGameSessionRttMs(sessionId);
   const started = performance.now();
   await beginGamePreflight(sessionId, 'desktop');
+  const rttMs = pingRtt ?? Math.round(performance.now() - started);
   const result = await completeGamePreflight(sessionId, {
     controller_confirmed: true,
-    rtt_ms: Math.round(performance.now() - started),
+    rtt_ms: rttMs,
   });
   if (!result.accepted) throw new Error(result.reason || 'Could not take control.');
   return result;
 }
 
-export function returnGameControl(sessionId: string): Promise<{session: GamesSession}> {
-  return readJson(apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/return-control`, {json: {}}));
+export function returnGameControl(sessionId: string): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/return-control`, {
+      json: {},
+      timeout: LONG,
+    }),
+  );
 }
 
 export async function restoreGameInsurance(
@@ -986,6 +1318,7 @@ export async function restoreGameInsurance(
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/insurance/restore`, {
       json: { index },
+      timeout: LONG,
     }),
   );
 }
@@ -1001,6 +1334,13 @@ export async function joinGameWatch(
   can_request_control: boolean;
   can_join_coop: boolean;
 }> {
+  if (isRemoteGameSession(sessionId)) {
+    return readJson(
+      apiClient.post(`games/remote/sessions/${encodeURIComponent(sessionId)}/watch/join`, {
+        json: { client_kind: clientKind, prefer_rtc: preferRtc },
+      }),
+    );
+  }
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/join`, {
       json: { client_kind: clientKind, prefer_rtc: preferRtc },
@@ -1011,12 +1351,19 @@ export async function joinGameWatch(
 export function signalGameWatcher(
   sessionId: string,
   token: string,
-  action: 'offer' | 'renew' | 'close',
+  action: 'offer' | 'renew' | 'close' | 'ice',
   sdp?: string,
+  ice?: { candidate: string; sdpMid?: string | null },
 ): Promise<GameWebRtcAnswer> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/rtc`, {
-      json: { token, action, sdp },
+    apiClient.post(`${base}/${encodeURIComponent(sessionId)}/watch/rtc`, {
+      json: {
+        token,
+        action,
+        ...(sdp !== undefined ? { sdp } : {}),
+        ...(ice ? { candidate: ice.candidate, sdpMid: ice.sdpMid ?? '' } : {}),
+      },
     }),
   );
 }
@@ -1048,6 +1395,8 @@ export function fetchGameChat(sessionId: string): Promise<{
   messages: GamesChatMessage[];
   quick_actions: Array<{ id: string; label: string }>;
 }> {
+  // a remote play stream has no chat of its own
+  if (isRemoteGameSession(sessionId)) return Promise.resolve({ messages: [], quick_actions: [] });
   return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/chat`));
 }
 
@@ -1077,15 +1426,18 @@ export function fetchGameWebRtcConfig(sessionId: string): Promise<{
   reason?: GameHostUnavailable;
   ice_servers: RTCIceServer[];
   encode: Record<string, unknown> | null;
+  /** a PC's surround sound: the offer has to ask for it in these words */
+  sound?: SurroundSound | null;
   webrtc: {
     signaling_mode: string;
     playout_delay_hint_s: number;
     data_channel: { label: string; ordered: boolean; maxRetransmits: number };
   };
 }> {
-  return readJson(
-    apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice-config`),
-  );
+  // an empty id would ask for games/sessions//webrtc/ice-config (#2852)
+  if (!sessionId) return Promise.reject(new Error('No game session yet.'));
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
+  return readJson(apiClient.get(`${base}/${encodeURIComponent(sessionId)}/webrtc/ice-config`));
 }
 
 /** why a session can't stream: no game host on this server, the system's
@@ -1099,17 +1451,24 @@ export interface GameWebRtcAnswer {
   simulated?: boolean;
   error?: string;
   reason?: GameHostUnavailable;
+  /** the server saw only addresses this device can't reach (Docker's bridge network, #2852) */
+  network_hint?: string;
+  /** the newest input the host reads (2: how far a trigger is pulled, 3: numbered presses) */
+  input_version?: number;
 }
 
 export async function sendGameWebRtcOffer(
   sessionId: string,
   sdp: string,
   type = 'offer',
+  pixelScale = false,
 ): Promise<GameWebRtcAnswer> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   try {
     return await readJson<GameWebRtcAnswer>(
-      apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/offer`, {
-        json: { sdp, type },
+      apiClient.post(`${base}/${encodeURIComponent(sessionId)}/webrtc/offer`, {
+        json: { sdp, type, ...(pixelScale ? { pixel_scale: true } : {}) },
+        timeout: 30_000, // the game host has 20 seconds for it
       }),
     );
   } catch (err) {
@@ -1132,8 +1491,9 @@ export async function sendGameWebRtcIce(
   candidate: string,
   sdpMid: string,
 ): Promise<{ ok: boolean }> {
+  const base = isRemoteGameSession(sessionId) ? 'games/remote/sessions' : 'games/sessions';
   return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice`, {
+    apiClient.post(`${base}/${encodeURIComponent(sessionId)}/webrtc/ice`, {
       json: { candidate, sdpMid },
     }),
   );
@@ -1141,16 +1501,27 @@ export async function sendGameWebRtcIce(
 
 /** the game host's own numbers, live (the server asks the host each second) */
 export interface GameHostStats {
+  /** the game can be typed in (few consoles take a keyboard) */
+  keyboard?: boolean;
   emu_fps: number | null;
   sent_fps: number | null;
   target_fps: number | null;
   frame_ms: number | null;
   readback_ms: number | null;
+  scale_ms?: number | null;
   encode_ms: number | null;
+  emu_to_send_ms?: number | null;
   frame_budget_ms: number | null;
   frames_skipped: number | null;
+  video_codec?: string | null;
   encoder: string | null;
   renderer: string | null;
+  stream_width?: number | null;
+  stream_height?: number | null;
+  is_2d?: boolean | null;
+  zero_copy_requested?: boolean | null;
+  zero_copy_active?: boolean | null;
+  zero_copy_frames?: number | null;
   paused?: boolean;
   waiting_for_viewer?: boolean;
   webrtc_connected?: boolean;
@@ -1163,8 +1534,38 @@ export interface GameHostStats {
   keyframes_sent?: number | null;
   keyframe_kb?: number | null;
   intra_refresh?: boolean | null;
+  /** how far from its time a frame starts, and the worst of them lately */
+  frame_late_ms?: number | null;
+  frame_late_max_ms?: number | null;
+  /** why the game's own save isn't on the server's disk (none when it is) */
+  save_error?: string | null;
   /** gaps the host left in the sound so it never fell behind the picture */
   audio_gaps?: number | null;
+}
+
+export interface ControllerProfile {
+  id?: number;
+  profile_id?: number;
+  name: string;
+  system_code: string;
+  mapping: {
+    keys?: Record<string, number>;
+    gamepad?: Record<string, number>;
+  };
+  rumble_enabled: boolean;
+}
+
+export function fetchControllerProfiles(): Promise<{ profiles: ControllerProfile[] }> {
+  return readJson(apiClient.get('games/controllers'));
+}
+
+export function saveControllerProfile(body: {
+  name: string;
+  system_code?: string;
+  mapping: { keys?: Record<string, number>; gamepad?: Record<string, number> };
+  rumble_enabled?: boolean;
+}): Promise<{ profile: ControllerProfile }> {
+  return readJson(apiClient.post('games/controllers', { json: body }));
 }
 
 export async function postGameTelemetry(
@@ -1182,8 +1583,11 @@ export async function postGameTelemetry(
     input_latency_p90_ms?: number;
     audio_buffer_ms?: number;
     video_buffer_ms?: number;
+    audio_concealed_pct?: number;
   },
 ): Promise<{ telemetry: Record<string, unknown> & { host?: GameHostStats } }> {
+  // a remote play stream has no game host of ours to report on
+  if (isRemoteGameSession(sessionId)) return Promise.resolve({ telemetry: {} });
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/telemetry`, {
       json: telemetry,

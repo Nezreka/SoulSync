@@ -15,8 +15,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
-import { QuickSettings, AutomationsCard } from '../-ui/automations-card';
-import { RequestsAttentionBand } from '../-ui/requests-attention-band';
+import { AttentionBand } from '../-ui/attention-band';
+import { AutomationsCard, DashboardFooter } from '../-ui/automations-card';
 import { calendarQueryOptions } from '../../calendar/-calendar.api';
 import { addDays, isoOf } from '../../calendar/-calendar.model';
 import { CalendarHero } from '../../calendar/-ui/calendar-hero';
@@ -81,7 +81,7 @@ export function VideoDashboardPage({
         workers={isAdmin}
       />
       {/* requests waiting on you, music's and video's (#2821) */}
-      <RequestsAttentionBand />
+      <AttentionBand requestsOnly />
       {/* What you came to watch, first thing under the hero and the full
           width of the page: what airs next, then where you left off. */}
       <div className="room-top">
@@ -126,9 +126,7 @@ export function VideoDashboardPage({
       <div className="room-shelves">
         <RecentBand items={recent} />
       </div>
-      <footer className="dash-footer">
-        <QuickSettings />
-      </footer>
+      <DashboardFooter isAdmin={isAdmin} />
     </div>
   );
 }

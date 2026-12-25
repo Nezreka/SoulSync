@@ -4,10 +4,10 @@
  * cards explain each file.
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GamesEmulationAndBios } from './games-settings';
+import { GamesEmulationAndBios, GamesQualityView } from './games-settings';
 
 const core = (core_id: string, display_name: string, system: string, extra = {}) => ({
   core_id,
@@ -129,6 +129,15 @@ describe('Emulation & BIOS for the PS3 and both Xboxes', () => {
     await waitFor(() => expect(screen.getByText(/It has no Vulkan/)).toBeTruthy());
   });
 
+  it('opens an installed core’s versions and settings', async () => {
+    render(<GamesEmulationAndBios open />);
+    // only the installed one has any
+    const open = await screen.findByRole('button', { name: 'Versions & settings' });
+    fireEvent.click(open);
+    expect(await screen.findByRole('region', { name: 'Versions' })).toBeTruthy();
+    expect(await screen.findByLabelText('An older release')).toBeTruthy();
+  });
+
   it('explains the firmware files and shows no MD5 for them', async () => {
     render(<GamesEmulationAndBios open />);
     expect(await screen.findByText('Microsoft Xbox')).toBeTruthy();
@@ -137,5 +146,48 @@ describe('Emulation & BIOS for the PS3 and both Xboxes', () => {
     expect(screen.getByText(/xbox_hdd.qcow2 \(optional\)/)).toBeTruthy();
     expect(screen.getByText(/Xbox 360 \(Xenia Edge\) needs no BIOS/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /MD5/ })).toBeNull();
+  });
+
+  it('offers the quality, picture, frame rate and HDR of PC and PS5 streams, and saves them', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch);
+    render(<GamesQualityView open />);
+    const select = (await screen.findByLabelText('Remote Play quality (LAN)')) as HTMLSelectElement;
+    const optionValues = Array.from(select.options).map((o) => o.value);
+    const optionLabels = Array.from(select.options).map((o) => o.textContent || '');
+    expect(optionValues).toEqual(['auto', 'standard', 'high', 'max']);
+    expect(optionLabels.some((l) => l.includes('15 Mbps'))).toBe(true);
+    expect(optionLabels.some((l) => l.includes('30 Mbps'))).toBe(true);
+    expect(optionLabels.some((l) => l.includes('50 Mbps'))).toBe(true);
+    // how much of the network it takes. how large the picture is has a setting of its own
+    expect(optionLabels.some((l) => /1440p|2160p|4K/i.test(l))).toBe(false);
+
+    fireEvent.change(select, { target: { value: 'high' } });
+    fireEvent.change(screen.getByLabelText('PC streaming frame rate'), {
+      target: { value: '120' },
+    });
+    // a server from before these had them on, and the screen's own size
+    const size = screen.getByLabelText('PC streaming picture') as HTMLSelectElement;
+    expect(size.value).toBe('0');
+    fireEvent.change(size, { target: { value: '1440' } });
+    fireEvent.click(screen.getByLabelText('HDR in PC and PS5 streaming'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Games quality settings' }));
+    await waitFor(() => {
+      const postCall = fetchMock.mock.calls.find(([input, init]) => {
+        const href =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        return href.includes('/api/games/settings') && init?.method === 'POST';
+      });
+      expect(postCall).toBeTruthy();
+      const rawBody = postCall?.[1]?.body;
+      const body = JSON.parse(typeof rawBody === 'string' ? rawBody : '{}') as Record<
+        string,
+        unknown
+      >;
+      expect(body.remote_play_quality).toBe('high');
+      expect(body.remote_play_fps).toBe(120);
+      expect(body.remote_play_resolution).toBe(1440);
+      expect(body.remote_play_hdr).toBe(false);
+      expect(body.remote_play_surround).toBe(true);
+    });
   });
 });

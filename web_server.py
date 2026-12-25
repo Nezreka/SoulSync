@@ -28,7 +28,12 @@ from core.idle_executor import IdleThreadPool
 # windows (utils/localhost_connect.py)
 from utils.localhost_connect import install as _install_localhost_connect
 _install_localhost_connect()
-from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay
+# a temp file in a write-protected folder fails instead of trying two billion
+# names (utils/windows_tempfile.py). before anything writes one
+from utils.windows_tempfile import install as _cap_tempfile_tries
+_cap_tempfile_tries()
+from core.ytdlp_update import activate_overlay_dir as _activate_ytdlp_overlay, swap_in_staged as _swap_in_ytdlp
+_swap_in_ytdlp()
 _activate_ytdlp_overlay()
 from core.webui.mimetypes_fix import corrected_script_content_type, ensure_web_mimetypes
 # Register correct web-asset MIME types before the app serves anything — a bad OS
@@ -39,6 +44,7 @@ from flask import Flask, abort, render_template, request, jsonify, redirect, sen
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from utils.logging_config import SafeFormatter as _SafeFormatter, app_log_path, get_logger, redact as _redact_log_line, setup_logging
 from utils.async_helpers import run_async
+from core.audio_files import MUSIC_EXTENSIONS
 from mutagen.flac import FLAC
 from mutagen.mp4 import MP4
 from mutagen.oggvorbis import OggVorbis
@@ -71,7 +77,7 @@ if _data_migration and (_data_migration["moved"] or _data_migration["conflicts"]
 
 # App version — single source of truth for backup metadata, system-info, update check, etc.
 # Semver: MAJOR.MINOR.PATCH. Bump at each dev→main release.
-_SOULSYNC_BASE_VERSION = "3.7.4"
+_SOULSYNC_BASE_VERSION = "3.7.5"
 
 def _build_version_string():
     """Append short commit hash to version when available (e.g. 2.35+abc1234)."""
@@ -767,7 +773,9 @@ def _inject_boot_profile():
                                          can=lambda perm: _can(None, perm)),
             # the sides off for the whole server (#2783), so a deep link into
             # one lands on its turned-off page from the first frame
-            'sides_off': sides.off_sides()}
+            'sides_off': sides.off_sides(),
+            # set to music only from outside (#2973): setup doesn't ask
+            'music_only_server': sides.music_only_env()}
 
 # --- Flask Session Setup (for multi-profile support) ---
 import secrets as _secrets
@@ -873,7 +881,7 @@ except Exception:   # noqa: BLE001 - video then runs as it always did
 # unless video is in use or an admin still shows it (core.ui_features). an
 # install that already paused it never opens the video database for this
 try:
-    if "video" not in _ui_features.load_paused(get_database()):
+    if "video" not in _ui_features.load_paused(get_database()) and not _sides.music_only_env():
         from api.video import get_video_db as _gvdb
         _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'),
                                       video_in_use=_video_gate.video_in_use(_gvdb()))
@@ -886,7 +894,7 @@ def _wire_video_emitters():
     # overlay apply -> 'overlay:progress'
     from core.video.overlays.service import set_overlay_progress_emitter
     set_overlay_progress_emitter(socketio.emit)
-    # collection cleanup -> 'collections:cleanup'
+    # collection cleanup -> 'collections:cleanup', adoption -> 'collections:adopt'
     from core.video.collections.server_cleanup import set_cleanup_progress_emitter
     set_cleanup_progress_emitter(socketio.emit)
     # collection sync -> 'collections:sync'
@@ -1065,7 +1073,130 @@ def _device_refusal(status, code, words):
 
 
 @app.before_request
+def _friend_server_gate():
+    """a linked friend's server (core/friends/sharing.py) asking for a title or
+    a stream: signed by its key, read only, a short list of routes, and the
+    share its admin was given. like a paired device, every gate below steps
+    aside for it (g.device_auth), and a credential of any other kind never
+    rides along"""
+    from core.friends import sharing
+    if not sharing.asks(request.headers, request.path):
+        return None
+    from core.connect.rendezvous import CONNECT_ENVIRON_KEY
+    from core.connect.server_key import server_identity
+    from database.player_database import get_player_database
+    try:
+        row, share, hidden, perms = sharing.enter(
+            request, is_connect=bool(request.environ.get(CONNECT_ENVIRON_KEY)),
+            rule=request.url_rule.rule if request.url_rule else None, player_db=get_player_database(),
+            db=get_database(), identity=server_identity(get_database(), config_manager))
+    except sharing.Turned as e:
+        return jsonify({"success": False, "error": e.code}), e.status
+    except Exception:
+        logger.exception("friend server gate failed")
+        return jsonify({"success": False, "error": "try_again"}), 503
+    from core.friends import limits
+    from core.friends import music as friend_music
+    limited = request.headers.get(limits.HEADER)
+    if limited is not None:
+        perms = limits.narrow(perms, limited)     # the visitor's own limits hold here too
+    g.request_start_monotonic = time.perf_counter()
+    g.request_start_cpu = time.thread_time()
+    sharing.become(g, row, share, hidden, perms, limited=limited is not None,
+                   viewer=str(request.headers.get(sharing.VIEWER_HEADER) or ""))
+    if request.url_rule.rule in friend_music.ROUTES:
+        from werkzeug.datastructures import ImmutableMultiDict
+        request.args = ImmutableMultiDict(friend_music.options(request.args))
+        if request.url_rule.rule == friend_music.ARTWORK:
+            with contextlib.closing(get_database()._get_connection()) as conn:
+                if not friend_music.may_open(conn, friend_music.ARTWORK, request.view_args or {}):
+                    return jsonify({"success": False, "error": "not_found"}), 404
+    if request.path.startswith(sharing.PLAY_PREFIXES):
+        args = request.view_args or {}
+        if not sharing.admit_play(g.friend_server, args.get("item_type"), args.get("item_id")):
+            return jsonify({"success": False, "error": "streams_taken",
+                            "message": "This friend's streams are all in use right now."}), 429
+    return None
+
+
+@app.after_request
+def _friend_server_scrub(response):
+    """no file paths or people in what a friend's server is told"""
+    if not g.get("friend_server"):
+        return response
+    from core.friends import limits, music
+    if response.mimetype == "application/json" and not response.is_streamed:
+        from core.friends.sharing import TITLES, scrub, title_page
+        data = json.loads(response.get_data() or b"null")
+        rule = request.url_rule.rule if request.url_rule else ""
+        if rule in TITLES and response.status_code == 200:
+            data = title_page(data)
+        if rule in music.SHAPES and response.status_code == 200:
+            try:
+                with contextlib.closing(get_database()._get_connection()) as conn:
+                    data = music.shape(conn, rule, data)
+            except Exception:
+                logger.exception("a friend's music answer couldn't be made")
+                data = None
+            if data is None:
+                response.status_code = 404
+                data = {"success": False, "error": "not_found"}
+        response.set_data(json.dumps(scrub(data)))
+    if g.friend_server.get("limited"):
+        response.headers[limits.HEADER] = limits.APPLIED
+    response.headers.pop("Set-Cookie", None)
+    return response
+
+
+@app.before_request
+def _share_link_gate():
+    """someone with a one-time link (core/player/share_links.py). a request with
+    one of a link's keys is that link's visitor and nobody else: a short list of
+    routes, GET only, and only for the titles in it. every other route refuses
+    the key, and a cookie that came along counts for nothing"""
+    from core.player import share_links
+    if not share_links.asks(request):
+        return None
+    if g.get("friend_server"):
+        return jsonify({"success": False, "error": "not_found"}), 404
+    from api.player_stream import _cast_secret
+    g.request_start_monotonic = time.perf_counter()
+    g.request_start_cpu = time.thread_time()
+    try:
+        share_links.enter(g, request, get_database(), _cast_secret())
+        # whoever's browser this is, the visitor is nobody, and leaves no cookie
+        session.clear()
+        session.modified = False
+    except share_links.Shut as e:
+        return jsonify({"success": False, "error": e.code, "message": e.words}), e.status
+    except Exception:
+        logger.exception("share link gate failed")
+        return jsonify({"success": False, "error": "try_again"}), 503
+    return None
+
+
+@app.after_request
+def _share_link_answer(response):
+    """a visitor's answers: nothing about the server or its people, and a long
+    download that stops when the link ends"""
+    visit = g.get("share_visit")
+    if not visit:
+        return response
+    from core.player import share_links
+    if response.mimetype == "application/json" and not response.is_streamed:
+        rule = request.url_rule.rule if request.url_rule else ""
+        if rule.startswith("/api/player/"):
+            response.set_data(json.dumps(share_links.tidy(rule, json.loads(response.get_data() or b"null"))))
+    elif request.path.startswith("/api/player/") and (response.is_streamed or response.direct_passthrough):
+        response.response = share_links.while_open(response.response, get_database(), visit["id"])
+    response.headers.pop("Set-Cookie", None)
+    return response
+
+
+@app.before_request
 def _device_token_gate():
+    if g.get("friend_server") or g.get("share_visit"):
+        return None
     from core.connect.device_access import OK, decide, device_access, request_token
     token = request_token(request.headers)
     # music apps (/rest, api/subsonic.py) sign in with their own parameters
@@ -1253,7 +1384,13 @@ _CONNECT_OPEN_PREFIXES = (
     "/api/devices/local/", "/api/devices/redeem", "/api/devices/reachability/",
     "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/",
     "/api/player/token-stream/", "/api/player/token-transcode/", "/api/devices/whoami",
+    "/api/friend-servers/peer/",
+    # a one-time link: its page, what its token opens, and the web app's own
+    # files (the same ones for everyone, nothing of this server's in them)
+    "/api/shared/", "/static/dist/", "/static/tokens.css", "/static/favicon.png",
 )
+# a friend's title for a header-less player, with its signed token (api/friend_place.py)
+_CONNECT_OPEN_PATTERNS = (re.compile(r"^/api/friends/\d+/api/player/token-"), re.compile(r"^/share/[\w-]+$"))
 # a cloudflare tunnel lands on the web port from cloudflared on this machine,
 # so it looks like a home visit. it gets the same rules as the connect port,
 # minus home pairing: that one answers the home network only
@@ -1271,6 +1408,8 @@ def _connect_port_gate():
     if g.get('device_auth') or g.get('help_link_auth') or g.get('profile_key') or request.method == 'OPTIONS':
         return None
     if request.path.startswith(_TUNNEL_OPEN_PREFIXES if tunnel else _CONNECT_OPEN_PREFIXES):
+        return None
+    if any(p.match(request.path) for p in _CONNECT_OPEN_PATTERNS):
         return None
     # the app's reachability probe before pairing (CandidateAddressRacer): a
     # tokenless GET here must answer 401 from the device check, not 403, or
@@ -2658,6 +2797,8 @@ def _register_automation_handlers():
         profile_id_getter=get_current_profile_id,
         discover_callable=_discover_callable_for_registry,
     )
+    from core.playlists import source_state
+    source_state.use_registry(_playlist_source_registry)
 
     _automation_deps = AutomationDeps(
         engine=automation_engine,
@@ -2695,7 +2836,8 @@ def _register_automation_handlers():
         run_duplicate_cleaner=_run_duplicate_cleaner,
         run_repair_job_now=(
             lambda job_id, scope=None, respect_enabled=False, then_fix_safe=False: repair_worker.run_job_now(
-                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe)
+                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe,
+                scheduled=True)
             if repair_worker else None
         ),
         bulk_fix_repair_findings=(
@@ -3807,6 +3949,11 @@ def _shutdown_runtime_components():
 
     IS_SHUTTING_DOWN = True
     _download_monitor_module.IS_SHUTTING_DOWN = True
+
+    # first, whatever else takes long: the games being played keep their place
+    from core import restart_games
+    restart_games.keep()
+
     _cancel_batch_healing_timer()
 
     cleanup_monitor()
@@ -4626,7 +4773,7 @@ def get_status():
             # don't depend on slskd being reachable — when one of these is the
             # active source, surface "connected" without probing slskd so the
             # dashboard / sidebar indicator stays green.
-            serverless_sources = ('youtube', 'hifi', 'qobuz', 'tidal', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+            serverless_sources = ('youtube', 'hifi', 'qobuz', 'tidal', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
             is_serverless = (download_mode in serverless_sources or
                              (download_mode == 'hybrid' and
                               hybrid_order and any(s in serverless_sources for s in hybrid_order)))
@@ -5475,7 +5622,7 @@ def handle_settings():
                         config_manager.set('setup.in_progress', True)
                         config_manager.set('setup.rerun_at', time.time())
 
-                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
+                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'jackett', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
                     if service in new_settings:
                         if service == 'experimental' and isinstance(_experimental_in, dict):
                             continue
@@ -5700,10 +5847,11 @@ def prowlarr_indexers_endpoint():
     SoulSync. Returns ``[]`` if Prowlarr isn't configured / reachable.
     """
     try:
-        from core.prowlarr_client import ProwlarrClient
-        client = ProwlarrClient()
+        # prowlarr's and jackett's indexers on one card (#2860)
+        from core.indexer_client import IndexerClient
+        client = IndexerClient()
         if not client.is_configured():
-            return jsonify({"success": False, "error": "Prowlarr not configured", "indexers": []}), 200
+            return jsonify({"success": False, "error": "Set up Prowlarr or Jackett first", "indexers": []}), 200
         indexers = run_async(client.get_indexers())
         # resting: it turned down a grab with a 429 (core.prowlarr_throttle)
         from core.prowlarr_throttle import resting_indexers
@@ -5715,14 +5863,37 @@ def prowlarr_indexers_endpoint():
                 'protocol': idx.protocol,
                 'enable': idx.enable,
                 'privacy': idx.privacy,
+                'priority': idx.priority,
+                'source': (idx.capabilities or {}).get('source') or 'prowlarr',
                 'resting_until': int(resting[idx.id]) if idx.id in resting else None,
             }
             for idx in indexers
         ]
+        # Prowlarr's own order (#2858): priority 1 first, then the name
+        items.sort(key=lambda i: (i['priority'], str(i['name'] or '').lower()))
         return jsonify({"success": True, "indexers": items})
     except Exception as e:
         logger.error(f"prowlarr indexers fetch error: {e}")
         return jsonify({"success": False, "error": str(e), "indexers": []}), 500
+
+
+@app.route('/api/prowlarr/indexers/<int:indexer_id>/priority', methods=['POST'])
+@admin_only
+def prowlarr_indexer_priority_endpoint(indexer_id):
+    """Set an indexer's priority in Prowlarr itself (#2858). Body {priority}:
+    1 to 50, 1 searched and preferred first. SoulSync's release ranking reads
+    it back, so the order lives in one place."""
+    from core.indexer_client import IndexerClient
+    from core.prowlarr_client import ProwlarrSearchError
+    data = request.get_json(silent=True) or {}
+    try:
+        # a jackett indexer's priority is kept in soulsync (#2860)
+        value = IndexerClient().set_indexer_priority(indexer_id, data.get('priority'))
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except ProwlarrSearchError as e:
+        return jsonify({"success": False, "error": str(e)}), 502
+    return jsonify({"success": True, "id": indexer_id, "priority": value})
 
 
 @app.route('/api/settings/path-preview', methods=['POST'])
@@ -5917,7 +6088,10 @@ SETUP_RERUN_S = 3600
 def _setup_running() -> bool:
     """the setup wizard is saving (#2783): a first run until it completes, a
     run again on a finished install for an hour at most, so one left open
-    doesn't keep an off side's routes open"""
+    doesn't keep an off side's routes open. a server set to music only has no
+    side for it to set up (#2973)"""
+    if _sides.music_only_env():
+        return False
     try:
         if not config_manager.get('setup.in_progress', False):
             return False
@@ -5969,17 +6143,27 @@ def setup_complete_endpoint():
         try:
             from core import ui_features
             ui_features.seed_from_purposes(get_database(), get_current_profile_id(), purposes)
+            ui_features.turn_on_from_setup(get_database(), get_current_profile_id(), purposes)
             # and their background jobs: a music-only install doesn't scan the
             # media server's video libraries (#2523)
-            from api.video import get_video_db
-            from core.video.background_gate import video_in_use
-            ui_features.pause_from_setup(get_database(), purposes, force=True,
-                                         video_in_use=video_in_use(get_video_db()))
+            if not _sides.music_only_env():
+                from api.video import get_video_db
+                from core.video.background_gate import video_in_use
+                ui_features.pause_from_setup(get_database(), purposes, force=True,
+                                             video_in_use=video_in_use(get_video_db()))
         except Exception as e:  # noqa: BLE001 - setup still finishes, the picker can fix it
             logger.warning("setup: couldn't save visible features: %s", e)
         # what setup turned off stops now, what it turned on starts (#2783)
         _sides.changed()
     return jsonify({"success": True})
+
+def _tested_service_name(service) -> str:
+    """how the app writes a service it tested, for the activity line"""
+    from core.api_call_tracker import SERVICE_LABELS
+    if _media_specs.is_known(service):
+        return _media_specs.display_name(service)
+    return SERVICE_LABELS.get(service) or str(service or 'Service').replace('_', ' ').title()
+
 
 @app.route('/api/test-connection', methods=['POST'])
 @admin_only
@@ -6029,9 +6213,11 @@ def test_connection_endpoint():
     if success:
         add_activity_item("", "Connection Test", message, "Now")
     else:
-        add_activity_item("", "Connection Test", f"{service.title()} connection failed", "Now")
+        # "Failed" in the title is what makes it a problem in the notifications
+        add_activity_item("", "Connection Test Failed", _tested_service_name(service), "Now")
 
-    return jsonify({"success": success, "error": "" if success else message, "message": message if success else ""})
+    return jsonify({"success": success, "error": "" if success else message, "message": message if success else "",
+                    "name": _tested_service_name(service)})
 
 
 @app.route('/api/settings/config-status', methods=['GET'])
@@ -6268,9 +6454,10 @@ def test_dashboard_connection_endpoint():
     if success:
         add_activity_item("", "Dashboard Test", message, "Now")
     else:
-        add_activity_item("", "Dashboard Test", f"{service.title()} service check failed", "Now")
+        add_activity_item("", "Connection Test Failed", _tested_service_name(service), "Now")
 
-    return jsonify({"success": success, "error": "" if success else message, "message": message if success else ""})
+    return jsonify({"success": success, "error": "" if success else message, "message": message if success else "",
+                    "name": _tested_service_name(service)})
 
 @app.route('/api/detect-media-server', methods=['POST'])
 @admin_only
@@ -9170,7 +9357,7 @@ def start_download():
                 bind_correlated_grab_transfer(_acq_markers, download_id)
                 # Register download for post-processing (simple transfer to /Transfer)
                 context_key = _make_context_key(username, filename)
-                is_streaming_source = username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+                is_streaming_source = username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
                 # Per-download check overrides (Library v2 interactive search passes
                 # these): skip AcoustID and/or quality-quarantine checks on request.
                 _skip_checks = []
@@ -9828,7 +10015,7 @@ def _sweep_completed_downloads():
         _streaming_listed = True
 
         for download in all_streaming_downloads:
-            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
+            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend'):
                 source_label = download.username.title()
                 # Convert DownloadStatus to transfer format that frontend expects
                 streaming_transfer = {
@@ -9991,7 +10178,7 @@ _DOWNLOAD_SWEEP_SECONDS = 5
 # which client listings the last sweep could read: a download is only called
 # vanished when its own client was read and didn't list it
 _last_sweep_listing: dict = {'slskd': False, 'streaming': False}
-_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
 # release-level sources: a grab is a whole release, which only batch-task
 # post-processing (release import) can map to tracks. this single-file sweep
 # can't import one, so their contexts never keep it awake. a torrent or usenet
@@ -10226,6 +10413,11 @@ def _list_available_download_sources() -> tuple:
         if client:
             sources.append(_make_entry(download_mode))
 
+    # a searched friend is a source without being placed in the order
+    friends = download_orchestrator.client('friend')
+    if friends and friends.is_configured() and all(s['id'] != 'friend' for s in sources):
+        sources.append(_make_entry('friend'))
+
     return download_mode, sources
 
 
@@ -10300,8 +10492,8 @@ def get_task_candidates(task_id):
 
         # #2751: the Interactive Search shows these at once; a file you
         # blacklisted or one that failed import before is marked the way the
-        # fresh search marks it, so the window refuses it instead of letting
-        # a pick fail quietly
+        # fresh search marks it, so the window refuses the first instead of
+        # letting a pick fail quietly, and asks before the second
         from types import SimpleNamespace
         from core.downloads.decisions import accept
         from core.library2.entity_search import _refuse_blocked
@@ -12546,6 +12738,31 @@ def _get_file_not_found_error(file_path):
 from api.content_guard import VOUCHED_KEY as _CONTENT_GUARD_VOUCHED  # noqa: E402
 
 
+def _library_play_path(file_path, lib2_track_id):
+    """the file a queued library song plays from, given the path the player
+    kept and the song's id: (path, better copy or None)"""
+    if not lib2_track_id:
+        return file_path, None
+    # the same recording on another release in better quality (#2679)
+    try:
+        from core.player.sources.music import better_copy_file
+        better_copy = better_copy_file(lib2_track_id)
+    except Exception as e:  # noqa: BLE001 - the song asked for still plays
+        logger.debug("better copy lookup failed: %s", e)
+        better_copy = None
+    if better_copy:
+        return better_copy.pop('path'), better_copy
+    if not os.path.exists(file_path):
+        # a queue saved before the files moved still holds the old path: play
+        # the song's file where it is now
+        try:
+            from core.player.sources.music import moved_file
+            return moved_file(lib2_track_id, file_path) or file_path, None
+        except Exception as e:  # noqa: BLE001 - the path sent is still tried
+            logger.debug("current file lookup failed: %s", e)
+    return file_path, None
+
+
 @app.route('/api/library/play', methods=['POST'])
 @requires("music.access")
 def library_play_track():
@@ -12555,17 +12772,7 @@ def library_play_track():
         if not data or not data.get('file_path'):
             return jsonify({"success": False, "error": "file_path is required"}), 400
 
-        file_path = data['file_path']
-        better_copy = None
-        if data.get('lib2_track_id'):
-            # the same recording on another release in better quality (#2679)
-            try:
-                from core.player.sources.music import better_copy_file
-                better_copy = better_copy_file(data.get('lib2_track_id'))
-            except Exception as e:  # noqa: BLE001 - the song asked for still plays
-                logger.debug("better copy lookup failed: %s", e)
-            if better_copy:
-                file_path = better_copy.pop('path')
+        file_path, better_copy = _library_play_path(data['file_path'], data.get('lib2_track_id'))
 
         # Resolve server-side paths (e.g. /mnt/musicBackup/...) to local transfer path
         resolved = _resolve_library_file_path(file_path)
@@ -12634,6 +12841,7 @@ def library_play_track():
 
 @app.route('/api/library/log-play', methods=['POST'])
 @requires("music.access")
+@device_playback
 def library_log_play():
     """Record a SoulSync web-player play into listening_history + bump the
     track's play_count/last_played (feeds 'recently played' and smart radio).
@@ -12669,6 +12877,7 @@ def library_log_play():
 
 @app.route('/api/library/log-play/eligible', methods=['POST'])
 @requires("music.access")
+@device_playback
 def library_log_play_eligible():
     """Mark a web-player listening_history row as scrobble-eligible.
 
@@ -12704,6 +12913,11 @@ def library_now_playing():
     Body: ``{track: {title, artist, album}, duration_ms}``. Fire-and-forget
     from the player; the send runs in the background, so this answers at
     once with how many account sets were queued. Never a scrobble.
+
+    ``follow`` in the answer: somebody wants to know more than that a song
+    started (Discord status). the player then also says when it pauses, goes
+    on or jumps: ``{track, position_ms, playing, going_on: true}``, which
+    never reaches the accounts.
     """
     try:
         data = request.get_json(silent=True) or {}
@@ -12717,15 +12931,25 @@ def library_now_playing():
         # through record_play's gate: a private session, or a playlist that
         # doesn't count plays, says nothing to last.fm / listenbrainz either.
         # this called queue_now_playing straight and skipped the private check
+        from core.playback import discord_status, playing
         from core.playback.record_play import now_playing
+        from database.player_database import get_player_database
         context = data.get('context') if isinstance(data.get('context'), dict) else None
-        queued = now_playing(get_database(), config_manager, get_current_profile_id(), {
+        song = {
             'title': str(track.get('title') or ''),
             'artist': str(track.get('artist') or ''),
             'album': str(track.get('album') or ''),
             'duration_seconds': duration_seconds,
-        }, context=context)
-        return jsonify({"success": True, "queued": queued})
+        }
+        profile_id = get_current_profile_id()
+        if data.get('going_on') is True:
+            position = data.get('position_ms')
+            playing.say(profile_id, song, context=context, playing=data.get('playing') is True,
+                        position=position / 1000.0 if isinstance(position, (int, float)) else 0)
+            return jsonify({"success": True, "queued": 0})
+        queued = now_playing(get_database(), config_manager, profile_id, song, context=context)
+        return jsonify({"success": True, "queued": queued,
+                        "follow": discord_status.follows(get_player_database(), profile_id)})
     except Exception as e:
         logger.debug(f"now-playing failed (non-fatal): {e}")
         return jsonify({"success": False, "error": str(e)}), 200
@@ -13692,6 +13916,25 @@ def download_request_pick():
 from core.discovery.blocked import WORKS as _BLOCKED_WORKS, hide_blocked_in_response as _hide_blocked_artists  # noqa: E402
 
 
+def _set_radio_rows(kind, set_id, limit):
+    """a radio from an album, an artist or a playlist as player rows, the
+    song it opens with first"""
+    from core.player.radio import set_radio
+    from core.player.sources.music import _scope, hides_explicit
+    from core.radio.smart import rows_for
+    database = get_database()
+    with database._get_connection() as conn:
+        out = set_radio(conn, database, kind, set_id, scope=_scope(), hide_explicit=hides_explicit(),
+                        count=limit, profile_id=get_current_profile_id())
+        ids = [int(t["track_id"]) for t in [out["seed"], *out["tracks"]] if t]
+        rows = rows_for(conn, ids)
+    found = [rows[i] for i in ids if i in rows]
+    for row in found:
+        if row.get('image_url'):
+            row['image_url'] = fix_artist_image_url(row['image_url'])
+    return found
+
+
 @app.route('/api/library/radio')
 @requires("music.access")
 # radio keeps its own holiday check: a christmas seed plays christmas (#2332)
@@ -13699,10 +13942,18 @@ from core.discovery.blocked import WORKS as _BLOCKED_WORKS, hide_blocked_in_resp
 def library_radio():
     """Get a smart queue of similar tracks for radio mode auto-play.
 
-    Two modes: seeded (track_id → similar tracks, the classic radio refill)
-    and seedless (?library=1 → ranked-random across the whole library, the
-    Library Radio starter)."""
+    Three modes: seeded (track_id → similar tracks, the classic radio refill),
+    from a set (?kind=album|artist|playlist&id= → one of its songs, then what
+    fits it: a whole queue to start with) and seedless (?library=1 →
+    ranked-random across the whole library, the Library Radio starter)."""
     try:
+        from core.player.radio import SETS
+        kind, set_id = request.args.get('kind'), request.args.get('id', type=int)
+        if kind:
+            if kind not in SETS or not set_id:
+                return jsonify({"success": False, "error": "kind and id are required"}), 400
+            return jsonify({"success": True, "tracks": _set_radio_rows(
+                kind, set_id, max(1, min(request.args.get('limit', 25, type=int), 100)))})
         track_id = request.args.get('track_id')
         library_mode = request.args.get('library') in ('1', 'true')
         if not track_id and not library_mode:
@@ -13713,10 +13964,20 @@ def library_radio():
         exclude_ids = [eid.strip() for eid in exclude_raw.split(',') if eid.strip()] if exclude_raw else None
 
         database = get_database()
+        from core.radio.smart import radio_tracks, visible_to_me
+        allow = visible_to_me(database)
         if track_id:
-            result = database.get_radio_tracks(track_id, limit=limit, exclude_ids=exclude_ids)
+            # recent: what played before this song, newest first. from: the song
+            # the radio started from. both optional, both steer it
+            recent = [r.strip() for r in request.args.get('recent', '').split(',') if r.strip()]
+            result = radio_tracks(database, [track_id, *recent], limit=limit, exclude=exclude_ids or (),
+                                  anchor=request.args.get('from'), profile_id=get_current_profile_id(),
+                                  allow=allow, analyse=True)
         else:
             result = database.get_library_radio_tracks(limit=limit, exclude_ids=exclude_ids)
+            if allow is not None and result.get('success'):
+                ok = allow([t['id'] for t in result['tracks']])
+                result['tracks'] = [t for t in result['tracks'] if t['id'] in ok]
 
         if not result.get('success'):
             return jsonify(result), 404
@@ -13904,7 +14165,9 @@ def _proxy_stream_url_with_range(stream_url, extra_headers=None, on_error=None):
     return Response(_gen(), status=upstream.status_code, headers=passthrough)
 
 
-def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False):
+def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False,
+                                 progressive=False, expected_size=0,
+                                 progressive_state=None, progressive_wait_s=15.0):
     """Serve an on-disk audio file with HTTP range support (HTML5 seeking).
 
     Shared by /stream/audio (current track) and /stream/library-audio (the
@@ -13914,17 +14177,21 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
     the on-disk extension isn't the audio extension — e.g. the quarantine
     streamer, whose files end in ``.quarantined`` (real type recovered from the
     sidecar). When None, the type is inferred from the file extension as before.
-    """
+
+    ``progressive``: file is still growing on disk (§12d); skips song_convert
+    probe, waits up to ``progressive_wait_s`` for requested bytes to arrive
+    before returning 416, and announces ``expected_size`` as the Content-Range
+    total so the browser keeps requesting newer ranges."""
     if not os.path.exists(file_path):
         return jsonify({"error": "Audio file not found"}), 404
 
-    if for_browser and not mimetype_override:
+    if for_browser and not mimetype_override and not progressive:
         # a song a browser can't play (alac, aiff, wma...) goes out as its
         # converted copy (core/player/song_convert.py), made once and kept.
         # music apps (subsonic) never ask for this: they get the file
         from core.player import song_convert as _song_convert
         try:
-            file_path, converted_mime = _song_convert.for_browser(file_path)
+            file_path, converted_mime = _song_convert.for_browser(file_path, mp4=_song_convert.wants_mp4(request))
         except _song_convert.Failed as e:
             return jsonify({"error": str(e)}), 503
         if converted_mime:
@@ -13933,11 +14200,12 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
     file_ext = os.path.splitext(file_path)[1].lower()
     mimetype = mimetype_override or _AUDIO_MIME_TYPES.get(file_ext, 'audio/mpeg')
     file_size = os.path.getsize(file_path)
+    total_size = max(file_size, int(expected_size or 0)) if progressive else file_size
 
     range_header = request.headers.get('Range', None)
     if range_header:
         byte_start = 0
-        byte_end = file_size - 1
+        byte_end = None
         try:
             range_match = re.match(r'bytes=(\d*)-(\d*)', range_header)
             if range_match:
@@ -13946,13 +14214,47 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
                     byte_start = int(start_str)
                 if end_str:
                     byte_end = int(end_str)
-                else:
-                    byte_end = file_size - 1
         except (ValueError, AttributeError):
             pass
 
+        if progressive and (file_size <= 0 or byte_start >= file_size):
+            # Slow progressive download: wait up to progressive_wait_s for the
+            # requested offset to land on disk instead of answering 416 immediately
+            # (which browsers treat as a fatal media error).
+            deadline = time.monotonic() + max(0.0, float(progressive_wait_s or 0.0))
+            while time.monotonic() < deadline:
+                if progressive_state is not None:
+                    try:
+                        with progressive_state.lock:
+                            still_prog = bool(progressive_state.get("progressive"))
+                            st = progressive_state.get("status")
+                            cur_fp = progressive_state.get("file_path")
+                        if cur_fp and cur_fp != file_path and os.path.exists(cur_fp):
+                            file_path = cur_fp
+                        if not still_prog or st != "ready":
+                            progressive = False
+                            if os.path.exists(file_path):
+                                file_size = os.path.getsize(file_path)
+                                total_size = file_size
+                            break
+                    except Exception:  # noqa: BLE001
+                        logger.debug("progressive range state check failed", exc_info=True)
+                try:
+                    file_size = os.path.getsize(file_path)
+                except OSError:
+                    file_size = 0
+                if file_size > byte_start:
+                    total_size = max(file_size, int(expected_size or 0)) if progressive else file_size
+                    break
+                time.sleep(0.1)
+
+        if file_size <= 0 or byte_start >= file_size:
+            resp = Response(b'', status=416, mimetype=mimetype)
+            resp.headers['Content-Range'] = f'bytes */{total_size}'
+            return resp
+
         byte_start = max(0, byte_start)
-        byte_end = min(file_size - 1, byte_end)
+        byte_end = min(file_size - 1, byte_end if byte_end is not None else file_size - 1)
         content_length = byte_end - byte_start + 1
 
         def generate():
@@ -13971,15 +14273,33 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=
                     yield chunk
 
         response = Response(generate(), status=206, mimetype=mimetype, direct_passthrough=True)
-        response.headers.add('Content-Range', f'bytes {byte_start}-{byte_end}/{file_size}')
+        response.headers.add('Content-Range', f'bytes {byte_start}-{byte_end}/{total_size}')
         response.headers.add('Accept-Ranges', 'bytes')
         response.headers.add('Content-Length', str(content_length))
-        response.headers.add('Cache-Control', 'no-cache')
+        response.headers.add('Cache-Control', 'no-store' if progressive else 'no-cache')
+        return response
+    elif progressive:
+        def generate_full():
+            with open(file_path, 'rb') as f:
+                remaining = file_size
+                while remaining > 0:
+                    chunk = f.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+
+        response = Response(generate_full(), status=200, mimetype=mimetype, direct_passthrough=True)
+        response.headers.add('Accept-Ranges', 'bytes')
+        response.headers.add('Content-Length', str(file_size))
+        response.headers['Cache-Control'] = 'no-store'
         return response
     else:
         response = send_file(file_path, as_attachment=False, mimetype=mimetype)
-        response.headers.add('Accept-Ranges', 'bytes')
-        response.headers.add('Content-Length', str(file_size))
+        # send_file already sets Accept-Ranges and Content-Length; add() would
+        # send each header twice, which clients reject (issue #2996).
+        response.headers['Accept-Ranges'] = 'bytes'
+        response.headers['Content-Length'] = str(file_size)
         response.headers['Cache-Control'] = 'no-cache'
         return response
 
@@ -14006,6 +14326,8 @@ def stream_audio():
             mimetype_override = (sess.get("mimetype_override")
                                  if sess.get("mimetype_override_path") == file_path
                                  else None)
+            progressive = bool(sess.get("progressive"))
+            expected_size = int(sess.get("expected_size") or 0)
 
         # Library track played via the media server's stream API (#809).
         if stream_url:
@@ -14020,7 +14342,11 @@ def stream_audio():
         if file_path != _LAST_SERVED_AUDIO.get('path'):
             _LAST_SERVED_AUDIO['path'] = file_path
             logger.info(f"Serving audio file: {os.path.basename(file_path)}")
-        return _serve_audio_file_with_range(file_path, mimetype_override=mimetype_override, for_browser=True)
+        return _serve_audio_file_with_range(
+            file_path, mimetype_override=mimetype_override, for_browser=True,
+            progressive=progressive, expected_size=expected_size,
+            progressive_state=sess if progressive else None,
+        )
     except Exception as e:
         logger.error(f"Error serving audio file: {e}")
         return jsonify({"error": str(e)}), 500
@@ -14041,6 +14367,8 @@ def stream_library_audio():
         raw_path = request.args.get('path', '')
         if not raw_path:
             return jsonify({"error": "path is required"}), 400
+        # the file /api/library/play will play next, not where it used to be
+        raw_path, _ = _library_play_path(raw_path, request.args.get('lib2_track_id'))
         resolved = _resolve_library_file_path(raw_path)
         if not resolved or not os.path.exists(resolved):
             # Not on disk — same Navidrome stream fallback as /api/library/play
@@ -16005,6 +16333,8 @@ def parse_youtube_playlist(url):
             return playlist_data
 
     except Exception as e:
+        from core.playlists import source_state
+        source_state.note(source_state.youtube_kind(str(e)))
         logger.error(f"Error parsing YouTube playlist: {e}")
         return None
 
@@ -16408,6 +16738,7 @@ def _apply_path_template(template: str, context: dict, held=None) -> str:
         'disc': str(_disc_number) if _multi_disc else '',
         'discnum': str(_disc_number) if _multi_disc else '',
         'year': str(clean_context.get('year', '')),
+        'date': str(clean_context.get('date') or clean_context.get('year', '')),
         'quality': clean_context.get('quality', ''),
         'disambiguation': clean_context.get('disambiguation', ''),
         # #1536: recording disambiguation, distinct from the album's $disambiguation.
@@ -16448,6 +16779,7 @@ def _apply_path_template(template: str, context: dict, held=None) -> str:
     result = held.fill(result, '$cdnum', cdnum_value)
     result = held.fill(result, '$track', f"{clean_context.get('track_number', 1):02d}")
     result = held.fill(result, '$year', str(clean_context.get('year', '')))  # Empty string instead of 'Unknown'
+    result = held.fill(result, '$date', str(clean_context.get('date') or clean_context.get('year', '')))  # #3001
 
     # Clean up extra spaces that might result from empty variables
     result = re.sub(r'\s+', ' ', result)  # Multiple spaces to single space
@@ -17249,7 +17581,7 @@ def ytdlp_status():
     version panel."""
     from core.ytdlp_update import (PYPI_URL, installed_version, is_behind,
                                    normalize_channel, parse_pypi, restart_pending,
-                                   version_on_disk)
+                                   staged_version, version_on_disk)
     channel = normalize_channel(request.args.get('channel'))
     installed = installed_version()
     on_disk = version_on_disk()
@@ -17266,6 +17598,8 @@ def ytdlp_status():
     return jsonify({'success': True, 'installed': installed, 'latest': latest,
                     'on_disk': on_disk,
                     'restart_pending': restart_pending(installed, on_disk),
+                    # a newer build the daily check got ready for the next start
+                    'staged': staged_version(),
                     'channel': channel, 'behind': is_behind(installed, latest),
                     'lookup_error': err})
 
@@ -17920,7 +18254,7 @@ def _attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
 _staging_tag_cache = {}  # full_path -> (mtime, size, meta)
 _staging_cache_lock = threading.Lock()
 
-STAGING_AUDIO_EXTENSIONS = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif'}
+STAGING_AUDIO_EXTENSIONS = MUSIC_EXTENSIONS
 
 
 def _get_staging_file_cache(batch_id):
@@ -18066,7 +18400,7 @@ def _try_source_reuse(task_id, batch_id, track):
     if not source_tracks or not last_source:
         _sr.info("Skipped — no source_tracks or no last_source")
         return False
-    if last_source.get('username') in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
+    if last_source.get('username') in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend'):
         _sr.info(f"Skipped — {last_source.get('username')} source (no folder-based reuse)")
         return False
 
@@ -18168,7 +18502,7 @@ def _store_batch_source(batch_id, username, filename):
     """Browse the successful download's folder and store results on the batch for reuse."""
     _sr = source_reuse_logger
     _sr.info(f"_store_batch_source called: batch={batch_id}, user={username}, file={filename}")
-    if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'torrent', 'usenet'):
+    if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'torrent', 'usenet'):
         _sr.info(f"Skipped — no batch_id or streaming source ({username})")
         return
 
@@ -19629,11 +19963,17 @@ def get_server_playlists():
         active_server = config_manager.get_active_media_server()
         logger.info(f"[ServerPlaylists] Active server: {active_server}")
         if not active_server:
-            return jsonify({"success": False, "error": "No media server configured"}), 400
+            from core.i18n import tr
+
+            return jsonify({"success": False, "error": tr("sync.server.noServerConfigured")}), 400
         base = media_server_engine.client(active_server)
         if not base or not base.is_connected():
             logger.warning(f"[ServerPlaylists] Server '{active_server}' not connected")
-            return jsonify({"success": False, "error": f"{active_server} not connected"}), 400
+            from core.i18n import tr
+
+            return jsonify({"success": False, "not_connected": True,
+                            "error": tr("sync.server.notConnected",
+                                        server=_media_specs.display_name(active_server))}), 400
 
         from core.sync.server_playlist_access import admin_split, visible_playlists
         scope = _server_playlist_scope(active_server)
@@ -20061,7 +20401,7 @@ def server_playlist_align(playlist_id):
 
         ok = write_server_order(active_server, client, playlist_id, playlist_name, ordered)
         if not ok:
-            return jsonify({"success": False, "error": "Failed to reorder playlist"}), 500
+            return jsonify({"success": False, "error": _write_refusal(client) or "Failed to reorder playlist"}), 500
         return jsonify({"success": True, "track_count": len(ordered),
                         "kept_extras": keep_extras})
     except Exception as e:
@@ -20069,24 +20409,25 @@ def server_playlist_align(playlist_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-def _jellyfin_playlist_tracks_fresh(jf, playlist_id, playlist_name):
-    """Playlist tracks by id, falling back to a by-name re-resolve — and which
-    id actually worked.
+def _write_refusal(client):
+    """why the media server's client left a playlist as it was, None when it
+    doesn't say"""
+    why = getattr(client, 'last_playlist_write_refusal', None)
+    return f"The playlist was not changed: {why}" if isinstance(why, str) and why else None
 
-    Jellyfin edits are delete-and-recreate (update_playlist), so the id a page
-    loaded goes stale the moment ANYTHING edits the playlist — a sync run, or
-    the previous click in this same editor. A fetch against the dead id comes
-    back empty, remove_one_occurrence removes nothing, and the endpoint 404s:
-    "Remove from playlist" looked like it did nothing at all (#1159, AfonsoG6,
-    on Jellyfin). The Plex branches have done ID-first-name-fallback since the
-    beginning, for the same delete-recreate reason — Jellyfin's never did.
 
-    An empty-but-alive playlist resolves to the same id again, which is
-    harmless: there is nothing to remove or replace in it either way.
+def _jellyfin_playlist_ids_fresh(jf, playlist_id, playlist_name):
+    """everything on the playlist, in its order, and the id it was read by.
+
+    the id a page loaded can be dead: a playlist deleted and made again on the
+    server is another one. a read by the dead id comes back empty, nothing was
+    found to remove, and "Remove from playlist" looked like it did nothing at
+    all (#1159, AfonsoG6). so an empty answer is asked again by name, as the
+    Plex branches do. an empty playlist that is alive finds itself again.
     """
-    tracks = jf.get_playlist_tracks(playlist_id) or []
-    if tracks:
-        return tracks, playlist_id
+    ids = jf.get_playlist_track_ids(playlist_id) or []
+    if ids:
+        return ids, playlist_id
     try:
         fresh = jf.get_playlist_by_name(playlist_name) if playlist_name else None
     except Exception as e:
@@ -20096,23 +20437,8 @@ def _jellyfin_playlist_tracks_fresh(jf, playlist_id, playlist_name):
     if fresh_id and fresh_id != str(playlist_id):
         logger.info("[ServerPlaylist] Stale Jellyfin playlist id %s — re-resolved '%s' to %s",
                     playlist_id, playlist_name, fresh_id)
-        return (jf.get_playlist_tracks(fresh_id) or []), fresh_id
-    return tracks, playlist_id
-
-
-def _jellyfin_recreated_playlist_id(playlist_name):
-    """The id a Jellyfin playlist got when update_playlist recreated it.
-
-    Best-effort: the edit already succeeded, so failing to learn the new id
-    must not fail the request — the client just keeps the old one and the
-    fallback above rescues the next edit.
-    """
-    try:
-        fresh = media_server_engine.client('jellyfin').get_playlist_by_name(playlist_name)
-        return str(fresh.id) if fresh else None
-    except Exception as e:
-        logger.debug("jellyfin post-edit id re-resolve failed: %s", e)
-        return None
+        return (jf.get_playlist_track_ids(fresh_id) or []), fresh_id
+    return ids, playlist_id
 
 
 def _not_on_server_refusal(active_server, track_id):
@@ -20172,8 +20498,10 @@ def server_playlist_replace_track(playlist_id):
             active_server, playlist_id, playlist_name)
         if _sp_refusal is not None:
             return _sp_refusal
+        from core.library.live_ids import live_id
         _unknown = _not_on_server_refusal(active_server, new_track_id)
-        if _unknown is not None:
+        new_track_id = live_id(_sp_client, active_server, new_track_id, library_row=_unknown is not None)
+        if new_track_id is None:
             return _unknown
 
         # Persist the correction, exactly as Find & Add does. This endpoint
@@ -20244,27 +20572,18 @@ def server_playlist_replace_track(playlist_id):
                 return jsonify({"success": False, "error": "Old track not found in playlist"}), 404
 
         elif active_server == 'jellyfin' and _sp_client:
-            _jf = _sp_client
-            current_tracks, _effective_id = _jellyfin_playlist_tracks_fresh(_jf, playlist_id, playlist_name)
-            new_track_ids = []
-            replaced = False
-            for t in (current_tracks or []):
-                tid = str(t.ratingKey)
-                if tid == str(old_track_id) and not replaced:
-                    new_track_ids.append(new_track_id)
-                    replaced = True
-                else:
-                    new_track_ids.append(tid)
-
-            if replaced:
-                new_track_objs = [type('T', (), {'ratingKey': tid, 'title': ''})() for tid in new_track_ids]
-                _jf.update_playlist(playlist_name, new_track_objs)
-                _persist_replacement()
-                # update_playlist deletes + recreates, so the caller's id just
-                # died — hand back the new one (both editors already apply it).
-                return jsonify({"success": True, "message": "Track replaced",
-                                "new_playlist_id": _jellyfin_recreated_playlist_id(playlist_name)})
-            return jsonify({"success": False, "error": "Old track not found"}), 404
+            current_ids, live_playlist_id = _jellyfin_playlist_ids_fresh(_sp_client, playlist_id, playlist_name)
+            if str(old_track_id) not in current_ids:
+                return jsonify({"success": False, "error": "Old track not found"}), 404
+            at = current_ids.index(str(old_track_id))
+            written_id = _sp_client.write_playlist(
+                playlist_name, [*current_ids[:at], str(new_track_id), *current_ids[at + 1:]],
+                playlist_id=live_playlist_id)
+            if not written_id:
+                return jsonify({"success": False, "error": _write_refusal(_sp_client)
+                                or "Jellyfin did not take the change"}), 502
+            _persist_replacement()
+            return jsonify({"success": True, "message": "Track replaced", "new_playlist_id": written_id})
 
         elif active_server == 'navidrome' and _sp_client:
             current_tracks = _sp_client.get_playlist_tracks(playlist_id)
@@ -20406,6 +20725,7 @@ def server_playlist_add_track(playlist_id):
         # Plex fetchItem() would resolve to an unrelated item -- so it is
         # translated, and refused when the track is not on this server.
         catalogue_track_id = data.get('catalogue_track_id')
+        _unknown = None  # the answer for a song this server has no id for
         if catalogue_track_id not in (None, ''):
             server_id = None
             try:
@@ -20413,15 +20733,13 @@ def server_playlist_add_track(playlist_id):
             except Exception as e:
                 logger.debug(f"add-track catalogue id translation failed: {e}")
             if not server_id:
-                return jsonify({
+                _unknown = jsonify({
                     "success": False,
                     "error": f"Track is not on the active {active_server} server"
                 }), 400
-            track_id = str(server_id)
+            track_id = str(server_id or catalogue_track_id)
         else:
             _unknown = _not_on_server_refusal(active_server, track_id)
-            if _unknown is not None:
-                return _unknown
         # #1289 item 7 + item 6: the frontend sends playlist_id=0 and a name.
         # If this name matches a mirrored playlist with a stored server link,
         # follow the stored server ID (survives server-side renames) instead
@@ -20458,6 +20776,12 @@ def server_playlist_add_track(playlist_id):
             active_server, playlist_id, playlist_name)
         if _sp_refusal is not None:
             return _sp_refusal
+        # a renamed file has a new id on the server, and one the last library
+        # update didn't reach has none here yet: ask for the file itself
+        from core.library.live_ids import live_id
+        track_id = live_id(_sp_client, active_server, track_id, library_row=_unknown is not None)
+        if track_id is None:
+            return _unknown
 
         if active_server == 'plex' and _sp_client:
             # ID-first, name-fallback — Plex deletes + recreates playlists
@@ -20521,23 +20845,20 @@ def server_playlist_add_track(playlist_id):
         elif active_server == 'jellyfin' and _sp_client:
             from core.sync.playlist_edit import plan_playlist_add
             jf = _sp_client
-            current_tracks = jf.get_playlist_tracks(playlist_id) or []
-            track_ids = [str(t.ratingKey) for t in current_tracks]
+            track_ids, live_playlist_id = _jellyfin_playlist_ids_fresh(jf, playlist_id, playlist_name)
             # Matching an unmatched source to a track already in the playlist
             # is a LINK, not a second copy — don't duplicate it (#768).
             plan = plan_playlist_add(track_ids, track_id, is_link=bool(source_track_id), position=position)
             if plan['should_insert']:
-                # #837: append the ONE found track IN PLACE. The old path called
-                # update_playlist(full track list), which on Jellyfin/Emby deletes
-                # and recreates the playlist — wiping its description + cover image.
-                # append_to_playlist adds in place (dedupe-safe), the same
-                # non-destructive op the 'append' sync mode already uses. It reads
-                # `.id` (not ratingKey) off each track, so set both.
+                # #837: append the ONE found track IN PLACE, nothing else on the
+                # playlist is touched. the same op the 'append' sync mode uses
                 new_track_obj = type('T', (), {
                     'id': str(track_id), 'ratingKey': str(track_id),
                     'title': server_track_title or '',
                 })()
-                jf.append_to_playlist(playlist_name, [new_track_obj])
+                if not jf.append_to_playlist(playlist_name, [new_track_obj], playlist_id=live_playlist_id):
+                    return jsonify({"success": False, "error": _write_refusal(jf)
+                                    or "Jellyfin did not take the change"}), 502
             _persist_find_and_add_match(source_track_id, active_server, track_id, server_track_title, source_title, source_artist, source_provider)
             return jsonify({"success": True, "message": "Track linked" if not plan['should_insert'] else "Track added"})
 
@@ -20657,19 +20978,17 @@ def server_playlist_remove_track(playlist_id):
 
         elif active_server == 'jellyfin' and _sp_client:
             from core.sync.playlist_edit import remove_one_occurrence
-            _jf = _sp_client
-            current_tracks, _effective_id = _jellyfin_playlist_tracks_fresh(_jf, playlist_id, playlist_name)
-            track_ids = [str(t.ratingKey) for t in current_tracks]
+            track_ids, live_playlist_id = _jellyfin_playlist_ids_fresh(_sp_client, playlist_id, playlist_name)
             # Remove ONE occurrence, not every copy — duplicates are the same
             # track, so deleting one must not wipe them all (#768).
             new_ids, removed = remove_one_occurrence(track_ids, remove_track_id)
             if not removed:
                 return jsonify({"success": False, "error": "Track not found in playlist"}), 404
-            new_track_objs = [type('T', (), {'ratingKey': tid, 'title': ''})() for tid in new_ids]
-            _jf.update_playlist(playlist_name, new_track_objs)
-            # Same delete-recreate as replace: report the fresh id.
-            return jsonify({"success": True, "message": "Track removed",
-                            "new_playlist_id": _jellyfin_recreated_playlist_id(playlist_name)})
+            written_id = _sp_client.write_playlist(playlist_name, new_ids, playlist_id=live_playlist_id)
+            if not written_id:
+                return jsonify({"success": False, "error": _write_refusal(_sp_client)
+                                or "Jellyfin did not take the change"}), 502
+            return jsonify({"success": True, "message": "Track removed", "new_playlist_id": written_id})
 
         elif active_server == 'navidrome' and _sp_client:
             from core.sync.playlist_edit import remove_one_occurrence
@@ -20696,9 +21015,10 @@ def server_playlist_delete(playlist_id):
     """Delete a server playlist outright — SoulSync-made or not.
 
     Same id-first, name-fallback shape as every other edit in this family:
-    Plex and Jellyfin delete-recreate on edit, so the id the page loaded may
-    already be dead (#1159 taught the Jellyfin lesson). A delete against a
-    stale id must not strand the LIVE playlist under its new id."""
+    Plex deletes and makes a playlist again on edit, so the id the page loaded
+    may already be dead, and on Jellyfin somebody else may have done it
+    (#1159). A delete against a stale id must not strand the LIVE playlist
+    under its new id."""
     try:
         data = request.get_json() or {}
         playlist_name = data.get('playlist_name', '')
@@ -20736,7 +21056,11 @@ def server_playlist_delete(playlist_id):
             if _jf.delete_playlist(playlist_id):
                 logger.info(f"[ServerPlaylist] Deleted Jellyfin playlist '{playlist_name}' ({playlist_id})")
                 return jsonify({"success": True, "message": "Playlist deleted"})
-            # stale id — the recreate gave the live playlist a new one
+            if not _jf.is_gone(playlist_id):
+                # it is there and jellyfin keeps it: another one with its name
+                # isn't what was clicked
+                return jsonify({"success": False, "error": "Jellyfin did not delete the playlist"}), 502
+            # a dead id: deleted and made again on the server, it has a new one
             try:
                 fresh = _jf.get_playlist_by_name(playlist_name)
             except Exception as e:
@@ -23484,6 +23808,18 @@ def mirror_playlist_endpoint():
 
         database = get_database()
 
+        # one spotify playlist, two ways in: from the account it is kept by its
+        # id, from a pasted link by a hash of the link. when it's already here
+        # the other way, that mirror is the answer, left as it is (a pasted
+        # link can carry fewer songs than the account does)
+        from core.playlists.source_refs import spotify_twin_ref
+        twin = spotify_twin_ref(source, source_playlist_id, data.get('description'))
+        if twin and not database.get_mirrored_playlist_by_source(
+                source, str(source_playlist_id), profile_id):
+            already = database.get_mirrored_playlist_by_source(*twin, profile_id)
+            if already:
+                return jsonify({"success": True, "playlist_id": already['id'], "already_mirrored": True})
+
         # #1656: refuse to REPLACE a non-empty mirror with an empty track
         # list. An empty payload is what a failed client-side fetch looks
         # like, and storing it deletes every track the mirror had — the
@@ -24589,6 +24925,8 @@ _DISCOVER_WARM_PATHS = [
     '/api/discover/seasonal/current',
     '/api/discover/decades/available',
     '/api/discover/moods',
+    # asking also sorts the library again when that's due
+    '/api/discover/sound-mixes',
     '/api/discover/for-you',
     # the made-for-you draws: as the discover page asks for them (the shuffle
     # with its limit), so the warmed answer is the one it reads
@@ -24696,6 +25034,11 @@ def _start_discover_warmer():
 
     def loop():
         _t.sleep(15)  # let boot finish before the first sweep
+        from core.discovery.shelf_store import has_any
+        if has_any(get_database(), "shelf_"):
+            # the pages have the answers from before the restart: leave the
+            # disk to the startup work first, which the sweep slowed down
+            _t.sleep(285)
         while True:
             # #2614: the library upgrade has the database. warming every
             # shelf on top of it slowed every page while it ran
@@ -24791,6 +25134,7 @@ _init_redownload(
     attempt_download_with_candidates_fn=_attempt_download_with_candidates,
     executor=missing_download_executor,
     monitor=download_monitor,
+    download_track_worker_fn=_download_track_worker,
 )
 
 _init_debug_info(
@@ -26409,6 +26753,9 @@ def _activity_games_library():
 
 
 def _activity_nudge(owner):
+    if owner == _activity.EVERYONE:
+        socketio.emit('jobs:changed', {})
+        return
     socketio.emit('jobs:changed', {}, to=ADMIN_SOCKET_ROOM)
     if owner is not None:
         socketio.emit('jobs:changed', {}, to=f'member:{owner}')
@@ -26720,6 +27067,7 @@ _cfg_mpl(
     _matching_engine=lambda: matching_engine,
     _get_automation_deps=lambda: _automation_deps,
     _repair_worker=lambda: repair_worker,
+    _media_server_engine=lambda: media_server_engine,
 )
 app.register_blueprint(_bp_mpl())
 
@@ -26727,6 +27075,10 @@ app.register_blueprint(_bp_mpl())
 from api.user_playlists import configure as _cfg_upl, create_blueprint as _bp_upl
 _cfg_upl(get_database=get_database, config_manager=config_manager)
 app.register_blueprint(_bp_upl())
+# smart playlists: rules over the library that keep a playlist filled
+from api.smart_playlists import configure as _cfg_smart, create_blueprint as _bp_smart
+_cfg_smart(get_database=get_database)
+app.register_blueprint(_bp_smart())
 # the /player app's own store: where each profile is in what it plays
 from api.player import create_blueprint as _bp_player
 app.register_blueprint(_bp_player())
@@ -26761,6 +27113,17 @@ app.register_blueprint(_bp_player_info())
 # ...and play on: a phone drives another screen through the server
 from api.player_remote import create_blueprint as _bp_player_remote
 app.register_blueprint(_bp_player_remote())
+from api.discord_status import create_blueprint as _bp_discord_status
+app.register_blueprint(_bp_discord_status())
+# ...and the songs of a queue that aren't in the library
+from api.player_missing import configure as _cfg_missing, create_blueprint as _bp_missing
+_cfg_missing(config_manager=config_manager, deezer=lambda: _get_deezer_client(),
+             proxy=_proxy_stream_url_with_range,
+             serve_file=lambda path: _serve_audio_file_with_range(path, for_browser=True))
+app.register_blueprint(_bp_missing())
+# ...and listening together: a party that plays music
+from api.player_listening import create_blueprint as _bp_player_listening
+app.register_blueprint(_bp_player_listening())
 # ...and one music queue across the web player and music apps
 from api.player_queue import create_blueprint as _bp_player_queue
 app.register_blueprint(_bp_player_queue())
@@ -26838,6 +27201,11 @@ _cfg_is(
     _get_audio_quality_string=_get_audio_quality_string,
 )
 app.register_blueprint(_bp_is())
+
+# what waits on a person, for the dashboard's list (api/attention.py)
+from api.attention import configure as _cfg_att, create_blueprint as _bp_att
+_cfg_att(get_database=get_database)
+app.register_blueprint(_bp_att())
 
 # sample studio: resolve track files with the same resolver playback uses, so
 # a track that plays can also be analyzed, previewed and chopped. warm=False
@@ -27108,6 +27476,24 @@ _cfg_dev(get_database=get_database, config_manager=config_manager,
          require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_dev())
 
+# friend servers (api/friend_servers.py): two servers linked by their admins
+from api.friend_servers import configure as _cfg_friends, create_blueprint as _bp_friends
+_cfg_friends(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_friends())
+# a friend's place, for the people here (api/friend_place.py)
+from api.friend_place import configure as _cfg_place, create_blueprint as _bp_place
+_cfg_place(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_place())
+# copies between two friends' libraries (api/friend_copies.py)
+from api.friend_copies import configure as _cfg_copies, create_blueprint as _bp_copies
+_cfg_copies(get_database=get_database)
+app.register_blueprint(_bp_copies())
+
+# one-time share links (api/share_links.py)
+from api.share_links import configure as _cfg_share, create_blueprint as _bp_share
+_cfg_share(get_database=get_database, config_manager=config_manager, require_login_enabled=_require_login_enabled)
+app.register_blueprint(_bp_share())
+
 # reach from anywhere (api/remote_access.py): why the internet can't get in,
 # and the guided tailscale / cloudflare tunnel setup, in Settings > Devices
 from api.remote_access import configure as _cfg_ra, create_blueprint as _bp_ra
@@ -27139,6 +27525,7 @@ _cfg_subsonic(get_database=get_database, config_manager=config_manager,
               flush_scrobbles=lambda: listening_stats_worker.request_scrobble_flush()
               if listening_stats_worker is not None else None,
               otf_search=_subsonic_otf.default_otf_search,
+              otf_twin=_subsonic_otf.primary_twin,
               version=SOULSYNC_VERSION)
 app.register_blueprint(_bp_subsonic())
 
@@ -27285,6 +27672,28 @@ if 'pytest' not in _sys.modules and os.environ.get('SOULSYNC_NO_LIBRARY_BACKGROU
     _sides.register("video", "chapter pictures", _start_chapter_thumbs, _chapter_thumbs_stop,
                     alive=_chapter_thumbs_alive, module="core.player.chapter_thumbs")
 
+# player watchlist sync (core/player/watchlist_sync.py, #2845): each linked
+# profile's watchlist kept in step with its own plex watchlist or jellyfin /
+# emby favorites, every 30 minutes and soon after an edit. nothing runs for a
+# profile that linked nothing. never under pytest (it would reach plex.tv)
+if 'pytest' not in _sys.modules:
+    def _start_watchlist_sync():
+        from core.player.watchlist_sync import ensure_started
+        from database.player_database import get_player_database
+        ensure_started(get_player_database)
+
+    def _watchlist_sync_stop():
+        from core.player.watchlist_sync import stop
+        stop()
+
+    def _watchlist_sync_alive():
+        from core.player.watchlist_sync import get_worker
+        w = get_worker()
+        return bool(w is not None and w.running)
+
+    _sides.register("video", "watchlist sync", _start_watchlist_sync, _watchlist_sync_stop,
+                    alive=_watchlist_sync_alive, module="core.player.watchlist_sync")
+
 # Library Manager v2 — the UI-facing API mounted on /api/library/v2/*.
 # NOT opt-in: the cutover happened, lib2_* is the maintained catalogue, and
 # zero runtime SQL touches the legacy tables (enforced by
@@ -27373,6 +27782,11 @@ def _library_v2_scoped_direct_search(tracks, profile_id):
     return payload
 
 
+# songs copied from a friend's server file through the same two paths
+from core.friends import copies_filing as _copies_filing
+_copies_filing.configure(songs=_library_v2_scoped_direct_search, wishes=_library_v2_scoped_wishlist_search)
+
+
 # core.library2.match_status.SERVICES ids that spell their "configured" flag
 # under a different key in _get_enrichment_status() (the enrichment workers'
 # keys carry a '_enrichment' suffix for some services; others match as-is).
@@ -27444,8 +27858,13 @@ def _library_v2_configured_match_services() -> set:
     return configured
 
 
-def _acquisition_runtime_evidence():
-    """Take short, lock-protected copies before any client or DB I/O."""
+def _acquisition_runtime_evidence(*, markers_only=False):
+    """Take short, lock-protected copies before any client or DB I/O.
+
+    ``markers_only``: the quarantine entries carry just the download marker.
+    The monitor runs every 15 s and needs no more; reading every sidecar in
+    full each time (750 of them, 11 MB, twice) kept a sixth of the process's
+    python time busy."""
     with tasks_lock:
         runtime_tasks = {
             str(task_id): dict(task)
@@ -27463,6 +27882,11 @@ def _acquisition_runtime_evidence():
         get_quarantine_entry_context,
         list_quarantine_entries,
     )
+    if markers_only:
+        from core.acquisition.reconciler import marker_context
+        from core.imports.quarantine import list_reduced_contexts
+        return runtime_tasks, matched_contexts, list_reduced_contexts(
+            _get_quarantine_dir(), marker_context)
     quarantine_entries = []
     for entry in list_quarantine_entries(_get_quarantine_dir()):
         item = dict(entry)
@@ -27507,7 +27931,7 @@ def _run_persistent_acquisition_reconciliation(*, dry_run=True):
     from core.acquisition.reconciler import reconcile_persistent_grabs
 
     runtime_tasks, matched_contexts, quarantine_entries = (
-        _acquisition_runtime_evidence()
+        _acquisition_runtime_evidence(markers_only=True)
     )
     client_observations = _acquisition_client_observations()
     conn = get_database()._get_connection()
@@ -28457,6 +28881,24 @@ def start_runtime_services():
         threading.Thread(target=roku_pack.refresh_until_ready, daemon=True,
                          name='city-pack-refresh').start()
 
+        # dev.py says when it's about to restart this server (Windows)
+        from core import restart_games
+        restart_games.listen()
+
+        # what a profile plays, on this computer's own Discord. asleep until
+        # somebody turns it on (core/playback/discord_status.py)
+        try:
+            from core.playback import discord_status
+            from database.player_database import get_player_database
+            discord_status.start(get_player_database, get_database, config_manager)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("discord status not started: %s", e)
+
+        # folders a killed server left in the temp folder
+        from core import child_processes, temp_leftovers
+        child_processes.end_leftovers()
+        temp_leftovers.start()
+
         # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)
         try:
             from core import mp4_guard
@@ -28526,18 +28968,28 @@ def start_runtime_services():
 
         # #2205: fold the wal back in every few minutes, so a busy install
         # can't sit on a multi-GB wal file (SOULSYNC_DB_CHECKPOINT_MINUTES=0
-        # turns it off)
+        # turns it off). the video database keeps its connections open too now,
+        # so its wal no longer goes away with the last one
         try:
+            from core.data_dir import video_db_path
             from core.db_housekeeping import start_checkpoint_thread
             start_checkpoint_thread(str(get_database().database_path))
+            start_checkpoint_thread(video_db_path())
         except Exception as _ckpt_err:
             logger.debug(f"could not start the wal checkpoint thread: {_ckpt_err}")
+
+        from core.ytdlp_update import start_daily_check
+        start_daily_check(config_manager.get)
 
         # SoulSync Connect: obtain/renew wildcard TLS cert, serve HTTPS for
         # paired mobile/TV apps, and open the blind rendezvous WebSocket.
         try:
             from core.connect import rendezvous as _connect_rendezvous
             _connect_rendezvous.start_runtime(app, get_database, config_manager)
+            from core.friends.links import start_keeper as _start_friend_keeper
+            _start_friend_keeper()
+            from core.friends.copies_in import start_keeper as _start_copy_keeper
+            _start_copy_keeper()
         except Exception as _connect_err:
             logger.debug(f"could not start connect runtime: {_connect_err}")
 
@@ -28989,6 +29441,13 @@ def start_runtime_services():
             except Exception as _coll_err:
                 logger.error("Player collections warm-up not started: %s", _coll_err)
 
+        # what older versions stored on every wished-for track, dropped once (#2649)
+        try:
+            from core.wishlist.stored import start_slimming as _start_wishlist_slimming
+            _start_wishlist_slimming(get_database)
+        except Exception as _slim_err:
+            logger.error("Wishlist slimming not started: %s", _slim_err)
+
         # #2783: a side switched on or off somewhere no switch announces (a
         # profile deleted, a template edited) is picked up within a minute
         _sides.start_reconciler()
@@ -29056,6 +29515,7 @@ def _shell_language() -> str:
 
 
 _i18n_core.set_request_language_resolver(_shell_language)
+_i18n_core.set_request_config_resolver(_i18n_config_dir)
 
 
 @app.context_processor
@@ -29094,6 +29554,8 @@ if _DIRECT_RUN:
     # the dev server starts a thread per request with no limit: count them and
     # shed api calls past this many (#2630), as gunicorn's fixed pool does
     os.environ.setdefault("SOULSYNC_REQUEST_THREADS", "48")
+    from core.closing_handler import ClosingRequestHandler
     from core.request_watchdog import track_requests
     app.wsgi_app = track_requests(app.wsgi_app)
-    socketio.run(app, host=web_run_host, port=web_run_port, debug=False, allow_unsafe_werkzeug=True)
+    socketio.run(app, host=web_run_host, port=web_run_port, debug=False, allow_unsafe_werkzeug=True,
+                 request_handler=ClosingRequestHandler)

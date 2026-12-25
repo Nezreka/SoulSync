@@ -20,6 +20,13 @@ export function Icon({ children, ...props }: SVGProps<SVGSVGElement> & { childre
   );
 }
 
+export const LinkIcon = () => (
+  <Icon>
+    <path d="M10 14a4.5 4.5 0 0 0 6.6.4l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.4 1.4" />
+    <path d="M14 10a4.5 4.5 0 0 0-6.6-.4l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4" />
+  </Icon>
+);
+
 export const HomeIcon = () => (
   <Icon>
     <path d="M3 10.5 12 3l9 7.5" />
@@ -347,6 +354,14 @@ export const SoundIcon = () => (
 );
 
 /** sound off: a speaker with a cross */
+/** a play that doesn't count for your taste: the sparks, crossed out */
+export const TasteIcon = () => (
+  <Icon>
+    <path d="M12 4l1.6 4.4L18 10l-4.4 1.6L12 16l-1.6-4.4L6 10l4.4-1.6z" />
+    <path d="M4 20 20 4" />
+  </Icon>
+);
+
 export const SoundOffIcon = () => (
   <Icon>
     <path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" />

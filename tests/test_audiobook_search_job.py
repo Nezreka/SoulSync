@@ -347,7 +347,7 @@ class _StubProwlarr:
 def _typed_search(query, titles):
     stub = _StubProwlarr(titles)
     with _chain(("torrent",)), \
-         patch("core.prowlarr_client.ProwlarrClient", return_value=stub):
+         patch("core.indexer_client.IndexerClient", return_value=stub):
         state = _wait(start(BOOK, query=query))
     return stub, state
 

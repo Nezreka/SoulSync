@@ -100,6 +100,13 @@
     "success": true,
     "codes": []
   },
+  "/api/friend-servers": {
+    "success": true,
+    "available": true,
+    "fingerprint": "ae0396a668c3",
+    "friends": [],
+    "codes": []
+  },
   "/api/devices/remote-access": {
     "success": true,
     "verdict": {
@@ -4495,7 +4502,8 @@
   "/api/ytdlp/status": {
     "behind": true,
     "installed": "2026.11.01",
-    "latest": "2026.11.10"
+    "latest": "2026.11.10",
+    "staged": null
   },
   "/status": {
     "media_server": {

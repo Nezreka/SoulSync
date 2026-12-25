@@ -16,7 +16,13 @@ vi.mock('@/app/api-client', () => ({
   },
 }));
 vi.mock('./auto-caps', () => ({
-  deviceCaps: () => ({ max_h: 1080, codecs: 'h264,vp9', hdr: 0 }),
+  deviceCaps: () => ({
+    max_h: 1080,
+    codecs: 'h264,vp9',
+    mp4_codecs: 'h264',
+    acodecs: 'aac,opus',
+    hdr: 0,
+  }),
   measuredKbps: async () => 25000,
   rememberedFourK: () => null,
 }));
@@ -41,6 +47,8 @@ describe('auto quality from the browser', () => {
       q: 'auto',
       max_h: 1080,
       codecs: 'h264,vp9',
+      mp4_codecs: 'h264',
+      acodecs: 'aac,opus',
       hdr: 0,
       kbps: 25000,
       cap: '720p',
@@ -67,12 +75,26 @@ describe('auto quality from the browser', () => {
     }
     expect(urls).toEqual(['player/playable/movie/9', 'player/playable/movie/5']);
     expect(calls[0]).toMatchObject({ part: '77', cap: '720p' });
-    expect(calls[1]).toEqual({ q: '720p' });
+    expect(calls[1]).toEqual({
+      q: '720p',
+      max_h: 1080,
+      codecs: 'h264,vp9',
+      mp4_codecs: 'h264',
+      acodecs: 'aac,opus',
+      hdr: 0,
+    });
   });
 
-  it('a picked quality sends none of it', async () => {
-    await browserDeps().playable(movie, '720p', pick);
-    expect(calls[0]).toEqual({ q: '720p' });
+  it('a picked quality sends screen caps but no speed, stall cap, or confirm4k', async () => {
+    await browserDeps().playable(movie, '720p', { ...pick, cap: '480p', confirm4k: 'convert' });
+    expect(calls[0]).toEqual({
+      q: '720p',
+      max_h: 1080,
+      codecs: 'h264,vp9',
+      mp4_codecs: 'h264',
+      acodecs: 'aac,opus',
+      hdr: 0,
+    });
   });
 
   it('a 4K conversion asks, and the answer goes back with the request', async () => {

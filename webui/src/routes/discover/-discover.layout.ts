@@ -17,11 +17,14 @@
  * observable behaviour, minus the DOM churn.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** Stable id for each section, matching the vanilla's DOM ids where it had them. */
 export type DiscoverSectionId =
   | 'cache-genre-explorer'
   | 'your-mixes-section'
   | 'mood-mixes-section'
+  | 'sound-mixes-section'
   | 'year-mixes-section'
   | 'adv-wave'
   | 'listening-recs-section'
@@ -73,6 +76,7 @@ const pair = (a: DiscoverSectionId, b: DiscoverSectionId): DiscoverLayoutEntry =
 export const DISCOVER_LAYOUT: DiscoverLayoutEntry[] = [
   single('your-mixes-section'), //                                    made for you
   single('mood-mixes-section'), //                                    moods, from your own albums
+  single('sound-mixes-section'), //                                   songs that belong together
   single('adv-wave'), //                                              the dial
   pair('listening-recs-section', 'recommended-artists-section'), //   its two targets
   single('further-out'), //                                           a step past them, the dial's reach
@@ -112,35 +116,63 @@ export const DISCOVER_LAYOUT: DiscoverLayoutEntry[] = [
 export type EmptyPolicy = { kind: 'hide' } | { kind: 'empty-state'; message: string };
 
 const HIDE: EmptyPolicy = { kind: 'hide' };
-const emptyState = (message: string): EmptyPolicy => ({ kind: 'empty-state', message });
+const emptyState = (getMessage: () => string): EmptyPolicy => ({
+  kind: 'empty-state',
+  get message() {
+    return getMessage();
+  },
+});
 
 /** The controller's own default, for sections that set no message. */
 export const DEFAULT_EMPTY_MESSAGE = 'Nothing to show';
 
 export const SECTION_EMPTY_POLICY: Partial<Record<DiscoverSectionId, EmptyPolicy>> = {
   // Made For You holds 'Build a mix', so it stays with nothing in it yet.
-  'your-mixes-section': emptyState(
-    'Your mixes show up here after a watchlist scan. You can build your own now.',
+  'your-mixes-section': emptyState(() =>
+    i18nT('discover.layout.emptyYourMixes', {
+      defaultValue: 'Your mixes show up here after a watchlist scan. You can build your own now.',
+    }),
   ),
   // hideWhenEmpty: true — these vanish.
   // no tagged albums, no moods: nothing to show and nothing to do about it here
   'mood-mixes-section': HIDE,
+  'sound-mixes-section': HIDE,
   'recommended-artists-section': HIDE,
   'listening-recs-section': HIDE,
   'your-albums-section': HIDE,
   'your-artists-section': HIDE,
   // no MetaSync connected, or nothing charted yet: nothing to offer
   'sin-charts': HIDE,
-  'top-charts': emptyState('No chart for this country yet'),
-  'music-news': emptyState('No stories yet'),
+  'top-charts': emptyState(() =>
+    i18nT('discover.layout.emptyTopCharts', { defaultValue: 'No chart for this country yet' }),
+  ),
+  'music-news': emptyState(() =>
+    i18nT('discover.layout.emptyMusicNews', { defaultValue: 'No stories yet' }),
+  ),
   // stays: it's where you set your area, and it says why it's empty
-  'upcoming-concerts': emptyState('Set your area to see concerts near you'),
-  'further-out': emptyState('Nothing further out yet: it builds from your recommendations'),
+  'upcoming-concerts': emptyState(() =>
+    i18nT('discover.layout.emptyUpcomingConcerts', {
+      defaultValue: 'Set your area to see concerts near you',
+    }),
+  ),
+  'further-out': emptyState(() =>
+    i18nT('discover.layout.emptyFurtherOut', {
+      defaultValue: 'Nothing further out yet: it builds from your recommendations',
+    }),
+  ),
 
   // hideWhenEmpty absent → the controller default (false): stay and explain.
-  'recent-releases': emptyState('No recent releases found'),
-  'seasonal-albums-section': emptyState('No seasonal albums found'),
-  'discover-bylt-sections': emptyState(DEFAULT_EMPTY_MESSAGE),
+  'recent-releases': emptyState(() =>
+    i18nT('discover.layout.emptyRecentReleases', { defaultValue: 'No recent releases found' }),
+  ),
+  'seasonal-albums-section': emptyState(() =>
+    i18nT('discover.layout.emptySeasonalAlbums', {
+      defaultValue: 'No seasonal albums found',
+    }),
+  ),
+  'discover-bylt-sections': emptyState(() =>
+    i18nT('discover.layout.emptyDefault', { defaultValue: 'Nothing to show' }),
+  ),
 
   // The cache-* shelves do not use the controller at all: their loaders early-
   // return without ever creating the section, so an empty result means the
@@ -230,16 +262,37 @@ export function buildLayoutRows(
 export type DiscoverZoneId = 'for-you' | 'new-missing' | 'library' | 'tools';
 
 export const DISCOVER_ZONES: { id: DiscoverZoneId; label: string }[] = [
-  { id: 'for-you', label: 'For You' },
-  { id: 'new-missing', label: 'New & Missing' },
-  { id: 'library', label: 'From Your Library' },
-  { id: 'tools', label: 'Explore & Build' },
+  {
+    id: 'for-you',
+    get label() {
+      return i18nT('discover.layout.zoneForYou', { defaultValue: 'For You' });
+    },
+  },
+  {
+    id: 'new-missing',
+    get label() {
+      return i18nT('discover.layout.zoneNewMissing', { defaultValue: 'New & Missing' });
+    },
+  },
+  {
+    id: 'library',
+    get label() {
+      return i18nT('discover.layout.zoneLibrary', { defaultValue: 'From Your Library' });
+    },
+  },
+  {
+    id: 'tools',
+    get label() {
+      return i18nT('discover.layout.zoneTools', { defaultValue: 'Explore & Build' });
+    },
+  },
 ];
 
 /** Where each section lives unless the profile's saved layout says otherwise. */
 export const DEFAULT_SECTION_ZONE: Record<DiscoverSectionId, DiscoverZoneId> = {
   'your-mixes-section': 'for-you',
   'mood-mixes-section': 'for-you',
+  'sound-mixes-section': 'for-you',
   'adv-wave': 'for-you',
   'listening-recs-section': 'for-you',
   'recommended-artists-section': 'for-you',

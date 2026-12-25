@@ -68,6 +68,13 @@ describe('the list', () => {
     expect(container.querySelector('.sync-history-thumb')?.getAttribute('src')).toBe('/art.jpg');
   });
 
+  it('shows the source mark when the artwork is gone, not a broken picture', () => {
+    const { container } = renderPanel({ entries: [entry({ thumb_url: '/gone.jpg' })] });
+    fireEvent.error(container.querySelector('.sync-history-thumb') as Element);
+    expect(container.querySelector('.sync-history-thumb')).toBeNull();
+    expect(container.querySelector('.sync-history-thumb-placeholder')).not.toBeNull();
+  });
+
   it('says the history is empty rather than showing a blank pane', () => {
     renderPanel({ entries: [], stats: {} });
     expect(screen.getByText(/No sync history yet/)).toBeInTheDocument();

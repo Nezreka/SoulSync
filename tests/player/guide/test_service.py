@@ -34,7 +34,7 @@ def _fetch_from(inputs, calls=None):
         "/api/player/guide/channels": {"server": [m for m in inputs["made_list"] if m["scope"] == "server"],
                                        "mine": [m for m in inputs["made_list"] if m["scope"] == "mine"]},
         "/api/player/music-channels": {"channels": inputs["music_channels"]},
-        "/api/library/v2/songs?limit=1": {"pagination": {"total_count": len(inputs["music_pool"])}},
+        "/api/player/guide/seasons": {"channels": inputs["seasons"]},
     }
     for p in inputs["playlists"]:
         routes[f"/api/player/playlists/{p['id']}"] = {"playlist": {"songs": p["songs"]}}
@@ -46,7 +46,7 @@ def _fetch_from(inputs, calls=None):
     def fetch(path):
         if calls is not None:
             calls.append(path)
-        if path.startswith("/api/library/v2/songs?limit=300"):
+        if path.startswith("/api/library/v2/songs/shuffle?count=300&seed=music%7C"):
             return {"songs": inputs["music_pool"]}
         return routes.get(path)
     return fetch
@@ -213,3 +213,11 @@ def test_a_published_build_warms_the_days_without_holding_the_answer(src, monkey
     cold = service.window(service.build(src["inputs"], src["now"]), frm, to)
     assert service.window(built, frm, to) == cold
     service.reset()
+
+
+def test_the_days_songs_are_never_a_page_deep_in_the_list(src):
+    # a page 957 deep in 300k songs took up to 80 s, and every build waited for it
+    calls = []
+    service.gather_inputs(_fetch_from(src["inputs"], calls))
+    songs = [c for c in calls if "/songs" in c]
+    assert len(songs) == 1 and songs[0].startswith("/api/library/v2/songs/shuffle?count=300&seed=")

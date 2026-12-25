@@ -34,6 +34,15 @@ export interface GamesPlaySettings {
   default_run_ahead_tier1: boolean;
   /** the stream's height: 720, 1080 or 1440 (its bitrate follows) */
   stream_resolution?: number;
+  /** PS5/PS4 & PC Remote Play LAN quality tier (1080p60 ceiling on PS5/PS4) */
+  remote_play_quality?: 'auto' | 'standard' | 'high' | 'max';
+  /** the most frames a second a gaming PC is asked for: 60, 90 or 120 */
+  remote_play_fps?: number;
+  /** the largest picture a gaming PC sends: 720, 1080, 1440 or 2160 lines; 0 is what the screen has */
+  remote_play_resolution?: number;
+  /** HDR and surround sound, where the screen and the speakers have them */
+  remote_play_hdr?: boolean;
+  remote_play_surround?: boolean;
   /** 3D cores render above their console's resolution, matched to the stream */
   high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
@@ -42,6 +51,12 @@ export interface GamesPlaySettings {
   turn_url: string | null;
   turn_username: string | null;
   turn_credential_configured: boolean;
+  turn_secret_configured?: boolean;
+  /** streaming through Docker's bridge network (#2852): saved, and in force (an env var fills a blank) */
+  stream_udp_ports?: string;
+  stream_advertise_address?: string;
+  stream_udp_ports_effective?: string;
+  stream_advertise_address_effective?: string;
 }
 
 export interface GamesSetup {
@@ -106,12 +121,21 @@ export interface GamesSettingsBody {
   max_concurrent_sessions?: number;
   default_run_ahead_tier1?: boolean;
   stream_resolution?: number;
+  remote_play_quality?: 'auto' | 'standard' | 'high' | 'max';
+  /** the most frames a second a gaming PC is asked for: 60, 90 or 120 */
+  remote_play_fps?: number;
+  remote_play_resolution?: number;
+  remote_play_hdr?: boolean;
+  remote_play_surround?: boolean;
   high_quality_stream?: boolean;
   enhanced_graphics?: boolean;
   console_intro?: boolean;
   turn_url?: string;
   turn_username?: string;
   turn_credential?: string;
+  turn_secret?: string;
+  stream_udp_ports?: string;
+  stream_advertise_address?: string;
 }
 
 export interface GamesSystemStat {
@@ -563,6 +587,48 @@ export interface GamesCoreItem {
   host_vulkan?: boolean | null;
 }
 
+/** one installed build of a core; games run on the default unless held to another */
+export interface CoreVersion {
+  hash: string;
+  label: string;
+  source: 'latest' | 'stable' | 'file';
+  installed_at: string;
+  size_bytes: number;
+  is_default: boolean;
+  games: { id: number; name: string }[];
+}
+
+export interface CoreVersions {
+  core_id: string;
+  display_name: string;
+  versions: CoreVersion[];
+  /** a release being fetched */
+  job: {
+    state: 'running' | 'done' | 'failed';
+    release: string;
+    progress: number;
+    error: string | null;
+  } | null;
+}
+
+export interface CoreSetting {
+  key: string;
+  label: string;
+  /** the core's own */
+  default: string;
+  values: string[];
+}
+
+export interface CoreSettings {
+  core_id: string;
+  display_name: string;
+  settings: CoreSetting[];
+  /** what SoulSync picks by itself (the resolution, the renderer) */
+  auto: Record<string, string>;
+  /** the admin's, for every game on the emulator */
+  saved: Record<string, string>;
+}
+
 export interface GamesBiosFile {
   filename: string;
   description: string;
@@ -684,6 +750,8 @@ export interface GamesSaveBackupRecord {
 }
 
 export interface GamesSavesResponse {
+  /** a battery save, a memory card of the game's own, or kept by the console with its other games' */
+  kind: 'battery' | 'card' | 'console';
   sram: GamesSaveRecord | null;
   states: GamesSaveStateRecord[];
   backups: GamesSaveBackupRecord[];
@@ -714,6 +782,7 @@ export interface GamesSession {
   game_name: string;
   system_code: string;
   system_name: string;
+  is_2d?: boolean;
   core_id: string;
   core_version_hash: string;
   host_profile_id: number;
@@ -731,10 +800,23 @@ export interface GamesSession {
   bitrate_kbps: number;
   slots: Record<
     string,
-    { profile_id: number; client_kind: string; local: boolean; connected_at: string }
+    {
+      profile_id: number;
+      client_kind: string;
+      local: boolean;
+      connected_at: string;
+      /** this browser's own; missing when the server can't tell */
+      here?: boolean;
+    }
   >;
   viewers: Array<{ profile_id: number; client_kind: string; joined_at: string }>;
   viewer_count: number;
+  /** a PC or PlayStation stream: its half of the way, from the bridge */
+  remote_stream?: import('@/features/settings/tabs/remote-bridge.api').RemoteStreamStats | null;
+  /** a PlayStation that can be put in rest mode when the stream ends */
+  remote_can_rest?: boolean;
+  /** a PC that can be told a controller is a PlayStation one */
+  remote_pad_kinds?: boolean;
   telemetry: Record<string, number>;
   max_players: number;
   coop_available: boolean;
@@ -749,6 +831,8 @@ export interface GamesSession {
   }>;
   boxart_url: string | null;
   started_at: string;
+  /** why it stopped by itself (a crash); null while it runs and however else it ended */
+  stopped?: string | null;
 }
 
 export interface GamesSessionStartResponse {
@@ -879,6 +963,7 @@ export interface GamesImportScanItem {
     | 'hack'
     | 'translation'
     | 'trained'
+    | 'sheet'
     | 'unknown';
   raw_status: string;
   reason: string;
@@ -1010,6 +1095,8 @@ export interface GamesTitleDetail {
     core_id: string | null;
     run_ahead_frames: number | null;
     crt_shader: string | null;
+    core_version_hash?: string | null;
+    core_settings?: Record<string, string>;
   } | null;
   dat_source?: string;
   allows_set_extraction?: boolean;

@@ -389,3 +389,25 @@ def test_a_follower_given_another_rule_starts_from_the_default_pair(client, monk
                         lambda key, default=None: values.get(key, real_get(key, default)))
     test_client.post("/api/watchlist/artist/sp-1/config", json={"include_remixes": True})
     assert tuple(_live_tracks(db)) == (1, 0)
+
+
+def test_an_artists_settings_wait_for_the_lock_like_everything_else(client, monkeypatch):
+    """these opened the database by themselves and gave up on a busy one after
+    sqlite's own 5 s, so saving an artist during a big scan could fail"""
+    import sqlite3
+    test_client, db = client
+    impatient = []
+    real = sqlite3.connect
+
+    def connect(path, *a, **kw):
+        if str(path) == str(db.database_path) and kw.get("timeout", 5.0) < 30:
+            impatient.append(kw)
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    assert test_client.get("/api/watchlist/artist/sp-1/config").status_code == 200
+    assert test_client.post("/api/watchlist/artist/sp-1/config", json={"include_eps": True}).status_code == 200
+    linked = test_client.post("/api/watchlist/artist/sp-1/link-provider",
+                              json={"provider": "deezer", "provider_id": "42"})
+    assert linked.status_code == 200, linked.get_json()
+    assert impatient == []

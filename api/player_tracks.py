@@ -51,16 +51,85 @@ def _refused(e):
     return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
 
 
-def source_tracks(source):
-    """(tracks, origin, ffmpeg) for a resolved video, or None without ffmpeg"""
+def _probe_args(source):
     from core.player import tracks as K
     from core.player import transcode as T
     ffmpeg = T.ffmpeg_path()
     if not ffmpeg:
         return None
     origin = source.path if source.mode == "file" else source.url
-    key = K.file_key(source.path, ("media-file", source.extra.get("file_id"), origin if source.mode == "file" else None))
-    return K.all_tracks(T.ffprobe_for(ffmpeg), origin, key, source.path), origin, ffmpeg, key
+    extra = getattr(source, "extra", None) or {}
+    key = K.file_key(source.path, ("media-file", extra.get("file_id"), origin if source.mode == "file" else None))
+    return origin, ffmpeg, key
+
+
+def _persist_video_facts(source, tracks) -> None:
+    """best-effort, idempotent write-back of probed video facts to media_files
+    so subsequent plays (and server restarts) skip ffprobe (§8)"""
+    if source.mode != "file":
+        return
+    file_id = (getattr(source, "extra", None) or {}).get("file_id")
+    if file_id is None or not tracks:
+        return
+    video = (tracks.get("video") or [None])[0]
+    if not isinstance(video, dict) or not video:
+        return
+    bit_depth = video.get("bit_depth")
+    pix_fmt = video.get("pix_fmt")
+    interlaced = 1 if video.get("interlaced") else 0
+    bits = video.get("bitrate")
+    if not bits:
+        fmt = tracks.get("format") or {}
+        if fmt.get("bitrate"):
+            bits = fmt["bitrate"] - sum(a.get("bitrate") or 0 for a in tracks.get("audio") or [])
+    kbps = int(bits / 1000) if bits and bits > 0 else None
+    if bit_depth is None and pix_fmt is None and kbps is None:
+        return
+    try:
+        from api.video import get_video_db
+        with get_video_db()._get_connection() as conn:
+            conn.execute(
+                "UPDATE media_files SET bit_depth = COALESCE(?, bit_depth), "
+                "pix_fmt = COALESCE(?, pix_fmt), interlaced = ?, "
+                "video_bitrate_kbps = COALESCE(?, video_bitrate_kbps) WHERE id = ?",
+                (bit_depth, pix_fmt, interlaced, kbps, int(file_id)),
+            )
+            conn.commit()
+    except Exception:  # noqa: BLE001 - best-effort cache write-back never fails a play
+        logger.debug("couldn't persist video facts for media_file %s", file_id, exc_info=True)
+
+
+def source_probe(source):
+    """(probed_tracks, origin, ffmpeg, key) for a resolved video, without
+    scanning the folder for sidecar subtitles. None without ffmpeg"""
+    from core.player import tracks as K
+    from core.player import transcode as T
+    args = _probe_args(source)
+    if args is None:
+        return None
+    origin, ffmpeg, key = args
+    was_cached = K.cached(key) is not None
+    probed = K.probe(T.ffprobe_for(ffmpeg), origin, key)
+    if not was_cached and probed.get("video"):
+        _persist_video_facts(source, probed)
+    return probed, origin, ffmpeg, key
+
+
+def source_tracks(source):
+    """(tracks, origin, ffmpeg, key) for a resolved video, or None without ffmpeg"""
+    from core.player import tracks as K
+    from core.player import transcode as T
+    args = _probe_args(source)
+    if args is None:
+        return None
+    origin, ffmpeg, key = args
+    was_cached = K.cached(key) is not None
+    found = K.all_tracks(T.ffprobe_for(ffmpeg), origin, key, source.path)
+    if not was_cached:
+        probed = K.cached(key)
+        if probed and probed.get("video"):
+            _persist_video_facts(source, probed)
+    return found, origin, ffmpeg, key
 
 
 def _resolve(item_type, item_id):
@@ -144,7 +213,9 @@ def tracks(item_type, item_id):
     found_markers = _markers(item_type, source, out.get("chapters") or [])
     if out.get("chapters"):
         out["chapters"] = _with_thumbs(item_type, item_id, source, out["chapters"])
-    return jsonify({"success": True, **out, "markers": found_markers})
+    # which file these are from: a player that got another copy asks for that one's
+    return jsonify({"success": True, **out, "markers": found_markers,
+                    "file_id": source.extra.get("file_id")})
 
 
 @bp.route("/api/player/subtitle-delay/<item_type>/<path:item_id>", methods=["PUT"])

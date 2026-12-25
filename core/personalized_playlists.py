@@ -52,6 +52,12 @@ _OWNED_IDS_TTL = 300.0
 # a new file still rebuilds them, but not more than once a minute: during a
 # download run every file moved the stamp and every shelf paid a ~4s rebuild
 _OWNED_IDS_MIN_AGE = 60.0
+# both limits assume a build of a few seconds. on a 1.2M-file library it reads
+# for 70-260s, and the discover warmer asks every 25 minutes, so every sweep
+# paid for a whole new walk. an answer is now kept for this many times what it
+# cost, up to two hours; a quick build keeps the limits above.
+_OWNED_IDS_COST_FACTOR = 60.0
+_OWNED_IDS_MAX_KEEP = 7200.0
 
 # the three id lists, as the old per-connection filter read them. a pool row
 # is owned when any of its three ids is in the matching list.
@@ -67,11 +73,14 @@ _owned_pool_guard = threading.Lock()
 _owned_pool_builds: Dict[str, threading.Lock] = {}
 # database file -> (stamp, built at, ids of owned pool rows in order)
 _owned_pool_cache: Dict[str, Tuple[Any, float, Tuple[int, ...]]] = {}
+# database file -> seconds the kept answer took to build
+_owned_pool_cost: Dict[str, float] = {}
 
 
 def clear_owned_pool_cache() -> None:
     with _owned_pool_guard:
         _owned_pool_cache.clear()
+        _owned_pool_cost.clear()
 
 
 def recency_weighted_genres(top, recent, genres_by_name, recent_share: float = 2 / 3):
@@ -128,7 +137,9 @@ def _owned_pool_ids(conn) -> Tuple[Any, Tuple[int, ...]]:
 
     def fresh(hit):
         age = _time.monotonic() - hit[1]
-        return age < _OWNED_IDS_TTL and (hit[0] == stamp or age < _OWNED_IDS_MIN_AGE)
+        earned = min(_OWNED_IDS_MAX_KEEP, _OWNED_IDS_COST_FACTOR * _owned_pool_cost.get(db_file, 0.0))
+        return (age < max(_OWNED_IDS_TTL, earned)
+                and (hit[0] == stamp or age < max(_OWNED_IDS_MIN_AGE, earned)))
 
     hit = _owned_pool_cache.get(db_file)
     if hit is not None and fresh(hit):
@@ -143,7 +154,9 @@ def _owned_pool_ids(conn) -> Tuple[Any, Tuple[int, ...]]:
         hit = _owned_pool_cache.get(db_file)
         if hit is not None and fresh(hit):
             return hit[1], hit[2]
+        started = _time.monotonic()
         ids = _build_owned_pool_ids(conn)
+        _owned_pool_cost[db_file] = _time.monotonic() - started
         hit = (stamp, _time.monotonic(), ids)
         _owned_pool_cache[db_file] = hit
         return hit[1], hit[2]
@@ -317,8 +330,8 @@ class PersonalizedPlaylistsService:
         genres = self.genre_taste_profile(pid)
         artists: Dict[str, float] = {}
         try:
-            top = self.database.get_top_artists('all', 200, profile_id=pid) or []
-            recent = self.database.get_top_artists('30d', 200, profile_id=pid) or []
+            top = self.database.get_top_artists('all', 200, profile_id=pid, taste=True) or []
+            recent = self.database.get_top_artists('30d', 200, profile_id=pid, taste=True) or []
             from core.discovery.favorite_seeds import favorite_artist_units
             seeds = build_recency_weighted_seeds(
                 top, {a['name']: a.get('play_count', 0) for a in recent},
@@ -405,9 +418,15 @@ class PersonalizedPlaylistsService:
         genres, artists = self._taste_signals()
         if genre_profile is not None:
             genres = genre_profile
+        # what you asked for more or less of, the artist and the kind of music
+        from core.discovery.feedback import Taste
+        taste = Taste.load(self.database, _blocklist_profile())
 
         def weight(t):
             w = taste_weight(t, genres, artists) ** power
+            if not taste.is_empty:
+                w *= taste.artist_factor(t.get('artist_name'))
+                w *= taste.genre_factor(t.get('_artist_genres_raw'), t.get('artist_name'))
             return w * boost(t) if boost else w
         return draw(tracks, weight, self.rng)
 
@@ -966,10 +985,10 @@ class PersonalizedPlaylistsService:
         try:
             from core.discovery.listening_recommendations import build_genre_taste_profile
             pid = profile_id if profile_id is not None else _blocklist_profile()
-            top = self.database.get_top_artists('all', 300, profile_id=pid) or []
+            top = self.database.get_top_artists('all', 300, profile_id=pid, taste=True) or []
             # this month counts for more than its share of a lifetime: a genre
             # you moved into lately leads, the way the artist seeds do
-            recent = self.database.get_top_artists('30d', 100, profile_id=pid) or []
+            recent = self.database.get_top_artists('30d', 100, profile_id=pid, taste=True) or []
             names = [t.get('name') for t in list(top) + list(recent) if t.get('name')]
             genres_by_name = self.database.get_artist_genres_by_name(list(dict.fromkeys(names))) or {}
             return build_genre_taste_profile(recency_weighted_genres(top, recent, genres_by_name))

@@ -381,6 +381,7 @@ describe('the filter', () => {
     });
     // the lone single folds into albums, so the pills count it there
     expect(counts).toEqual({
+      library: 0,
       artists: 2,
       albums: 2,
       singles: 0,
@@ -405,14 +406,22 @@ describe('the filter', () => {
     const onFilter = vi.fn();
     render(
       <FilterPills
-        counts={{ artists: 2, albums: 1, singles: 0, tracks: 4, playlists: 0, labels: 0 }}
+        counts={{
+          library: 3,
+          artists: 2,
+          albums: 1,
+          singles: 0,
+          tracks: 4,
+          playlists: 0,
+          labels: 0,
+        }}
         filter="tracks"
         onFilter={onFilter}
         servedBy="Deezer"
       />,
     );
     const pills = screen.getAllByRole('button').map((b) => b.textContent);
-    expect(pills).toEqual(['All', 'Artists2', 'Albums1', 'Tracks4']);
+    expect(pills).toEqual(['All', 'In your library3', 'Artists2', 'Albums1', 'Tracks4']);
     expect(screen.getByRole('button', { name: 'Tracks4' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('from Deezer')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'All' }));

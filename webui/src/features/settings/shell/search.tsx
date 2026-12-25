@@ -11,6 +11,9 @@
 
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useSidesOff } from '@/platform/features';
+
+import { sideOf } from '../kinds';
 import { type TabKey, nav, resolveTab, tabDef } from '../nav';
 import {
   type Anchor,
@@ -106,7 +109,13 @@ function placeOf(el: HTMLElement): Pick<Hit, 'tab' | 'view' | 'open'> & { trail:
 }
 
 /** everything findable: the curated entries first, then the page's own labels */
-export function buildIndex(side: 'music' | 'video', root: ParentNode = document): Hit[] {
+export function buildIndex(
+  side: 'music' | 'video',
+  root: ParentNode = document,
+  /** the sides off for the whole server: nothing of theirs is found */
+  off: string[] = [],
+): Hit[] {
+  const isOff = (el: HTMLElement) => off.length > 0 && off.includes(sideOf(el) ?? '');
   const hits: Hit[] = [];
   const anchored = new Set<string>();
   for (const entry of SETTINGS_ENTRIES) {
@@ -120,6 +129,7 @@ export function buildIndex(side: 'music' | 'video', root: ParentNode = document)
       'id' in entry.anchor
         ? root.querySelector<HTMLElement>(`#settings-page #${CSS.escape(entry.anchor.id)}`)
         : null;
+    if (at && isOff(at)) continue;
     const trail = at ? placeOf(at).trail : [];
     if (trail[trail.length - 1] === entry.label) trail.pop();
     hits.push({
@@ -140,7 +150,7 @@ export function buildIndex(side: 'music' | 'video', root: ParentNode = document)
   for (const el of page.querySelectorAll<HTMLElement>('label, h3, h4')) {
     if (el.closest('[data-stg-search], [role="menu"], [data-order-list]')) continue;
     const other = side === 'video' ? '[data-music-only]' : '[data-video-only]';
-    if (el.closest(other)) continue;
+    if (el.closest(other) || isOff(el)) continue;
     const label = tidy(el.textContent);
     if (label.length < 3 || label.length > 90) continue;
     const control = el.tagName === 'LABEL' ? controlOf(el) : null;
@@ -288,6 +298,7 @@ function Lit({ text, query }: { text: string; query: string }) {
 }
 
 export function SettingsSearch({ side }: { side: 'music' | 'video' }) {
+  const off = useSidesOff();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
@@ -350,7 +361,7 @@ export function SettingsSearch({ side }: { side: 'music' | 'video' }) {
         aria-activedescendant={showing && hits[at] ? `stg-hit-${at}` : undefined}
         value={query}
         onFocus={() => {
-          setIndex(buildIndex(side));
+          setIndex(buildIndex(side, document, off));
           setOpen(true);
         }}
         onChange={(event) => {

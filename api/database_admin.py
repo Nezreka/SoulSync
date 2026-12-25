@@ -25,6 +25,7 @@ from datetime import datetime
 
 from flask import Blueprint, jsonify, request, send_file
 
+from core.audio_files import MUSIC_EXTENSIONS
 from core.database_update_worker import DatabaseUpdateWorker
 from core.permissions import requires
 from core.profile_context import admin_only, is_admin_request
@@ -596,7 +597,6 @@ def _run_soulsync_full_refresh(incremental=False):
         _db_update_phase_callback('Scanning music library folder...')
         from core.repair_jobs.base import walk_library
 
-        audio_exts = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif', '.ape'}
         audio_files = []
         for root, _dirs, files in walk_library(transfer_path):
             _skip_hidden_dirs(_dirs)
@@ -605,7 +605,7 @@ def _run_soulsync_full_refresh(incremental=False):
                 # files, .name.ssync-tmp.flac, mid-write)
                 if fname.startswith('.'):
                     continue
-                if os.path.splitext(fname)[1].lower() in audio_exts:
+                if os.path.splitext(fname)[1].lower() in MUSIC_EXTENSIONS:
                     audio_files.append(os.path.join(root, fname))
 
         # Deterministic order, independent of the filesystem walk (#1696).
@@ -767,12 +767,11 @@ def _run_soulsync_deep_scan():
         # Phase 1: Collect all audio files in Transfer
         from core.repair_jobs.base import is_internal_transfer_dir, walk_library
 
-        audio_extensions = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif', '.ape'}
         transfer_files = set()
         for root, _dirs, files in walk_library(transfer_path):
             _skip_hidden_dirs(_dirs)
             for filename in files:
-                if os.path.splitext(filename)[1].lower() in audio_extensions:
+                if os.path.splitext(filename)[1].lower() in MUSIC_EXTENSIONS:
                     transfer_files.add(os.path.realpath(os.path.join(root, filename)))
 
         logger.info(f"[SoulSync Deep Scan] Found {len(transfer_files)} audio files in the music library folder")
@@ -1130,6 +1129,17 @@ def _scan_media_client(server_type):
     return media_server_engine.client(server_type)
 
 
+def _run_owns_state(run_epoch):
+    """a check, for the worker, that its run still owns db_update_state: a
+    run the stall watchdog gave up on must not take the scan hold back"""
+    epoch = run_epoch if run_epoch is not None else _active_task_epoch
+
+    def _current():
+        with db_update_lock:
+            return (db_update_state or {}).get("run_epoch", 0) == epoch
+    return _current
+
+
 def _run_db_update_task(full_refresh, server_type, run_epoch=None):
     """The actual function that runs in the background thread.
 
@@ -1182,6 +1192,7 @@ def _run_db_update_task(full_refresh, server_type, run_epoch=None):
     # 'finished' signal) so status stays 'running' through it — automations, the
     # dashboard card and the Tools page all treat it as part of the scan.
     db_update_worker.post_scan_hook = _post_scan_hook_with_own_libraries(server_type, deep=False)
+    db_update_worker.scan_hold_current = _run_owns_state(run_epoch)
 
     # This is a blocking call that runs the worker logic
     db_update_worker.run()
@@ -1232,6 +1243,7 @@ def _run_deep_scan_task(server_type, run_epoch=None):
 
     # Auto-reconcile runs as the FINAL scan phase (see _run_database_update_task).
     db_update_worker.post_scan_hook = _post_scan_hook_with_own_libraries(server_type, deep=True)
+    db_update_worker.scan_hold_current = _run_owns_state(run_epoch)
 
     # Run deep scan instead of normal run()
     db_update_worker.run_deep_scan()

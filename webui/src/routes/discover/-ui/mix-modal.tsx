@@ -3,8 +3,10 @@ import type { ReactNode } from 'react';
 import { useId } from 'react';
 
 import { useAccessibleModal } from '@/components/dialog';
+import { useLeftOut } from '@/features/left-out/left-out';
 import { AddToPlaylistButton, openAddToPlaylist } from '@/features/playlists/add-to-playlist';
 import addStyles from '@/features/playlists/add-to-playlist.module.css';
+import { useTranslation } from '@/i18n';
 
 import type { CompactRow, DiscoverMix, MixAction } from '../-discover.mixes';
 
@@ -18,6 +20,7 @@ import {
   mixSetAllSelected,
   mixStatusBase,
 } from '../-discover.mixes';
+import { ActionMenu } from '../../artist-detail/-ui/action-menu';
 import { SyncStatus } from './sync-status';
 
 /**
@@ -95,6 +98,7 @@ function CompactTrackRow({
   onPlay?: (index: number) => void;
   busy?: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       className={[
@@ -113,7 +117,10 @@ function CompactTrackRow({
             className="track-compact-check"
             data-track-index={row.index}
             checked={checked}
-            aria-label={`Select ${row.name}`}
+            aria-label={t('discover.mixModal.selectTrack', {
+              defaultValue: 'Select {{name}}',
+              name: row.name,
+            })}
             onChange={() => onToggle?.(row.index)}
             // The row itself is clickable; without this, ticking a box would
             // also fire whatever the row does.
@@ -131,8 +138,14 @@ function CompactTrackRow({
             // it plays the whole track through the shared player, so it says
             // Play. calling it Preview promised something we never built, and
             // for months the handler was empty anyway.
-            title={`Play ${row.name}`}
-            aria-label={`Play ${row.name}`}
+            title={t('discover.mixModal.playTrack', {
+              defaultValue: 'Play {{name}}',
+              name: row.name,
+            })}
+            aria-label={t('discover.mixModal.playTrack', {
+              defaultValue: 'Play {{name}}',
+              name: row.name,
+            })}
             disabled={busy}
             aria-busy={busy || undefined}
             onClick={(e) => {
@@ -146,7 +159,10 @@ function CompactTrackRow({
       </div>
       <div className="track-compact-info">
         <div className="track-compact-name">{row.name}</div>
-        <div className="track-compact-artist">{row.artist}</div>
+        <div className="track-compact-artist">
+          {row.artist}
+          {row.why ? ` · ${row.why}` : null}
+        </div>
       </div>
       <div className="track-compact-album">{row.album}</div>
       {/* EMPTY for an unknown length — "0:00" claims a fact we do not have. */}
@@ -242,6 +258,7 @@ export function MixModalHeader({
   actions,
   onClose,
 }: MixModalHeaderProps) {
+  const { t } = useTranslation();
   return (
     <div className="mix-modal-header">
       <div
@@ -263,7 +280,12 @@ export function MixModalHeader({
         <div className="mix-modal-meta">{meta}</div>
         {actions ? <div className="mix-modal-actions">{actions}</div> : null}
       </div>
-      <button type="button" className="mix-modal-close" aria-label="Close" onClick={onClose}>
+      <button
+        type="button"
+        className="mix-modal-close"
+        aria-label={t('discover.mixModal.close', { defaultValue: 'Close' })}
+        onClick={onClose}
+      >
         <CloseIcon />
       </button>
     </div>
@@ -277,6 +299,7 @@ export interface TrackListHeadProps {
 
 /** the column labels over the rows. select-all lives here, over the boxes it ticks. */
 export function TrackListHead({ selectAll }: TrackListHeadProps) {
+  const { t } = useTranslation();
   return (
     <div className={selectAll ? 'mix-modal-colhead has-select' : 'mix-modal-colhead'}>
       {selectAll ? (
@@ -284,7 +307,7 @@ export function TrackListHead({ selectAll }: TrackListHeadProps) {
           <input
             type="checkbox"
             id={selectAll.id}
-            aria-label="Select all"
+            aria-label={t('discover.mixModal.selectAll', { defaultValue: 'Select all' })}
             checked={selectAll.checked}
             onChange={(e) => selectAll.onChange(e.target.checked)}
           />
@@ -292,9 +315,13 @@ export function TrackListHead({ selectAll }: TrackListHeadProps) {
       ) : null}
       <span className="mix-colhead-num">#</span>
       <span />
-      <span>Title</span>
-      <span className="mix-colhead-album">Album</span>
-      <span className="mix-colhead-time">Time</span>
+      <span>{t('discover.mixModal.colTitle', { defaultValue: 'Title' })}</span>
+      <span className="mix-colhead-album">
+        {t('discover.mixModal.colAlbum', { defaultValue: 'Album' })}
+      </span>
+      <span className="mix-colhead-time">
+        {t('discover.mixModal.colTime', { defaultValue: 'Time' })}
+      </span>
       <span />
     </div>
   );
@@ -323,14 +350,20 @@ export function MixSelectionBarView({
   onDownloadSelected,
   onAddSelectedToPlaylist,
 }: MixSelectionBarProps) {
+  const { t } = useTranslation();
   const bar = mixSelectionBar(selected.length, 0);
   return (
-    <div className="mix-modal-selbar" id="mix-modal-selbar" role="region" aria-label="Selection">
+    <div
+      className="mix-modal-selbar"
+      id="mix-modal-selbar"
+      role="region"
+      aria-label={t('discover.mixModal.selectionAria', { defaultValue: 'Selection' })}
+    >
       <span className="mix-sel-count" id="mix-sel-count">
         {bar.countLabel}
       </span>
       <button type="button" className="btn btn--sm mix-selbar-clear" onClick={onClearSelection}>
-        Clear
+        {t('discover.mixModal.clear', { defaultValue: 'Clear' })}
       </button>
       {onAddSelectedToPlaylist ? (
         <button
@@ -338,7 +371,7 @@ export function MixSelectionBarView({
           className="btn btn--sm btn--secondary"
           onClick={(e) => onAddSelectedToPlaylist(e.currentTarget)}
         >
-          Add to playlist
+          {t('discover.mixModal.addToPlaylist', { defaultValue: 'Add to playlist' })}
         </button>
       ) : null}
       <button
@@ -384,6 +417,42 @@ export interface MixModalProps {
   onDownloadSelected: () => void;
 }
 
+/** the mix's ⋯: whether what you play from it shapes your recommendations */
+function MixMore({ mix }: { mix: DiscoverMix }) {
+  const { t } = useTranslation();
+  const taste = useLeftOut({ kind: 'mix', name: mix.title, key: mix.key });
+  if (!taste.offered) return null;
+  return (
+    <ActionMenu
+      items={[
+        {
+          key: 'left-out',
+          label: taste.label,
+          title: t('discover.mixModal.leftOutHint', {
+            defaultValue: 'What you play from it still counts in your history, stats and scrobbles',
+          }),
+          onSelect: () => void taste.toggle(),
+        },
+      ]}
+      trigger={(props) => (
+        <button
+          type="button"
+          {...props}
+          className="btn btn--sm btn--secondary"
+          aria-label={t('discover.mixModal.moreFor', {
+            defaultValue: 'More for {{title}}',
+            title: mix.title,
+          })}
+          title={t('discover.mixModal.more', { defaultValue: 'More' })}
+          disabled={taste.busy}
+        >
+          ⋯
+        </button>
+      )}
+    />
+  );
+}
+
 export function MixModal({
   mix,
   tracks,
@@ -403,6 +472,7 @@ export function MixModal({
   playing = false,
   onDownloadSelected,
 }: MixModalProps) {
+  const { t } = useTranslation();
   const actions = mixActions(mix);
   const base = mixStatusBase(mix);
   const rows = tracks ? compactRows(tracks) : [];
@@ -423,39 +493,44 @@ export function MixModal({
       >
         <MixModalHeader
           titleId={titleId}
-          eyebrow="Mix"
+          eyebrow={t('discover.mixModal.eyebrow', { defaultValue: 'Mix' })}
           title={mix.title}
           description={mix.subtitle}
           // empty, not '0 tracks', until a lazy mix has fetched (4981)
           meta={tracks ? mixMetaLine(rows) : ''}
           covers={mixCoverArt(rows)}
           onClose={onClose}
-          actions={actions.map((action) => {
-            // Resolving a 50-track mix against the library takes a couple of
-            // seconds and this button used to say nothing for all of it.
-            const busy = playing && action.onclick.startsWith('play');
-            return (
-              <button
-                type="button"
-                key={action.label}
-                // play leads and is the one filled button. the rest stay quiet
-                // so the header has a single obvious thing to press.
-                className={
-                  action.onclick.startsWith('play')
-                    ? 'btn btn--sm btn--primary'
-                    : 'btn btn--sm btn--secondary'
-                }
-                // The live sync poller re-enables the button BY THIS ID (5035).
-                id={action.isSync && base ? `${base}-sync-btn` : undefined}
-                disabled={busy}
-                aria-busy={busy || undefined}
-                onClick={() => onAction(action)}
-              >
-                {actionIcon(action.onclick)}
-                {busy ? 'Starting…' : action.label.replace(/^▶\s*/, '')}
-              </button>
-            );
-          })}
+          actions={[
+            ...actions.map((action) => {
+              // Resolving a 50-track mix against the library takes a couple of
+              // seconds and this button used to say nothing for all of it.
+              const busy = playing && action.onclick.startsWith('play');
+              return (
+                <button
+                  type="button"
+                  key={action.label}
+                  // play leads and is the one filled button. the rest stay quiet
+                  // so the header has a single obvious thing to press.
+                  className={
+                    action.onclick.startsWith('play')
+                      ? 'btn btn--sm btn--primary'
+                      : 'btn btn--sm btn--secondary'
+                  }
+                  // The live sync poller re-enables the button BY THIS ID (5035).
+                  id={action.isSync && base ? `${base}-sync-btn` : undefined}
+                  disabled={busy}
+                  aria-busy={busy || undefined}
+                  onClick={() => onAction(action)}
+                >
+                  {actionIcon(action.onclick)}
+                  {busy
+                    ? t('discover.mixModal.starting', { defaultValue: 'Starting…' })
+                    : action.label.replace(/^▶\s*/, '')}
+                </button>
+              );
+            }),
+            <MixMore key="more" mix={mix} />,
+          ]}
         />
 
         {syncStatusOverride ??
@@ -478,11 +553,11 @@ export function MixModal({
         <div className="mix-modal-body" id="mix-modal-tracks">
           {loading ? (
             <div className="discover-empty">
-              <p>Loading tracks…</p>
+              <p>{t('discover.mixModal.loadingTracks', { defaultValue: 'Loading tracks…' })}</p>
             </div>
           ) : error ? (
             <div className="discover-empty">
-              <p>Failed to load tracks</p>
+              <p>{t('discover.mixModal.loadFailed', { defaultValue: 'Failed to load tracks' })}</p>
             </div>
           ) : (
             tracks && (

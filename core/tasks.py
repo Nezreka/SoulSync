@@ -14,11 +14,12 @@ web_server hands in the globals it owns through configure().
 
 from __future__ import annotations
 
+import sys
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from core import outage
+from core import outage, sides
 from core.item_clock import item_timing
 from utils.logging_config import get_logger
 
@@ -198,6 +199,16 @@ def _music_repair(now: float) -> List[Dict[str, Any]]:
     worker = _get('repair_worker')
     if worker is None:
         return []
+    rows = _repair_lane(worker, now)
+    # a job that runs next to the others (core/repair_side_lane)
+    lane = getattr(worker, '_side_lane', None)
+    if lane is not None and getattr(lane, '_current_job_id', None):
+        rows += [{**row, 'id': 'repair:side', 'label': 'Library maintenance (alongside)'}
+                 for row in _repair_lane(lane, now)]
+    return rows
+
+
+def _repair_lane(worker, now: float) -> List[Dict[str, Any]]:
     job_id = getattr(worker, '_current_job_id', None)
     enabled = bool(getattr(worker, 'enabled', False))
     alive = _thread_alive(worker)
@@ -574,12 +585,35 @@ _SOURCES = (
 )
 
 
+# the movies & tv rows, and the module each one reads
+_VIDEO_MODULES = {
+    _video_enrichment: 'core.video.enrichment.engine',
+    _youtube_dates: 'core.video.youtube_enrichment',
+    _video_repair: 'core.video.repair.worker',
+    _markers: 'core.video.markers.job',
+    _video_scan: 'core.video.scanner',
+    _ai_subtitles: 'core.video.subtitles.ai.queue',
+}
+
+
+def _rows_of(source: Callable[[float], List[Dict[str, Any]]], now: float) -> List[Dict[str, Any]]:
+    """one source's rows. a side that's off for the whole server has none (it
+    sat here as idle, #2973), but for something still finishing its last run;
+    and a module it never loaded isn't loaded for the asking (#2783)"""
+    module = _VIDEO_MODULES.get(source)
+    if module is None or not sides.is_off('video'):
+        return source(now)
+    if module not in sys.modules:
+        return []
+    return [row for row in source(now) if row['state'] == 'running']
+
+
 def collect(now: Optional[float] = None) -> Dict[str, Any]:
     now = _now() if now is None else now
     tasks: List[Dict[str, Any]] = []
     for source in _SOURCES:
         try:
-            tasks.extend(source(now))
+            tasks.extend(_rows_of(source, now))
         except Exception as exc:   # noqa: BLE001 - one source never takes the page
             logger.debug("tasks: %s failed: %s", source.__name__, exc)
     holds: Dict[str, int] = {}

@@ -14,7 +14,9 @@ import time
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from core.audio_files import MUSIC_EXTENSIONS
 from core.text.normalize import artist_name_key
+from core.text.release_folder import artist_among, names_a_release
 from utils.logging_config import get_logger
 
 logger = get_logger("soulsync_client")
@@ -25,7 +27,7 @@ _PROGRESS_EVERY = 2.0
 # after the other; each used to walk the whole music folder again
 _RECENT_SCAN_TTL = 120.0
 
-AUDIO_EXTENSIONS = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif', '.ape'}
+AUDIO_EXTENSIONS = MUSIC_EXTENSIONS
 
 
 def _stable_id(text: str) -> str:
@@ -409,7 +411,7 @@ class SoulSyncClient(MediaServerBase):
                 self._emit_progress(
                     f"Building library: {index:,} of {len(file_entries):,} files...")
             # Prefer album artist, fall back to track artist, then folder name
-            artist_name = tags['album_artist'] or tags['artist']
+            artist_name = artist_among(tags['album_artist'], tags['artist'])
             if not artist_name:
                 # Try to extract from folder structure (Transfer/Artist/Album/track)
                 rel = os.path.relpath(file_path, self._transfer_path).replace('\\', '/')
@@ -419,6 +421,10 @@ class SoulSyncClient(MediaServerBase):
                 elif len(parts) >= 2:
                     artist_name = parts[0]
                 else:
+                    artist_name = 'Unknown Artist'
+                if names_a_release(artist_name):
+                    # an album folder at the root, or inside one: whose it is
+                    # nobody said (#2930)
                     artist_name = 'Unknown Artist'
 
             album_name = tags['album']

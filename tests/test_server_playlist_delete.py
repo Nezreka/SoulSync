@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import web_server
+from tests.support.jellyfin_server import JellyfinServer
 
 
 def _post(path, payload):
@@ -83,48 +84,43 @@ def test_plex_missing_everywhere_is_404(monkeypatch):
 
 # ── jellyfin ────────────────────────────────────────────────────────────────
 
-class _Jf:
-    """delete_playlist succeeds only for the live id; the name resolves to it."""
-
-    def __init__(self, live_id='live77'):
-        self.live_id = live_id
-        self.deleted = []
-
-    def delete_playlist(self, playlist_id):
-        if str(playlist_id) == self.live_id:
-            self.deleted.append(str(playlist_id))
-            return True
-        return False
-
-    def get_playlist_by_name(self, name):
-        return SimpleNamespace(id=self.live_id, title=name)
+@pytest.fixture
+def jf(monkeypatch):
+    server = JellyfinServer()
+    _engine(monkeypatch, 'jellyfin', server.client(monkeypatch))
+    server.beatles = server.add_playlist('Beatles', server.add_songs(2))
+    return server
 
 
-def test_jellyfin_delete_by_id(monkeypatch):
-    jf = _Jf()
-    _engine(monkeypatch, 'jellyfin', jf)
-    resp = _post('/api/server/playlist/live77/delete', {'playlist_name': 'Beatles'})
+def test_jellyfin_delete_by_id(jf):
+    resp = _post(f'/api/server/playlist/{jf.beatles.id}/delete', {'playlist_name': 'Beatles'})
     assert resp.status_code == 200 and resp.get_json()['success'] is True
-    assert jf.deleted == ['live77']
+    assert jf.playlists == {}
 
 
-def test_jellyfin_stale_id_reresolves_by_name(monkeypatch):
-    """The page's id died when a sync (or an edit in this same session)
-    recreated the playlist — exactly the #1159 shape, on the delete path."""
-    jf = _Jf()
-    _engine(monkeypatch, 'jellyfin', jf)
+def test_jellyfin_stale_id_reresolves_by_name(jf):
+    """The page's id died when the playlist was made again on the server:
+    exactly the #1159 shape, on the delete path."""
     resp = _post('/api/server/playlist/DEAD_ID/delete', {'playlist_name': 'Beatles'})
     assert resp.status_code == 200 and resp.get_json()['success'] is True
-    assert jf.deleted == ['live77']
+    assert jf.playlists == {}
 
 
-def test_jellyfin_gone_everywhere_is_404(monkeypatch):
-    jf = _Jf()
-    jf.get_playlist_by_name = lambda name: None
-    _engine(monkeypatch, 'jellyfin', jf)
+def test_jellyfin_gone_everywhere_is_404(jf):
     resp = _post('/api/server/playlist/DEAD_ID/delete', {'playlist_name': 'Ghost'})
     assert resp.status_code == 404 and resp.get_json()['success'] is False
-    assert jf.deleted == []
+    assert list(jf.playlists) == [jf.beatles.id]
+
+
+@pytest.mark.parametrize("trouble", [403, 500, "silent"])
+def test_a_refused_delete_never_takes_another_one_with_the_name(jf, trouble):
+    """only a dead id is looked up by name. one jellyfin keeps is not replaced
+    by its namesake"""
+    twin = jf.add_playlist('Beatles')
+    jf.silent, jf.refuse = trouble == "silent", {'delete': [500 if trouble == "silent" else trouble]}
+    resp = _post(f'/api/server/playlist/{jf.beatles.id}/delete', {'playlist_name': 'Beatles'})
+    assert resp.status_code == 502 and resp.get_json()['success'] is False
+    assert list(jf.playlists) == [jf.beatles.id, twin.id]
 
 
 # ── navidrome ───────────────────────────────────────────────────────────────

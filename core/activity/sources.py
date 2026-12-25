@@ -10,7 +10,8 @@ page uses.
     repair           a library maintenance job          (core/repair_worker.py)
     downloads        a download batch (playlist, album) (core/runtime_state.py)
     scan             the media server library scan      (core/web_scan_manager.py)
-    library-upgrade  the move to the new library        (core/library2/bootstrap.py)
+    library-upgrade  the move to the new library, and   (core/library2/bootstrap.py)
+                     the work it leaves for later       (core/library2/post_import.py)
     video            collection sync, artwork, cleanup, bulk edits, and any
                      other JobChannel job               (core/video/collections/job_channel.py)
     overlays         poster overlays                    (core/video/overlays/service.py)
@@ -325,39 +326,81 @@ def scan_source() -> Source:
     return Source("scan", "Library scan", active)
 
 
-# ── the library upgrade ─────────────────────────────────────────────────────
+# ── the library upgrade, and the work it leaves for later ───────────────────
 
 LIBRARY_LINK = {"href": "/library", "label": "Open Library"}
+_UPGRADE_STAGE = {"wanted": "Wanted tracks", "tags": "File tags", "artist_rollup": "Artist list",
+                  "tracklists": "Album tracklists"}
+
+
+def _upgrade_stage(stage: Any) -> str:
+    """a stage's id in words. finalize:* is one step"""
+    stage = str(stage or "")
+    return "Finishing" if stage.startswith("finalize") else _UPGRADE_STAGE.get(
+        stage, stage.replace("_", " ").capitalize())
+
+
+def upgrade_job(st: Dict[str, Any]) -> Dict[str, Any]:
+    """downloads, sync and automations stay paused until the upgrade is done,
+    so everybody sees it, and a failed one waits under Needs you. the server
+    tries again by itself after a while; an admin can right away"""
+    running, failed = st.get("status") == "running", st.get("status") == "failed"
+    if failed:
+        phase = "Downloads, sync and automations stay paused until it completes."
+    else:
+        phase = _upgrade_stage(st.get("stage")) if running else ""
+    return job(
+        "library-upgrade", f"upgrade-{st.get('attempts') or 0}", type="Library upgrade",
+        title="Upgrading your library" if running else "The library upgrade failed" if failed
+        else "Upgraded your library",
+        owner=activity.EVERYONE, state="running" if running else "interrupted" if failed else "done",
+        phase=phase, started_at=st.get("started_at"), finished_at=None if running else st.get("finished_at"),
+        done=st.get("current"), total=st.get("total"),
+        summary="Downloads, sync and automations resume when it finishes." if running else "",
+        error=(st.get("last_error") or "It stopped with an error.") if failed else None, link=LIBRARY_LINK,
+    )
+
+
+def after_upgrade_job(st: Dict[str, Any]) -> Dict[str, Any]:
+    """the work behind a library that already works: the rest of an upgrade
+    (``full``), or the credits a restart looks at again, an admin's to know"""
+    full = bool(st.get("full"))
+    stage = "Artist credits" if st.get("stage") == "artists" else _upgrade_stage(st.get("stage"))
+    return job(
+        "library-upgrade", "after", type="Library upgrade" if full else "Library",
+        title="Finishing your library upgrade" if full else "Matching new artist credits",
+        owner=activity.EVERYONE if full else None, state="running",
+        phase=stage if full else "", started_at=st.get("started_at"),
+        done=st.get("current"), total=st.get("total"), link=LIBRARY_LINK,
+        summary=("Everything works; some pages are slower until it's done." if full
+                 else "Everything works meanwhile."),
+    )
 
 
 def library_upgrade_source() -> Source:
-    def state() -> Optional[Dict[str, Any]]:
+    def state() -> Dict[str, Any]:
         db = _get("database")
         if db is None:
-            return None
+            return {}
         from core.library2 import bootstrap
-        return bootstrap.get_state(db)
-
-    def as_job(st: Dict[str, Any], s: str) -> Dict[str, Any]:
-        return job(
-            "library-upgrade", f"upgrade-{st.get('attempts') or 0}", type="Library upgrade",
-            title="Moving to the new library", state=s, phase=str(st.get("stage") or "").replace("_", " "),
-            started_at=st.get("started_at"), finished_at=st.get("finished_at"),
-            done=st.get("current"), total=st.get("total"), unit="rows",
-            error=st.get("last_error") if s == "failed" else None, link=LIBRARY_LINK,
-        )
+        st = bootstrap.get_state(db)
+        # an install without an older library has nothing that could fail (#2062)
+        return {} if st.get("status") == "failed" and not bootstrap.legacy_source_present(db) else st
 
     def active() -> List[Dict[str, Any]]:
         st = state()
-        return [as_job(st, "running")] if st and st.get("status") == "running" else []
+        if st.get("status") in ("running", "failed"):
+            return [upgrade_job(st)]
+        from core.library2.post_import import preparation_state
+        after = preparation_state()
+        # nothing to count yet: for the credits that is no news
+        return [after_upgrade_job(after)] if after["active"] and (after["full"] or after["total"]) else []
 
-    def history(since: float, limit: int) -> List[Dict[str, Any]]:
+    def history(since: float, limit: int, ask=None) -> List[Dict[str, Any]]:
         st = state()
-        if not st or st.get("status") not in ("done", "failed"):
-            return []
-        return [as_job(st, st["status"])]
+        return [upgrade_job(st)] if st.get("status") == "done" else []
 
-    return Source("library-upgrade", "Library upgrade", active, history)
+    return Source("library-upgrade", "Library upgrade", active, history, per_profile=True)
 
 
 # ── video: every JobChannel job ─────────────────────────────────────────────
@@ -366,12 +409,13 @@ _CHANNEL_TYPE = {
     "collections:sync": "Collection sync",
     "collections:artwork": "Collection artwork",
     "collections:cleanup": "Collection cleanup",
+    "collections:adopt": "Collection adoption",
     "collections:server-art": "Server artwork refresh",
     "video:bulk": "Bulk edit",
 }
 _CHANNEL_COUNTS = (
     ("synced", "synced"), ("added", "added"), ("removed", "removed"), ("wishlisted", "wishlisted"),
-    ("rendered", "rendered"), ("deleted", "deleted"), ("updated", "updated"), ("ok", "updated"),
+    ("rendered", "rendered"), ("deleted", "deleted"), ("adopted", "adopted"), ("updated", "updated"), ("ok", "updated"),
     ("unchanged", "unchanged"), ("skipped", "skipped"), ("failed", "failed"),
 )
 
@@ -547,4 +591,5 @@ def install(**getters: Callable[[], Any]) -> None:
         logger.debug("backup finish hook not set", exc_info=True)
 
 
-__all__ = ["BUILTIN", "backup_job", "channel_job", "install", "overlays_job"] + [f.__name__ for f in BUILTIN]
+__all__ = ["BUILTIN", "after_upgrade_job", "backup_job", "channel_job", "install", "overlays_job",
+           "upgrade_job"] + [f.__name__ for f in BUILTIN]

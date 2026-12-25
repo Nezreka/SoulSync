@@ -284,7 +284,7 @@ def test_a_section_header_becomes_a_divider_not_a_nameless_chevron(css):
 def test_collapsed_forces_every_item_visible(css):
     """A section the user collapsed earlier must not stay hidden behind a
     divider they cannot expand."""
-    assert ('html[data-sidebar="collapsed"] .nav-item-hidden:not(.nav-feature-hidden) '
+    assert ('html[data-sidebar="collapsed"] .nav-item-hidden:not(.nav-feature-hidden):not(.nav-in-hub) '
             '{ display: flex !important; }') in css
 
 

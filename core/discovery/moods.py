@@ -291,7 +291,7 @@ def get_or_build_mood_mixes(database, profile_id: int = 1, *, force: bool = Fals
             try:
                 age = datetime.now(timezone.utc) - datetime.fromisoformat(stored.get("generated_at", ""))
                 if age.total_seconds() < ttl_hours * 3600:
-                    return stored
+                    return localized(stored)
             except ValueError:
                 pass
     payload = generate_mood_mixes(database, profile_id)
@@ -299,4 +299,31 @@ def get_or_build_mood_mixes(database, profile_id: int = 1, *, force: bool = Fals
         database.save_curated_playlist(CURATED_KEY, payload, profile_id)
     except Exception as e:  # noqa: BLE001 - serving it matters more than storing it
         logger.warning("mood mixes save failed: %s", e)
-    return payload
+    return localized(payload)
+
+
+def localized(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """the mixes in the request's language: the names and blurbs are stored in
+    English (MOODS above), so each reader is served its own."""
+    try:
+        from core.i18n import tr
+    except Exception:  # noqa: BLE001 - an install without i18n keeps its English
+        return payload
+    mixes = []
+    for mix in payload.get("mixes") or []:
+        if not isinstance(mix, dict):
+            mixes.append(mix)
+            continue
+        item = dict(mix)
+        mood = str(item.get("key") or "")
+        if mood.startswith("mood_"):
+            mood = mood[len("mood_"):]
+        if mood:
+            name_key, blurb_key = f"discover.moods.{mood}.name", f"discover.moods.{mood}.subtitle"
+            name, blurb = tr(name_key), tr(blurb_key)
+            if name != name_key:
+                item["name"] = name
+            if blurb != blurb_key:
+                item["subtitle"] = blurb
+        mixes.append(item)
+    return {**payload, "mixes": mixes}

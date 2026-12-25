@@ -60,7 +60,8 @@ SETTING = 'metadata_enhancement.fill_empty_tags'
 MODES = ('off', 'fill', 'update')
 
 #: the tags a fill may write: the ones the tag check compares, plus a cover
-#: when the file has none and the library already has one for the album
+#: when the file has none and the library already has one for the album, and
+#: the bpm of a file that has none (_bpm_to_fill)
 FILL_FIELDS = ('title', 'artist', 'album', 'album_artist', 'year', 'genre',
                'track_number', 'disc_number', 'total_tracks', 'total_discs')
 _NUMBER_FIELDS = frozenset({'track_number', 'disc_number', 'total_tracks', 'total_discs'})
@@ -71,6 +72,13 @@ RECENT_CHANGE_SECONDS = 10 * 60
 QUEUE_BATCH = 100
 QUEUE_INTERVAL_SECONDS = 10 * 60
 QUEUE_PAUSE_SECONDS = 0.05
+#: files one pass may look at, filled or not. skipped files did not count
+#: toward the limit, so on a library with ~1M open findings and few blanks
+#: to fill a pass walked them all (14 min to fill one tag) and the repair
+#: worker's idle time went to it instead of the long passes. the next pass
+#: goes on after the last finding this one looked at
+QUEUE_LOOK_LIMIT = 2000
+_queue_resume: Dict[Any, int] = {}
 
 #: folders SoulSync downloads into or works in before a file reaches the
 #: library. a library file inside one is in someone's hands (a torrent that
@@ -159,6 +167,18 @@ def _check_fields(checks: Dict[str, Any], mode: str) -> List[str]:
     if checks.get('cover') == 'missing' and checks.get('artwork_database') == 'correct':
         fields.add('cover_art')
     return sorted(fields)
+
+
+def _bpm_to_fill(conn, track_id, tags: Dict[str, Any]) -> bool:
+    """The library knows this song's tempo and the file has none (or a 0).
+
+    the tag check doesn't compare bpm, so a tempo that came from Deezer after
+    the import never reached the file on its own (#2954)"""
+    from core.library2.tag_cache import plausible_bpm
+    if plausible_bpm(tags.get('bpm')) is not None:
+        return False
+    row = conn.execute("SELECT bpm FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
+    return bool(row) and plausible_bpm(row[0]) is not None
 
 
 def _held_fields(conn, file_id: int) -> set:
@@ -263,8 +283,12 @@ def plan_file(database, file_id: int, mode: str, config=None) -> Dict[str, Any]:
         row = _file_row(conn, file_id)
         if not row or row['state'] == 'deleted':
             return {'skip': 'gone'}
-        checks = (_coerce_tags(row['tags_json']).get('_validation') or {}).get('checks') or {}
+        tags = _coerce_tags(row['tags_json'])
+        checks = (tags.get('_validation') or {}).get('checks') or {}
         fields = _check_fields(checks, mode)
+        # only for a file whose tags were read: an empty snapshot says nothing
+        if checks and _bpm_to_fill(conn, row['track_id'], tags):
+            fields = sorted({*fields, 'bpm'})
         if not fields:
             return {'skip': 'nothing'}
         ensure_schema(conn)
@@ -318,6 +342,7 @@ def fill_file(database, file_id: int, *, mode: Optional[str] = None, config=None
 
     Returns ``{'written': n_fields, 'cover': bool, 'fill_id': id}`` or
     ``{'skip': reason}`` / ``{'error': ...}``. Never raises."""
+    from core.library import server_look
     from core.library2 import locks, retag
     from core.library2.status import _coerce_tags
     from core.metadata.common import get_file_lock
@@ -326,6 +351,10 @@ def fill_file(database, file_id: int, *, mode: Optional[str] = None, config=None
     mode = mode or fill_mode(config)
     try:
         plan = plan_file(database, file_id, mode, config)
+        # #2978: a file that just moved. asked before its lock is taken, so nobody
+        # waits for that during a scan, and planned again when it took a while
+        if not plan.get('skip') and server_look.before_tags([plan['path']]) is not None:
+            plan = plan_file(database, file_id, mode, config)
     except Exception as exc:  # noqa: BLE001
         logger.debug("fill plan failed for file %s: %s", file_id, exc, exc_info=True)
         return {'error': str(exc)}
@@ -364,8 +393,10 @@ def fill_file(database, file_id: int, *, mode: Optional[str] = None, config=None
     # would write it again on every pass
     with closing(database._get_connection()) as conn:
         row = conn.execute('SELECT tags_json FROM lib2_track_files WHERE id=?', (int(file_id),)).fetchone()
-    checks = (_coerce_tags(row[0] if row else None).get('_validation') or {}).get('checks') or {}
-    still = set(_check_fields(checks, mode)) & set(plan['fields'])
+        tags = _coerce_tags(row[0] if row else None)
+        no_bpm = 'bpm' in plan['fields'] and _bpm_to_fill(conn, plan['track_id'], tags)
+    checks = (tags.get('_validation') or {}).get('checks') or {}
+    still = (set(_check_fields(checks, mode)) & set(plan['fields'])) | ({'bpm'} if no_bpm else set())
     if not change and not still:
         return {'skip': 'nothing'}
     fill_id = _record(database, batch_id=batch_id or now_batch(source), source=source, mode=mode,
@@ -391,7 +422,8 @@ def _finding_files(details: Dict[str, Any]) -> List[int]:
 
 
 def drain(database, config=None, *, limit: int = QUEUE_BATCH, should_stop: Optional[Callable[[], bool]] = None,
-          pause: float = QUEUE_PAUSE_SECONDS, batch_id: Optional[str] = None) -> Dict[str, Any]:
+          pause: float = QUEUE_PAUSE_SECONDS, batch_id: Optional[str] = None,
+          look_limit: int = QUEUE_LOOK_LIMIT) -> Dict[str, Any]:
     """One pass of the queue: the open Library Re-tag findings, oldest first,
     up to ``limit`` files. The finding is only the pointer: each file is
     planned from its current tags, so a finding that is out of date writes
@@ -403,8 +435,10 @@ def drain(database, config=None, *, limit: int = QUEUE_BATCH, should_stop: Optio
     if mode == 'off':
         return stats
     batch_id = batch_id or now_batch('queue')
-    seen, last, done = set(), 0, 0
-    while done < limit and not (should_stop and should_stop()):
+    resume_key = getattr(database, 'database_path', None) or id(database)
+    start = _queue_resume.pop(resume_key, 0)
+    seen, last, done, looked = set(), start, 0, 0
+    while done < limit and looked < look_limit and not (should_stop and should_stop()):
         with closing(database._get_connection()) as conn:
             try:
                 rows = conn.execute(
@@ -413,8 +447,11 @@ def drain(database, config=None, *, limit: int = QUEUE_BATCH, should_stop: Optio
             except Exception:  # noqa: BLE001 - no findings table yet
                 return stats
         if not rows:
+            last = 0          # the end: the next pass starts over
             break
         for finding_id, details_json in rows:
+            if done >= limit or looked >= look_limit or (should_stop and should_stop()):
+                break
             last = int(finding_id)
             try:
                 details = json.loads(details_json or '{}')
@@ -424,6 +461,7 @@ def drain(database, config=None, *, limit: int = QUEUE_BATCH, should_stop: Optio
                 if file_id in seen or done >= limit or (should_stop and should_stop()):
                     continue
                 seen.add(file_id)
+                looked += 1
                 result = fill_file(database, file_id, mode=mode, config=config,
                                    batch_id=batch_id, source='queue')
                 if result.get('skip'):
@@ -438,6 +476,8 @@ def drain(database, config=None, *, limit: int = QUEUE_BATCH, should_stop: Optio
                     stats['covers'] += 1 if result.get('cover') else 0
                 if pause:
                     time.sleep(pause)
+    if last:
+        _queue_resume[resume_key] = last
     if stats['files']:
         logger.info("Fill empty tags: %s tag(s) in %s file(s)%s", stats['fields'], stats['files'],
                     f", {stats['covers']} cover(s)" if stats['covers'] else '')

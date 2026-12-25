@@ -208,8 +208,9 @@ describe('the page', () => {
       'lossy-copy-bitrate',
       'lossy-copy-delete-original',
       'acoustid-require-verified',
+      'acoustid-reject-longer-unconfirmed',
       'audio-completeness-check',
-      'verify-flac-decode',
+      'verify-decode',
       'qp-profile-list',
       'qp-profile-new-btn',
     ])
@@ -222,8 +223,8 @@ describe('the page', () => {
     expect(document.getElementById('qp-manager-overlay')).toBeNull();
     // the rare checks are behind More, which says how many and which
     const more = screen.getByRole('button', { name: /Checks and imports/ });
-    expect(more.textContent).toContain('· 5');
-    expect(box('verify-flac-decode').closest('[data-more-body]')).not.toBeNull();
+    expect(more.textContent).toContain('· 6');
+    expect(box('verify-decode').closest('[data-more-body]')).not.toBeNull();
   });
 
   it('the targets are the order list, the cutoff drawn in it and offered by place', async () => {
@@ -376,6 +377,7 @@ describe('the values', () => {
       downsample_enabled: false,
       deep_audio_verify: true,
       lossless_verify: true,
+      reject_unconfirmed_longer: true,
       replace_lower_quality: true,
       lossy_copy_enabled: false,
       lossy_copy_codec: 'mp3',
@@ -383,6 +385,18 @@ describe('the values', () => {
       lossy_copy_delete_original: false,
       lossy_copy_from_lossy: false,
     });
+  });
+
+  it('a longer file AcoustID cannot confirm tries the next copy until a profile says no (#2870)', () => {
+    const base = extrasFromConfig({});
+    expect(base.rejectLongerUnconfirmed).toBe(true);
+    expect(extrasFrom({}, base).rejectLongerUnconfirmed).toBe(true);
+    expect(extrasFrom({ reject_unconfirmed_longer: false }, base).rejectLongerUnconfirmed).toBe(
+      false,
+    );
+    expect(extrasFrom({ reject_unconfirmed_longer: null }, base).rejectLongerUnconfirmed).toBe(
+      true,
+    );
   });
 });
 
@@ -404,11 +418,13 @@ describe('saving', () => {
     expect(shell.invalidatePlaylistQualityProfiles).toHaveBeenCalled();
   });
 
-  it('Verify FLAC decode is a plain setting', async () => {
+  it('Check every download for damage is a plain setting, on until it is turned off', async () => {
     await loaded({ post_processing: { verify_flac_decode: false } });
-    fireEvent.click(box('verify-flac-decode'));
+    expect(box('verify-decode').checked).toBe(true);
+    fireEvent.click(box('verify-decode'));
     await waitFor(() => expect(store.hasPending()).toBe(false));
-    expect(posted).toEqual([{ post_processing: { verify_flac_decode: true } }]);
+    expect(posted).toEqual([{ post_processing: { verify_decode: false } }]);
+    expect(box('verify-decode').checked).toBe(false);
     expect(saves('/api/quality-profile/custom/1/update')).toEqual([]);
   });
 

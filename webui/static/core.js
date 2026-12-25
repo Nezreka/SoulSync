@@ -927,8 +927,11 @@ function initializeWebSocket() {
         window._socketConnected = false;
     });
 
-    socket.on('reconnect', (attemptNumber) => {
+    // socket.io says this on the manager, never on the socket itself
+    socket.io.on('reconnect', (attemptNumber) => {
         console.log(`WebSocket reconnected after ${attemptNumber} attempts`);
+        // what started or ended meanwhile nudged nobody here
+        window.dispatchEvent(new CustomEvent('ss:jobs-changed'));
         // Rejoin profile room for scoped WebSocket emits
         if (currentProfile) {
             socket.emit('profile:join', { profile_id: currentProfile.id });
@@ -1013,6 +1016,8 @@ function initializeWebSocket() {
     socket.on('enrichment:soulid', (data) => updateSoulIDStatusFromData(data));
     socket.on('enrichment:listening-stats', () => { }); // Status only, no UI update needed
     socket.on('library:changed', (data) => window.dispatchEvent(new CustomEvent('ss:library-changed', { detail: data })));
+    // the player: one of your browsers drives another (-engine/driven.ts)
+    socket.on('player:remote', (data) => window.dispatchEvent(new CustomEvent('ss:player-remote', { detail: data })));
     socket.on('repair:progress', (data) => { qaSignal('tools'); updateRepairJobProgressFromData(data); if (typeof updateMusicRepairTask === 'function') updateMusicRepairTask(data); });
     // Server Activity live push — feed the open drawer (Tautulli replacement)
     socket.on('activity:update', (data) => {

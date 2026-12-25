@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+
 import { captureAxis, rightStick, saveStick } from './right-stick';
 
 it('maps alternate and inverted axes, persists locally and resets', async () => {

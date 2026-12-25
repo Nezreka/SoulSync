@@ -64,4 +64,31 @@ describe('serviceAlerts', () => {
     expect(alerts.map((a) => a.key)).toEqual(['metadata']);
     expect(alerts[0].detail).toBe('Disconnected');
   });
+
+  it('leads to the setting that fixes it, not the front of Settings', () => {
+    const at = (over: Record<string, unknown>) =>
+      serviceAlerts({ ...HEALTHY, ...over } as unknown as ServiceStatusPayload).map((a) => [
+        a.action,
+        a.href,
+      ]);
+    expect(at({ metadata_source: { source: 'deezer', connected: false } })).toEqual([
+      ['Deezer settings', '/settings?tab=connections&view=services&open=deezer'],
+    ]);
+    // Settings has one Spotify card
+    expect(at({ metadata_source: { source: 'spotify_free', connected: false } })[0][1]).toBe(
+      '/settings?tab=connections&view=services&open=spotify',
+    );
+    expect(at({ media_server: { connected: false, type: 'plex' } })).toEqual([
+      ['Server settings', '/settings?tab=connections&view=services'],
+    ]);
+    expect(at({ soulseek: { connected: false, source: 'tidal' } })).toEqual([
+      ['Tidal settings', '/settings?tab=downloads&view=sources&open=tidal'],
+    ]);
+    expect(at({ soulseek: { connected: false, source: 'hybrid' } })[0][1]).toBe(
+      '/settings?tab=downloads&view=sources',
+    );
+    expect(at({ soulseek: { connected: false, logged_out: true } })[0][1]).toBe(
+      '/settings?tab=downloads&view=sources&open=soulseek',
+    );
+  });
 });

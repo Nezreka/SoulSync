@@ -172,6 +172,7 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
                 matches[key] = history_id
                 used.add(history_id)
         inserted = 0
+        placed = []
         for key, event in pending.items():
             history_id = matches.get(key)
             if history_id is None:
@@ -203,6 +204,11 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
             if has_account and event.get("server_account_id"):
                 conn.execute("UPDATE listening_history SET server_account_id = COALESCE(server_account_id, ?) "
                              "WHERE id = ?", (str(event["server_account_id"]), history_id))
+            # where the player says it was started from
+            if event.get("context") and "context" in history_columns:
+                conn.execute("UPDATE listening_history SET context = COALESCE(context, ?) WHERE id = ?",
+                             (event["context"], history_id))
+            placed.append((history_id, event.get("artist"), event["title"], event.get("context")))
             # A later server event can supply the library link missing from an import.
             if event.get("db_track_id") is not None:
                 conn.execute("UPDATE listening_history SET db_track_id = COALESCE(db_track_id, ?) WHERE id = ?",
@@ -226,6 +232,9 @@ def insert_import_events(database, events, source, profile_id=SHARED_OWNER,
             # A history read must not scrobble the same event back to its origin.
             if source in ("lastfm", "listenbrainz"):
                 conn.execute(f"UPDATE listening_history SET scrobbled_{source} = 1 WHERE id = ?", (history_id,))
+        # what this pile keeps out of its taste goes on the list with the play
+        from core.personalized.left_out import mark
+        mark(conn, owner, placed)
         conn.commit()
         return inserted
     except Exception:

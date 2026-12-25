@@ -41,6 +41,7 @@ EXPECTED_ACTION_NAMES = frozenset({
     'scan_library',
     'refresh_mirrored',
     'refresh_mix_recipes',
+    'refresh_smart_playlists',
     'metasync_refresh_charts',
     'sync_playlist',
     'sync_downloaded_playlists',

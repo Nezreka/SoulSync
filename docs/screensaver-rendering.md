@@ -2,9 +2,9 @@
 
 The player serves the art and scene descriptions under `/static/screensaver/`. Resolve paths relative to the configured SoulSync base URL, including any reverse proxy prefix.
 
-* `manifest.json` contains the three scenes, their audio settings, sprites and layer definitions. Keep the active scene's assets in memory and release the previous scene when the replacement is ready.
+* `manifest.json` contains the two scenes, City and Toybox '98, their audio settings, sprites and layer definitions. Keep the active scene's assets in memory and release the previous scene when the replacement is ready.
 * `journey.json` version 1 extends that manifest. The web bundle imports this file at build time. Rebuild the web UI after changing it. Native clients can fetch it alongside the main manifest. Use the base manifest alone when the extension is unavailable.
-* The city route replaces the base city's generated buildings and traffic. Keep the sky, stars, holiday cast and weather. Sea and Voyage add the listed PNGs to their existing art.
+* The city route replaces the base city's generated buildings and traffic. Keep the sky, stars, holiday cast and weather. Toybox draws its own ten `toy-*.webp` sheets (`toybox.ts`) and has no weather, holidays or finds.
 
 ## City
 
@@ -35,7 +35,7 @@ The Roku app (`soulsync-roku`, `components/city`) and the Shield's native screen
 How it's made (`scripts/screensaver_pack`):
 
 * `bake_world.mjs` bundles `journey.ts` and `city-life.ts` with checked patches that leave out everything that moves on its own: walkers, the pony, lamp light, the castle hill and the cove cabin, the express, the lighthouse and the liner, and the saucer and its cow. A patch that no longer matches fails the bake. It freezes the clock and draws one lap (6 districts, 38,880 units) into 36 tiles of 1,080 units in a headless browser. There are two layers in draw order: `water` (the bays, night and day variants) and `world` (the street plane, night). Every tile is drawn at the same frozen moment, so tile edges meet.
-* `pack.py` crops the tiles to their content and cuts every sprite the apps draw from the sheets at the width this renderer draws it. That covers vehicles with their lights and road glow (per lane, mirrored for a positive speed), sky traffic, the banner pass, the saucer, the cows, finds, the express, the castle hill, the cove, the lighthouse, the liner, towers, ridges and cirrus. It writes each at 1:1 (`fhd/`) and 2/3 (`hd/`). It renders the mood (manifest `audio`, without the score's motifs) to a WAV and writes `city.json`, the index, and `pack.json`, the manifest with every file's sha256.
+* `pack.py` crops the tiles to their content and cuts every sprite the apps draw from the sheets at the width this renderer draws it. That covers vehicles with their lights and road glow (per lane, mirrored for a positive speed), sky traffic, the banner pass, the saucer, the cows, finds, the express, the castle hill, the cove, the lighthouse, the liner, towers, ridges and cirrus. It writes each at 1:1 (`fhd/`) and 2/3 (`hd/`). A light mask (`emit-<parent>-N`) covers its parent's whole box but only a few percent of it is lit, so it is also written trimmed, with its place in the box as fractions (`sprites[key].lit`). Draw that one: five whole masks a tile, screen high, halved the Roku's frame rate. It renders the mood (manifest `audio`, without the score's motifs) to a WAV and writes `city.json`, the index, and `pack.json`, the manifest with every file's sha256.
 * `city.json` `events.herd` is the saucer's visit as the bake rolled it. The apps fly the same cow the bake left out.
 * The pack version is `core/screensaver/roku_pack.source_fingerprint()`: a hash over the renderer files, the bake, `journey.json`, `manifest.json` and every art file the bake reads. It changes only when the city does.
 

@@ -13,6 +13,7 @@ import os
 import threading
 import time
 
+from contextlib import closing
 from urllib.parse import urlparse
 
 from flask import Blueprint, Response, jsonify, request
@@ -2277,6 +2278,41 @@ def artist_concerts(artist_id):
         logger.error("Concert lookup failed for %s: %s", name, e)
         return jsonify({"artist": name, "upcoming": [], "setlists": [],
                         "providers": {}, "error": str(e)}), 200
+
+
+@bp.route('/api/artist/<artist_id>/connections', methods=['GET'])
+@requires("music.access")
+def artist_connections(artist_id):
+    """Who is in this band, the bands this person is in, and the acts around
+    them, from MusicBrainz.
+
+    Asked with ?mbid= when the page knows it, else ?name=, like the concerts
+    above: the id in the path can be any source's. Always 200, and empty when
+    there's nothing to say. ``success`` is false when MusicBrainz didn't answer,
+    so a page can ask again later.
+    """
+    from core.discovery.blocked import BlockedArtists
+    from core.metadata.connections import add_library_ids, artist_connections as _connections, find_artist_id
+    from core.musicbrainz_service import get_musicbrainz_service
+
+    out = {"success": True, "mbid": None, "members": [], "member_of": [], "related": []}
+    try:
+        service = get_musicbrainz_service()
+        mbid = (request.args.get('mbid') or '').strip() or find_artist_id(service, request.args.get('name') or '')
+        if not mbid:
+            return jsonify(out)
+        found = _connections(service, mbid)
+        if found is None:
+            return jsonify({**out, "success": False, "error": "MusicBrainz didn't answer"})
+        database = get_database()
+        blocked = BlockedArtists.load(database, get_current_profile_id())
+        lists = {key: [p for p in people if not blocked.blocks_artist(p)] for key, people in found.items()}
+        with closing(database._get_connection()) as conn:
+            add_library_ids(conn, [p for people in lists.values() for p in people])
+        return jsonify({**out, "mbid": mbid, **lists})
+    except Exception as e:   # noqa: BLE001 - an extra on the page, never the page
+        logger.error("Artist connections failed for %s: %s", artist_id, e)
+        return jsonify({**out, "success": False, "error": "The connections couldn't be read"})
 
 
 @bp.route('/api/artist/<artist_id>/record', methods=['GET'])

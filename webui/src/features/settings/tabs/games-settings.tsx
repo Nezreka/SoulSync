@@ -11,7 +11,7 @@
 
 import type { CSSProperties } from 'react';
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type {
   GamesBiosChecklist,
@@ -48,6 +48,8 @@ import {
 import s from '../ui/settings.module.css';
 import { LibPath, checkAttrs, folderChecks, refreshChecks, useSettings } from './library-card';
 import { text } from './source-panels';
+
+const CoreManager = lazy(() => import('@/routes/games/-ui/core-manager'));
 
 interface GamesSettingsSnapshot {
   loaded: boolean;
@@ -398,14 +400,24 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
   const [turnUrl, setTurnUrl] = useState('');
   const [turnUser, setTurnUser] = useState('');
   const [turnCred, setTurnCred] = useState('');
+  const [turnSecret, setTurnSecret] = useState('');
+  const [udpPorts, setUdpPorts] = useState('');
+  const [streamAddress, setStreamAddress] = useState('');
   const [cleared, setCleared] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (setup?.play) {
       setTurnUrl(setup.play.turn_url ?? '');
       setTurnUser(setup.play.turn_username ?? '');
+      setUdpPorts(setup.play.stream_udp_ports ?? '');
+      setStreamAddress(setup.play.stream_advertise_address ?? '');
     }
-  }, [setup?.play?.turn_url, setup?.play?.turn_username]);
+  }, [
+    setup?.play?.turn_url,
+    setup?.play?.turn_username,
+    setup?.play?.stream_udp_ports,
+    setup?.play?.stream_advertise_address,
+  ]);
 
   if (!open) return null;
 
@@ -418,6 +430,8 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
     const payload: Record<string, unknown> = {
       turn_url: turnUrl.trim(),
       turn_username: turnUser.trim(),
+      stream_udp_ports: udpPorts.trim(),
+      stream_advertise_address: streamAddress.trim(),
     };
     const entries: Array<[string, string]> = [
       ['igdb_client_id', igdbId],
@@ -427,6 +441,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
       ['screenscraper_dev_id', ssDevId],
       ['screenscraper_dev_password', ssDevPass],
       ['turn_credential', turnCred],
+      ['turn_secret', turnSecret],
     ];
     for (const [k, v] of entries) {
       if (v) payload[k] = v;
@@ -441,6 +456,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
       setSsDevId('');
       setSsDevPass('');
       setTurnCred('');
+      setTurnSecret('');
       setCleared({});
     }
   };
@@ -617,6 +633,44 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
             onChange={(e) => setTurnCred(e.target.value)}
             placeholder={
               setup?.play?.turn_credential_configured ? 'Saved — leave blank to keep' : 'Optional'
+            }
+          />
+        </Row>
+        <Row label="TURN shared secret" htmlFor="games-turn-secret" field>
+          <TextField
+            id="games-turn-secret"
+            type="password"
+            value={turnSecret}
+            onChange={(e) => setTurnSecret(e.target.value)}
+            placeholder={
+              setup?.play?.turn_secret_configured
+                ? 'Saved — leave blank to keep (coturn REST secret)'
+                : 'Optional (coturn ephemeral credentials)'
+            }
+          />
+        </Row>
+      </Card>
+
+      <Card
+        title="Streaming from Docker"
+        hint="In Docker's bridge network a game streams from UDP ports your devices can't reach. Publish a range on the container (-p 50000-50019:50000-50019/udp) and enter it here, or run with host networking and leave this blank."
+      >
+        <Row label="Stream UDP ports" htmlFor="games-udp-ports" field>
+          <TextField
+            id="games-udp-ports"
+            value={udpPorts}
+            onChange={(e) => setUdpPorts(e.target.value)}
+            placeholder={setup?.play?.stream_udp_ports_effective || '50000-50019'}
+          />
+        </Row>
+        <Row label="Stream address" htmlFor="games-stream-address" field>
+          <TextField
+            id="games-stream-address"
+            value={streamAddress}
+            onChange={(e) => setStreamAddress(e.target.value)}
+            placeholder={
+              setup?.play?.stream_advertise_address_effective ||
+              'Blank: the address you open SoulSync at'
             }
           />
         </Row>
@@ -878,6 +932,13 @@ export function GamesQualityView({ open }: { open: boolean }) {
   const [maxSessions, setMaxSessions] = useState(2);
   const [runAhead, setRunAhead] = useState(true);
   const [streamRes, setStreamRes] = useState('1080');
+  const [remotePlayQuality, setRemotePlayQuality] = useState<'auto' | 'standard' | 'high' | 'max'>(
+    'auto',
+  );
+  const [remotePlayFps, setRemotePlayFps] = useState('60');
+  const [remotePlayRes, setRemotePlayRes] = useState('0');
+  const [remotePlayHdr, setRemotePlayHdr] = useState(true);
+  const [remotePlaySurround, setRemotePlaySurround] = useState(true);
   const [highQuality, setHighQuality] = useState(false);
   const [enhanced, setEnhanced] = useState(true);
   const [intro, setIntro] = useState(true);
@@ -891,6 +952,11 @@ export function GamesQualityView({ open }: { open: boolean }) {
       setMaxSessions(play.max_concurrent_sessions ?? 2);
       setRunAhead(play.default_run_ahead_tier1 ?? true);
       setStreamRes(String(play.stream_resolution ?? 1080));
+      setRemotePlayQuality(play.remote_play_quality ?? 'auto');
+      setRemotePlayFps(String(play.remote_play_fps ?? 60));
+      setRemotePlayRes(String(play.remote_play_resolution ?? 0));
+      setRemotePlayHdr(play.remote_play_hdr ?? true);
+      setRemotePlaySurround(play.remote_play_surround ?? true);
       setHighQuality(play.high_quality_stream ?? false);
       setEnhanced(play.enhanced_graphics ?? true);
       setIntro(play.console_intro ?? true);
@@ -901,6 +967,11 @@ export function GamesQualityView({ open }: { open: boolean }) {
     play?.max_concurrent_sessions,
     play?.default_run_ahead_tier1,
     play?.stream_resolution,
+    play?.remote_play_quality,
+    play?.remote_play_fps,
+    play?.remote_play_resolution,
+    play?.remote_play_hdr,
+    play?.remote_play_surround,
     play?.high_quality_stream,
     play?.enhanced_graphics,
     play?.console_intro,
@@ -995,14 +1066,92 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="High bitrate streaming"
+          label="Wired LAN max quality"
           htmlFor="games-high-quality"
-          help="Raise the video bitrate ceiling for new sessions on all devices. Best on a fast home network. NVIDIA GPUs use a higher quality preset. Turn off if frames drop."
+          help="Recommended for wired Ethernet only — raises 3D ceilings to 35–55 Mbps and 2D retro to 16–22 Mbps (larger frames can add delivery delay on Wi-Fi)."
         >
           <Switch
             id="games-high-quality"
             checked={highQuality}
             onChange={(e) => setHighQuality(e.target.checked)}
+          />
+        </Row>
+        <Row
+          label="Remote Play quality (LAN)"
+          htmlFor="games-remote-play-quality"
+          help="Bitrate for PS5/PS4 and PC Remote Play on your local network, at 1080p. A 4K picture takes 2.4 times as much. Auto uses High (30 Mbps) when HEVC is negotiated and Standard (15 Mbps) otherwise. Remote (WAN) connections always stay within remote bandwidth caps."
+          field
+        >
+          <Select
+            id="games-remote-play-quality"
+            value={remotePlayQuality}
+            onChange={(e) =>
+              setRemotePlayQuality(e.target.value as 'auto' | 'standard' | 'high' | 'max')
+            }
+            options={[
+              { value: 'auto', label: 'Auto · 30 Mbps HEVC / 15 Mbps H.264 (1080p60)' },
+              { value: 'standard', label: 'Standard · 15 Mbps (1080p60)' },
+              { value: 'high', label: 'High · 30 Mbps (1080p60)' },
+              { value: 'max', label: 'Max · 50 Mbps (1080p60, wired LAN)' },
+            ]}
+          />
+        </Row>
+        <Row
+          label="PC streaming picture"
+          htmlFor="games-remote-play-res"
+          help="The largest picture a gaming PC sends. Automatic matches the screen that's playing, up to 4K at home and 1080p over the internet. Pick a smaller one for an older graphics card or slow Wi-Fi. A PlayStation sends up to 1080p."
+          field
+        >
+          <Select
+            id="games-remote-play-res"
+            value={remotePlayRes}
+            onChange={(e) => setRemotePlayRes(e.target.value)}
+            options={[
+              { value: '0', label: 'Automatic · matches the screen (recommended)' },
+              { value: '2160', label: 'Up to 4K' },
+              { value: '1440', label: 'Up to 1440p' },
+              { value: '1080', label: 'Up to 1080p' },
+              { value: '720', label: 'Up to 720p' },
+            ]}
+          />
+        </Row>
+        <Row
+          label="PC streaming frame rate"
+          htmlFor="games-remote-play-fps"
+          help="The most frames a second a gaming PC sends. A screen that shows fewer gets fewer, and a PlayStation always sends 60. Above 60 the PC and the network both have more to do."
+          field
+        >
+          <Select
+            id="games-remote-play-fps"
+            value={remotePlayFps}
+            onChange={(e) => setRemotePlayFps(e.target.value)}
+            options={[
+              { value: '60', label: '60 frames a second (recommended)' },
+              { value: '90', label: 'Up to 90' },
+              { value: '120', label: 'Up to 120 (fast screen, wired PC)' },
+            ]}
+          />
+        </Row>
+        <Row
+          label="HDR in PC and PS5 streaming"
+          htmlFor="games-remote-play-hdr"
+          help="Brighter lights and deeper colors in games that have HDR, on screens that show it. Any other screen gets the normal picture. While a PC streams in HDR, its own monitor switches to HDR too."
+        >
+          <Switch
+            id="games-remote-play-hdr"
+            checked={remotePlayHdr}
+            onChange={(e) => setRemotePlayHdr(e.target.checked)}
+          />
+        </Row>
+        <Row
+          label="Surround sound from a PC"
+          htmlFor="games-remote-play-surround"
+          help="5.1 or 7.1 sound where the player is connected to a receiver or a soundbar. Everywhere else it's stereo."
+        >
+          <Switch
+            id="games-remote-play-surround"
+            checked={remotePlaySurround}
+            onChange={(e) => setRemotePlaySurround(e.target.checked)}
           />
         </Row>
         <Row
@@ -1042,6 +1191,11 @@ export function GamesQualityView({ open }: { open: boolean }) {
               max_concurrent_sessions: maxSessions,
               default_run_ahead_tier1: runAhead,
               stream_resolution: Number(streamRes) || 1080,
+              remote_play_quality: remotePlayQuality,
+              remote_play_fps: Number(remotePlayFps) || 60,
+              remote_play_resolution: Number(remotePlayRes) || 0,
+              remote_play_hdr: remotePlayHdr,
+              remote_play_surround: remotePlaySurround,
               high_quality_stream: highQuality,
               enhanced_graphics: enhanced,
               console_intro: intro,
@@ -1318,7 +1472,7 @@ export function GamesLibraryFolders({
           wide
           label="Saves & states folder"
           htmlFor="games-saves-folder"
-          help="Optional — SoulSync stores per-profile SRAM and save states in config/games_saves automatically unless you override it here."
+          help="Optional. In-game saves and save states go into games_saves in the data folder, unless you pick another one here."
         >
           <GamesPathField
             id="games-saves-folder"
@@ -1327,7 +1481,7 @@ export function GamesLibraryFolders({
             savedValue={(play?.saves_folder ?? '').trim()}
             onChange={setSavesDir}
             onCommit={(val) => commitField('saves_folder', val)}
-            placeholder="Automatic (config/games_saves)"
+            placeholder="Automatic (games_saves in the data folder)"
           />
         </Row>
         <Row
@@ -1742,11 +1896,14 @@ function GameHostCard() {
   );
 }
 
+const RemoteBridgeCard = lazy(() => import('./remote-bridge-card'));
+
 export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
   const snap = useGamesSettings(open);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [coreFilter, setCoreFilter] = useState<'all' | 'installed' | 'missing'>('all');
+  const [managing, setManaging] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
 
   if (!open) return null;
@@ -1768,6 +1925,9 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
   return (
     <div className={s.cards} data-games-settings="library-emulation">
       <GameHostCard />
+      <Suspense fallback={null}>
+        <RemoteBridgeCard />
+      </Suspense>
       <Card
         title="Disc tools (chdman)"
         hint="Verifies compressed .chd disc images (PlayStation, PS2, Dreamcast, Saturn, Sega CD, PSP) against Redump DATs and converts loose ISO/BIN discs into lossless CHD."
@@ -2049,7 +2209,7 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
 
       <Card
         title="Emulator cores"
-        hint="Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder; updating keeps battery saves (SRAM) intact."
+        hint="Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder. Updating keeps the version before it: open Versions & settings to go back, or to change what the emulator does."
         actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <Tag accent={snap.cores.some((c) => c.status !== 'missing')}>
@@ -2289,6 +2449,11 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                               {isInstalled ? 'Update' : 'Download'}
                             </Btn>
                             {isInstalled ? (
+                              <Btn small kind="ghost" onClick={() => setManaging(core.core_id)}>
+                                Versions & settings
+                              </Btn>
+                            ) : null}
+                            {isInstalled ? (
                               <Btn
                                 small
                                 kind="ghost"
@@ -2308,6 +2473,18 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
           )}
         </div>
       </Card>
+      {managing ? (
+        <Suspense fallback={null}>
+          <CoreManager
+            key={managing}
+            coreId={managing}
+            onClose={() => {
+              setManaging(null);
+              void gamesSettingsStore.load(true);
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

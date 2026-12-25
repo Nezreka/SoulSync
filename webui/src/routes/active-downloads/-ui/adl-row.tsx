@@ -10,6 +10,7 @@ import type { DlFact } from './dl-parts';
 
 import { fetchTaskDetail } from '../-adl.api';
 import {
+  ID_MATCHED_TITLE,
   downloadFailureSummary,
   formatBytes,
   formatSpeed,
@@ -79,6 +80,8 @@ function VerifShield({ dl }: { dl: AdlDownload }) {
       return (
         <DlShield kind="human" title="You verified this one. The AcoustID scanner skips it." />
       );
+    case 'id_matched':
+      return <DlShield kind="id" title={ID_MATCHED_TITLE} />;
     case 'unverified':
       return (
         <DlShield

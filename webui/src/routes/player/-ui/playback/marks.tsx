@@ -7,11 +7,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { PlayItem } from '../../-engine/types';
 import type { SeekMark } from './seek-bar';
 
 import { clock } from '../../-engine/timeline';
 import { noteEdits, notesQuery } from '../../-player.api';
+import { isKeyCombo } from './clicked-button';
 import { MarkIcon } from './icons';
 import s from './playback.module.css';
 import { getEngine } from './use-player';
@@ -20,7 +23,7 @@ import { getEngine } from './use-player';
 const MARKABLE = new Set(['movie', 'episode', 'track', 'audiobook', 'youtube']);
 
 export function useMarks(item: PlayItem | null): SeekMark[] {
-  const ok = !!item && MARKABLE.has(item.type);
+  const ok = !!item && MARKABLE.has(item.type) && !visiting();
   const notes = useQuery({ ...notesQuery(item?.type ?? '', item?.id ?? ''), enabled: ok });
   if (!ok) return [];
   return (notes.data ?? [])
@@ -51,8 +54,8 @@ export function MarkButton({ item, className }: { item: PlayItem; className?: st
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'b' || (e.target as HTMLElement | null)?.closest('input, textarea, select'))
-        return;
+      if (e.key !== 'b' || isKeyCombo(e)) return;
+      if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
       if (!MARKABLE.has(item.type)) return;
       e.preventDefault();
       start();

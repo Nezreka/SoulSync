@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import datetime
 
-from core.video.sources import _union_episode_delta_shows, _union_jf_episode_delta_series
+import pytest
+
+from core.video.sources import (
+    JellyfinVideoSource, _union_episode_delta_shows, _union_jf_episode_delta_series,
+)
 
 
 class _Ep:
@@ -105,7 +109,30 @@ def test_jf_union_adds_parent_series_of_new_episodes():
     out = _union_jf_episode_delta_series(req, "u1", "view1", _SINCE, existing, "Fields")
     assert sorted(s["Id"] for s in out) == ["100", "200"]        # 100 kept, 200 added, no dup
     ep_call = next(c for c in calls if c.get("IncludeItemTypes") == "Episode")
-    assert ep_call["MinDateLastSaved"] == _SINCE.isoformat() and ep_call["Recursive"] == "true"
+    # not MinDateLastSaved: jellyfin up to 10.10 answers that with nothing or a 500
+    assert ep_call["MinDateLastSavedForUser"] == _SINCE.isoformat() and ep_call["Recursive"] == "true"
+    assert not any("MinDateLastSaved" in c for c in calls)
+    calls.clear()
+    _union_jf_episode_delta_series(req, "1", "77", _SINCE, [], "Fields")      # emby counts its items
+    assert calls[0]["MinDateLastSaved"] == _SINCE.isoformat()
+
+
+@pytest.mark.parametrize("kind", ["iter_movies", "iter_shows"])
+def test_an_edit_on_a_jellyfin_up_to_10_10_is_seen(kind):
+    source = JellyfinVideoSource.__new__(JellyfinVideoSource)
+    source.uid, source._movies_lib, source._tv_lib = "u1", None, None
+    source._scan_views = lambda *_a: [{"Id": "a" * 32, "Name": "Films"}]
+    asked = []
+
+    def req(path, params):
+        asked.append(params)
+        if "MinDateLastSaved" in params:
+            return None                      # the 500
+        return {"Items": [{"Id": "9", "Name": "Edited"}]} if params["IncludeItemTypes"] != "Episode" else {}
+    source._req = req
+    source._movie = source._show = lambda item: {"title": item["Name"]}
+    assert [i["title"] for i in getattr(source, kind)(incremental=True, since=_SINCE)] == ["Edited"]
+    assert not any("MinDateLastSaved" in params for params in asked)
 
 
 def test_jf_union_no_new_episodes_makes_no_fetch():

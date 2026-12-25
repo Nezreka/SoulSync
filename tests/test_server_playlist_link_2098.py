@@ -13,190 +13,102 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-import requests
 
-from core.jellyfin_client import JellyfinClient
 from core.sync import mirrored_server_link as link
-
-A, B, C, D = "a" * 32, "b" * 32, "c" * 32, "d" * 32
-
-
-class _Resp:
-    def __init__(self, status_code=204, body=None):
-        self.status_code = status_code
-        self._body = body or {}
-        self.text = ""
-
-    def json(self):
-        return self._body
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise requests.HTTPError(str(self.status_code))
-
-
-class FakeJellyfin:
-    """a jellyfin that holds playlists: {id: {name, entries: [(track, entry)]}}"""
-
-    def __init__(self, playlists):
-        self.playlists = playlists
-        self.calls = []
-        self.refuse_delete = False
-        self.refuse_add = False
-        self._n = 0
-
-    def get(self, endpoint, params=None):
-        if endpoint.endswith('/Items') and endpoint.startswith('/Users/'):
-            return {'Items': [{'Id': pid, 'Name': p['name'], 'ChildCount': len(p['entries'])}
-                              for pid, p in self.playlists.items()]}
-        if endpoint.startswith('/Users/') and '/Items/' in endpoint:
-            pid = endpoint.rsplit('/', 1)[1]
-            p = self.playlists.get(pid)
-            return {'Id': pid, 'Name': p['name'], 'Type': 'Playlist'} if p else None
-        if endpoint.startswith('/Playlists/'):
-            p = self.playlists.get(endpoint.split('/')[2])
-            if p is None:
-                return None
-            return {'Items': [{'Id': t, 'PlaylistItemId': e} for t, e in p['entries']]}
-        return None
-
-    def post(self, url, params=None, headers=None, timeout=None, json=None):
-        self.calls.append(('POST', url, params or json))
-        if url.endswith('/Playlists'):
-            self._n += 1
-            pid = f"new{self._n}"
-            self.playlists[pid] = {'name': json['Name'], 'entries': []}
-            return _Resp(200, {'Id': pid})
-        if self.refuse_add:
-            return _Resp(500)
-        p = self.playlists[url.split('/')[-2]]
-        for tid in params['Ids'].split(','):
-            self._n += 1
-            p["entries"].append((tid, f"n{self._n}"))  # unique, like jellyfin's entry ids
-        return _Resp(204)
-
-    def delete(self, url, params=None, headers=None, timeout=None):
-        self.calls.append(('DELETE', url, params))
-        if '/Playlists/' in url:
-            gone = set(params['EntryIds'].split(','))
-            p = self.playlists[url.split('/')[-2]]
-            p['entries'] = [(t, e) for t, e in p['entries'] if e not in gone]
-            return _Resp(204)
-        if self.refuse_delete:
-            return _Resp(403)
-        self.playlists.pop(url.rsplit('/', 1)[1], None)
-        return _Resp(204)
+from tests.support.jellyfin_server import JellyfinServer
 
 
 @pytest.fixture
 def jf(monkeypatch):
-    def build(playlists):
-        server = FakeJellyfin(playlists)
-        client = JellyfinClient.__new__(JellyfinClient)
-        client.base_url, client.api_key, client.user_id = "http://jf", "KEY", "USER1"
-        client.ensure_connection = lambda: True
-        client._auth_header = lambda: "auth"
-        client._make_request = server.get
-        monkeypatch.setattr(requests, "post", server.post)
-        monkeypatch.setattr(requests, "delete", server.delete)
-        monkeypatch.setattr("core.sync.playlist_edit.playlist_backup_enabled", lambda _c: False)
-        return client, server
-    return build
+    server = JellyfinServer()
+    return server.client(monkeypatch), server, server.add_songs(4)
 
 
-def _tracks(*ids):
+def _tracks(ids):
     return [SimpleNamespace(ratingKey=i, id=i) for i in ids]
-
-
-def _ids(server, pid):
-    return [t for t, _e in server.playlists[pid]['entries']]
 
 
 # ── jellyfin: a replace keeps the playlist ───────────────────────────────────
 
 def test_a_replace_rewrites_the_playlist_in_place_and_keeps_its_id(jf):
-    client, server = jf({'PL1': {'name': 'exeo', 'entries': [(A, 'e1'), (B, 'e2')]}})
-    assert client.update_playlist('exeo', _tracks(C, A, D)) is True
-    assert list(server.playlists) == ['PL1']                 # not deleted, no second one
-    assert _ids(server, 'PL1') == [C, A, D]                  # exactly these, in this order
-    assert not any(m == 'DELETE' and '/Items/PL1' in url for m, url, _p in server.calls)
-    assert not any(m == 'POST' and url.endswith('/Playlists') for m, url, _p in server.calls)
+    client, server, (a, b, c, d) = jf
+    mix = server.add_playlist("exeo", [a, b])
+    assert client.update_playlist("exeo", _tracks([c, a, d])) is True
+    assert list(server.playlists) == [mix.id] and mix.tracks == [c, a, d]
+    assert {what for what, _pid, _ids in server.writes} == {"add", "remove"}
 
 
 def test_a_playlist_that_already_holds_the_tracks_is_not_written(jf):
-    client, server = jf({'PL1': {'name': 'exeo', 'entries': [(A, 'e1'), (B, 'e2')]}})
-    assert client.update_playlist('exeo', _tracks(A, B)) is True
-    assert server.calls == []
+    client, server, (a, b, _c, _d) = jf
+    server.add_playlist("exeo", [a, b])
+    assert client.update_playlist("exeo", _tracks([a, b])) is True
+    assert server.writes == []
 
 
 def test_a_linked_playlist_is_followed_through_a_rename_on_the_server(jf):
-    client, server = jf({'PL1': {'name': 'renamed on the server', 'entries': [(A, 'e1')]}})
+    client, server, (a, b, _c, _d) = jf
+    mix = server.add_playlist("renamed on the server", [a])
     for write in (client.update_playlist, client.reconcile_playlist, client.append_to_playlist):
-        assert write('exeo', _tracks(A, B), playlist_id='PL1') is True
-        assert list(server.playlists) == ['PL1']             # none made under the old name
-    assert _ids(server, 'PL1') == [A, B]
+        assert write("exeo", _tracks([a, b]), playlist_id=mix.id) is True
+        assert list(server.playlists) == [mix.id]            # none made under the old name
+    assert mix.tracks == [a, b]
 
 
 def test_of_two_with_one_name_the_linked_one_is_the_one_written(jf):
-    client, server = jf({'OLD': {'name': 'exeo', 'entries': [(A, 'e1')]},
-                         'MINE': {'name': 'exeo', 'entries': [(A, 'e2')]}})
-    assert client.update_playlist('exeo', _tracks(B, C), playlist_id='MINE') is True
-    assert _ids(server, 'MINE') == [B, C]
-    assert _ids(server, 'OLD') == [A]                        # the other is not touched
-    assert [p.id for p in client.get_playlists_by_name('EXEO')] == ['OLD', 'MINE']
+    client, server, (a, b, c, _d) = jf
+    old, mine = server.add_playlist("exeo", [a]), server.add_playlist("exeo", [a])
+    assert client.update_playlist("exeo", _tracks([b, c]), playlist_id=mine.id) is True
+    assert mine.tracks == [b, c]
+    assert old.tracks == [a]                                 # the other is not touched
+    assert [p.id for p in client.get_playlists_by_name("EXEO")] == [old.id, mine.id]
 
 
 def test_a_link_to_a_playlist_that_is_gone_falls_back_to_the_name(jf):
-    client, server = jf({'PL1': {'name': 'exeo', 'entries': [(A, 'e1')]}})
-    assert client.update_playlist('exeo', _tracks(B), playlist_id='DELETED') is True
-    assert _ids(server, 'PL1') == [B]
-    assert client.get_playlist_by_id('DELETED') is None
-    assert client.get_playlist_by_id('PL1').title == 'exeo'
+    client, server, (a, b, _c, _d) = jf
+    mix = server.add_playlist("exeo", [a])
+    assert client.update_playlist("exeo", _tracks([b]), playlist_id="DELETED") is True
+    assert mix.tracks == [b]
+    assert client.get_playlist_by_id("DELETED") is None
+    assert client.get_playlist_by_id(mix.id).title == "exeo"
 
 
 def test_no_playlist_yet_makes_one(jf):
-    client, server = jf({})
-    assert client.update_playlist('exeo', _tracks(A, B)) is True
-    assert [p['name'] for p in server.playlists.values()] == ['exeo']
+    client, server, (a, b, _c, _d) = jf
+    assert client.update_playlist("exeo", _tracks([a, b])) is True
+    assert server.tracks("exeo") == [a, b]
 
 
 def test_when_in_place_fails_it_is_deleted_and_made_again(jf):
-    client, server = jf({'PL1': {'name': 'exeo', 'entries': [(A, 'e1')]}})
-    real_get = server.get
-
-    def get(endpoint, params=None):
-        # the old playlist's tracks can't be read, so it can't be edited
-        if endpoint == '/Playlists/PL1/Items':
-            return None
-        return real_get(endpoint, params)
-    client._make_request = get
-    assert client.update_playlist('exeo', _tracks(B, C)) is True
-    assert 'PL1' not in server.playlists
-    assert [(p['name'], [t for t, _e in p['entries']]) for p in server.playlists.values()] == [('exeo', [B, C])]
+    client, server, (a, b, c, _d) = jf
+    mix = server.add_playlist("exeo", [a])
+    server.refuse = {"read": 500}                            # so it can't be edited
+    assert client.update_playlist("exeo", _tracks([b, c])) is True
+    assert server.playlist("exeo") is not mix and server.tracks("exeo") == [b, c]
+    assert server.playlist("exeo").id == mix.id              # in its folder again, so the mirror finds it
 
 
 def test_a_refused_add_keeps_the_playlist_as_it_was(jf):
     # #2334: it used to be deleted and made again, and when the new one's add
     # was refused too, an empty playlist was left
-    client, server = jf({'PL1': {'name': 'exeo', 'entries': [(A, 'e1')]}})
-    server.refuse_add = True
-    assert client.update_playlist('exeo', _tracks(B, C)) is False
-    assert list(server.playlists) == ['PL1'] and _ids(server, 'PL1') == [A]
+    client, server, (a, b, c, _d) = jf
+    mix = server.add_playlist("exeo", [a])
+    server.refuse = {"add": 500}
+    assert client.update_playlist("exeo", _tracks([b, c])) is False
+    assert list(server.playlists) == [mix.id] and mix.tracks == [a]
 
 
 def test_a_delete_the_server_refuses_never_leaves_two_with_one_name(jf):
-    client, server = jf({'PL1': {'name': 'exeo', 'entries': [(A, 'e1')]}})
-    server.refuse_add = True
-    server.refuse_delete = True
-    assert client.update_playlist('exeo', _tracks(B, C)) is False
-    assert list(server.playlists) == ['PL1']                 # it used to make a second "exeo"
+    client, server, (a, b, c, _d) = jf
+    mix = server.add_playlist("exeo", [a])
+    server.refuse = {"read": 500, "delete": 403}
+    assert client.update_playlist("exeo", _tracks([b, c])) is False
+    assert list(server.playlists) == [mix.id]                # it used to make a second "exeo"
 
 
 def test_something_that_is_not_a_playlist_is_not_followed(jf):
-    client, _server = jf({})
-    client._make_request = lambda ep, params=None: {'Id': 'X', 'Name': 'an album', 'Type': 'MusicAlbum'}
-    assert client.get_playlist_by_id('X') is None
-    assert client.get_playlist_by_id('') is None
+    client, _server, (a, _b, _c, _d) = jf
+    assert client.get_playlist_by_id(a) is None              # a song
+    assert client.get_playlist_by_id("") is None
 
 
 # ── plex: the same ───────────────────────────────────────────────────────────

@@ -1,0 +1,308 @@
+{
+  "podcasts": {
+    "billboard": {
+      "back": "Back to Podcasts",
+      "copyFeedTitle": "Copy RSS Feed URL to clipboard",
+      "episodes": "Episodes:",
+      "feedCopied": "Feed URL Copied",
+      "language": "Language",
+      "latest": "Latest:",
+      "latestRelease": "LATEST RELEASE",
+      "playEpisode": "Play Episode",
+      "playLatest": "Play Latest Episode",
+      "readMore": "Read more",
+      "rssFeed": "RSS Feed",
+      "showLess": "Show less",
+      "totalArchive": "Total Archive",
+      "unknownPublisher": "Unknown Publisher",
+      "updating": "Updating…",
+      "visitSite": "Visit Site ↗",
+      "website": "Website:"
+    },
+    "bytes": {
+      "mb": "{{size}} MB"
+    },
+    "categories": {
+      "arts": {
+        "description": "Architecture, visual arts, typography, and creative process.",
+        "label": "Arts & Design",
+        "title": "Arts Podcasts"
+      },
+      "business": {
+        "description": "Markets, economics, entrepreneurship, and venture capital.",
+        "label": "Business & Finance",
+        "title": "Business Podcasts"
+      },
+      "comedy": {
+        "description": "Stand-up comedians, hilarious discussions, and improv.",
+        "label": "Comedy",
+        "title": "Comedy Podcasts"
+      },
+      "culture": {
+        "description": "Ancient civilizations, cultural milestones, and world history.",
+        "label": "Culture & History",
+        "title": "Culture Podcasts"
+      },
+      "education": {
+        "description": "Curiosity-driven learning, university lectures, and life skills.",
+        "label": "Education & Learning",
+        "title": "Education Podcasts"
+      },
+      "fiction": {
+        "description": "Immersive audio storytelling, sci-fi sagas, and scripted thrillers.",
+        "label": "Fiction & Audio Drama",
+        "title": "Fiction Podcasts"
+      },
+      "film": {
+        "description": "Cinema critiques, pop culture deep dives, and director interviews.",
+        "label": "Film & TV Reviews",
+        "title": "Film Podcasts"
+      },
+      "gaming": {
+        "description": "Game design, industry analysis, reviews, and competitive gaming.",
+        "label": "Gaming & Esports",
+        "title": "Gaming Podcasts"
+      },
+      "health": {
+        "description": "Longevity, nutrition, physiology, and strength training.",
+        "label": "Health & Fitness",
+        "title": "Health Podcasts"
+      },
+      "kids": {
+        "description": "Bedtime stories, family adventures, and educational fun.",
+        "label": "Kids & Family",
+        "title": "Kids Podcasts"
+      },
+      "mentalHealth": {
+        "description": "Therapy, mindfulness, emotional resilience, and human behavior.",
+        "label": "Mental Health & Psychology",
+        "title": "Mental Health Podcasts"
+      },
+      "music": {
+        "description": "Artist interviews, album history, and genre explorations.",
+        "label": "Music",
+        "title": "Music Podcasts"
+      },
+      "news": {
+        "description": "Global events, investigative journalism, and analysis.",
+        "label": "News & Politics",
+        "title": "News Podcasts"
+      },
+      "philosophy": {
+        "description": "Stoicism, existential thought, world religions, and ethics.",
+        "label": "Philosophy & Spirituality",
+        "title": "Philosophy Podcasts"
+      },
+      "science": {
+        "description": "Physics, biology, space exploration, and neuroscience.",
+        "label": "Science",
+        "title": "Science Podcasts"
+      },
+      "society": {
+        "description": "Sociology, personal memoirs, human condition, and public policy.",
+        "label": "Society & Human Stories",
+        "title": "Society Podcasts"
+      },
+      "sports": {
+        "description": "Game recaps, athlete stories, tactics, and sports analytics.",
+        "label": "Sports & Recreation",
+        "title": "Sports Podcasts"
+      },
+      "technology": {
+        "description": "AI, coding, startups, tech news, and software breakthroughs.",
+        "label": "Technology",
+        "title": "Technology Podcasts"
+      },
+      "trending": {
+        "description": "The most popular and listened-to shows right now.",
+        "label": "Trending",
+        "title": "Trending Podcasts"
+      },
+      "trueCrime": {
+        "description": "Unsolved mysteries, courtroom drama, and deep criminal investigations.",
+        "label": "True Crime",
+        "title": "True Crime Podcasts"
+      }
+    },
+    "categoryModal": {
+      "active": "Active",
+      "clearFilter": "Clear filter",
+      "close": "Close categories explorer",
+      "noMatch": "No categories match \"{{query}}\".",
+      "placeholder": "Search 20 categories (e.g. sports, health, gaming, film)...",
+      "subtitle": "Discover curated podcasts, top charts, and featured shows by genre",
+      "title": "Explore All Categories"
+    },
+    "common": {
+      "addToWatchlist": "Add to Watchlist",
+      "by": "By {{author}}",
+      "episodesShort": "{{formatted}} eps",
+      "explicitContent": "Explicit content",
+      "pause": "Pause",
+      "play": "Play",
+      "removeFromWatchlist": "Remove from Watchlist",
+      "watchAdd": "Add \"{{title}}\" to Watchlist",
+      "watchRemove": "Remove \"{{title}}\" from Watchlist",
+      "watching": "Watching"
+    },
+    "detail": {
+      "loading": "Loading show and episodes…",
+      "notFound": "Podcast not found. It may have been removed or the feed may be unavailable."
+    },
+    "episodeType": {
+      "bonus": "bonus",
+      "trailer": "trailer"
+    },
+    "episodes": {
+      "ask": "Ask for this episode",
+      "download": "Download episode",
+      "downloaded": "Already downloaded",
+      "downloadingPercent": "Downloading ({{percent}}%)",
+      "empty": "No episodes found matching the current filter.",
+      "epShort": "EP {{number}}",
+      "loadNext": "Load Next {{count}} Episodes ↓",
+      "noStream": "No direct audio stream available to download",
+      "notes": "Notes",
+      "notesAria": "View full show notes",
+      "notesTitle": "View full show notes & transcript",
+      "pauseAria": "Pause episode",
+      "playAria": "Play episode",
+      "request": "Request",
+      "saved": "Saved",
+      "saving": "Saving…",
+      "seasonEpisode": "S{{season}} · E{{number}}",
+      "seasonOnly": "S{{season}}",
+      "showAll": "Show All ({{count}})",
+      "showing": "Showing {{shown}} of {{total}} episodes"
+    },
+    "grid": {
+      "categoryTitle": "{{category}} Podcasts",
+      "empty": "No podcasts found. Try searching for a different topic or host.",
+      "loading": "Loading…",
+      "searchQueryWrapped": "\"{{query}}\"",
+      "searchResultsFor": "Search Results for",
+      "searchSubtitle": "Showing top matches from the global podcast directory",
+      "showsCount": "{{count}} shows",
+      "sortAlpha": "A–Z",
+      "sortAria": "Sort podcasts",
+      "sortFeatured": "Featured",
+      "sortMostEpisodes": "Most Episodes",
+      "unknownHost": "Unknown Host"
+    },
+    "notes": {
+      "close": "Close show notes",
+      "downloaded": "Downloaded",
+      "downloading": "Downloading…",
+      "episode": "Episode {{number}}",
+      "heading": "Episode Notes & Transcript",
+      "noNotes": "No show notes provided for this episode.",
+      "season": "Season {{season}}",
+      "seasonEpisode": "Season {{season}} · Episode {{number}}"
+    },
+    "opml": {
+      "chooseAnother": "Choose Another File",
+      "deselectAll": "Deselect All",
+      "download": "Download soulsync-podcasts.opml",
+      "dropText": "or click to browse from your computer. Exported from Pocket Casts, Apple Podcasts, Overcast, AntennaPod, etc.",
+      "dropTitle": "Drop an .opml or .xml file here",
+      "errImport": "Failed to import feeds.",
+      "errNoSubs": "No podcast subscriptions found in this OPML file.",
+      "errParse": "Failed to parse file.",
+      "errSubscribe": "Failed to subscribe to feeds.",
+      "exportText": "Download a standard OPML 2.0 XML file containing all your SoulSync podcast subscriptions. You can import this file into Apple Podcasts, Pocket Casts, Overcast, or any other player.",
+      "exportTitle": "Export Subscribed Podcasts",
+      "foundAfter": "podcasts in file",
+      "foundBefore": "Found",
+      "importToWatchlist": "Import {{count}} to Watchlist",
+      "imported": "Successfully imported {{count}} podcast subscriptions!",
+      "importing": "Importing…",
+      "parsing": "Parsing OPML File…",
+      "selectAll": "Select All",
+      "selected": "{{count}} selected",
+      "subtitle": "Migrate subscriptions between SoulSync, Apple Podcasts, Pocket Casts, and Overcast.",
+      "tabExport": "Export OPML",
+      "tabImport": "Import OPML",
+      "title": "Podcast Subscriptions (OPML)"
+    },
+    "page": {
+      "audioPlayer": "Podcast Audio Player",
+      "subtitle": "Discover, search, and download podcast episodes",
+      "title": "Podcasts"
+    },
+    "pills": {
+      "allCategories": "All Categories (20)",
+      "aria": "Podcast categories",
+      "exploreAll": "Explore all 20 podcast categories"
+    },
+    "rss": {
+      "errEmpty": "Please enter an RSS feed URL",
+      "errScheme": "URL must begin with http:// or https://",
+      "hint": "Works with standard RSS 2.0 and iTunes-compliant podcast feeds.",
+      "label": "RSS Feed URL",
+      "load": "Load Podcast",
+      "loadingFeed": "Loading Feed…",
+      "placeholder": "https://feeds.patreon.com/private/12345 or https://example.com/rss",
+      "subtitle": "Add custom, Patreon, Substack, or private member podcast feeds.",
+      "title": "Add Podcast by RSS Feed"
+    },
+    "search": {
+      "addRss": "Add RSS",
+      "addRssTitle": "Add custom or private podcast RSS feed URL",
+      "clear": "Clear search",
+      "downloads": "{{count}} Downloads",
+      "downloadsTitle": "View downloaded podcast episodes",
+      "opml": "OPML",
+      "opmlTitle": "Import or export subscriptions via OPML",
+      "placeholder": "Search podcasts or paste RSS URL (e.g. Huberman, NPR, https://...)"
+    },
+    "seasons": {
+      "all": "All Episodes ({{count}})",
+      "filterPlaceholder": "Filter episodes…",
+      "matched": "({{count}} matched)",
+      "season": "Season {{count}}",
+      "sortNewest": "↓ Newest",
+      "sortOldest": "↑ Oldest",
+      "sortTitleNewest": "Sorting newest first. Click to toggle.",
+      "sortTitleOldest": "Sorting oldest first. Click to toggle."
+    },
+    "spotlight": {
+      "audioFormat": "Audio Format",
+      "availableContent": "Available Content",
+      "curatorPick": "Curator Pick",
+      "directRssAudio": "Direct RSS Audio",
+      "emptyDesc": "Explore episodes, investigative stories, and audio insights from {{author}}.",
+      "episodeCount": "{{count}} Episodes",
+      "exploreEpisodes": "Explore Episodes",
+      "featured": "★ FEATURED PODCAST",
+      "featuredPublisher": "Featured Publisher",
+      "fullArchive": "Full Archive",
+      "goToSlide": "Go to slide {{index}}: {{title}}",
+      "index": "{{current}} of {{total}}",
+      "next": "Next featured podcast",
+      "prev": "Previous featured podcast",
+      "topIn": "Top in {{category}}",
+      "topPick": "Top Pick"
+    },
+    "time": {
+      "hm": "{{hours}}h {{minutes}}m",
+      "m": "{{minutes}}m",
+      "min": "{{count}} min"
+    },
+    "toasts": {
+      "addFailed": "Could not add to Watchlist",
+      "added": "Added \"{{title}}\" to Watchlist",
+      "asked": "Asked {{admin}} for \"{{title}}\". You'll hear when it's approved",
+      "askedAlready": "You already asked for \"{{title}}\"",
+      "downloadFailed": "Failed to start download",
+      "downloadStartFailed": "Failed to start episode download",
+      "downloading": "Downloading \"{{title}}\"",
+      "following": "Following \"{{title}}\". New episodes show up here to play",
+      "permissionOff": "{{title}}. Ask your admin if you'd like it.",
+      "removeFailed": "Could not remove from Watchlist",
+      "removed": "Removed \"{{title}}\" from Watchlist",
+      "requestFailed": "Could not send that request",
+      "updateFailed": "Failed to update Watchlist",
+      "yourAdmin": "your admin"
+    }
+  }
+}

@@ -78,7 +78,11 @@ export interface ProwlarrIndexer {
   protocol?: string;
   privacy?: string;
   enable?: boolean;
+  /** Prowlarr's priority, 1 to 50 (#2858) */
+  priority?: number;
   resting_until?: number | null;
+  /** which indexer manager lists it (#2860) */
+  source?: 'prowlarr' | 'jackett';
 }
 
 export interface RoutingState {
@@ -144,6 +148,18 @@ export function parseIndexerIds(raw: unknown): number[] {
 
 export function formatIndexerIds(ids: number[]): string {
   return [...new Set(ids.filter((n) => Number.isFinite(n) && n > 0))].join(',');
+}
+
+/** a library's kind: movies and TV libraries are all video */
+export function mediaBucket(lib: LibraryRouting): 'music' | 'audiobooks' | 'video' {
+  if (lib.key === 'music' || lib.media_type === 'music') return 'music';
+  if (lib.key === 'audiobooks' || lib.media_type === 'audiobooks') return 'audiobooks';
+  return 'video';
+}
+
+/** the libraries of the sides this server runs (#2973) */
+export function librariesOn(all: LibraryRouting[], off: string[]): LibraryRouting[] {
+  return off.length ? all.filter((lib) => !off.includes(mediaBucket(lib))) : all;
 }
 
 /** the libraries shown to the user: Music, Audiobooks and each video library.

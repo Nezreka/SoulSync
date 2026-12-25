@@ -76,9 +76,10 @@ describe('libraryCardView — the five states', () => {
     const view = libraryCardView(stats, { active_media_server: 'none' }, false, NOW);
     expect(view.cardClass).toBe('library-status-card needs-setup');
     expect(view.title).toBe('No Media Server');
-    expect(view.subtitle).toBe('Connect a server to get started');
+    expect(view.subtitle).toBe('Connect Plex, Jellyfin or Navidrome');
     expect(view.scanVisible).toBe(false);
-    expect(view.message).toEqual({ kind: 'no-server', serverName: '' });
+    // the alerts band has that row; the hero doesn't say it twice
+    expect(view.message).toBeNull();
   });
 
   it('server configured but disconnected', () => {
@@ -91,6 +92,44 @@ describe('libraryCardView — the five states', () => {
     expect(view.title).toBe('Jellyfin — Disconnected');
     expect(view.subtitle).toBe('Cannot reach your media server');
     expect(view.message).toEqual({ kind: 'disconnected', serverName: 'Jellyfin' });
+  });
+
+  it('no media server was picked and the folder is gone: it is about the folder', () => {
+    const view = libraryCardView(
+      stats,
+      { media_server: { connected: false }, active_media_server: 'soulsync' },
+      false,
+      NOW,
+    );
+    // it said "Soulsync — Disconnected, cannot reach your media server"
+    expect(view.title).toBe('Music folder not found');
+    expect(view.subtitle).toBe('SoulSync keeps your library, without a media server');
+    expect(view.message!.kind).toBe('no-folder');
+  });
+
+  it('no media server and nothing in the library yet', () => {
+    const view = libraryCardView(
+      { tracks: 0 },
+      { media_server: { connected: true }, active_media_server: 'soulsync' },
+      false,
+      NOW,
+    );
+    expect(view.title).toBe('Your library is empty');
+    expect(view.scanLabel).toBe('Scan Now');
+    expect(view.message!.kind).toBe('own-empty');
+  });
+
+  it('servers are called by their names', () => {
+    const named = (server: string) =>
+      libraryCardView(
+        stats,
+        { media_server: { connected: true }, active_media_server: server },
+        false,
+        NOW,
+      ).title;
+    expect(named('soulsync')).toBe('SoulSync Library');
+    expect(named('music_assistant')).toBe('Music Assistant Library');
+    expect(named('navidrome')).toBe('Navidrome Library');
   });
 
   it('connected but empty library', () => {

@@ -13,7 +13,7 @@ room:
 - a player that reports buffering pauses heavy work at once, for a while
 - a scan or a sync (core/background_pause) holds the database: decoding
   jobs wait for those too
-- low free memory pauses heavy work
+- low free memory (the container's, in a container) pauses heavy work
 - a game streaming from the server (core/games/sessions) pauses heavy and
   medium work in every mode but "always": the emulator is one core and the
   gpu, so the whole machine's cpu can look fine while the game starves.
@@ -65,6 +65,7 @@ STALL_HOLD = 120.0        # a reported stall keeps heavy work off this long
 MIN_FREE_MEMORY = 0.08    # share of ram that must stay free for heavy work
 NIGHT = (1, 7)
 _CPU_REASONS = ("the server is busy", "streams need the CPU")
+LOW_MEMORY = "the server is low on memory"
 GAME_REASON = "a game is streaming"
 GAME_SLOW_REASON = "a game was running slow"
 # the reasons that hold in idle and night modes too, not only in smart
@@ -107,9 +108,12 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
     p = Pressure(at=time.time(), stalled_at=stalled_at)
     try:
         import psutil
+
+        from core.diagnostics import memory_guard
         p.cpu = float(psutil.cpu_percent(interval=None))
-        vm = psutil.virtual_memory()
-        p.free_memory = float(vm.available) / float(vm.total or 1)
+        # in a container it's the container that runs out: a pi with a gigabyte
+        # free killed a server that was allowed 640 mb (#2980)
+        p.free_memory = memory_guard.free_share()
         cores = psutil.cpu_count() or 1
         used = 0.0
         for pid in list(registered):
@@ -140,9 +144,16 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
         pass
     try:
         from core.player import hls_vod
-        n = hls_vod.get_hls_manager().active_count()
+        n = hls_vod.get_hls_manager().converting_count()
         p.transcodes += n
-        p.cpu_transcodes += n  # hls sessions don't say their encoder: be careful
+        p.cpu_transcodes += n  # hls_vod is libx264 CPU
+    except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
+        pass
+    try:
+        from core.player import hls_cast
+        # copy-only remux casts use negligible CPU and don't need to pause background work
+        p.transcodes += hls_cast.transcoding_sessions()
+        p.cpu_transcodes += hls_cast.cpu_transcoding_sessions()
     except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
         pass
     p.games = _streaming_games()
@@ -155,16 +166,21 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
 
 
 def _streaming_games() -> int:
-    """game sessions emulating on this server right now. only looks when the
-    games side is loaded at all: nothing imports it just to count none"""
+    """game sessions emulating on this server right now, and remote play from
+    a PS5 or PC: its picture comes in over the same network a library job
+    reads the nas on, and two lost packets are a visible skip. only looks when
+    the games side is loaded at all: nothing imports it just to count none"""
     import sys
-    mod = sys.modules.get("core.games.sessions")
-    if mod is None:
-        return 0
-    try:
-        return int(mod.streaming_session_count())
-    except Exception:  # noqa: BLE001 - a missing signal counts as none
-        return 0
+    count = 0
+    for name in ("core.games.sessions", "core.games.remote_hosts"):
+        mod = sys.modules.get(name)
+        if mod is None:
+            continue
+        try:
+            count += int(mod.streaming_session_count())
+        except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
+            pass
+    return count
 
 
 def games_streaming() -> int:
@@ -314,7 +330,7 @@ class Governor:
             if p.cpu_transcodes:
                 return "a stream is being converted on the CPU"
             if p.free_memory < MIN_FREE_MEMORY:
-                return "the server is low on memory"
+                return LOW_MEMORY
         if p.foreground_cpu >= PAUSE_AT[cost]:
             return "the server is busy" if not p.playing else "streams need the CPU"
         return None

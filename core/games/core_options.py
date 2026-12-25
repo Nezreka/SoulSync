@@ -7,12 +7,16 @@ writes per session. What goes in it:
   - the internal resolution, matched to the stream (Enhanced 3D graphics): a
     PS2 drawn at 2x for a 1080p stream, a PS1 at 3x
   - the console's start-up intro, on or off (Console start-up intro)
+  - a memory card per game (PS2, Dreamcast, Sega CD), in the player's own
+    saves, not one for all games (core/games/console_memory.py)
   - fixes that only make a game look better (PS1 PGXP: no wobbling polygons)
 
 Keys and values are never guessed into the file: the host lists what a core
 declares (``--list-options``), that list is cached beside the core, and only
 an override the core declared, with a value it offers, is sent. A core
-version that renames an option just doesn't get that override.
+version that renames an option just doesn't get that override. A core that
+couldn't be listed gets the memory card per game and the admin's settings: a
+session without them ran on the shared card, and the game's saves were gone.
 """
 
 from __future__ import annotations
@@ -20,14 +24,18 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
+from core.games import console_memory
 from utils.logging_config import get_logger
 
 logger = get_logger("games_core_options")
 
-LIST_TIMEOUT_S = 30.0
+#: a new core's very first load took a busy disk over a minute. any later one
+#: takes a third of a second
+LIST_TIMEOUT_S = 120.0
 
 # the stream's height -> each core's internal resolution, best first. a list
 # because a core may spell a value differently between versions; the first
@@ -102,8 +110,47 @@ def _cache_path(core_path: Path) -> Path:
 
 
 def declared_options(core_path: str | Path, *, system_dir: str | Path | None = None) -> dict[str, list[str]] | None:
-    """{key: [values]} the core declares, cached beside it until the core
-    file changes; None when the game host can't say (not installed, an old
+    """describe_options as {key: [values]}, None when the host can't say"""
+    listed = describe_options(core_path, system_dir=system_dir)
+    return None if listed is None else {o["key"]: o["values"] for o in listed}
+
+
+def checked(listed: list[dict[str, Any]], wanted: Any) -> dict[str, str]:
+    """an admin's own settings for a core: keys it has, values it offers.
+    one left at the core's own default isn't kept. raises ValueError"""
+    if not isinstance(wanted, dict):
+        raise ValueError("settings are {name: value}")
+    by_key = {o["key"]: o for o in listed}
+    out: dict[str, str] = {}
+    for key, value in wanted.items():
+        if value is None or value == "":
+            continue
+        option = by_key.get(str(key))
+        if option is None:
+            raise ValueError(f"this core has no setting called {key!r}")
+        if str(value) not in option["values"]:
+            raise ValueError(f"{option['label'] or key} can't be {value!r}")
+        out[str(key)] = str(value)
+    return out
+
+
+def still_offered(declared: dict[str, list[str]] | None, saved: dict[str, str]) -> dict[str, str]:
+    """the saved settings this core version still has: another version may
+    have dropped one or renamed its values, and a game must still start. all
+    of them when it couldn't be listed: they were checked as they were saved"""
+    if declared is None:
+        return dict(saved)
+    return {k: v for k, v in saved.items() if v in declared.get(k, ())}
+
+
+def read_ahead(core_path: str | Path) -> None:
+    """a new core's settings, read now instead of while its first player waits"""
+    threading.Thread(target=describe_options, args=(core_path,), name="CoreSettings", daemon=True).start()
+
+
+def describe_options(core_path: str | Path, *, system_dir: str | Path | None = None) -> list[dict[str, Any]] | None:
+    """[{key, label, default, values}] the core declares, cached beside it until
+    the core file changes; None when the game host can't say (not installed, an old
     build without --list-options, a core that won't load)."""
     from core.games.emu_host import resolve_emu_host_binary
 
@@ -118,8 +165,8 @@ def declared_options(core_path: str | Path, *, system_dir: str | Path | None = N
     cache = _cache_path(core)
     try:
         cached = json.loads(cache.read_text(encoding="utf-8"))
-        if cached.get("stamp") == stamp and isinstance(cached.get("options"), dict):
-            return cached["options"]
+        if cached.get("stamp") == stamp and isinstance(cached.get("listed"), list):
+            return cached["listed"]
     except (OSError, ValueError):
         pass
 
@@ -153,16 +200,17 @@ def declared_options(core_path: str | Path, *, system_dir: str | Path | None = N
         return None
     if not isinstance(answer, dict) or not answer.get("ok") or not isinstance(answer.get("options"), list):
         return None
-    options = {
-        str(o["key"]): [str(v) for v in (o.get("values") or [])]
+    listed = [
+        {"key": str(o["key"]), "label": str(o.get("label") or ""), "default": str(o.get("default") or ""),
+         "values": [str(v) for v in (o.get("values") or [])]}
         for o in answer["options"]
         if isinstance(o, dict) and o.get("key")
-    }
+    ]
     try:
-        cache.write_text(json.dumps({"stamp": stamp, "options": options}), encoding="utf-8")
+        cache.write_text(json.dumps({"stamp": stamp, "listed": listed}), encoding="utf-8")
     except OSError:
         pass  # read again next time
-    return options
+    return listed
 
 
 def _pick(declared: dict[str, list[str]], key: str, candidates: list[str]) -> str | None:
@@ -195,8 +243,9 @@ def overrides_for(
 ) -> dict[str, str]:
     """the options file for one session of core_id: only keys and values
     the core declared"""
-    if not declared:
-        return {}
+    own_saves = console_memory.settings(core_id)
+    if declared is None:
+        return own_saves
     out: dict[str, str] = {}
 
     def put(key: str, candidates: list[str]) -> None:
@@ -210,6 +259,8 @@ def overrides_for(
         if key == "pcsx2_renderer" and vulkan and lrps2_vulkan:
             candidates = ["Vulkan", "OpenGL"]
         put(key, candidates)
+    for key, value in own_saves.items():
+        put(key, [value])
     if enhanced:
         for key, by_height in _RESOLUTION.get(core_id, {}).items():
             put(key, by_height.get(stream_height) or by_height[1080])

@@ -2,6 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { useEffect, useMemo, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { EnrichedFile, ManualAlbum } from '../-basic.enriched';
 import type { DownloadTarget } from '../-basic.types';
@@ -10,12 +11,26 @@ import { fileKey, startManual, titleFromFilename, toEnrichedFile } from '../-bas
 import { qualityLabel } from '../-basic.helpers';
 import styles from './manual-modal.module.css';
 
-const TYPES = [
-  { value: 'album', label: 'Album' },
-  { value: 'live', label: 'Live' },
-  { value: 'ep', label: 'EP' },
-  { value: 'single', label: 'Single' },
-] as const;
+function releaseTypes() {
+  return [
+    {
+      value: 'album' as const,
+      label: i18nT('search.manualModal.typeAlbum', { defaultValue: 'Album' }),
+    },
+    {
+      value: 'live' as const,
+      label: i18nT('search.manualModal.typeLive', { defaultValue: 'Live' }),
+    },
+    {
+      value: 'ep' as const,
+      label: i18nT('search.manualModal.typeEp', { defaultValue: 'EP' }),
+    },
+    {
+      value: 'single' as const,
+      label: i18nT('search.manualModal.typeSingle', { defaultValue: 'Single' }),
+    },
+  ];
+}
 
 /** covers bigger than this are refused in the browser, not uploaded and failed */
 const MAX_COVER_BYTES = 12 * 1024 * 1024;
@@ -38,7 +53,11 @@ function prefill(target: DownloadTarget) {
       artist,
       date: album.year || '',
       type: 'album',
-      detail: `${files.length} files from ${album.username}`,
+      detail: i18nT('search.manualModal.filesFrom', {
+        defaultValue: '{{count}} files from {{uploader}}',
+        count: files.length,
+        uploader: album.username,
+      }),
       quality: qualityLabel(album),
       rows: files.map((file, i) => ({
         key: fileKey(file),
@@ -59,7 +78,10 @@ function prefill(target: DownloadTarget) {
     artist,
     date: target.kind === 'albumTrack' ? target.album.year || '' : '',
     type: target.kind === 'albumTrack' ? 'album' : 'single',
-    detail: `1 file from ${track.username}`,
+    detail: i18nT('search.manualModal.oneFileFrom', {
+      defaultValue: '1 file from {{uploader}}',
+      uploader: track.username,
+    }),
     quality: qualityLabel(track),
     rows: [{ key: fileKey(file), file, title, number: track.track_number || 1, disc: 1 }],
   };
@@ -81,7 +103,9 @@ export function ManualModal({
   target: DownloadTarget | null;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const seed = useMemo(() => (target ? prefill(target) : null), [target]);
+  const types = releaseTypes();
   const [name, setName] = useState('');
   const [artist, setArtist] = useState('');
   const [date, setDate] = useState('');
@@ -111,22 +135,28 @@ export function ManualModal({
 
   const multiDisc = rows.some((r) => r.disc > 1);
   const missing = !name.trim()
-    ? 'Give the album a name.'
+    ? t('search.manualModal.nameMissing', { defaultValue: 'Give the album a name.' })
     : !artist.trim()
-      ? 'Who made it?'
+      ? t('search.manualModal.artistMissing', { defaultValue: 'Who made it?' })
       : rows.some((r) => !r.title.trim())
-        ? 'Every track needs a title.'
+        ? t('search.manualModal.trackTitleMissing', {
+            defaultValue: 'Every track needs a title.',
+          })
         : '';
   const cover = coverData || coverUrl;
 
   function readCover(file: File | undefined) {
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setError('That file isn’t an image.');
+      setError(t('search.manualModal.notImage', { defaultValue: 'That file isn’t an image.' }));
       return;
     }
     if (file.size > MAX_COVER_BYTES) {
-      setError('That image is over 12 MB. Try a smaller one.');
+      setError(
+        t('search.manualModal.tooLarge', {
+          defaultValue: 'That image is over 12 MB. Try a smaller one.',
+        }),
+      );
       return;
     }
     const reader = new FileReader();
@@ -177,26 +207,45 @@ export function ManualModal({
         ...(ignoreBlocklist ? { ignore_blocklist: true } : {}),
       });
       if (result.blocked && !ignoreBlocklist) {
-        const who = result.blocked_name || 'This artist';
+        const who =
+          result.blocked_name || i18nT('search.common.thisArtist', { defaultValue: 'This artist' });
         const ok = await window.showConfirmDialog?.({
-          title: 'On your blocklist',
-          message: `${who} is on your blocklist. Download this anyway?`,
-          confirmText: 'Download anyway',
-          cancelText: 'Skip',
+          title: i18nT('search.common.blocklistTitle', { defaultValue: 'On your blocklist' }),
+          message: i18nT('search.common.blocklistMessage', {
+            defaultValue: '{{name}} is on your blocklist. Download this anyway?',
+            name: who,
+          }),
+          confirmText: i18nT('search.common.blocklistDownloadAnyway', {
+            defaultValue: 'Download anyway',
+          }),
+          cancelText: i18nT('search.common.blocklistSkip', { defaultValue: 'Skip' }),
         });
         if (ok) return submit(true);
         setBusy(false);
         return;
       }
       if (!result.success) {
-        setError(result.error || 'Could not start the download.');
+        setError(
+          result.error ||
+            i18nT('search.common.couldNotStartDownload', {
+              defaultValue: 'Could not start the download.',
+            }),
+        );
         setBusy(false);
         return;
       }
-      window.showToast?.(result.message || 'Download started', 'success');
+      window.showToast?.(
+        result.message ||
+          i18nT('search.common.downloadStarted', { defaultValue: 'Download started' }),
+        'success',
+      );
       onClose();
     } catch {
-      setError('Could not start the download.');
+      setError(
+        i18nT('search.common.couldNotStartDownload', {
+          defaultValue: 'Could not start the download.',
+        }),
+      );
       setBusy(false);
     }
   }
@@ -209,14 +258,19 @@ export function ManualModal({
     <DialogFrame open onOpenChange={(open) => !open && onClose()} className={styles.popup}>
       <div className={styles.head}>
         <div className={styles.meta}>
-          <Dialog.Title className={styles.title}>Tag it yourself</Dialog.Title>
+          <Dialog.Title className={styles.title}>
+            {t('search.common.tagItYourself', { defaultValue: 'Tag it yourself' })}
+          </Dialog.Title>
           <div className={styles.sub}>
             {seed.detail}
             {seed.quality ? <span className={styles.sep}>·</span> : null}
             {seed.quality}
           </div>
         </div>
-        <Dialog.Close className={styles.close} aria-label="Close">
+        <Dialog.Close
+          className={styles.close}
+          aria-label={t('search.common.close', { defaultValue: 'Close' })}
+        >
           ×
         </Dialog.Close>
       </div>
@@ -233,7 +287,10 @@ export function ManualModal({
             }}
           >
             {cover ? (
-              <img src={cover} alt="Cover art" />
+              <img
+                src={cover}
+                alt={t('search.manualModal.coverArt', { defaultValue: 'Cover art' })}
+              />
             ) : (
               <span className={styles.dropHint}>
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -254,21 +311,25 @@ export function ManualModal({
                     strokeLinecap="round"
                   />
                 </svg>
-                Drop cover art or click to choose
+                {t('search.manualModal.dropHint', {
+                  defaultValue: 'Drop cover art or click to choose',
+                })}
               </span>
             )}
             <input
               type="file"
               accept="image/*"
               className={styles.fileInput}
-              aria-label="Cover art"
+              aria-label={t('search.manualModal.coverArt', { defaultValue: 'Cover art' })}
               onChange={(event) => readCover(event.target.files?.[0])}
             />
           </label>
           <input
             className={styles.input}
-            placeholder="or paste an image link"
-            aria-label="Cover art link"
+            placeholder={t('search.manualModal.pasteImageLink', {
+              defaultValue: 'or paste an image link',
+            })}
+            aria-label={t('search.manualModal.coverArtLink', { defaultValue: 'Cover art link' })}
             value={coverData ? '' : coverUrl}
             disabled={Boolean(coverData)}
             onChange={(event) => setCoverUrl(event.target.value)}
@@ -282,21 +343,27 @@ export function ManualModal({
                 setCoverUrl('');
               }}
             >
-              Remove cover
+              {t('search.manualModal.removeCover', { defaultValue: 'Remove cover' })}
             </button>
           ) : null}
 
-          <div className={styles.label}>Type</div>
-          <div className={styles.kinds} role="radiogroup" aria-label="Release type">
-            {TYPES.map((t) => (
+          <div className={styles.label}>
+            {t('search.manualModal.typeLabel', { defaultValue: 'Type' })}
+          </div>
+          <div
+            className={styles.kinds}
+            role="radiogroup"
+            aria-label={t('search.manualModal.releaseType', { defaultValue: 'Release type' })}
+          >
+            {types.map((option) => (
               <button
-                key={t.value}
+                key={option.value}
                 type="button"
                 role="radio"
-                aria-checked={type === t.value}
-                onClick={() => setType(t.value)}
+                aria-checked={type === option.value}
+                onClick={() => setType(option.value)}
               >
-                {t.label}
+                {option.label}
               </button>
             ))}
           </div>
@@ -305,7 +372,9 @@ export function ManualModal({
         <div className={styles.main}>
           <div className={styles.fields}>
             <label className={`${styles.field} ${styles.full}`}>
-              <span className={styles.label}>Album</span>
+              <span className={styles.label}>
+                {t('search.manualModal.albumLabel', { defaultValue: 'Album' })}
+              </span>
               <input
                 className={styles.input}
                 value={name}
@@ -313,7 +382,9 @@ export function ManualModal({
               />
             </label>
             <label className={styles.field}>
-              <span className={styles.label}>Album artist</span>
+              <span className={styles.label}>
+                {t('search.manualModal.albumArtist', { defaultValue: 'Album artist' })}
+              </span>
               <input
                 className={styles.input}
                 value={artist}
@@ -321,36 +392,44 @@ export function ManualModal({
               />
             </label>
             <label className={styles.field}>
-              <span className={styles.label}>Date</span>
+              <span className={styles.label}>
+                {t('search.manualModal.date', { defaultValue: 'Date' })}
+              </span>
               <input
                 className={styles.input}
                 value={date}
-                placeholder="2003 or 2003-06-28"
+                placeholder={t('search.manualModal.datePlaceholder', {
+                  defaultValue: '2003 or 2003-06-28',
+                })}
                 onChange={(e) => setDate(e.target.value)}
               />
             </label>
             <label className={`${styles.field} ${styles.full}`}>
-              <span className={styles.label}>Genre</span>
+              <span className={styles.label}>
+                {t('search.manualModal.genre', { defaultValue: 'Genre' })}
+              </span>
               <input
                 className={styles.input}
                 value={genre}
-                placeholder="optional"
+                placeholder={t('search.manualModal.optional', { defaultValue: 'optional' })}
                 onChange={(e) => setGenre(e.target.value)}
               />
             </label>
           </div>
 
           <div className={styles.tracksHead}>
-            <span className={styles.label}>Tracks</span>
+            <span className={styles.label}>
+              {t('search.manualModal.tracksLabel', { defaultValue: 'Tracks' })}
+            </span>
             <button type="button" className={styles.link} onClick={fillFromFilenames}>
-              Fill titles from filenames
+              {t('search.manualModal.fillTitles', { defaultValue: 'Fill titles from filenames' })}
             </button>
           </div>
           <div className={styles.tracks}>
             <div className={styles.trackHead} aria-hidden="true">
               <span>#</span>
-              <span>Title</span>
-              <span>Disc</span>
+              <span>{t('search.manualModal.columnTitle', { defaultValue: 'Title' })}</span>
+              <span>{t('search.manualModal.disc', { defaultValue: 'Disc' })}</span>
             </div>
             {rows.map((row, i) => {
               const fileName = row.file.filename.replace(/\\/g, '/').split('/').pop();
@@ -361,7 +440,10 @@ export function ManualModal({
                     type="number"
                     min={1}
                     value={row.number}
-                    aria-label={`Track number for ${fileName}`}
+                    aria-label={t('search.manualModal.trackNumberFor', {
+                      defaultValue: 'Track number for {{name}}',
+                      name: fileName,
+                    })}
                     onChange={(e) =>
                       update(i, { number: Math.max(1, Number(e.target.value) || 1) })
                     }
@@ -370,7 +452,10 @@ export function ManualModal({
                     <input
                       className={styles.trackTitle}
                       value={row.title}
-                      aria-label={`Title for ${fileName}`}
+                      aria-label={t('search.manualModal.titleFor', {
+                        defaultValue: 'Title for {{name}}',
+                        name: fileName,
+                      })}
                       onChange={(e) => update(i, { title: e.target.value })}
                     />
                     <div className={styles.fileName}>{fileName}</div>
@@ -380,8 +465,11 @@ export function ManualModal({
                     type="number"
                     min={1}
                     value={row.disc}
-                    title="Disc"
-                    aria-label={`Disc for ${fileName}`}
+                    title={t('search.manualModal.disc', { defaultValue: 'Disc' })}
+                    aria-label={t('search.manualModal.discFor', {
+                      defaultValue: 'Disc for {{name}}',
+                      name: fileName,
+                    })}
                     data-dim={multiDisc ? undefined : true}
                     onChange={(e) => update(i, { disc: Math.max(1, Number(e.target.value) || 1) })}
                   />
@@ -409,8 +497,15 @@ export function ManualModal({
               />
             </svg>
             <div>
-              SoulSync keeps these details as you entered them.
-              <span> It won’t rematch, retag or replace this album.</span>
+              {t('search.manualModal.keepsDetails', {
+                defaultValue: 'SoulSync keeps these details as you entered them.',
+              })}
+              <span>
+                {' '}
+                {t('search.manualModal.wontRetag', {
+                  defaultValue: 'It won’t rematch, retag or replace this album.',
+                })}
+              </span>
             </div>
           </div>
           {error ? <p className={styles.error}>{error}</p> : null}
@@ -418,9 +513,17 @@ export function ManualModal({
       </div>
 
       <div className={styles.foot}>
-        <span className={styles.note}>{missing || (filedAs ? `Filed as ${filedAs}` : '')}</span>
+        <span className={styles.note}>
+          {missing ||
+            (filedAs
+              ? t('search.manualModal.filedAs', {
+                  defaultValue: 'Filed as {{name}}',
+                  name: filedAs,
+                })
+              : '')}
+        </span>
         <button type="button" className={styles.button} onClick={onClose}>
-          Cancel
+          {t('search.common.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           type="button"
@@ -428,7 +531,9 @@ export function ManualModal({
           disabled={Boolean(missing) || busy}
           onClick={() => void submit()}
         >
-          {busy ? 'Starting…' : 'Download and tag'}
+          {busy
+            ? t('search.common.starting', { defaultValue: 'Starting…' })
+            : t('search.manualModal.downloadAndTag', { defaultValue: 'Download and tag' })}
         </button>
       </div>
     </DialogFrame>

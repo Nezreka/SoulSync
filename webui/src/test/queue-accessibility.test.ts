@@ -27,7 +27,7 @@ beforeEach(() => {
       { title: 'A', artist: 'Artist', file_path: '/a' },
       { title: 'B', artist: 'Artist', file_path: '/b' },
       { title: 'C', artist: 'Artist', file_path: '/c' }
-    ], npQueueIndex = 1;
+    ], npQueueIndex = 1, npClickedControl = null;
     const npQueueStatusLabel = () => '', npUpdateUpNext = () => {}, npPersistQueue = () => {},
       npQueueDragStart = () => {}, npQueueDragOver = () => {}, npQueueDrop = () => {}, npQueueDragEnd = () => {},
       updateNpPrevNextButtons = () => {}, npScheduleQueuePrefetch = () => {}, npStopQueuePrefetchPolling = () => {};

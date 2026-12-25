@@ -71,7 +71,7 @@ describe('ImportCard (#1934)', () => {
     card({ onCopy });
     fireEvent.click(screen.getByLabelText("See what's in Road Trip"));
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Keep my own copy' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to My Playlists' }));
 
     expect(onCopy).toHaveBeenCalledTimes(1);
   });

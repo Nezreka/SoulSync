@@ -1,0 +1,10 @@
+.note {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid rgba(var(--warning-rgb), 0.3);
+  border-radius: var(--radius-control);
+  background: rgba(var(--warning-rgb), 0.08);
+  color: var(--text-1);
+  font-size: 13px;
+  line-height: 1.45;
+}

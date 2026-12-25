@@ -1756,6 +1756,10 @@ button.statusWarn:disabled {
   gap: 10px;
 }
 
+.emptyState .importWrap {
+  margin-top: 16px;
+}
+
 .automaticSearchWrap {
   position: relative;
   display: inline-flex;
@@ -3076,6 +3080,20 @@ button.statusWarn:disabled {
   opacity: 1;
 }
 
+.aliasModes {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.aliasModes input {
+  accent-color: rgb(var(--accent-rgb));
+}
+
+.modal .aliasNextStep {
+  margin-top: 10px;
+}
+
 .aliasLinkButton {
   font-size: 10.5px;
   font-weight: 600;
@@ -3165,6 +3183,7 @@ button.statusWarn:disabled {
 /* --- manual match modal --- */
 .matchSearchRow {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
 }
@@ -3178,6 +3197,17 @@ button.statusWarn:disabled {
   flex-direction: column;
   gap: 10px;
   padding-right: 5px;
+}
+
+/* one part of a result list: as tall as it is, the list around it scrolls */
+.resultGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.resultGroup + .resultGroup {
+  margin-top: 12px;
 }
 
 .matchResultRow {

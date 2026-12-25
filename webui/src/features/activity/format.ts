@@ -13,6 +13,11 @@ export const STATE_LABEL: Record<JobState, string> = {
   cancelled: 'Cancelled',
 };
 
+/** a library upgrade that waits has failed: no restart stopped it */
+export function upgradeFailed(job: Pick<ActivityJob, 'source' | 'state'>): boolean {
+  return job.source === 'library-upgrade' && job.state === 'interrupted';
+}
+
 export const ACTION_LABEL: Record<JobAction, string> = {
   pause: 'Pause',
   resume: 'Resume',

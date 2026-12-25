@@ -225,6 +225,7 @@ describe('My Account', () => {
       'ListenBrainz',
       'Last.fm',
       'Share my listening',
+      'Show what I play',
       'Private session',
       'Weather',
     ]);
@@ -980,6 +981,28 @@ describe('My Account: your listening', () => {
       expect(body().querySelector('#ma-sub-share')?.textContent).toMatch(/^On\./),
     );
     expect(toasts).toContain('Sharing your listening for blends');
+  });
+
+  it('show what i play is its own switch', async () => {
+    mockAccount();
+    capturePosts('/api/profiles/me/listening-privacy', {
+      success: true,
+      share_listening: false,
+      share_plays: true,
+      private_session: false,
+    });
+    await opened();
+    const show = body().querySelector<HTMLInputElement>('[data-ma-privacy="plays"]');
+    expect(show?.checked).toBe(false);
+    expect(body().querySelector('#ma-sub-plays')?.textContent).toMatch(/^Off\./);
+    show!.checked = true;
+    show!.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body).toEqual({ share_plays: true });
+    await vi.waitFor(() =>
+      expect(body().querySelector('#ma-sub-plays')?.textContent).toMatch(/^On\./),
+    );
+    expect(toasts).toContain('People here can see what you play');
   });
 
   it('a private session says when it ends', async () => {

@@ -1254,6 +1254,7 @@ def _on_download_completed(batch_id: str, task_id: str, success: bool, deps: Lif
                         ('No matching track found' + (f". {task['error_message']}" if task.get('error_message') else ''))
                         if task_status == 'not_found' else (task.get('error_message') or 'Download failed')),
                     'candidates': task.get('cached_candidates', []),  # Include search results if available
+                    'upgrade_settled': bool(task.get('upgrade_settled')),
                 }
 
                 if task_status == 'cancelled':

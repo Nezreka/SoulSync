@@ -294,7 +294,7 @@ def test_the_tile_states_the_restart_requirement_in_the_markup():
 
 def test_nightly_is_the_preselected_channel():
     # React picks an option by the select's value, not a selected attribute
-    assert "useState('nightly')" in _youtube()
+    assert "str(y.ytdlp_channel, 'nightly')" in _youtube()
     tile = _tile()
     assert "value: 'nightly'" in tile
     assert "value: 'stable'" in tile, "stable must remain a choice"

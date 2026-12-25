@@ -56,6 +56,22 @@ def test_a_device_that_might_decode_it_can_try_the_original(ctx):
     assert asked is None and (choice.quality, choice.converts) == ("original", False)
 
 
+def test_dolby_vision_alone_has_no_original_to_try(ctx):
+    call, state = ctx
+    state["versions"] = [{**FOURK, "dynamic_range": "DV"}]
+    tv = "q=auto&max_h=1080&codecs=h264,hevc&dec_h=1080"
+    _, asked = call(tv)
+    assert asked["options"] == ["convert", "get_copy"], "it's converted whatever is picked"
+    _, asked = call(tv + "&confirm4k=original")
+    assert asked is not None, "an older app's pick is asked again, not converted at 4k"
+    # with an HDR10 picture under it, or on a dolby vision screen, there is one
+    _, asked = call(tv.replace("hevc", "hevc,dv"))
+    assert "original" in asked["options"]
+    state["versions"] = [{**FOURK, "dynamic_range": "DV HDR10"}]
+    _, asked = call(tv)
+    assert "original" in asked["options"]
+
+
 def test_the_persons_yes_and_the_admins_allow_convert_without_asking(ctx):
     call, state = ctx
     choice, asked = call("q=auto&max_h=1080&confirm4k=convert")
@@ -156,3 +172,37 @@ def test_a_version_list_that_breaks_judges_the_clicked_copy(route, monkeypatch):
     monkeypatch.setattr(PI, "visible_versions", broken)
     res = client.get("/api/player/playable/movie/5?q=auto&max_h=1080")
     assert res.status_code == 200 and res.get_json()["needs_choice"]["height"] == 2160
+
+
+def test_browser_hevc_declaration_remuxes_mkv_with_full_convert_fallback(route, monkeypatch):
+    from core.player import hwaccel, transcode as T
+    client, state = route
+    state["rule"] = "allow"
+    captured = []
+    monkeypatch.setattr(T, "stream", lambda job, owner=None, preview=False: captured.append(job.cmd) or iter([b"mp4"]))
+    # Browser declaring hevc + ac3 on an HEVC MKV: remux-primary as url + full-convert fallback_url
+    res = client.get("/api/player/playable/movie/5?codecs=h264,hevc&acodecs=aac,ac3")
+    body = res.get_json()
+    assert res.status_code == 200 and body["success"]
+    assert "/api/player/transcode/movie/5" in body["url"]
+    assert "codecs=" in body["url"] and "hevc" in body["url"]
+    assert body["transcode"]["video"] == "copy"
+    assert "vcopy=0" in body["fallback_url"]
+    assert body["fallback_transcode"]["video"] == "h264"
+    # Following the remux url into /api/player/transcode copies HEVC with -tag:v hvc1
+    assert client.get(body["url"]).status_code == 200
+    remux_cmd = captured[-1]
+    assert remux_cmd[remux_cmd.index("-c:v") + 1] == "copy"
+    assert remux_cmd[remux_cmd.index("-tag:v") + 1] == "hvc1"
+    # Following fallback_url produces a genuine H.264 convert (never copy)
+    assert client.get(body["fallback_url"]).status_code == 200
+    fb_cmd = captured[-1]
+    assert fb_cmd[fb_cmd.index("-c:v") + 1] == "libx264"
+    # Kill switch off restores old behavior (no browser copyable, encodes HEVC -> H.264)
+    monkeypatch.setattr(hwaccel, "settings", lambda: {
+        "slots": 3, "gpu": "auto", "device": "auto", "four_k": "allow",
+        "speed": "balanced", "browser_remux": False, "hls_throttle": True, "cast_declarations": True,
+    })
+    off_body = client.get("/api/player/playable/movie/5?codecs=h264,hevc&acodecs=aac").get_json()
+    assert off_body["transcode"]["video"] == "h264"
+    assert "fallback_transcode" not in off_body

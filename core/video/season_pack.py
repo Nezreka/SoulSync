@@ -170,6 +170,21 @@ def _coerce_season(want_season: Any) -> Optional[int]:
 # a special, an OVA or OAD, named so: never an absolute-numbered episode
 _SPECIAL_NAME = re.compile(r"(?i)(?<![a-z])(?:specials?|ova|oad|christmas|xmas)(?![a-z])")
 
+# 'Ergo Proxy S01 - 03 VF-VOSTFR [1080p]': the season, a dash, the episode
+# (#2862). never a resolution ('S01 - 1080p') or a range of seasons
+_SEASON_DASH_EP = re.compile(r"(?i)(?<![a-z0-9])S(\d{1,2})\s*[-\u2013]\s*(\d{1,3})(?![\dp]|\s*[-\u2013]\s*S\d)")
+# '07 - Les fruits du magnolier': a pack file that starts with its number
+_LEADING_EP = re.compile(r"^(\d{1,3})(?:\s*[-\u2013.]\s+|\s+-\s*)(?=\D)")
+# 'Hellsing Ultimate 10': a pack file that ends with its number, once its
+# [tags] are off. a year in brackets ('Show 2 (2003)') ends with ')', so it
+# never reads as episode 2 (#2764). 'Show - 12' is an anime's absolute
+# number, which only the show's list can place (#2764): not read here
+_TRAILING_EP = re.compile(r"(?<=[A-Za-z])\s+(\d{1,3})$")
+_TAGS = re.compile(r"\s*\[[^\]]*\]")
+# a release group up front or a year in the name: anime naming ('[SubsPlease]
+# Frieren (2023) - 01', 'Show (2019) - 12'), numbered by the show's list
+_ANIME_NAMING = re.compile(r"^\s*\[|[(\[](?:19|20)\d\d[)\]]")
+
 
 def episode_keys_for(filename: Any, *, want_season: Any = None,
                      air_dates: Optional[Dict[str, tuple]] = None,
@@ -187,6 +202,11 @@ def episode_keys_for(filename: Any, *, want_season: Any = None,
     base = os.path.basename(raw_path)
     parsed = parse_release(base)
     season, ep = parsed.get("season"), parsed.get("episode")
+
+    if season is not None and ep is None:
+        m = _SEASON_DASH_EP.search(base)
+        if m and int(m.group(1)) == season and int(m.group(2)) > 0:
+            ep = int(m.group(2))
 
     if ep is not None and season is not None:
         end = parsed.get("episode_end") or ep
@@ -237,6 +257,17 @@ def episode_keys_for(filename: Any, *, want_season: Any = None,
             if last < first:
                 last = first
             return [(fallback_season, n) for n in range(first, last + 1)]
+
+    # a pack file named by its number alone, at the front ('07 - Title') or
+    # the end ('Show 10'), when the season is known from its folder or the
+    # pack (#2862). never a special, a dated name or a season's own name
+    if (fallback_season is not None and season is None and not absolute_map
+            and not parsed.get("is_season_pack") and not parsed.get("air_date")
+            and not _SPECIAL_NAME.search(base) and not _ANIME_NAMING.search(base)):
+        stem = os.path.splitext(base)[0]
+        m = _LEADING_EP.match(stem) or _TRAILING_EP.search(_TAGS.sub("", stem).strip())
+        if m and int(m.group(1)) > 0:
+            return [(fallback_season, int(m.group(1)))]
 
     # A bare 'S01' with no episode is the pack itself, not an episode.
     return []
@@ -326,8 +357,15 @@ def _inside(path: Any, root: Any) -> str:
 
 def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
              air_dates: Optional[Dict[str, tuple]] = None,
-             absolute_map: Optional[Dict[int, tuple]] = None) -> Dict[str, Any]:
+             absolute_map: Optional[Dict[int, tuple]] = None,
+             numbering: Optional[Dict[tuple, tuple]] = None) -> Dict[str, Any]:
     """Assign a pack's files to episodes.
+
+    ``numbering`` is a show whose packs are numbered another way than TMDB
+    (core.video.pack_numbering, #2861): ``{(pack s, pack e): (s, e)}``. A
+    file's own SxxEyy is read through it before anything else, so
+    ``want_season`` and the result are TMDB's numbers. A file numbered by
+    that order but not in it is skipped, never placed by its raw numbers.
 
     ``files`` = [{"path", "size_bytes"}, ...]. Returns
     ``{"claimed": {(s, e): {...}}, "skipped": [{"path", "why"}], "movies": [...],
@@ -379,11 +417,23 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
             continue
 
         # the file's own numbering first; the show's date and absolute lists
-        # only for a file that has none, and never in a movie folder (#2764)
-        keys = episode_keys_for(path, want_season=want_season)
+        # only for a file that has none, and never in a movie folder (#2764).
+        # with another numbering the wanted season is TMDB's, so it can't
+        # stand in for a season the file's name leaves out (#2861)
+        hint = None if numbering else want_season
+        keys = episode_keys_for(path, want_season=hint)
         named = bool(keys)
+        if keys and numbering:
+            # season 0 that the order doesn't list stays a special as named
+            missing = [k for k in keys if k not in numbering and k[0] != 0]
+            if missing:
+                skipped.append({"path": str(path), "unplaced": True,
+                                "why": "S%02dE%02d isn't in the order this show's packs "
+                                       "are numbered by" % missing[0]})
+                continue
+            keys = [numbering.get(k, k) for k in keys]
         if not keys and not _in_movie_dir(inside):
-            keys = episode_keys_for(path, want_season=want_season,
+            keys = episode_keys_for(path, want_season=hint,
                                     air_dates=air_dates, absolute_map=absolute_map)
         if not keys:
             guess = movie_guess(inside)

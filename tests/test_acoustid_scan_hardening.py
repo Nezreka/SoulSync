@@ -195,12 +195,51 @@ def test_a_skip_on_the_recording_the_import_checked_gives_the_standing_back(
         "title": "Apetitan", "artist": "Sawano Hiroyuki",
         "db_verification_status": "unverified",
         "import_recording_mbids": frozenset({"rec-1"}),
+        "import_acoustid_result": "pass",
     })
 
     assert persisted, "the scan recorded nothing at all"
     args, kwargs = persisted[-1]
     assert args[4] == "verified"
     assert kwargs["acoustid_status"] == "skip"
+
+
+def test_the_same_inconclusive_answer_as_at_import_confirms_nothing(monkeypatch):
+    """#2886: an import SKIP stores the recordings it judged too, and a SKIP is
+    what makes a file 'unverified'. The scan landing on the same recording and
+    skipping again is the same doubt twice: the file stays in Review."""
+    persisted = _scan_one(monkeypatch, recordings=_KANJI, expected={
+        "title": "Apetitan", "artist": "Sawano Hiroyuki",
+        "db_verification_status": "unverified",
+        "import_recording_mbids": frozenset({"rec-1"}),
+        "import_acoustid_result": "skip",
+    })
+    args, _kwargs = persisted[-1]
+    assert args[4] == "unverified"
+
+
+def test_a_file_imported_before_the_verdict_was_kept_is_left_for_a_person(monkeypatch):
+    persisted = _scan_one(monkeypatch, recordings=_KANJI, expected={
+        "title": "Apetitan", "artist": "Sawano Hiroyuki",
+        "db_verification_status": "unverified",
+        "import_recording_mbids": frozenset({"rec-1"}),
+        "import_acoustid_result": "",
+    })
+    args, _kwargs = persisted[-1]
+    assert args[4] == "unverified"
+
+
+def test_the_import_keeps_its_verdict_next_to_the_recordings():
+    import json
+
+    from core.library2.autolink import _pipeline_result_json
+    from core.repair_jobs.acoustid_scanner import _import_acoustid_result
+    stored = _pipeline_result_json({"_acoustid_message": "artist ambiguous",
+                                    "_acoustid_recording_mbids": ["rec-1"],
+                                    "_acoustid_result": "skip"})
+    assert json.loads(stored)["acoustid_result"] == "skip"
+    assert _import_acoustid_result({"pipeline_result_json": stored}) == "skip"
+    assert _import_acoustid_result({"pipeline_result_json": "{}"}) == ""
 
 
 def test_a_skip_on_a_different_recording_leaves_unverified_alone(monkeypatch):

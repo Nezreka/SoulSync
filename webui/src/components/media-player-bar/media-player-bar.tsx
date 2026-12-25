@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import styles from './media-player-bar.module.css';
 
 export interface MediaPlayerBarProps {
@@ -50,11 +52,12 @@ export function MediaPlayerBar({
   isPlaying,
   durationHint,
   fallbackIcon = '🎧',
-  ariaLabel = 'Audio player',
+  ariaLabel,
   onTogglePlay,
   onClose,
   onProgress,
 }: MediaPlayerBarProps) {
+  const { t } = useTranslation();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [volume, setVolume] = useState(1);
   const [speed, setSpeed] = useState(1);
@@ -120,7 +123,11 @@ export function MediaPlayerBar({
   const total = duration || durationHint || 0;
 
   return (
-    <div className={styles.playerBar} role="region" aria-label={ariaLabel}>
+    <div
+      className={styles.playerBar}
+      role="region"
+      aria-label={ariaLabel ?? t('common.player.audioPlayer', { defaultValue: 'Audio player' })}
+    >
       <audio
         ref={audioRef}
         onTimeUpdate={handleTimeUpdate}
@@ -157,7 +164,7 @@ export function MediaPlayerBar({
             type="button"
             className={styles.controlBtn}
             onClick={() => skip(-15)}
-            title="Rewind 15 seconds"
+            title={t('common.player.rewind', { defaultValue: 'Rewind 15 seconds' })}
           >
             <span style={{ fontSize: 13, fontWeight: 700 }}>↺ 15</span>
           </button>
@@ -166,7 +173,11 @@ export function MediaPlayerBar({
             type="button"
             className={styles.playerPlayPauseBtn}
             onClick={onTogglePlay}
-            title={isPlaying ? 'Pause' : 'Play'}
+            title={
+              isPlaying
+                ? t('common.player.pause', { defaultValue: 'Pause' })
+                : t('common.player.play', { defaultValue: 'Play' })
+            }
           >
             {isPlaying ? (
               <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
@@ -184,7 +195,7 @@ export function MediaPlayerBar({
             type="button"
             className={styles.controlBtn}
             onClick={() => skip(30)}
-            title="Forward 30 seconds"
+            title={t('common.player.forward', { defaultValue: 'Forward 30 seconds' })}
           >
             <span style={{ fontSize: 13, fontWeight: 700 }}>30 ↻</span>
           </button>
@@ -199,7 +210,7 @@ export function MediaPlayerBar({
             value={currentTime}
             onChange={(event) => seek(Number(event.target.value))}
             className={styles.scrubSlider}
-            aria-label="Seek"
+            aria-label={t('common.player.seek', { defaultValue: 'Seek' })}
           />
           <span className={`${styles.timeLabel} ${styles.timeLabelRight}`}>
             {formatTime(total)}
@@ -212,7 +223,7 @@ export function MediaPlayerBar({
           type="button"
           className={styles.speedToggleBtn}
           onClick={cycleSpeed}
-          title="Change playback speed"
+          title={t('common.player.speed', { defaultValue: 'Change playback speed' })}
         >
           {speed}x
         </button>
@@ -227,8 +238,11 @@ export function MediaPlayerBar({
             value={volume}
             onChange={(event) => setVolume(Number(event.target.value))}
             className={styles.volumeSlider}
-            title={`Volume: ${Math.round(volume * 100)}%`}
-            aria-label="Volume"
+            title={t('common.player.volumeLevel', {
+              percent: Math.round(volume * 100),
+              defaultValue: 'Volume: {{percent}}%',
+            })}
+            aria-label={t('common.player.volume', { defaultValue: 'Volume' })}
           />
         </div>
 
@@ -236,7 +250,7 @@ export function MediaPlayerBar({
           type="button"
           className={styles.closePlayerBtn}
           onClick={onClose}
-          title="Close player"
+          title={t('common.player.close', { defaultValue: 'Close player' })}
         >
           ✕
         </button>

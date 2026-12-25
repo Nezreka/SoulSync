@@ -22,11 +22,11 @@ from core.library2.duplicate_relationship import (
     DuplicateRelationshipError, _normalized_title, same_recording,
     validate_duplicate_pair,
 )
-from core.library2.maintenance_subjects import active_file_subjects
+from core.library2.maintenance_subjects import active_file_subject_chunks, active_file_subjects
 from core.library2.media_mappings import track_server_playlists
 from core.library2.track_files import quality_order, quality_tier_columns
 from core.repair_jobs.base import (
-    hand_tagged_path_keys, is_hand_tagged_path, scoped_file_subjects,
+    get_scope_file_paths, hand_tagged_path_keys, is_hand_tagged_path, scoped_file_subjects,
 )
 from utils.logging_config import get_logger
 
@@ -92,6 +92,77 @@ def _file_snapshot(subject: dict) -> dict:
     }
 
 
+class StaleReview(ValueError):
+    """the review no longer describes the library: a copy is gone, or a copy
+    is another recording now. no retry can apply it; the next scan files the
+    group as it is (#2890)"""
+
+
+# what makes a copy the recording the review was about. the file's inode,
+# size and mtime are not in it: every tag write and enrichment pass changed
+# them, and 26 of 44 reviews went stale on SoulSync's own writes (#2890)
+_IDENTITY_FIELDS = ("track_id", "path", "owner_profile_id", "title", "artist", "album_id")
+# a value that was empty at review time and was filled in since (enrichment
+# found the MusicBrainz ID) is the same recording
+_FILLABLE_FIELDS = ("isrc", "musicbrainz_id", "canonical_track_id", "content_hash")
+
+
+def _identity_change(reviewed: dict, now: dict):
+    """the field that says ``now`` is not the copy ``reviewed`` saw, or None"""
+    for key in _IDENTITY_FIELDS:
+        if (reviewed.get(key) or None) != (now.get(key) or None):
+            return key
+    for key in _FILLABLE_FIELDS:
+        was, is_ = reviewed.get(key) or None, now.get(key) or None
+        if was is not None and was != is_:
+            return key
+    was, is_ = reviewed.get("duration"), now.get("duration")
+    try:
+        if was and is_ and abs(float(was) - float(is_)) > 2000:
+            return "duration"
+    except (TypeError, ValueError):
+        pass
+    if (reviewed.get("disk") or None) != (now.get("disk") or None):
+        return _audio_change(reviewed, now)
+    return None
+
+
+def _stream_facts(path: str):
+    """(length in seconds, bitrate in kbps) of the file's audio, or None when
+    it doesn't read as audio. a tag write never changes these"""
+    try:
+        from mutagen import File as MutagenFile
+        info = getattr(MutagenFile(path), "info", None)
+    except Exception:  # noqa: BLE001 - unreadable is the answer
+        return None
+    if info is None:
+        return None
+    bitrate = getattr(info, "bitrate", None) or None
+    return float(getattr(info, "length", 0) or 0), (bitrate / 1000 if bitrate else None)
+
+
+def _audio_change(reviewed: dict, now: dict):
+    """the file changed on disk since the review: a tag write (SoulSync's
+    own, enrichment) leaves the audio as it was; a replacement doesn't"""
+    if not now.get("disk"):
+        return "file"
+    facts = _stream_facts(now["resolved_path"])
+    if facts is None:
+        return "audio"
+    length, kbps = facts
+    duration = reviewed.get("duration")
+    try:
+        if length and duration and abs(length * 1000 - float(duration)) > 2000:
+            return "audio length"
+        was = float(reviewed.get("bitrate") or 0)
+        was = was / 1000 if was > 5000 else was
+        if kbps and was and abs(kbps - was) > max(8.0, was * 0.03):
+            return "audio bitrate"
+    except (TypeError, ValueError):
+        return "audio"
+    return None
+
+
 def _playlist_context(playlist_membership, server_source):
     if playlist_membership is not None:
         return playlist_membership, server_source
@@ -101,27 +172,63 @@ def _playlist_context(playlist_membership, server_source):
     return server_playlist_membership(), source
 
 
+# all a review reads of a file's subject. the rest (tags, lyrics, provider ids,
+# metadata contexts) is most of its size, and a scan holds every file at once
+_REVIEW_FIELDS = (
+    "file_id", "track_id", "path", "owner_profile_id", "album_id", "artist_id",
+    "title", "artist_name", "album_title", "album_type", "album_image", "artist_image",
+    "duration", "isrc", "musicbrainz_recording_id", "canonical_track_id", "content_hash",
+    "primary_manual", "file_role", "source", "derived_from_file_id", "retention_json",
+    "format", "bitrate",
+)
+
+
 def _load_files(database, config_manager, *, scope=None, playlist_membership=None,
-                server_source=None, only_file_ids=None) -> list[dict]:
+                server_source=None, only_file_ids=None, reference_index=None) -> list[dict]:
     """Read native subjects and protection facts, without mutating the catalogue.
+
+    A scan reads a chunk of albums at a time and keeps ``_REVIEW_FIELDS`` of
+    each file; with a file scope, only the albums holding one of its files.
 
     ``only_file_ids`` (Keep Best on one group): just those subjects, and of
     the library-wide references only the rows that could be the same physical
     file as one of them (same name, or same size: a hardlink always is). The
     whole library walk -- a stat and a resolve per file row, twice per apply --
-    is the scan's job, not one finding's."""
+    is the scan's job, not one finding's. ``reference_index``
+    (``_ReferenceIndex``): where a run over many groups finds those rows
+    without reading the whole table for each."""
     from core.library2.paths import resolve_lib2_path
 
     # review 5 R5-E-1: one group's Keep Best read every file, every credit
     # and every mapping in the library (about 51 s of SQL on a big one),
     # twice per click, to keep two or three files. narrowed, each read below
-    # covers just the group's own files, tracks, releases and artists
-    narrow = only_file_ids is not None
-    wanted = {int(i) for i in only_file_ids} if narrow else set()
-    subjects = scoped_file_subjects(SimpleNamespace(scope=scope), active_file_subjects(
-        database, config_manager, file_ids=sorted(wanted) if narrow else None))
-    if narrow:
-        subjects = [s for s in subjects if int(s["file_id"]) in wanted]
+    # covers just the group's own files, tracks, releases and artists. a file
+    # scope narrows them the same way, all but the references
+    one_group = only_file_ids is not None
+    run = SimpleNamespace(scope=scope)
+    allowed = get_scope_file_paths(run)
+    narrow = one_group or allowed is not None
+    wanted = {int(i) for i in only_file_ids} if one_group else set()
+    if one_group:
+        subjects = [s for s in scoped_file_subjects(run, active_file_subjects(
+            database, config_manager, file_ids=sorted(wanted))) if int(s["file_id"]) in wanted]
+    elif allowed is not None and not allowed:
+        return []
+    else:
+        from core.imports.compilation import is_various_artists_name
+
+        def record(subject: dict) -> dict:
+            kept = {key: subject[key] for key in _REVIEW_FIELDS if key in subject}
+            # the file's own artist tag only counts where no credit names one
+            if not subject.get("artist_name") or is_various_artists_name(subject["artist_name"]):
+                kept["tags_json"] = subject.get("tags_json")
+            return kept
+
+        subjects = []
+        for chunk in active_file_subject_chunks(database, config_manager, allowed_paths=allowed,
+                                                read=active_file_subjects):
+            subjects.extend([record(s) for s in scoped_file_subjects(run, chunk)])
+            del chunk  # before the next one is read, not after
     if not subjects:
         return []
     membership, source = _playlist_context(playlist_membership, server_source)
@@ -142,7 +249,7 @@ def _load_files(database, config_manager, *, scope=None, playlist_membership=Non
     with closing(database._get_connection()) as conn:
         # the quality order, and a tier that two files of the same quality
         # share (every sort column but the id), so a tie can go to the album.
-        # ranks only ever compare inside one group, so the group's own files
+        # ranks only ever compare inside one group, so the files read here
         # rank the same among themselves as among the whole library
         order, tiers = {}, {}
         last, tier = None, -1
@@ -155,7 +262,7 @@ def _load_files(database, config_manager, *, scope=None, playlist_membership=Non
             order[int(r[0])], tiers[int(r[0])] = i, tier
         # All owners participate in reference protection, including files
         # outside this scan's allowlist or library scope.
-        if not narrow:
+        if not one_group:
             references = [dict(r) for r in conn.execute(
                 "SELECT id,track_id,path,owner_profile_id,size FROM lib2_track_files "
                 "WHERE COALESCE(file_state,'active')<>'deleted'")]
@@ -179,10 +286,15 @@ def _load_files(database, config_manager, *, scope=None, playlist_membership=Non
             def _like(name: str) -> str:
                 return "%/" + name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
+            if reference_index is not None:
+                names_sql: set = set()
+            else:
+                names_sql = names
             name_terms = " OR ".join(
-                "path = ? OR REPLACE(path, '\\', '/') LIKE ? ESCAPE '\\'" for _ in names)
-            name_args = [arg for name in sorted(names) for arg in (name, _like(name))]
-            references = [dict(r) for r in conn.execute(
+                "path = ? OR REPLACE(path, '\\', '/') LIKE ? ESCAPE '\\'" for _ in names_sql)
+            name_args = [arg for name in sorted(names_sql) for arg in (name, _like(name))]
+            references = reference_index.near(names, sizes, wanted) if reference_index is not None \
+                else [dict(r) for r in conn.execute(
                 "SELECT id,track_id,path,owner_profile_id,size FROM lib2_track_files "
                 "WHERE COALESCE(file_state,'active')<>'deleted' AND ("
                 f"id IN ({each}) OR size IS NULL OR size = 0 OR size IN ({each})"
@@ -528,7 +640,52 @@ def _strong_evidence(a: dict, b: dict) -> bool:
     return False
 
 
-def _candidate_pair(a: dict, b: dict, settings: dict, companion_exts: set) -> bool:
+class _GuestVersions:
+    """Is a pair the album's two versions of one song, "To the Wilder" and "To
+    the Wilder feat. Elle Fanning" (#2950)? Asked last, for pairs that would
+    otherwise be filed, and remembered: almost no pair gets past the titles.
+
+    The files' own tags are asked too. Two files the catalogue once hung on
+    one track are copies by every other rule, whatever they say they are."""
+
+    def __init__(self, database):
+        self._database, self._tagged, self._known = database, {}, {}
+
+    def _tag_title(self, conn, file_id) -> str:
+        if file_id not in self._tagged:
+            row = conn.execute("SELECT tags_json FROM lib2_track_files WHERE id=?", (int(file_id),)).fetchone()
+            try:
+                tags = json.loads(row[0] or "{}") if row else {}
+            except (TypeError, ValueError):
+                tags = {}
+            self._tagged[file_id] = str((tags.get("title") if isinstance(tags, dict) else None) or "")
+        return self._tagged[file_id]
+
+    def apart(self, a: dict, b: dict) -> bool:
+        from core.library2.guest_versions import album_has_both, differ_by_guest
+        if a.get("content_hash") and a["content_hash"] == b.get("content_hash"):
+            return False
+        if a["track_id"] != b["track_id"]:
+            for key in ("isrc", "musicbrainz_id"):
+                one, two = (str(x.get(key) or "").strip().casefold() for x in (a, b))
+                if one and one == two:
+                    return False
+        with closing(self._database._get_connection()) as conn:
+            for one, two in ((a.get("title"), b.get("title")),
+                             (self._tag_title(conn, a["file_id"]), self._tag_title(conn, b["file_id"]))):
+                if not differ_by_guest(one, two):
+                    continue
+                for album_id in {a["album_id"], b["album_id"]}:
+                    key = (album_id, one, two)
+                    if key not in self._known:
+                        self._known[key] = album_has_both(conn, album_id, one, two)
+                    if self._known[key]:
+                        return True
+        return False
+
+
+def _candidate_pair(a: dict, b: dict, settings: dict, companion_exts: set,
+                    guest_versions: "_GuestVersions | None" = None) -> bool:
     if a["owner_profile_id"] != b["owner_profile_id"] or not same_recording(a, b):
         return False
     if settings["ignore_cross_album"] and a["album_id"] != b["album_id"]:
@@ -557,8 +714,10 @@ def _candidate_pair(a: dict, b: dict, settings: dict, companion_exts: set) -> bo
     inode = _physical_key(a["resolved_path"])
     if inode and inode == _physical_key(b["resolved_path"]):
         return False
-    return not (a.get("derived_from_file_id") == b["file_id"] or b.get("derived_from_file_id") == a["file_id"]
-                or is_lossy_companion_pair(a["resolved_path"], b["resolved_path"], companion_exts))
+    if (a.get("derived_from_file_id") == b["file_id"] or b.get("derived_from_file_id") == a["file_id"]
+            or is_lossy_companion_pair(a["resolved_path"], b["resolved_path"], companion_exts)):
+        return False
+    return guest_versions is None or not guest_versions.apart(a, b)
 
 
 def _mount_aliases(a: dict, b: dict) -> bool:
@@ -615,14 +774,159 @@ def _recommended(files: list[dict]) -> dict:
 
 
 def find_duplicate_candidates(database, config_manager=None, *, settings=None, scope=None,
-                              playlist_membership=None, server_source=None, check_stop=None) -> list[dict]:
-    """Find unlinked and confirmed, multi-file and cross-format review groups."""
+                              playlist_membership=None, server_source=None, check_stop=None,
+                              on_files=None) -> list[dict]:
+    """Find unlinked and confirmed, multi-file and cross-format review groups.
+    ``on_files(files)`` gets the files read, before they are compared."""
     options = {**DEFAULT_SETTINGS, **(settings or {})}
     for name in ("title_similarity", "artist_similarity"):
         options[name] = float(options[name])
         if not 0 <= options[name] <= 1:
             raise ValueError(f"{name} must be between 0 and 1")
     files = _load_files(database, config_manager, scope=scope, playlist_membership=playlist_membership, server_source=server_source)
+    if on_files is not None:
+        on_files(files)
+    return _review_files(database, config_manager, files, options, scope=scope, check_stop=check_stop)
+
+
+class _ReferenceIndex:
+    """The stored files that could be the same physical file as one of
+    ``file_ids``: same name or same size. One pass over the table serves
+    every group of a run. (A file of another name whose size nobody recorded
+    is only found by Keep Best's own read, which checks again.)"""
+
+    def __init__(self, database, file_ids):
+        self._by_name, self._by_size = defaultdict(list), defaultdict(list)
+        each = json.dumps(sorted(int(i) for i in file_ids))
+        with closing(database._get_connection()) as conn:
+            names, sizes = set(), set()
+            for path, size in conn.execute(
+                    "SELECT path, size FROM lib2_track_files"
+                    " WHERE id IN (SELECT value FROM json_each(?))", (each,)):
+                names.add(self._name(path))
+                sizes.add(size)
+            for row in conn.execute(
+                    "SELECT id,track_id,path,owner_profile_id,size FROM lib2_track_files "
+                    "WHERE COALESCE(file_state,'active')<>'deleted'"):
+                name = self._name(row[2])
+                if row[4] and row[4] not in sizes and name not in names:
+                    continue
+                entry = {"id": row[0], "track_id": row[1], "path": row[2],
+                         "owner_profile_id": row[3], "size": row[4]}
+                self._by_name[name].append(entry)
+                if row[4]:
+                    self._by_size[row[4]].append(entry)
+
+    @staticmethod
+    def _name(path) -> str:
+        return os.path.basename(str(path or "").replace("\\", "/"))
+
+    def near(self, names, sizes, wanted) -> list[dict]:
+        rows = {}
+        for name in names:
+            rows.update((r["id"], r) for r in self._by_name.get(name, ()))
+        for size in sizes:
+            rows.update((r["id"], r) for r in self._by_size.get(size, ()))
+        return list(rows.values())
+
+
+def _album_suspects(rows: list[dict], options: dict) -> set:
+    """the files of one album that could be a pair, from a few columns: what
+    ``_candidate_pair`` needs first, so only these get their full record"""
+    suspects = set()
+    for row in rows:
+        row["norm_title"] = _normalized_title(row["title"])
+        row["title_numbers"] = _title_numbers(row["norm_title"])
+        row["name_key"] = _filename_key(row["path"])
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            if a["owner_profile_id"] != b["owner_profile_id"] or not same_recording(a, b):
+                continue
+            if a["title_numbers"] and b["title_numbers"] and a["title_numbers"] != b["title_numbers"]:
+                continue
+            one, two = a["norm_title"], b["norm_title"]
+            if not (_strong_evidence(a, b) or one == two or a["name_key"] == b["name_key"]):
+                matcher = SequenceMatcher(None, one, two)
+                limit = options["title_similarity"]
+                if matcher.real_quick_ratio() < limit or matcher.quick_ratio() < limit \
+                        or matcher.ratio() < limit:
+                    continue
+            suspects.update((a["file_id"], b["file_id"]))
+    return suspects
+
+
+def find_album_duplicates(database, config_manager=None, *, settings=None, playlist_membership=None,
+                          server_source=None, check_stop=None, on_plan=None, batch_files=400):
+    """The duplicates inside each album, for a library too large to hold:
+    yields ``(files reviewed, groups)`` a batch of albums at a time.
+
+    The same review as ``find_duplicate_candidates`` with
+    ``ignore_cross_album``: the pairs are first looked for in a few columns,
+    and only the files that may be one get their full record."""
+    options = {**DEFAULT_SETTINGS, **(settings or {}), "ignore_cross_album": True}
+    for name in ("title_similarity", "artist_similarity"):
+        options[name] = float(options[name])
+        if not 0 <= options[name] <= 1:
+            raise ValueError(f"{name} must be between 0 and 1")
+    albums: list = []
+
+    def keep(rows):
+        if len(rows) > 1 and (found := _album_suspects(rows, options)):
+            albums.append(sorted(found))
+
+    from core.library2.sql_util import owner_clause
+    with closing(database._get_connection()) as conn:
+        last, rows = None, []
+        for r in conn.execute(
+                "SELECT t.album_id, f.id AS file_id, f.track_id, f.path, f.owner_profile_id, f.content_hash,"
+                " t.title, t.duration, t.isrc, t.musicbrainz_id, t.canonical_track_id"
+                " FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id"
+                " WHERE t.album_id IS NOT NULL AND f.path IS NOT NULL AND f.path<>''"
+                " AND COALESCE(f.file_state,'active')='active'" + owner_clause(column="f.owner_profile_id")
+                + " ORDER BY t.album_id"):
+            if r[0] != last:
+                keep(rows)
+                last, rows = r[0], []
+                if check_stop and check_stop():
+                    return
+            rows.append(dict(zip(("album_id", "file_id", "track_id", "path", "owner_profile_id",
+                                  "content_hash", "title", "duration", "isrc", "musicbrainz_id",
+                                  "canonical_track_id"), tuple(r), strict=True)))
+        keep(rows)
+    total = sum(len(a) for a in albums)
+    if on_plan:
+        on_plan(total)
+    if not total:
+        return
+    index = _ReferenceIndex(database, (i for a in albums for i in a))
+    membership, source = _playlist_context(playlist_membership, server_source)
+    batch: list = []
+
+    def review():
+        # half of the review went into finding each file's folder anew
+        from core.library2.paths import remembered_roots
+        with remembered_roots():
+            files = _load_files(database, config_manager, playlist_membership=membership,
+                                server_source=source, only_file_ids=batch, reference_index=index)
+        by_album = defaultdict(list)
+        for f in files:
+            by_album[f["album_id"]].append(f)
+        return [c for members in by_album.values() for c in _review_files(
+            database, config_manager, members, options, scope=None, check_stop=check_stop)]
+
+    for file_ids in albums:
+        if check_stop and check_stop():
+            return
+        batch.extend(file_ids)
+        if len(batch) >= batch_files:
+            yield len(batch), review()
+            batch = []
+    if batch:
+        yield len(batch), review()
+
+
+def _review_files(database, config_manager, files, options, *, scope=None, check_stop=None) -> list[dict]:
+    """the review groups among ``files`` (full records from ``_load_files``)"""
     move_default = move_entries_by_default(config_manager)
     # a file the user tagged by hand is what they say it is (often the live
     # take or the bootleg next to the studio copy): never one of a pair, or
@@ -661,6 +965,7 @@ def find_duplicate_candidates(database, config_manager=None, *, settings=None, s
                 if SequenceMatcher(None, name, other).ratio() >= options['artist_similarity']:
                     buckets[(owner, 'artist_pair', (name, other))] = artists[(owner, name)] + artists[(owner, other)]
     neighbors = defaultdict(set)
+    guest_versions = _GuestVersions(database)
     for members in buckets.values():
         for i, a in enumerate(members):
             if check_stop and check_stop():
@@ -668,7 +973,7 @@ def find_duplicate_candidates(database, config_manager=None, *, settings=None, s
             for b in members[i + 1:]:
                 if b["file_id"] in neighbors.get(a["file_id"], ()):
                     continue
-                if _candidate_pair(a, b, options, companion_exts):
+                if _candidate_pair(a, b, options, companion_exts, guest_versions):
                     neighbors[a["file_id"]].add(b["file_id"])
                     neighbors[b["file_id"]].add(a["file_id"])
     by_id = {f["file_id"]: f for f in files}
@@ -795,11 +1100,21 @@ def _keep_best_plan(database, review: dict, *, config_manager, keep_file_id, con
         return by_id
 
     by_id = load()
+    if any(fid not in by_id for fid in ids):
+        # Keep Best failed with just the missing file id as its error (#2890)
+        raise StaleReview("One of the copies is no longer in the library; "
+                          "the next duplicate scan reviews what's left")
     files = [by_id[fid] for fid in ids]
     snapshots = [f["snapshot"] for f in files]
     token = hashlib.sha256(json.dumps(snapshots, sort_keys=True).encode()).hexdigest()
     if token != review["review_token"]:
-        raise ValueError("Files or recording identity changed; refresh this review")
+        # the review is rebuilt from the files as they are now, and only a
+        # copy that's another recording stops it
+        for fid in ids:
+            changed = _identity_change(seen_by_id[fid], by_id[fid]["snapshot"])
+            if changed:
+                raise StaleReview(f"A copy changed since the review ({changed}); "
+                                  "the next duplicate scan reviews it again")
     keeper = by_id[int(keep_file_id)] if keep_file_id is not None else _recommended(files)
     if keeper["file_id"] not in ids or "file_unavailable" in keeper["protected_reasons"]:
         raise ValueError("The selected keeper is not an available copy on this review")
@@ -811,9 +1126,10 @@ def _keep_best_plan(database, review: dict, *, config_manager, keep_file_id, con
     settle_playlists(files, keeper, move=move)
     options = {**DEFAULT_SETTINGS, **(review.get("settings") or {})}
     companions = lossy_companion_exts(config_manager, database)
+    guest_versions = _GuestVersions(database)
     for i, a in enumerate(files):
         for b in files[i + 1:]:
-            if not _candidate_pair(a, b, options, companions):
+            if not _candidate_pair(a, b, options, companions, guest_versions):
                 raise ValueError("The reviewed copies no longer form a compatible duplicate group")
             if (not _strong_evidence(a, b) or a["norm_title"] != b["norm_title"]) and confirm_recording is not True:
                 raise NeedsRecordingConfirmation(
@@ -951,6 +1267,8 @@ def apply_keep_best(database, review: dict, *, config_manager=None, transfer_fol
             playlist_membership=playlist_membership, server_source=server_source)
     except NeedsRecordingConfirmation as exc:
         return {"success": False, "error": str(exc), "needs_you": NEEDS_SAME_RECORDING}
+    except StaleReview as exc:
+        return {"success": False, "stale": True, "error": str(exc)}
     except (KeyError, TypeError, ValueError, DuplicateRelationshipError) as exc:
         return {"success": False, "error": str(exc)}
     files, keeper, load = plan["files"], plan["keeper"], plan["load"]

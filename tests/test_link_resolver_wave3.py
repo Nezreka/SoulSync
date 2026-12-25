@@ -179,6 +179,56 @@ def test_library_ownership_precedence_isrc_then_mbid_then_name(tmp_path):
     assert by_name["in_library"] is True and by_name["track_id"] == 103
 
 
+def test_cyrillic_library_ownership_matches_folded_titles(tmp_path):
+    """SQLite LOWER() leaves Cyrillic unchanged, and _norm_key strips it,
+    so a lowercased Сибирь used to miss the catalogue row."""
+    from core.text.normalize import artist_name_key
+
+    db = MusicDatabase(str(tmp_path / "own_cyr.db"))
+    with db._get_connection() as conn:
+        conn.execute(
+            "INSERT INTO lib2_artists (id, name, sort_name, name_key) VALUES (1, 'ПилОт', 'ПилОт', ?)",
+            (artist_name_key("ПилОт"),),
+        )
+        conn.execute(
+            "INSERT INTO lib2_artists (id, name, sort_name, name_key) VALUES (2, 'Земфира', 'Земфира', ?)",
+            (artist_name_key("Земфира"),),
+        )
+        conn.execute(
+            "INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (10, 'Этажи', 1)"
+        )
+        conn.execute(
+            "INSERT INTO lib2_tracks (id, album_id, title, duration) VALUES (201, 10, 'Сибирь', 200000)"
+        )
+        conn.commit()
+
+    track = link_resolver.check_library_ownership(
+        db, {"kind": "track", "title": "сибирь", "artist": "пилот"},
+    )
+    assert track["in_library"] is True
+    assert track["track_id"] == 201
+    assert track["album_id"] == 10
+
+    album = link_resolver.check_library_ownership(
+        db, {"kind": "album", "title": "ЭТАЖИ", "artist": "ПилОт"},
+    )
+    assert album["in_library"] is True
+    assert album["album_id"] == 10
+    assert album["artist_id"] == 1
+    assert album["owned_tracks"] == 1
+
+    artist = link_resolver.check_library_ownership(
+        db, {"kind": "artist", "title": "земфира"},
+    )
+    assert artist["in_library"] is True
+    assert artist["artist_id"] == 2
+
+    other = link_resolver.check_library_ownership(
+        db, {"kind": "track", "title": "сибирь", "artist": "Земфира"},
+    )
+    assert other["in_library"] is False
+
+
 def test_multi_catalog_fallback_and_library_ownership(tmp_path):
     db = MusicDatabase(str(tmp_path / "links.db"))
     with db._get_connection() as conn:
@@ -429,3 +479,27 @@ def test_a_profile_that_may_download_is_offered_both(tmp_path, monkeypatch):
     offered = c.post("/api/links/resolve", json={"url": "https://tidal.com/browse/album/99"}).get_json()
     assert offered["actions"]["wishlist"] is True and offered["actions"]["download_now"] is True
     assert c.post("/api/links/action", json={"action": "download", "item": item}).status_code == 200
+
+
+def test_accented_title_keeps_the_title_probe(tmp_path):
+    """a non-ASCII title the LOWER() probe finds stays owned: the name_key
+    fallback adds a path, it does not replace the title match when the
+    link has no artist or credits the album artist as part of a group."""
+    from core.text.normalize import artist_name_key
+
+    db = MusicDatabase(str(tmp_path / "own_accent.db"))
+    with db._get_connection() as conn:
+        conn.execute(
+            "INSERT INTO lib2_artists (id, name, sort_name, name_key) VALUES (1, 'Energy 52 & Friends', 'Energy 52 & Friends', ?)",
+            (artist_name_key("Energy 52 & Friends"),),
+        )
+        conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (10, 'Café Classics', 1)")
+        conn.execute(
+            "INSERT INTO lib2_tracks (id, album_id, title, duration) VALUES (201, 10, 'Café del Mar', 200000)"
+        )
+        conn.commit()
+
+    for item in ({"kind": "track", "title": "Café del Mar"},
+                 {"kind": "track", "title": "Café del Mar", "artist": "Energy 52"},
+                 {"kind": "album", "title": "Café Classics", "artist": "Energy 52"}):
+        assert link_resolver.check_library_ownership(db, item)["in_library"] is True, item

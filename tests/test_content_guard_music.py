@@ -112,6 +112,8 @@ def test_the_ids_alone_are_enough_to_block(kid, tracks):
                                              'track_id': t['legacy_id']}).status_code == 403
     assert c.get('/stream/library-audio', query_string={
         'path': '/gone.flac', 'track_id': t['legacy_id']}).status_code == 403
+    assert c.get('/stream/library-audio', query_string={
+        'path': '/gone.flac', 'lib2_track_id': t['id']}).status_code == 403
 
 
 def test_a_user_override_counts(kid, tracks):

@@ -413,18 +413,25 @@ export async function fetchLibraryV2ArtistAliases(
 
 /** §40: mark ``artistId`` as an alias of ``aliasOfId`` — the same real artist
  *  under a different, unlinked provider identity. Both rows keep their own
- *  albums/tracks (soft link, nothing is reassigned or deleted). */
-export async function linkLibraryV2ArtistAlias(artistId: number, aliasOfId: number): Promise<void> {
-  await lib2Json(
+ *  albums/tracks (soft link), unless ``moveMusic`` (#2948): then they become
+ *  the main artist's, like whatever comes in under the alias from now on.
+ *  Answers how many albums moved. No file is touched. */
+export async function linkLibraryV2ArtistAlias(
+  artistId: number,
+  aliasOfId: number,
+  moveMusic = false,
+): Promise<number> {
+  const payload = await lib2Json<Ok & { moved_albums?: number | null }>(
     apiClient.post(`library/v2/artists/${artistId}/link-alias`, {
-      json: { alias_of: aliasOfId },
+      json: moveMusic ? { alias_of: aliasOfId, move_music: true } : { alias_of: aliasOfId },
     }),
     'Link failed',
   );
+  return payload.moved_albums ?? 0;
 }
 
 /** §40: detach ``artistId`` from its canonical artist, if any — it becomes a
- *  standalone entry again (its own albums are untouched either way). */
+ *  standalone entry again, with the music that was moved from it. */
 export async function unlinkLibraryV2ArtistAlias(artistId: number): Promise<void> {
   await lib2Json(apiClient.delete(`library/v2/artists/${artistId}/link-alias`), 'Unlink failed');
 }
@@ -473,6 +480,10 @@ export interface LibraryV2AlbumVersion {
   album_type: string | null;
   image_url: string | null;
   current: boolean;
+  /** #2978: whose release it is, when it isn't this album's artist's */
+  by?: string | null;
+  /** #2978: how many of this album's songs were found on it by their code */
+  songs?: number;
 }
 
 export interface LibraryV2AlbumVersionGroup {
@@ -480,7 +491,10 @@ export interface LibraryV2AlbumVersionGroup {
   label: string;
   versions: LibraryV2AlbumVersion[];
   error?: string;
+  /** instead of versions: why there are none */
   note?: string;
+  /** #2978: over the versions: why other artists' releases are listed */
+  hint?: string;
 }
 
 export interface LibraryV2AlbumVersions {
@@ -515,14 +529,21 @@ export interface LibraryV2AlbumVersionPreview {
   held_by: { id: number; title: string } | null;
   /** #2178: the album already points at this version */
   already_current?: boolean;
-  /** #2178: albums of this artist that are this version too. `holds`: that
-   *  one already is it and stays, this one folds into it */
+  /** #2178: albums that are this version too. `holds`: that one already is
+   *  it and stays, this one folds into it */
   merge_with?: LibraryV2AlbumMergeCandidate[];
+  /** #2978: the release isn't this album's artist's: whose it is, and the
+   *  artist the album goes to with the switch */
+  by?: string | null;
+  moves_to?: string | null;
 }
 
 export interface LibraryV2AlbumMergeCandidate {
   id: number;
   title: string;
+  /** #2978: its artist, when that isn't this album's. then it is filed right
+   *  and stays, whether it holds the version's id or not */
+  artist?: string | null;
   holds: boolean;
   owned_count: number;
   track_count: number | null;
@@ -533,9 +554,12 @@ export interface LibraryV2AlbumVersionApplied {
   /** the album left standing */
   album_id: number;
   merged_album_id: number | null;
+  /** #2978: the artist it moved to, null when it stayed */
+  filed_under?: string | null;
 }
 
-/** #2145: the album's other versions; `query` searches this artist instead. */
+/** #2145: the album's other versions; `query` searches instead, this artist's
+ *  releases first and everybody else's after them (#2978). */
 export async function fetchLibraryV2AlbumVersions(
   albumId: number,
   query?: string,

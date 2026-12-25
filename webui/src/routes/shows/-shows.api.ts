@@ -8,14 +8,23 @@
 import { type QueryClient, queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 export type ShowReason = 'watchlist' | 'library' | 'listened' | 'recommended';
 
 export const REASON_LABELS: Record<ShowReason, string> = {
-  watchlist: 'On your watchlist',
-  library: 'In your library',
-  listened: 'You play them',
-  recommended: 'Recommended',
+  get watchlist() {
+    return i18nT('shows.reason.watchlist', { defaultValue: 'On your watchlist' });
+  },
+  get library() {
+    return i18nT('shows.reason.library', { defaultValue: 'In your library' });
+  },
+  get listened() {
+    return i18nT('shows.reason.listened', { defaultValue: 'You play them' });
+  },
+  get recommended() {
+    return i18nT('shows.reason.recommended', { defaultValue: 'Recommended' });
+  },
 };
 
 export interface ShowArea {
@@ -185,14 +194,100 @@ export function showIcsHref(id: string): string {
   return `/api/discover/shows.ics?id=${encodeURIComponent(id)}`;
 }
 
+/** a short month name for a date ('Dec'), 1 = January */
+function shortMonth(month: number): string {
+  switch (month) {
+    case 1:
+      return i18nT('shows.date.monthShortJan', { defaultValue: 'Jan' });
+    case 2:
+      return i18nT('shows.date.monthShortFeb', { defaultValue: 'Feb' });
+    case 3:
+      return i18nT('shows.date.monthShortMar', { defaultValue: 'Mar' });
+    case 4:
+      return i18nT('shows.date.monthShortApr', { defaultValue: 'Apr' });
+    case 5:
+      return i18nT('shows.date.monthShortMay', { defaultValue: 'May' });
+    case 6:
+      return i18nT('shows.date.monthShortJun', { defaultValue: 'Jun' });
+    case 7:
+      return i18nT('shows.date.monthShortJul', { defaultValue: 'Jul' });
+    case 8:
+      return i18nT('shows.date.monthShortAug', { defaultValue: 'Aug' });
+    case 9:
+      return i18nT('shows.date.monthShortSep', { defaultValue: 'Sep' });
+    case 10:
+      return i18nT('shows.date.monthShortOct', { defaultValue: 'Oct' });
+    case 11:
+      return i18nT('shows.date.monthShortNov', { defaultValue: 'Nov' });
+    case 12:
+      return i18nT('shows.date.monthShortDec', { defaultValue: 'Dec' });
+    default:
+      return '';
+  }
+}
+
+/** a long month name ('December'), 1 = January */
+function longMonth(month: number): string {
+  switch (month) {
+    case 1:
+      return i18nT('shows.date.monthLongJanuary', { defaultValue: 'January' });
+    case 2:
+      return i18nT('shows.date.monthLongFebruary', { defaultValue: 'February' });
+    case 3:
+      return i18nT('shows.date.monthLongMarch', { defaultValue: 'March' });
+    case 4:
+      return i18nT('shows.date.monthLongApril', { defaultValue: 'April' });
+    case 5:
+      return i18nT('shows.date.monthLongMay', { defaultValue: 'May' });
+    case 6:
+      return i18nT('shows.date.monthLongJune', { defaultValue: 'June' });
+    case 7:
+      return i18nT('shows.date.monthLongJuly', { defaultValue: 'July' });
+    case 8:
+      return i18nT('shows.date.monthLongAugust', { defaultValue: 'August' });
+    case 9:
+      return i18nT('shows.date.monthLongSeptember', { defaultValue: 'September' });
+    case 10:
+      return i18nT('shows.date.monthLongOctober', { defaultValue: 'October' });
+    case 11:
+      return i18nT('shows.date.monthLongNovember', { defaultValue: 'November' });
+    case 12:
+      return i18nT('shows.date.monthLongDecember', { defaultValue: 'December' });
+    default:
+      return '';
+  }
+}
+
+/** a short weekday name for a date ('Thu'), 0 = Sunday */
+function shortWeekday(weekday: number): string {
+  switch (weekday) {
+    case 0:
+      return i18nT('shows.date.weekdaySun', { defaultValue: 'Sun' });
+    case 1:
+      return i18nT('shows.date.weekdayMon', { defaultValue: 'Mon' });
+    case 2:
+      return i18nT('shows.date.weekdayTue', { defaultValue: 'Tue' });
+    case 3:
+      return i18nT('shows.date.weekdayWed', { defaultValue: 'Wed' });
+    case 4:
+      return i18nT('shows.date.weekdayThu', { defaultValue: 'Thu' });
+    case 5:
+      return i18nT('shows.date.weekdayFri', { defaultValue: 'Fri' });
+    case 6:
+      return i18nT('shows.date.weekdaySat', { defaultValue: 'Sat' });
+    default:
+      return '';
+  }
+}
+
 /** '2026-12-10' -> { day: '10', month: 'Dec', weekday: 'Thu' } (the date as written, no time zone shift) */
 export function dateParts(date: string): { day: string; month: string; weekday: string } {
   const [y, m, d] = date.split('-').map(Number);
   const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
   return {
     day: String(d || ''),
-    month: dt.toLocaleString('en', { month: 'short', timeZone: 'UTC' }),
-    weekday: dt.toLocaleString('en', { weekday: 'short', timeZone: 'UTC' }),
+    month: shortMonth(m || 1),
+    weekday: shortWeekday(dt.getUTCDay()),
   };
 }
 
@@ -201,10 +296,10 @@ export function byMonth(shows: Show[]): [string, Show[]][] {
   const out = new Map<string, Show[]>();
   for (const s of shows) {
     const [y, m] = s.date.split('-').map(Number);
-    const label = new Date(Date.UTC(y, (m || 1) - 1, 1)).toLocaleString('en', {
-      month: 'long',
-      year: 'numeric',
-      timeZone: 'UTC',
+    const label = i18nT('shows.date.monthYear', {
+      month: longMonth(m || 1),
+      year: String(y),
+      defaultValue: '{{month}} {{year}}',
     });
     out.set(label, [...(out.get(label) ?? []), s]);
   }

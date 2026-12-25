@@ -253,3 +253,27 @@ def test_video_test_endpoint_reaches_mdblist(tmp_path, monkeypatch):
     finally:
         videoapi._video_db = None
         eng_mod._engine = None
+
+
+# ── what the test leaves in the notifications ───────────────────────────────
+
+@pytest.mark.parametrize("route", ["/api/test-connection", "/api/test-dashboard-connection"])
+def test_a_failed_test_is_a_problem_not_information(monkeypatch, route):
+    """it said "Connection Test: Prowlarr connection failed" with the blue i of
+    a piece of information: the colour comes from the title"""
+    import web_server
+    said = []
+    monkeypatch.setattr(web_server, "add_activity_item", lambda *a, **k: said.append(a))
+    monkeypatch.setattr(web_server, "run_service_test", lambda service, cfg: (False, "refused"))
+    client = web_server.app.test_client()
+    with client.session_transaction() as sess:
+        sess["profile_id"] = 1
+    for service, name in (("prowlarr", "Prowlarr"), ("lastfm", "Last.fm"), ("music_assistant", "Music Assistant")):
+        said.clear()
+        got = client.post(route, json={"service": service}).get_json()
+        assert got["success"] is False and got["error"] == "refused"
+        assert got["name"] == name
+        assert [(a[1], a[2]) for a in said] == [("Connection Test Failed", name)]
+    toast = (ROOT / "webui" / "static" / "core.js").read_text(encoding="utf-8")
+    rule = toast[toast.index("function handleDashboardToast"):]
+    assert "activity.title.includes('Failed')" in rule[:900]

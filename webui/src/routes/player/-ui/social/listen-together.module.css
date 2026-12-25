@@ -1,0 +1,157 @@
+/* listening together: the button beside the queue, and the room's sheet */
+
+.pill {
+  padding: calc(var(--u) * 0.28) calc(var(--u) * 0.78);
+  border: 1px solid var(--line-a15);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a06);
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.76);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pill:hover {
+  border-color: var(--line-a25);
+  color: var(--pl-text);
+}
+
+.pill[data-on='true'] {
+  border-color: var(--accent);
+  color: var(--pl-text);
+}
+
+.label {
+  margin: calc(var(--u) * 1.1) 0 calc(var(--u) * 0.5);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.82);
+  font-weight: 700;
+}
+
+.song {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.7);
+  min-width: 0;
+}
+
+.song img,
+.blank {
+  flex: none;
+  width: calc(var(--u) * 3);
+  height: calc(var(--u) * 3);
+  border-radius: var(--radius-sm);
+  background: var(--elev-a06);
+  object-fit: cover;
+}
+
+.songText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.songName,
+.songSub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.songName {
+  color: var(--pl-text);
+  font-weight: 650;
+}
+
+.songSub {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.82);
+}
+
+.people,
+.suggestions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.6) calc(var(--u) * 1.1);
+  padding-bottom: calc(var(--u) * 0.9);
+}
+
+.people li {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.45);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.88);
+}
+
+.host {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.76);
+}
+
+.suggestions {
+  display: grid;
+  gap: calc(var(--u) * 0.6);
+}
+
+.no {
+  flex: none;
+  width: calc(var(--u) * 2.2);
+  height: calc(var(--u) * 2.2);
+  border: none;
+  border-radius: var(--radius-circle);
+  background: transparent;
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 1.1);
+  cursor: pointer;
+}
+
+.no:hover {
+  background: var(--elev-a10);
+  color: var(--pl-text);
+}
+
+.how {
+  margin: calc(var(--u) * 0.9) 0 0;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.82);
+}
+
+.chat {
+  display: grid;
+  gap: calc(var(--u) * 0.3);
+  max-height: calc(var(--u) * 12);
+  overflow-y: auto;
+}
+
+.message {
+  margin: 0;
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.86);
+  overflow-wrap: anywhere;
+}
+
+.message[data-system='true'] {
+  color: var(--pl-text-3);
+}
+
+.who {
+  color: var(--pl-text-2);
+  font-weight: 700;
+}
+
+.say {
+  display: flex;
+  gap: calc(var(--u) * 0.5);
+  margin-top: calc(var(--u) * 0.6);
+}

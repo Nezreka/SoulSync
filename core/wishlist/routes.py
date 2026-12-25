@@ -1352,6 +1352,7 @@ def _bulk_grab(runtime: WishlistRouteRuntime, ids, *, start_batch):
     """
     if start_batch is None:
         raise RuntimeError("bulk grab called without a download runner")
+    _unblock_failed_files(runtime, ids)
     payload, status = start_batch(ids)
     if status != 200 or not (isinstance(payload, dict) and payload.get("success")):
         error = (payload.get("error") if isinstance(payload, dict)
@@ -1362,6 +1363,22 @@ def _bulk_grab(runtime: WishlistRouteRuntime, ids, *, start_batch):
     runtime.logger.info("Bulk grabbed %s wishlist track(s) (batch %s)", len(ids), batch_id)
     return {"success": True, "batch_id": batch_id, "results": [
         {"id": tid, "ok": True, "message": "Queued for download"} for tid in ids]}, 200
+
+
+def _unblock_failed_files(runtime: WishlistRouteRuntime, ids) -> None:
+    """Asking for a song again by hand takes the failed-download blocks off its
+    files, or the retry would only skip them again. Never fails the retry."""
+    from core.downloads.failed_blocklist import first_artist_name, unblock_songs
+    db = getattr(get_wishlist_service(), "database", None)
+    songs = []
+    for tid in ids if db is not None else ():
+        try:
+            track = db.get_wishlist_spotify_data(tid, profile_id=runtime.profile_id) or {}
+            songs.append((first_artist_name(track), track.get("name")))
+        except Exception as exc:
+            runtime.logger.debug("Could not unblock the files of %s: %s", tid, exc)
+    if songs:
+        unblock_songs(db, songs)
 
 
 def _bulk_skip(runtime: WishlistRouteRuntime, ids):
@@ -1430,6 +1447,7 @@ def _bulk_retry(runtime: WishlistRouteRuntime, ids):
             outcomes[tid] = (False, "No failed attempts to clear")
     if eligible:
         changed = _db.reset_wishlist_retry_backoff(eligible, profile_id=pid)
+        _unblock_failed_files(runtime, eligible)
         for tid in eligible:
             outcomes[tid] = (True, "Retry clock cleared")
         runtime.logger.info(
@@ -1504,7 +1522,7 @@ def add_album_track_to_wishlist(
                 _match = find_owned_match(
                     _db, track.get('name', ''), [artist], album.get('name', ''),
                     runtime.active_server,
-                    strict_identity=True, require_album=True,
+                    strict_identity=True, require_album=True, duration_ms=track.get('duration_ms'),
                     log=runtime.logger, log_prefix='[Wishlist Add]')
                 if _match:
                     runtime.logger.info(

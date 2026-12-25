@@ -6,6 +6,8 @@ import {
   holidayDepth,
   holidayTown,
   winterFlurries,
+  workshopFlight,
+  workshopTime,
   moonPhase,
   section,
 } from './city-seasons';
@@ -83,7 +85,7 @@ it('keeps the large town sheets out of regular sessions', () => {
   }
 });
 
-it('renders all four squares and clips the extra snowfall to the winter district', () => {
+it('renders all four squares and keeps snow on both sides of the winter district', () => {
   const noop = () => {};
   const ctx = new Proxy(
     {
@@ -113,7 +115,8 @@ it('renders all four squares and clips the extra snowfall to the winter district
     flakes++;
   };
   winterFlurries(j, 8000, 1920, 753);
-  expect(flakes).toBe(0);
+  expect(flakes).toBeGreaterThan(0);
+  flakes = 0;
   winterFlurries(j, -1200, 1920, 753);
   expect(flakes).toBeGreaterThan(0);
 });
@@ -169,4 +172,18 @@ it('spreads flurries across the workshop view even after seeking', () => {
   expect(cells.size).toBeGreaterThan(70);
   capture(750);
   expect(capture(737)).toEqual(frame);
+});
+
+it('crosses the workshop every Christmas lap without a second ground plane', () => {
+  const city = playbackScene(BUILTIN_SCENES.find((s) => s.id === 'city')!);
+  const art = playbackImages(city, 'christmas');
+  expect(art).not.toContain('lm-tree.png');
+  for (const file of ['fest-cove.png', 'fest-tunnel.png', 'sleigh.png'])
+    expect(art).toContain(file);
+  for (const lap of [0, 1, 2]) {
+    const at = workshopFlight.at + lap * workshopFlight.lap;
+    expect(workshopTime(at)).toBe(0);
+    expect(workshopTime(at - 5)).toBe(-5);
+    expect(workshopTime(at + 5)).toBe(5);
+  }
 });

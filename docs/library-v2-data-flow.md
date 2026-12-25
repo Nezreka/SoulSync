@@ -127,6 +127,11 @@ Scoped operations already available:
 - `retag.stored_differences(conn, track_id, snapshot, fields)`: Re-tag's own
   comparison of a stored snapshot with the catalogue, for a job that checks a
   few fields of many files without opening them
+- `release_credit.ensure(db, album_ids, limit=...)`: ask the provider whose
+  release each album is (its own title and credited artists, by release id)
+  and store the answer, "it names nobody" included (asked once more after
+  three days); the readers are below. A provider that is down or paused gave
+  no answer: nothing is stored, the release waits and the others are asked
 - `mb_recordings.recording_answer(conn, track_id, mbid, client)`: what
   MusicBrainz says a recording id is, stored and reused
 - `original_dates.ensure_original_dates(conn, album, tracks, client, per_track=...)`:
@@ -204,8 +209,16 @@ search for the kernel. The ones that exist:
 |---|---|
 | is this artist string one act or several? | `core/matching/artist_credit.decide_credit` |
 | who leads a release credited to this string (its folder, its album artist tag, whose album it is)? | `core/matching/artist_credit.release_lead` (the import calls it `collab_artist.collab_primary`) |
+| whose release is this album? | `core/library2/release_credit` (`credited_to`, `owner_named`; Re-tag: `vouched`). A person's word, then the provider of the release id the row carries, then the files' tags. A file's album artist never outvotes the first two |
+| is this album or song a provider found by its title the library's? | `core/library2/whose` (`whose_album`, `whose_song`), asked through `core/library2/ours`: `pick` for a list of answers, `on_its_album` for a song, `refuses` for a stored id. The artist by name or id, or the songs on disk by title and length; a song also by the isrc of its file and its length. What can't be told is no match, and a stored one stays. A match somebody made by hand is never doubted (`hand_back.chosen_by_hand`). A stranger's goes with everything it brought (`hand_back`), and matches made before that rule are checked once at a start (`match_repair`) |
+| which row is a provider's release already filed under, whoever leads the song at hand? | `core/library2/release_credit.album_of_release` |
+| whose album does a download belong to, before it is in the library? | `core/downloads/album_context.download_contexts`, for a transfer and for a file from the staging folder. The request's own album artists, then the source its id belongs to, then the row that already holds the release (`release_credit.known_release`: by its id, else the one album of that title with this song on its list. What the row doesn't say yet, date and artists, comes from the download that filed it, `filed_release`), then the artist it was picked on, then the singer |
+| is this song already in the library, asked for from another of its artists? | `core/library2/release_credit.album_with_song`: the provider's release id and track id both agree; no name or title is asked, the row with the file wins |
+| two songs of one title on a release, or one song twice? | `core/library2/guest_versions.two_songs` (`entry_of`: which tracklist entry a row is). The release's own tracklist says; a title it has once is never two |
+| are these two releases one? | `core/library2/catalogue_duplicates._candidate`: two trusted release ids agree and none conflicts, or one provider lists the same recordings in the same order (`_same_listing`). Titles and lengths are no proof |
 | what does the library know about a name: an act, an artist, any row? | `core/library2/artist_lookup.credit_knowledge` |
 | did a provider identify this artist row? (SQL) | `core/library2/artist_lookup.identified_sql` |
+| is this MusicBrainz artist the library's artist? | `core/library2/musicbrainz_identity.how_it_answers`: the name of the record, or one it lists. A near miss ("Lucky White", Barry White) only when an album in the library is in that artist's catalogue. Matches made before that rule are checked once at a start (`core/library2/artist_identity_repair`), which also puts an act an old split cut back together. An id taken off stays off, whatever the files still say (`identity_history.was_taken_off`), and so does a link a person removed (`artist_merges.kept_apart`) |
 | every name a credit could hold (for comparing) | `core/matching/artist_credit.split_names` |
 | what credits does the library hold for a track? | `core/matching/artist_credit.stored_track_credits` |
 | are these the same artist name? | `core/text/normalize.artist_name_key` (the stored `lib2_artists.name_key`) |
@@ -216,11 +229,15 @@ search for the kernel. The ones that exist:
 | what is the value the user sees? | `core/library2/metadata_overrides.project_metadata` |
 | which provider id does this entity have? | `core/library2/worker_support.stored_provider_id` |
 | are these the same recording? | `core/library2/importer.dedup_title_key` |
+| is a song from elsewhere one the library has under another name of its cut ("Sandstorm" and "Sandstorm (Radio Edit)")? | `core/library2/same_cut` (`same_cut` for two titles with their lengths, `find_same_cut` for the library). Asked last, when no name fits: both lengths are known and at most three seconds apart. A live version, a remix or an extended mix never is |
 | is one title the other plus a version qualifier ("Song (Instrumental)" and "Song")? re-tag, Make it perfect, a Full Retag and the media server sync never drop it, and the scan gives a library title back its file's qualifier (#2549) | `core/library2/version_words.drops_version_qualifier` |
 | what tags does this file get? | `core/tag_writer` (via `core/library2/retag.py`) |
 | does this file's stored snapshot differ from the catalogue? | `core/library2/retag.stored_differences` |
 | what do a file's tags say, without opening it? | `core/library2/tag_cache.stored_snapshot` |
 | where does the release place this track? | `core/repair_jobs/track_number_repair.release_numbering` |
+| may this file move, or get new tags, right now? | `core/library/server_look` (`before_move`, `before_tags`, asked once for all files of a job). Navidrome follows one change between two scans, so the second one waits for a scan (#2978). Whoever writes or moves a file says so (`tagged`, `moved`) |
+| when does the media server look for files that moved? | `core/library/after_moves`: one scan when nothing has moved for a while and Organize is done. Told by `server_look.moved(dst, src)`; `core/library2/scan_paths` turns the old and new folders into the ones the server scans |
+| which id does the media server have for this song right now? | `core/library/live_ids` (`find_live_ids` for a playlist about to be written, `live_id` for one picked song). Jellyfin makes the id from the file's path, so a rename is a new song there. Only the same file counts, never a title |
 
 A kernel takes what the caller knows as arguments (evidence, names the context
 vouches for, lookups) and returns a decision with the step that made it. Each
@@ -295,11 +312,12 @@ Stone song).
 This document defines the required architecture, not a claim that all older
 jobs already comply. These still write tags on their own:
 
-- Album Tag Consistency's split findings (#2072): one release the library
-  holds as several albums gets the same album tags in all its files (the
-  majority's), so a media server shows one album, while the library keeps
-  several. Re-tag has nothing to write there; settling which release they
-  are in the library is its own change
+- Album Tag Consistency's split findings (#2072) for several albums of ONE
+  artist: their files get the same album tags (the majority's), so a media
+  server shows one album, while the library keeps several (two editions are
+  not one release). A release split over several ARTISTS is no longer written
+  this way: it is filed under its artist in the library first
+  (`release_artist_repair.file_under`) and Re-tag writes the files
 - Untagged Downloads: right for files outside the library (staging); a
   library file belongs to Re-tag
 - the edition switch (`core/library2/edition_retag.py`, 3.7.2): reads the
@@ -403,6 +421,9 @@ ones nobody has yet.
       for an approved finding, `RepairWorker.request_projection` for a live
       run) and finds its cases in the catalogue and the stored tag snapshots,
       not by opening every file.
+- [ ] Does it move files, or write tags into files that may just have moved? It
+      asks `server_look` first, for all of them at once and before it takes a
+      file's lock, and plans again after a wait.
 - [ ] A new job: is it in every manifest of `core/repair_jobs/__init__.py`
       (data basis, effects, lock scope), with the effects it really has?
 - [ ] Is the projection optional, scoped, lock-aware and retryable?

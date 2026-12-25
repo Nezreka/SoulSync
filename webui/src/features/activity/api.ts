@@ -85,6 +85,11 @@ export function getActivity(withHistory: boolean, system = false, signal?: Abort
   return request<ActivityPayload>(`/api/jobs${query}`, { signal });
 }
 
+/** a failed library upgrade goes on from where it stopped (admins) */
+export function retryLibraryUpgrade() {
+  return request<{ success: boolean }>('/api/library/v2/import', { method: 'POST' });
+}
+
 export function controlJob(job: Pick<ActivityJob, 'source' | 'id'>, action: JobAction) {
   const path = `/api/jobs/${encodeURIComponent(job.source)}/${encodeURIComponent(job.id)}/${action}`;
   return request<{ success: boolean; job: ActivityJob }>(path, { method: 'POST' });

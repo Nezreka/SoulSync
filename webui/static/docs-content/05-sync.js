@@ -200,6 +200,7 @@ Import track lists from **CSV, TSV, M3U/M3U8, or plain text files**, or your pla
             body: `
 Every playlist you import is **mirrored**. The Mirrored tab is where playlists are managed: source-branded cards, live identification status, and download progress. A freshly imported playlist opens here, already identifying itself in the background.
 
+- Before a playlist comes in, its preview plays any of its songs: your own file when you have it, otherwise the way a search result plays
 - Re-parsing the same playlist URL updates the existing mirror — no duplicates
 - Cards show live state: Discovering, Discovered, Downloading, Downloaded
 - Download progress survives page refresh
@@ -213,7 +214,9 @@ Open a playlist and the line under its title says where its tracks are: **in lib
 
 - Tracks nothing has checked against your library yet show **not checked yet**. Opening the playlist checks them right then (they read **being checked…** meanwhile), so you don't have to sync first
 - A track marked **not downloaded** by that check is looked at again on a later open, so a song you downloaded since shows up as **in library** without a sync
-- **In library** is SoulSync's answer, your server playlist is your server's. After a sync SoulSync reads the server playlist back, and when they differ a second line says so: **not on the Jellyfin playlist** (your server doesn't know that file under the id SoulSync has yet: scan the library on the server, then in SoulSync, then press **Sync again**) and **share a file with another track** (two tracks matched the same file, and a server playlist holds a file once). Click either to see those tracks. A track your server hasn't scanned yet is never sent to it, and in **Find & Add** it shows as **Not on server yet** until it has been scanned
+- **In library** is SoulSync's answer, your server playlist is your server's. After a sync SoulSync reads the server playlist back, and when they differ a second line says so: **not on the Jellyfin playlist** (your server doesn't have that file yet: scan the library on the server, on Plex update the library in SoulSync too, then press **Sync again**) and **share a file with another track** (two tracks matched the same file, and a server playlist holds a file once). Click either to see those tracks. A track your server hasn't scanned yet is never sent to it, and in **Find & Add** it shows as **Not on server yet** until it has been scanned
+- **The same recording under another name counts.** A playlist says "Sandstorm (Radio Edit)", your library says "Sandstorm": when both are as long as each other, give or take three seconds, it's one song, for the sync, the wishlist and the player. Live versions, remixes, instrumentals and extended mixes stay songs of their own
+- **A renamed file keeps its place on a Jellyfin playlist.** Jellyfin gives a file a new id when it is renamed or moved, by Organize too. So right before a playlist is written, SoulSync asks Jellyfin which ids it doesn't know any more, looks for those files there and sends the new ids. Songs the last library update hasn't reached yet are looked up the same way, on Navidrome too
 - **Sync & download** is the one button for the whole job: refresh from the source, identify, push to your server and download what's missing
 
 ## Identification
@@ -237,6 +240,8 @@ On Plex, an admin also gets **Tag in Plex**: it adds a mood (the playlist's name
 - **Adopt into My Playlists**: a playlist made on the server instead of in SoulSync offers to be adopted. It becomes one of your playlists under the same name, each track stays paired with the server track it came from (so a sync never drops one it can't match), and syncing it updates that same server playlist
 - Smart playlists, and any playlist the server won't let you edit, are never offered for adoption. The server builds those, so they stay as they are
 - On Jellyfin, a playlist SoulSync makes is private to the account it syncs as. To share one with everyone, open it in Jellyfin and turn on public there: later syncs update it in place and leave that alone. Playlists older versions made are public; change them the same way if you want them private
+- Jellyfin 10.9 and 10.10 let no app take songs off a playlist. There SoulSync makes the playlist again whenever songs leave it or move: same name, cover, description and favorite, seen by the same people, and it stays the same playlist to Jellyfin and to SoulSync. Only who else may **edit** it has to be set again in Jellyfin. From 10.11 on (and on 10.8) nothing has to be made again
+- Jellyfin shows every \`.m3u\` and \`.pls\` file in a music folder as a playlist, the ones SoulSync exports too. SoulSync never writes to one of those: a sync with the same name gets a playlist of its own beside it
 
 ## Shared playlists
 
@@ -256,9 +261,47 @@ One of **My Playlists** can be shared with other profiles on this server. Open i
 
 A switch in any playlist's **Settings** (yours or mirrored). Songs you play from that playlist in SoulSync's player stay out of your listening history, so they never reach your stats, Daily Mixes, recommendations, blends or Last.fm and ListenBrainz scrobbles. Good for a sleep playlist or the kids' songs. It works like a **Private session**, only for the one playlist, and it counts for everyone the playlist is shared with. Plays from a music app or the phone and TV app still count, because those don't say which playlist they came from
 
+## Several songs at once
+
+**Select** in an open playlist (on the Playlists page and in the player) puts a tick box on every song. Hold **Shift** to tick everything in between. Then play them, queue them, or, on a playlist you can edit, remove them, move them to the top or the end, or copy or move them to another playlist. A song that's already on the other playlist is pointed out before it goes in twice.
+
+Every change says what it did with an **Undo** beside it, and one press puts all of it back, order included. If the playlist was changed by someone else in the meantime, it says so instead of overwriting that.
+
+## A better copy of a song
+
+**Get another copy** on a song's row (admins) is for a bad file or the wrong version. **Find one for me** looks the way any download does and never takes a file this song came from before. **Choose the file** shows everything that's out there, with the one you had marked. The new file takes the old one's place, so the song keeps its spot in every playlist, and the old file goes to the deleted files. When nothing turns up you still have the file you had.
+
+## Pins and your own order
+
+**Pin** a playlist from its **⋯** menu, on the Playlists page or in the player, and it stays at the top whatever you sort by. **Your order** is a sort of its own: drag the covers where you want them, or move them from the menu on a phone or with a remote. A new playlist comes right after the pinned ones, so it never gets lost at the end. Both are yours alone, also for a playlist you share, and the player follows the same order. **Reset your order** goes back to the usual one and keeps the pins.
+
+## When a playlist is gone at its source
+
+When a service won't hand a playlist over any more, its card says why: **Deleted on YouTube**, **Private on Tidal now**, **Sign in to Spotify again**. Its songs stay. You're told once, and SoulSync looks again after a day, then after 2, 4 and 7 days, instead of failing on every run. When only half of a playlist loads, the refresh is dropped and your songs stay as they were. **Refresh** always looks right away, and a playlist that's back carries on as before. An account that's signed out is one message for all its playlists.
+
+## Deleting a playlist and its files
+
+Deleting a playlist keeps your music. An admin can tick **Also delete the songs it downloaded**, which says how many go, how much space that frees, and how many stay and why. A song only goes when this playlist brought it in and nothing else wants it. It stays when it's in another playlist, liked or rated, also added another way, on a wishlist or downloading, or when SoulSync can't be sure it came from this playlist. What goes lands in the deleted files, where you can get it back.
+
 ## Suggested songs
 
-Open **Add songs** on one of your playlists and, before you search, **Suggested for this playlist** lists songs by its artists and the artists like them (hover the heading to see which ones it went by). Songs you own say **In your library**; the rest are ones SoulSync already found for Discover, so nothing is fetched while you look. A song the playlist already has never shows. Add one with one tap, like any other
+Open **Add songs** on one of your playlists and, before you search, **Suggested for this playlist** lists songs that sound like the ones on it, and songs by its artists and the artists like them. Each says why: **Sounds like Teardrop**, **Similar to Massive Attack**. Songs you own say **In your library**; the rest are ones SoulSync already found for Discover, so nothing is fetched while you look. A song the playlist already has never shows, nor anyone you blocked. Add one with one tap, and ask for more as often as you like
+
+## An order that flows
+
+Sort a playlist **By sound** and its songs come in the order they follow each other best in: sound, key and tempo, with the first one staying first. Nothing is saved until you press **Save as playlist order**. A song the analysis hasn't reached stays behind the one it's behind now
+
+## Smart playlists
+
+A smart playlist is rules over your library, and it keeps itself filled. **New smart playlist** on the Playlists page:
+
+- **Match all or any** of the rules, with one level of groups, so "90s, and (rock or metal), not played this year" can be said
+- **Rules**: genre, artist, album, title, label, year, added, last played, times played, times the artist was played, your rating, in Liked Songs, in or not in a playlist, length, BPM, key, file type, lossless, bitrate, explicit
+- **Sounds like**: up to five songs. Only songs that sound like them get in, the closest first
+- **How many**, and what picks them when more fit: shuffled, most played, date added, your rating and the rest. The most from one artist can be capped
+- The songs show as you write the rules, with how many fit in all
+
+A song that stops fitting leaves, one that fits comes in, and the rest stay where they are. It checks itself every hour and whenever you open your playlists; the **Renew Smart Playlists** automation action does it after anything else, like a library scan. Turn **Keep it up to date** off and it holds still. It syncs, plays, shares its cover and gets deleted like any other playlist. Plays, ratings and likes are your own, and it only ever finds songs your profile may play
 
 ## Keep changes made in your music apps
 
@@ -360,6 +403,27 @@ M3U files reference the actual file paths in your library, so they work with any
 
 > [!NOTE]
 > Albums are skipped — they're already grouped by your media server.
+`
+        },
+        {
+            id: 'sync-lidarr-list',
+            title: 'Lidarr list',
+            lede: 'Let Lidarr follow a playlist and add the artists on it.',
+            body: `
+If you also run Lidarr, it can follow any playlist of yours.
+
+1. Open the playlist, then **⋯ > Lidarr list > Make a link**, and copy the link.
+2. In Lidarr go to **Settings > Import Lists**, add a **Custom List** and paste the link as its **List URL**.
+
+Lidarr reads it every six hours. The list holds the artists of the **songs you don't have**, or of **every song** if you pick that. Lidarr's lists work by artist, so it never gets single songs, and how much of an artist it downloads is set in Lidarr.
+
+New artists are looked up on MusicBrainz one a second, so a long playlist takes a few minutes to fill in. The sheet says how many are on it, how many are still being looked up, which ones MusicBrainz can't place, and when it was last read.
+
+- **New link** swaps the secret in the link: the old one stops working.
+- **Turn off** ends it. Lidarr keeps what it already added.
+
+> [!NOTE]
+> Lidarr has to be able to reach the address in the link, so open SoulSync by its network address (not localhost) when you copy it. If **Clean library level** is on in Lidarr, pick **every song**: with songs you don't have, an artist leaves the list once you have them.
 `
         },
         {

@@ -17,7 +17,7 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -437,8 +437,14 @@ def list_quarantine_entries(
 def get_quarantine_entry_context(quarantine_dir: str, entry_id: str) -> Dict[str, Any]:
     """The sidecar's embedded pipeline ``context`` dict for one entry.
     Returns {} for thin/legacy sidecars, missing entries or read errors."""
-    _, sidecar_path = _resolve_entry_paths(quarantine_dir, entry_id)
-    if not sidecar_path or not os.path.isfile(sidecar_path):
+    # an id is a file name in the folder, never a path (it comes from a url)
+    if not entry_id or os.path.basename(entry_id) != entry_id or entry_id in ('.', '..'):
+        return {}
+    # the sidecar's name is the id. looking the audio file up as well lists
+    # the whole folder, and the usenet monitor asks for every entry in it:
+    # 750 entries were 750 listings of 1,500 names per cycle
+    sidecar_path = os.path.join(quarantine_dir, f"{entry_id}.json")
+    if not os.path.isfile(sidecar_path):
         return {}
     try:
         with open(sidecar_path, encoding="utf-8") as f:
@@ -448,6 +454,46 @@ def get_quarantine_entry_context(quarantine_dir: str, entry_id: str) -> Dict[str
     except Exception as exc:
         logger.debug("quarantine context read failed for %s: %s", entry_id, exc)
         return {}
+
+
+# reduced contexts per folder: {folder: {entry id: ((mtime_ns, size), reduced)}}
+_reduced_contexts: Dict[str, Dict[str, Tuple[Tuple[int, int], Any]]] = {}
+
+
+def list_reduced_contexts(quarantine_dir: str,
+                          reduce: Callable[[Dict[str, Any]], Any]) -> List[Dict[str, Any]]:
+    """``[{"id", "context": reduce(context)}]`` for every quarantined file,
+    newest first like :func:`list_quarantine_entries`.
+
+    For a caller that asks again and again and needs a little of each context:
+    a sidecar is parsed once and again only when its mtime or size changes.
+    Pass the same ``reduce`` for a folder each time; what it returned is kept."""
+    if not quarantine_dir or not os.path.isdir(quarantine_dir):
+        _reduced_contexts.pop(str(quarantine_dir), None)
+        return []
+    kept = _reduced_contexts.get(str(quarantine_dir), {})
+    fresh: Dict[str, Tuple[Tuple[int, int], Any]] = {}
+    entries: List[Dict[str, Any]] = []
+    for name in os.listdir(quarantine_dir):
+        if not name.endswith(_QUARANTINE_SUFFIX):
+            continue
+        entry_id = _entry_id_from_filename(name)
+        try:
+            st = os.stat(os.path.join(quarantine_dir, f"{entry_id}.json"))
+            stamp: Optional[Tuple[int, int]] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            stamp = None
+        hit = kept.get(entry_id)
+        if stamp is not None and hit is not None and hit[0] == stamp:
+            reduced = hit[1]
+        else:
+            reduced = reduce(get_quarantine_entry_context(quarantine_dir, entry_id))
+        if stamp is not None:
+            fresh[entry_id] = (stamp, reduced)
+        entries.append({"id": entry_id, "context": reduced})
+    _reduced_contexts[str(quarantine_dir)] = fresh
+    entries.sort(key=lambda e: e["id"], reverse=True)
+    return entries
 
 
 def _extract_context_thumb(ctx: Dict[str, Any]) -> str:

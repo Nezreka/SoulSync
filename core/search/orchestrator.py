@@ -129,6 +129,11 @@ def _build_db_artists(query: str, deps: SearchDeps) -> list[dict]:
     off-thread repair that wrote the name-resolved link back. One catalogue
     needs none of it.
 
+    The closest names come first, before the list is cut: the name itself, names
+    that start with what was typed, names with a word that does, and only then
+    the rest. By name alone "Low" was cut off behind Barry Manilow and nine more
+    that only contain it, and showed as not in the library.
+
     Two details survive from the two halves it replaces:
 
     - **Accents fold.** Legacy searched ``unidecode_lower(name)``; the lib2
@@ -157,6 +162,11 @@ def _build_db_artists(query: str, deps: SearchDeps) -> list[dict]:
         "  WHERE COALESCE(va.canonical_artist_id, va.id) = a.id"
         f"   AND {visible})" if visible else "")
     out: list[dict] = []
+    typed = normalize_for_comparison(query)
+    # the LIMIT 1 inside the name check keeps it first. from 3.51 (docker has
+    # 3.54) sqlite makes a join of a one-table EXISTS without one, and asks for
+    # every artist what they have in the library before it looks at the name:
+    # 0.8 s per search instead of 0.13
     conn = None
     try:
         conn = deps.database._get_connection()
@@ -169,12 +179,21 @@ def _build_db_artists(query: str, deps: SearchDeps) -> list[dict]:
                        WHERE (member.canonical_artist_id = a.id
                               OR (member.canonical_artist_id IS NULL
                                   AND member.id = a.id))
-                         AND unidecode_lower(member.name) LIKE :needle)
+                         AND unidecode_lower(member.name) LIKE :needle LIMIT 1)
                   AND {library_member_sql('a')}
                   {in_scope}
-                ORDER BY a.name COLLATE NOCASE, a.id
+                ORDER BY (
+                      SELECT MIN(CASE
+                                 WHEN unidecode_lower(member.name) IN (:typed, 'the ' || :typed) THEN 0
+                                 WHEN substr(unidecode_lower(member.name), 1, length(:typed)) = :typed THEN 1
+                                 WHEN instr(unidecode_lower(member.name), ' ' || :typed) > 0 THEN 2
+                                 ELSE 3 END)
+                        FROM lib2_artists member
+                       WHERE member.canonical_artist_id = a.id
+                          OR (member.canonical_artist_id IS NULL AND member.id = a.id)),
+                  a.name COLLATE NOCASE, a.id
                 LIMIT 10""",
-            {"needle": f"%{normalize_for_comparison(query)}%"},
+            {"needle": f"%{typed}%", "typed": typed},
         ).fetchall()
         for row in rows:
             artist_id = int(row['id'])

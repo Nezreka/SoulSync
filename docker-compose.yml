@@ -20,6 +20,9 @@ services:
       # Configure the proxy for the same path; see docs/REVERSE_PROXY_SUBPATH.md.
       # After changing this setting, recreate the container to apply it.
       # - SOULSYNC_URL_BASE=/soulsync
+      # Optional: music and nothing else. Movies & TV, audiobooks, podcasts and
+      # games are off for everyone, and none of their background jobs start.
+      # - SOULSYNC_MUSIC_ONLY=1
       # Optional: Configure through environment variables
       - SOULSYNC_CONFIG_PATH=/app/config/config.json
       # Set timezone (change to your timezone)
@@ -35,6 +38,7 @@ services:
       - "8889:8889"   # Tidal OAuth callback   — keep in sync with SOULSYNC_TIDAL_CALLBACK_PORT above
       - "8443:8443"   # SoulSync Player app (remote streaming). forward this port, or turn on automatic remote access in Settings > Devices
       #   publishing it on another host port ("28443:8443")? set SOULSYNC_CONNECT_PUBLISHED_PORT=28443 below
+      # - "50000-50019:50000-50019/udp"   # Games streaming: uncomment, then set Settings > Connections > Games > Stream UDP ports to 50000-50019
     volumes:
       # Persistent data volumes
       - ./config:/app/config

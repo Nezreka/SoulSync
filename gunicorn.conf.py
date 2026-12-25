@@ -24,3 +24,16 @@ errorlog = "-"
 access_log_format = '%(h)s - - "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"'
 loglevel = "info"
 logger_class = "utils.gunicorn_logger.FilteredGunicornLogger"
+
+
+def post_worker_init(worker):
+    """A stop (docker stop, an update, Ctrl+C) gives a worker graceful_timeout,
+    and the websockets of the pages left open use all of it: then it's killed,
+    before its own cleanup runs. The games being played keep their place the
+    moment the stop comes."""
+    import signal
+
+    from core import restart_games
+
+    for stop in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT):
+        restart_games.keep_on(stop)

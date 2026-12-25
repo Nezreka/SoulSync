@@ -3,6 +3,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import { apiClient } from '@/app/api-client';
+import { asArranged, pinsFirst } from '@/features/playlists/own-order';
 
 import type { RailCard } from '../-lib/rails';
 import type { LibAlbum, LibArtist, LibSong, Pagination } from '../-player.types';
@@ -35,7 +36,9 @@ import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
 import { TrackList } from '../-ui/music/track-list';
 import { NotPartOfProfile } from '../-ui/not-part';
+import { notify } from '../-ui/notice';
 import { StyledRow, usePageRows } from '../-ui/page-rows';
+import { playShuffle } from '../-ui/playback/play-shuffle';
 import { getEngine, playItems } from '../-ui/playback/use-player';
 import { useSections } from '../-ui/sections';
 
@@ -110,7 +113,9 @@ function MoreButton({
 function MusicBrowse() {
   const sections = useSections();
   const [view, setView] = useViewMode('music');
-  const { tab = 'foryou' } = Route.useSearch();
+  const { tab: picked = 'foryou' } = Route.useSearch();
+  // a friend shares music, not playlists
+  const tab = sections.visiting && picked === 'playlists' ? 'foryou' : picked;
   const navigate = useNavigate({ from: '/player/music/' });
   const [albumSort, setAlbumSort] = useState<'added' | 'title' | 'year'>('added');
 
@@ -123,11 +128,11 @@ function MusicBrowse() {
   const songs = usePaged<LibSong>('songs', 'title', needSongs);
   const discover = useQuery({
     ...discoverPlaylistsQuery(),
-    enabled: sections.music && (tab === 'foryou' || tab === 'playlists'),
+    enabled: sections.music && !sections.visiting && (tab === 'foryou' || tab === 'playlists'),
   });
   const musicStations = useQuery({
     ...musicChannelsQuery(),
-    enabled: sections.music && tab === 'foryou',
+    enabled: sections.music && !sections.visiting && tab === 'foryou',
   });
   // the newest albums off the added index: the album list sorted by added
   // counts the whole catalogue first (5s+ on a big library), so the row came
@@ -138,7 +143,7 @@ function MusicBrowse() {
   });
   const playlists = useQuery({
     ...playlistsQuery(),
-    enabled: sections.music && (tab === 'foryou' || tab === 'playlists'),
+    enabled: sections.music && !sections.visiting && (tab === 'foryou' || tab === 'playlists'),
   });
 
   const { rows, editor, customize } = usePageRows({
@@ -153,7 +158,7 @@ function MusicBrowse() {
   );
   const listening = useQuery({
     ...musicListeningQuery(),
-    enabled: sections.music && tab === 'foryou' && listensOn,
+    enabled: sections.music && !sections.visiting && tab === 'foryou' && listensOn,
   });
   // a different handful of artists each day, from the ones loaded
   const dailyArtists = useMemo(
@@ -186,12 +191,19 @@ function MusicBrowse() {
     tab === 'artists' ? artists : tab === 'albums' ? albums : tab === 'songs' ? songs : null;
   const count = current?.data?.total ?? 0;
 
-  const playLibraryShuffle = () => {
-    const pool = songs.data?.items ?? [];
-    if (!pool.length) return;
-    const queue = songItems(pool);
-    playItems(queue, Math.floor(Math.random() * queue.length));
-    getEngine().toggleShuffle();
+  const playLibraryShuffle = async () => {
+    // a friend's server doesn't offer the draw: theirs is the songs loaded here
+    if (sections.visiting) {
+      const queue = songItems(songs.data?.items ?? []);
+      playItems(queue, Math.floor(Math.random() * queue.length));
+      if (queue.length) getEngine().toggleShuffle();
+      return;
+    }
+    try {
+      await playShuffle();
+    } catch {
+      notify("Couldn't shuffle your library. Try again.", 'error');
+    }
   };
 
   const playStation = (station: {
@@ -215,7 +227,11 @@ function MusicBrowse() {
   };
 
   const discoverList = (discover.data ?? []).flatMap((sec) => sec.playlists);
-  const allPlaylists = [...(playlists.data?.yours ?? []), ...(playlists.data?.mirrored ?? [])];
+  // each list in your order, the pinned ones of both in front
+  const allPlaylists = pinsFirst([
+    ...asArranged(playlists.data?.yours ?? []),
+    ...asArranged(playlists.data?.mirrored ?? []),
+  ]);
 
   // every row of For you, by its layout id (core/player/page_layout.py)
   const albumCard = (
@@ -304,7 +320,7 @@ function MusicBrowse() {
         });
       else if (r.id === 'artists')
         row(
-          'Artists in your library',
+          sections.visiting ? 'Artists' : 'Artists in your library',
           dailyArtists.slice(0, 20).map((a) => ({
             key: `ar${a.id}`,
             title: a.name,
@@ -326,7 +342,7 @@ function MusicBrowse() {
                 type="button"
                 className={m.mixCard}
                 data-tone="accent"
-                onClick={playLibraryShuffle}
+                onClick={() => void playLibraryShuffle()}
                 data-nav
               >
                 <div className={m.mixCover}>
@@ -350,7 +366,9 @@ function MusicBrowse() {
                 <div className={m.mixSub}>
                   {songs.data?.total
                     ? `${songs.data.total.toLocaleString()} songs · all vibes`
-                    : 'Shuffle your whole library'}
+                    : sections.visiting
+                      ? 'Shuffle their music'
+                      : 'Shuffle your whole library'}
                 </div>
               </button>
               {(musicStations.data ?? []).slice(0, 12).map((st) => {
@@ -451,17 +469,17 @@ function MusicBrowse() {
   return (
     <>
       <PageTitle>Music</PageTitle>
-      {tab === 'foryou' && sections.music ? <ContinueElsewhere /> : null}
+      {tab === 'foryou' && sections.music && !sections.visiting ? <ContinueElsewhere /> : null}
       <div className={s.toolbar}>
         <Tabs
           label="Browse music"
           value={tab}
           options={[
-            { value: 'foryou', label: 'For you' },
+            { value: 'foryou', label: sections.visiting ? 'Music' : 'For you' },
             { value: 'artists', label: 'Artists' },
             { value: 'albums', label: 'Albums' },
             { value: 'songs', label: 'Songs' },
-            { value: 'playlists', label: 'Playlists' },
+            ...(sections.visiting ? [] : [{ value: 'playlists' as const, label: 'Playlists' }]),
           ]}
           onChange={(next) => void navigate({ search: { tab: next }, replace: true })}
         />
@@ -533,7 +551,11 @@ function MusicBrowse() {
           <>
             <div className={s.heroActions} style={{ marginTop: 8 }}>
               <PlayButton label="Play all" onPlay={() => playItems(songItems(songs.data!.items))} />
-              <PlayButton label="Shuffle" primary={false} onPlay={playLibraryShuffle} />
+              <PlayButton
+                label="Shuffle"
+                primary={false}
+                onPlay={() => void playLibraryShuffle()}
+              />
             </div>
             <div className={m.albumTrackCard}>
               <TrackList

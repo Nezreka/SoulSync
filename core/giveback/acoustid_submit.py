@@ -53,9 +53,10 @@ def fingerprint(path: str) -> Optional[Tuple[float, str]]:
     except Exception as e:  # noqa: BLE001 - let chromaprint decide
         logger.debug("channel check failed for %s: %s", path, e)
     try:
-        import core.acoustid_client  # noqa: F401 - finds or fetches fpcalc
         import acoustid
-        seconds, fp = acoustid.fingerprint_file(path)
+
+        from core.acoustid_client import out_of_process  # finds or fetches fpcalc
+        seconds, fp = acoustid.fingerprint_file(path, force_fpcalc=out_of_process())
     except Exception as e:  # noqa: BLE001
         logger.debug("fingerprint failed for %s: %s", path, e)
         return None

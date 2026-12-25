@@ -24,7 +24,7 @@ def _bp_track(n, title, isrc='DEA312600932'):
     return {
         'id': f'beatport_{n}', 'beatport_id': n, 'title': title, 'mix_name': 'Extended Mix',
         'artist': 'Talla 2XLC', 'artists': [{'name': 'Talla 2XLC'}], 'release_name': f'{title} EP',
-        'duration_ms': 300000, 'release_image': 'http://img', 'isrc': isrc,
+        'duration_ms': 300000, 'release_image': f'http://img/{n}', 'isrc': isrc,
     }
 
 
@@ -41,7 +41,8 @@ def test_adapter_shape():
     assert detail.meta.name == 'Trance (Main Floor) Hype Top 10'
     row = to_mirror_track_dict(detail.tracks[0])
     assert row == {'track_name': 'Sturm (Extended Mix)', 'artist_name': 'Talla 2XLC',
-                   'album_name': 'Sturm EP', 'duration_ms': 300000, 'source_track_id': 'beatport_1'}
+                   'album_name': 'Sturm EP', 'duration_ms': 300000, 'source_track_id': 'beatport_1',
+                   'image_url': 'http://img/1'}
     # no extra_data: a surviving row keeps the identification it has
     assert 'extra_data' not in row
 
@@ -105,6 +106,7 @@ def test_refresh_follows_the_chart_and_keeps_identification(tmp_path):
     assert fetched == [REF]
     rows = db.get_mirrored_playlist_tracks(pid)
     assert [r['source_track_id'] for r in rows] == ['beatport_1', 'beatport_3']
+    assert [r['image_url'] for r in rows] == ['http://img/1', 'http://img/3']
     kept = json.loads(rows[0]['extra_data'])
     assert kept['discovered'] is True and kept['matched_data']['id'] == '3317'
     assert not rows[1]['extra_data']

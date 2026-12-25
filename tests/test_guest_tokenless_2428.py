@@ -77,6 +77,20 @@ def test_setup_finished_reads_the_flag_or_an_old_install(monkeypatch):
     assert web_server._setup_finished() is True
 
 
+def test_a_brand_new_install_is_not_set_up_yet(monkeypatch, tmp_path):
+    """with the real settings of an install that has no config.json: they came
+    with a download source, which read as a finished setup, so nobody who
+    installed it with python was ever shown the guide"""
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "music_library.db"))
+    monkeypatch.setenv("SOULSYNC_CONFIG_PATH", str(tmp_path / "config.json"))
+    from core.settings import ConfigManager
+    cfg = ConfigManager(str(tmp_path / "config.json"))
+    monkeypatch.setattr(web_server, "config_manager", cfg)
+    assert web_server._setup_finished() is False
+    cfg.set("setup.completed", True)
+    assert web_server._setup_finished() is True
+
+
 # ── #2598: the wizard's later saves ──────────────────────────────────────────
 
 class _Config:

@@ -206,21 +206,22 @@ def describe(item_type: str, item_id: str, meta: Optional[Dict[str, Any]] = None
         elif item_type in ("album", "track"):
             with _mdb()._get_connection() as conn:
                 if item_type == "album":
-                    r = conn.execute("SELECT al.title, ar.name, al.image_url FROM lib2_albums al "
+                    r = conn.execute("SELECT al.title, ar.name FROM lib2_albums al "
                                      "LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE al.id = ?",
                                      (int(item_id),)).fetchone()
                     if r:
-                        out.update(title=r[0], subtitle=r[1], artwork=social._artwork(r[2]),
+                        out.update(title=r[0], subtitle=r[1],
+                                   artwork=f"/api/library/v2/artwork/album/{int(item_id)}?size=thumb",
                                    href=f"/player/music/album/{int(item_id)}")
                 else:
-                    r = conn.execute("SELECT t.title, al.title, ar.name, al.image_url, al.id FROM lib2_tracks t "
+                    r = conn.execute("SELECT t.title, al.title, ar.name, al.id FROM lib2_tracks t "
                                      "JOIN lib2_albums al ON al.id = t.album_id "
                                      "LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE t.id = ?",
                                      (int(item_id),)).fetchone()
                     if r:
                         out.update(title=r[0], subtitle=" · ".join(x for x in (r[2], r[1]) if x) or None,
-                                   artwork=social._artwork(r[3]),
-                                   href=f"/player/music/album/{int(r[4])}?track={int(item_id)}")
+                                   artwork=f"/api/library/v2/artwork/album/{int(r[3])}?size=thumb",
+                                   href=f"/player/music/album/{int(r[3])}?track={int(item_id)}")
     except Exception as e:  # noqa: BLE001 - the name only dresses the row
         logger.debug("reviews: couldn't name %s %s: %s", item_type, item_id, e)
     for k, v in (meta or {}).items():

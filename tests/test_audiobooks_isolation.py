@@ -169,7 +169,13 @@ def test_the_catalogue_client_spends_no_shared_search_slot(relative_path):
 def test_release_search_goes_through_the_shared_prowlarr_client():
     # Not its own HTTP client: the shared one is what carries the throttle, and
     # an audiobook wishlist drain must not be able to out-shout a music one.
-    assert "core.prowlarr_client" in _imports("core/audiobook_release_search.py")
+    # it goes through IndexerClient (Prowlarr plus Jackett, #2860), which is
+    # the shared Prowlarr client underneath
+    assert "core.indexer_client" in _imports("core/audiobook_release_search.py")
+    assert "core.prowlarr_client" in _imports("core/indexer_client.py")
+    from core.indexer_client import IndexerClient
+    from core.prowlarr_client import ProwlarrClient
+    assert issubclass(IndexerClient, ProwlarrClient)
 
 
 def test_grabs_go_through_the_shared_download_clients():

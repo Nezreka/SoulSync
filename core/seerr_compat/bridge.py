@@ -137,6 +137,21 @@ class SeerrLinks:
             (ADDED, EXISTS, "-%d days" % int(days), "-%d seconds" % int(every_s), int(limit)),
             fetch=True)
 
+    def others(self, link: dict) -> List[dict]:
+        """other seerr requests still asking for the same title and profile"""
+        return self._run(
+            "SELECT * FROM seerr_request_links WHERE kind=? AND tmdb_id=? AND seerr_request_id != ? "
+            "AND profile_id IS ? AND outcome IN (?, ?, ?)",
+            (link["kind"], int(link["tmdb_id"]), int(link["seerr_request_id"]), link.get("profile_id"),
+             ADDED, WAITING, EXISTS), fetch=True)
+
+    def stranded(self, limit: int = 20) -> List[dict]:
+        """links taken for "already on its way" that seerr was never answered for"""
+        return self._run(
+            "SELECT * FROM seerr_request_links WHERE outcome=? AND pushed_decision IS NULL "
+            "AND pushed_media IS NULL AND COALESCE(seerr_status, ?)=? ORDER BY seerr_request_id LIMIT ?",
+            (EXISTS, SEERR_PENDING, SEERR_PENDING, int(limit)), fetch=True)
+
     def open_links(self, limit: int = 500) -> List[dict]:
         """links that may still have something to tell seerr."""
         return self._run(
@@ -344,7 +359,7 @@ class SeerrBridge:
         try:
             created = self.svc.create_request(acting, req_body)
         except SeerrError as e:
-            return self._refused(srid, e, seerr_status, remote, kind, tmdb_id)
+            return self._refused(srid, e, _int(acting), kind, tmdb_id)
         except Exception:
             self.links.forget(srid)       # nothing was filed: a resend may try again
             raise
@@ -377,11 +392,29 @@ class SeerrBridge:
         real = {_int(s.get("season_number"), 0) for s in detail.get("seasons") or []} - {0, None}
         return bool(real) and real <= set(seasons)
 
-    def _refused(self, srid, err: SeerrError, seerr_status, remote, kind, tmdb_id):
+    def _waiting_request(self, kind, tmdb_id, pid) -> Optional[int]:
+        """the profile's own request for the title, still waiting for an admin"""
+        if pid is None:
+            return None
+        for r in self.svc._db().list_video_requests(profile_id=int(pid), status="pending"):
+            if r.get("kind") == kind and _int(r.get("tmdb_id")) == int(tmdb_id):
+                return _int(r.get("id"))
+        return None
+
+    def _refused(self, srid, err: SeerrError, pid, kind, tmdb_id):
         from core.seerr_compat.service import NOT_LINKED, TURNED_OFF
         if err.status == 409:
-            # already here or already on its way: seerr hears when it lands
-            self.links.update(srid, outcome=EXISTS)
+            rid = self._waiting_request(kind, tmdb_id, pid)
+            if rid:
+                # the same title is waiting on the Requests page already: this
+                # one waits for the same answer
+                self.links.update(srid, outcome=WAITING, soulsync_request_id=rid, profile_id=pid)
+                return {"message": str(err), "outcome": WAITING, "seerrRequestId": srid}, 200
+            # already here or already on its way: approved, because it's being
+            # got, and seerr hears when it lands. left pending it sat in seerr
+            # with nothing on soulsync's side to answer (#2922)
+            self.links.update(srid, outcome=EXISTS, profile_id=pid)
+            self._push_decision(srid, True)
             self.sync([srid])
             return {"message": str(err), "outcome": EXISTS, "seerrRequestId": srid}, 200
         if err.status == 403 and str(err) not in (NOT_LINKED, TURNED_OFF):
@@ -397,7 +430,8 @@ class SeerrBridge:
     def _declined_in_seerr(self, srid):
         """seerr declined a request. our own decline comes back here too and
         is ignored; one an admin made in seerr withdraws the soulsync request
-        still waiting for it."""
+        still waiting for it, or takes what the request put on the wishlist
+        off again while nothing has started (#2922)."""
         link = self.links.get(srid) if srid is not None else None
         if not link:
             return {"message": "Ignored.", "ignored": DECLINED}
@@ -407,10 +441,35 @@ class SeerrBridge:
         if rid and link.get("outcome") == WAITING:
             db = self.svc._db()
             row = db.get_video_request(rid)
-            if row and row.get("status") == "pending":
+            if row and row.get("status") == "pending" and not self.links.others(link):
                 db.delete_video_request(rid)
+        elif link.get("outcome") == ADDED:
+            self._take_back(link)
         self.links.update(srid, outcome=GONE, seerr_status=SEERR_DECLINED)
         return {"message": "Declined in Seerr.", "outcome": GONE}
+
+    def _take_back(self, link: dict) -> int:
+        """the wishlist rows this seerr request made come off. only its own:
+        the asker's, added since it came in and still just wanted. another
+        profile's wish, one that was there before, a download under way and a
+        title another seerr request still asks for all stay"""
+        pid = _int(link.get("profile_id"))
+        if pid is None or self.links.others(link):
+            return 0
+        try:
+            seasons = json.loads(link.get("seasons") or "null")
+        except (TypeError, ValueError):
+            seasons = None
+        try:
+            gone = self.svc._db().take_back_wishes(link["kind"], int(link["tmdb_id"]), pid,
+                                                   since=link["created_at"], seasons=seasons)
+        except Exception:  # noqa: BLE001 - the decline is still written down
+            logger.exception("seerr bridge: wishlist of request %s not taken back", link["seerr_request_id"])
+            return 0
+        if gone:
+            logger.info("seerr bridge: request %s was declined in seerr, %d wishlist row(s) taken off",
+                        link["seerr_request_id"], gone)
+        return gone
 
     # ---- out: what soulsync tells seerr ------------------------------------------------
 
@@ -434,6 +493,48 @@ class SeerrBridge:
             return False
         self.links.update(srid, seerr_status=SEERR_APPROVED if approve else SEERR_DECLINED)
         return True
+
+    def _on_its_way(self, link: dict) -> bool:
+        """here, or on somebody's wishlist or downloading"""
+        from core.video import title_status as ts
+        svc, kind, tmdb = self.svc, link["kind"], int(link["tmdb_id"])
+        got = ts.batch(svc._db(), svc.store, kind, [tmdb], server=svc._server(),
+                       today=svc._today()).get(tmdb) or {}
+        return bool(got.get("owned")) or ts.blocks_request(kind, got.get("status"), got.get("state"))
+
+    def refile_stranded(self) -> int:
+        """a request seerr still has pending that soulsync took for "already on
+        its way", and whose title isn't any more: nothing here would ever
+        answer it (#2922). it's filed again as if it just came in"""
+        remote, again = self.remote(), 0
+        if remote is None:
+            return 0
+        for link in self.links.stranded():
+            srid = int(link["seerr_request_id"])
+            try:
+                if self._on_its_way(link):
+                    continue
+                full = from_remote(remote.get_request(srid))
+            except SeerrRemoteError as e:
+                if getattr(e, "status", None) == 404:
+                    self.links.update(srid, outcome=GONE)
+                    continue
+                break
+            if full.get("status") != SEERR_PENDING:
+                self.links.update(srid, seerr_status=full.get("status"))
+                continue
+            self.links.forget(srid)
+            try:
+                self.handle({"notification_type": "MEDIA_PENDING", "request": {"request_id": srid},
+                             "media": {"media_type": full.get("media_type"), "tmdbId": link["tmdb_id"]}})
+                again += 1
+                logger.info("seerr bridge: request %s had nothing behind it here, filed again", srid)
+            except Exception as e:  # noqa: BLE001 - one request never stops the rest
+                logger.warning("seerr bridge: request %s could not be filed again: %s", srid, e)
+                # remembered as before, so the next round tries again
+                self.links.claim(srid, link["kind"], int(link["tmdb_id"]), link.get("notification_type"))
+                self.links.update(srid, **{k: link.get(k) for k in _FIELDS if link.get(k) is not None})
+        return again
 
     def _media_state(self, link: dict) -> Optional[str]:
         """available | partial | None for what the library has of the request."""
@@ -462,8 +563,11 @@ class SeerrBridge:
 
     def _sync_one(self, link: dict, remote: SeerrRemote) -> None:
         srid = int(link["seerr_request_id"])
-        if link["outcome"] == ADDED and not link.get("pushed_decision"):
-            self._push_decision(srid, True)       # a push that failed before
+        if link["outcome"] in (ADDED, EXISTS) and not link.get("pushed_decision"):
+            # a push that failed before, or one from before "already on its
+            # way" was an approval (#2922)
+            if link["outcome"] == ADDED or self._on_its_way(link):
+                self._push_decision(srid, True)
         if link["outcome"] == WAITING:
             rid = _int(link.get("soulsync_request_id"))
             row = self.svc._db().get_video_request(rid) if rid else None

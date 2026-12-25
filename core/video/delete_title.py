@@ -116,7 +116,7 @@ def _default_cancel(db, dl: Dict[str, Any]) -> None:
     a client job is removed with its unfinished files, a soulseek transfer is
     cancelled, and the row is marked cancelled (never failed -- a failed row
     puts itself back on the wishlist)."""
-    if dl.get("source") in ("torrent", "usenet"):
+    if dl.get("source") in ("torrent", "usenet", "friend"):
         from core.video.client_grab import remove as remove_client_job
         remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
                           client_id=dl.get("client_id"))

@@ -495,6 +495,7 @@ export function acoustidStatusWords(
 
 function AcoustidCard({ store }: { store: SettingsStore }) {
   const enabled = useChecked(store, 'acoustid', 'enabled');
+  const approveUnknown = useChecked(store, 'acoustid', 'approve_unknown');
   const key = useText(store, 'acoustid', 'api_key');
   const userKey = useText(store, 'acoustid', 'user_key');
   const { account, setAccount, refresh } = useAcoustidAccount();
@@ -666,6 +667,14 @@ function AcoustidCard({ store }: { store: SettingsStore }) {
         more="Turning it off only stops the check on new downloads: the AcoustID Scanner in Tools still scans when you run it yourself. Clear the quarantine folder from System, Maintenance."
       >
         <Switch id="acoustid-enabled" {...enabled} />
+      </Row>
+      <Row
+        label="Approve songs AcoustID doesn't know"
+        htmlFor="acoustid-approve-unknown"
+        help="Only when the MusicBrainz ID in the file's tags is the song's and the length is within 3 seconds. Otherwise the file waits in Review, as it does now."
+        more="New and small releases often have no entry there. This never approves a mismatch or an unclear answer. The ID and the length don't prove what it sounds like, so a cover or a live take of the same length would get in too. These songs show as Matched by ID, and the AcoustID Scanner keeps checking them. A quality profile that only allows AcoustID-verified tracks still quarantines them."
+      >
+        <Switch id="acoustid-approve-unknown" {...approveUnknown} />
       </Row>
     </ServiceCard>
   );

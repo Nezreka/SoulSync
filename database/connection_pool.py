@@ -36,9 +36,14 @@ around one, so the callers' existing code (``conn.close()``, ``with conn:``,
   here (an ATTACHed database, another PRAGMA) would outlive the call; nothing in
   the code base does. create_function re-registers the same function, so it is
   harmless.
+- One thing can't be undone: the last inserted id. After an INSERT that inserted
+  nothing (OR IGNORE, ON CONFLICT), ``cursor.lastrowid`` is 0 on a new connection
+  and somebody else's row on a reused one. Look at ``rowcount`` first, or read the
+  id back by its key.
 - The pool is small and shared by all threads (MAX_IDLE per file, MAX_IDLE_TOTAL
   across files, least recently used file evicted first), so it costs a few open
-  file descriptors and under 4 MB however many threads the server runs. Pooled
+  file descriptors and some memory however many threads the server runs: up to
+  6 MB for a video connection, under 1 MB for a games or image index one. Pooled
   connections are opened with check_same_thread=False because they move between
   threads; each is used by one thread at a time, which is what SQLite's serialized
   mode (``sqlite3.threadsafety == 3``) requires.
@@ -62,11 +67,17 @@ try:
 except ValueError:
     MAX_IDLE = 8
 # across every file: a process that opens many databases (the test suite makes
-# hundreds of temp ones) must not keep 8 idle connections to each of them
+# hundreds of temp ones) must not keep 8 idle connections to each of them. room
+# for the four the app keeps open: music, video, games and the image index. with
+# 16 they pushed each other's out, and music reopened three times as often
 try:
-    MAX_IDLE_TOTAL = max(1, int(os.environ.get("SOULSYNC_DB_POOL_MAX_TOTAL", "16")))
+    MAX_IDLE_TOTAL = max(1, int(os.environ.get("SOULSYNC_DB_POOL_MAX_TOTAL", "32")))
 except ValueError:
-    MAX_IDLE_TOTAL = 16
+    MAX_IDLE_TOTAL = 32
+
+# a wal that grew in a busy moment is cut back to this once it has been folded in.
+# kept connections need it: the file only goes away when the last one closes
+WAL_LIMIT_BYTES = 64 * 1024 * 1024
 
 _lock = threading.Lock()
 # least recently returned file first, so the cap evicts the one nobody is using
@@ -76,6 +87,10 @@ _idle: "OrderedDict[str, List[_Slot]]" = OrderedDict()
 # next one: insert_or_update_media_track drops busy_timeout to 10s, the planner
 # stats refresh sets analysis_limit
 _RESET_PRAGMAS = ("busy_timeout", "analysis_limit")
+# what a connection was left with: temp objects, foreign keys, then _RESET_PRAGMAS
+_STATE_SQL = (
+    "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view', 'trigger')), "
+    + ", ".join(f"(SELECT * FROM pragma_{name})" for name in ("foreign_keys", *_RESET_PRAGMAS)))
 
 # every proxy handed out and not yet given back, so the lock watchdog can name
 # the thread sitting on an open write transaction instead of dumping every stack
@@ -130,6 +145,21 @@ def _poolable_path(path: Any) -> Optional[str]:
     if not p or p == ":memory:" or p.startswith("file:") or p.startswith(":"):
         return None
     return p
+
+
+def use_wal(conn: sqlite3.Connection) -> None:
+    """wal mode, and commits that don't wait for the disk.
+
+    The mode is in the file: setting it takes a lock, reading it doesn't.
+    ``synchronous`` isn't, every new connection starts at FULL. NORMAL is safe
+    with wal only: a power cut can cost the last seconds, never the file. A
+    share that can't do wal keeps FULL."""
+    mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+    if mode != "wal":
+        mode = str(conn.execute("PRAGMA journal_mode = WAL").fetchone()[0]).lower()
+    if mode == "wal":
+        conn.execute("PRAGMA synchronous = NORMAL")
+        conn.execute(f"PRAGMA journal_size_limit = {WAL_LIMIT_BYTES}")
 
 
 def _close_quietly(raw: sqlite3.Connection) -> None:
@@ -427,28 +457,33 @@ def _return_slot(slot: "_Slot", path: str) -> None:
         raw.set_authorizer(None)
         raw.set_progress_handler(None, 0)
         raw.set_trace_callback(None)
-        # TEMP tables, views and triggers live as long as their connection; callers
-        # such as MusicDatabase._temp_key_set rely on them going away with it
-        temp = raw.execute(
-            "SELECT type, name FROM sqlite_temp_master WHERE type IN ('table', 'view', 'trigger')"
-        ).fetchall()
-        for kind, name in temp:
-            if kind == "trigger":
-                raw.execute('DROP TRIGGER IF EXISTS temp."%s"' % name.replace('"', '""'))
-        for kind, name in temp:
-            if kind != "trigger":
-                raw.execute('DROP %s IF EXISTS temp."%s"' % (kind.upper(), name.replace('"', '""')))
         if raw.isolation_level != slot.isolation_level:
             raise sqlite3.ProgrammingError("isolation_level changed")
         if raw.row_factory is not slot.row_factory:
             raw.row_factory = slot.row_factory
         if raw.text_factory is not slot.text_factory:
             raw.text_factory = slot.text_factory
-        if raw.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+        # TEMP tables, views and triggers live as long as their connection; callers
+        # such as MusicDatabase._temp_key_set rely on them going away with it
+        #
+        # everything there is to undo, asked in one statement: with other threads
+        # busy each statement waits its turn again, and a page that opens the
+        # database once per profile spent most of 40 s in these checks (#2816)
+        state = raw.execute(_STATE_SQL).fetchone()
+        temp = raw.execute(
+            "SELECT type, name FROM sqlite_temp_master WHERE type IN ('table', 'view', 'trigger')"
+        ).fetchall() if state[0] else ()
+        for kind, name in temp:
+            if kind == "trigger":
+                raw.execute('DROP TRIGGER IF EXISTS temp."%s"' % name.replace('"', '""'))
+        for kind, name in temp:
+            if kind != "trigger":
+                raw.execute('DROP %s IF EXISTS temp."%s"' % (kind.upper(), name.replace('"', '""')))
+        if state[1] != 1:
             raw.execute("PRAGMA foreign_keys = ON")
-        for name, value in slot.pragmas.items():
-            if raw.execute(f"PRAGMA {name}").fetchone()[0] != value:
-                raw.execute(f"PRAGMA {name} = {int(value)}")
+        for name, now in zip(_RESET_PRAGMAS, state[2:], strict=True):
+            if now != slot.pragmas[name]:
+                raw.execute(f"PRAGMA {name} = {int(slot.pragmas[name])}")
     except sqlite3.Error:
         stats["discarded"] += 1
         _close_quietly(raw)
@@ -554,7 +589,7 @@ def _reads_only(sql: Any) -> bool:
     return bool(head) and head[0].upper() in ("SELECT", "PRAGMA", "EXPLAIN", "VALUES")
 
 
-def open_transactions(min_age: float = 0.0) -> List[dict]:
+def open_transactions(min_age: float = 0.0, path: Any = None) -> List[dict]:
     """checked-out connections with a transaction open, oldest first: the
     thread that took the connection, how long the transaction has been open
     (since the statement that began it, when a pooled cursor ran it; else
@@ -565,12 +600,16 @@ def open_transactions(min_age: float = 0.0) -> List[dict]:
     holds no lock on the database. ``running_s``/``running`` are the
     statement running now, also listed with no transaction open at all: an
     autocommit statement such as ANALYZE holds the write lock while it runs,
-    and sqlite reports no transaction for it (it was invisible here, dec 3)."""
+    and sqlite reports no transaction for it (it was invisible here, dec 3).
+
+    ``path`` asks about one database only: every file has a write lock of its
+    own, so nothing on another one is what its writers wait for."""
     now = time.monotonic()
+    wanted = os.fspath(path) if path is not None else None
     found = []
     for proxy in list(_checked_out):
         try:
-            if proxy._released:
+            if proxy._released or (wanted is not None and proxy._path != wanted):
                 continue
             # what the owner thread last saw, never the connection itself (it
             # waits for the statement running on it from sqlite 3.51, #2584)
@@ -679,6 +718,7 @@ def discard(path: Any) -> None:
     p = _poolable_path(path)
     if p is None:
         return
+    _drain_deferred()
     with _lock:
         bucket = _idle.pop(p, [])
     for slot in bucket:

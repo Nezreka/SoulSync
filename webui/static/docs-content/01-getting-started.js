@@ -150,27 +150,40 @@ SoulSync uses a **sidebar navigation** layout. The left sidebar holds links to e
 
 ![App layout with the sidebar navigation, media player, and main content area](gs-interface.jpg)
 
+Pages that belong together share one sidebar entry, on every side of the app, with tabs at the top of the page to move between them:
+
+- **Wanted**: Wishlist, Watchlist and Requests
+- **Downloads**: Downloads and Import
+- **Maintenance**: Tools, Automations and Issues
+
+The entry's count is the one that needs you most; each tab has its own. If your profile can only open one of an entry's pages, the sidebar shows that page by its own name.
+
 ## Music side pages
 
 - **Dashboard** — system overview, library stats, worker orbs
 - **Sync** — import and manage playlists from Spotify, YouTube, Tidal, Deezer, Beatport, ListenBrainz
 - **Search** — find and download music via enhanced or basic search
 - **Discover** — new artists, curated playlists, genre browsers, time machine, artist map
-- **Watchlist / Wishlist** — followed artists and new-release scanning; tracks queued for download
-- **Automations** — scheduled tasks and event-driven workflows
-- **Active Downloads** — live download queue with progress, candidates, and retries
+- **Wanted**
+  - **Wishlist** — the songs SoulSync is still looking for, and retries until it has them
+  - **Watchlist** — the artists, labels and shows you follow; their new releases go on the Wishlist
+  - **Requests** — what other profiles asked for, waiting for a yes
+- **Downloads**
+  - **Downloads** — live download queue with progress, candidates, and retries
+  - **Import** — import existing files with album/track matching
 - **Library** — browse and manage your collection, standard or enhanced views
 - **Playlist Explorer** — build and explore playlists from your library (opens from the Playlists page)
 - **Stats** — listening stats and history
-- **Import** — import existing files with album/track matching
 - **Podcasts / Audiobooks** — spoken-word libraries
-- **Tools** — maintenance operations, repair jobs, backups, scanning
-- **Issues / Requests** — library problems to fix; track requests from other profiles
-- **Settings** — services, download preferences, quality profiles, and more
+- **Maintenance**
+  - **Tools** — what the repair jobs found, the jobs themselves, and scans you start by hand
+  - **Automations** — scheduled tasks and event-driven workflows
+  - **Issues** — problems people reported by hand
+- **Settings** — services, download preferences, quality profiles, backups, and more
 
 ## Show only what you use
 
-That's a lot of pages, and most people use a few. **Customize**, at the bottom of the sidebar, opens **Make SoulSync yours**. Pick **Simple** (music, Discover, playlists and import) or **Everything**, then switch single parts on or off. A part you switch off leaves the sidebar, the dashboard and the tabs that lead to it. It keeps working in the background, and it comes back with the same switch. Once nobody uses a whole side (Movies & TV, Audiobooks, Podcasts or Games), an admin can turn it off for the server, and then nothing of it runs at all. Each profile picks its own, and an admin can set it for someone and lock it. See [Show Only What You Use](#prof-features).
+That's a lot of pages, and most people use a few. **Customize**, at the bottom of the sidebar, opens **Make SoulSync yours**. Pick **Simple** (music, Discover, playlists and import) or **Everything**, then switch single parts on or off. A part you switch off leaves the sidebar, the dashboard and the tabs that lead to it. It keeps working in the background, and it comes back with the same switch. Once nobody uses a whole side (Movies & TV, Audiobooks, Podcasts or Games), an admin can turn it off for the server, and then nothing of it runs at all. Here for the music alone? **Music only** does that for all four at once. Each profile picks its own, and an admin can set it for someone and lock it. See [Show Only What You Use](#prof-features).
 
 ## Video side pages
 
@@ -179,6 +192,16 @@ That's a lot of pages, and most people use a few. **Customize**, at the bottom o
 - **Downloads** — video download queue, import lists, blocklist
 - **Calendar** — upcoming episode air dates and movie releases, plus an iCal feed
 - **Tools** — overlay studio, collection manager, library maintenance
+
+## Service Status
+
+The bottom of the sidebar shows an admin what the side they're on runs on, each with a light: green is set up, red isn't.
+
+- **Music**: the metadata source, the media server and the download source
+- **Video**: TMDB / TVDB, the media server and the download order
+- **Games**: IGDB / ScreenScraper, the game host and the download order. An amber light means an update for the game host or the remote play bridge waits in Settings
+
+Click a line to see more and to get to its place in Settings. The bolt next to a line tests the connection.
 
 ## Version and updates
 

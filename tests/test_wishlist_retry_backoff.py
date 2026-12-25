@@ -84,9 +84,9 @@ class _ForwardingService:
                                              **kwargs)
 
 
-def _wishlisted_track(db, sp_id="trk1", album_id="a1"):
+def _wishlisted_track(db, sp_id="trk1", album_id="a1", name="Elusive Song"):
     payload = {
-        'id': sp_id, 'name': 'Elusive Song', 'artists': [{'name': 'Ghost Artist'}],
+        'id': sp_id, 'name': name, 'artists': [{'name': 'Ghost Artist'}],
         'album': {'id': album_id, 'name': 'Elusive Song', 'artists': [{'name': 'Ghost Artist'}],
                   'images': [], 'album_type': 'single', 'release_date': '2020-01-01',
                   'total_tracks': 1},
@@ -472,6 +472,72 @@ def test_the_handler_hands_the_action_its_category():
     assert seen == {'automation_id': 7, 'category': 'albums'}
     auto_process_wishlist({'_automation_id': 7}, _Deps())
     assert seen['category'] == 'all'
+
+
+def test_a_scheduled_run_plays_never_tried_tracks_of_the_other_half(tmp_path, monkeypatch):
+    """An empty half still idles a scheduled run when the other half holds only
+    retries (above). When the other half has never-tried tracks, idling a whole
+    tick bought nothing: the run plays those instead."""
+    from database.music_database import MusicDatabase
+    import core.wishlist.service as svc
+    from core.wishlist.processing import process_wishlist_automatically
+    from core.wishlist.state import get_wishlist_cycle, set_wishlist_cycle
+
+    db = MusicDatabase(database_path=str(tmp_path / 'm.db'))
+    for i in range(3):
+        _wishlisted_track(db, sp_id=f'n{i}')          # never tried
+    service = svc.WishlistService()
+    service._database = db
+    monkeypatch.setattr(svc, '_wishlist_service', service)
+    monkeypatch.setattr('core.wishlist.processing.get_wishlist_service', lambda: service)
+    set_wishlist_cycle(lambda: db, 'albums')        # the empty half
+
+    batches: dict = {}
+    process_wishlist_automatically(_auto_runtime(db, batches), automation_id='auto-1')
+
+    assert batches, "a scheduled run idled with never-tried singles waiting"
+    assert get_wishlist_cycle(lambda: db) == 'singles'
+
+
+def test_a_scheduled_retry_turn_is_capped_while_new_tracks_wait(tmp_path, monkeypatch):
+    """Through the real entry point: a retry turn whose deferrals are used up
+    plays a few retries, not all of them, while the other half has new ones."""
+    from database.music_database import MusicDatabase
+    import core.wishlist.processing as wp
+    import core.wishlist.service as svc
+    from core.wishlist.state import set_wishlist_cycle
+
+    db = MusicDatabase(database_path=str(tmp_path / 'm.db'))
+    for i in range(6):
+        _wishlisted_track(db, sp_id=f'n{i}', album_id=f'a{i}', name=f'Song number {i}')
+    service = svc.WishlistService()
+    service._database = db
+    monkeypatch.setattr(svc, '_wishlist_service', service)
+    monkeypatch.setattr(wp, 'get_wishlist_service', lambda: service)
+    monkeypatch.setattr(wp, '_deferred_turns', {'singles': wp.RETRY_ONLY_TURNS_DEFERRED})
+    monkeypatch.setattr(wp.cap_retries_while_fresh_waits, '__kwdefaults__', {'cap': 2})
+    set_wishlist_cycle(lambda: db, 'singles')
+
+    real = wp.filter_wishlist_tracks_by_category
+
+    def split(tracks, category, *a, **k):
+        if category == 'albums':
+            return [{'id': 'fresh-album', 'retry_count': 0}], 1
+        return real(tracks, category, *a, **k)
+
+    monkeypatch.setattr(wp, 'filter_wishlist_tracks_by_category', split)
+    monkeypatch.setattr(wp.pick_wishlist_turn, '__kwdefaults__',
+                        {**wp.pick_wishlist_turn.__kwdefaults__, 'category_filter': split})
+    # failed once, long enough ago to be due again
+    with db._get_connection() as conn:
+        conn.execute("UPDATE wishlist_tracks SET retry_count = 1, "
+                     "last_attempted = datetime('now', '-60 days')")
+        conn.commit()
+
+    batches: dict = {}
+    wp.process_wishlist_automatically(_auto_runtime(db, batches), automation_id='auto-1')
+    assert batches
+    assert sum(b['analysis_total'] for b in batches.values()) == 2
 
 
 # ── one bad afternoon is not a week of waiting (TheHomeGuy) ─────────────────

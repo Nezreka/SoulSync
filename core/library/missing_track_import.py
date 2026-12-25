@@ -378,11 +378,13 @@ def _build_context(
     album_source_id: str,
     metadata_source: str,
 ) -> dict:
+    from core.library2.release_dates import album_release_date
+
     api_album = {
         "id": album_source_id,
         "name": album_data.get("title") or "",
         "title": album_data.get("title") or "",
-        "release_date": f"{album_data.get('year')}-01-01" if album_data.get("year") else "",
+        "release_date": album_release_date(album_data.get("release_date"), album_data.get("year")),
         "total_tracks": album_data.get("api_track_count") or album_data.get("track_count") or 0,
         "image_url": album_data.get("thumb_url") or "",
         "source": metadata_source,

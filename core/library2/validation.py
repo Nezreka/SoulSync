@@ -101,9 +101,12 @@ def import_reference(context):
 
 #: the tags an import fills from the library when the file came out blank:
 #: the ones the tag check compares (status.EXPECTED_TAGS), never a cover
-#: (the import embeds its own) and never a value the file already has
+#: (the import embeds its own) and never a value the file already has. and
+#: the album's release group: musicbrainz didn't answer for this song, the
+#: library knows it from the album's others (#2979)
 IMPORT_FILL_FIELDS = ('title', 'artist', 'album', 'album_artist', 'year', 'genre',
-                      'track_number', 'disc_number', 'total_tracks', 'total_discs')
+                      'track_number', 'disc_number', 'total_tracks', 'total_discs',
+                      'MUSICBRAINZ_RELEASEGROUPID')
 
 
 def fill_known_blanks(database, file_ids, config=None) -> int:
@@ -136,7 +139,7 @@ def fill_known_blanks(database, file_ids, config=None) -> int:
             return 0
         from core.library2.retag import write_tags
         stats = write_tags(database, tracks, embed_cover=False, protect_hand_tagged=True,
-                           file_ids=list(file_ids),
+                           file_ids=list(file_ids), new_files=True,
                            options={'mode': 'fill_missing', 'cover_art': 'skip', 'lyrics': 'skip',
                                     'fields': list(IMPORT_FILL_FIELDS)})
         if stats.get('failed'):
@@ -876,10 +879,20 @@ def finding_verified(conn, finding, files):
                             and not _agrees_with_library_now(conn, file, tags, k):
                         return False
                     continue
-                if state == 'missing' and k in ('cover', 'artwork_sidecar') and _no_cover_to_give(conn, file):
+                if state == 'missing' and k in ('cover', 'artwork_sidecar', 'artwork_database') \
+                        and _no_cover_to_give(conn, file):
                     # #2383: the album has no picture anywhere (its link was
                     # dead and nothing replaced it): nothing to write, so the
-                    # row can't hold the finding open
+                    # row can't hold the finding open. the library's own
+                    # picture too (#2890)
+                    continue
+                if (state == 'unknown' and k in ('total_tracks', 'total_discs')
+                        and checks.get('edition') != 'unknown'
+                        and not (_diff_rows(details).get(k) or {}).get('db_value')):
+                    # the library has no count for the album: a re-tag has
+                    # nothing to write, and the field held the finding open
+                    # forever (#2890). an edition it can't tell apart is
+                    # "can't say yet", not "nothing to write"
                     continue
                 if state not in ('correct', 'not_required', 'differs'):
                     return False

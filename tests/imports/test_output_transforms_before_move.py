@@ -193,12 +193,13 @@ def test_the_lossy_copy_gets_the_replaygain_tags_too(tmp_path, monkeypatch):
     monkeypatch.setattr(rg, "is_ffmpeg_available", lambda: True)
     monkeypatch.setattr(rg, "analyze_track", lambda path: (-12.0, -1.0))
     monkeypatch.setattr(rg, "get_target_lufs", lambda cm=None: -18.0)
-    monkeypatch.setattr(rg, "write_replaygain_tags", lambda path, gain, peak: written.append(
-        (os.path.basename(path), gain)))
+    monkeypatch.setattr(rg, "write_replaygain_tags", lambda path, gain, peak, *, new_track_gain=False: written.append(
+        (os.path.basename(path), gain, new_track_gain)))
     source = _download(tmp_path)
     _run(tmp_path, monkeypatch, source, delete_original=False,
          config={"post_processing.replaygain_enabled": True})
-    assert written == [("01 - Track.flac", -6.0), ("01 - Track.mp3", -6.0)]
+    # measured without the album: both lose an album gain they came with (#2961)
+    assert written == [("01 - Track.flac", -6.0, True), ("01 - Track.mp3", -6.0, True)]
 
 
 def test_replaygain_can_wait_for_the_background_check(tmp_path, monkeypatch):
@@ -209,7 +210,7 @@ def test_replaygain_can_wait_for_the_background_check(tmp_path, monkeypatch):
     monkeypatch.setattr(rg, "is_ffmpeg_available", lambda: True)
     monkeypatch.setattr(rg, "analyze_track", lambda path: analyzed.append(path) or (-12.0, -1.0))
     monkeypatch.setattr(rg, "get_target_lufs", lambda cm=None: -18.0)
-    monkeypatch.setattr(rg, "write_replaygain_tags", lambda path, gain, peak: None)
+    monkeypatch.setattr(rg, "write_replaygain_tags", lambda path, gain, peak, **kw: None)
     source = _download(tmp_path)
     _run(tmp_path, monkeypatch, source, delete_original=False,
          config={"post_processing.replaygain_enabled": True,

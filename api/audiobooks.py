@@ -73,6 +73,7 @@ from core.audiobook_client import (
 )
 from core.audiobook_language import language_facets, language_key, language_matches
 from core.audiobook_database import get_audiobook_db
+from core.i18n import tr
 from utils.logging_config import get_logger
 from core.permissions import requires
 from core.profile_context import admin_only, is_admin_request
@@ -257,6 +258,16 @@ def _requested_asins(profile_id: int) -> List[str]:
         return []
 
 
+def _stored_book(book: Dict[str, Any]) -> Dict[str, Any]:
+    """A book payload for storage: the catalog facts, without the runtime string.
+
+    ``runtime_formatted`` is built in the language of whoever asked
+    (``core.audiobook_client.format_runtime``), so storing it would freeze one
+    language into the record; a reader formats ``runtime_minutes`` itself.
+    """
+    return {k: v for k, v in book.items() if k != "runtime_formatted"}
+
+
 def _request_book(book: Dict[str, Any], narrator_mode: str):
     """file an Ask first profile's wish as a book request (#2188)."""
     from core.profile_context import get_current_profile_id
@@ -267,7 +278,7 @@ def _request_book(book: Dict[str, Any], narrator_mode: str):
     if get_audiobook_db().is_owned(asin):
         return jsonify({"success": False, "in_library": True,
                         "error": "That book is already in the library."}), 409
-    rid, why = file_book_request(pid, book, narrator_mode)
+    rid, why = file_book_request(pid, _stored_book(book), narrator_mode)
     if not rid:
         if why == "already":
             return jsonify({"success": True, "requested": True, "already": True, "wishlisted": False})
@@ -383,13 +394,24 @@ def is_allowed_sample_url(url: str) -> bool:
 # shelf on any store but the one it came from, including when a shed US request
 # falls back to the UK.
 _HOME_SHELVES: Tuple[Dict[str, str], ...] = (
-    {"key": "bestsellers",  "title": "Top Sellers",                  "category": "",   "sort": "bestsellers"},
-    {"key": "new",          "title": "New Releases",                 "category": "",   "sort": "newest"},
+    {"key": "bestsellers",  "title": "Top Sellers",                  "title_key": "audiobooks.server.topSellers",   "category": "",   "sort": "bestsellers"},
+    {"key": "new",          "title": "New Releases",                 "title_key": "audiobooks.server.newReleases",  "category": "",   "sort": "newest"},
     {"key": "scifi",        "title": "Science Fiction & Fantasy",    "category": "Science Fiction & Fantasy",    "sort": "bestsellers"},
     {"key": "mystery",      "title": "Mystery, Thriller & Suspense", "category": "Mystery, Thriller & Suspense", "sort": "bestsellers"},
     {"key": "biographies",  "title": "Biographies & Memoirs",        "category": "Biographies & Memoirs",        "sort": "bestsellers"},
     {"key": "fiction",      "title": "Literature & Fiction",         "category": "Literature & Fiction",         "sort": "bestsellers"},
 )
+
+
+def _shelf_title(shelf: Dict[str, str]) -> str:
+    """A home shelf's heading in the reader's language.
+
+    Two rows are UI words and carry a catalog key; the rest are named after the
+    Audible genre they show, which stays as the storefront names it.
+    """
+    key = shelf.get("title_key")
+    return tr(key) if key else shelf["title"]
+
 
 # One worker per shelf, capped. The client paces its own outbound calls, so this
 # bounds concurrency at the request layer and nothing more.
@@ -707,6 +729,7 @@ def create_audiobooks_blueprint() -> Blueprint:
             return {
                 "key": shelf["key"],
                 "title": shelf["title"],
+                "title_key": shelf.get("title_key", ""),
                 "category": shelf["category"],
                 "sort": shelf["sort"],
                 "items": items,
@@ -720,10 +743,13 @@ def create_audiobooks_blueprint() -> Blueprint:
         trimmed = dedupe_across_shelves(
             [shelf["items"] for shelf in fetched], per_shelf,
         )
-        shelves = [
+        shelves: List[Dict[str, Any]] = [
             {
                 "key": shelf["key"],
-                "title": shelf["title"],
+                # named here, not in the worker: tr() reads the request language,
+                # and a ThreadPoolExecutor thread starts with an empty contextvars
+                # context, so a title resolved there would always come out English
+                "title": _shelf_title(shelf),
                 "category": shelf["category"],
                 "sort": shelf["sort"],
                 "results": _items(picked),
@@ -1513,7 +1539,7 @@ def create_audiobooks_blueprint() -> Blueprint:
             title=str(body.get("title") or ""),
             author=str(body.get("author") or ""),
             cover_url=str(body.get("cover_url") or ""),
-            book=book_payload,
+            book=_stored_book(book_payload) if book_payload else None,
             profile_id=_profile(),
         )
         return jsonify({"success": True, "ref": ref, "adopted": bool(result.get("adopted"))})
@@ -1619,7 +1645,7 @@ def create_audiobooks_blueprint() -> Blueprint:
             title=str(book_payload.get("title") or ""),
             author=str((book_payload.get("author_names") or [""])[0]),
             cover_url=str(book_payload.get("cover_url") or ""),
-            book=book_payload,
+            book=_stored_book(book_payload),
             profile_id=_profile(),
         )
         return jsonify({"success": True, "ref": ref})

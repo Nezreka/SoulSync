@@ -17,8 +17,10 @@ or an import.
 from __future__ import annotations
 
 import hashlib
+import itertools
+import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -30,12 +32,18 @@ MAX_ENTRIES = 5000
 # Usernames that ARE the service; anything else on a download is a peer.
 _SERVICE_USERNAMES = frozenset({
     'youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr',
-    'soundcloud', 'amazon', 'torrent', 'usenet',
+    'soundcloud', 'amazon', 'torrent', 'usenet', 'friend',
 })
+# these hand over a whole release. one song of it that failed says nothing
+# about the others, so it goes by the song that was wanted, not by the release
+_RELEASE_SERVICES = frozenset({'torrent', 'usenet', 'lidarr'})
 
 try:  # pragma: no cover - import-time fallback only
+    from core.text.normalize import normalize_for_comparison
     from core.text.normalize import normalize_key as _normalize_key
 except Exception:  # noqa: BLE001
+    normalize_for_comparison = str.casefold
+
     def _normalize_key(text: Any) -> str:
         return str(text or '').strip().casefold()
 
@@ -139,41 +147,108 @@ def clear_expired(database) -> int:
 
 # ---- call sites -----------------------------------------------------------------
 
+def _file_title(title: Any, size: Any, filename: Any) -> str:
+    """The title a file is blocked under. A store's row has no size, so its own
+    id of the track goes along: without it one bad file would block the song on
+    that service altogether."""
+    file_id, mark, _name = str(filename or '').partition('||')
+    return f"{title or ''} [{file_id}]" if mark and file_id and not size else str(title or '')
+
+
+def _candidate_identity(candidate: Any, source_name: str = '') -> Dict[str, Any]:
+    service = service_for_username(getattr(candidate, 'username', '') or '')
+    if not service and source_name:
+        service = normalize_service(source_name)
+    size = getattr(candidate, 'size', 0) or 0
+    return {'service': service or 'soulseek',
+            'artist': getattr(candidate, 'artist', '') or '',
+            'title': _file_title(getattr(candidate, 'title', ''), size, getattr(candidate, 'filename', '')),
+            'size': size}
+
+
 def is_candidate_blocked(database, candidate: Any, source_name: str = '') -> bool:
     """Would the candidate worker skip this candidate? Fail-open: False."""
     try:
-        username = getattr(candidate, 'username', '') or ''
-        service = service_for_username(username)
-        if not service and source_name:
-            service = normalize_service(source_name)
-        return is_blocked(
-            database,
-            service=service or 'soulseek',
-            artist=getattr(candidate, 'artist', '') or '',
-            title=getattr(candidate, 'title', '') or '',
-            size=getattr(candidate, 'size', 0) or 0)
+        return is_blocked(database, **_candidate_identity(candidate, source_name))
     except Exception as exc:  # noqa: BLE001
         logger.debug("failed-blocklist candidate check failed: %s", exc)
         return False
 
 
+def unblock_candidate(database, candidate: Any) -> bool:
+    """The user picked this very file by hand: take its block off."""
+    return remove(database, fingerprint(**_candidate_identity(candidate)))
+
+
+def _names(text: str, wanted: str) -> bool:
+    """``wanted`` (a normalized key) stands in ``text`` as whole words: "one"
+    is in "01 - One.flac", not in "Bones". how they're spaced and dotted
+    doesn't count, "dont" is in "Don't Stop"."""
+    words = re.findall(r"[a-z0-9]+", normalize_for_comparison(text))
+    edges = {0, *itertools.accumulate(len(w) for w in words)}
+    line = "".join(words)
+    at = line.find(wanted)
+    while at >= 0:
+        if at in edges and at + len(wanted) in edges:
+            return True
+        at = line.find(wanted, at + 1)
+    return False
+
+
+def unblock_song(database, artist: Any, title: Any) -> int:
+    """The user asked for this song again: take the blocks off its files."""
+    return unblock_songs(database, [(artist, title)])
+
+
+def unblock_songs(database, songs: Iterable[Tuple[Any, Any]]) -> int:
+    """``unblock_song`` for several (artist, title) at once, the list read once.
+    An entry goes by the file's own names, so it is a song's when its title
+    holds the song's and the artist is in there too, or isn't known."""
+    asked = [(_normalize_key(str(title or '')), _normalize_key(str(artist or ''))) for artist, title in songs]
+    asked = [(wanted, by) for wanted, by in asked if wanted]
+    if not asked:
+        return 0
+    cleared = 0
+    try:
+        for entry in database.list_failed_download_names():
+            name, credit = _normalize_key(entry['title'] or ''), _normalize_key(entry['artist'] or '')
+            if any(wanted in name and (by in credit + name or credit in by) and _names(entry['title'], wanted)
+                   for wanted, by in asked):
+                cleared += remove(database, entry['fingerprint'])
+    except Exception as exc:  # noqa: BLE001 - a block left behind is no reason to fail the retry
+        logger.debug("failed-blocklist unblock failed: %s", exc)
+    return cleared
+
+
+def first_artist_name(track: Dict[str, Any]) -> str:
+    """A task's or a wish's first artist: ``artists`` (names or ``{'name': ..}``),
+    else ``artist``."""
+    artists = track.get('artists') or track.get('artist') or ''
+    first = artists[0] if isinstance(artists, (list, tuple)) else artists
+    return str((first.get('name') if isinstance(first, dict) else first) or '')
+
+
 def record_task_giveup(database, task: Dict[str, Any], reason: str = '') -> bool:
     """Fingerprint a download task's file at a terminal import give-up — the
-    file burned every quarantine retry. Uses the wanted track's identity and
-    the picked candidate's advertised size, which is what the worker-side
-    check reproduces for future candidates. Fail-open."""
+    file burned every quarantine retry. Uses the picked candidate's own names
+    and advertised size, which is what the worker-side check reproduces for
+    future candidates (they come from the file, so they are often not the wanted
+    track's); the wanted track's where the task kept none. Fail-open."""
     try:
         track = task.get('track_info') or {}
-        artist = track.get('artist') or task.get('artist') or ''
-        title = (track.get('track') or track.get('title')
-                 or task.get('track') or task.get('title') or '')
+        picked = task.get('picked_candidate') or {}
+        service = service_for_username(task.get('username'))
+        if service not in _RELEASE_SERVICES and (picked.get('artist') or picked.get('title')):
+            artist, title = picked.get('artist') or '', picked.get('title') or ''
+        else:
+            artist = first_artist_name(track) or task.get('artist') or ''
+            title = (track.get('name') or track.get('track') or track.get('title')
+                     or task.get('track') or task.get('title') or '')
         if not str(artist or '').strip() and not str(title or '').strip():
             return False
-        picked = task.get('picked_candidate') or {}
         size = picked.get('size') or task.get('size') or 0
-        service = service_for_username(task.get('username'))
         return record(database, service=service or 'soulseek', artist=artist,
-                      title=title, size=size, reason=reason)
+                      title=_file_title(title, size, task.get('filename')), size=size, reason=reason)
     except Exception as exc:  # noqa: BLE001
         logger.debug("failed-blocklist give-up record failed: %s", exc)
         return False

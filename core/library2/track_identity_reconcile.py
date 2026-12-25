@@ -13,7 +13,8 @@ import json
 from collections import Counter
 from typing import Any, Dict, Iterable, Mapping, Optional
 
-from core.library2.importer import dedup_title_key
+from core.library2.guest_versions import guests
+from core.library2.importer import dedup_title_key, normalize_name
 from core.library2.provider_adapters import (
     TracklistProviderResult,
     fetch_matched_album_tracklists,
@@ -99,6 +100,19 @@ def _choose_track(
         if len(positioned) == 1:
             return positioned[0]
 
+    # The album holds the song twice, once with a guest (#2950): a row that
+    # spells out the same guest is that one, wherever it sits. The plain title
+    # proves nothing here, so it still needs its place.
+    if provider_title_counts[title_key] > 1 and guests(provider_track.title):
+        written = normalize_name(provider_track.title)
+        spelled = [
+            track
+            for track in tracks
+            if track["id"] not in used_track_ids
+            and normalize_name(track["title"]) == written
+        ]
+        return spelled[0] if len(spelled) == 1 else None
+
     # Numbering can differ across providers, but a title unique on both exact
     # release tracklists is still safe. Duplicate interludes/reprises are left
     # untouched unless position + title disambiguated them above.
@@ -135,7 +149,14 @@ def reconcile_album_track_provider_ids(
     source_ids = _album_source_ids(conn, int(album_id))
     if provider_results is None:
         provider_results = fetch_matched_album_tracklists(source_ids)
+    # a release that is somebody else's has no ids for these songs (#2974)
+    from core.library2.hand_back import OTHER, hand_back_album, whose_list
     results = tuple(provider_results)
+    strangers = [result.provider for result in results
+                 if whose_list(conn, int(album_id), result.provider, result.track_payloads()) == OTHER]
+    if strangers:
+        hand_back_album(conn, int(album_id), strangers)
+        results = tuple(result for result in results if result.provider not in strangers)
     stats["providers"] = len(results)
     if not results:
         return stats

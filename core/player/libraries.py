@@ -182,6 +182,14 @@ def hidden_for(db: Any, profile_id: Optional[int]) -> FrozenSet[int]:
     """the library ids hidden from this profile (empty for no profile)"""
     if profile_id is None:
         return frozenset()
+    if int(profile_id) < 0:
+        # a friend's server: what its share leaves out. a one-time link's
+        # visitor: what its sharer can't see. neither to read is every
+        # library, never none
+        from core.friends.sharing import current as friend
+        from core.player.share_links import current as visitor
+        asking = visitor() or friend()
+        return asking["hidden"] if asking else frozenset(int(lib["id"]) for lib in libraries(db))
     key = _key(db)
     with _lock:
         hit = _hidden_cache.get(key, {}).get(int(profile_id))

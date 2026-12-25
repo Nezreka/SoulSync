@@ -23,6 +23,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   AUTO_SYNC_BUCKETS,
   autoSyncIntervalLabel,
@@ -42,10 +44,18 @@ import { AutoSyncAutomationPanel, AutoSyncMonitorPanel } from './autosync-panels
 import { AutoSyncWeeklyBoard, type AutoSyncWeeklyBoardActions } from './autosync-weekly';
 
 const TAB_LABELS: Record<AutoSyncTab, string> = {
-  schedule: 'Hourly Board',
-  weekly: 'Weekly Board',
-  automations: 'Automation Pipelines',
-  history: 'Run History',
+  get schedule() {
+    return i18nT('sync.autosync.tabHourlyBoard', { defaultValue: 'Hourly Board' });
+  },
+  get weekly() {
+    return i18nT('sync.autosync.tabWeeklyBoard', { defaultValue: 'Weekly Board' });
+  },
+  get automations() {
+    return i18nT('sync.autosync.tabAutomationPipelines', { defaultValue: 'Automation Pipelines' });
+  },
+  get history() {
+    return i18nT('sync.autosync.tabRunHistory', { defaultValue: 'Run History' });
+  },
 };
 
 export interface AutoSyncBulkMenuProps {
@@ -65,6 +75,7 @@ export function AutoSyncBulkMenu({
   onUnschedule,
   onClose,
 }: AutoSyncBulkMenuProps) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [custom, setCustom] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -101,7 +112,12 @@ export function AutoSyncBulkMenu({
       id="auto-sync-bulk-menu"
       style={{ top: `${anchor.top}px`, left: `${anchor.left}px` }}
     >
-      <div className="auto-sync-bulk-menu-title">Schedule all {autoSyncSourceLabel(source)}</div>
+      <div className="auto-sync-bulk-menu-title">
+        {t('sync.autosync.bulkMenuTitle', {
+          defaultValue: 'Schedule all {{source}}',
+          source: autoSyncSourceLabel(source),
+        })}
+      </div>
       <div className="auto-sync-bulk-menu-buckets">
         {AUTO_SYNC_BUCKETS.map((h) => (
           <button
@@ -123,15 +139,19 @@ export function AutoSyncBulkMenu({
             setCustom('6');
           }}
         >
-          Custom interval…
+          {t('sync.autosync.customInterval', { defaultValue: 'Custom interval…' })}
         </button>
       ) : (
         <div className="auto-sync-bulk-menu-custom-row">
           <input
             type="number"
             min={1}
-            aria-label="Custom interval in hours"
-            placeholder="e.g. 6, 36, 96"
+            aria-label={t('sync.autosync.customIntervalAria', {
+              defaultValue: 'Custom interval in hours',
+            })}
+            placeholder={t('sync.autosync.customIntervalPlaceholder', {
+              defaultValue: 'e.g. 6, 36, 96',
+            })}
             value={custom}
             autoFocus
             onChange={(e) => {
@@ -143,13 +163,13 @@ export function AutoSyncBulkMenu({
             }}
           />
           <button type="button" onClick={submitCustom}>
-            Schedule
+            {t('sync.autosync.schedule', { defaultValue: 'Schedule' })}
           </button>
           {error ? <small className="auto-sync-bulk-menu-error">{error}</small> : null}
         </div>
       )}
       <button type="button" className="auto-sync-bulk-menu-unschedule" onClick={onUnschedule}>
-        Unschedule all
+        {t('sync.autosync.unscheduleAll', { defaultValue: 'Unschedule all' })}
       </button>
     </div>
   );
@@ -195,6 +215,7 @@ export function AutoSyncModal({
   onRunAgain,
   onDraggingChange,
 }: AutoSyncModalProps) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<AutoSyncTab>('schedule');
   // true while a playlist is mid-drag, so every drop target can light up.
   // empty intervals are small chips now and easy to miss otherwise.
@@ -246,7 +267,10 @@ export function AutoSyncModal({
    * data had arrived. This is the accurate one; the state-specific message
    * belongs in the body, where it already is.
    */
-  const BLURB = 'Keep playlists in your library on a schedule: each one syncs as often as you say.';
+  const BLURB = t('sync.autosync.modalBlurb', {
+    defaultValue:
+      'Keep playlists in your library on a schedule: each one syncs as often as you say.',
+  });
 
   // 594: a click on the overlay itself — never on the modal — closes it.
   const overlay = (children: React.ReactNode) => (
@@ -267,7 +291,7 @@ export function AutoSyncModal({
   const header = (blurb: string, aside?: React.ReactNode) => (
     <div className="auto-sync-header">
       <div>
-        <h3>Auto-Sync Manager</h3>
+        <h3>{t('sync.autosync.managerTitle', { defaultValue: 'Auto-Sync Manager' })}</h3>
         <p>{blurb}</p>
       </div>
       {aside}
@@ -276,7 +300,7 @@ export function AutoSyncModal({
           reached for depended only on where you happened to be looking. */}
       <div className="auto-sync-header-actions">
         <button type="button" className="auto-sync-refresh" onClick={onRefresh}>
-          Refresh
+          {t('sync.autosync.refresh', { defaultValue: 'Refresh' })}
         </button>
         <button type="button" className="auto-sync-close" onClick={onClose}>
           &times;
@@ -294,7 +318,7 @@ export function AutoSyncModal({
           {/* Without this the only way out of a failed load was to close the
               modal and reopen it — which the user has to guess at. */}
           <button type="button" className="auto-sync-error-retry" onClick={onRefresh}>
-            Try again
+            {t('sync.autosync.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       </div>,
@@ -305,7 +329,9 @@ export function AutoSyncModal({
     return overlay(
       <div className="auto-sync-modal">
         {header(BLURB)}
-        <div className="auto-sync-loading">Loading schedule...</div>
+        <div className="auto-sync-loading">
+          {t('sync.autosync.loadingSchedule', { defaultValue: 'Loading schedule...' })}
+        </div>
       </div>,
     );
   }
@@ -322,18 +348,37 @@ export function AutoSyncModal({
         <div>
           <span>{summary.scheduledCount}</span>
           <small>
-            scheduled {summary.scheduledCount === 1 ? 'playlist' : 'playlists'}
-            {summary.pausedCount > 0 ? ` · ${summary.pausedCount} paused` : ''}
+            {t('sync.autosync.summaryScheduled', {
+              count: summary.scheduledCount,
+              defaultValue_one: 'scheduled playlist',
+              defaultValue_other: 'scheduled playlists',
+            })}
+            {summary.pausedCount > 0
+              ? t('sync.autosync.summaryPaused', {
+                  defaultValue: ' · {{count}} paused',
+                  count: summary.pausedCount,
+                })
+              : ''}
           </small>
         </div>
         <div>
           <span>{summary.pipelineCount}</span>
-          <small>automation pipelines</small>
+          <small>
+            {t('sync.autosync.summaryAutomationPipelines', {
+              defaultValue: 'automation pipelines',
+            })}
+          </small>
         </div>
         {summary.historyErrorCount > 0 && (
           <div className="auto-sync-summary-bad">
             <span>{summary.historyErrorCount}</span>
-            <small>failed {summary.historyErrorCount === 1 ? 'run' : 'runs'}</small>
+            <small>
+              {t('sync.autosync.summaryFailedRuns', {
+                count: summary.historyErrorCount,
+                defaultValue_one: 'failed run',
+                defaultValue_other: 'failed runs',
+              })}
+            </small>
           </div>
         )}
       </div>

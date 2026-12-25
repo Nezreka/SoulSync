@@ -6,7 +6,6 @@ played leaves the default as it is."""
 from __future__ import annotations
 
 import time
-from types import SimpleNamespace
 
 import api.player as player_api
 from core.player import home_layout
@@ -57,11 +56,12 @@ def test_a_switched_off_row_is_not_moved():
 
 def test_last_played_at_is_the_newest_save_or_state(tmp_path):
     from core.games.saves import GamesSaveManager
+    from core.games.settings import GamesSettings
     from database.games_database import GamesDatabase
 
     db = GamesDatabase(str(tmp_path / "games.db"))
-    me = SimpleNamespace(db=db)
-    assert GamesSaveManager.last_played_at(me, 3) is None
+    saves = GamesSaveManager(db, GamesSettings(db), saves_dir=tmp_path / "saves")
+    assert saves.last_played_at(3) is None
     with db.connect() as conn:
         conn.execute("PRAGMA foreign_keys = OFF")
         conn.execute("INSERT INTO game_saves (profile_id, game_id, sram_path, updated_at) "
@@ -71,7 +71,7 @@ def test_last_played_at_is_the_newest_save_or_state(tmp_path):
         conn.execute("INSERT INTO game_saves (profile_id, game_id, sram_path, updated_at) "
                      "VALUES (4, 2, 'b.srm', '2026-12-14 10:00:00')")  # someone else's
         conn.commit()
-    assert GamesSaveManager.last_played_at(me, 3) == "2026-12-10T09:00:00Z"
+    assert saves.last_played_at(3) == "2026-12-10T09:00:00Z"
 
 
 def test_the_route_promotes_only_the_default_layout(layout_client, monkeypatch):  # noqa: F811

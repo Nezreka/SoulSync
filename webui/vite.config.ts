@@ -39,6 +39,8 @@ export default defineConfig(({ command }) => ({
         path.resolve(import.meta.dirname, 'src/app/main.tsx'),
         // the screensaver alone, for the apps' web view (/player/screensaver-embed)
         path.resolve(import.meta.dirname, 'src/screensaver-embed/main.tsx'),
+        // a one-time share link's page: the player alone (/share/<token>)
+        path.resolve(import.meta.dirname, 'src/share/main.tsx'),
       ],
     },
   },

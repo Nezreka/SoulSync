@@ -72,8 +72,10 @@ export function WelcomeStep({ onFinished }: { onFinished: () => void }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <h1 className={s.heroTitle}>Welcome to SoulSync</h1>
           <p className={s.heroLead}>
-            One home for your music, movies, TV and YouTube. Setup takes about five minutes, and you
-            can change anything later.
+            {window.SOULSYNC_MUSIC_ONLY
+              ? 'One home for your music.'
+              : 'One home for your music, movies, TV and YouTube.'}{' '}
+            Setup takes about five minutes, and you can change anything later.
           </p>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>

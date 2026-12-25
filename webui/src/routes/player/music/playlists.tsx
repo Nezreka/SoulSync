@@ -3,12 +3,16 @@
  * back to (liked songs first) and flow. then yours, what soulsync made for
  * you (daily mixes, moods, fresh tape, hidden gems…), the ones mirrored from
  * spotify, deezer and the rest, and listenbrainz. filter by kind, find one by
- * name, sort yours and the mirrored ones. make a new one right here.
+ * name, sort yours and the mirrored ones or drag them into your own order,
+ * pin the ones you want on top. make a new one right here.
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
+
+import { inOwnOrder, isArranged, pinsFirst, stepped } from '@/features/playlists/own-order';
+import { useShelfDrag } from '@/features/playlists/shelf-drag';
 
 import type { DiscoverCard as Card, DiscoverSection, PlaylistSummary } from '../-player.api';
 
@@ -20,46 +24,33 @@ import { DiscoverCard, discoverHref } from '../-ui/music/discover-card';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
+import { usePlaylistOrder } from '../-ui/music/playlist-order';
 import { NotPartOfProfile } from '../-ui/not-part';
 import { useSections } from '../-ui/sections';
 import { Sheet } from '../-ui/sheet';
 import sh from '../-ui/sheet.module.css';
 
-type Kind = 'all' | 'yours' | DiscoverSection | 'mirrored';
-type Sort = 'recent' | 'name' | 'size';
+/** all, yours, mirrored, or one of the server's own shelves by its id */
+type Kind = string;
+type Sort = 'own' | 'recent' | 'name' | 'size';
 
 export const Route = createFileRoute('/player/music/playlists')({
   component: PlaylistsPage,
   validateSearch: (search: Record<string, unknown>): { kind?: Kind } => {
     const kind = search.kind;
-    return typeof kind === 'string' &&
-      ['yours', 'made', 'fresh', 'picks', 'mirrored', 'listenbrainz'].includes(kind)
-      ? { kind: kind as Kind }
+    return typeof kind === 'string' && /^[a-z-]{1,30}$/.test(kind) && kind !== 'all'
+      ? { kind }
       : {};
   },
 });
 
-const LABELS: Record<Exclude<Kind, 'all'>, string> = {
-  yours: 'Yours',
-  made: 'Made for you',
-  fresh: 'New for you',
-  picks: 'Picks',
-  mirrored: 'Mirrored',
-  listenbrainz: 'ListenBrainz',
-};
-
 function sorted(list: readonly PlaylistSummary[], sort: Sort) {
   const out = [...list];
-  // liked songs always leads yours
-  const liked = (p: PlaylistSummary) => (p.liked ? 0 : 1);
-  if (sort === 'name') out.sort((a, b) => liked(a) - liked(b) || a.name.localeCompare(b.name));
-  else if (sort === 'size')
-    out.sort((a, b) => liked(a) - liked(b) || b.track_count - a.track_count);
-  else
-    out.sort(
-      (a, b) => liked(a) - liked(b) || (b.updated_at ?? '').localeCompare(a.updated_at ?? ''),
-    );
-  return out;
+  if (sort === 'name') out.sort((a, b) => a.name.localeCompare(b.name));
+  else if (sort === 'size') out.sort((a, b) => b.track_count - a.track_count);
+  else out.sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''));
+  // liked songs and the pinned ones lead every sort
+  return sort === 'own' ? inOwnOrder(out) : pinsFirst(out);
 }
 
 /** one of the ones you go back to: a small tile, play on hover */
@@ -185,7 +176,9 @@ function PlaylistsPage() {
   const discover = useQuery({ ...discoverPlaylistsQuery(), enabled: sections.music });
   const [making, setMaking] = useState(false);
   const [find, setFind] = useState('');
-  const [sort, setSort] = useState<Sort>('recent');
+  // until one is picked, a list opens in your order if you made one
+  const [picked, setSort] = useState<Sort | null>(null);
+  const order = usePlaylistOrder();
   const setKind = (next: Kind) =>
     void navigate({
       to: '/player/music/playlists',
@@ -197,19 +190,29 @@ function PlaylistsPage() {
   const hit = (name: string, also = '') =>
     !needle || name.toLowerCase().includes(needle) || also.toLowerCase().includes(needle);
 
-  const yours = useMemo(() => sorted(lists.data?.yours ?? [], sort), [lists.data, sort]);
-  const mirrored = useMemo(() => sorted(lists.data?.mirrored ?? [], sort), [lists.data, sort]);
+  // a smart one is yours too: you wrote its rules
+  const [yours, mirrored] = useMemo(
+    () =>
+      [
+        [...(lists.data?.yours ?? []), ...(lists.data?.mirrored ?? []).filter((p) => p.smart)],
+        (lists.data?.mirrored ?? []).filter((p) => !p.smart),
+      ].map((list) => sorted(list, picked ?? (isArranged(list) ? 'own' : 'recent'))),
+    [lists.data, picked],
+  );
   const groups = discover.data ?? [];
   const flow = groups.flatMap((g) => g.playlists).find((c) => c.key === 'flow');
-  // the ones you go back to: liked songs, then the last ones touched
-  const shortcuts = useMemo(() => {
-    const all = [...(lists.data?.yours ?? []), ...(lists.data?.mirrored ?? [])];
-    const liked = all.filter((p) => p.liked);
-    const recent = all
-      .filter((p) => !p.liked)
-      .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''));
-    return [...liked, ...recent].slice(0, 6);
-  }, [lists.data]);
+  // the ones you go back to: liked songs, what you pinned, then the last ones touched
+  const shortcuts = useMemo(
+    () =>
+      sorted([...(lists.data?.yours ?? []), ...(lists.data?.mirrored ?? [])], 'recent').slice(0, 6),
+    [lists.data],
+  );
+  const listed = kind === 'yours' ? yours : kind === 'mirrored' ? mirrored : null;
+  const arranged = !!listed && isArranged(listed);
+  const sort = picked ?? (arranged ? 'own' : 'recent');
+  // a place in a list that's searched or sorted some other way would be a guess
+  const ordering = listed && sort === 'own' && !needle && listed.length > 1 ? listed : null;
+  const dragOf = useShelfDrag(ordering, (ids) => void order.save(ids));
 
   if (!sections.music) return <NotPartOfProfile what="Music" single />;
 
@@ -220,19 +223,30 @@ function PlaylistsPage() {
     (groups.find((g) => g.id === id)?.playlists ?? []).filter(
       (c) => !(c.key === 'flow' && kind === 'all' && !needle) && hit(c.name, c.blurb),
     );
-  const counts: Record<Exclude<Kind, 'all'>, number> = {
-    yours: yours.length,
-    made: groups.find((g) => g.id === 'made')?.playlists.length ?? 0,
-    fresh: groups.find((g) => g.id === 'fresh')?.playlists.length ?? 0,
-    picks: groups.find((g) => g.id === 'picks')?.playlists.length ?? 0,
-    mirrored: mirrored.length,
-    listenbrainz: groups.find((g) => g.id === 'listenbrainz')?.playlists.length ?? 0,
-  };
-  const kinds = (Object.keys(LABELS) as Exclude<Kind, 'all'>[]).filter(
-    (x) => x === 'yours' || counts[x] > 0,
-  );
-  const sortable = kind === 'yours' || kind === 'mirrored';
-  const label = (id: DiscoverSection) => groups.find((g) => g.id === id)?.label ?? LABELS[id];
+  // the server's shelves in its order, listenbrainz's own after the mirrored ones
+  const shelves = groups.filter((g) => g.playlists.length);
+  const [lastShelf, firstShelves] = [
+    shelves.filter((g) => g.id === 'listenbrainz'),
+    shelves.filter((g) => g.id !== 'listenbrainz'),
+  ];
+  const kinds: { id: Kind; label: string }[] = [
+    { id: 'all', label: 'All' },
+    { id: 'yours', label: 'Yours' },
+    ...firstShelves,
+    ...(mirrored.length ? [{ id: 'mirrored', label: 'Mirrored' }] : []),
+    ...lastShelf,
+  ];
+  const discoverRails = (list: typeof shelves) =>
+    list.map((g) => {
+      const cards = discoverShown(g.id);
+      return cards.length ? (
+        <Rail key={g.id} title={g.label}>
+          {cards.map((c) => (
+            <DiscoverCard key={c.key} card={c} />
+          ))}
+        </Rail>
+      ) : null;
+    });
 
   const discoverGrid = (id: DiscoverSection) => {
     const cards = discoverShown(id);
@@ -248,13 +262,28 @@ function PlaylistsPage() {
       </Empty>
     );
   };
+  const grid = (list: PlaylistSummary[]) => (
+    <div className={s.grid} data-shape="square">
+      {list.map((p) => {
+        const step = (by: -1 | 1) => {
+          const ids = ordering && !p.liked ? stepped(ordering, p.id, by) : null;
+          return ids ? () => void order.save(ids) : undefined;
+        };
+        return (
+          <PlaylistCard
+            key={p.id}
+            playlist={p}
+            drag={dragOf(p)}
+            onEarlier={step(-1)}
+            onLater={step(1)}
+          />
+        );
+      })}
+    </div>
+  );
   const yoursGrid = (list: PlaylistSummary[]) =>
     list.length ? (
-      <div className={s.grid} data-shape="square">
-        {list.map((p) => (
-          <PlaylistCard key={p.id} playlist={p} />
-        ))}
-      </div>
+      grid(list)
     ) : needle ? (
       <Empty title="Nothing by that name">Try part of its name.</Empty>
     ) : (
@@ -308,30 +337,47 @@ function PlaylistsPage() {
           ) : null}
 
           <div className={s.chips} role="tablist" aria-label="Kinds of playlist">
-            {(['all', ...kinds] as Kind[]).map((x) => (
+            {kinds.map((x) => (
               <button
-                key={x}
+                key={x.id}
                 type="button"
                 role="tab"
                 className={s.filterChip}
-                aria-selected={kind === x}
-                onClick={() => setKind(x)}
+                aria-selected={kind === x.id}
+                onClick={() => setKind(x.id)}
                 data-nav
               >
-                {x === 'all' ? 'All' : LABELS[x]}
+                {x.label}
               </button>
             ))}
-            {sortable ? (
+            {listed ? (
               <label className={m.plSort}>
                 <span>Sort</span>
                 <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
                   <option value="recent">Recent</option>
                   <option value="name">A to Z</option>
                   <option value="size">Most songs</option>
+                  <option value="own">Your order</option>
                 </select>
               </label>
             ) : null}
           </div>
+          {ordering ? (
+            <p className={m.plOrder}>
+              Drag playlists into the order you want, or move them from ⋯
+              {arranged ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void order.reset(ordering.map((p) => p.id)).then(() => setSort(null))
+                  }
+                  data-nav
+                >
+                  Reset
+                </button>
+              ) : null}
+            </p>
+          ) : null}
 
           {kind === 'all' ? (
             <>
@@ -346,16 +392,7 @@ function PlaylistsPage() {
                 </div>
                 {yoursGrid(yoursShown.slice(0, 12))}
               </section>
-              {(['made', 'fresh', 'picks'] as DiscoverSection[]).map((id) => {
-                const cards = discoverShown(id);
-                return cards.length ? (
-                  <Rail key={id} title={label(id)}>
-                    {cards.map((c) => (
-                      <DiscoverCard key={c.key} card={c} />
-                    ))}
-                  </Rail>
-                ) : null;
-              })}
+              {discoverRails(firstShelves)}
               {mirroredShown.length ? (
                 <Rail title="Mirrored">
                   {mirroredShown.map((p) => (
@@ -363,13 +400,7 @@ function PlaylistsPage() {
                   ))}
                 </Rail>
               ) : null}
-              {discoverShown('listenbrainz').length ? (
-                <Rail title={label('listenbrainz')}>
-                  {discoverShown('listenbrainz').map((c) => (
-                    <DiscoverCard key={c.key} card={c} />
-                  ))}
-                </Rail>
-              ) : null}
+              {discoverRails(lastShelf)}
               {discover.isError ? (
                 <p className={m.plNote}>
                   SoulSync's own playlists couldn't load. Try again in a moment.
@@ -380,11 +411,7 @@ function PlaylistsPage() {
             yoursGrid(yoursShown)
           ) : kind === 'mirrored' ? (
             mirroredShown.length ? (
-              <div className={s.grid} data-shape="square">
-                {mirroredShown.map((p) => (
-                  <PlaylistCard key={p.id} playlist={p} />
-                ))}
-              </div>
+              grid(mirroredShown)
             ) : (
               <Empty title="Nothing by that name">Try part of its name.</Empty>
             )

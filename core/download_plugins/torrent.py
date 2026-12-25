@@ -86,7 +86,8 @@ from core.download_plugins.torrent_stall import (
     get_stall_timeout,
 )
 from core.download_plugins.types import AlbumResult, DownloadStatus, TrackResult
-from core.download_plugins.query_variants import indexer_query_variants
+from core.download_plugins.query_variants import indexer_query_variants, other_spellings
+from core.indexer_client import IndexerClient
 from core.prowlarr_client import (
     DEFAULT_MUSIC_CATEGORIES,
     ProwlarrClient,
@@ -97,6 +98,7 @@ from core.prowlarr_client import (
 )
 from core.search.warnings import note_indexer_failure
 from core.torrent_clients import get_adapter_for_library as _adapter_for_library
+from core.torrent_clients.base import AdoptedRef
 
 
 def get_active_torrent_adapter():
@@ -112,6 +114,7 @@ from core.quality.release_format import (
     audio_quality_from_release_title,
     evaluate_release,
     is_sample_release,
+    is_video_release,
 )
 
 logger = get_logger("download_plugins.torrent")
@@ -172,7 +175,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
     torrent client adapter."""
 
     def __init__(self) -> None:
-        self._prowlarr = ProwlarrClient()
+        # prowlarr and jackett together (#2860): torrent indexers from either
+        self._prowlarr = IndexerClient()
         # Track every download we've kicked off. Keyed by our own
         # uuid — NOT the adapter's hash — because the orchestrator
         # owns the lifecycle and we need a stable id even before
@@ -435,12 +439,15 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             submission_row = self.active_downloads.get(download_id) or {}
 
         try:
-            from core.torrent_clients.base import ReleaseRejected, add_torrent_smart
+            from core.downloads.torrent_file_pick import holds_no_music
+            from core.torrent_clients.base import ReleaseRejected, WrongContents, add_torrent_smart
 
             # #1149 stage 2: the title cleared, now check what is actually in
             # the release. A title saying FLAC over a folder of MP3s is the
             # case a title-only check cannot catch.
             def _verify(names):
+                if holds_no_music(names):
+                    raise WrongContents("The torrent has no audio files")
                 if not allowed_formats:
                     return True, ''
                 return evaluate_release(
@@ -455,6 +462,9 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             add_kw: Dict[str, Any] = {
                 'fallback_magnet': fallback_magnet,
                 'verify_files': _verify,
+                # one the client already holds comes back marked (AdoptedRef):
+                # it can be the user's own, so nothing here removes or limits it
+                'adopt_existing': True,
                 'pick_files': pick_files,
                 'selection': selection,
             }
@@ -468,7 +478,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                         display_name, rejected.reason)
             self._mark_error(
                 download_id,
-                f"Does not match the quality profile: {rejected.reason}", failure_kind='content')
+                rejected.reason if isinstance(rejected, WrongContents)
+                else f"Does not match the quality profile: {rejected.reason}", failure_kind='content')
             return
         except Exception as e:
             self._mark_error(download_id, f"add_torrent failed: {e}")
@@ -490,6 +501,9 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         if cancelled:
             # review 5 W2-WC-5: cancelled while the add was in flight, so the
             # cancel had no hash to remove. retire the late torrent here
+            # (not one that was in the client before this grab)
+            if isinstance(torrent_hash, AdoptedRef):
+                return
             try:
                 run_async(adapter.remove(
                     torrent_hash,
@@ -511,6 +525,7 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         # instead of holding this worker for the full album deadline. Read
         # per-download so a settings change applies to in-flight torrents.
         stall = StallTracker(get_stall_timeout())
+        last_status = None
         while time.monotonic() < deadline:
             if self.shutdown_check and self.shutdown_check():
                 return
@@ -534,6 +549,7 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                 continue
 
             misses.reset()
+            last_status = status
 
             with self._lock:
                 row = self.active_downloads.get(download_id)
@@ -557,13 +573,15 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             if status.state == 'error':
                 # Clean the dead torrent out of the client, or it's left orphaned
                 # (active in qbit, untracked here) and re-grabbed as a duplicate.
-                self._cleanup_torrent(torrent_hash, get_stall_action())
+                self._cleanup_torrent(torrent_hash, get_stall_action(),
+                                      hit_and_run=_would_hit_and_run(selection, status))
                 self._mark_error(download_id, status.error or "Torrent client reported error")
                 return
 
             if stall.is_stalled(status.downloaded, status.state, time.monotonic(),
                                 size=status.size):
-                self._handle_stalled(download_id, torrent_hash, get_stall_action())
+                self._handle_stalled(download_id, torrent_hash, get_stall_action(),
+                                     hit_and_run=_would_hit_and_run(selection, status))
                 return
 
             time.sleep(_POLL_INTERVAL_SECONDS)
@@ -581,18 +599,34 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             self._finalize_download(download_id, final.save_path or last_save_path,
                                     torrent_name=final.name)
             return
-        self._cleanup_torrent(torrent_hash, get_stall_action())
+        self._cleanup_torrent(torrent_hash, get_stall_action(),
+                              hit_and_run=_would_hit_and_run(selection, final or last_status))
         self._mark_error(download_id, "Torrent download timed out")
 
-    def _cleanup_torrent(self, torrent_hash: str, action: str) -> None:
+    def _cleanup_torrent(self, torrent_hash: str, action: str, *,
+                         hit_and_run: bool = False) -> str:
         """Remove (abandon) or pause a dead/stalled/timed-out torrent in the
         client so it isn't left ORPHANED — active in qbit but no longer tracked
         here, which makes SoulSync re-grab the same dead torrent as a duplicate
         on the next attempt (noldevin). Best-effort: a client error is logged,
-        not raised, so the download still fails cleanly."""
+        not raised, so the download still fails cleanly.
+
+        One the client had before this grab is left as it is, and so is a
+        private one with data on it (``hit_and_run``) unless the user asked for
+        a pause: it can still finish and seed there. Returns what became of the
+        torrent, in words for the error the user reads."""
+        if isinstance(torrent_hash, AdoptedRef):
+            logger.info("Torrent %s was in the client before this grab, leaving it there",
+                        torrent_hash[:8])
+            return "left in your client, it was there before"
+        if hit_and_run and action != "pause":
+            logger.info("Torrent %s is a private one with data on it, leaving it in the client",
+                        torrent_hash[:8])
+            return "left in your client, removing it would be a hit and run"
+        verb = "paused" if action == "pause" else "removed"
         adapter = get_active_torrent_adapter()
         if adapter is None or not torrent_hash:
-            return
+            return verb
         try:
             if action == "pause":
                 run_async(adapter.pause(torrent_hash))
@@ -603,14 +637,15 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         except Exception as e:
             logger.warning("Torrent cleanup (%s) on %s failed: %s",
                            action, torrent_hash[:8] if torrent_hash else "?", e)
+        return verb
 
-    def _handle_stalled(self, download_id: str, torrent_hash: str, action: str) -> None:
+    def _handle_stalled(self, download_id: str, torrent_hash: str, action: str, *,
+                        hit_and_run: bool = False) -> None:
         """A torrent made no progress past the stall timeout. Abandon it
         (remove from client + delete its partial data) or pause it for the
         user, then fail the download so the worker frees up."""
         timeout_min = round(get_stall_timeout() / 60, 1)
-        self._cleanup_torrent(torrent_hash, action)
-        verb = "paused" if action == "pause" else "removed"
+        verb = self._cleanup_torrent(torrent_hash, action, hit_and_run=hit_and_run)
         self._mark_error(
             download_id,
             f"Torrent stalled (no progress for {timeout_min} min) — {verb}",
@@ -710,7 +745,12 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         the ratio/time limit into the torrent client so it enforces (arr-style);
         'soulsync' (default) records the grab for the seeding sweep. If a client
         push fails/isn't supported, fall back to recording so the goal still
-        applies. Best-effort — never raises into the completion path."""
+        applies. Best-effort — never raises into the completion path.
+
+        A torrent the client had before this grab keeps its own seeding: no
+        limit is set on it and the sweep never hears of it."""
+        if isinstance(torrent_hash, AdoptedRef):
+            return
         try:
             from core.settings import config_manager
             mode = config_manager.get('torrent_client.seed_mode', 'soulsync')
@@ -776,7 +816,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             # monitor cancels errored rows before retrying, and that used to
             # delete the torrent the user asked us to keep.
             already_handled = bool(row) and str(row.get('state', '')).endswith('Errored')
-        if adapter and torrent_hash and not already_handled:
+        if adapter and torrent_hash and not already_handled \
+                and not isinstance(torrent_hash, AdoptedRef):
             try:
                 await adapter.remove(torrent_hash, delete_files=remove)
             except Exception as e:
@@ -919,9 +960,12 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         # Phase 2: try the preserved indexer endpoints for this release.
         # A fetch/add error can be endpoint-specific. A verified content
         # rejection is terminal for the whole identified release.
-        from core.torrent_clients.base import ReleaseRejected, add_torrent_smart
+        from core.downloads.torrent_file_pick import holds_no_music
+        from core.torrent_clients.base import ReleaseRejected, WrongContents, add_torrent_smart
 
         def _verify(names):
+            if holds_no_music(names):
+                raise WrongContents("The torrent has no audio files")
             if not allowed_formats:
                 return True, ''
             return evaluate_release(
@@ -930,6 +974,7 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             )
 
         torrent_id = None
+        selection: Dict[str, Any] = {}
         ov_cat, ov_save = _music_torrent_overrides()
         for source in release_sources(picked):
             source_url = source.download_url or source.magnet_uri
@@ -939,6 +984,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                 add_kw: Dict[str, Any] = {
                     'fallback_magnet': source.magnet_uri,
                     'verify_files': _verify,
+                    'adopt_existing': True,   # as in _download_thread
+                    'selection': selection,
                 }
                 if ov_cat:
                     add_kw['category'] = ov_cat
@@ -948,7 +995,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             except ReleaseRejected as rejected:
                 logger.info("[Torrent album] Refused '%s' after reading its file list: %s",
                             picked.title, rejected.reason)
-                result['error'] = f'Release does not match the quality profile: {rejected.reason}'
+                result['error'] = (rejected.reason if isinstance(rejected, WrongContents)
+                                   else f'Release does not match the quality profile: {rejected.reason}')
                 result['fallback'] = True
                 return result
             except Exception:  # endpoint unavailable; keep its URLs out of logs
@@ -973,6 +1021,13 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         # thousands of polls while torrent_stall_timeout_seconds sat unread.
         # Same tracker, same settings, injected into the shared loop.
         stall = StallTracker(get_stall_timeout())
+        last_status = None
+
+        def _poll():
+            nonlocal last_status
+            status = run_async(adapter.get_status(torrent_id))
+            last_status = status or last_status
+            return status
 
         def _stalled(status, now) -> bool:
             return stall.is_stalled(
@@ -984,15 +1039,14 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
 
         def _on_stall() -> str:
             nonlocal cleaned_up
-            action = get_stall_action()
-            self._cleanup_torrent(torrent_id, action)
+            verb = self._cleanup_torrent(torrent_id, get_stall_action(),
+                                         hit_and_run=_would_hit_and_run(selection, last_status))
             cleaned_up = True
-            verb = 'paused' if action == 'pause' else 'removed'
             return (f'Torrent stalled (no progress for '
                     f'{round(get_stall_timeout() / 60, 1)} min) — {verb}')
 
         save_path = poll_album_download(
-            get_status=lambda: run_async(adapter.get_status(torrent_id)),
+            get_status=_poll,
             title=picked.title,
             emit=_emit,
             # Torrent adapters flip to 'seeding' on completion (files
@@ -1029,7 +1083,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             # (harmless, but the second remove logs a warning about a hash the
             # client has correctly forgotten).
             if not cleaned_up:
-                self._cleanup_torrent(torrent_id, get_stall_action())
+                self._cleanup_torrent(torrent_id, get_stall_action(),
+                                      hit_and_run=_would_hit_and_run(selection, last_status))
             # Fallback-eligible: the album source could not deliver, so the
             # batch should return to the per-track flow (and, in hybrid mode,
             # the next configured source) instead of hard-failing. Without
@@ -1095,6 +1150,16 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
 # ---------------------------------------------------------------------------
 
 
+def _would_hit_and_run(selection: Dict[str, Any], status) -> bool:
+    """True when removing this torrent is a hit and run: it's a private
+    tracker's and it already took some data. ``selection`` has the flag from
+    the .torrent, the client's own flag covers a magnet or a link only the
+    client could read. With no status at all it may have data, so yes."""
+    if not (selection.get('private') or getattr(status, 'private', None)):
+        return False
+    return status is None or bool(status.downloaded or status.progress)
+
+
 def _song_picker(wanted_track, quality_profile_id):
     """The file pick for one requested song, or None to download it whole.
 
@@ -1111,8 +1176,15 @@ def _song_picker(wanted_track, quality_profile_id):
     if profile.get('release_import_mode') == 'album_tracks':
         return None
     artist = str((wanted_track or {}).get('artist') or '')
-    from core.downloads.torrent_file_pick import pick_requested_files
-    return lambda files: pick_requested_files(files, title, artist)
+    from core.downloads.torrent_file_pick import pick_requested_files, song_is_missing
+    from core.torrent_clients.base import WrongContents
+
+    def _pick(files):
+        keep = pick_requested_files(files, title, artist)
+        if keep is None and song_is_missing(files, title, artist):
+            raise WrongContents(f'"{title}" is not among the songs in the torrent')
+        return keep
+    return _pick
 
 
 def _only_picked(audio_files: List[Path], picked: Dict[str, int]) -> List[Path]:
@@ -1475,6 +1547,8 @@ async def _prowlarr_search_query_with_variants(
     * a failed search raises instead of masquerading as zero hits (dd28-02),
       so the per-source UI can report it — the hybrid chain already swallows
       per-source exceptions, so its behaviour is unchanged;
+    * a query with punctuation or accents is asked without them as well, and
+      both answers count (``other_spellings``);
     * a query that yields nothing is retried with progressively relaxed
       variants before giving up (dd28-07);
     * the shared indexer allowlist is narrowed to this protocol (dd28-37).
@@ -1519,7 +1593,10 @@ async def _prowlarr_search_query_with_variants(
         fan_out_ids = []
 
     first_error: Optional[Exception] = None
-    for attempt, variant in enumerate(variants):
+
+    async def _ask(variant: str) -> List[ProwlarrSearchResult]:
+        """this protocol's music releases for one query, none when it failed"""
+        nonlocal first_error
         try:
             if fan_out_ids:
                 results, failures = await prowlarr.search_each_indexer(
@@ -1566,12 +1643,22 @@ async def _prowlarr_search_query_with_variants(
             # nothing works out. Keep trying, remember the first cause.
             logger.warning("Prowlarr %s search failed for %r: %s", protocol, variant, e)
             first_error = first_error or e
-            continue
+            return []
         except Exception as e:  # noqa: BLE001
             logger.error("Prowlarr %s search errored for %r: %s", protocol, variant, e)
             first_error = first_error or e
-            continue
-        usable = [r for r in results if r.protocol == protocol]
+            return []
+        # a music video is not the song. dropped here, before the check for an
+        # empty answer, so a wave of videos still gets the relaxed query
+        return [r for r in results
+                if r.protocol == protocol and not is_video_release(
+                    r.title, getattr(r, 'categories', None))]
+
+    for attempt, variant in enumerate(variants):
+        usable = await _ask(variant)
+        if not attempt:
+            for spelling in other_spellings(query):
+                usable += await _ask(spelling)
         if usable:
             if attempt:
                 logger.info(

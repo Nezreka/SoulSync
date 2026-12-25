@@ -104,12 +104,16 @@ def _artist_id_fits(conn, artist_id: Any, service: str, value: str) -> bool:
     stored with the id say a cast, or another artist holding it). A file
     tagged before #2762 carries the Mulan cast's Deezer id beside "Lea
     Salonga": read back, it put the cast's id on her again. A spelling
-    difference ("mgk" / "Machine Gun Kelly") is no reason to leave it out."""
+    difference ("mgk" / "Machine Gun Kelly") is no reason to leave it out.
+    An id that was taken off this artist before stays off: the file still has
+    it from the time it was wrong (#2974)."""
     from core.library2.artist_id_names import id_fits_name
+    from core.library2.identity_history import was_taken_off
     row = conn.execute("SELECT name FROM lib2_artists WHERE id=?", (int(artist_id),)).fetchone()
     if row is None or not row[0]:
         return True
-    return id_fits_name(conn, row[0], service, value)
+    return (not was_taken_off(conn, "artist", artist_id, service, value)
+            and id_fits_name(conn, row[0], service, value))
 
 
 @dataclass

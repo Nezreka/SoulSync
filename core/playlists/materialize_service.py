@@ -270,6 +270,7 @@ def _rebuild_one_from_db(db, config_manager, playlist: dict, *, profile_id: int 
     # comes from the row, not from whoever happens to be calling
     from core.library_scope import library_scope_for_profile, reset_library_scope, set_library_scope
     library_root = library_root_for_profile(import_owner_id(playlist))
+    from core.library2.same_cut import find_same_cut
     from core.wishlist.soundcloud_exact import is_exact_id, upload_file
     resolved: List[dict] = []
     seen = set()
@@ -294,6 +295,9 @@ def _rebuild_one_from_db(db, config_manager, playlist: dict, *, profile_id: int 
                     db_track, conf = db.check_track_exists(title, artist, confidence_threshold=0.7)
                 except Exception:
                     continue
+                if db_track is None or conf < 0.7:
+                    # what the sync puts on the server's playlist is in the folder too
+                    db_track, conf = find_same_cut(db, title, artist, t.get("duration_ms"))
                 if db_track is None or conf < 0.7:
                     continue
                 file_path = getattr(db_track, "file_path", None)
@@ -359,7 +363,19 @@ def rebuild_mirrored_playlist_if_organized(db, config_manager, playlist_id, *, p
     return summary
 
 
+def rebuild_after_refill(db, playlist) -> None:
+    """a playlist that fills itself (rules, a mix) has other songs now: the same
+    for its folder, when it has one. never raises, the songs are saved"""
+    try:
+        from core.settings import config_manager
+        rebuild_mirrored_playlist_if_organized(
+            db, config_manager, playlist["id"], profile_id=int(playlist.get("profile_id") or 1))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("the folder of playlist %s wasn't rebuilt: %s", playlist.get("id"), exc)
+
+
 __all__ = [
+    "rebuild_after_refill",
     "collect_batch_real_paths",
     "playlist_output_identity",
     "materialize_playlist_from_batch",

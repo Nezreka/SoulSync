@@ -1,6 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { YourArtist } from './-discover.your-artists';
 import type {
   ArtistPool,
@@ -17,17 +19,11 @@ import {
   refreshYourArtists,
   saveDiscoverSettings,
 } from './-discover.api';
-import {
-  enabledSources,
-  SOURCES_NONE_SELECTED,
-  SOURCES_SAVE_FAILED,
-  SOURCES_SAVED,
-} from './-discover.your-albums-actions';
+import { enabledSources } from './-discover.your-albums-actions';
 import {
   applyArtistsModalFilter,
   ARTISTS_DEFAULT_SOURCES,
   ARTISTS_MODAL_SEARCH_DEBOUNCE_MS,
-  ARTISTS_REFRESH_FAILED,
   ARTISTS_REFRESH_MAX_ATTEMPTS,
   ARTISTS_REFRESH_POLL_MS,
   artistSourcesSavePayload,
@@ -40,7 +36,6 @@ import {
   poolWatchlistValue,
   setArtistsModalPage,
   toggleArtistSource,
-  WATCHLIST_TOGGLE_FAILED,
   watchlistRequest,
   watchlistToast,
 } from './-discover.your-artists-actions';
@@ -143,16 +138,31 @@ export function useYourArtists(onToast: (toast: ArtistsToast) => void): YourArti
   const saveSources = useCallback(async () => {
     const enabled = enabledSources(sourcesState);
     if (enabled.length === 0) {
-      toastRef.current({ message: SOURCES_NONE_SELECTED, level: 'error' });
+      toastRef.current({
+        message: i18nT('discover.yourAlbums.sourcesNoneSelected', {
+          defaultValue: 'Select at least one source',
+        }),
+        level: 'error',
+      });
       return;
     }
     try {
       await saveDiscoverSettings(artistSourcesSavePayload(enabled));
       setSourcesOpen(false);
       setSavedEnabled(enabled);
-      toastRef.current({ message: SOURCES_SAVED, level: 'success' });
+      toastRef.current({
+        message: i18nT('discover.yourAlbums.sourcesSaved', {
+          defaultValue: 'Sources saved — refresh to apply',
+        }),
+        level: 'success',
+      });
     } catch {
-      toastRef.current({ message: SOURCES_SAVE_FAILED, level: 'error' });
+      toastRef.current({
+        message: i18nT('discover.yourAlbums.sourcesSaveFailed', {
+          defaultValue: 'Failed to save sources',
+        }),
+        level: 'error',
+      });
     }
   }, [sourcesState]);
 
@@ -173,7 +183,12 @@ export function useYourArtists(onToast: (toast: ArtistsToast) => void): YourArti
     try {
       await refreshYourArtists();
     } catch {
-      toastRef.current({ message: ARTISTS_REFRESH_FAILED, level: 'error' });
+      toastRef.current({
+        message: i18nT('discover.yourArtists.refreshFailed', {
+          defaultValue: 'Failed to start refresh',
+        }),
+        level: 'error',
+      });
       setRefreshing(false);
       return;
     }
@@ -333,7 +348,12 @@ export function useYourArtists(onToast: (toast: ArtistsToast) => void): YourArti
         // _syncYaCardWatchlist (5559): every card showing this pool follows.
         setWatchOverrides((prev) => ({ ...prev, [poolId]: poolWatchlistValue(!currently) }));
       } catch {
-        toastRef.current({ message: WATCHLIST_TOGGLE_FAILED, level: 'error' });
+        toastRef.current({
+          message: i18nT('discover.yourArtists.watchlistToggleFailed', {
+            defaultValue: 'Failed to update watchlist',
+          }),
+          level: 'error',
+        });
       }
     },
     [watchOverrides],

@@ -9,7 +9,9 @@
  * one place a playlist is managed.
  *
  * A mirror is keyed by its source and that source's playlist id, the same key
- * the backend dedupes on, so importing twice opens the first one.
+ * the backend dedupes on, so importing twice opens the first one. A Spotify
+ * playlist has two keys, its id from your account and another from a pasted
+ * link; the backend sends the other one along (twin_source) and both open it.
  */
 
 import {
@@ -17,11 +19,12 @@ import {
   setPlaylistCoverUrl,
   type UserPlaylistTrack,
 } from '@/features/playlists/user-playlists';
+import { t as i18nT } from '@/i18n';
 
 import type { SourceSkipped } from './-sync.state';
 
 import { postMirrorPlaylist } from './-sync.api';
-import { buildMirrorPayload, type MirrorSourceTrack } from './-sync.import';
+import { buildMirrorPayload, type MirrorPayload, type MirrorSourceTrack } from './-sync.import';
 
 export function mirrorKey(source: string, sourceId: string | number): string {
   return `${source}:${String(sourceId)}`;
@@ -35,10 +38,21 @@ export async function fetchMirrorIndex(): Promise<Map<string, number>> {
   const rows = (await response.json()) as unknown;
   const index = new Map<string, number>();
   if (!Array.isArray(rows)) return index;
-  for (const row of rows as { id?: number; source?: string; source_playlist_id?: string }[]) {
+  const twins = new Map<string, number>();
+  for (const row of rows as {
+    id?: number;
+    source?: string;
+    source_playlist_id?: string;
+    twin_source?: string;
+    twin_source_playlist_id?: string;
+  }[]) {
     if (typeof row.id !== 'number' || !row.source || row.source_playlist_id == null) continue;
     index.set(mirrorKey(row.source, row.source_playlist_id), row.id);
+    if (row.twin_source && row.twin_source_playlist_id)
+      twins.set(mirrorKey(row.twin_source, row.twin_source_playlist_id), row.id);
   }
+  // one imported both ways before this: each keeps opening its own
+  for (const [key, id] of twins) if (!index.has(key)) index.set(key, id);
   return index;
 }
 
@@ -67,10 +81,21 @@ export interface ImportSpec {
 export async function importPlaylist(spec: ImportSpec): Promise<number> {
   if (spec.save) return spec.save();
   if (!spec.loadTracks || !spec.toMirrorTracks) {
-    throw new Error(`Couldn't import ${spec.name}`);
+    throw new Error(
+      i18nT('sync.importer.couldntImport', {
+        defaultValue: "Couldn't import {{name}}",
+        name: spec.name,
+      }),
+    );
   }
   const { tracks, sourceSkipped } = await spec.loadTracks();
-  if (!tracks.length) throw new Error(`${spec.name} has no tracks to import`);
+  if (!tracks.length)
+    throw new Error(
+      i18nT('sync.importer.noTracksToImport', {
+        defaultValue: '{{name}} has no tracks to import',
+        name: spec.name,
+      }),
+    );
   const res = await postMirrorPlaylist(
     buildMirrorPayload(
       spec.source,
@@ -86,7 +111,13 @@ export async function importPlaylist(spec: ImportSpec): Promise<number> {
     ),
   );
   if (!res.success || typeof res.playlist_id !== 'number') {
-    throw new Error(res.error || `Couldn't import ${spec.name}`);
+    throw new Error(
+      res.error ||
+        i18nT('sync.importer.couldntImport', {
+          defaultValue: "Couldn't import {{name}}",
+          name: spec.name,
+        }),
+    );
   }
   return res.playlist_id;
 }
@@ -109,17 +140,29 @@ export function canCopyAsMine(spec: ImportSpec): boolean {
  */
 export async function copyPlaylistAsMine(spec: ImportSpec): Promise<number> {
   if (!canCopyAsMine(spec) || !spec.loadTracks || !spec.toMirrorTracks) {
-    throw new Error(`${spec.name} can only be imported, not copied`);
+    throw new Error(
+      i18nT('sync.importer.cannotCopy', {
+        defaultValue: '{{name}} can only be imported, not copied',
+        name: spec.name,
+      }),
+    );
   }
   const { tracks } = await spec.loadTracks();
-  const normalized = buildMirrorPayload(
-    spec.source,
-    spec.sourceId,
-    spec.name,
-    spec.toMirrorTracks(tracks) as MirrorSourceTrack[],
-  ).tracks;
+  return keepAsMine(
+    buildMirrorPayload(
+      spec.source,
+      spec.sourceId,
+      spec.name,
+      spec.toMirrorTracks(tracks) as MirrorSourceTrack[],
+      { image_url: spec.imageUrl },
+    ),
+  );
+}
+
+/** The same from what a mirror would have been saved with: a file, a search result. */
+export async function keepAsMine(payload: MirrorPayload): Promise<number> {
   const songs: UserPlaylistTrack[] = [];
-  for (const t of normalized) {
+  for (const t of payload.tracks) {
     if (!t.track_name || !t.artist_name) continue;
     const id = String(t.source_track_id ?? '');
     songs.push({
@@ -128,14 +171,20 @@ export async function copyPlaylistAsMine(spec: ImportSpec): Promise<number> {
       album_name: t.album_name,
       duration_ms: t.duration_ms,
       image_url: t.image_url ?? null,
-      ...(id ? { source: spec.source, source_id: id } : {}),
+      ...(id ? { source: payload.source, source_id: id } : {}),
     });
   }
-  if (!songs.length) throw new Error(`${spec.name} has no tracks to copy`);
-  const created = await createUserPlaylist(spec.name, songs);
-  if (spec.imageUrl) {
+  if (!songs.length)
+    throw new Error(
+      i18nT('sync.importer.noTracksToCopy', {
+        defaultValue: '{{name}} has no tracks to copy',
+        name: payload.name,
+      }),
+    );
+  const created = await createUserPlaylist(payload.name, songs);
+  if (payload.image_url) {
     // the source's cover comes along when it can; a copy without one still works
-    await setPlaylistCoverUrl(created.id, spec.imageUrl).catch(() => undefined);
+    await setPlaylistCoverUrl(created.id, payload.image_url).catch(() => undefined);
   }
   return created.id;
 }

@@ -21,6 +21,12 @@ fixes this exists to deliver. Stable remains selectable for anyone who wants it.
 Python, a container, or the wrong user all fail differently and need different
 fixes; collapsing them into "update failed" sends people hunting the wrong thing.
 
+**Keeping itself current (off by default) never touches what is running.** Once a
+day :func:`stage_update` puts a newer build into a folder beside the overlay, and
+the next start puts that folder in the overlay's place before anything imports
+yt-dlp (:func:`swap_in_staged`). A build that doesn't import goes away again and
+the one before it is used.
+
 The core here is pure — the subprocess and the network are injected — because the
 one thing worse than not updating is a settings button that hangs the server.
 """
@@ -33,8 +39,14 @@ import re
 import shutil
 import sys
 import sysconfig
+import threading
+import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from utils.logging_config import get_logger
+
+logger = get_logger("ytdlp_update")
 
 STABLE = "stable"
 NIGHTLY = "nightly"
@@ -42,6 +54,11 @@ DEFAULT_CHANNEL = NIGHTLY
 
 PYPI_URL = "https://pypi.org/pypi/yt-dlp/json"
 _TIMEOUT = 300          # pip over a slow link; still bounded
+_IMPORT_TIMEOUT = 60    # one import, at a start with a new build waiting
+_DAY = 24 * 3600
+
+#: one install at a time: the button and the daily check share the folders
+_installing = threading.Lock()
 
 
 def overlay_dir() -> Path:
@@ -63,9 +80,37 @@ def activate_overlay_dir(target: Optional[Path] = None) -> Optional[str]:
     if not d.is_dir():
         return None
     s = str(d)
+    # an image update can bring a newer yt-dlp than the one put here months
+    # ago, which then won over it for good
+    mine = _version_in(d)
+    if mine and s not in sys.path and _newer(version_on_disk(), mine):
+        return None
     if s not in sys.path:
         sys.path.insert(0, s)
     return s
+
+
+def _version_in(folder: Path) -> Optional[str]:
+    """the yt-dlp installed in one folder, by its metadata"""
+    from importlib.metadata import distributions   # noqa: PLC0415
+    return next((d.version for d in distributions(name="yt-dlp", path=[str(folder)])), None)
+
+
+def _beside_overlay(suffix: str) -> Path:
+    d = overlay_dir()
+    return d.with_name(d.name + suffix)
+
+
+def staging_dir() -> Path:
+    """A newer build that waits for the next start. Beside the overlay, so
+    taking its place is a rename."""
+    return _beside_overlay(".next")
+
+
+def staged_version() -> Optional[str]:
+    """The build that is ready for the next start, or None."""
+    d = staging_dir()
+    return _version_in(d) if d.is_dir() else None
 
 
 def _env_is_writable() -> bool:
@@ -283,23 +328,32 @@ def interpret_result(returncode: Any, stdout: Any = "", stderr: Any = "",
             "detail": out.strip() or "pip produced no output."}
 
 
+def _run(cmd: List[str], timeout: float) -> Tuple[int, str, str]:
+    import subprocess
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return p.returncode, p.stdout, p.stderr
+
+
 def run_update(channel: Any = DEFAULT_CHANNEL, *, python: Optional[str] = None,
                runner: Optional[Callable] = None,
                target_dir: Optional[str] = None) -> Dict[str, Any]:
     """Install the newest yt-dlp on ``channel``. When the Python environment
     isn't writable (e.g. Docker /opt/venv owned by root), falls back cleanly to
     SoulSync's persisted writable ``overlay_dir()`` via ``pip --target``."""
-    py = python or sys.executable
-    before = installed_version()
-    if runner is None:
-        def runner(c, timeout):
-            import subprocess
-            p = subprocess.run(c, capture_output=True, text=True, timeout=timeout)
-            return p.returncode, p.stdout, p.stderr
+    with _installing:
+        res = _install(channel, python or sys.executable, runner or _run, target_dir)
+    if res.get("ok") and target_dir is None:
+        # what waited for the next start would go in over this one
+        shutil.rmtree(staging_dir(), ignore_errors=True)
+    return res
 
+
+def _install(channel: Any, py: str, runner: Callable, target_dir: Optional[str]) -> Dict[str, Any]:
+    before = installed_version()
     used_overlay = False
     chosen_target = target_dir
-    if chosen_target is None and not _env_is_writable():
+    # an overlay in use wins over the environment: the update goes there
+    if chosen_target is None and (str(overlay_dir()) in sys.path or not _env_is_writable()):
         d = overlay_dir()
         try:
             d.mkdir(parents=True, exist_ok=True)
@@ -348,7 +402,7 @@ def run_update(channel: Any = DEFAULT_CHANNEL, *, python: Optional[str] = None,
         except Exception as exc:  # noqa: BLE001
             err = f"{err}\noverlay fallback failed: {exc}".strip()
 
-    if code == 0 and chosen_target:
+    if code == 0 and chosen_target and chosen_target != target_dir:
         activate_overlay_dir(Path(chosen_target))
 
     res = interpret_result(code, out, err, installed_before=before)
@@ -359,7 +413,124 @@ def run_update(channel: Any = DEFAULT_CHANNEL, *, python: Optional[str] = None,
     return res
 
 
+# ── keeping itself current ──────────────────────────────────────────────────
+
+_IMPORT_CHECK = ("import os, sys; at = os.path.realpath(sys.argv[1]); sys.path.insert(0, at); import yt_dlp; "
+                 "assert os.path.realpath(yt_dlp.__file__).startswith(at); yt_dlp.YoutubeDL({'quiet': True})")
+
+
+def _imports(folder: Path, python: str, runner: Callable) -> bool:
+    """Does the yt-dlp in ``folder`` start? Asked in a process of its own: a
+    half imported package can't be taken back out of this one."""
+    try:
+        code, _out, err = runner([python, "-c", _IMPORT_CHECK, str(folder)], _IMPORT_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001 - a timeout: not good enough either
+        code, err = 1, exc
+    if code != 0:
+        logger.warning("the yt-dlp in %s doesn't start: %s", folder, str(err)[-400:])
+    return code == 0
+
+
+def _pypi() -> str:
+    import requests   # noqa: PLC0415
+    return requests.get(PYPI_URL, timeout=20).text
+
+
+def stage_update(channel: Any = DEFAULT_CHANNEL, *, python: Optional[str] = None,
+                 runner: Optional[Callable] = None, fetch: Optional[Callable] = None) -> Dict[str, Any]:
+    """Get a newer build ready for the next start, when there is one. What is
+    running and what the overlay holds stay as they are."""
+    try:
+        latest = parse_pypi((fetch or _pypi)(), channel)
+    except Exception as exc:  # noqa: BLE001 - offline: tomorrow again
+        return {"ok": False, "changed": False, "message": "Couldn't reach PyPI: %s" % exc}
+    if not latest:
+        return {"ok": False, "changed": False, "message": "PyPI named no version"}
+    have = [v for v in (installed_version(), version_on_disk(), staged_version()) if v]
+    if any(not _newer(latest, v) for v in have):
+        return {"ok": True, "changed": False, "message": "Already on the newest build"}
+
+    python, runner = python or sys.executable, runner or _run
+    # built under another name: a folder called .next is always a whole one
+    part = _beside_overlay(".part")
+    with _installing:
+        shutil.rmtree(part, ignore_errors=True)
+        try:
+            part.mkdir(parents=True)
+            res = _install(channel, python, runner, str(part))
+            if not res.get("ok"):
+                return {**res, "changed": False}
+            if not _imports(part, python, runner):
+                return {"ok": False, "changed": False, "message": "yt-dlp %s doesn't start here" % latest}
+            shutil.rmtree(staging_dir(), ignore_errors=True)
+            part.rename(staging_dir())
+        except OSError as exc:
+            return {"ok": False, "changed": False, "message": "Couldn't keep yt-dlp %s: %s" % (latest, exc)}
+        finally:
+            shutil.rmtree(part, ignore_errors=True)
+    return {"ok": True, "changed": True, "version": latest,
+            "message": "yt-dlp %s is ready, it's used after the next restart" % latest}
+
+
+def swap_in_staged(*, python: Optional[str] = None, runner: Optional[Callable] = None) -> Optional[str]:
+    """At the start, before anything imports yt-dlp: the build that waited takes
+    the overlay's place. The one before it is kept until the new one has started
+    once, and comes back if it doesn't. Returns the version that went in."""
+    overlay, ready, old = overlay_dir(), staging_dir(), _beside_overlay(".old")
+    try:
+        if old.is_dir() and not overlay.is_dir():
+            old.rename(overlay)     # the last start ended between the two renames
+        if old.is_dir():
+            version = _version_in(overlay)      # ...or before it knew the new one starts
+        else:
+            version = staged_version()
+            if not version:
+                return None
+            if overlay.is_dir():
+                overlay.rename(old)
+            ready.rename(overlay)
+        if _imports(overlay, python or sys.executable, runner or _run):
+            shutil.rmtree(old, ignore_errors=True)
+            logger.info("yt-dlp %s is in use from this start on", version)
+            return version
+        shutil.rmtree(overlay, ignore_errors=True)
+    except OSError as exc:
+        logger.warning("the newer yt-dlp couldn't be put in place: %s", exc)
+    try:
+        if old.is_dir() and not overlay.is_dir():
+            old.rename(overlay)
+    except OSError as exc:      # the start goes on with the environment's own
+        logger.warning("the yt-dlp from before couldn't be put back: %s", exc)
+    return None
+
+
+def daily_check(config_get: Callable, last: float, *, now: float, stage: Callable = stage_update) -> float:
+    """One look at the clock: gets a newer build ready when the switch is on
+    and the last check is a day old. Returns when it last checked."""
+    if not config_get("youtube.ytdlp_auto_update", False) or now - last < _DAY:
+        return last
+    res = stage(config_get("youtube.ytdlp_channel", DEFAULT_CHANNEL))
+    logger.info("daily yt-dlp check: %s", res.get("message"))
+    return now
+
+
+def start_daily_check(config_get: Callable) -> threading.Thread:
+    def loop():
+        last = 0.0
+        while True:
+            # looks every quarter of an hour, so the switch works without a restart
+            time.sleep(900)
+            try:
+                last = daily_check(config_get, last, now=time.time())
+            except Exception as exc:  # noqa: BLE001 - never ends the thread
+                logger.warning("the daily yt-dlp check failed: %s", exc)
+    thread = threading.Thread(target=loop, name="ytdlp-daily", daemon=True)
+    thread.start()
+    return thread
+
+
 __all__ = ["STABLE", "NIGHTLY", "DEFAULT_CHANNEL", "PYPI_URL", "normalize_channel",
-           "overlay_dir", "activate_overlay_dir",
+           "overlay_dir", "activate_overlay_dir", "staging_dir", "staged_version",
+           "stage_update", "swap_in_staged", "daily_check", "start_daily_check",
            "pip_command", "uv_command", "parse_pypi", "installed_version", "is_behind",
            "interpret_result", "run_update"]

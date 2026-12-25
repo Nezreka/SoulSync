@@ -274,6 +274,28 @@ function renderWatchlistRoute(initialEntries = ['/watchlist']) {
   };
 }
 
+/** the toast as downloads.js has it: on screen, then closed by hand here */
+function stubToast() {
+  const toasts: {
+    message: string;
+    opts?: { onClose?: () => void; action?: { run?: () => void } };
+  }[] = [];
+  window.showToast = vi.fn((message: string, _type?: string, _help?: unknown, opts?: never) => {
+    toasts.push({ message, opts });
+    return true;
+  }) as never;
+  const last = () => toasts[toasts.length - 1];
+  return {
+    last,
+    close: () => act(async () => last().opts?.onClose?.()),
+    undo: () =>
+      act(async () => {
+        last().opts?.action?.run?.();
+        last().opts?.onClose?.();
+      }),
+  };
+}
+
 describe('watchlist route', () => {
   beforeEach(() => {
     window.SoulSyncWebShellBridge = createShellBridge();
@@ -730,7 +752,7 @@ describe('watchlist route', () => {
     });
   });
 
-  it('removes podcast from watchlist after confirmation dialog', async () => {
+  it('removes a podcast at once, and tells the server when the Undo is over', async () => {
     const calls = stubFetch({
       podcasts: [
         {
@@ -744,7 +766,8 @@ describe('watchlist route', () => {
         },
       ],
     });
-    window.showConfirmDialog = vi.fn().mockResolvedValue(true);
+    window.showConfirmDialog = vi.fn();
+    const toast = stubToast();
     renderWatchlistRoute(['/watchlist?tab=podcasts']);
 
     await waitFor(() => {
@@ -756,10 +779,13 @@ describe('watchlist route', () => {
     // Click Remove from Watchlist
     fireEvent.click(screen.getByRole('button', { name: /Remove from Watchlist/ }));
 
-    await waitFor(() => {
-      expect(window.showConfirmDialog).toHaveBeenCalled();
-      expect(calls.some((url) => url.includes('/api/podcasts/watchlist/remove'))).toBe(true);
-    });
+    expect(window.showConfirmDialog).not.toHaveBeenCalled();
+    expect(screen.queryByText('Syntax Podcast')).toBeNull();
+    expect(toast.last().message).toBe('Removed Syntax Podcast from your watchlist');
+    const sent = () => calls.some((url) => url.includes('/api/podcasts/watchlist/remove'));
+    expect(sent()).toBe(false);
+    await toast.close();
+    await waitFor(() => expect(sent()).toBe(true));
   });
 
   it('opens the watchlist defaults from the URL and saves them', async () => {
@@ -1366,29 +1392,33 @@ describe('watchlist route', () => {
     expect(screen.getByRole('checkbox', { name: 'EPs' })).not.toBeChecked();
   });
 
-  it('removes the artist from the panel, after asking', async () => {
+  it('removes the artist from the panel at once, sent when the Undo is over', async () => {
     const calls = stubFetch();
-    window.showConfirmDialog = vi.fn(async () => true);
+    const toast = stubToast();
     renderWatchlistRoute(['/watchlist?detailId=sp-aphex']);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Artist actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from watchlist' }));
 
-    await waitFor(() => {
-      expect(calls.some((url) => url.includes('/api/watchlist/remove'))).toBe(true);
-    });
-    expect(window.showConfirmDialog).toHaveBeenCalled();
+    // the panel and the row are both gone
+    await waitFor(() => expect(screen.queryByText('Aphex Twin')).toBeNull());
+    const sent = () => calls.some((url) => url.includes('/api/watchlist/remove'));
+    expect(sent()).toBe(false);
+    await toast.close();
+    await waitFor(() => expect(sent()).toBe(true));
   });
 
-  it('keeps the artist when the remove is declined', async () => {
+  it('Undo puts the artist back, and the server never hears of it', async () => {
     const calls = stubFetch();
-    window.showConfirmDialog = vi.fn(async () => false);
+    const toast = stubToast();
     renderWatchlistRoute(['/watchlist?detailId=sp-aphex']);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Artist actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from watchlist' }));
+    await waitFor(() => expect(screen.queryByText('Aphex Twin')).toBeNull());
 
-    await waitFor(() => expect(window.showConfirmDialog).toHaveBeenCalled());
+    await toast.undo();
+    expect(await screen.findByText('Aphex Twin')).toBeInTheDocument();
     expect(calls.some((url) => url.includes('/api/watchlist/remove'))).toBe(false);
   });
 

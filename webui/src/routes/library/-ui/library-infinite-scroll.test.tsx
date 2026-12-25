@@ -78,6 +78,19 @@ function scrollTo(end: 'next' | 'previous' = 'next') {
   return live.length;
 }
 
+/** the bottom comes into view once the list watches for it: while it still refreshes, a scroll asks for nothing */
+const reachTheEnd = () =>
+  waitFor(
+    () => {
+      let watching = 0;
+      act(() => {
+        watching = scrollTo('next');
+      });
+      expect(watching).toBeGreaterThan(0);
+    },
+    { timeout: 10_000 },
+  );
+
 let requested: URL[] = [];
 let PAGES = 3;
 /** page numbers whose request answers with a server error */
@@ -301,9 +314,7 @@ describe('#2548: library lists scroll instead of paging', () => {
     failPages = new Set([2]);
     renderRoute('/library');
     await screen.findByText('Artist p1 n0', undefined, { timeout: 10_000 });
-    act(() => {
-      scrollTo('next');
-    });
+    await reachTheEnd();
     await screen.findByText("Couldn't load more artists", undefined, { timeout: 10_000 });
     // the list stays: this is not "could not load your library"
     expect(screen.getByText('Artist p1 n0')).toBeInTheDocument();
@@ -342,9 +353,7 @@ describe('#2548: library lists scroll instead of paging', () => {
       timeout: 10_000,
     });
     expect(screen.queryByText('No albums yet')).toBeNull();
-    act(() => {
-      scrollTo('next');
-    });
+    await reachTheEnd();
     await screen.findByText('Album p2 n0', undefined, { timeout: 10_000 });
   }, 30_000);
 

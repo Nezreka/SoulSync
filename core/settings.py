@@ -112,6 +112,7 @@ class ConfigManager:
         'soundcloud_download.oauth_token',
         'lidarr_download.api_key',
         'prowlarr.api_key',
+        'jackett.api_key',
         'torrent_client.password',
         'usenet_client.api_key',
         'usenet_client.password',
@@ -723,10 +724,11 @@ class ConfigManager:
                 "usenet_path_mappings": [],
             },
             "post_processing": {
-                # Tier-2 integrity: fully decode each downloaded FLAC with
-                # `flac -t` (frames + MD5). Off by default: a full decode per
-                # file. See core/imports/file_integrity.py.
-                "verify_flac_decode": False,
+                # play each download once from start to end (a decode, well
+                # under a second for a song) and quarantine a damaged one. a
+                # new key: verify_flac_decode was off for everyone and saved
+                # as off, so it can't say who wanted that.
+                "verify_decode": True,
                 # When a download is quarantined (AcoustID mismatch, integrity /
                 # duration failure), retry the next-best candidate instead of
                 # failing outright. Default ON (PR #801's documented default —
@@ -881,6 +883,16 @@ class ConfigManager:
                 "search_min_gap_seconds": 2.0,
                 "max_searches_per_minute": 20,
             },
+            # Jackett, the other indexer manager (#2860). Torrent indexers only,
+            # searched alongside Prowlarr's (core/indexer_client.py). The pacing
+            # and the indexer allowlist above cover both.
+            "jackett": {
+                "url": "",
+                "api_key": "",
+                # {indexer slug: 1-50}. Jackett has no priority of its own, so
+                # the Indexers card keeps it here.
+                "priorities": {},
+            },
             # LRCLib — the community lyrics service behind the Lyrics
             # Filler, imports, retag and the player (core.lyrics_client).
             # Pacing for core.lrclib_throttle: LRCLib's allowances are
@@ -964,7 +976,10 @@ class ConfigManager:
             "acoustid": {
                 "api_key": "",
                 "user_key": "",
-                "enabled": False  # Disabled by default - requires API key and fpcalc
+                "enabled": False,  # Disabled by default - requires API key and fpcalc
+                # #2963: a song AcoustID has no entry for skips Review when its
+                # musicbrainz recording and length match (core/imports/id_approval.py)
+                "approve_unknown": False
             },
             # #2335: give back to acoustid and musicbrainz. every part is off
             # until the person turns it on (Settings, Connections, Give back)
@@ -1138,7 +1153,7 @@ class ConfigManager:
                 # as "<name> Backup" playlists most people never asked for
                 "create_backup": False,
                 # How a re-sync writes to the server playlist:
-                #   replace   — delete + recreate (default; today's behavior)
+                #   replace   — exactly the source's songs, in its order (default)
                 #   reconcile — edit in place (add/remove delta), preserving the
                 #               playlist's custom image, description, and identity (#792)
                 #   append    — only add new tracks, never remove
@@ -1474,6 +1489,10 @@ class ConfigManager:
                 "write_json": True,
             },
             "youtube": {
+                # once a day a newer yt-dlp is fetched and used after the next
+                # restart (core/ytdlp_update.py), from this release channel
+                "ytdlp_auto_update": False,
+                "ytdlp_channel": "nightly",
                 "cookies_browser": "",      # "", "chrome", "firefox", "edge", "brave", "opera", "safari"
                 "download_delay": 3,        # seconds between sequential downloads
                 # Default: convert to MP3 320 after download. YouTube audio is
@@ -1564,6 +1583,12 @@ class ConfigManager:
         # No config.json either - use defaults
         logger.info("No existing configuration found (DB or File) - using defaults")
         config_data = self._get_default_config()
+        # but not a download source: a stored one is what says somebody has set
+        # SoulSync up (web_server._setup_finished), so writing the default one
+        # here hid the setup guide from every install without a config.json.
+        # the shipped config.json leaves it out for the same reason, and what
+        # reads it has its own default until the guide or Settings saves one
+        config_data.get('download_source', {}).pop('mode', None)
 
         # Try to save defaults to database
         if self._save_to_database(config_data):

@@ -1,13 +1,105 @@
-import { render, screen, fireEvent } from '@testing-library/react';
-import { it, expect, vi, afterEach } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { analyze } from './analysis';
+import type { Job } from './review.worker';
+
+import { ReviewError } from './errors';
+import { extend } from './place';
 import { Review } from './review';
 
-afterEach(() => vi.unstubAllGlobals());
+const yaml: Record<string, string> = {
+  'config.yml':
+    'libraries: {Movies: {collection_files: [{file: films}, {default: genre}, {url: "https://example.com/more.yml"}, {url: "https://example.com/x?key=1"}], operations: {a: 1}}}',
+  'films.yml':
+    'external_templates: [{file: base.yml}]\ncollections: {Action: {tmdb_list: 1}, Rules: {plex_all: true}}',
+  'base.yml': 'templates: {T: {}}',
+};
+// the worker's own work, without a worker: jsdom has none
+class FakeWorker {
+  onmessage?: (e: unknown) => void;
+  terminate() {}
+  postMessage(job: Job) {
+    const given = job.texts ?? (job.files ?? []).map((f) => ({ path: f.name, text: yaml[f.name] }));
+    let data: unknown;
+    try {
+      data = job.have.length ? extend(job.have, given, job.into) : extend(given, []);
+    } catch (e) {
+      data = { error: e instanceof ReviewError ? e.message : 'broken test' };
+    }
+    this.onmessage?.({ data });
+  }
+}
+const fetcher = vi.fn();
+beforeEach(() => {
+  fetcher.mockReset();
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('Worker', FakeWorker);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+const give = (...names: string[]) =>
+  fireEvent.change(document.querySelector('input[accept]')!, {
+    target: { files: names.map((n) => new File(['x'], n)) },
+  });
+
+it('starts from config.yml, and each upload carries the same review on', async () => {
+  render(<Review close={() => {}} />);
+  give('config.yml');
+  expect(await screen.findByText('1 of 4 sources resolved')).toBeTruthy();
+  expect(screen.getByText('config.yml → Movies.collection_files[0]')).toBeTruthy();
+  give('films.yml');
+  // it brought a need of its own along: more found, and one more to find
+  expect(await screen.findByText('2 of 5 sources resolved')).toBeTruthy();
+  give('base.yml');
+  expect(await screen.findByText('3 of 5 sources resolved')).toBeTruthy();
+  // what goes wrong afterwards doesn't cost the review
+  give('nothing.txt');
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.getByText('3 of 5 sources resolved')).toBeTruthy();
+});
+
+it('asks a website only when told to, for the address on screen', async () => {
+  render(<Review close={() => {}} />);
+  give('config.yml');
+  expect(await screen.findByText('https://example.com/more.yml')).toBeTruthy();
+  // the one with a key in it is never shown or offered
+  expect(document.body.textContent).not.toContain('key=1');
+  expect(screen.getAllByRole('button', { name: 'Fetch' })).toHaveLength(1);
+  expect(fetcher).not.toHaveBeenCalled();
+  fetcher.mockResolvedValue({ ok: true, text: async () => 'collections: {More: {imdb_list: x}}' });
+  fireEvent.click(screen.getByRole('button', { name: 'Fetch' }));
+  expect(await screen.findByText('2 of 4 sources resolved')).toBeTruthy();
+  expect(fetcher.mock.calls[0][0]).toBe('https://example.com/more.yml');
+  expect(fetcher.mock.calls[0][1]).toMatchObject({
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+  });
+});
+
+it('reads a folder on the server, and passes its answer on when it cannot', async () => {
+  render(<Review close={() => {}} />);
+  const box = screen.getByLabelText('Kometa folder on the server');
+  fireEvent.change(box, { target: { value: '/kometa' } });
+  fetcher.mockResolvedValueOnce({
+    json: async () => ({ ok: false, error: 'No config.yml there.' }),
+  });
+  fireEvent.submit(box.closest('form')!);
+  expect(await screen.findByText('No config.yml there.')).toBeTruthy();
+  fetcher.mockResolvedValueOnce({
+    json: async () => ({
+      ok: true,
+      files: ['config.yml', 'films.yml', 'base.yml'].map((path) => ({ path, text: yaml[path] })),
+    }),
+  });
+  fireEvent.submit(box.closest('form')!);
+  expect(await screen.findByText('3 of 5 sources resolved')).toBeTruthy();
+  expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ path: '/kometa' });
+});
+
 it('only contacts Plex on request and preserves the report after a failed refresh', async () => {
-  const fetcher = vi
-    .fn()
+  fetcher
     .mockResolvedValueOnce({
       ok: true,
       json: () => ({
@@ -17,34 +109,68 @@ it('only contacts Plex on request and preserves the report after a failed refres
       }),
     })
     .mockRejectedValueOnce(new Error());
-  vi.stubGlobal('fetch', fetcher);
-  const report = analyze([
-    { path: 'config.yml', text: 'libraries: {Movies: {collection_files: [{file: films}]}}' },
-    { path: 'films.yml', text: 'collections: {Action: {plex_all: true}}' },
-  ]);
-  vi.stubGlobal(
-    'Worker',
-    class {
-      terminate() {}
-      onmessage?: (e: unknown) => void;
-      postMessage() {
-        this.onmessage?.({ data: { report } });
-      }
-    },
-  );
   render(<Review close={() => {}} />);
-  const input = document.querySelector('input[accept]')!;
-  fireEvent.change(input, { target: { files: [new File(['dummy'], 'config.yml')] } });
+  give('config.yml', 'films.yml');
+  fireEvent.click(await screen.findByText('Continue review'));
   expect(await screen.findByText('Action')).toBeTruthy();
+  // one list SoulSync can hold, one rule only Kometa can run
+  const moves = screen.getByRole('group', { name: 'What SoulSync could take over' });
+  expect(within(moves).getByRole('button', { name: /^1\s*Ready/ })).toBeTruthy();
+  expect(within(moves).getByRole('button', { name: /^1\s*Kometa only/ })).toBeTruthy();
   expect(fetcher).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Compare with Plex'));
   const select = await screen.findByLabelText('Plex section for Movies');
   expect(fetcher.mock.calls[0][0]).toBe('/api/video/collections/server');
   expect(Object.keys(fetcher.mock.calls[0][1])).toEqual(['signal']);
   fireEvent.change(select, { target: { value: 'Films' } });
-  expect(screen.getByText(/Possible match.*#42/)).toBeTruthy();
+  expect(screen.getByText(/Exact match.*#42/)).toBeTruthy();
   fireEvent.click(screen.getByText('Refresh Plex comparison'));
   expect(await screen.findByText(/Could not read Plex/)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText(/Exact match.*#42/)).toBeNull());
   expect(screen.getByText('Action')).toBeTruthy();
-  expect(screen.queryByText(/Possible match.*#42/)).toBeNull();
+});
+
+it('says what was compared, and lets a possible match be confirmed or chosen (#2943)', async () => {
+  yaml['films.yml'] =
+    'templates: {T: {name: <<x>>, tmdb_list: 1}, P: {tmdb_list: 1}}\ncollections: {Action: {template: {name: P}}, War & Politics: {template: {name: P}}, Odd: {template: {name: T}}, Gone: {tmdb_list: 2}}';
+  const c = (name: string, server_id: string) => ({ section: 'Movies', name, server_id, count: 3 });
+  fetcher.mockResolvedValue({
+    ok: true,
+    json: () => ({
+      ok: true,
+      server: 'plex',
+      collections: [c('Action', '1'), c('War & Politics', '2'), c('Oddities', '3')],
+    }),
+  });
+  render(<Review close={() => {}} />);
+  give('config.yml', 'films.yml');
+  fireEvent.click(await screen.findByText('Continue review'));
+  fireEvent.click(await screen.findByText('Compare with Plex'));
+  const found = within(await screen.findByRole('group', { name: 'Compared with Plex' }));
+  const totals = () => found.getAllByRole('button').map((b) => b.textContent);
+  // the one that couldn't be compared isn't counted as missing
+  expect(totals()).toEqual(['0 In Plex', '2 Possible', '1 Not in Plex', '1 Title not known']);
+
+  const open = (name: string) => {
+    const row = screen.getByText(name, { selector: 'b' }).closest('details')!;
+    row.open = true;
+    fireEvent(row, new Event('toggle'));
+    return within(row);
+  };
+  fireEvent.click(await open('War & Politics').findByRole('button', { name: 'Confirm' }));
+  expect(totals()).toEqual(['1 In Plex', '1 Possible', '1 Not in Plex', '1 Title not known']);
+  const odd = open('Odd');
+  fireEvent.change(await odd.findByLabelText('Plex collection for Odd'), {
+    target: { value: '3' },
+  });
+  expect(odd.getByText(/Confirmed match.*#3/)).toBeTruthy();
+  expect(totals()).toEqual(['2 In Plex', '1 Possible', '1 Not in Plex']);
+  // and back again
+  fireEvent.change(odd.getByLabelText('Plex collection for Odd'), { target: { value: '' } });
+  expect(totals()).toEqual(['1 In Plex', '1 Possible', '1 Not in Plex', '1 Title not known']);
+  fireEvent.click(found.getByRole('button', { name: '1 Not in Plex' }));
+  expect(screen.getByText('Gone')).toBeTruthy();
+  expect(screen.queryByText('Action')).toBeNull();
+  // looking is all it ever does
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });

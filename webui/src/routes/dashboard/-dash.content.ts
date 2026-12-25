@@ -18,6 +18,7 @@
  *   the same sequence the discover page's release cards run.
  */
 
+import { t as i18nT } from '@/i18n';
 import { getShellBridge } from '@/platform/shell/bridge';
 
 export interface RecentlyAddedAlbum {
@@ -149,15 +150,21 @@ export function relativeAge(iso: string, now: number): string {
   const t = Date.parse(iso.includes('T') || iso.includes('Z') ? iso : `${iso.replace(' ', 'T')}Z`);
   if (Number.isNaN(t)) return '';
   const seconds = Math.max(0, Math.floor((now - t) / 1000));
-  if (seconds < 60) return 'just now';
+  if (seconds < 60) return i18nT('dashboard.time.justNow', { defaultValue: 'just now' });
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60) {
+    return i18nT('dashboard.time.minutesAgo', { defaultValue: '{{count}}m ago', count: minutes });
+  }
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) {
+    return i18nT('dashboard.time.hoursAgo', { defaultValue: '{{count}}h ago', count: hours });
+  }
   const days = Math.floor(hours / 24);
-  if (days < 31) return `${days}d ago`;
+  if (days < 31) {
+    return i18nT('dashboard.time.daysAgo', { defaultValue: '{{count}}d ago', count: days });
+  }
   const months = Math.floor(days / 30);
-  return `${months}mo ago`;
+  return i18nT('dashboard.time.monthsAgo', { defaultValue: '{{count}}mo ago', count: months });
 }
 
 /** The card's file line: "FLAC · soulseek", degrading to whichever half exists. */
@@ -340,7 +347,12 @@ export function albumIsOwned(
  * download-missing modal with the full track list (anything missing).
  */
 export async function openFreshRelease(release: FreshRelease): Promise<void> {
-  window.showLoadingOverlay?.(`Loading tracks for ${release.albumName}...`);
+  window.showLoadingOverlay?.(
+    i18nT('dashboard.content.loadingTracks', {
+      defaultValue: 'Loading tracks for {{album}}...',
+      album: release.albumName,
+    }),
+  );
   try {
     const source = release.sourceProvider || (release.albumSpotifyId ? 'spotify' : 'itunes');
     const albumId =
@@ -349,12 +361,27 @@ export async function openFreshRelease(release: FreshRelease): Promise<void> {
         : source === 'deezer'
           ? release.albumDeezerId
           : release.albumItunesId;
-    if (!albumId) throw new Error(`No ${source} album ID available`);
+    if (!albumId) {
+      throw new Error(
+        i18nT('dashboard.content.noAlbumId', {
+          defaultValue: 'No {{source}} album ID available',
+          source,
+        }),
+      );
+    }
     const params = new URLSearchParams({ name: release.albumName, artist: release.artistName });
     const response = await fetch(`/api/discover/album/${source}/${albumId}?${params}`);
-    if (!response.ok) throw new Error('Failed to fetch album tracks');
+    if (!response.ok) {
+      throw new Error(
+        i18nT('dashboard.content.fetchFailed', { defaultValue: 'Failed to fetch album tracks' }),
+      );
+    }
     const albumData = (await response.json()) as AlbumDetail;
-    if (!albumData.tracks?.length) throw new Error('No tracks found in album');
+    if (!albumData.tracks?.length) {
+      throw new Error(
+        i18nT('dashboard.content.emptyAlbum', { defaultValue: 'No tracks found in album' }),
+      );
+    }
 
     const trackNames = albumData.tracks.map((t) => t.name ?? '').filter(Boolean);
     let ownedFirst: OwnedEntry | null = null;
@@ -447,6 +474,12 @@ export async function openFreshRelease(release: FreshRelease): Promise<void> {
   } catch (error) {
     window.hideLoadingOverlay?.();
     const message = error instanceof Error ? error.message : String(error);
-    window.showToast?.(`Failed to load album: ${message}`, 'error');
+    window.showToast?.(
+      i18nT('dashboard.content.loadFailed', {
+        defaultValue: 'Failed to load album: {{message}}',
+        message,
+      }),
+      'error',
+    );
   }
 }

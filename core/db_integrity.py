@@ -28,6 +28,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from typing import Optional
 
 logger = logging.getLogger("db_integrity")
@@ -35,6 +36,11 @@ logger = logging.getLogger("db_integrity")
 # Pages per backup step when someone watches the copy: 4096 x 4 KiB = 16 MiB,
 # a fresh number on the startup page every fraction of a second.
 _BACKUP_STEP_PAGES = 4096
+# a gentle copy: 8 MiB a step, each on disk before the next is read, then a
+# pause as long as the step took (at most this), so the disk is free half of
+# the time for everyone else
+_GENTLE_STEP_PAGES = 2048
+_GENTLE_MAX_PAUSE_SECONDS = 2.0
 
 
 def _close_quietly(conn) -> None:
@@ -351,6 +357,43 @@ def _same_drive(a_dir: str, b_dir: str) -> bool:
         return True
 
 
+def _copy_gently(src, dst, dst_path: str, report) -> None:
+    """copy in small steps that reach the disk one by one, resting between
+    them. one unbroken copy of a 27 GB database filled the page cache with
+    writes the SSD could not keep up with: reads waited 10 s and every writer
+    gave up with "database is locked" for minutes.
+
+    the read transaction pins one snapshot: without it a write from another
+    connection between two steps starts the copy over."""
+    page = src.execute("PRAGMA page_size").fetchone()[0]
+    src.execute("BEGIN")
+    src.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    # opened once and closed after sqlite is done with the file: closing any
+    # descriptor of it would drop the locks sqlite holds on it
+    fd = os.open(dst_path, os.O_RDWR)
+    started = time.perf_counter()
+
+    def step(_status, remaining, total):
+        nonlocal started
+        os.fsync(fd)
+        report("copy", (total - remaining) * page, total * page)
+        if remaining:
+            time.sleep(min(time.perf_counter() - started, _GENTLE_MAX_PAUSE_SECONDS))
+        started = time.perf_counter()
+
+    try:
+        src.backup(dst, pages=_GENTLE_STEP_PAGES, progress=step)
+    finally:
+        src.rollback()
+        _close_quietly(dst)
+        os.close(fd)
+
+
+def _is_wal(conn) -> bool:
+    row = conn.execute("PRAGMA journal_mode").fetchone()
+    return bool(row) and str(row[0]).lower() == "wal"
+
+
 def _db_bytes(path: str) -> int:
     """a live database's size with its write-ahead log"""
     total = 0
@@ -382,14 +425,16 @@ def _sweep_stale_staging(src_path: str) -> None:
                 os.remove(os.path.join(here, n))
 
 
-def _snapshot(src_path: str, dst_path: str, progress, report) -> None:
+def _snapshot(src_path: str, dst_path: str, progress, report, gentle: bool = False) -> None:
     """the online backup api's copy of ``src_path`` into ``dst_path``. a
     copy that fails removes its half-made file"""
     src = dst = None
     try:
         src = sqlite3.connect(src_path)
         dst = sqlite3.connect(dst_path)
-        if progress is None:
+        if gentle and _is_wal(src):
+            _copy_gently(src, dst, dst_path, report)
+        elif progress is None:
             src.backup(dst)
         else:
             page = src.execute("PRAGMA page_size").fetchone()[0]
@@ -531,7 +576,7 @@ def readable_copy(backup_path: str, beside: str):
 
 
 def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
-                verify_result: bool = True, progress=None) -> None:
+                verify_result: bool = True, progress=None, gentle: bool = False) -> None:
     """Back up ``src_path`` to ``dst_path`` via the SQLite Online Backup API,
     refusing to produce a backup from (or keep a backup of) a corrupt DB.
 
@@ -550,6 +595,10 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
     copied so far, and ``verify``; a backup moved to another drive also
     ``transfer`` with its bytes and ``confirm``. given one, the copy runs in
     steps so there is something to report.
+
+    ``gentle`` leaves the disk room for the running server, at about twice the
+    copy time; for backups nobody waits for. only in WAL mode, where a long
+    read holds no writer up.
     """
     report = progress or (lambda *_: None)
     if verify_source:
@@ -574,7 +623,7 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
                            "database to check it first): %s", src_path, short)
     work = staged or dst_path
     try:
-        _snapshot(src_path, work, progress, report)
+        _snapshot(src_path, work, progress, report, gentle)
         _make_self_contained(work)
 
         if verify_result:

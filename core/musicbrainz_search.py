@@ -552,6 +552,25 @@ class MusicBrainzSearchClient:
         return self._release_group_releases_to_albums({'id': release_group_mbid},
                                                       artist_name, limit)
 
+    def search_releases_by_title(self, title: str, limit: int = 20) -> List[Album]:
+        """Releases of this title, whoever's they are. ``search_albums`` takes
+        a bare text for an artist's name first and answers with that artist's
+        albums (#2978)."""
+        return self._search_albums_text(title, None, limit)
+
+    def albums_by_isrc(self, isrc: str) -> List[Album]:
+        """Every release the song of an ISRC is on (#2978). Raises when
+        MusicBrainz doesn't answer for the code."""
+        albums: Dict[str, Album] = {}
+        # a code can name more than one recording: remasters, a master
+        # entered twice. each is one more call at a call a second
+        for recording in self._client.lookup_recordings_by_isrc(isrc, raise_on_error=True)[:2]:
+            for release in self._client.browse_recording_releases(recording.get('id', '')):
+                album = self._release_to_album(release)
+                if album and album.id:
+                    albums.setdefault(album.id, album)
+        return sorted(albums.values(), key=self._release_variant_key)
+
     def search_albums(self, query: str, limit: int = 10) -> List[Album]:
         """Search MusicBrainz for releases (albums).
 

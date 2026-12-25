@@ -104,6 +104,26 @@ function deletes(fail: number[] = []) {
 }
 
 describe('deleting the files of several artists', () => {
+  it('says which playlists have their songs', async () => {
+    const asked: unknown[] = [];
+    preview();
+    server.use(
+      http.post('*/api/library/v2/playlists-holding', async ({ request }) => {
+        asked.push(await request.json());
+        return HttpResponse.json({
+          playlists: [{ id: 1, name: 'Gym', songs: 9 }],
+          total: 1,
+          others: 0,
+        });
+      }),
+    );
+    bar();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete files…' }));
+    expect(await screen.findByText(/In 1 of your playlists: Gym\./)).toBeTruthy();
+    expect(asked).toHaveLength(1);
+    expect(Object.keys(asked[0] as object)).toEqual(['artist_ids']);
+  });
+
   it('is for an admin only', () => {
     profile.isAdmin = false;
     bar();

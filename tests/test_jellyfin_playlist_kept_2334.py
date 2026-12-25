@@ -8,9 +8,9 @@ the sync called it a success. a refused add went further: update_playlist
 deleted the playlist and made it again, and a create whose add was refused
 too left an empty one.
 
-now the tracks go in first, the playlist is read back, and the old ones only
-come out when most of what was wanted landed. otherwise it is kept as it was
-and the sync says why.
+now jellyfin is asked first which of the tracks it knows. when that is less
+than half, or a write is refused, the playlist is kept as it was and the sync
+says why. tests/sync/test_jellyfin_playlist_versions.py has the writes.
 """
 
 from __future__ import annotations
@@ -20,122 +20,85 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-import requests
 
-from core.jellyfin_client import JellyfinClient
 from services.sync_service import PlaylistSyncService
-from tests.test_server_playlist_link_2098 import FakeJellyfin, _ids, _Resp, _tracks
+from tests.support.jellyfin_server import SERVERS, JellyfinServer
 
-A, B, C, D, E = ("a" * 32, "b" * 32, "c" * 32, "d" * 32, "e" * 32)
-STALE1, STALE2, STALE3 = ("1" * 32, "2" * 32, "3" * 32)
-
-
-class StaleJellyfin(FakeJellyfin):
-    """jellyfin as it is: an add of an id it doesn't know is dropped with a 204"""
-
-    def __init__(self, playlists, known):
-        super().__init__(playlists)
-        self.known = set(known)
-
-    def post(self, url, params=None, headers=None, timeout=None, json=None):
-        if params and 'Ids' in params:
-            kept = [i for i in params['Ids'].split(',') if i in self.known]
-            if not kept:
-                self.calls.append(('POST', url, params))
-                return _Resp(204)
-            params = dict(params, Ids=','.join(kept))
-        return super().post(url, params=params, headers=headers, timeout=timeout, json=json)
+STALE = [n * 32 for n in "123"]
 
 
-@pytest.fixture
-def jf(monkeypatch):
-    def build(playlists, known=(A, B, C, D, E)):
-        server = StaleJellyfin(playlists, known)
-        client = JellyfinClient.__new__(JellyfinClient)
-        client.base_url, client.api_key, client.user_id = "http://jf", "KEY", "USER1"
-        client.ensure_connection = lambda: True
-        client._auth_header = lambda: "auth"
-        client._make_request = server.get
-        monkeypatch.setattr(requests, "post", server.post)
-        monkeypatch.setattr(requests, "delete", server.delete)
-        monkeypatch.setattr("core.sync.playlist_edit.playlist_backup_enabled", lambda _c: False)
-        return client, server
-    return build
+@pytest.fixture(params=SERVERS)
+def jf(request, monkeypatch):
+    server = JellyfinServer(request.param)
+    songs = server.add_songs(5)
+    server.add_playlist("daily mix 1", songs[:3])
+    return server.client(monkeypatch), server, songs
 
 
-def _full():
-    return {'PL1': {'name': 'daily mix 1', 'entries': [(A, 'e1'), (B, 'e2'), (C, 'e3')]}}
+def _tracks(ids):
+    return [SimpleNamespace(ratingKey=i, id=i) for i in ids]
 
 
 # ── replace ──────────────────────────────────────────────────────────────────
 
 def test_stale_ids_never_empty_the_playlist_on_replace(jf):
-    client, server = jf(_full())
-    assert client.update_playlist('daily mix 1', _tracks(STALE1, STALE2, STALE3)) is False
-    assert _ids(server, 'PL1') == [A, B, C]                  # it used to end at []
-    assert list(server.playlists) == ['PL1']                 # not deleted and made again
-    assert 'jellyfin doesn' in client.last_playlist_write_refusal
+    client, server, songs = jf
+    assert client.update_playlist("daily mix 1", _tracks(STALE)) is False
+    assert server.tracks("daily mix 1") == songs[:3]         # it used to end at []
+    assert server.writes == []                               # not deleted and made again
+    assert "jellyfin doesn't know 3 of the 3" in client.last_playlist_write_refusal
+    assert "library scan" in client.last_playlist_write_refusal
 
 
-def test_mostly_stale_ids_keep_the_playlist_and_take_the_adds_back_out(jf):
-    client, server = jf(_full())
-    assert client.update_playlist('daily mix 1', _tracks(D, STALE1, STALE2)) is False
-    assert _ids(server, 'PL1') == [A, B, C]                  # D went in and came back out
+def test_mostly_stale_ids_keep_the_playlist(jf):
+    client, server, songs = jf
+    assert client.update_playlist("daily mix 1", _tracks([songs[3], *STALE[:2]])) is False
+    assert server.tracks("daily mix 1") == songs[:3] and server.writes == []
 
 
 def test_a_few_stale_ids_still_replace(jf):
-    client, server = jf(_full())
-    assert client.update_playlist('daily mix 1', _tracks(D, E, STALE1)) is True
-    assert _ids(server, 'PL1') == [D, E]                     # the readback reports the stale one
+    client, server, songs = jf
+    assert client.update_playlist("daily mix 1", _tracks([*songs[3:], STALE[0]])) is True
+    assert server.tracks("daily mix 1") == songs[3:]         # the readback reports the stale one
     assert client.last_playlist_write_refusal is None
 
 
 def test_a_refused_add_keeps_the_playlist_instead_of_recreating_it(jf):
-    client, server = jf(_full())
-    server.refuse_add = True
-    assert client.update_playlist('daily mix 1', _tracks(D, E)) is False
-    assert list(server.playlists) == ['PL1']
-    assert _ids(server, 'PL1') == [A, B, C]
-    assert 'HTTP 500' in client.last_playlist_write_refusal
+    client, server, songs = jf
+    before = server.playlist("daily mix 1")
+    server.refuse = {"add": 500}
+    assert client.update_playlist("daily mix 1", _tracks(songs[3:])) is False
+    assert server.playlist("daily mix 1") is before and before.tracks == songs[:3]
+    assert "HTTP 500" in client.last_playlist_write_refusal
 
 
 def test_no_jellyfin_ids_at_all_never_deletes_the_playlist(jf):
-    client, server = jf(_full())
-    assert client.update_playlist('daily mix 1', _tracks('not-a-guid', None)) is False
-    assert _ids(server, 'PL1') == [A, B, C]
+    client, server, songs = jf
+    assert client.update_playlist("daily mix 1", _tracks(["not-a-guid", None])) is False
+    assert server.tracks("daily mix 1") == songs[:3]
 
 
 def test_an_empty_playlist_takes_what_lands(jf):
-    client, server = jf({'PL1': {'name': 'daily mix 1', 'entries': []}})
-    assert client.update_playlist('daily mix 1', _tracks(STALE1, D)) is True
-    assert _ids(server, 'PL1') == [D]
+    client, server, songs = jf
+    server.add_playlist("new and empty")
+    assert client.update_playlist("new and empty", _tracks([STALE[0], songs[3]])) is True
+    assert server.tracks("new and empty") == [songs[3]]
 
 
-def test_a_shrinking_source_still_shrinks_the_playlist(jf):
-    # fewer tracks on purpose is not a refusal: everything wanted landed
-    client, server = jf(_full())
-    assert client.update_playlist('daily mix 1', _tracks(A)) is True
-    assert _ids(server, 'PL1') == [A]
+def test_a_server_that_cannot_say_which_songs_it_knows_is_not_written(jf, monkeypatch):
+    client, server, songs = jf
+    monkeypatch.setattr(client, "_known_ids", lambda ids: None)
+    assert client.update_playlist("daily mix 1", _tracks(songs[3:])) is False
+    assert server.tracks("daily mix 1") == songs[:3] and server.writes == []
 
 
 # ── reconcile ────────────────────────────────────────────────────────────────
 
 def test_stale_ids_never_empty_the_playlist_on_reconcile(jf):
-    client, server = jf(_full())
-    assert client.reconcile_playlist('daily mix 1', _tracks(STALE1, STALE2, STALE3)) is False
-    assert _ids(server, 'PL1') == [A, B, C]
-
-
-def test_reconcile_with_no_ids_keeps_the_playlist(jf):
-    client, server = jf(_full())
-    assert client.reconcile_playlist('daily mix 1', _tracks('nope')) is False
-    assert _ids(server, 'PL1') == [A, B, C]
-
-
-def test_reconcile_still_adds_and_removes(jf):
-    client, server = jf(_full())
-    assert client.reconcile_playlist('daily mix 1', _tracks(A, D)) is True
-    assert _ids(server, 'PL1') == [A, D]
+    client, server, songs = jf
+    for ids in (STALE, ["nope"]):
+        assert client.reconcile_playlist("daily mix 1", _tracks(ids)) is False
+        assert server.tracks("daily mix 1") == songs[:3] and server.writes == []
 
 
 # ── the sync ─────────────────────────────────────────────────────────────────
@@ -164,12 +127,11 @@ def _sync(client, matches, mode):
 
 @pytest.mark.parametrize("mode", ["replace", "reconcile"])
 def test_a_sync_with_stale_ids_keeps_the_playlist_and_says_why(jf, mode):
-    client, server = jf(_full())
-    matches = [(_lib(STALE1, "map of the problematique"), 1.0), (_lib(STALE2, "the man"), 1.0)]
+    client, server, songs = jf
+    matches = [(_lib(STALE[0], "map of the problematique"), 1.0), (_lib(STALE[1], "the man"), 1.0)]
     result = _sync(client, matches, mode)
-    assert _ids(server, 'PL1') == [A, B, C]
-    assert not any(m == 'DELETE' and url.endswith('/Items/PL1') for m, url, _p in server.calls)
-    assert any('was not changed' in e and 'library scan' in e for e in result.errors)
+    assert server.tracks("daily mix 1") == songs[:3] and server.writes == []
+    assert any("was not changed" in e and "library scan" in e for e in result.errors)
 
 
 def test_the_refusal_is_not_followed_by_a_replace():

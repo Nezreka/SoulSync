@@ -137,3 +137,29 @@ def test_default_fetch_alternates_caps_editions(monkeypatch):
         "spotify", "e0", artist_id="a", album_title="Scatterbrain", max_editions=6,
     )
     assert len(out) == 6
+
+
+# ── one run over many albums of an artist ─────────────────────────────────────
+
+def test_a_run_asks_for_an_artists_albums_once(monkeypatch):
+    import core.metadata.album_tracks as at
+    asked, answer = [], [[]]
+    _install_fake_apis(monkeypatch, artist_albums=[], tracklists={"s1": SINGLE, "d1": DELUXE})
+    monkeypatch.setattr(at, "get_artist_albums_for_source",
+                        lambda s, a_id, a_name, **kw: asked.append((s, a_id)) or answer[0])
+    lists = cr.ArtistAlbumLists(keep=2)
+
+    def alternates(title, artist_id="a1", source="itunes"):
+        found = default_fetch_alternates(source, "x", artist_id=artist_id, artist_name="Artist",
+                                         album_title=title, list_artist_albums=lists)
+        return [f["album_id"] for f in found]
+
+    assert alternates("Scatterbrain") == []            # nothing: maybe a failed answer
+    answer[0] = [{"id": "s1", "name": "Scatterbrain"}, {"id": "d1", "name": "Other (Deluxe)"}]
+    assert alternates("Scatterbrain") == ["s1"] and alternates("Other") == ["d1"]
+    assert asked == [("itunes", "a1")] * 2             # asked again after the empty one, then kept
+    alternates("Other", source="musicbrainz")          # another service's list is its own
+    alternates("Other", artist_id="a2")
+    assert len(asked) == 4
+    alternates("Other")                                # the oldest one made room
+    assert len(asked) == 5

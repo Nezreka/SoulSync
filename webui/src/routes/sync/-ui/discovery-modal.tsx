@@ -42,6 +42,8 @@ import type { ReactNode } from 'react';
 
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SourceVerticalConfig } from '../-sync.sources';
 import type { SourcePlaylistState } from '../-sync.state';
 import type { DiscoveryRow } from '../-sync.transform';
@@ -128,7 +130,9 @@ function playlistTracks(state: SourcePlaylistState): unknown[] {
 }
 
 function playlistName(state: SourcePlaylistState): string {
-  return typeof state.playlist?.name === 'string' ? state.playlist.name : 'Playlist';
+  return typeof state.playlist?.name === 'string'
+    ? state.playlist.name
+    : i18nT('sync.import.playlistDefault', { defaultValue: 'Playlist' });
 }
 
 /**
@@ -150,18 +154,19 @@ export function pendingSourceRows(
     if (config.id === 'listenbrainz') {
       return {
         index,
-        track: t.track_name || 'Unknown Track',
-        artist: t.artist_name || 'Unknown Artist',
+        track: t.track_name || i18nT('sync.import.unknownTrack', { defaultValue: 'Unknown Track' }),
+        artist:
+          t.artist_name || i18nT('sync.import.unknownArtist', { defaultValue: 'Unknown Artist' }),
       };
     }
     return {
       index,
-      track: t.name || 'Unknown Track',
+      track: t.name || i18nT('sync.import.unknownTrack', { defaultValue: 'Unknown Track' }),
       artist: t.artists
         ? Array.isArray(t.artists)
           ? t.artists.join(', ')
           : t.artists
-        : 'Unknown Artist',
+        : i18nT('sync.import.unknownArtist', { defaultValue: 'Unknown Artist' }),
     };
   });
 }
@@ -175,6 +180,7 @@ function RowActions({
   onFixTrack?: (row: DiscoveryRow) => void;
   onUnmatchTrack?: (row: DiscoveryRow) => void;
 }) {
+  const { t } = useTranslation();
   const action = discoveryRowAction(row);
   if (action === 'none' || !onFixTrack) return <span>-</span>;
   if (action === 'rematch') {
@@ -183,7 +189,7 @@ function RowActions({
         <button
           type="button"
           className="rematch-btn"
-          title="Change this match"
+          title={t('sync.import.changeMatch', { defaultValue: 'Change this match' })}
           onClick={() => onFixTrack(row)}
         >
           ↻
@@ -192,7 +198,7 @@ function RowActions({
           type="button"
           className="rematch-btn"
           style={{ marginLeft: 4, color: 'var(--danger-light)' }}
-          title="Remove this match"
+          title={t('sync.import.removeMatch', { defaultValue: 'Remove this match' })}
           onClick={() => onUnmatchTrack?.(row)}
         >
           ✕
@@ -206,12 +212,16 @@ function RowActions({
       className="fix-match-btn"
       title={
         action === 'fix-wing-it'
-          ? 'Search for a proper metadata match'
-          : 'Manually search for this track'
+          ? t('sync.import.searchProperMatch', {
+              defaultValue: 'Search for a proper metadata match',
+            })
+          : t('sync.import.manualTrackSearch', {
+              defaultValue: 'Manually search for this track',
+            })
       }
       onClick={() => onFixTrack(row)}
     >
-      🔧 Fix
+      {t('sync.import.fix', { defaultValue: '🔧 Fix' })}
     </button>
   );
 }
@@ -231,12 +241,16 @@ function WingItButton({
   onClose: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { t } = useTranslation();
   const tracks = playlistTracks(state);
 
   const run = (action: 'download' | 'sync') => {
     setOpen(false);
     if (!tracks.length) {
-      window.showToast?.('No tracks available for Wing It', 'error');
+      window.showToast?.(
+        t('sync.import.noWingItTracks', { defaultValue: 'No tracks available for Wing It' }),
+        'error',
+      );
       return;
     }
     if (action === 'download') {
@@ -259,7 +273,7 @@ function WingItButton({
         className="modal-btn wing-it-btn"
         onClick={() => setOpen((current) => !current)}
       >
-        ⚡ Wing It
+        {t('sync.import.wingIt', { defaultValue: '⚡ Wing It' })}
       </button>
       {open && (
         <div className="wing-it-dropdown visible">
@@ -270,8 +284,12 @@ function WingItButton({
             onClick={() => run('download')}
           >
             <span className="wing-it-dropdown-icon">⬇️</span>
-            <span className="wing-it-dropdown-label">Download</span>
-            <span className="wing-it-dropdown-hint">Raw names</span>
+            <span className="wing-it-dropdown-label">
+              {t('sync.import.download', { defaultValue: 'Download' })}
+            </span>
+            <span className="wing-it-dropdown-hint">
+              {t('sync.import.rawNames', { defaultValue: 'Raw names' })}
+            </span>
           </button>
           <button
             type="button"
@@ -280,8 +298,12 @@ function WingItButton({
             onClick={() => run('sync')}
           >
             <span className="wing-it-dropdown-icon">🔄</span>
-            <span className="wing-it-dropdown-label">Sync to Server</span>
-            <span className="wing-it-dropdown-hint">Best-effort</span>
+            <span className="wing-it-dropdown-label">
+              {t('sync.import.syncToServer', { defaultValue: 'Sync to Server' })}
+            </span>
+            <span className="wing-it-dropdown-hint">
+              {t('sync.import.bestEffort', { defaultValue: 'Best-effort' })}
+            </span>
           </button>
         </div>
       )}
@@ -303,6 +325,7 @@ function FooterActions(props: DiscoveryModalProps) {
     onRediscover,
     onRetryFailed,
   } = props;
+  const { t } = useTranslation();
   // The vanilla's gates (9603-9605): results presence, matches, and the
   // converted-playlist fallback that keeps Download available. matches count
   // the found rows when the counter is 0, same as the progress line: a cached
@@ -323,7 +346,7 @@ function FooterActions(props: DiscoveryModalProps) {
           className="modal-btn modal-btn-primary"
           onClick={onStartDiscovery}
         >
-          🔍 Start Identifying
+          {t('sync.import.startIdentifying', { defaultValue: '🔍 Start Identifying' })}
         </button>
         <WingItButton key="wing-it-btn" config={config} state={state} onClose={onClose} />
       </>
@@ -333,7 +356,10 @@ function FooterActions(props: DiscoveryModalProps) {
   if (state.phase === 'discovering') {
     return (
       <div key="discovering-info" className="modal-info">
-        🔍 Identifying {metadataSourceLabel()} matches...
+        {t('sync.import.identifyingMatches', {
+          defaultValue: '🔍 Identifying {{source}} matches...',
+          source: metadataSourceLabel(),
+        })}
       </div>
     );
   }
@@ -349,7 +375,7 @@ function FooterActions(props: DiscoveryModalProps) {
           className="modal-btn modal-btn-danger"
           onClick={onCancelSync}
         >
-          ❌ Cancel Sync
+          {t('sync.import.cancelSync', { defaultValue: '❌ Cancel Sync' })}
         </button>
         <div key="sync-status" className="playlist-modal-sync-status" style={{ display: 'flex' }}>
           <span className="sync-stat total-tracks">♪ {progress?.total_tracks ?? 0}</span>
@@ -370,7 +396,9 @@ function FooterActions(props: DiscoveryModalProps) {
   if (!hasResults) {
     return (
       <div key="no-results-info" className="modal-info">
-        ⚠️ No discovery results available. Try starting discovery again.
+        {t('sync.import.noDiscoveryResults', {
+          defaultValue: '⚠️ No discovery results available. Try starting discovery again.',
+        })}
       </div>
     );
   }
@@ -389,10 +417,12 @@ function FooterActions(props: DiscoveryModalProps) {
           // only sends the matched tracks to the media server playlist,
           // nothing downloads. named for that so it doesn't read like the
           // card's Sync & download (#1404)
-          title="Send the matched tracks to the playlist on your media server"
+          title={t('sync.import.pushToServerTitle', {
+            defaultValue: 'Send the matched tracks to the playlist on your media server',
+          })}
           onClick={onStartSync}
         >
-          🔄 Push to server
+          {t('sync.import.pushToServer', { defaultValue: '🔄 Push to server' })}
         </button>
       )}
       {(hasMatches || hasConverted) &&
@@ -403,7 +433,9 @@ function FooterActions(props: DiscoveryModalProps) {
             className="modal-btn modal-btn-primary soulsync-standalone-action"
             onClick={() => onDownloadMissing({ forcePlaylistFolder: true })}
           >
-            📁 Download to Playlist Folder
+            {t('sync.import.downloadToPlaylistFolder', {
+              defaultValue: '📁 Download to Playlist Folder',
+            })}
           </button>
         ) : (
           <button
@@ -412,12 +444,19 @@ function FooterActions(props: DiscoveryModalProps) {
             className="modal-btn modal-btn-primary"
             title={
               standalone
-                ? "Download the identified songs you don't have yet"
-                : "Download the identified songs you don't have yet. Push to server (or the next sync) adds them to your server playlist"
+                ? t('sync.import.downloadMissingTitleStandalone', {
+                    defaultValue: "Download the identified songs you don't have yet",
+                  })
+                : t('sync.import.downloadMissingTitle', {
+                    defaultValue:
+                      "Download the identified songs you don't have yet. Push to server (or the next sync) adds them to your server playlist",
+                  })
             }
             onClick={() => onDownloadMissing()}
           >
-            🔍 Download Missing Tracks
+            {t('sync.import.downloadMissingTracks', {
+              defaultValue: '🔍 Download Missing Tracks',
+            })}
           </button>
         ))}
       {config.id === 'mirrored' && failedCount > 0 && onRetryFailed && (
@@ -427,7 +466,11 @@ function FooterActions(props: DiscoveryModalProps) {
           className="modal-btn modal-btn-secondary"
           onClick={onRetryFailed}
         >
-          🔄 Retry Failed ({failedCount})
+          {t('sync.import.retryFailed', {
+            count: failedCount,
+            defaultValue: '🔄 Retry Failed ({{count}})',
+            hasCount: true,
+          })}
         </button>
       )}
       {config.api.reset && onRediscover && (
@@ -437,7 +480,7 @@ function FooterActions(props: DiscoveryModalProps) {
           className="modal-btn modal-btn-secondary"
           onClick={onRediscover}
         >
-          🔄 Re-identify
+          {t('sync.import.reidentify', { defaultValue: '🔄 Re-identify' })}
         </button>
       )}
       <WingItButton key="wing-it-btn" config={config} state={state} onClose={onClose} />
@@ -447,6 +490,7 @@ function FooterActions(props: DiscoveryModalProps) {
 
 export function DiscoveryModal(props: DiscoveryModalProps) {
   const { config, state, mirroredSource, onClose, onFixTrack, onUnmatchTrack, children } = props;
+  const { t } = useTranslation();
   const fakeHash = state.fakeHash;
 
   const sourceLabel = modalSourceLabel(config.id, fakeHash, mirroredSource);
@@ -467,7 +511,12 @@ export function DiscoveryModal(props: DiscoveryModalProps) {
         <div className="modal-header">
           <h2>{modalTitle(config.id, fakeHash)}</h2>
           <div className="modal-subtitle">
-            {playlistName(state)} ({total} tracks)
+            {playlistName(state)}{' '}
+            {t('sync.import.totalTracks', {
+              count: total,
+              defaultValue: '({{count}} tracks)',
+              hasCount: true,
+            })}
           </div>
           <div className="modal-description">
             {modalDescription(
@@ -489,7 +538,12 @@ export function DiscoveryModal(props: DiscoveryModalProps) {
             </div>
           )}
           <div className="progress-section">
-            <div className="progress-label">🔍 {metadataLabel} Identification Progress</div>
+            <div className="progress-label">
+              {t('sync.import.identificationProgress', {
+                defaultValue: '🔍 {{source}} Identification Progress',
+                source: metadataLabel,
+              })}
+            </div>
             <div className="progress-bar-container">
               <div className="progress-bar-fill" style={{ width: `${seeded.progress}%` }} />
             </div>
@@ -505,8 +559,11 @@ export function DiscoveryModal(props: DiscoveryModalProps) {
             {skippedNote && <div className="progress-skipped-note">{skippedNote}</div>}
             {showLine && (
               <div className="discovery-meaning-note">
-                Identified means the song was matched on {metadataLabel}. Whether you already have
-                it is checked when you download or sync.
+                {t('sync.import.identifiedMeaning', {
+                  defaultValue:
+                    'Identified means the song was matched on {{source}}. Whether you already have it is checked when you download or sync.',
+                  source: metadataLabel,
+                })}
               </div>
             )}
           </div>
@@ -515,13 +572,33 @@ export function DiscoveryModal(props: DiscoveryModalProps) {
             <table className="discovery-table">
               <thead>
                 <tr>
-                  <th>{sourceLabel} Track</th>
-                  <th>{sourceLabel} Artist</th>
-                  <th>Match</th>
-                  <th>{metadataLabel} Track</th>
-                  <th>{metadataLabel} Artist</th>
-                  <th>Album</th>
-                  <th>Actions</th>
+                  <th>
+                    {t('sync.import.colSourceTrack', {
+                      defaultValue: '{{source}} Track',
+                      source: sourceLabel,
+                    })}
+                  </th>
+                  <th>
+                    {t('sync.import.colSourceArtist', {
+                      defaultValue: '{{source}} Artist',
+                      source: sourceLabel,
+                    })}
+                  </th>
+                  <th>{t('sync.import.colMatch', { defaultValue: 'Match' })}</th>
+                  <th>
+                    {t('sync.import.colMetaTrack', {
+                      defaultValue: '{{source}} Track',
+                      source: metadataLabel,
+                    })}
+                  </th>
+                  <th>
+                    {t('sync.import.colMetaArtist', {
+                      defaultValue: '{{source}} Artist',
+                      source: metadataLabel,
+                    })}
+                  </th>
+                  <th>{t('sync.import.colAlbum', { defaultValue: 'Album' })}</th>
+                  <th>{t('sync.import.colActions', { defaultValue: 'Actions' })}</th>
                 </tr>
               </thead>
               <tbody>
@@ -564,7 +641,9 @@ export function DiscoveryModal(props: DiscoveryModalProps) {
                   >
                     <td className="yt-track">{row.track}</td>
                     <td className="yt-artist">{row.artist}</td>
-                    <td className="discovery-status">🔍 Pending...</td>
+                    <td className="discovery-status">
+                      {t('sync.import.pending', { defaultValue: '🔍 Pending...' })}
+                    </td>
                     <td className="spotify-track">-</td>
                     <td className="spotify-artist">-</td>
                     <td className="spotify-album">-</td>
@@ -594,7 +673,7 @@ export function DiscoveryModal(props: DiscoveryModalProps) {
           <div className="modal-footer-right">
             {config.id === 'beatport' && <BeatportSnapshotButton chartRef={state.sourceId} />}
             <button type="button" className="modal-btn modal-btn-secondary" onClick={onClose}>
-              🏠 Close
+              {t('sync.import.closeHome', { defaultValue: '🏠 Close' })}
             </button>
           </div>
         </div>

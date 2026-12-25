@@ -346,6 +346,32 @@ _TEMP_PATTERNS = (
 _TEMP_MAX_AGE = 3600  # only reap temps older than an hour (a live transfer is never idle that long)
 
 
+_TEMP_SWEEP_EVERY = 3600   # the stale-temp sweep runs hourly, not only at start
+
+
+def _sweep_clock() -> float:
+    """the temp sweep's cadence clock (housekeeping only, never a stall decision)"""
+    return time.monotonic()
+
+
+def _tidy_temps(db_provider, last_sweep: float) -> float:
+    """each pass: delete the temps a failed import couldn't (still open then);
+    hourly: sweep the library folders for older litter. never raises. returns
+    when the last sweep ran (the loop keeps it; the cadence lives here, so the
+    monitor loop itself never reads a process clock)"""
+    due = _sweep_clock() - last_sweep >= _TEMP_SWEEP_EVERY
+    try:
+        from core.video.importer import retry_stuck_temps
+        retry_stuck_temps()
+        if due:
+            db = db_provider()
+            if db is not None:
+                _sweep_import_temps(db)
+    except Exception:   # noqa: BLE001 - tidying never stops the monitor
+        logger.debug("video import temp tidy failed", exc_info=True)
+    return _sweep_clock() if due else last_sweep
+
+
 def _sweep_import_temps(db) -> int:
     """Delete stale import temp files left by crashed imports.
 
@@ -632,6 +658,16 @@ def _record_pack_episode(db, ep_dl, patch):
         return None
 
 
+def keep_seasons(want, wanted, several) -> set:
+    """the seasons a pack grabbed for season ``want`` puts in: that one, the
+    others you follow when it names several, and specials when you follow
+    them (#2764)"""
+    keep = {want} | (set(wanted) if several else set())
+    if 0 in wanted:
+        keep.add(0)
+    return keep
+
+
 def _make_pack_importer(db, organize):
     """Import a finished season pack by fanning its folder out to the ORDINARY
     per-episode import, one episode at a time.
@@ -662,7 +698,8 @@ def _make_pack_importer(db, organize):
         use_absolute = show.get("anime") or not _any_sxxeyy(files)
         out = map_pack(files, want_season=None if several else want,
                        root=folder, air_dates=show.get("air_dates") or None,
-                       absolute_map=(show.get("absolute_map") or None) if use_absolute else None)
+                       absolute_map=(show.get("absolute_map") or None) if use_absolute else None,
+                       numbering=show.get("numbering") or None)
         claimed, skipped = out["claimed"], out["skipped"]
         movies, extras = out.get("movies") or [], out.get("extras") or []
         # 'South Park - S01 à S28 + Films + Bonus' grabbed from season 1's
@@ -671,14 +708,25 @@ def _make_pack_importer(db, organize):
         # likewise, unless you placed the pack by hand (#2764)
         wanted = set(show.get("wanted_seasons") or ())
         if want is not None and not by_hand:
-            keep = {want} | (wanted if several else set())
-            if 0 in wanted:
-                keep.add(0)
+            keep = keep_seasons(want, wanted, several)
             for key in [k for k in claimed if k[0] not in keep]:
                 info = claimed.pop(key)
                 skipped.append({"path": info["path"], "unplaced": True, "not_monitored": True,
                                 "why": "season %d isn't monitored or wished, left in the download"
                                        % key[0]})
+        # a bonus file that is one of the show's specials by its title ('Extras/
+        # Gold Fever.mkv' for S00E12 "Gold Fever") goes in as that special,
+        # when specials go in at all (#2857)
+        if extras and show.get("specials") and (want is None or by_hand or 0 in keep_seasons(want, wanted, several)):
+            from core.video.extras import special_for
+            show_title = dl.get("title") or _pack_ctx(dl).get("title")
+            for x in list(extras):
+                n = special_for(x.get("path"), show["specials"], show_title)
+                if n is not None and (0, n) not in claimed:
+                    claimed[(0, n)] = {"path": x["path"], "size_bytes": x.get("size_bytes"), "named": False}
+                    extras.remove(x)
+                    logger.info("pack %s: %s is special S00E%02d by its title", dl.get("id"),
+                                os.path.basename(x["path"]), n)
         # a file named like the show ('Show (2019) - 12') is never a movie
         show_key = _title_key(dl.get("title") or _pack_ctx(dl).get("title"))
         for m in [m for m in movies if show_key and _title_key(m.get("title")) == show_key]:
@@ -815,7 +863,8 @@ def _pack_show_context(db, dl) -> dict:
     anime's by absolute number) and {wanted_seasons}: the seasons you follow,
     monitored in the library or with an episode on the wishlist. {} when the
     show isn't known; never raises"""
-    out = {"air_dates": {}, "absolute_map": {}, "wanted_seasons": set(), "anime": False}
+    out = {"air_dates": {}, "absolute_map": {}, "wanted_seasons": set(), "anime": False,
+           "specials": [], "numbering": None}
     try:
         _kind, tmdb_id, _s, _e, _ctx = _wishlist_ids(db, dl)
         tmdb_id = _as_int(tmdb_id)
@@ -830,13 +879,20 @@ def _pack_show_context(db, dl) -> dict:
             n = 0
             if shows:
                 first = shows[0]
+                # packs numbered by another TMDB order (#2861)
+                from core.video.pack_numbering import translation
+                row = conn.execute("SELECT pack_numbering FROM shows WHERE id = ?", (first,)).fetchone()
+                out["numbering"] = translation(row[0]) if row and row[0] else None
                 # counted the way db.episode_absolute_number counts
-                for s, e, air in conn.execute(
-                        "SELECT season_number, episode_number, air_date FROM episodes "
+                for s, e, air, title, has_file in conn.execute(
+                        "SELECT season_number, episode_number, air_date, title, has_file FROM episodes "
                         "WHERE show_id = ? AND episode_number IS NOT NULL "
                         "ORDER BY season_number, episode_number", (first,)):
                     if air:
                         out["air_dates"].setdefault(str(air)[:10], (s, e))
+                    if s == 0 and title and not has_file:
+                        # the specials an unnumbered bonus file may be (#2857)
+                        out["specials"].append({"episode_number": e, "title": title})
                     if s and s > 0:
                         n += 1
                         out["absolute_map"][n] = (s, e)
@@ -1688,6 +1744,9 @@ def _hold_for_soulseek_login(db, dl, transfers) -> bool:
     return True
 
 
+# a client that is asked about its job by client_ref: everything but slskd's
+# transfers (friend: a copy from a linked friend's server, core/friends)
+CLIENT_SOURCES = ("torrent", "usenet", "friend")
 _GIVE_UP_AFTER = 8       # consecutive 'transfer gone, no file' polls before failing it
 
 # #2500: when slskd can't be read (it answers slowly with lots of transfers),
@@ -2324,11 +2383,14 @@ def _event_payload(dl, upd=None) -> dict:
         ctx = json.loads(dl.get("search_ctx") or "{}") or {}
     except (ValueError, TypeError):
         ctx = {}
+    poster = str(dl.get("poster_url") or "")
     return {"kind": dl.get("kind") or "", "title": dl.get("title") or "",
             "year": dl.get("year") or "", "season": ctx.get("season") or "",
             "episode": ctx.get("episode") or "", "channel": ctx.get("channel") or "",
             "quality": upd.get("quality_label") or dl.get("quality_label") or "",
-            "source": dl.get("source") or "", "dest_path": upd.get("dest_path") or ""}
+            "source": dl.get("source") or "", "dest_path": upd.get("dest_path") or "",
+            # a library row's poster is a path of ours, nobody else can open it
+            **({"image_url": poster} if poster.startswith(("http://", "https://")) else {})}
 
 
 def _publish_terminal(dl, upd, owners=None) -> None:
@@ -2675,6 +2737,7 @@ def _requery_worker(dl_id) -> None:
                     avail = hit.get("peers") or 0
                 v = judge(parse_release(name), name, profile, formats,
                           avail=avail, size_bytes=hit.get("size_bytes") or 0,
+                          indexer_priority=hit.get("indexer_priority"),
                           scope=ctx.get("scope") or "movie",
                           want_season=ctx.get("season"), want_episode=ctx.get("episode"),
                           want_year=ctx.get("year"),
@@ -2757,7 +2820,7 @@ def _park_for_import(db, dl, why) -> bool:
     still there) before anything is grabbed again. it used to fail, go back
     on the wishlist and be grabbed again every hour until the disk filled.
     False when it can't be parked (the old failure path runs)"""
-    if str(dl.get("source") or "") not in ("torrent", "usenet"):
+    if str(dl.get("source") or "") not in CLIENT_SOURCES:
         return False
     try:
         from core.video import acq_guard
@@ -2846,7 +2909,7 @@ def _tick(db) -> bool:
     # so a restart/crash mid-requery would otherwise strand it forever — _tick skips
     # 'searching'). _spawn_requery is a no-op if a thread is already running.
     for d in all_active:
-        if d.get("status") == "searching" and d.get("source") in ("torrent", "usenet"):
+        if d.get("status") == "searching" and d.get("source") in CLIENT_SOURCES:
             # Repair rows stranded by the old cross-transport retry path. Keep the
             # original client reference and resume polling that exact transfer.
             db.update_video_download(d["id"], status="downloading", error=None)
@@ -2871,7 +2934,7 @@ def _tick(db) -> bool:
     from core.settings import config_manager
     download_dir = str(config_manager.get("soulseek.download_path", "") or "")
     global _slskd_blind_since
-    slsk_rows = [d for d in active if d.get("source") not in ("torrent", "usenet")]
+    slsk_rows = [d for d in active if d.get("source") not in CLIENT_SOURCES]
     transfers = list_downloads() if slsk_rows else []
     blind = False
     if transfers is None:
@@ -2894,11 +2957,11 @@ def _tick(db) -> bool:
     from core.video.client_download import process_active_client_download
     for dl in active:
         live_ids.add(dl["id"])
-        if blind and dl.get("source") not in ("torrent", "usenet"):
+        if blind and dl.get("source") not in CLIENT_SOURCES:
             continue          # slskd unreadable this tick: its state is unknown, not gone
-        if dl.get("source") not in ("torrent", "usenet") and _hold_for_soulseek_login(db, dl, transfers):
+        if dl.get("source") not in CLIENT_SOURCES and _hold_for_soulseek_login(db, dl, transfers):
             continue
-        if dl.get("source") in ("torrent", "usenet"):
+        if dl.get("source") in CLIENT_SOURCES:
             # torrent/usenet grabs are tracked via the shared client (by client_ref), not slskd.
             upd = process_active_client_download(dl, organizer=organizer,
                                                  import_pack=pack_importer)
@@ -2918,7 +2981,7 @@ def _tick(db) -> bool:
                 _misses.pop(dl["id"], None)
                 _fail_or_retry(db, dl,
                                "Download client could not report this transfer; check the client connection and job"
-                               if dl.get("source") in ("torrent", "usenet")
+                               if dl.get("source") in CLIENT_SOURCES
                                else "Soulseek transfer disappeared")
             continue
         _misses.pop(dl["id"], None)
@@ -2933,7 +2996,7 @@ def _tick(db) -> bool:
             if upd.get("_bad_release") and dl.get("username") and dl.get("filename"):
                 _blocklist_release(db, dl, upd.get("error") or "Bad release")
             _fail_or_retry(db, dl, upd.get("error"),      # auto-retry before truly failing
-                           client_failure=dl.get("source") in ("torrent", "usenet"))
+                           client_failure=dl.get("source") in CLIENT_SOURCES)
             continue
         # Stall/queue timeout — a transfer sitting with no % movement for too long
         # (queued behind a dead peer, frozen mid-download, or finished with its file
@@ -2950,7 +3013,7 @@ def _tick(db) -> bool:
         # set): a torrent / usenet job that keeps crawling goes to the next
         # release, the way a stalled one does
         # on the ignore list (#2502): never given up on as slow or stalled
-        ignored = bool(ignore) and dl.get("source") in ("torrent", "usenet") and bool(
+        ignored = bool(ignore) and dl.get("source") in CLIENT_SOURCES and bool(
             download_ignore.matches_download(ignore, dl, upd))
         evaluating = not ignored and bool(slow_rule) and _st == "downloading" \
             and dl.get("source") in ("torrent", "usenet") \
@@ -3007,7 +3070,7 @@ def _tick(db) -> bool:
                     continue
                 _fail_or_retry(db, dl, _why,
                                allow_retry=not _at_completion or bool(_junk),
-                               client_failure=dl.get("source") in ("torrent", "usenet"))
+                               client_failure=dl.get("source") in CLIENT_SOURCES)
                 continue
             if _verdict in (stall.MOVED, stall.SEEDED):
                 upd["progress_at"] = _now()      # restart (or start) the clock
@@ -3131,9 +3194,11 @@ def _run(db_provider, stop_event: threading.Event | None = None) -> None:
             requeue_runtime_rejects(db)
     except Exception:
         logger.exception("video runtime-reject requeue failed")
+    last_sweep = _sweep_clock()   # the startup sweep above counts
     while not stop_event.is_set():
         _wake_event.clear()
         worked = False
+        last_sweep = _tidy_temps(db_provider, last_sweep)
         try:
             db = db_provider()
             if db is not None:

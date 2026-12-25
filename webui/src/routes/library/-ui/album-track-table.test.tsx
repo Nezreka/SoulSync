@@ -192,10 +192,10 @@ describe('library v2 album track table', () => {
     expect(veryNarrow).toEqual({
       number: 42,
       title: 120,
-      duration: 82,
+      duration: 100,
       file_path: 128,
     });
-    expect(Object.values(veryNarrow).reduce((sum, width) => sum + width, 0)).toBe(372);
+    expect(Object.values(veryNarrow).reduce((sum, width) => sum + width, 0)).toBe(390);
   });
 
   it('keeps unrelated responsive columns still while resizing one divider', () => {
@@ -213,7 +213,7 @@ describe('library v2 album track table', () => {
 
     const blockedWeights = resizeResponsiveColumnWidths(weights, keys, 'duration', -500, 800);
     const blocked = resolveResponsiveColumnWidths(keys, blockedWeights, 800);
-    expect(blocked.duration).toBe(82);
+    expect(blocked.duration).toBe(100);
     expect(blocked.number).toBeCloseTo(before.number, 2);
     expect(blocked.title).toBeCloseTo(before.title, 2);
 
@@ -821,6 +821,18 @@ describe('library v2 album track table', () => {
       'title',
       expect.stringContaining('scanner disabled for this run'),
     );
+  });
+
+  it('says a song was matched by its id, and why (#2963)', () => {
+    const file = trackFile({ verification_status: 'id_matched', acoustid_status: 'skip' });
+    const { rerender } = render(<TrackCheckBadge file={file} />);
+    expect(screen.getByText('Matched by ID')).toHaveAttribute(
+      'title',
+      expect.stringContaining('AcoustID has no entry for this song'),
+    );
+    // a scan that hears another song in it is the news then
+    rerender(<TrackCheckBadge file={{ ...file, acoustid_status: 'fail' }} />);
+    expect(screen.getByText('Mismatch')).toBeInTheDocument();
   });
 
   it('calls a genuine no-match "Unverified", not "Skipped" — the check DID run', () => {

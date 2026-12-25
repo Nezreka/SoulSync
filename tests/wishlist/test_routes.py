@@ -1075,6 +1075,19 @@ def test_bulk_retry_clears_backoff_only_on_failing_tracks():
     assert by_id["missing"] == (False, "Not in wishlist")
 
 
+@pytest.mark.parametrize("action", ["retry", "grab"])
+def test_asking_again_by_hand_unblocks_the_songs_failed_files(monkeypatch, action):
+    from core.downloads import failed_blocklist
+    runtime, _service, db, _logger, _a = _build_runtime()
+    db.wishlist_rows = {"t1": {"retry_count": 3, "last_attempted": "2026-09-26 10:00:00"}}
+    asked = []
+    monkeypatch.setattr(failed_blocklist, "unblock_songs", lambda d, songs: asked.append((d, songs)))
+    _payload, status = bulk_wishlist_action(
+        runtime, action, ["t1"], start_batch=lambda ids: ({"success": True, "batch_id": "b"}, 200))
+    assert status == 200
+    assert asked == [(db, [("Fake Artist", "t1")])]
+
+
 def test_bulk_retry_all_clean_reports_noop():
     runtime, _service, db, _logger, _a = _build_runtime()
     db.wishlist_rows = {"t2": {"retry_count": 0, "last_attempted": None}}

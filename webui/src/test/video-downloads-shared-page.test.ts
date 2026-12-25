@@ -66,7 +66,9 @@ describe('video downloads is a shared page, not a side flip', () => {
 
   it('the side toggle still returns to the active-marked video page', () => {
     const resume = between(SIDE, "if (side === 'video') {", '} else if (parseDetailPath(');
-    expect(resume).toContain("document.querySelector('.video-nav .nav-button.active')");
+    expect(resume).toContain(
+      "document.querySelector('.video-nav .nav-button[data-video-page].active')",
+    );
     expect(resume).toContain('navigate(');
   });
 });

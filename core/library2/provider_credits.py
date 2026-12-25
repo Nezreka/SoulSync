@@ -414,6 +414,42 @@ def link_credited_artists(conn: Any, entity_type: str, entity_id: int,
     return added
 
 
+def guests_not_in_library(conn: Any, track_id: int, named_in: Iterable[Any]) -> list:
+    """Names a source credits on this track who are no library artist yet, so
+    they have no credit row (:func:`link_credited_artists`), in credit order.
+
+    Only the ones ``named_in`` (the track's own artist, its title) names too:
+    the list comes from a match, and a match can be another song's. Somebody
+    who IS a library artist and isn't credited was taken off on purpose, or
+    waits for :func:`materialize_artist_credits`. Never raises."""
+    try:
+        from core.library2.guest_versions import guests
+        from core.library2.importer import normalize_name, split_artist_credits
+        from core.text.normalize import credit_name_key
+        said = [str(text) for text in named_in if text]
+        named = {credit_name_key(name) for text in said for name in split_artist_credits(text)}
+        in_titles = {name for text in said for name in guests(text)}
+        lists: dict = {}
+        for source, name, provider_id in conn.execute(
+                "SELECT source, name, source_artist_id FROM lib2_provider_credits"
+                " WHERE entity_type='track' AND entity_id=? ORDER BY source, position", (int(track_id),)):
+            lists.setdefault(source, []).append((name, provider_id))
+        out: list = []
+        for source, credited in lists.items():
+            sql = _artist_id_sql(source)
+            if len(credited) < 2 or not sql:
+                continue  # one name is kept whole on purpose ("Above & Beyond")
+            for name, provider_id in credited:
+                if not name or not provider_id or conn.execute(sql, (str(provider_id),)).fetchone():
+                    continue
+                if credit_name_key(name) in named or normalize_name(name) in in_titles:
+                    out.append(name)
+        return out
+    except Exception as exc:  # noqa: BLE001 - a schema without the table
+        logger.debug("guests of track %s skipped: %s", track_id, exc)
+        return []
+
+
 def _fetch_credits(service: str, entity_type: str, provider_id: str) -> Optional[list]:
     """The new match's credited artists, straight from the source. None when
     the source can't say (not configured, rate limited, nothing back). Never

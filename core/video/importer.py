@@ -904,11 +904,7 @@ def atomic_verified_copy(src: str, dst: str) -> None:
                 f"short copy: {tmp_size} of {src_size} bytes for {os.path.basename(d)}")
         os.replace(tmp, d)
     except BaseException:
-        try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except OSError:
-            pass
+        _drop_temp(tmp)
         raise
 
 
@@ -920,18 +916,65 @@ def atomic_hardlink(src: str, dst: str) -> None:
     system without links); the caller copies instead."""
     d = str(dst)
     os.makedirs(os.path.dirname(d) or ".", exist_ok=True)
+    if not os.path.lexists(d):
+        # nothing to replace: link straight at the name. a link is complete
+        # the moment it exists, so there's no partial file to hide, and no
+        # rename: Windows refuses to rename a file another process holds open
+        # (the torrent client seeding it, WinError 32), which left the temp
+        # link behind beside the copy the import fell back to, the whole
+        # file's size again once the torrent let go of its own copy
+        os.link(str(src), d)
+        try:
+            ensure_accessible_mode(d)
+        except OSError:
+            pass
+        return
     tmp = os.path.join(os.path.dirname(d) or ".",
                        os.path.basename(d) + ".tmp." + uuid.uuid4().hex[:8])
-    os.link(str(src), tmp)
     try:
+        os.link(str(src), tmp)
         ensure_accessible_mode(tmp)
         os.replace(tmp, d)
     except BaseException:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
+        _drop_temp(tmp)
         raise
+
+
+# temp files a failed import couldn't delete (still held open by another
+# process): retried by the download monitor until they go
+_stuck_temps: set = set()
+_stuck_lock = threading.Lock()
+
+
+def _drop_temp(tmp: str) -> None:
+    """delete an import's temp file, or remember it for a later try"""
+    try:
+        if os.path.lexists(tmp):
+            os.remove(tmp)
+    except OSError:
+        with _stuck_lock:
+            _stuck_temps.add(tmp)
+        logger.info("video import: %s is in use, will remove it once it's free", os.path.basename(tmp))
+
+
+def retry_stuck_temps() -> int:
+    """try the temp files a failed import couldn't delete again. returns how
+    many went"""
+    with _stuck_lock:
+        pending = list(_stuck_temps)
+    gone = 0
+    for tmp in pending:
+        try:
+            if os.path.lexists(tmp):
+                os.remove(tmp)
+            gone += 1
+        except OSError:
+            continue
+        with _stuck_lock:
+            _stuck_temps.discard(tmp)
+    if gone:
+        logger.info("video import: removed %d leftover temp file(s)", gone)
+    return gone
 
 
 def atomic_verified_move(src: str, dst: str) -> None:

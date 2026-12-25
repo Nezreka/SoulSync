@@ -3,15 +3,18 @@
  *
  * a playlist row is artist + title, not a file. the same bridge the discover
  * mixes use (/api/discover/resolve-playable) turns the list into player rows:
- * the songs you own play straight away, the rest wait in the queue for their
- * download, the way any metadata row does.
+ * the songs you own play straight away; the rest are found online as they come
+ * up, or wait for their download when queue auto-download is on.
  */
+
+import { t as i18nT } from '@/i18n';
 
 export interface PlaylistTrackLike {
   track_name?: string;
   artist_name?: string;
   album_name?: string;
   image_url?: string | null;
+  duration_ms?: number | null;
   /** the library check's stamp (JSON text from the mirror, or an object) */
   extra_data?: string | Record<string, unknown> | null;
   library_track_id?: string | number | null;
@@ -51,6 +54,8 @@ export function toResolvePairs(tracks: readonly PlaylistTrackLike[]) {
         artist: String(t.artist_name ?? '').trim(),
         album: String(t.album_name ?? ''),
         image_url: t.image_url ?? null,
+        // a song that isn't here is found online by its length too
+        ...(t.duration_ms ? { duration_ms: t.duration_ms } : {}),
         // play the file the playlist already matched, not a fresh guess
         ...(link ? { library_track_id: link } : {}),
       };
@@ -100,6 +105,21 @@ export async function resolvePlaylist(
   return { rows, owned };
 }
 
+/** what becomes of the songs you don't have, for "Playing X. ..." */
+export function missingSongsNote(count: number): string {
+  return window.isQueueAutoDownloadEnabled?.()
+    ? i18nT('common.playlists.willDownloadFirst', {
+        count,
+        defaultValue_one: '{{count}} song will download first',
+        defaultValue_other: '{{count}} songs will download first',
+      })
+    : i18nT('common.playlists.notInLibrary', {
+        count,
+        defaultValue_one: "{{count}} song isn't in your library",
+        defaultValue_other: "{{count}} songs aren't in your library",
+      });
+}
+
 export type PlaylistPlayMode = 'play' | 'shuffle' | 'queue';
 
 /**
@@ -123,16 +143,32 @@ export async function playPlaylist(
   playlistId?: number,
 ): Promise<boolean> {
   if (mode !== 'queue' && typeof window.playTrackList !== 'function') {
-    window.showToast?.('The player is not available on this page', 'error');
+    window.showToast?.(
+      i18nT('common.playlists.playerUnavailable', {
+        defaultValue: 'The player is not available on this page',
+      }),
+      'error',
+    );
     return false;
   }
   if (!toResolvePairs(tracks).length) {
-    window.showToast?.(`${name} has nothing to play yet`, 'info');
+    window.showToast?.(
+      i18nT('common.playlists.nothingToPlay', {
+        defaultValue: '{{name}} has nothing to play yet',
+        name,
+      }),
+      'info',
+    );
     return false;
   }
   const res = await resolvePlaylist(tracks);
   if (!res) {
-    window.showToast?.('Could not check your library right now', 'error');
+    window.showToast?.(
+      i18nT('common.playlists.libraryCheckFailed', {
+        defaultValue: 'Could not check your library right now',
+      }),
+      'error',
+    );
     return false;
   }
   const tagged = withPlayContext(res.rows, playlistId);
@@ -148,18 +184,32 @@ export async function playPlaylist(
     if (result && typeof result === 'object' && result.status !== 'played') {
       if (result.status === 'superseded') return false;
       if (result.status !== 'skipped') {
-        window.showToast?.('Playback could not start. Try again.', 'error');
+        window.showToast?.(
+          i18nT('common.playlists.playbackFailedTry', {
+            defaultValue: 'Playback could not start. Try again.',
+          }),
+          'error',
+        );
         return false;
       }
     }
   } catch {
-    window.showToast?.('Playback could not start', 'error');
+    window.showToast?.(
+      i18nT('common.playlists.playbackFailed', {
+        defaultValue: 'Playback could not start',
+      }),
+      'error',
+    );
     return false;
   }
   window.showToast?.(
     waiting > 0
-      ? `Playing ${name}. ${waiting} song${waiting === 1 ? '' : 's'} will download first`
-      : `Playing ${name}`,
+      ? i18nT('common.playlists.playingWithNote', {
+          defaultValue: 'Playing {{name}}. {{note}}',
+          name,
+          note: missingSongsNote(waiting),
+        })
+      : i18nT('common.playlists.playing', { defaultValue: 'Playing {{name}}', name }),
     'success',
   );
   return true;

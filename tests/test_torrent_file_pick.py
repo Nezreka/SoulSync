@@ -12,7 +12,7 @@ import asyncio
 import pytest
 
 import core.torrent_clients.base as base
-from core.downloads.torrent_file_pick import pick_requested_files, same_file
+from core.downloads.torrent_file_pick import pick_requested_files, same_file, song_is_missing
 from core.quality.torrent_contents import torrent_file_names, torrent_files
 
 
@@ -95,6 +95,65 @@ def test_artist_and_numbers_come_off_the_file_name():
     assert pick_requested_files(vinyl, "squabble up") == ["B2 Squabble Up.flac"]
 
 
+@pytest.mark.parametrize("title,artist,name", [
+    ("Don't Stop", "Fleetwood Mac", "04 - Dont Stop.flac"),
+    ("Dont Stop", "Fleetwood Mac", "04 - Don\u2019t Stop.flac"),
+    ("I Can't Love You Anymore", "Ella Langley", "19-ella_langley-i_cant_love_you_anymore.flac"),
+    ("Work", "Rihanna", "01 Work (feat. Drake).flac"),
+    ("Work", "Rihanna", "Rihanna feat. Drake - Work.flac"),
+    ("Work", "Rihanna", "04_work_[with_drake].flac"),
+    ("Work (feat. Drake)", "Rihanna", "04 - Work ft. Drake.flac"),
+    ("99 Problems", "Jay-Z", "Jay-Z - 99 Problems.flac"),
+    ("99 Problems", "Jay-Z", "99 Problems.flac"),
+    ("Dreams - 2004 Remaster", "Fleetwood Mac", "02 Dreams.flac"),
+    ("Dreams", "Fleetwood Mac", "02 Dreams (2004 Remaster).flac"),
+    ("Dreams", "Fleetwood Mac", "Fleetwood Mac - Rumours - 02 - Dreams.flac"),
+    ("Luther", "Kendrick Lamar", "Kendrick Lamar, SZA - Luther.flac"),
+    ("Stay (with Justin Bieber)", "The Kid LAROI", "03 Stay.flac"),
+    ("\u3055\u304f\u3089", "\u68ee\u5c71\u76f4\u592a\u6717", "02 \u3055\u304f\u3089.flac"),
+])
+def test_the_song_is_found_under_the_names_files_have(title, artist, name):
+    others = ["01 - Something Else.flac", "12 - Another One.flac", "cover.jpg"]
+    assert pick_requested_files([*others, name], title, artist) == [name, "cover.jpg"]
+    assert not song_is_missing([*others, name], title, artist)
+
+
+@pytest.mark.parametrize("title,name", [
+    ("Work", "01 Work (Remix).flac"),
+    ("Work", "01 Work Work Work.flac"),
+    ("Work", "01 Work (Live).flac"),
+    ("Dreams", "02 Dreams (Demo).flac"),
+    ("Dreams", "02 - Dreams Part 2.flac"),
+    ("Love", "02 - Crazy Love (feat. X).flac"),
+    ("Luther", "Drake - Luther.flac"),          # somebody else's
+])
+def test_a_lookalike_is_not_picked(title, name):
+    assert pick_requested_files(["09 - Something Else.flac", name], title, "An Artist") is None
+
+
+def test_a_song_the_list_plainly_lacks():
+    assert song_is_missing(ALBUM, "Not On This Album", "Kendrick Lamar")
+    assert song_is_missing(["01 A.flac", "02 B.flac"], "Dreams", "Fleetwood Mac")
+    assert song_is_missing(["01 - Fleetwood Mac - Go Your Own Way.flac", "02 - Fleetwood Mac - Songbird.flac"],
+                           "Dreams", "Fleetwood Mac")
+
+
+@pytest.mark.parametrize("files,title", [
+    (ALBUM, "Luther"), (ALBUM, "Luther (Live)"), (ALBUM, "Love"), (ALBUM, "Lutherr"), (ALBUM, ""),
+    (["01.flac", "02.flac"], "Dreams"),                        # no names to go by
+    (["Track 01.flac", "Track 02.flac"], "Dreams"),
+    (["A1.flac", "B1.flac"], "Dreams"),
+    (["01 Songbird.flac", "Track 02.flac"], "Dreams"),
+    (["Rumours.flac", "cover.jpg"], "Dreams"),                 # one file and a cue sheet
+    (["Rumours.rar"], "Dreams"), ([*ALBUM, "bonus.zip"], "Dreams"),
+    (["01 Sakura.flac", "02 Umi.flac"], "\u3055\u304f\u3089"),  # written in latin letters
+    (["01 \u3055\u304f\u3089.flac", "02 \u3046\u307f.flac"], "Sakura"),
+    (["01 - Speak to Me - Breathe.flac", "02 - On the Run.flac"], "Breathe (In the Air)"),
+])
+def test_when_it_cannot_be_told_the_song_is_not_called_missing(files, title):
+    assert not song_is_missing(files, title, "An Artist")
+
+
 def test_same_file_matches_client_names_to_torrent_names():
     assert same_file("GNX (2024) [FLAC]/CD1/02 - Luther.flac", "CD1/02 - Luther.flac")
     assert same_file("CD1/02 - Luther.flac", "CD1/02 - Luther.flac")
@@ -175,6 +234,26 @@ def test_a_client_without_file_picking_downloads_it_whole(monkeypatch):
     client = _PlainClient()
     ref, sel = _add(monkeypatch, client, lambda f: pick_requested_files(f, "Luther"))
     assert ref and sel.get("applied") is False
+
+
+def test_a_torrent_without_the_song_is_refused_before_it_is_added(monkeypatch):
+    import core.quality.selection as selection
+    from core.download_plugins.torrent import _song_picker
+    monkeypatch.setattr(selection, "load_profile_by_id", lambda pid: {})
+
+    class Client(_Client):
+        added = 0
+
+        async def add_torrent_file(self, *a, **k):
+            self.added += 1
+            return await super().add_torrent_file(*a, **k)
+
+    client = Client()
+    with pytest.raises(base.WrongContents) as refused:
+        _add(monkeypatch, client, _song_picker({"title": "Dreams", "artist": "Fleetwood Mac"}, 3))
+    assert "Dreams" in refused.value.reason and client.added == 0
+    _add(monkeypatch, client, _song_picker({"title": "Luther", "artist": "Kendrick Lamar"}, 3))
+    assert client.added == 1
 
 
 def test_a_broken_pick_never_blocks_the_grab(monkeypatch):

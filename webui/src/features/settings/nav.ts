@@ -12,6 +12,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import type { SideId } from '@/platform/features';
+
 import type { IconName } from './ui/icons';
 
 export type TabKey =
@@ -32,6 +34,9 @@ export interface ViewDef {
   label: string;
   /** shown on this side's page only (still opened by a link or the search) */
   side?: SettingsSide;
+  /** the side it is for: the pill goes while that side is off for the whole
+   *  server (#2973, kinds.tsx) */
+  of?: SideId;
 }
 
 export interface TabDef {
@@ -67,8 +72,9 @@ export const TABS: TabDef[] = [
       { key: 'services', label: 'Servers and services' },
       { key: 'metasync', label: 'MetaSync' },
       { key: 'giveback', label: 'Give back' },
-      { key: 'notifications', label: 'Notifications' },
-      { key: 'games', label: 'Games' },
+      // the movies & tv side's own (music tells through its automations)
+      { key: 'notifications', label: 'Notifications', of: 'video' },
+      { key: 'games', label: 'Games', of: 'games' },
     ],
     gamesDefault: 'games',
   },
@@ -95,10 +101,10 @@ export const TABS: TabDef[] = [
     sub: 'What SoulSync is allowed to download, what it prefers, and what it keeps',
     views: [
       { key: 'music', label: 'Music' },
-      { key: 'audiobooks', label: 'Audiobooks' },
-      { key: 'video', label: 'Movies and TV' },
-      { key: 'youtube', label: 'YouTube' },
-      { key: 'games', label: 'Games' },
+      { key: 'audiobooks', label: 'Audiobooks', of: 'audiobooks' },
+      { key: 'video', label: 'Movies and TV', of: 'video' },
+      { key: 'youtube', label: 'YouTube', of: 'video' },
+      { key: 'games', label: 'Games', of: 'games' },
     ],
     videoFirst: ['video', 'youtube'],
     gamesDefault: 'games',
@@ -117,7 +123,7 @@ export const TABS: TabDef[] = [
       // both sides: the music side's Whisper lyrics use the models managed
       // here (#2442)
       { key: 'subtitles', label: 'Subtitles' },
-      { key: 'emulation', label: 'Emulation & BIOS' },
+      { key: 'emulation', label: 'Emulation & BIOS', of: 'games' },
     ],
   },
   {
@@ -129,7 +135,7 @@ export const TABS: TabDef[] = [
     views: [
       { key: 'recommendations', label: 'Recommendations' },
       { key: 'playlists', label: 'Playlists' },
-      { key: 'import-lists', label: 'Import lists', side: 'video' },
+      { key: 'import-lists', label: 'Import lists', side: 'video', of: 'video' },
     ],
   },
   {
@@ -145,8 +151,13 @@ export const TABS: TabDef[] = [
     label: 'Devices',
     icon: 'phone',
     title: 'Devices',
-    sub: 'Pair music apps, the addresses they use and whether outside can reach this server',
-    views: ONE,
+    sub: 'Phones, TVs and music apps paired with this server, and how they reach it',
+    views: [
+      { key: 'paired', label: 'Paired devices' },
+      { key: 'outside', label: 'Reach from outside' },
+      { key: 'apps', label: 'Music apps' },
+      { key: 'friends', label: 'Friend servers' },
+    ],
   },
   {
     key: 'appearance',

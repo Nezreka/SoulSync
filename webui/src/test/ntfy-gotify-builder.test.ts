@@ -78,6 +78,30 @@ describe('the two services are not treated as interchangeable', () => {
   });
 });
 
+// #2941
+describe('telegram can send the cover as a photo', () => {
+  const form = JS.slice(
+    JS.indexOf("if (blockType === 'telegram')"),
+    JS.indexOf("if (blockType === 'ntfy')"),
+  );
+  const collector = JS.slice(
+    JS.lastIndexOf("if (type === 'telegram') {"),
+    JS.indexOf("if (type === 'ntfy') {"),
+  );
+  it('offers it, and saves what was picked', () => {
+    expect(form).toContain('-send_photo"');
+    expect(collector).toContain("-send_photo')?.checked === true");
+  });
+  it('is on for a new step and leaves a saved one the way it was', () => {
+    const rule = /const sendPhoto = (.+);/.exec(form)![1];
+    const on = (config: object) => new Function('config', `return ${rule}`)(config);
+    expect(on({})).toBe(true);
+    expect(on({ bot_token: '••••' })).toBe(false);
+    expect(on({ bot_token: '••••', send_photo: true })).toBe(true);
+    expect(on({ send_photo: false })).toBe(false);
+  });
+});
+
 describe('the react side names them too', () => {
   it('labels both instead of showing the raw action type', () => {
     expect(formatNotify('ntfy')).toBe('ntfy');

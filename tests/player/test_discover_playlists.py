@@ -273,6 +273,96 @@ def test_a_blend_needs_both_sides_to_share(mdb, lib):
     assert D.detail(mdb, 1, "blend-2", scope="shared", hide_explicit=False) is None
 
 
+def _people(db, monkeypatch, *yes, fewest=1):
+    """profiles 1 (the shared pile), 2 and 3 with piles of their own; the ones
+    in ``yes`` show what they play"""
+    from core.personalized import listening_privacy as P
+    monkeypatch.setattr("core.player.people.FEWEST", fewest)
+    for pid, name in ((2, "Sam"), (3, "Kim")):
+        _x(db, "INSERT OR IGNORE INTO profiles (id, name) VALUES (?, ?)", (pid, name))
+        _x(db, "UPDATE profiles SET name = ?, listenbrainz_token = 't' WHERE id = ?", (name, pid))
+    for pid in yes:
+        P.set_share_plays(db, pid, True)
+
+
+def _heard(db, title, artist, when, profile_id, lib2=None, times=1):
+    from datetime import timedelta
+    at = datetime.now(timezone.utc) - timedelta(days=when)
+    for n in range(times):
+        _x(db, "INSERT INTO listening_history (title, artist, played_at, lib2_track_id, profile_id) "
+               "VALUES (?, ?, ?, ?, ?)", (title, artist, (at - timedelta(minutes=n)).strftime("%Y-%m-%d %H:%M:%S"),
+                                          lib2, profile_id))
+
+
+def _shelf(db, pid, section):
+    return {p["key"]: p for s in D.list_for(db, pid) if s["id"] == section for p in s["playlists"]}
+
+
+def test_what_someone_plays_shows_only_when_they_said_so(mdb, lib, monkeypatch):
+    _people(mdb, monkeypatch, 2)
+    _heard(mdb, "Geyser", "Mitski", 3, 2, lib["Geyser"], times=3)
+    _heard(mdb, "Lullaby", "Low", 1, 2)
+    _heard(mdb, "Ancient", "Low", 60, 2)
+    _heard(mdb, "Secret", "Kim's", 1, 3)
+    shelf = _shelf(mdb, 1, "people")
+    assert list(shelf) == ["person-2", "person-2-lately"]
+    assert shelf["person-2"]["name"] == "What Sam plays"
+    assert shelf["person-2"]["blurb"] == "Mostly Mitski and Low"
+    most = D.detail(mdb, 1, "person-2", scope="shared", hide_explicit=False)
+    assert [(s["title"], s["track_id"]) for s in most["songs"]] == [("Geyser", lib["Geyser"]), ("Lullaby", None)]
+    lately = D.detail(mdb, 1, "person-2-lately", scope="shared", hide_explicit=False)
+    assert [s["title"] for s in lately["songs"]] == ["Lullaby", "Geyser"]
+    # not your own, and nobody who didn't say yes, by guessing the key either
+    assert _shelf(mdb, 2, "people") == {}
+    for key in ("person-3", "person-3-lately", "person-1", "person-99", "person-2-x"):
+        assert D.detail(mdb, 1, key, scope="shared", hide_explicit=False) is None
+
+
+def test_a_yes_to_blends_isnt_a_yes_to_showing_what_you_play(mdb, lib, monkeypatch):
+    from core.personalized import listening_privacy as P
+    _people(mdb, monkeypatch)
+    _heard(mdb, "Lullaby", "Low", 1, 2)
+    P.set_share_listening(mdb, 2, True)
+    assert _shelf(mdb, 1, "people") == {}
+    P.set_share_plays(mdb, 2, True)
+    assert _shelf(mdb, 1, "people")
+    P.set_share_plays(mdb, 2, False)
+    assert _shelf(mdb, 1, "people") == {}
+
+
+def test_a_pile_several_people_play_into_shows_when_all_of_them_said_yes(mdb, lib, monkeypatch):
+    from core.personalized import listening_privacy as P
+    _people(mdb, monkeypatch, 1)
+    _x(mdb, "INSERT INTO profiles (id, name) VALUES (4, 'Joe')")
+    _heard(mdb, "Lullaby", "Low", 1, 1)
+    assert _shelf(mdb, 2, "people") == {}, "profile 4 plays into the shared pile too"
+    P.set_share_plays(mdb, 4, True)
+    assert list(_shelf(mdb, 2, "people")) == ["person-1", "person-1-lately"]
+
+
+def test_a_blocked_artist_stays_out_of_somebody_elses_playlist(mdb, lib, monkeypatch):
+    from core.discovery import blocked as B
+    _people(mdb, monkeypatch, 2)
+    _heard(mdb, "Geyser", "Mitski", 1, 2, lib["Geyser"], times=2)
+    _heard(mdb, "Lullaby", "Low", 1, 2)
+    load = B.BlockedArtists.load
+
+    def without_low(db, pid):
+        got = load(db, pid)
+        monkeypatch.setattr(got, "blocks_artist", lambda a: str(a).lower() == "low", raising=False)
+        return got
+    monkeypatch.setattr(B.BlockedArtists, "load", staticmethod(without_low))
+    monkeypatch.setattr(B.BlockedArtists, "is_empty", property(lambda self: False))
+    card = _shelf(mdb, 1, "people")["person-2"]
+    assert (card["blurb"], card["track_count"]) == ("Mostly Mitski", 1)
+
+
+def test_someone_who_hardly_played_anything_has_no_playlist(mdb, lib, monkeypatch):
+    _people(mdb, monkeypatch, 2, fewest=2)
+    _heard(mdb, "Lullaby", "Low", 1, 2, times=9)
+    assert _shelf(mdb, 1, "people") == {}
+
+
 # ── routes ───────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -394,3 +484,133 @@ def test_a_profile_that_hides_explicit_gets_no_explicit_covers(mdb, lib, monkeyp
         return next(c["cover_tiles"] for c in cards if c["key"] == "daily-1")
     assert "http://x/explicit.jpg" in tiles(False)
     assert tiles(True) == ["http://x/clean.jpg"]
+
+
+# ── the for-you mixes stay on the shelf ─────────────────────────────────────
+
+MIXES = {"mixes": [
+    {"key": key, "name": key, "subtitle": "", "tracks": [{"title": "Geyser", "artist": "Mitski"}]}
+    for key in ("moment", "on_repeat", "era_1990_trip_hop", "best_7")]}
+
+
+@pytest.fixture
+def page(mdb, monkeypatch):
+    """the discover page's own cache and routes, answering with MIXES"""
+    import api.discover_routes as dr
+    monkeypatch.setattr(dr, "_DISCOVER_SHELF_CACHE", {})
+    monkeypatch.setattr(dr, "get_database", lambda: mdb)
+    monkeypatch.setattr(dr, "get_current_profile_id", lambda: 1)
+    app = Flask(__name__)
+
+    @dr._discover_shelf_cache(dr._discover_taste_key)
+    def get_for_you_mixes():
+        return MIXES
+
+    app.add_url_rule("/api/discover/for-you", view_func=get_for_you_mixes)
+    yield app.test_client(), dr
+
+
+def _for_you_keys(db, pid=1):
+    return [c["key"] for c in D._for_you_shelf(db, pid)]
+
+
+def test_the_mixes_stay_when_discovers_copy_runs_out(mdb, page, monkeypatch):
+    web, dr = page
+    warmed = []
+    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid, lang: warmed.append(pid))
+    assert web.get("/api/discover/for-you").status_code == 200
+    everything = ["moment", "on-repeat", "best-7", "era-1990-trip-hop"]
+    assert _for_you_keys(mdb) == everything
+    dr._DISCOVER_SHELF_CACHE.clear()
+    assert _for_you_keys(mdb) == everything and warmed == []
+    # another profile's shelf is its own
+    assert _for_you_keys(mdb, 2) == [] and warmed == [2]
+
+    now = D.time.monotonic()
+    monkeypatch.setattr(D.time, "monotonic", lambda: now + D._MOMENT_TTL + 1)
+    # still there, made again meanwhile. only the one for that hour is gone
+    assert _for_you_keys(mdb) == everything[1:] and warmed == [2, 1]
+
+
+@pytest.mark.parametrize("reader", ["en", "ru"])
+def test_after_a_restart_the_kept_answer_is_shown(mdb, page, monkeypatch, reader):
+    from core.discovery.warm_refresh import refresh
+    warmed = []
+    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid, lang: warmed.append(lang))
+    web, dr = page
+    with refresh():
+        assert web.get("/api/discover/for-you").status_code == 200
+    dr._DISCOVER_SHELF_CACHE.clear()
+    with web.application.test_request_context("/api/player/discover"):
+        g.soulsync_lang = reader
+        assert "best-7" in _for_you_keys(mdb)
+    # the warmer's answer is in english. another reader sees it until theirs is made
+    assert warmed == ([] if reader == "en" else [reader])
+
+
+def test_every_reader_gets_the_mixes_in_their_own_language(mdb, page, monkeypatch):
+    """the shelf that's kept, the one made in the background and the single mix
+    somebody opened: none of them reaches a reader of the other language"""
+    import threading
+    song = [{"title": "Geyser", "artist": "Mitski"}]
+    monkeypatch.setattr("core.personalized.for_you.build_for_you", lambda db, pid: {"mixes": [
+        {"key": "on_repeat", "name": "On Repeat", "subtitle": "", "tracks": song, "i18n": {"kind": "onRepeat"}}]})
+    web, _dr = page
+
+    def names(lang):
+        with web.application.test_request_context("/api/player/discover"):
+            g.soulsync_lang = lang
+            return {c["key"]: c["name"] for c in D._for_you_shelf(mdb, 1)}
+
+    for lang in ("en", "ru"):
+        assert names(lang) == {}
+        for t in threading.enumerate():
+            if t.name == "for-you-warm-1":
+                t.join(10)
+    assert (names("en"), names("ru")) == ({"on-repeat": "On Repeat"}, {"on-repeat": "На повторе"})
+
+    D._keep_for_you(mdb, 1, "best-7", D._for_you_card("best-7", "Лучшее: Mitski", "", song), "ru")
+    assert (names("en").get("best-7"), names("ru").get("best-7")) == (None, "Лучшее: Mitski")
+
+
+def test_the_background_makes_the_whole_shelf(mdb, page, monkeypatch):
+    import threading
+    built = []
+    monkeypatch.setattr("core.personalized.for_you.build_for_you", lambda db, pid: built.append(pid) or MIXES)
+    assert _for_you_keys(mdb) == []
+    for t in threading.enumerate():
+        if t.name == "for-you-warm-1":
+            t.join(10)
+    assert "era-1990-trip-hop" in _for_you_keys(mdb)
+    assert "best-7" in _for_you_keys(mdb) and built == [1]
+
+
+def test_nobodys_blend_outlives_their_answer(mdb, page, monkeypatch):
+    monkeypatch.setattr(D, "_warm_for_you_bg", lambda db, pid, lang: None)
+    D._keep_shelf(mdb, 1, "en", D._mix_cards({"mixes": [
+        {"key": "blend_2", "name": "You + Sam", "tracks": [{"title": "Geyser", "artist": "Mitski"}]}]}))
+    assert _for_you_keys(mdb) == ["blend-2"]
+    D.forget_for_you()
+    assert _for_you_keys(mdb) == []
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_blend_made_while_somebody_stops_sharing_is_dropped(mdb, page, monkeypatch, stopped):
+    import threading
+    started, go = threading.Event(), threading.Event()
+
+    def build(db, pid):
+        started.set()
+        assert go.wait(10)
+        return {"mixes": [{"key": "blend_2", "name": "You + Sam", "tracks": [{"title": "Geyser", "artist": "Mitski"}]}]}
+
+    monkeypatch.setattr("core.personalized.for_you.build_for_you", build)
+    D._warm_for_you_bg(mdb, 1, "en")
+    warmer = next(t for t in threading.enumerate() if t.name == "for-you-warm-1")
+    assert started.wait(10)
+    if stopped:
+        D.forget_for_you()
+    go.set()
+    warmer.join(10)
+    kept = [key for _, cards in D._for_you_shelves.values() for key in cards]
+    assert kept == ([] if stopped else ["blend-2"])

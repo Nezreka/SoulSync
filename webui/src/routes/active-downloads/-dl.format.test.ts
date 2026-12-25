@@ -157,6 +157,16 @@ describe('musicJourney', () => {
     expect(states(steps)).toEqual(['done', 'warn', 'done']);
   });
 
+  it('says a song was matched by its id, not verified', () => {
+    const steps = musicJourney(
+      row({ status: 'completed', verification_status: 'id_matched', download_source: 'Deezer' }),
+      null,
+      now,
+    );
+    expect(states(steps)).toEqual(['done', 'done', 'done']);
+    expect(steps[1]).toMatchObject({ key: 'verify', title: 'Matched by ID' });
+  });
+
   it('leaves out the verify step when acoustid never looked', () => {
     const steps = musicJourney(row({ status: 'completed' }), null, now);
     expect(steps.map((s) => s.key)).toEqual(['download', 'import']);

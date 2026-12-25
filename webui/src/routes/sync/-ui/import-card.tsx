@@ -17,8 +17,15 @@
 
 import { type ReactNode, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { ImportStatus } from './use-importer';
 
+import {
+  setImportDestination,
+  useImportDestination,
+  type ImportDestination,
+} from '../-sync.destination';
 import styles from './import-card.module.css';
 import { ImportPreviewSheet, type PreviewTrack } from './import-preview-sheet';
 import { PlaylistArt } from './playlist-art';
@@ -33,7 +40,8 @@ export interface ImportCardProps {
   /** Spotify public's ALBUM / PLAYLIST tag, and the like. */
   badge?: string;
   status: ImportStatus;
-  onAction: () => void;
+  /** Import or open; `to` when the button pressed says where it goes. */
+  onAction: (to?: ImportDestination) => void;
   /** Keep it as your own playlist instead; absent when it can't be copied. */
   onCopy?: () => void;
   /** that copy is being made */
@@ -46,16 +54,20 @@ export interface ImportCardProps {
   note?: string;
 }
 
-function actionLabel(status: ImportStatus): string {
+function actionLabel(status: ImportStatus, mine: boolean): string {
   switch (status) {
     case 'imported':
-      return 'Open';
+      return i18nT('sync.import.actionOpen', { defaultValue: 'Open' });
     case 'importing':
-      return 'Importing…';
+      return mine
+        ? i18nT('sync.import.actionAdding', { defaultValue: 'Adding…' })
+        : i18nT('sync.import.actionImporting', { defaultValue: 'Importing…' });
     case 'checking':
       return '…';
     default:
-      return 'Import';
+      return mine
+        ? i18nT('sync.import.actionAdd', { defaultValue: 'Add' })
+        : i18nT('sync.import.actionImport', { defaultValue: 'Import' });
   }
 }
 
@@ -74,13 +86,28 @@ export function ImportCard({
   onEdit,
   note,
 }: ImportCardProps) {
+  const { t } = useTranslation();
   const [previewing, setPreviewing] = useState(false);
   const [opening, setOpening] = useState(false);
   const imported = status === 'imported';
   const busy = status === 'importing' || status === 'checking';
   const previews = !imported && Boolean(loadPreview);
-  const actionTitle = imported ? `Open ${name} in SoulSync` : `Import ${name} into SoulSync`;
-  const title = previews ? `See what's in ${name}` : actionTitle;
+  // where the tab's switch sends it (#2921); one that can't be copied is mirrored
+  const mine = useImportDestination() === 'mine' && Boolean(onCopy);
+  const actionTitle = imported
+    ? t('sync.import.openInSoulsync', { defaultValue: 'Open {{name}} in SoulSync', name })
+    : mine
+      ? t('sync.import.addToMyPlaylists', {
+          defaultValue: 'Add {{name}} to My Playlists',
+          name,
+        })
+      : t('sync.import.importIntoSoulsync', {
+          defaultValue: 'Import {{name}} into SoulSync',
+          name,
+        });
+  const title = previews
+    ? t('sync.import.seeWhatsIn', { defaultValue: "See what's in {{name}}", name })
+    : actionTitle;
   const open = () => {
     if (busy) return;
     if (previews) setPreviewing(true);
@@ -108,13 +135,19 @@ export function ImportCard({
       <span className={styles.art}>
         <PlaylistArt url={artUrl} glyph={glyph ?? '🎵'} />
         {/* on the cover's corner, so the name keeps the card's width */}
-        {onCopy ? (
+        {onCopy && (imported || !mine) ? (
           <button
             type="button"
             className={styles.copy}
             disabled={copying}
-            aria-label={`Keep ${name} as your own playlist`}
-            title="Keep your own copy in My Playlists. It won't refresh from the source, so it's yours to edit."
+            aria-label={t('sync.import.keepAsOwn', {
+              defaultValue: 'Keep {{name}} as your own playlist',
+              name,
+            })}
+            title={t('sync.import.keepOwnCopyHint', {
+              defaultValue:
+                "Keep your own copy in My Playlists. It won't refresh from the source, so it's yours to edit.",
+            })}
             onClick={(e) => {
               // the card imports on click; this is its own action
               e.stopPropagation();
@@ -154,7 +187,11 @@ export function ImportCard({
           {badge ? <span className={styles.badge}>{badge}</span> : null}
           {meta}
         </span>
-        {imported ? <span className={styles.inTag}>In SoulSync</span> : null}
+        {imported ? (
+          <span className={styles.inTag}>
+            {t('sync.import.inSoulsync', { defaultValue: 'In SoulSync' })}
+          </span>
+        ) : null}
         {!imported && note ? <span className={styles.note}>{note}</span> : null}
       </span>
       <span className={styles.actions}>
@@ -164,8 +201,14 @@ export function ImportCard({
             className={styles.edit}
             disabled={opening}
             aria-busy={opening || undefined}
-            aria-label={`Edit ${name} on your server`}
-            title="Edit its copy on your server: swap a track for another version you own, add or remove"
+            aria-label={t('sync.import.editOnServer', {
+              defaultValue: 'Edit {{name}} on your server',
+              name,
+            })}
+            title={t('sync.import.editOnServerHint', {
+              defaultValue:
+                'Edit its copy on your server: swap a track for another version you own, add or remove',
+            })}
             onClick={(e) => {
               e.stopPropagation();
               if (opening) return;
@@ -175,7 +218,7 @@ export function ImportCard({
             onKeyDown={(e) => e.stopPropagation()}
           >
             {opening ? <span className={styles.spinner} /> : null}
-            Edit
+            {t('sync.import.edit', { defaultValue: 'Edit' })}
           </button>
         ) : null}
         <button
@@ -192,7 +235,7 @@ export function ImportCard({
           onKeyDown={(e) => e.stopPropagation()}
         >
           {status === 'importing' ? <span className={styles.spinner} /> : null}
-          {actionLabel(status)}
+          {actionLabel(status, mine)}
         </button>
       </span>
       {previewing && loadPreview ? (
@@ -202,11 +245,50 @@ export function ImportCard({
           artUrl={artUrl}
           glyph={glyph}
           load={loadPreview}
-          onImport={onAction}
+          onImport={() => onAction('mirrored')}
+          preferCopy={mine}
           onCopy={onCopy}
           onClose={() => setPreviewing(false)}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** Where an import goes (#2921): Mirrored, or straight into My Playlists. */
+export function ImportTo() {
+  const { t } = useTranslation();
+  const to = useImportDestination();
+  const pick = (value: ImportDestination, label: string) => (
+    <button
+      type="button"
+      className={styles.toChoice}
+      aria-pressed={to === value}
+      onClick={() => setImportDestination(value)}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div
+      className={styles.to}
+      role="group"
+      aria-label={t('sync.import.whereImportsGo', { defaultValue: 'Where imports go' })}
+    >
+      <span className={styles.toLabel}>
+        {t('sync.import.importTo', { defaultValue: 'Import to' })}
+      </span>
+      {pick('mirrored', t('sync.import.mirrored', { defaultValue: 'Mirrored' }))}
+      {pick('mine', t('sync.import.myPlaylists', { defaultValue: 'My Playlists' }))}
+    </div>
+  );
+}
+
+/** the same above a pasted link's cards */
+export function LinkImportTo() {
+  return (
+    <div className={styles.linkTo}>
+      <ImportTo />
     </div>
   );
 }
@@ -229,18 +311,35 @@ export function ImportIntro({
   /** this tab's cards offer the keep-your-own-copy button (#1913) */
   canCopy?: boolean;
 }) {
+  const { t } = useTranslation();
+  const mine = useImportDestination() === 'mine' && canCopy;
   return (
     <div className={styles.intro}>
+      {canCopy ? <ImportTo /> : null}
       <p>
-        Import a playlist to bring it into SoulSync. It shows up under Mirrored and identifies
-        itself in the background, ready to sync and download.
-        {canCopy
-          ? ' Or keep your own copy with the button beside Import: it lands in My Playlists and stays as it is, whatever the source does.'
-          : ''}
+        {mine
+          ? t('sync.import.introMine', {
+              defaultValue:
+                "A playlist you add goes straight into My Playlists. It's yours to edit, and it stays as it is whatever the source does.",
+            })
+          : t('sync.import.introMirrored', {
+              defaultValue:
+                'Import a playlist to bring it into SoulSync. It shows up under Mirrored, follows its source and identifies itself in the background, ready to sync and download.',
+            })}
       </p>
       {onImportAll && remaining > 1 ? (
         <button type="button" className={styles.importAll} onClick={onImportAll}>
-          Import all {remaining}
+          {mine
+            ? t('sync.import.addAllCount', {
+                count: remaining,
+                defaultValue: 'Add all {{count}}',
+                hasCount: true,
+              })
+            : t('sync.import.importAllCount', {
+                count: remaining,
+                defaultValue: 'Import all {{count}}',
+                hasCount: true,
+              })}
         </button>
       ) : null}
     </div>

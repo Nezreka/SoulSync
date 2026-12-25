@@ -17,6 +17,8 @@
  * despite being in the below-fold loader list. Nothing to port.
  */
 
+import { dateLocale, t as i18nT } from '@/i18n';
+
 export const BLACKLIST_URL = '/api/discover/artist-blacklist';
 export const BLACKLIST_SEARCH_URL = '/api/enhanced-search';
 
@@ -83,11 +85,17 @@ export function blacklistBlockBody(artistName: string): { artist_name: string } 
 }
 
 export function blacklistBlockedToast(artistName: string): string {
-  return `Blocked ${artistName} from discovery`;
+  return i18nT('discover.blacklist.blockedToast', {
+    artist: artistName,
+    defaultValue: 'Blocked {{artist}} from discovery',
+  });
 }
 
 export function blacklistUnblockedToast(artistName: string): string {
-  return `Unblocked ${artistName}`;
+  return i18nT('discover.blacklist.unblockedToast', {
+    artist: artistName,
+    defaultValue: 'Unblocked {{artist}}',
+  });
 }
 
 /**
@@ -131,5 +139,5 @@ export function blacklistEntries(
  * a row without a timestamp blank instead of wrong.
  */
 export function blacklistEntryDate(createdAt: string | undefined): string {
-  return createdAt ? new Date(createdAt).toLocaleDateString() : '';
+  return createdAt ? new Date(createdAt).toLocaleDateString(dateLocale()) : '';
 }

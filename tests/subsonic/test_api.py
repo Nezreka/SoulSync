@@ -406,10 +406,52 @@ def test_the_bridge_proxies_the_media_servers_stream_when_on(env, db, monkeypatc
     assert B.MARKER_FIELD not in body(call("getSong", key(app), id="tr-%d" % tid))["song"]
 
 
+def _missing(r):
+    # a picture an app loads as an image: 404, so it shows its own "no
+    # picture" instead of a broken one (#2887). the envelope stays the body
+    assert r.status_code == 404
+    return json.loads(r.get_data(as_text=True))["subsonic-response"]
+
+
 def test_cover_art_for_unknown_ids_is_70(lib, env):
     creds = key(lib["app"])
-    assert body(call("getCoverArt", creds, id="al-999999999"))["error"]["code"] == 70
-    assert body(call("getCoverArt", creds, id="nonsense"))["error"]["code"] == 70
+    assert _missing(call("getCoverArt", creds, id="al-999999999"))["error"]["code"] == 70
+    assert _missing(call("getCoverArt", creds, id="nonsense"))["error"]["code"] == 70
+    # only pictures: any other method's not found is still an answer at 200
+    assert body(call("getAlbum", creds, id="al-999999999"))["error"]["code"] == 70
+
+
+def test_a_redirect_to_deezers_stand_in_is_no_picture(monkeypatch):
+    import api.subsonic as S
+    from core.subsonic import response as R
+
+    class _Redirect:
+        status_code = 302
+        headers = {"Location": "https://cdn-images.dzcdn.net/images/artist/"
+                               "d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg"}
+
+        def close(self):
+            pass
+
+    class _Silhouette:
+        # what the CDN serves at the stand-in's address: a real jpeg
+        status_code = 200
+        headers = {"Content-Type": "image/jpeg"}
+
+        def iter_content(self, chunk_size=0):
+            yield b"\xff\xd8grey silhouette"
+
+        def close(self):
+            pass
+
+    answers = iter([_Redirect(), _Silhouette()])
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: next(answers))
+    monkeypatch.setattr(S, "_validate_public_http_url", lambda url: None)
+    with pytest.raises(R.SubsonicError) as err:
+        S._serve_remote_cover(None, "https://cdn-images.dzcdn.net/images/artist/"
+                                    "530b8fd130d15289a6b093533b70ddb3/1000x1000-000000-80-0-0.jpg")
+    assert err.value.code == R.NOT_FOUND
 
 
 # ── one profile never sees another's things ──────────────────────────────

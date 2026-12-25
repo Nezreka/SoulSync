@@ -50,8 +50,19 @@ def _no_kept_gpu_decode_failures(monkeypatch):
     kept: list = []
     monkeypatch.setattr(hwaccel, "_store_load", lambda: [dict(e) for e in kept])
     monkeypatch.setattr(hwaccel, "_store_save", lambda entries: kept.__setitem__(slice(None), entries))
+    detected: dict = {}
+    monkeypatch.setattr(hwaccel, "_detect_store_load", lambda: dict(detected) if detected else None)
+    monkeypatch.setattr(hwaccel, "_detect_store_save",
+                        lambda entry: (detected.clear(), detected.update(entry or {})) and None)
     monkeypatch.setattr(hwaccel, "gpu_id", lambda key, device="": "test-gpu")
     monkeypatch.setattr(hwaccel, "_decode_loaded", False)
     monkeypatch.setattr(hwaccel, "_decode_broken", {})
+    monkeypatch.setattr(hwaccel, "_tonemap", {})
+    monkeypatch.setattr(hwaccel, "try_tonemap_encode", lambda ff, enc: (False, "stubbed in tests"))
     monkeypatch.setattr(hwaccel, "_gpu_ids", {})
+    from core.player import hls_cast as HC, transcode as T
+    T.clear_keyframe_cache()
+    HC.clear_keyframe_cache()
+    # isolate HLS shared segment store from any real cache on disk during tests
+    monkeypatch.setattr(HC, "_segment_cache_cap_bytes", lambda: 0)
     return kept

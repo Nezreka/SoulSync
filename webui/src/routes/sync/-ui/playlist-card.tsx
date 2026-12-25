@@ -17,6 +17,8 @@ import type { ReactNode } from 'react';
 
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { MirroredPlaylistRow } from '../-sync.mirrored';
 
 import {
@@ -27,6 +29,7 @@ import {
   libraryTotal,
 } from '../-sync.library';
 import { needsMatchLabel } from '../-sync.mirrored';
+import { PinMark, type ShelfDragProps } from '../../../features/playlists/shelf-drag';
 import { isLikedPlaylist } from '../../../features/playlists/user-playlists';
 import { LikedArt, PlaylistArt, PlaylistCollage, playlistCoverTiles } from './playlist-art';
 import styles from './playlists.module.css';
@@ -129,6 +132,8 @@ export interface PlaylistCardProps {
   live?: boolean;
   /** this copy sits in the Needs attention shelf, repeating a grid card */
   inShelf?: boolean;
+  /** in your order: the card is dragged to its place */
+  drag?: ShelfDragProps;
 }
 
 /**
@@ -142,12 +147,27 @@ export interface PlaylistCardProps {
 export function playlistCardMeta(row: MirroredPlaylistRow, when: string): string {
   const total = libraryTotal(row);
   const state = libraryCardState(row);
-  const tracks = `${total} track${total === 1 ? '' : 's'}`;
+  const tracks = i18nT('sync.playlist.trackCount', {
+    count: total,
+    defaultValue_one: '{{count}} track',
+    defaultValue_other: '{{count}} tracks',
+  });
 
-  if (state === 'error') return `${tracks} · last run failed`;
+  if (state === 'error') {
+    return i18nT('sync.playlist.metaLastRunFailed', {
+      defaultValue: '{{tracks}} · last run failed',
+      tracks,
+    });
+  }
   if (state === 'working') {
-    const phase = row.pipeline_state?.phase || 'working';
-    return `${tracks} · ${phase.toLowerCase()}`;
+    const phase = row.pipeline_state?.phase
+      ? row.pipeline_state.phase.toLowerCase()
+      : i18nT('sync.playlist.phaseWorking', { defaultValue: 'working' });
+    return i18nT('sync.playlist.metaWorking', {
+      defaultValue: '{{tracks}} · {{phase}}',
+      tracks,
+      phase,
+    });
   }
   // "discovered", not "in library": the number is discovered_count, which
   // counts tracks the discovery step matched to a source — owning the file is a
@@ -162,7 +182,14 @@ export function playlistCardMeta(row: MirroredPlaylistRow, when: string): string
   //
   // Only DISCOVERY is reported. A "not downloaded" count needs
   // in_library_count, which is not accurate enough to show — see libraryOwned.
-  if (state === 'short') return `${tracks} · ${libraryMissingCount(row)} not found`;
+  if (state === 'short') {
+    return i18nT('sync.playlist.metaNotFound', {
+      defaultValue: '{{tracks}} · {{count}} not found',
+      tracks,
+      count: libraryMissingCount(row),
+      hasCount: true,
+    });
+  }
 
   // Fully discovered, but the files are not all here. Reported only when the
   // sync matcher has checked EVERY track of this playlist — see
@@ -174,28 +201,41 @@ export function playlistCardMeta(row: MirroredPlaylistRow, when: string): string
   // or a normal resting state depends on how the library is used, and that is
   // not settled — so the card states the fact and leaves the verdict alone.
   if (libraryOwnedKnown(row) && libraryOwned(row) < total) {
-    return `${tracks} · ${total - libraryOwned(row)} not downloaded`;
+    return i18nT('sync.playlist.metaNotDownloaded', {
+      defaultValue: '{{tracks}} · {{count}} not downloaded',
+      tracks,
+      count: total - libraryOwned(row),
+      hasCount: true,
+    });
   }
 
-  return when ? `${tracks} · ${when}` : tracks;
+  return when
+    ? i18nT('sync.playlist.metaWithWhen', {
+        defaultValue: '{{tracks}} · {{when}}',
+        tracks,
+        when,
+      })
+    : tracks;
 }
 
 /** What the hover action offers, given what the card is. */
 export function playlistCardPrimaryLabel(row: MirroredPlaylistRow): string {
   switch (libraryCardState(row)) {
     case 'error':
-      return 'Retry';
+      return i18nT('sync.playlist.retry', { defaultValue: 'Retry' });
     case 'working':
       // NOT "Cancel": the pipeline controller has no cancel, and a button that
       // cannot do what it says is worse than one that offers less.
-      return 'View progress';
+      return i18nT('sync.playlist.viewProgress', { defaultValue: 'View progress' });
     // NOT "Find N missing". It called the very same pipeline.run as this,
     // so the label promised a narrower action than it performed, and the count
     // it carried now lives on the meta line where it does not have to compete
     // with a verb. "Sync & download", not "Sync now" (#1404): three buttons
     // said sync and did three different things. this one does all of it.
     default:
-      return row.is_request_list ? 'Process requests' : 'Sync & download';
+      return row.is_request_list
+        ? i18nT('sync.playlist.processRequests', { defaultValue: 'Process requests' })
+        : i18nT('sync.playlist.syncAndDownload', { defaultValue: 'Sync & download' });
   }
 }
 
@@ -247,7 +287,9 @@ export function PlaylistCard({
   sourceLabel,
   live,
   inShelf,
+  drag,
 }: PlaylistCardProps) {
+  const { t } = useTranslation();
   const [starting, setStarting] = useState(false);
   const state = libraryCardState(row);
   const needsMatch = onNeedsMatch && !status ? needsMatchLabel(row) : null;
@@ -255,8 +297,10 @@ export function PlaylistCard({
   // of the card beats a 16px box you have to aim for forty times over.
   const activate = selecting && onToggleSelect ? onToggleSelect : onOpen;
   const working = live ?? state === 'working';
-  const failing = !working && (state === 'error' || health?.level === 'failing');
-  const warning = !working && !failing && health?.level === 'warning';
+  // says more than "last runs failed": nothing is broken here, it's over there
+  const problem = working ? null : (row.source_problem ?? null);
+  const failing = !working && !problem && (state === 'error' || health?.level === 'failing');
+  const warning = !working && !problem && !failing && health?.level === 'warning';
   // where it comes from, and the two quiet facts that change how it behaves.
   // each a span so the marks keep the tooltips that explain them
   const metaParts: ReactNode[] = [];
@@ -267,11 +311,17 @@ export function PlaylistCard({
         className="plc-request"
         title={
           row.auto_remove_fulfilled
-            ? 'Request List: server audio download only (no server playlist created). Fulfilled Spotify tracks are automatically removed.'
-            : 'Request List: server audio download only (no server playlist created).'
+            ? t('sync.playlist.requestListTitleAutoRemove', {
+                defaultValue:
+                  'Request List: server audio download only (no server playlist created). Fulfilled Spotify tracks are automatically removed.',
+              })
+            : t('sync.playlist.requestListTitle', {
+                defaultValue:
+                  'Request List: server audio download only (no server playlist created).',
+              })
         }
       >
-        Request list
+        {t('sync.playlist.requestList', { defaultValue: 'Request list' })}
       </span>,
     );
   }
@@ -283,9 +333,12 @@ export function PlaylistCard({
       <span
         key="organize"
         className="plc-organize"
-        title="Downloads into a folder named after this playlist. Missed tracks are downloaded directly instead of going to the wishlist."
+        title={t('sync.playlist.organizedTitle', {
+          defaultValue:
+            'Downloads into a folder named after this playlist. Missed tracks are downloaded directly instead of going to the wishlist.',
+        })}
       >
-        organized
+        {t('sync.playlist.organized', { defaultValue: 'organized' })}
       </span>,
     );
   }
@@ -294,9 +347,12 @@ export function PlaylistCard({
       <span
         key="rotating"
         className="plc-rotating"
-        title="Rotating: a song this playlist downloaded is removed once it leaves the playlist. Played, favourited and shared songs are kept."
+        title={t('sync.playlist.rotatingTitle', {
+          defaultValue:
+            'Rotating: a song this playlist downloaded is removed once it leaves the playlist. Played, favourited and shared songs are kept.',
+        })}
       >
-        rotating
+        {t('sync.playlist.rotatingChip', { defaultValue: 'rotating' })}
       </span>,
     );
   }
@@ -308,11 +364,12 @@ export function PlaylistCard({
   let statusClass = styles.status;
   if (working) statusClass += ` ${styles.statusRun}`;
   else if (failing) statusClass += ` ${styles.statusFail}`;
-  else if (warning || state === 'short') statusClass += ` ${styles.statusAttn}`;
+  else if (warning || problem || state === 'short') statusClass += ` ${styles.statusAttn}`;
 
   return (
     <div
-      className={`plc ${styles.card}${selected ? ` plc--selected ${styles.cardSelected}` : ''}`}
+      {...drag}
+      className={`plc ${styles.card}${selected ? ` plc--selected ${styles.cardSelected}` : ''}${drag?.className ? ` ${drag.className}` : ''}`}
       // the shelf repeats a card the grid also shows; only the grid one owns the id
       id={inShelf ? undefined : `mirrored-card-${row.id}`}
       data-shelf={inShelf ? 'true' : undefined}
@@ -357,8 +414,11 @@ export function PlaylistCard({
             <button
               type="button"
               className={`plc-more ${styles.kebab}`}
-              title="More"
-              aria-label={`More actions for ${name}`}
+              title={t('sync.playlist.more', { defaultValue: 'More' })}
+              aria-label={t('sync.playlist.moreActionsFor', {
+                defaultValue: 'More actions for {{name}}',
+                name,
+              })}
               onClick={(e) => {
                 e.stopPropagation();
                 onMore(e.currentTarget);
@@ -394,8 +454,11 @@ export function PlaylistCard({
               <button
                 type="button"
                 className={`plc-play ${styles.fab}`}
-                aria-label={`Play ${name}`}
-                title="Play"
+                aria-label={t('sync.playlist.playName', {
+                  defaultValue: 'Play {{name}}',
+                  name,
+                })}
+                title={t('sync.playlist.play', { defaultValue: 'Play' })}
                 disabled={starting}
                 aria-busy={starting || undefined}
                 onClick={(e) => {
@@ -414,7 +477,10 @@ export function PlaylistCard({
           <span
             className={`pl-card-progress ${styles.progress}`}
             role="progressbar"
-            aria-label={`${name} progress`}
+            aria-label={t('sync.playlist.progressFor', {
+              defaultValue: '{{name}} progress',
+              name,
+            })}
             aria-valuenow={pct}
             aria-valuemin={0}
             aria-valuemax={100}
@@ -425,6 +491,7 @@ export function PlaylistCard({
       </div>
 
       <div className={`plc-name ${styles.name}`} title={nameTitle ?? name}>
+        {row.pinned ? <PinMark /> : null}
         {name}
       </div>
       {metaParts.length ? (
@@ -435,9 +502,15 @@ export function PlaylistCard({
       {syncsAs ? (
         <div
           className={`plc-syncs-as ${styles.meta}`}
-          title="Another mirror has the same name, so this one gets its own playlist on the server"
+          title={t('sync.playlist.syncsAsTitle', {
+            defaultValue:
+              'Another mirror has the same name, so this one gets its own playlist on the server',
+          })}
         >
-          On the server as &ldquo;{syncsAs}&rdquo;
+          {t('sync.playlist.onServerAs', {
+            defaultValue: 'On the server as “{{name}}”',
+            name: syncsAs,
+          })}
         </div>
       ) : null}
       <div className={`plc-status ${statusClass}`}>
@@ -451,14 +524,15 @@ export function PlaylistCard({
           <span className={`plc-ok ${styles.okIcon}`}>{CHECK_ICON}</span>
         ) : null}
         <span
-          className={health && health.level !== 'ok' ? 'plc-health' : undefined}
-          title={health && health.level !== 'ok' ? health.tooltip : undefined}
+          className={problem || (health && health.level !== 'ok') ? 'plc-health' : undefined}
+          title={problem?.detail ?? (health && health.level !== 'ok' ? health.tooltip : undefined)}
         >
-          {status ??
+          {problem?.text ??
+            status ??
             (failing
               ? health?.level === 'failing'
-                ? 'Last runs failed'
-                : 'Last run failed'
+                ? t('sync.playlist.lastRunsFailed', { defaultValue: 'Last runs failed' })
+                : t('sync.playlist.lastRunFailed', { defaultValue: 'Last run failed' })
               : warning
                 ? health?.tooltip
                 : playlistCardMeta(row, when))}
@@ -468,7 +542,9 @@ export function PlaylistCard({
         <button
           type="button"
           className={`plc-guesses ${styles.lineBtn} ${styles.guess}`}
-          title="Wing It matched these on a best guess. Confirm or fix them"
+          title={t('sync.playlist.needsMatchTitle', {
+            defaultValue: 'Wing It matched these on a best guess. Confirm or fix them',
+          })}
           onClick={(e) => {
             e.stopPropagation();
             if (selecting) {
@@ -489,7 +565,9 @@ export function PlaylistCard({
           className={`plc-schedule${scheduled ? ' plc-schedule--set' : ''} ${styles.lineBtn} ${
             scheduled ? styles.schedOn : styles.sched
           }`}
-          title="Change how often this playlist syncs"
+          title={t('sync.playlist.changeScheduleTitle', {
+            defaultValue: 'Change how often this playlist syncs',
+          })}
           onClick={(e) => {
             e.stopPropagation();
             if (selecting) {
@@ -506,9 +584,11 @@ export function PlaylistCard({
            pipeline at all, so it says what is actually true. */
         <span
           className={`plc-schedule plc-schedule--inert ${styles.schedInert}`}
-          title="Auto-Sync cannot refresh this source, so it cannot be scheduled"
+          title={t('sync.playlist.cannotScheduleTitle', {
+            defaultValue: 'Auto-Sync cannot refresh this source, so it cannot be scheduled',
+          })}
         >
-          Can’t be scheduled
+          {t('sync.playlist.cantBeScheduled', { defaultValue: 'Can’t be scheduled' })}
         </span>
       )}
     </div>

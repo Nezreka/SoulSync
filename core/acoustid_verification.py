@@ -148,11 +148,15 @@ def _resolve_expected_artist_aliases(expected_artist_name: str) -> List[str]:
     """
     if not expected_artist_name:
         return []
+    # the names somebody linked in the library say it for sure (#2948)
+    from core.downloads.search_queries import linked_artist_names
+    linked = linked_artist_names(expected_artist_name)
     try:
-        return _get_mb_service().lookup_artist_aliases(expected_artist_name)
+        found = _get_mb_service().lookup_artist_aliases(expected_artist_name)
     except Exception as e:
         logger.debug("alias lookup failed for %r: %s", expected_artist_name, e)
-        return []
+        found = []
+    return list(dict.fromkeys([*linked, *(found or [])])) if linked else found
 
 
 def _enrich_recordings_from_musicbrainz(
@@ -534,6 +538,9 @@ class AcoustIDVerification:
         Returns:
             Tuple of (VerificationResult, reason_message)
         """
+        if isinstance(context, dict):
+            # a retry reuses the context: the last file's answer isn't this one's
+            context.pop('_acoustid_unknown', None)
         try:
             # Step 1: Check availability. A caller that injected its own
             # client has already decided the client is usable, and need not
@@ -562,6 +569,10 @@ class AcoustIDVerification:
                 # the safe reading — it makes no claim about the file.
                 lookup = self.acoustid_client.fingerprint_and_lookup(audio_file_path) or {}
             status = lookup.get('status')
+            if status == 'no_match' and isinstance(context, dict):
+                # AcoustID answered, and has no entry (#2963). not said for a
+                # client that can't tell that from a lookup that failed
+                context['_acoustid_unknown'] = True
             # Infer status by content when absent (a caller/stub that returned
             # just recordings): recordings => matched, none => no match.
             if status is None:

@@ -218,7 +218,7 @@ Automations can be organized into named **groups** (e.g. "Nightly Operations", "
 | **Clean Search History** | Remove old Soulseek searches (keeps the 50 most recent) |
 | **Clean Completed Downloads** | Clear completed downloads and empty directories from the input folder |
 | **Full Cleanup** | Quarantine, download queue, import folder, and search history in one sweep |
-| **Backup Database** | Create a timestamped, verified backup of the music database, and of the player and audiobook databases with it (the newest ones kept, as many as Settings > System > Backups says: five unless changed) |
+| **Backup Database** | Create a timestamped, verified backup of the music database, and of the player, audiobook and games databases and the in-game saves with it (the newest ones kept, as many as Settings > System > Backups says: five unless changed) |
 
 ## Utility
 
@@ -239,7 +239,7 @@ After the DO action completes, up to **5 THEN actions** run:
 
 - **Discord Webhook** — post a message to a Discord channel
 - **Pushbullet** — push notification to phone or desktop
-- **Telegram** — send a message via a Telegram bot
+- **Telegram** — send a message via a Telegram bot. Tick **Send the cover or poster as a photo** and it arrives as a picture with your message under it, on any event that has an \`{image_url}\`. An \`{image_url}\` in the message itself is then left out, the picture is already there
 - **ntfy** and **Gotify** — your own push server
 - **Webhook** — POST to any URL (feed a dashboard, bot, or your own scripts)
 - **Fire Signal** — emit a custom named signal that other automations can listen for via the **Signal Received** trigger
@@ -259,6 +259,8 @@ Webhook URLs, tokens, passwords and custom header values are encrypted where the
 ## Message variables
 
 All notification messages support **variable substitution**: \`{name}\`, \`{status}\`, \`{time}\`, \`{run_count}\`, \`{profile}\` (whose event it was), plus the trigger's own variables (e.g. \`{title}\`, \`{artist}\` on download events). Hover a variable chip, or open **What these mean** under them, for what each one holds. Music and video share one list.
+
+\`{release_type}\` says what it is: Album, EP or Single on **New Release Found**, and Movie, Episode, Season, Show or Video on the video events. \`{releases_typed}\` names each new release with its type, e.g. *Homecoming (Single), Kintsugi (Album)*. It's a condition too, so a step can be for albums only.
 
 Download and import events also tell you where things landed and what they are:
 
@@ -340,7 +342,7 @@ SoulSync ships with built-in **system automations** that handle routine maintena
 | Auto-Scan Audiobook Authors | Every 24 hours |
 | Auto-Scan Audiobook Library | Every 24 hours |
 | Empty Audiobook Recycle Bin | Every 24 hours |
-| Auto-Scan After Downloads | On batch complete |
+| Auto-Scan After Downloads | On batch complete, and once after files were moved |
 | Auto-Update Database After Scan | On library scan completed |
 | Auto-Update Database (Hourly) | Every hour |
 | Refresh Beatport Cache | Every 24 hours |

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import { Skeleton } from '@/components/primitives';
+import { dateLocale, useTranslation } from '@/i18n';
 
 import type { PodcastShowSummary } from '../-podcasts.types';
 
@@ -8,7 +9,10 @@ import { usePodcastContext } from './podcast-context';
 import styles from './podcasts-page.module.css';
 
 interface PodcastGridProps {
-  title: string;
+  /** the heading of a category grid, already in the interface language */
+  title?: string;
+  /** the query when the grid shows search results */
+  searchQuery?: string;
   shows: PodcastShowSummary[];
   isLoading?: boolean;
   onSelectShow: (show: PodcastShowSummary) => void;
@@ -16,9 +20,22 @@ interface PodcastGridProps {
 
 type SortOption = 'default' | 'alpha' | 'episodes';
 
-export function PodcastGrid({ title, shows, isLoading, onSelectShow }: PodcastGridProps) {
+export function PodcastGrid({
+  title,
+  searchQuery,
+  shows,
+  isLoading,
+  onSelectShow,
+}: PodcastGridProps) {
+  const { t } = useTranslation();
   const [sortBy, setSortBy] = useState<SortOption>('default');
   const { isWatchingShow, toggleWatchlist, isWatchlistBusy } = usePodcastContext();
+  const isSearch = Boolean(searchQuery);
+  const searchHeading = t('podcasts.grid.searchResultsFor', { defaultValue: 'Search Results for' });
+  const searchQueryLabel = t('podcasts.grid.searchQueryWrapped', {
+    query: searchQuery || '',
+    defaultValue: '"{{query}}"',
+  });
 
   const sortedShows = useMemo(() => {
     if (!shows.length) return [];
@@ -36,8 +53,12 @@ export function PodcastGrid({ title, shows, isLoading, onSelectShow }: PodcastGr
       <div>
         <div className={styles.sectionHeaderRow}>
           <div className={styles.sectionTitleGroup}>
-            <h2 className={styles.sectionTitle}>{title}</h2>
-            <span className={styles.sectionCount}>Loading…</span>
+            <h2 className={styles.sectionTitle}>
+              {isSearch ? `${searchHeading} ${searchQueryLabel}` : title}
+            </h2>
+            <span className={styles.sectionCount}>
+              {t('podcasts.grid.loading', { defaultValue: 'Loading…' })}
+            </span>
           </div>
         </div>
 
@@ -60,15 +81,13 @@ export function PodcastGrid({ title, shows, isLoading, onSelectShow }: PodcastGr
     return (
       <div className={styles.emptyContainer}>
         <span style={{ fontSize: 36 }}>🎙️</span>
-        <p>No podcasts found. Try searching for a different topic or host.</p>
+        <p>
+          {t('podcasts.grid.empty', {
+            defaultValue: 'No podcasts found. Try searching for a different topic or host.',
+          })}
+        </p>
       </div>
     );
-  }
-
-  const isSearch = title.startsWith('Search Results for ');
-  let searchWord = '';
-  if (isSearch) {
-    searchWord = title.replace('Search Results for ', '').replace(/^["']|["']$/g, '');
   }
 
   return (
@@ -92,44 +111,55 @@ export function PodcastGrid({ title, shows, isLoading, onSelectShow }: PodcastGr
                   <circle cx="11" cy="11" r="8" />
                   <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <span>Search Results for </span>
-                <span className={styles.sectionTitleHighlight}>"{searchWord}"</span>
+                <span>{searchHeading} </span>
+                <span className={styles.sectionTitleHighlight}>{searchQueryLabel}</span>
               </>
             ) : (
               title
             )}
           </h2>
-          <span className={styles.sectionCount}>{shows.length} shows</span>
+          <span className={styles.sectionCount}>
+            {t('podcasts.grid.showsCount', {
+              count: shows.length,
+              defaultValue: '{{count}} shows',
+            })}
+          </span>
           {isSearch && (
             <p className={styles.searchSubtitle}>
-              Showing top matches from the global podcast directory
+              {t('podcasts.grid.searchSubtitle', {
+                defaultValue: 'Showing top matches from the global podcast directory',
+              })}
             </p>
           )}
         </div>
 
         {shows.length > 5 && (
           <div className={styles.gridControls}>
-            <div className={styles.gridSortTabs} role="group" aria-label="Sort podcasts">
+            <div
+              className={styles.gridSortTabs}
+              role="group"
+              aria-label={t('podcasts.grid.sortAria', { defaultValue: 'Sort podcasts' })}
+            >
               <button
                 type="button"
                 className={`${styles.gridSortTab} ${sortBy === 'default' ? styles.gridSortTabActive : ''}`}
                 onClick={() => setSortBy('default')}
               >
-                Featured
+                {t('podcasts.grid.sortFeatured', { defaultValue: 'Featured' })}
               </button>
               <button
                 type="button"
                 className={`${styles.gridSortTab} ${sortBy === 'alpha' ? styles.gridSortTabActive : ''}`}
                 onClick={() => setSortBy('alpha')}
               >
-                A–Z
+                {t('podcasts.grid.sortAlpha', { defaultValue: 'A–Z' })}
               </button>
               <button
                 type="button"
                 className={`${styles.gridSortTab} ${sortBy === 'episodes' ? styles.gridSortTabActive : ''}`}
                 onClick={() => setSortBy('episodes')}
               >
-                Most Episodes
+                {t('podcasts.grid.sortMostEpisodes', { defaultValue: 'Most Episodes' })}
               </button>
             </div>
           </div>
@@ -182,13 +212,25 @@ export function PodcastGrid({ title, shows, isLoading, onSelectShow }: PodcastGr
                   }}
                   title={
                     isWatching
-                      ? `Remove "${show.title}" from Watchlist`
-                      : `Add "${show.title}" to Watchlist`
+                      ? t('podcasts.common.watchRemove', {
+                          title: show.title,
+                          defaultValue: 'Remove "{{title}}" from Watchlist',
+                        })
+                      : t('podcasts.common.watchAdd', {
+                          title: show.title,
+                          defaultValue: 'Add "{{title}}" to Watchlist',
+                        })
                   }
                   aria-label={
                     isWatching
-                      ? `Remove "${show.title}" from Watchlist`
-                      : `Add "${show.title}" to Watchlist`
+                      ? t('podcasts.common.watchRemove', {
+                          title: show.title,
+                          defaultValue: 'Remove "{{title}}" from Watchlist',
+                        })
+                      : t('podcasts.common.watchAdd', {
+                          title: show.title,
+                          defaultValue: 'Add "{{title}}" to Watchlist',
+                        })
                   }
                 >
                   {isWatching ? (
@@ -235,18 +277,27 @@ export function PodcastGrid({ title, shows, isLoading, onSelectShow }: PodcastGr
                 <h3 className={styles.showCardTitle} title={show.title}>
                   <span>{show.title}</span>
                   {show.explicit && (
-                    <span className={styles.explicitTag} title="Explicit content">
+                    <span
+                      className={styles.explicitTag}
+                      title={t('podcasts.common.explicitContent', {
+                        defaultValue: 'Explicit content',
+                      })}
+                    >
                       E
                     </span>
                   )}
                 </h3>
                 <p className={styles.showCardAuthor} title={show.author}>
-                  {show.author || 'Unknown Host'}
+                  {show.author || t('podcasts.grid.unknownHost', { defaultValue: 'Unknown Host' })}
                 </p>
                 <div className={styles.showCardMetaRow}>
                   {show.episode_count != null && show.episode_count > 0 && (
                     <span className={styles.showCardEpisodes}>
-                      {show.episode_count.toLocaleString()} eps
+                      {t('podcasts.common.episodesShort', {
+                        count: show.episode_count,
+                        formatted: show.episode_count.toLocaleString(dateLocale()),
+                        defaultValue: '{{formatted}} eps',
+                      })}
                     </span>
                   )}
                   {show.episode_count != null && show.episode_count > 0 && cat && (

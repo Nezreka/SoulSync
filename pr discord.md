@@ -1,19 +1,19 @@
-**SoulSync 3.7.4 is out** :musical_note:
+**SoulSync 3.7.5 is out** :musical_note:
 
-**Games.** A third side: a library of No-Intro and Redump verified ROMs with search, downloads, wishlist and requests. Games stream from your server to a browser or TV with a controller, co-op, handoff, Instant Resume and spectating. PS3, Xbox and Xbox 360 are experimental on Vulkan (#2807), with updates and DLC (#2812). Downloads stop when they should: tries per wish, no repeat grabs, no PC releases for consoles.
+**Share and connect.** A one-time link plays a film or an album for someone with no account. Friend servers link two SoulSyncs, inside the limits you set. Listen together, sign in as an account (#2846) and sync your watchlist with Plex, Jellyfin or Emby (#2845).
 
-**Soul City.** A screensaver for the player and TV apps that follows the seasons and holidays.
+**Music.** One radio everywhere, sounds of your library, mixes for right now, smart playlists, Endless song and MilkDrop. Songs you don't have play too.
 
-**The player.** Hero previews on the TV home, watched states at every level, quality badges, HEVC up to 4K, a picture made for each card's shape (#2819) and a fast start on big libraries (#2816).
+**Playlists on your server.** Changed playlists on Jellyfin went wrong since 3.6.6. They change the way you asked now, on 10.8 to 12, and renamed files keep their place.
 
-**Live TV.** The guide is built on the server for every app, with logos, marks, filters and a favorite channels row.
+**One album, one answer.** A song lands on the album it belongs to, whichever way it comes in (#2974). Wrong IDs from before are put right once at the first start, and no file is touched.
 
-**Lighter and clearer.** A side you don't use doesn't load (#2783), one Activity view (#2769), chat in React, and translations. Thanks @fenihx (#2386).
+**Games.** Your PC, PS5 or PS4 on any screen, a PC in up to 4K with HDR and surround (#2995), a save and a memory card per game, and restarts that keep your place.
 
-**Library.** A personal library per profile (#2652), play the best copy (#2679), files renamed outside SoulSync found again, removed music folders written off safely (#2827) and a wishlist page that loads (#2649).
+**Video.** Holiday channels, channels you put together yourself, Collection Studio groups and filters (#2942), and packs in another numbering (#2861).
 
-**Native installs.** All your data now lives next to DATABASE_PATH, moved safely on start. Back up /opt/soulsync/database before updating from 3.7.3 or older.
+**Lighter.** Music only is one switch (#2973), memory goes back to the system (#2936), and the menu is shorter thanks to @LightD31 (#2933).
 
-**Fixes.** #2632 to #2830. Thanks @rogerr90, @nick2000713, @DCFrost, @FlorisWarmenhoven, @kytmanov, @KumarPriyam123, @alex00010, @musaaak, @fuzzcrash and @inanitynoupcase for PRs, and everyone who reported.
+**Fixes.** #2838 to #3001. Thanks @rogerr90, @kytmanov, @fenihx, @nick2000713, @DCFrost, @yolo-wuyou, @crossingdawn007, @chaitanya-y20 and @akshaytheflash for PRs, and everyone who reported.
 
 Full notes on GitHub.

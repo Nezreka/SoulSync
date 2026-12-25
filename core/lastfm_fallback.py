@@ -111,6 +111,37 @@ def _deezer_top_tracks(artist_name: str, limit: int) -> Rows:
     return list(rows or [])[:limit]
 
 
+def deezer_top_songs(artist_name: str, limit: int = 20) -> Rows:
+    """an artist's best known songs with their album, cover and deezer id, for
+    a mix to use as they are. only this artist's: deezer's nearest name for one
+    it doesn't have is somebody else"""
+    artist_id = _deezer_artist_id(artist_name)
+    if not artist_id:
+        return []
+
+    def fetch():
+        data = _deezer_get(f'artist/{artist_id}/top', {'limit': 50})
+        if not isinstance(data, dict):
+            return None
+        rows = []
+        for t in data.get('data') or []:
+            if not isinstance(t, dict) or not t.get('title') or not t.get('id'):
+                continue
+            album = t.get('album') if isinstance(t.get('album'), dict) else {}
+            cover = album.get('cover_xl') or album.get('cover_big') or album.get('cover_medium')
+            rows.append({'id': str(t['id']), 'source': 'deezer', 'name': t['title'],
+                         'artists': [{'name': (t.get('artist') or {}).get('name') or ''}],
+                         'album': {'id': str(album.get('id') or ''), 'name': album.get('title') or '',
+                                   'images': [{'url': cover}] if cover else []},
+                         'duration_ms': int(t.get('duration') or 0) * 1000,
+                         'popularity': min(100, int(t.get('rank') or 0) // 10000)})
+        return rows
+
+    rows, _how = provider_cache.cached('deezer', 'artist-top-songs', {'id': artist_id}, CATALOGUE_TTL, fetch)
+    wanted = _fold(artist_name)
+    return [r for r in rows or [] if _fold(r['artists'][0]['name']) == wanted][:limit]
+
+
 def _deezer_radio(artist_name: str, track_title: str, limit: int) -> Rows:
     artist_id = _deezer_artist_id(artist_name)
     if not artist_id:

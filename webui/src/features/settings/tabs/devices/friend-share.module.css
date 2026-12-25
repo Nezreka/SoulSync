@@ -1,0 +1,78 @@
+/* a friend's Sharing window (friend-share.tsx) */
+.popup {
+  width: min(620px, 100%);
+}
+
+.body,
+.block {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.body {
+  gap: 22px;
+}
+
+.heading {
+  margin: 0;
+  color: var(--text-bright);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.dim {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ticks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px;
+}
+
+.tick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 9px 12px;
+  border: 1px solid var(--line-a07);
+  border-radius: var(--radius-md);
+  color: var(--text-1);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tick .dim {
+  flex-basis: 100%;
+  font-size: 11.5px;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.field select {
+  height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-md);
+  background: var(--elev-a04);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+}

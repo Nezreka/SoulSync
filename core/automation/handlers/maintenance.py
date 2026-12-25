@@ -121,7 +121,7 @@ def _backup_db_at(db_path: str, deps: AutomationDeps, automation_id) -> Dict[str
     try:
         # one backup or restore at a time; a restore in progress is waited for
         with backup_lock:
-            safe_backup(db_path, backup_path)
+            safe_backup(db_path, backup_path, gentle=True)
     except DBIntegrityError as integ:
         deps.logger.error("Auto-backup refused — DB integrity check failed: %s", integ)
         # said where an admin will see it, not only in the log: a damaged
@@ -165,7 +165,9 @@ def auto_backup_database(config: Dict[str, Any], deps: AutomationDeps) -> Dict[s
         for also in backup_companions(stamp, backups_to_keep()):
             deps.update_progress(
                 config.get('_automation_id'),
-                log_line=(f"Also backed up the {also['name']} database ({also['file']})" if also['ok']
+                log_line=(f"Also backed up the {also['name']} database ({also['file']})"
+                          + (f", without {len(also['skipped'])} files that couldn't be read" if also.get('skipped') else "")
+                          if also['ok']
                           else f"The {also['name']} database was NOT backed up: {also['error']}"),
                 log_type='success' if also['ok'] else 'error',
             )

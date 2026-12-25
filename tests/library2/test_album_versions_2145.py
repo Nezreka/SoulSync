@@ -100,19 +100,22 @@ def test_a_source_that_fails_does_not_sink_the_picker(imported_conn, legacy_db):
     assert len(mb["versions"]) == 3
 
 
-def test_search_keeps_to_the_albums_artist(imported_conn, legacy_db):
+def test_search_lists_the_albums_artist_first(imported_conn, legacy_db):
+    """#2978: the rest is not dropped, the artist may be what's wrong"""
     album = _views(imported_conn)
     seen = []
 
-    def search(source, query):
-        seen.append((source, query))
-        return [{"id": "a", "name": "Views (34 track)", "artists": ["Drake"], "total_tracks": 34},
-                {"id": "b", "name": "Views", "artists": [{"name": "Drake Bell"}]},
+    def search(source, artist, text):
+        seen.append((source, artist, text))
+        return [{"id": "b", "name": "Views", "artists": [{"name": "Drake Bell"}]},
+                {"id": "a", "name": "Views (34 track)", "artists": ["Drake"], "total_tracks": 34},
                 {"id": "c", "name": "Views", "artists": ["Not Drake At All"]}]
 
     out = album_versions.search_versions(legacy_db, album, "34", source="spotify", search=search)
-    assert [v["id"] for g in out["groups"] for v in g["versions"]] == ["a", "a"]
-    assert seen == [("spotify", "Drake 34"), ("musicbrainz", "Drake - 34")]
+    assert [[(v["id"], v["by"]) for v in g["versions"]] for g in out["groups"]] == [
+        [("a", None), ("b", "Drake Bell"), ("c", "Not Drake At All")]] * 2
+    assert seen == [("spotify", "Drake", "34"), ("spotify", "", "34"),
+                    ("musicbrainz", "Drake", "34"), ("musicbrainz", "", "34")]
 
 
 def test_same_title_ignores_edition_words_and_keeps_non_latin():

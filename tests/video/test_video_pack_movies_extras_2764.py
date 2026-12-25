@@ -598,3 +598,36 @@ def test_the_real_lookup_and_organizer_file_the_movie(tmp_path, monkeypatch):
     rows = [r for r in db.list_video_downloads() if r.get("kind") == "movie"]
     assert len(rows) == 1 and rows[0]["media_id"] == "9473" and rows[0]["status"] == "completed"
     assert rows[0]["quality_profile_id"] is None      # the movie default, not the show's 5
+
+
+def _title_special(n, title):
+    conn = _VDB["db"]._get_connection()
+    try:
+        conn.execute("UPDATE episodes SET title=? WHERE show_id=1 AND season_number=0 AND episode_number=?",
+                     (title, n))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_a_bonus_file_named_as_a_special_goes_in_as_it(tmp_path, lib):
+    """#2857: 'Bonus/South Park - Goin Down to South Park.mkv' is S00E02 by its
+    title, not an extra; a bonus with no special of its name stays an extra"""
+    _seed({0: 1, 1: 1})
+    _title_special(1, "Behind the Scenes Special")
+    _title_special(2, "Goin Down to South Park")
+    root = _make(tmp_path, ["South Park S01E01.mkv",
+                            "Bonus/South Park - Goin Down to South Park.mkv",
+                            "Bonus/Making of.mkv"])
+    dm._make_pack_importer(_DB(), lib["organize"])(_pack_row(), root, None)
+    assert _eps(lib) == [(0, 2), (1, 1)]
+    assert (lib["tv"] / "Other" / "Making of.mkv").exists()
+
+
+def test_a_bonus_named_as_a_special_stays_an_extra_when_specials_arent_followed(tmp_path, lib):
+    _seed({0: 0, 1: 1})
+    _title_special(2, "Goin Down to South Park")
+    root = _make(tmp_path, ["South Park S01E01.mkv", "Bonus/Goin Down to South Park.mkv"])
+    dm._make_pack_importer(_DB(), lib["organize"])(_pack_row(), root, None)
+    assert _eps(lib) == [(1, 1)]
+    assert (lib["tv"] / "Other" / "Goin Down to South Park.mkv").exists()

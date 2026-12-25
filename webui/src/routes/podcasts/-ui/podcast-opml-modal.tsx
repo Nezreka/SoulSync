@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
 import { Spinner } from '@/components/primitives';
+import { useTranslation } from '@/i18n';
 
 import {
   parseOpmlFile,
@@ -22,6 +23,7 @@ export function PodcastOpmlModal({
   onClose,
   onSubscriptionsImported,
 }: PodcastOpmlModalProps) {
+  const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<'import' | 'export'>('import');
   const [isParsing, setIsParsing] = useState(false);
   const [isSubscribing, setIsSubscribing] = useState(false);
@@ -56,7 +58,12 @@ export function PodcastOpmlModal({
     try {
       const res = await parseOpmlFile(file);
       if (!res.success || !res.feeds.length) {
-        setErrorMessage(res.error || 'No podcast subscriptions found in this OPML file.');
+        setErrorMessage(
+          res.error ||
+            t('podcasts.opml.errNoSubs', {
+              defaultValue: 'No podcast subscriptions found in this OPML file.',
+            }),
+        );
         setParsedFeeds([]);
         setSelectedUrls(new Set());
       } else {
@@ -64,7 +71,9 @@ export function PodcastOpmlModal({
         setSelectedUrls(new Set(res.feeds.map((f) => f.feed_url)));
       }
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Failed to parse file.');
+      setErrorMessage(
+        err?.message || t('podcasts.opml.errParse', { defaultValue: 'Failed to parse file.' }),
+      );
     } finally {
       setIsParsing(false);
     }
@@ -110,15 +119,25 @@ export function PodcastOpmlModal({
         selected.map((s) => ({ title: s.title, feed_url: s.feed_url })),
       );
       if (res.success) {
-        setSuccessMessage(`Successfully imported ${res.imported_count} podcast subscriptions!`);
+        setSuccessMessage(
+          t('podcasts.opml.imported', {
+            count: res.imported_count,
+            defaultValue: 'Successfully imported {{count}} podcast subscriptions!',
+          }),
+        );
         if (onSubscriptionsImported) {
           onSubscriptionsImported(res.imported_count);
         }
       } else {
-        setErrorMessage(res.error || 'Failed to subscribe to feeds.');
+        setErrorMessage(
+          res.error ||
+            t('podcasts.opml.errSubscribe', { defaultValue: 'Failed to subscribe to feeds.' }),
+        );
       }
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Failed to import feeds.');
+      setErrorMessage(
+        err?.message || t('podcasts.opml.errImport', { defaultValue: 'Failed to import feeds.' }),
+      );
     } finally {
       setIsSubscribing(false);
     }
@@ -132,7 +151,7 @@ export function PodcastOpmlModal({
       }}
       viewportClassName={styles.modalBackdrop}
       className={`${styles.modalDialog} ${styles.opmlDialog}`}
-      aria-label="Podcast Subscriptions (OPML)"
+      aria-label={t('podcasts.opml.title', { defaultValue: 'Podcast Subscriptions (OPML)' })}
     >
       <div className={styles.modalHeader}>
         <div className={styles.modalTitleGroup}>
@@ -152,9 +171,14 @@ export function PodcastOpmlModal({
             </svg>
           </div>
           <div>
-            <h2 className={styles.modalTitle}>Podcast Subscriptions (OPML)</h2>
+            <h2 className={styles.modalTitle}>
+              {t('podcasts.opml.title', { defaultValue: 'Podcast Subscriptions (OPML)' })}
+            </h2>
             <p className={styles.modalSubtitle}>
-              Migrate subscriptions between SoulSync, Apple Podcasts, Pocket Casts, and Overcast.
+              {t('podcasts.opml.subtitle', {
+                defaultValue:
+                  'Migrate subscriptions between SoulSync, Apple Podcasts, Pocket Casts, and Overcast.',
+              })}
             </p>
           </div>
         </div>
@@ -162,7 +186,7 @@ export function PodcastOpmlModal({
           type="button"
           className={styles.modalCloseButton}
           onClick={onClose}
-          aria-label="Close"
+          aria-label={t('common.action.close', { defaultValue: 'Close' })}
         >
           &times;
         </button>
@@ -175,14 +199,14 @@ export function PodcastOpmlModal({
           className={`${styles.modalTabBtn} ${activeTab === 'import' ? styles.modalTabActive : ''}`}
           onClick={() => setActiveTab('import')}
         >
-          Import OPML
+          {t('podcasts.opml.tabImport', { defaultValue: 'Import OPML' })}
         </button>
         <button
           type="button"
           className={`${styles.modalTabBtn} ${activeTab === 'export' ? styles.modalTabActive : ''}`}
           onClick={() => setActiveTab('export')}
         >
-          Export OPML
+          {t('podcasts.opml.tabExport', { defaultValue: 'Export OPML' })}
         </button>
       </div>
 
@@ -232,11 +256,17 @@ export function PodcastOpmlModal({
                   )}
                 </div>
                 <h3 className={styles.opmlDropzoneTitle}>
-                  {isParsing ? 'Parsing OPML File…' : 'Drop an .opml or .xml file here'}
+                  {isParsing
+                    ? t('podcasts.opml.parsing', { defaultValue: 'Parsing OPML File…' })
+                    : t('podcasts.opml.dropTitle', {
+                        defaultValue: 'Drop an .opml or .xml file here',
+                      })}
                 </h3>
                 <p className={styles.opmlDropzoneText}>
-                  or click to browse from your computer. Exported from Pocket Casts, Apple Podcasts,
-                  Overcast, AntennaPod, etc.
+                  {t('podcasts.opml.dropText', {
+                    defaultValue:
+                      'or click to browse from your computer. Exported from Pocket Casts, Apple Podcasts, Overcast, AntennaPod, etc.',
+                  })}
                 </p>
               </div>
             ) : (
@@ -244,13 +274,21 @@ export function PodcastOpmlModal({
                 <div className={styles.opmlPreviewHeader}>
                   <div>
                     <span className={styles.opmlFoundCount}>
-                      Found <strong>{parsedFeeds.length}</strong> podcasts in file
+                      {t('podcasts.opml.foundBefore', { defaultValue: 'Found' })}{' '}
+                      <strong>{parsedFeeds.length}</strong>{' '}
+                      {t('podcasts.opml.foundAfter', {
+                        count: parsedFeeds.length,
+                        defaultValue: 'podcasts in file',
+                      })}
                     </span>
-                    <span className={styles.opmlSelectedCount}>({selectedUrls.size} selected)</span>
+                    <span className={styles.opmlSelectedCount}>{`(${t('podcasts.opml.selected', {
+                      count: selectedUrls.size,
+                      defaultValue: '{{count}} selected',
+                    })})`}</span>
                   </div>
                   <div className={styles.opmlSelectButtons}>
                     <button type="button" className={styles.opmlTextBtn} onClick={handleSelectAll}>
-                      Select All
+                      {t('podcasts.opml.selectAll', { defaultValue: 'Select All' })}
                     </button>
                     <span className={styles.opmlBtnSep}>·</span>
                     <button
@@ -258,7 +296,7 @@ export function PodcastOpmlModal({
                       className={styles.opmlTextBtn}
                       onClick={handleDeselectAll}
                     >
-                      Deselect All
+                      {t('podcasts.opml.deselectAll', { defaultValue: 'Deselect All' })}
                     </button>
                   </div>
                 </div>
@@ -301,7 +339,7 @@ export function PodcastOpmlModal({
                     }}
                     disabled={isSubscribing}
                   >
-                    Choose Another File
+                    {t('podcasts.opml.chooseAnother', { defaultValue: 'Choose Another File' })}
                   </button>
                   <button
                     type="button"
@@ -309,7 +347,12 @@ export function PodcastOpmlModal({
                     disabled={isSubscribing || selectedUrls.size === 0}
                     onClick={handleImportSelected}
                   >
-                    {isSubscribing ? 'Importing…' : `Import ${selectedUrls.size} to Watchlist`}
+                    {isSubscribing
+                      ? t('podcasts.opml.importing', { defaultValue: 'Importing…' })
+                      : t('podcasts.opml.importToWatchlist', {
+                          count: selectedUrls.size,
+                          defaultValue: 'Import {{count}} to Watchlist',
+                        })}
                   </button>
                 </div>
               </div>
@@ -338,18 +381,21 @@ export function PodcastOpmlModal({
                 <line x1="12" y1="15" x2="12" y2="3" />
               </svg>
             </div>
-            <h3 className={styles.opmlExportTitle}>Export Subscribed Podcasts</h3>
+            <h3 className={styles.opmlExportTitle}>
+              {t('podcasts.opml.exportTitle', { defaultValue: 'Export Subscribed Podcasts' })}
+            </h3>
             <p className={styles.opmlExportText}>
-              Download a standard OPML 2.0 XML file containing all your SoulSync podcast
-              subscriptions. You can import this file into Apple Podcasts, Pocket Casts, Overcast,
-              or any other player.
+              {t('podcasts.opml.exportText', {
+                defaultValue:
+                  'Download a standard OPML 2.0 XML file containing all your SoulSync podcast subscriptions. You can import this file into Apple Podcasts, Pocket Casts, Overcast, or any other player.',
+              })}
             </p>
             <a
               href={getOpmlExportUrl()}
               download="soulsync-podcasts.opml"
               className={styles.opmlDownloadBtn}
             >
-              Download soulsync-podcasts.opml
+              {t('podcasts.opml.download', { defaultValue: 'Download soulsync-podcasts.opml' })}
             </a>
           </div>
         )}

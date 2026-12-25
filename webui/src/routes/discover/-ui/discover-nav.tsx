@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 /**
  * the page's table of contents: one chip per zone that actually rendered,
  * the one you're reading lit up.
@@ -37,6 +39,7 @@ export function activeZone(
 }
 
 export function DiscoverNav({ items, onOpenLayout }: DiscoverNavProps) {
+  const { t } = useTranslation();
   const [active, setActive] = useState<string | null>(items[0]?.id ?? null);
   const key = items.map((i) => i.id).join('|');
 
@@ -48,8 +51,8 @@ export function DiscoverNav({ items, onOpenLayout }: DiscoverNavProps) {
       frame = 0;
       const tops = items
         .map((i) => ({ id: i.id, el: document.getElementById(i.id) }))
-        .filter((t): t is { id: string; el: HTMLElement } => t.el !== null)
-        .map((t) => ({ id: t.id, top: t.el.getBoundingClientRect().top }));
+        .filter((entry): entry is { id: string; el: HTMLElement } => entry.el !== null)
+        .map((entry) => ({ id: entry.id, top: entry.el.getBoundingClientRect().top }));
       const next = activeZone(tops);
       setActive((cur) => (cur === next ? cur : next));
     };
@@ -68,7 +71,10 @@ export function DiscoverNav({ items, onOpenLayout }: DiscoverNavProps) {
   if (items.length === 0) return null;
 
   return (
-    <nav className="dsc-nav" aria-label="Discover sections">
+    <nav
+      className="dsc-nav"
+      aria-label={t('discover.nav.sectionsLabel', { defaultValue: 'Discover sections' })}
+    >
       <div className="dsc-nav-chips">
         {items.map((item) => (
           <button
@@ -91,7 +97,9 @@ export function DiscoverNav({ items, onOpenLayout }: DiscoverNavProps) {
         type="button"
         className="dsc-nav-layout"
         onClick={onOpenLayout}
-        title="Choose which sections show on Discover, and their order"
+        title={t('discover.nav.customizeTooltip', {
+          defaultValue: 'Choose which sections show on Discover, and their order',
+        })}
       >
         <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
           <path
@@ -105,7 +113,7 @@ export function DiscoverNav({ items, onOpenLayout }: DiscoverNavProps) {
           <circle cx="10" cy="12" r="2" stroke="currentColor" strokeWidth="2" fill="none" />
           <circle cx="18" cy="18" r="2" stroke="currentColor" strokeWidth="2" fill="none" />
         </svg>
-        <span>Customize</span>
+        <span>{t('discover.nav.customize', { defaultValue: 'Customize' })}</span>
       </button>
     </nav>
   );

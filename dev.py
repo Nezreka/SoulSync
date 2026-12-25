@@ -36,6 +36,12 @@ FORCE_KILL_ON_SHUTDOWN = os.environ.get('SOULSYNC_FORCE_KILL_ON_SHUTDOWN', '1').
     'on',
 }
 
+# what the backend and this script say to each other before a restart
+# (core/restart_games.py), and how long it gets to put the running games away
+RESTART_NOTE = LOG_DIR / 'dev-restart.note'
+GAMES_GRACE_SECONDS = 10
+
+BACKEND = 'SoulSync web server'
 shutdown_requested = False
 managed_processes: list[tuple[str, subprocess.Popen, object | None]] = []
 
@@ -107,6 +113,9 @@ def build_backend_env(direct_mode: bool) -> dict[str, str]:
     env.setdefault('SOULSYNC_WEBUI_VITE_LOG', str(VITE_LOG_FILE))
     env.setdefault('SOULSYNC_CONFIG_PATH', str(ROOT_DIR / 'config' / 'config.json'))
 
+    if os.name == 'nt':
+        env.setdefault('SOULSYNC_DEV_RESTART_NOTE', str(RESTART_NOTE))
+
     if direct_mode:
         env.setdefault('SOULSYNC_WEB_BIND_HOST', '127.0.0.1')
         env.setdefault('SOULSYNC_WEB_BIND_PORT', '8008')
@@ -160,6 +169,28 @@ def wait_for_exit(proc: subprocess.Popen, seconds: int) -> bool:
     return proc.poll() is not None
 
 
+def _note(text: str | None = None) -> str:
+    """what the restart note says; with `text`, it says that from now on"""
+    try:
+        if text is not None:
+            RESTART_NOTE.write_text(text, encoding='utf-8')
+        return RESTART_NOTE.read_text(encoding='utf-8')
+    except OSError:
+        return ''
+
+
+def put_games_away(proc: subprocess.Popen) -> None:
+    """The games being played end with the backend's process tree: it's told
+    first, and every player goes on where they were once it's back. Only a
+    backend that listens is waited for, not one that's starting or stuck."""
+    if _note() != 'listening' or _note('restart') != 'restart':
+        return
+    for _ in range(GAMES_GRACE_SECONDS * 10):
+        if proc.poll() is not None or _note() == 'ready':
+            return
+        time.sleep(0.1)
+
+
 def stop_process(label: str, proc: subprocess.Popen, log_handle: object | None) -> None:
     if proc.poll() is not None:
         if log_handle is not None:
@@ -175,6 +206,8 @@ def stop_process(label: str, proc: subprocess.Popen, log_handle: object | None) 
             # and left the node process under it (the vite dev server)
             # running. one was left behind by every restart: 28 of them,
             # each watching webui/ and waking on every build.
+            if label == BACKEND:
+                put_games_away(proc)
             _kill_tree_windows(proc.pid)
             proc.terminate()
         else:
@@ -340,6 +373,7 @@ def start_backend() -> tuple[subprocess.Popen, object | None]:
             gunicorn_mode = True
 
     print('Starting SoulSync web server...')
+    _note('')
 
     if gunicorn_mode:
         gunicorn = resolve_command('gunicorn')
@@ -352,7 +386,7 @@ def start_backend() -> tuple[subprocess.Popen, object | None]:
         cmd = [sys.executable, str(ROOT_DIR / 'web_server.py')]
 
     proc, log_handle = start_process(
-        'SoulSync web server',
+        BACKEND,
         cmd,
         env=build_backend_env(direct_mode),
     )
@@ -369,7 +403,7 @@ def watch_and_run_backend() -> None:
 
             if backend_proc.poll() is not None:
                 print('SoulSync web server exited. Restarting...')
-                stop_process('SoulSync web server', backend_proc, backend_log)
+                stop_process(BACKEND, backend_proc, backend_log)
                 managed_processes.pop()
                 backend_proc, backend_log = start_backend()
                 last_state = compute_backend_watch_state()
@@ -379,12 +413,12 @@ def watch_and_run_backend() -> None:
             if current_state != last_state:
                 print('Detected backend file changes. Restarting SoulSync web server...')
                 last_state = current_state
-                stop_process('SoulSync web server', backend_proc, backend_log)
+                stop_process(BACKEND, backend_proc, backend_log)
                 managed_processes.pop()
                 backend_proc, backend_log = start_backend()
     finally:
         if backend_proc.poll() is None:
-            stop_process('SoulSync web server', backend_proc, backend_log)
+            stop_process(BACKEND, backend_proc, backend_log)
             if managed_processes:
                 managed_processes.pop()
 

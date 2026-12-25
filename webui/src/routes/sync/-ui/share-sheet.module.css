@@ -28,6 +28,17 @@
   color: var(--text-3);
 }
 
+.block {
+  display: block;
+}
+
+.footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 18px 4px 0;
+}
+
 .error {
   margin: 0 0 12px;
   padding: 10px 14px;

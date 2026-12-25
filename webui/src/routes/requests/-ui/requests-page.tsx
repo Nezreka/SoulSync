@@ -83,6 +83,7 @@ import {
 import { requestSearchSchema } from '../-requests.types';
 import { AccessRequests } from './access-requests';
 import { ApprovalSettingsDialog } from './approval-settings';
+import { copyCount, FRIEND_COPIES_KEY, FriendCopies, useFriendCopies } from './friend-copies';
 import { PickQueue, pickItems, type PickItem } from './pick-queue';
 import styles from './requests-page.module.css';
 
@@ -171,6 +172,8 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
     queryFn: () => fetchAwaitingQueue(profileId),
     enabled: decider,
   });
+  // copies between friends' servers: the admin's, and not the games side's
+  const copies = useFriendCopies(isAdmin && !only).data;
   const picks = useMemo(
     () => (awaitingQuery.data ? pickItems(awaitingQuery.data) : []),
     [awaitingQuery.data],
@@ -192,7 +195,9 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
   useEffect(() => {
     const onNotify = (event: Event) => {
       const link = (event as CustomEvent<{ link?: string }>).detail?.link;
-      if (link === 'requests') void invalidateMusicRequests(queryClient);
+      if (link !== 'requests') return;
+      void invalidateMusicRequests(queryClient);
+      void queryClient.invalidateQueries({ queryKey: FRIEND_COPIES_KEY });
     };
     window.addEventListener(PROFILE_NOTIFY_EVENT, onNotify);
     return () => window.removeEventListener(PROFILE_NOTIFY_EVENT, onNotify);
@@ -496,7 +501,10 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
               className="pgf-pill"
               onClick={() => setTab(t.id)}
             >
-              {tabLabel(t, t.id === 'pick' ? pickCount : countForTab(items, t.id))}
+              {tabLabel(
+                t,
+                t.id === 'pick' ? pickCount : countForTab(items, t.id) + copyCount(t.id, copies),
+              )}
             </button>
           ))}
         </div>
@@ -603,6 +611,7 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
         ) : null}
 
         {isAdmin ? <AccessRequests /> : null}
+        {copies ? <FriendCopies tab={tab} data={copies} /> : null}
         {tab === 'pick' && decider ? (
           <PickQueue
             items={picks}
@@ -627,7 +636,9 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
           </div>
         ) : listQuery.isPending ? (
           <div className={styles.empty}>Loading…</div>
-        ) : visible.length === 0 ? (
+        ) : visible.length === 0 &&
+          !hasFilters &&
+          copyCount(tab, copies) > 0 ? null : visible.length === 0 ? (
           <div className={styles.empty}>
             {hasFilters
               ? 'No requests match the current filters.'

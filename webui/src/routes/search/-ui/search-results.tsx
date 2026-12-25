@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useMusicGet } from '@/platform/shell/download-rights';
 
 import type {
@@ -25,8 +26,16 @@ import {
   trackIdentity,
   trackMetaLine,
 } from '../-search.helpers';
+import {
+  hasLibraryHits,
+  type LibraryHits,
+  NO_LIBRARY_HITS,
+  withoutOwnedAlbums,
+  withoutOwnedTracks,
+} from '../-search.library';
 import { useShelfColumns } from '../-search.use-shelf-columns';
 import { ArtistFace, CoverCard, LabelTile, TrackRow } from './compact-item';
+import { LibrarySection } from './library-section';
 import { DownloadIcon, PlayIcon } from './search-icons';
 import styles from './search.module.css';
 import { VideoGrid } from './video-grid';
@@ -55,6 +64,7 @@ export const EMPTY_OWNERSHIP: OwnershipState = {
 /** which slice of the results is showing */
 export type ResultFilter =
   | 'all'
+  | 'library'
   | 'artists'
   | 'albums'
   | 'singles'
@@ -83,9 +93,23 @@ function albumImage(album: SearchAlbum): string | undefined {
 
 function playlistMetaLine(playlist: SearchPlaylist): string {
   const parts: string[] = [];
-  if (playlist.creator) parts.push(`by ${playlist.creator}`);
-  if (playlist.track_count) parts.push(`${playlist.track_count} tracks`);
-  return parts.length > 0 ? parts.join(' · ') : 'Playlist';
+  if (playlist.creator)
+    parts.push(
+      i18nT('search.results.byCreator', {
+        defaultValue: 'by {{creator}}',
+        creator: playlist.creator,
+      }),
+    );
+  if (playlist.track_count)
+    parts.push(
+      i18nT('search.results.playlistTrackCount', {
+        defaultValue: '{{count}} tracks',
+        count: playlist.track_count,
+      }),
+    );
+  return parts.length > 0
+    ? parts.join(' · ')
+    : i18nT('search.results.playlistFallback', { defaultValue: 'Playlist' });
 }
 
 /** labels come from the catalog; videos and files have none */
@@ -94,6 +118,7 @@ function suppressesLabels(source: string): boolean {
 }
 
 export interface ResultCounts {
+  library: number;
   artists: number;
   albums: number;
   singles: number;
@@ -103,6 +128,7 @@ export interface ResultCounts {
 }
 
 export function resultCounts({
+  library = NO_LIBRARY_HITS,
   dbArtists,
   artists,
   albums,
@@ -111,6 +137,7 @@ export function resultCounts({
   labels,
   activeSource,
 }: {
+  library?: LibraryHits;
   dbArtists: SearchArtist[];
   artists: SearchArtist[];
   albums: SearchAlbum[];
@@ -121,6 +148,7 @@ export function resultCounts({
 }): ResultCounts {
   const split = shelfAlbums(albums);
   return {
+    library: library.albums.length + library.songs.length,
     artists: mergeArtistFaces(dbArtists, artists).length,
     albums: split.albums.length,
     singles: split.singlesAndEps.length,
@@ -129,15 +157,6 @@ export function resultCounts({
     labels: suppressesLabels(activeSource) ? 0 : labels.length,
   };
 }
-
-const PILLS: { key: Exclude<ResultFilter, 'all'>; label: string }[] = [
-  { key: 'artists', label: 'Artists' },
-  { key: 'albums', label: 'Albums' },
-  { key: 'singles', label: 'Singles & EPs' },
-  { key: 'tracks', label: 'Tracks' },
-  { key: 'playlists', label: 'Playlists' },
-  { key: 'labels', label: 'Labels' },
-];
 
 /** All plus a pill for every kind that came back, with its count */
 export function FilterPills({
@@ -151,16 +170,31 @@ export function FilterPills({
   onFilter: (filter: ResultFilter) => void;
   servedBy: string;
 }) {
+  const { t } = useTranslation();
+  const PILLS: { key: Exclude<ResultFilter, 'all'>; label: string }[] = [
+    { key: 'library', label: t('search.library.title', { defaultValue: 'In your library' }) },
+    { key: 'artists', label: t('search.results.artists', { defaultValue: 'Artists' }) },
+    { key: 'albums', label: t('search.results.albums', { defaultValue: 'Albums' }) },
+    { key: 'singles', label: t('search.results.singlesAndEps', { defaultValue: 'Singles & EPs' }) },
+    { key: 'tracks', label: t('search.results.tracks', { defaultValue: 'Tracks' }) },
+    { key: 'playlists', label: t('search.results.playlists', { defaultValue: 'Playlists' }) },
+    { key: 'labels', label: t('search.results.labels', { defaultValue: 'Labels' }) },
+  ];
   const shown = PILLS.filter((pill) => counts[pill.key] > 0);
   return (
-    <div className={styles.filters} id="enh-jump-chips" role="group" aria-label="Show">
+    <div
+      className={styles.filters}
+      id="enh-jump-chips"
+      role="group"
+      aria-label={t('search.results.showFilters', { defaultValue: 'Show' })}
+    >
       <button
         type="button"
         className={styles.pill}
         aria-pressed={filter === 'all'}
         onClick={() => onFilter('all')}
       >
-        All
+        {t('search.results.filterAll', { defaultValue: 'All' })}
       </button>
       {shown.map((pill) => (
         <button
@@ -174,7 +208,11 @@ export function FilterPills({
           <span className={styles.pillCount}>{counts[pill.key]}</span>
         </button>
       ))}
-      {servedBy ? <span className={styles.servedBy}>from {servedBy}</span> : null}
+      {servedBy ? (
+        <span className={styles.servedBy}>
+          {t('search.results.servedFrom', { defaultValue: 'from {{source}}', source: servedBy })}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -188,6 +226,7 @@ function SectionHead({
   count?: number;
   showAll?: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className={styles.sectionHead}>
       <h2 className={styles.sectionTitle}>
@@ -196,7 +235,7 @@ function SectionHead({
       </h2>
       {showAll ? (
         <button type="button" className={styles.textLink} onClick={showAll}>
-          Show all {count}
+          {t('search.results.showAll', { defaultValue: 'Show all {{count}}', count })}
         </button>
       ) : null}
     </div>
@@ -251,10 +290,11 @@ function Shelf<T>({
 
 export function SearchResults({
   activeSource,
+  library = NO_LIBRARY_HITS,
   dbArtists,
   artists,
-  albums,
-  tracks,
+  albums: foundAlbums,
+  tracks: foundTracks,
   playlists = [],
   labels,
   query = '',
@@ -273,6 +313,8 @@ export function SearchResults({
   onVideoDownload,
 }: {
   activeSource: string;
+  /** the albums and songs you own that match */
+  library?: LibraryHits;
   dbArtists: SearchArtist[];
   artists: SearchArtist[];
   albums: SearchAlbum[];
@@ -300,16 +342,25 @@ export function SearchResults({
   /** absent when getting music isn't part of the profile */
   onVideoDownload?: (video: SearchVideo) => void;
 }) {
+  const { t } = useTranslation();
   // download, ask first, or can't request (#2166): the last offers no button
   const { verb, cantRequest } = useMusicGet();
   if (activeSource === 'youtube_videos') {
     return <VideoGrid videos={videos} progress={videoProgress} onDownload={onVideoDownload} />;
   }
+  const verbLabel =
+    verb === 'Download'
+      ? t('search.common.download', { defaultValue: 'Download' })
+      : t('search.common.request', { defaultValue: 'Request' });
 
+  const all = filter === 'all';
+  // what "In your library" lists on top is not listed again under it. on its
+  // own pill a kind is complete, owned ones and all
+  const albums = all ? withoutOwnedAlbums(foundAlbums, library.albums) : foundAlbums;
+  const tracks = all ? withoutOwnedTracks(foundTracks, library.songs) : foundTracks;
   const { albums: fullAlbums, singlesAndEps } = shelfAlbums(albums);
   const rankedPlaylists = rankPlaylists(playlists, query);
   const shownLabels = suppressesLabels(activeSource) ? [] : labels;
-  const all = filter === 'all';
   const show = (key: Exclude<ResultFilter, 'all'>) => all || filter === key;
   const cap = <T,>(list: T[], key: keyof typeof PREVIEW) =>
     all ? list.slice(0, PREVIEW[key]) : list;
@@ -330,7 +381,11 @@ export function SearchResults({
         image={track.image_url}
         duration={formatDuration(track.duration_ms)}
         badge={owned ? 'library' : wished ? 'wishlist' : undefined}
-        playTitle={libraryRow ? 'Play from library' : 'Stream this track'}
+        playTitle={
+          libraryRow
+            ? t('search.results.playFromLibrary', { defaultValue: 'Play from library' })
+            : t('search.results.streamTrack', { defaultValue: 'Stream this track' })
+        }
         onOpen={() => onTrackClick(track)}
         onPlay={() => onTrackPlay(track, libraryRow)}
         playlistTrack={playlistTrackOf(track)}
@@ -348,9 +403,21 @@ export function SearchResults({
         name={album.name ?? ''}
         sub={albumMetaLine(album, { withKind })}
         image={albumImage(album)}
-        badge={ownership.ownedAlbums.has(identity) ? 'In library' : undefined}
+        badge={
+          ownership.ownedAlbums.has(identity)
+            ? t('search.common.inLibrary', { defaultValue: 'In library' })
+            : undefined
+        }
         onOpen={() => onAlbumClick(album)}
-        actionLabel={cantRequest ? undefined : `${verb} ${album.name ?? 'album'}`}
+        actionLabel={
+          cantRequest
+            ? undefined
+            : t('search.results.actionNamed', {
+                defaultValue: '{{verb}} {{name}}',
+                verb: verbLabel,
+                name: album.name ?? t('search.results.albumLower', { defaultValue: 'album' }),
+              })
+        }
         onAction={cantRequest ? undefined : () => onAlbumClick(album)}
         sources={album.sources}
       />
@@ -363,6 +430,14 @@ export function SearchResults({
 
   return (
     <>
+      {show('library') && hasLibraryHits(library) ? (
+        <LibrarySection
+          hits={library}
+          all={all}
+          query={query}
+          onShowAll={() => onFilter('library')}
+        />
+      ) : null}
       {all ? (
         <TopAndTracks
           faces={faces}
@@ -386,7 +461,7 @@ export function SearchResults({
       {show('artists') && faces.length ? (
         <Shelf
           id="enh-spotify-artists-section"
-          title="Artists"
+          title={t('search.results.artists', { defaultValue: 'Artists' })}
           items={faces}
           preview={PREVIEW.artists}
           all={all}
@@ -414,7 +489,7 @@ export function SearchResults({
       {show('albums') && fullAlbums.length ? (
         <Shelf
           id="enh-albums-section"
-          title="Albums"
+          title={t('search.results.albums', { defaultValue: 'Albums' })}
           items={fullAlbums}
           preview={PREVIEW.albums}
           all={all}
@@ -428,7 +503,7 @@ export function SearchResults({
       {show('singles') && singlesAndEps.length ? (
         <Shelf
           id="enh-singles-section"
-          title="Singles & EPs"
+          title={t('search.results.singlesAndEps', { defaultValue: 'Singles & EPs' })}
           items={singlesAndEps}
           preview={PREVIEW.singles}
           all={all}
@@ -441,7 +516,10 @@ export function SearchResults({
 
       {filter === 'tracks' && tracks.length ? (
         <section className={styles.section} id="enh-tracks-section">
-          <SectionHead title="Tracks" count={tracks.length} />
+          <SectionHead
+            title={t('search.results.tracks', { defaultValue: 'Tracks' })}
+            count={tracks.length}
+          />
           <div className={styles.list}>{tracks.map(trackRow)}</div>
         </section>
       ) : null}
@@ -449,7 +527,7 @@ export function SearchResults({
       {show('playlists') && rankedPlaylists.length ? (
         <Shelf
           id="enh-playlists-section"
-          title="Playlists"
+          title={t('search.results.playlists', { defaultValue: 'Playlists' })}
           items={rankedPlaylists}
           preview={PREVIEW.playlists}
           all={all}
@@ -473,7 +551,7 @@ export function SearchResults({
       {show('labels') && shownLabels.length ? (
         <section className={styles.section} id="enh-labels-section">
           <SectionHead
-            title="Labels"
+            title={t('search.results.labels', { defaultValue: 'Labels' })}
             count={shownLabels.length}
             showAll={more(shownLabels.length, 'labels')}
           />
@@ -529,7 +607,12 @@ function TopAndTracks({
   renderTracks: () => React.ReactNode;
   showAllTracks?: () => void;
 }) {
+  const { t } = useTranslation();
   const { verb, cantRequest } = useMusicGet();
+  const verbLabel =
+    verb === 'Download'
+      ? t('search.common.download', { defaultValue: 'Download' })
+      : t('search.common.request', { defaultValue: 'Request' });
   const topArtist = faces[0]?.artist;
   const libraryArtist = faces[0]?.inLibrary ?? false;
   const topAlbum = topArtist ? undefined : (fullAlbums[0] ?? singles[0]);
@@ -540,7 +623,11 @@ function TopAndTracks({
   if (topArtist) {
     card = (
       <TopCard
-        kind={libraryArtist ? 'Artist · In your library' : 'Artist'}
+        kind={
+          libraryArtist
+            ? t('search.results.topKindArtistLibrary', { defaultValue: 'Artist · In your library' })
+            : t('search.results.topKindArtist', { defaultValue: 'Artist' })
+        }
         name={topArtist.name ?? ''}
         sub={libraryArtist ? undefined : optionalArtistLine(topArtist)}
         image={artistImages[String(topArtist.id ?? '')] || artistImage(topArtist)}
@@ -550,7 +637,7 @@ function TopAndTracks({
             className={`${styles.button} ${styles.primary}`}
             href={onArtistHref(topArtist, libraryArtist)}
           >
-            Open artist
+            {t('search.results.openArtist', { defaultValue: 'Open artist' })}
           </a>
         }
       />
@@ -559,7 +646,9 @@ function TopAndTracks({
     card = (
       <TopCard
         kind={
-          topAlbum.album_type === 'single' || topAlbum.album_type === 'ep' ? 'Single / EP' : 'Album'
+          topAlbum.album_type === 'single' || topAlbum.album_type === 'ep'
+            ? t('search.results.topKindSingleEp', { defaultValue: 'Single / EP' })
+            : t('search.results.topKindAlbum', { defaultValue: 'Album' })
         }
         name={topAlbum.name ?? ''}
         sub={albumMetaLine(topAlbum)}
@@ -571,7 +660,7 @@ function TopAndTracks({
               className={`${styles.button} ${styles.primary}`}
               onClick={() => onAlbumClick(topAlbum)}
             >
-              Open album
+              {t('search.results.openAlbum', { defaultValue: 'Open album' })}
             </button>
           ) : (
             <button
@@ -580,7 +669,7 @@ function TopAndTracks({
               onClick={() => onAlbumClick(topAlbum)}
             >
               <DownloadIcon />
-              {verb}
+              {verbLabel}
             </button>
           )
         }
@@ -589,7 +678,7 @@ function TopAndTracks({
   } else if (topTrack) {
     card = (
       <TopCard
-        kind="Track"
+        kind={t('search.results.topKindTrack', { defaultValue: 'Track' })}
         name={topTrack.name ?? ''}
         sub={trackMetaLine(topTrack)}
         image={topTrack.image_url || undefined}
@@ -601,7 +690,7 @@ function TopAndTracks({
               onClick={() => onTrackPlay(topTrack)}
             >
               <PlayIcon />
-              Play
+              {t('search.common.play', { defaultValue: 'Play' })}
             </button>
             {cantRequest ? null : (
               <button
@@ -610,7 +699,7 @@ function TopAndTracks({
                 onClick={() => onTrackClick(topTrack)}
               >
                 <DownloadIcon />
-                {verb}
+                {verbLabel}
               </button>
             )}
           </>
@@ -620,7 +709,7 @@ function TopAndTracks({
   } else if (topPlaylist) {
     card = (
       <TopCard
-        kind="Playlist"
+        kind={t('search.results.playlistFallback', { defaultValue: 'Playlist' })}
         name={topPlaylist.name ?? ''}
         sub={playlistMetaLine(topPlaylist)}
         image={topPlaylist.image_url || undefined}
@@ -630,7 +719,7 @@ function TopAndTracks({
             className={`${styles.button} ${styles.primary}`}
             onClick={() => onPlaylistClick?.(topPlaylist)}
           >
-            Open playlist
+            {t('search.results.openPlaylist', { defaultValue: 'Open playlist' })}
           </button>
         }
       />
@@ -642,13 +731,17 @@ function TopAndTracks({
     <div className={styles.topGrid} data-solo={!card || !tracks.length ? true : undefined}>
       {card ? (
         <section className={styles.topCol} id="enh-top-result">
-          <SectionHead title="Top result" />
+          <SectionHead title={t('search.results.topResult', { defaultValue: 'Top result' })} />
           {card}
         </section>
       ) : null}
       {tracks.length ? (
         <section className={styles.topCol} id="enh-tracks-section">
-          <SectionHead title="Tracks" count={tracks.length} showAll={showAllTracks} />
+          <SectionHead
+            title={t('search.results.tracks', { defaultValue: 'Tracks' })}
+            count={tracks.length}
+            showAll={showAllTracks}
+          />
           <div className={styles.list}>{renderTracks()}</div>
         </section>
       ) : null}
@@ -658,8 +751,10 @@ function TopAndTracks({
 
 /** "9.8M fans", or nothing when the source sent no count */
 function optionalArtistLine(artist: SearchArtist): string | undefined {
-  const line = foundArtistLine(artist);
-  return line === 'Artist' ? undefined : line;
+  // Followers are the reason the line is hidden; ask the number, not the text
+  // the line reads, so the check survives a translated label.
+  if (!artist.followers) return undefined;
+  return foundArtistLine(artist);
 }
 
 function TopCard({

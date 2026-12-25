@@ -1,6 +1,8 @@
 import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { AudiobookItem, AudiobookRole } from '../-audiobooks.types';
 
 import { fetchFollowedAuthors, followAuthor, unfollowAuthor } from '../-audiobooks.api';
@@ -51,6 +53,7 @@ interface PersonHit {
  * click.
  */
 export function AudiobookPeopleRow({ results, roles, max = 6 }: AudiobookPeopleRowProps) {
+  const { t } = useTranslation();
   // Which authors are already watched. Fetched once for the whole row rather
   // than per tile: it is one list, and six tiles asking separately is five
   // requests for an answer we already have.
@@ -136,8 +139,14 @@ export function AudiobookPeopleRow({ results, roles, max = 6 }: AudiobookPeopleR
     <section className={styles.peopleSection}>
       <header className={styles.railHeader}>
         <div>
-          <h2 className={styles.railTitle}>People</h2>
-          <p className={styles.railSubtitle}>Open a full catalogue for anyone here</p>
+          <h2 className={styles.railTitle}>
+            {t('audiobooks.people.heading', { defaultValue: 'People' })}
+          </h2>
+          <p className={styles.railSubtitle}>
+            {t('audiobooks.people.subtitle', {
+              defaultValue: 'Open a full catalogue for anyone here',
+            })}
+          </p>
         </div>
       </header>
 
@@ -192,8 +201,13 @@ export function AudiobookPeopleRow({ results, roles, max = 6 }: AudiobookPeopleR
                     style={watched.has(person.name) ? undefined : { opacity: 0.4 }}
                     title={
                       watched.has(person.name)
-                        ? 'Remove from Watchlist'
-                        : 'Add to Watchlist — new releases are wishlisted automatically'
+                        ? t('audiobooks.people.removeFromWatchlist', {
+                            defaultValue: 'Remove from Watchlist',
+                          })
+                        : t('audiobooks.people.addToWatchlistTitle', {
+                            defaultValue:
+                              'Add to Watchlist — new releases are wishlisted automatically',
+                          })
                     }
                     onClick={badgeClickHandler(() => {
                       void toggleWatch(person.name, person.covers[0] ?? '');
@@ -204,8 +218,8 @@ export function AudiobookPeopleRow({ results, roles, max = 6 }: AudiobookPeopleR
                       {pending.has(person.name)
                         ? '...'
                         : watched.has(person.name)
-                          ? 'Watching'
-                          : 'Watch'}
+                          ? t('audiobooks.people.watching', { defaultValue: 'Watching' })
+                          : t('audiobooks.people.watch', { defaultValue: 'Watch' })}
                     </span>
                   </div>
                 </div>
@@ -213,12 +227,22 @@ export function AudiobookPeopleRow({ results, roles, max = 6 }: AudiobookPeopleR
 
               <span className={styles.personTileBody}>
                 <span className={styles.personTileRole}>
-                  {person.role === 'author' ? 'Author' : 'Narrator'}
+                  {person.role === 'author'
+                    ? t('audiobooks.common.author', { defaultValue: 'Author' })
+                    : t('audiobooks.common.narrator', { defaultValue: 'Narrator' })}
                 </span>
                 <span className={styles.personTileName}>{person.name}</span>
                 <span className={styles.personTileFacts}>
-                  {person.count} {person.count === 1 ? 'title' : 'titles'}
-                  {hours > 0 && ` · ${hours} hrs`}
+                  {t('audiobooks.people.titleCount', {
+                    count: person.count,
+                    defaultValue_one: '{{count}} title',
+                    defaultValue_other: '{{count}} titles',
+                  })}
+                  {hours > 0 &&
+                    ` · ${t('audiobooks.people.hoursShort', {
+                      count: hours,
+                      defaultValue: '{{count}} hrs',
+                    })}`}
                 </span>
               </span>
             </Link>

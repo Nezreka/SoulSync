@@ -117,6 +117,7 @@ def test_a_host_of_unknown_version_is_offered_the_update(tmp_path, monkeypatch):
     dest = tmp_path / "bin" / "windows-x86_64"
     dest.mkdir(parents=True)
     monkeypatch.setattr(host_install, "INSTALL_DIR", dest)
+    monkeypatch.setattr(host_install, "supported", lambda: True)
     monkeypatch.setattr("core.games.emu_host.resolve_emu_host_binary", lambda: dest / "soulsync-emu-host.exe")
     st = host_install.status()
     assert st["installed"] is True and st["installed_fingerprint"] is None
@@ -131,3 +132,17 @@ def test_no_host_is_not_outdated_but_missing(tmp_path, monkeypatch):
     monkeypatch.setattr("core.games.emu_host.resolve_emu_host_binary", lambda: None)
     st = host_install.status()
     assert st["installed"] is False and st["outdated"] is False
+
+
+def test_the_two_hosts_share_one_sound_helper():
+    """each is built from its own folder alone, so it's in both"""
+    from core.games import bridge_install
+
+    ours = (host_install.HOST_DIR / "src/opus_red.hpp").read_bytes().replace(b"\r\n", b"\n")
+    theirs = (bridge_install.BRIDGE_DIR / "src/opus_red.hpp").read_bytes().replace(b"\r\n", b"\n")
+    assert ours == theirs
+    assert "src/opus_red.hpp" in host_install.SOURCE_FILES and "src/opus_red.hpp" in bridge_install.SOURCE_FILES
+    # a source file that isn't counted would change the bridge and publish nothing
+    every = {f"src/{p.name}" for p in (bridge_install.BRIDGE_DIR / "src").iterdir()}
+    assert every <= set(bridge_install.SOURCE_FILES)
+    assert {"build-windows.ps1", "build-linux.sh", "Makefile"} <= set(bridge_install.SOURCE_FILES)

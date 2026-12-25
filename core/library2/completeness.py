@@ -16,6 +16,7 @@ import re
 
 import json
 import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -394,7 +395,7 @@ def _trim_excess_fileless_tracks(conn, album_id: int, expected: int,
 
 
 def _unique_untouched_title_match(conn, album_id: int, title: str,
-                                  touched_ids: set) -> Optional[int]:
+                                  touched_ids: set, *, any_guest: bool = False) -> Optional[int]:
     """A single not-yet-touched local track of this album with the same title.
 
     Returns its id only when the title unambiguously identifies ONE track to
@@ -414,11 +415,22 @@ def _unique_untouched_title_match(conn, album_id: int, title: str,
     placeholders (no legacy link, not monitored, no positive monitor rule, not
     wanted), the real row is the one to heal and the redundant placeholder(s)
     are removed.
+
+    ``any_guest``: the list has this song once, so "METALI!!" and "METALI!!
+    (feat. Tom Morello)" are one song in two spellings (#2960). An album whose
+    stored tracklists name both keeps both.
     """
     # punctuation-blind: "X - 2012 Remaster" and "X (2012 Remaster)" are one
     # title in two providers' spelling; a missed match inserted a second row
-    from core.library2.importer import release_title_key
-    norm = release_title_key(title)
+    from core.library2.importer import dedup_title_key, release_title_key
+    if any_guest:
+        from core.library2.guest_versions import stored_lists_name_both
+
+        def title_key(value):
+            return release_title_key(dedup_title_key(value))
+    else:
+        title_key = release_title_key
+    norm = title_key(title)
     if not norm:
         return None
     rows = [
@@ -439,8 +451,10 @@ def _unique_untouched_title_match(conn, album_id: int, title: str,
                  FROM lib2_tracks t WHERE t.album_id=?""",
             (album_id,),
         ).fetchall()
-        if release_title_key(r["title"]) == norm and r["id"] not in touched_ids
+        if title_key(r["title"]) == norm and r["id"] not in touched_ids
     ]
+    if any_guest and any(stored_lists_name_both(conn, album_id, title, r["title"]) for r in rows):
+        return None
     if len(rows) == 1:
         return rows[0]["id"]
     if len(rows) < 2:
@@ -481,14 +495,20 @@ def _from_a_known_release_id(
     return bool(known) and str(known) == str(provider_entity_id)
 
 
-def _another_song_at_slot(row: Any, title: str, duration: Any) -> bool:
+def _another_song_at_slot(row: Any, title: str, duration: Any, elsewhere: Any = ()) -> bool:
     """a file-backed row at an entry's position that is clearly another song:
     the titles name different songs and the lengths say so too. either alone
     is not enough here (a translated title, a provider's odd length), and a
-    row with no file is the tracklist's own placeholder."""
+    row with no file is the tracklist's own placeholder.
+
+    A list with no lengths (Discogs) can never say so. There the proof is the
+    list itself: ``elsewhere``, the title keys of its other entries, has the
+    row's own song at another position (#2960)."""
     from core.imports.reassign_album import durations_disagree, titles_conflict
-    return bool(row["has_file"]) and titles_conflict(row["title"], title) \
-        and durations_disagree(row["duration"], duration)
+    from core.library2.importer import dedup_title_key
+    if not row["has_file"] or not titles_conflict(row["title"], title):
+        return False
+    return durations_disagree(row["duration"], duration) or dedup_title_key(row["title"]) in elsewhere
 
 
 def _persist_tracklist_tracks(
@@ -558,13 +578,33 @@ def _persist_tracklist_tracks(
     # provider ids and artist credits (Chronixx landed on "Lean On"), the real
     # slot 5 had to insert a duplicate "Lean On", and "Blaze Up the Fire" never
     # became a missing row at all. Reserving up front removes the ordering.
+    from core.library2.importer import dedup_title_key
+    listed = Counter(dedup_title_key(str(entry.get("title") or "")) for entry in entries)
     reserved: Dict[int, int] = {}
+    # a title the list has twice (two bands' covers on one compilation): the
+    # row's id or its singer says which entry it is. the first entry used to
+    # take the album's one row, its number and singer with it
+    placed: set = set()
+    if any(count > 1 for key, count in listed.items() if key):
+        from core.library2.guest_versions import album_songs, entry_of
+        songs = album_songs(conn, album_id)
+        for row_id in sorted(songs, key=lambda i: (not songs[i].on_disk, i)):
+            if listed[dedup_title_key(songs[row_id].title)] > 1:
+                idx = entry_of(songs[row_id], entries)
+                if idx is not None:
+                    reserved.setdefault(idx, row_id)
+                    placed.add(row_id)
     for idx, entry in enumerate(entries):
         entry_title = str(entry.get("title") or "").strip()
-        if not entry_title:
+        if not entry_title or idx in reserved:
             continue
-        reservation = _unique_untouched_title_match(
-            conn, album_id, entry_title, set(reserved.values()))
+        reservation = None
+        if listed[dedup_title_key(entry_title)] == 1:
+            reservation = _unique_untouched_title_match(
+                conn, album_id, entry_title, placed | set(reserved.values()), any_guest=True)
+        if reservation is None:
+            reservation = _unique_untouched_title_match(
+                conn, album_id, entry_title, placed | set(reserved.values()))
         if reservation is not None:
             reserved[idx] = reservation
 
@@ -615,9 +655,11 @@ def _persist_tracklist_tracks(
                  FROM lib2_tracks
                WHERE album_id=? AND COALESCE(disc_number, 1)=? AND track_number=?
                  AND id NOT IN (SELECT value FROM json_each(?))""",
-            (album_id, disc, number, json.dumps(sorted(reserved.values()))),
+            (album_id, disc, number, json.dumps(sorted(placed | set(reserved.values())))),
         ).fetchone()
-        if existing is not None and _another_song_at_slot(existing, title, duration):
+        if existing is not None and _another_song_at_slot(
+                existing, title, duration,
+                {key for key in listed if key and key != dedup_title_key(title)}):
             # wolf39us: the file of "Lost Stars" carried number 1 from a single
             # and claimed the slot of "Maps": the song kept its own title and
             # Maps never became a row. A file whose title AND length are
@@ -697,6 +739,10 @@ def _persist_tracklist_tracks(
             credit_source=_entry_credit_source(entry),
             may_create_artists=_credits_may_mint_artists(al),
         )
+    if placed:
+        # the empty row a wrong fetch once made at the place the file has now
+        from core.library2.dedup_repair import fold_leftover_rows
+        fold_leftover_rows(conn, [album_id])
     changed = created + _trim_excess_fileless_tracks(
         conn, album_id, expected, protect_ids=touched_ids
     )
@@ -896,11 +942,26 @@ def resolve_tracklist(config_manager, conn, album_id: int, *,
                                     if result.provider == pinned_source
                                     and str(result.provider_entity_id) == pinned_id), None)
     else:
+        # an id may have come from a title search, as somebody else's release
+        # of this name (#2974): its songs would become the album's
+        from core.library2.hand_back import OTHER, hand_back_album, whose_list
+        strangers = []
+
+        def whose(result):
+            said = whose_list(conn, album_id, result.provider, result.track_payloads())
+            if said == OTHER and result.provider in source_ids:
+                strangers.append(result.provider)
+            return said
+
         provider_result = provider_result or fetch_album_tracklist(
             al["title"], artist_name, source_album_ids=source_ids,
             release_date=reference["release_date"],
-            expected_track_count=reference["track_count"],
+            expected_track_count=reference["track_count"], whose=whose,
         )
+        if strangers:
+            logger.info("Album %s was matched to somebody else's release on %s", album_id, ", ".join(strangers))
+            hand_back_album(conn, album_id, strangers)
+            conn.commit()
     if provider_result:
         tracks = provider_result.track_payloads()
         try:

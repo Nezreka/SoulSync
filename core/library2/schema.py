@@ -481,6 +481,8 @@ _ADDED_COLUMNS = (
     # one vocabulary (core/library2/genre_source.py). NULL: from before
     ("lib2_artists", "genres_source", "ALTER TABLE lib2_artists ADD COLUMN genres_source TEXT"),
     ("lib2_albums", "genres_source", "ALTER TABLE lib2_albums ADD COLUMN genres_source TEXT"),
+    # which provider wrote the release date and year (#2951, album_facts)
+    ("lib2_albums", "date_source", "ALTER TABLE lib2_albums ADD COLUMN date_source TEXT"),
     # The media-server link. lib2 had no way to say "this row is the server's
     # <id>", which is the only handle a play-count sync or an incremental scan
     # has — see §50.4.4.25. Both halves are needed: the id is only unique
@@ -623,6 +625,9 @@ _ADDED_COLUMNS = (
     # romaji name with distinct Deezer/Spotify catalog entries).
     ("lib2_artists", "canonical_artist_id",
      "ALTER TABLE lib2_artists ADD COLUMN canonical_artist_id INTEGER"),
+    # #2948: the alias's music, now and later, is its main artist's
+    ("lib2_artists", "files_under_main",
+     "ALTER TABLE lib2_artists ADD COLUMN files_under_main INTEGER NOT NULL DEFAULT 0"),
     # §48: rich-metadata-edit parity — style/mood exist on the legacy albums/
     # tracks tables (and already on lib2_artists) but had no lib2 destination
     # column, so neither the importer nor the metadata-override store could
@@ -1760,11 +1765,23 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
     logger.debug("Library schema ensured")
 
 
-def repair_object_labels(cursor: Any) -> int:
-    """labels stored as a provider's object, qobuz's ``{'name': ..., 'id': ...}``
-    written as text: back to the name. scoped by the broken shape, so a healthy
-    library finds nothing"""
+def object_text_name(raw: Any) -> Any:
+    """qobuz's ``{'name': ..., 'id': ...}`` stored as text: the name in it, or
+    None. anything else comes back as it is"""
     import ast
+    if not (isinstance(raw, str) and raw.startswith("{'name':")):
+        return raw
+    try:
+        parsed = ast.literal_eval(raw)
+    except (ValueError, SyntaxError):
+        return raw
+    name = parsed.get("name") if isinstance(parsed, dict) else None
+    return (name.strip() if isinstance(name, str) else "") or None
+
+
+def repair_object_labels(cursor: Any) -> int:
+    """labels stored as a provider's object: back to the name. scoped by the
+    broken shape, so a healthy library finds nothing"""
     fixed = 0
     for table in ("lib2_albums", "lib2_artists"):
         try:
@@ -1773,14 +1790,10 @@ def repair_object_labels(cursor: Any) -> int:
         except Exception:  # noqa: BLE001 - a table from before the column
             continue
         for row in rows:
-            row_id, raw = row[0], row[1]
-            try:
-                parsed = ast.literal_eval(raw)
-            except (ValueError, SyntaxError):
+            row_id, name = row[0], object_text_name(row[1])
+            if name == row[1]:
                 continue
-            name = parsed.get("name") if isinstance(parsed, dict) else None
-            name = name.strip() if isinstance(name, str) else ""
-            cursor.execute(f"UPDATE {table} SET label = ? WHERE id = ?", (name or None, row_id))  # noqa: S608
+            cursor.execute(f"UPDATE {table} SET label = ? WHERE id = ?", (name, row_id))  # noqa: S608
             fixed += 1
     return fixed
 
@@ -1953,6 +1966,33 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
             logger.error("Artist id name check failed (will retry next start): %s", e)
 
     if not _stopped():
+        # #2974: the MusicBrainz search gave artists the id of somebody else
+        # ("Lucky White" the one of Barry White), and an old split made two
+        # artists of "Tyler, The Creator". albums and songs were matched by
+        # their title, one in three to another artist's. once, from what is
+        # stored, no network, and in this order: whose a release is depends on
+        # who the artist is. an album can end up at another artist: the
+        # release repair looks at those again. v2: the first ones passed over
+        # every row somebody else wrote beside, 161 artists on one library
+        from core.library2 import artist_identity_repair as identity_repair, match_repair
+        for name, repair in (("musicbrainz_strangers_v2", identity_repair.take_strangers_off),
+                             ("cut_acts_together_v2", identity_repair.put_acts_together),
+                             ("strangers_releases_v2", match_repair.hand_back_releases),
+                             ("isrcs_from_files_v2", match_repair.take_isrcs_from_files)):
+            try:
+                if _stopped() or _done_once(cursor, name):
+                    continue
+                from core.library2.bootstrap import read_releases_again
+                healed = repair(connection, should_stop=_stopped, commit=_commit)
+                read_releases_again(connection, healed.pop("albums"))
+                stats[name.rsplit("_", 1)[0]] = healed
+                if not healed["stopped"]:
+                    _mark_done(cursor, name)
+                _commit()
+            except Exception as e:  # noqa: BLE001
+                logger.error("Identity repair %s failed (will retry next start): %s", name, e)
+
+    if not _stopped():
         # A provider's 0 ("no BPM", "no length") was stored as a value: the
         # retag wrote BPM 0 into files, and a length of 0 switched off the
         # import's duration check while COALESCE kept it over real lengths.
@@ -2038,13 +2078,14 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
 
     if not _stopped():
         # the legacy plex updater's "-updatedAt<date>" marker was imported as
-        # the biography of every artist it touched (core/library2/summary_markers.py)
+        # the biography of every artist it touched, and genius' and qobuz' as
+        # the object they came in (core/library2/summary_markers.py)
         try:
             from core.library2.summary_markers import repair_artist_summaries
             fixed = repair_artist_summaries(cursor)
             stats["artist_summary_markers"] = fixed
             if fixed["cleared"] or fixed["cleaned"]:
-                logger.info("Removed SoulSync's update markers from %d artist biographies",
+                logger.info("Cleaned what isn't a biography out of %d artist biographies",
                             fixed["cleared"] + fixed["cleaned"])
             _commit()
         except Exception as e:  # noqa: BLE001

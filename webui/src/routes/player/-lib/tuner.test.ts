@@ -84,6 +84,28 @@ describe('tuner', () => {
       ).not.toBeNull();
     });
 
+    it('a program paused partway plays on, and the next one catches up', () => {
+      const held = { itemKey: 'movie:paused-one', status: 'playing' as const, offClock: false };
+      expect(retuneIfDrifted(ch, { ...held, heldKey: 'movie:paused-one' }, now)).toBeNull();
+      // it failed: back on the clock
+      expect(
+        retuneIfDrifted(ch, { ...held, status: 'error', heldKey: 'movie:paused-one' }, now),
+      ).not.toBeNull();
+      // the queue moved on to the next program: that one joins the clock
+      expect(
+        retuneIfDrifted(
+          ch,
+          {
+            itemKey: 'movie:next-one',
+            status: 'playing',
+            offClock: false,
+            heldKey: 'movie:paused-one',
+          },
+          now,
+        )?.program.key,
+      ).toBe(airing);
+    });
+
     it('a channel with nothing on stays put', () => {
       expect(
         retuneIfDrifted(

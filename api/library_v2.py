@@ -1830,7 +1830,13 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @device_playback
     def lib2_shuffle_songs():
         """songs from all over the library in a random order: "shuffle my
-        library" (the app's home screen widget). ?count= up to 500"""
+        library" (the app's home screen widget). ?count= up to 500; ?seed=
+        gives the same songs each time (the guide's music channel for a day).
+
+        ?after= shuffles without an end (core/library2/song_shuffle.py): 0
+        starts, the answer's ``next`` with its ``seed`` goes on, and no song
+        comes twice until ``next`` is null. it takes the songs list's
+        ?search= ?letter= ?dupes= ?quality=, and ?artist= for one artist"""
         from core.library2 import queries as Q
         try:
             count = int(request.args.get("count", 150))
@@ -1838,12 +1844,37 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("count must be an integer")
         if not 1 <= count <= 500:
             return _fail("count must be between 1 and 500")
+        if "after" in request.args:
+            return _endless_shuffle(count)
         with closing(_conn()) as conn:
             from core.player.playlists import playable_shuffle
             from core.player.sources.music import _scope, hides_explicit
-            songs = Q.song_rows(conn, playable_shuffle(conn, count, scope=_scope(), hide_explicit=hides_explicit()))
+            songs = Q.song_rows(conn, playable_shuffle(
+                conn, count, scope=_scope(), hide_explicit=hides_explicit(),
+                seed=request.args.get("seed", "")[:80]))
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs})
+
+    def _endless_shuffle(count: int):
+        import secrets
+        from core.library2.queries import song_rows
+        from core.library2.song_shuffle import next_songs
+        from core.player.playlists import playable_ids
+        from core.player.sources.music import _scope, hides_explicit
+        seed = request.args.get("seed", "")[:80] or secrets.token_hex(8)
+        quality = request.args.get("quality", "")
+        with closing(_conn()) as conn:
+            scope, hide = _scope(), hides_explicit()
+            ids, go_on = next_songs(
+                conn, seed=seed, after=request.args.get("after", ""), count=count,
+                allow=lambda ids: playable_ids(conn, ids, scope=scope, hide_explicit=hide),
+                search=request.args.get("search", ""), letter=request.args.get("letter", "all"),
+                dupes=request.args.get("dupes") == "1",
+                quality=quality if quality in ("lossless", "upgradable") else "",
+                artist_id=request.args.get("artist", type=int), profile_id=_intent_profile())
+            songs = song_rows(conn, ids)
+        _song_payload(songs)
+        return jsonify({"success": True, "songs": songs, "seed": seed, "next": go_on})
 
     @_route("/api/library/v2/recent-albums")
     @device_playback
@@ -1878,13 +1909,17 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             except (TypeError, ValueError):
                 return default
 
+        from core.profile_visibility import current_rules
+
         q = (request.args.get("q") or "").strip()[:200]
+        want = {"artists": _n("artists", 12), "albums": _n("albums", 12), "songs": _n("songs", 20)}
+        # a profile that hides explicit music has rows taken out below: read
+        # past them, or the clean ones behind them never show
+        spare = 3 if current_rules().is_music_restricted else 1
         with closing(_conn()) as conn:
-            result = quick_search(conn, q, artists=_n("artists", 12), albums=_n("albums", 12),
-                                  songs=_n("songs", 20))
-            result["artists"] = _hidden_out(conn, result["artists"], "artist")
-            result["songs"] = _hidden_out(conn, result["songs"], "song")
-            result["albums"] = _hidden_out(conn, result["albums"], "album")
+            result = quick_search(conn, q, **{k: n * spare for k, n in want.items()})
+            for key, kind in (("artists", "artist"), ("songs", "song"), ("albums", "album")):
+                result[key] = _hidden_out(conn, result[key], kind)[:want[key]]
         for a in result["artists"]:
             _apply_artwork_urls(a, "artist")
         for a in result["albums"]:
@@ -1916,6 +1951,22 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             if "total" in result:
                 result["total"] = len(filtered)
         return jsonify({"success": True, **result})
+
+    @_route("/api/library/v2/playlists-holding", methods=["POST"])
+    def lib2_playlists_holding():
+        """The playlists with these songs in them, asked before they're deleted:
+        {track_ids|album_ids|artist_ids: [...]}. Admins only, like the delete."""
+        from core.playlists.holding import holding
+        body = request.get_json(silent=True) or {}
+        ids = {}
+        for key in ("track_ids", "album_ids", "artist_ids"):
+            raw = body.get(key) or []
+            if not isinstance(raw, list) or not all(isinstance(v, int) and not isinstance(v, bool) for v in raw):
+                return _fail(f"{key} must be a list of integers")
+            ids[key] = raw
+        if not any(ids.values()):
+            return _fail("Name some track_ids, album_ids or artist_ids")
+        return jsonify({"success": True, **holding(get_database(), _profile(), **ids)})
 
     @_route("/api/library/v2/songs/bulk-delete", methods=["POST"])
     def lib2_bulk_delete_songs():
@@ -2022,7 +2073,6 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         artists_removed = 0
         folders_removed = 0
         if delete_files and cleanup_empty:
-            _AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".aiff", ".alac", ".wma", ".wv", ".ape"}
             _SIDECAR_EXTS = {".lrc", ".txt", ".nfo", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".cue", ".log", ".m3u", ".m3u8"}
             roots = {os.path.normcase(os.path.abspath(transfer))}
             try:
@@ -2033,7 +2083,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             except Exception as exc:  # noqa: BLE001
                 logger.debug("could not read configured_roots for cleanup: %s", exc)
 
-            # remove sidecars in folders that no longer hold any audio files, then prune empty folders up to library roots
+            # remove the sidecars of a folder that holds nothing else any more, then prune empty folders up to
+            # library roots. anything we don't know may be a song in a format no list has, so it keeps them all
             for folder in sorted(touched_dirs, key=len, reverse=True):
                 if not folder or not os.path.isdir(folder):
                     continue
@@ -2044,18 +2095,17 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     entries = os.listdir(folder)
                 except OSError:
                     continue
-                has_audio = any(
-                    os.path.splitext(name)[1].lower() in _AUDIO_EXTS
-                    or os.path.isdir(os.path.join(folder, name))
+                only_sidecars = all(
+                    os.path.splitext(name)[1].lower() in _SIDECAR_EXTS
+                    and not os.path.isdir(os.path.join(folder, name))
                     for name in entries
                 )
-                if not has_audio:
+                if only_sidecars:
                     for name in entries:
-                        if os.path.splitext(name)[1].lower() in _SIDECAR_EXTS:
-                            try:
-                                os.remove(os.path.join(folder, name))
-                            except OSError:
-                                pass
+                        try:
+                            os.remove(os.path.join(folder, name))
+                        except OSError:
+                            pass
                 cur_dir = folder
                 while cur_dir and os.path.isdir(cur_dir):
                     if os.path.normcase(os.path.abspath(cur_dir)) in roots:
@@ -2498,7 +2548,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if not titles or not artist_name:
             return jsonify({"success": True, "statuses": {}})
         from core.library2.autolink import find_or_create_artist
-        from core.library2.importer import dedup_title_key
+        from core.library2.importer import dedup_title_key, normalize_name
         with closing(_conn()) as conn:
             artist_id = find_or_create_artist(
                 conn, artist_name, spotify_id=provider_id or None,
@@ -2533,13 +2583,20 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 # same recording — the question is "is this wanted", not
                 # "which row id happens to sort first".
                 by_key: Dict[str, Any] = {}
+                by_title: Dict[str, Any] = {}
                 for row in rows:
+                    # "Song" and "Song (feat. X)" can both be tracks (#2949):
+                    # the title as written answers before the shared key
+                    as_written = normalize_name(row["title"] or "")
+                    current = by_title.get(as_written)
+                    if current is None or (row["monitored"] and not current["monitored"]):
+                        by_title[as_written] = row
                     key = dedup_title_key(row["title"] or "")
                     current = by_key.get(key)
                     if current is None or (row["monitored"] and not current["monitored"]):
                         by_key[key] = row
                 for title in titles:
-                    match = by_key.get(dedup_title_key(title))
+                    match = by_title.get(normalize_name(title)) or by_key.get(dedup_title_key(title))
                     if match is not None:
                         statuses[title] = {"track_id": int(match["id"]),
                                            "monitored": bool(match["monitored"])}
@@ -2742,7 +2799,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 return _fail("Artist not found", 404)
             group = resolve_alias_group(conn, artist_id)
             rows = conn.execute(
-                f"SELECT id, name, image_url FROM lib2_artists "
+                f"SELECT id, name, image_url, files_under_main FROM lib2_artists "
                 f"WHERE id IN ({','.join('?' for _ in group)})",
                 tuple(group),
             ).fetchall()
@@ -2750,6 +2807,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         members = [by_id[i] for i in group if i in by_id]
         for m in members:
             _apply_artwork_urls(m, "artist")
+            m["music_moved"] = bool(m.pop("files_under_main", 0))
         return jsonify({
             "success": True,
             "canonical_artist_id": group[0],
@@ -2761,35 +2819,60 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         """§40: mark ``artist_id`` as an alias of another artist row — the same
         real artist under a different, unlinked provider identity. Body
         ``{"alias_of": <artist_id>}``. Both rows keep their own albums/tracks
-        (soft link); see docs/library-v2.md §24."""
+        (soft link); see docs/library-v2.md §24.
+
+        ``"move_music": true`` (#2948): the alias's albums go to that artist,
+        and so does everything that comes in under its name from now on. No
+        file is touched: ``moved_albums`` says how many a Retag and an
+        Organize of the artist would bring in line. Unlinking undoes it."""
         body = request.get_json(silent=True) or {}
         try:
             alias_of = int(body.get("alias_of"))
         except (TypeError, ValueError):
             return _fail("alias_of must be an integer artist id")
+        from core.library2.alias_filing import file_under_main
         from core.library2.artist_aliases import AliasLinkError, link_artist_alias
+        from core.library2.artist_merges import forget_apart
+        moved = None
         with closing(_conn()) as conn:
             try:
                 link_artist_alias(conn, artist_id, alias_of)
+                forget_apart(conn, artist_id, alias_of)
+                if body.get("move_music") is True:
+                    moved = file_under_main(conn, artist_id)["albums"]
             except AliasLinkError as exc:
+                conn.rollback()
                 return _fail(str(exc), exc.status)
             conn.commit()
+        if moved is not None:
+            from core.imports.library_names import clear_cache
+            clear_cache()  # the next import already asks the new way
         return jsonify({
             "success": True,
             "artist_id": artist_id,
             "canonical_artist_id": alias_of,
+            "moved_albums": moved,
         })
 
     @_route("/api/library/v2/artists/<int:artist_id>/link-alias", methods=["DELETE"])
     def lib2_unlink_artist_alias(artist_id):
-        """§40: detach ``artist_id`` from its canonical artist, if any."""
+        """§40: detach ``artist_id`` from its canonical artist, if any. Music
+        that was moved for it (#2948) comes back to it. The pair stays apart:
+        a check at the next start made the same link again (#2974)."""
         from core.library2.artist_aliases import AliasLinkError, unlink_artist_alias
+        from core.library2.artist_merges import keep_apart
         with closing(_conn()) as conn:
+            main = conn.execute("SELECT canonical_artist_id FROM lib2_artists WHERE id=?",
+                                (artist_id,)).fetchone()
             try:
                 unlink_artist_alias(conn, artist_id)
             except AliasLinkError as exc:
                 return _fail(str(exc), exc.status)
+            if main and main[0] is not None:
+                keep_apart(conn, artist_id, main[0], "unlinked by hand")
             conn.commit()
+        from core.imports.library_names import clear_cache
+        clear_cache()
         return jsonify({"success": True, "artist_id": artist_id})
 
     _tracklist_resolves: set = set()
@@ -2934,6 +3017,31 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             data["tracklist_sync"] = {**sync, "status": "pending"}
         _apply_artwork_urls(data, "album")
         return jsonify({"success": True, "album": data})
+
+    @_route("/api/library/v2/albums/<int:album_id>/credits")
+    def lib2_album_credits(album_id):
+        """Who made this album, from MusicBrainz: asked by the album page after
+        it has drawn, and kept for weeks (core/metadata/connections.py).
+        ``success`` is false when MusicBrainz didn't answer."""
+        from core.metadata.connections import add_library_ids, album_credits
+        from core.musicbrainz_service import get_musicbrainz_service
+        with closing(_conn()) as conn:
+            row = conn.execute(
+                """SELECT a.musicbrainz_id, a.musicbrainz_release_group_id,
+                          COALESCE(NULLIF(a.expected_track_count, 0),
+                                   (SELECT COUNT(*) FROM lib2_tracks t WHERE t.album_id=a.id)) AS tracks
+                     FROM lib2_albums a WHERE a.id=?""", (album_id,)).fetchone()
+        if row is None:
+            return _fail("Album not found", 404)
+        # the connection is closed: MusicBrainz can take its time
+        found = album_credits(
+            get_musicbrainz_service(), release_id=row["musicbrainz_id"],
+            release_group_id=row["musicbrainz_release_group_id"], track_count=int(row["tracks"] or 0))
+        if found is None:
+            return jsonify({"success": False, "error": "MusicBrainz didn't answer", "release": None, "groups": []})
+        with closing(_conn()) as conn:
+            add_library_ids(conn, [p for group in found["groups"] for p in group["people"]])
+        return jsonify({"success": True, **found})
 
     @_route("/api/library/v2/tracks/<int:track_id>")
     def lib2_get_track(track_id):
@@ -3418,7 +3526,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @_route("/api/library/v2/albums/<int:album_id>/versions")
     def lib2_album_versions(album_id):
         """#2145: the album's other versions (musicbrainz release group + the
-        primary source's same-title releases). ``?q=`` searches this artist."""
+        primary source's same-title releases). ``?q=`` searches: this artist's
+        releases first, then everybody else's (#2978)."""
         from core.library2 import album_versions
         query = request.args.get("q")
         if query is not None:
@@ -3442,7 +3551,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_album_version_apply(album_id):
         """Point the album at the picked version: the manual album match (#758).
         #2178: ``version`` (the picked row) puts its title, type and date on
-        the album; ``merge_album_id`` merges an album that is the same edition."""
+        the album; ``merge_album_id`` merges an album that is the same edition.
+        #2978: a release that isn't the album's artist's files the album under
+        its own (``filed_under``)."""
         from core.library2.album_versions import apply_version
         body = request.get_json(silent=True) or {}
         version = body.get("version") if isinstance(body.get("version"), dict) else None
@@ -3526,10 +3637,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             db = get_database()
             try:
                 def _progress(current, total):
-                    _job_registry.update(job_id, current=current, total=total)
+                    _job_registry.update(job_id, current=current, total=total, waiting=None)
                 with locks.user_action(), locks.doing("Edition retag"):
-                    result = edition_retag.apply(db, album_id, release_token_=release_token,
-                                                 tokens=tokens, progress=_progress)
+                    result = edition_retag.apply(
+                        db, album_id, release_token_=release_token, tokens=tokens, progress=_progress,
+                        say=lambda words: _job_registry.update(job_id, waiting=words))
                 if sync_to_server and result.get("track_ids"):
                     from core.library2.server_tag_sync import sync_tracks_to_server
                     result["server_sync"] = sync_tracks_to_server(db, result["track_ids"])
@@ -4124,8 +4236,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     def _run():
                         db = get_database()
                         try:
-                            def _progress(_stage, current, total):
-                                _job_registry.update(job_id, current=current, total=total)
+                            def _progress(stage, current, total):
+                                _job_registry.update(job_id, current=current, total=total,
+                                                     waiting=None if stage == "retag" else stage)
                             # the cover only: without options this took the
                             # Write Tags path and rewrote every text tag of
                             # every track for a cover pick
@@ -7451,8 +7564,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         def _run():
             db = get_database()
             try:
-                def _progress(_stage, current, total):
-                    _job_registry.update(job_id, current=current, total=total)
+                def _progress(stage, current, total):
+                    _job_registry.update(job_id, current=current, total=total,
+                                         waiting=None if stage == "retag" else stage)
                 stats = retag.write_tags(db, track_ids,
                                          embed_cover=embed_cover,
                                          overwrite_manual=overwrite_manual,
@@ -8062,12 +8176,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             **_import_state,
             "artwork_cache": _artwork_cache_snapshot(),
             "bootstrap": bootstrap_state,
-            "preparation": _preparation_snapshot(),
         })
-
-    def _preparation_snapshot():
-        from core.library2.post_import import preparation_state
-        return preparation_state()
 
     logger.info("Library routes registered (/api/library/v2/*)")
 

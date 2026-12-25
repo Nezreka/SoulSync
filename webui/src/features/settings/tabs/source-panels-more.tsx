@@ -148,8 +148,12 @@ interface Indexer {
   protocol?: string;
   privacy?: string;
   enable?: boolean;
+  /** Prowlarr's priority, 1 to 50: 1 is searched and preferred first (#2858) */
+  priority?: number;
   /** unix seconds: it turned down a grab with a 429 and rests until then */
   resting_until?: number | null;
+  /** which indexer manager lists it (#2860) */
+  source?: 'prowlarr' | 'jackett';
 }
 
 /** "14:05", or "tomorrow 09:30" past midnight */
@@ -175,6 +179,10 @@ export function ProwlarrPanel({
   const p = (settings.prowlarr || {}) as Record<string, unknown>;
   const set = (key: string, value: unknown) => store.set('prowlarr', key, value);
   const test = useConnectionTest('prowlarr');
+  const jackettTest = useConnectionTest('jackett');
+  const j = (settings.jackett || {}) as Record<string, unknown>;
+  const setJackett = (key: string, value: unknown) => store.set('jackett', key, value);
+  const jackettKey = str(j.api_key);
   const sheetDot = useModelDot(model, 'prowlarr');
   const routing = useDownloadRouting(routingStore);
   const key = str(p.api_key);
@@ -229,6 +237,47 @@ export function ProwlarrPanel({
     }
   }
 
+  /** set one indexer's priority in Prowlarr, then show the list in its new order */
+  async function savePriority(
+    id: number,
+    raw: string,
+    was: number | undefined,
+    source: Indexer['source'],
+  ) {
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value === (was ?? 25)) return;
+    if (value < 1 || value > 50) {
+      toast('Priority is a number from 1 to 50', 'error');
+      return;
+    }
+    try {
+      const data = await json(`/api/prowlarr/indexers/${id}/priority`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ priority: value }),
+      });
+      if (!data.success) {
+        toast(
+          text(data.error) ||
+            (source === 'jackett' ? "Couldn't save the priority" : 'Prowlarr refused the change'),
+          'error',
+        );
+        return;
+      }
+      setList((cur) =>
+        cur?.state === 'rows'
+          ? {
+              state: 'rows',
+              rows: cur.rows.map((r) => (Number(r.id) === id ? { ...r, priority: value } : r)),
+            }
+          : cur,
+      );
+      toast(source === 'jackett' ? 'Priority saved' : 'Priority saved in Prowlarr', 'success');
+    } catch (error) {
+      toast(`Couldn't save: ${error instanceof Error ? error.message : String(error)}`, 'error');
+    }
+  }
+
   // Sync shared store's indexers if already loaded elsewhere
   const effectiveRows =
     list?.state === 'rows'
@@ -257,9 +306,17 @@ export function ProwlarrPanel({
   } else if (list?.state === 'error') {
     indexers = <StatusWords tone="bad">{list.text}</StatusWords>;
   } else if (list?.state === 'empty') {
-    indexers = <FieldNote>No indexers in Prowlarr yet. Add some there, under Indexers.</FieldNote>;
+    indexers = (
+      <FieldNote>No indexers in Prowlarr or Jackett yet. Add some there, under Indexers.</FieldNote>
+    );
   } else if (effectiveRows && effectiveRows.length) {
-    indexers = effectiveRows.map((idx, i) => {
+    // Prowlarr's order (#2858): priority 1 first, then the name
+    const ordered = [...effectiveRows].sort(
+      (a, b) =>
+        (a.priority ?? 25) - (b.priority ?? 25) ||
+        text(a.name).localeCompare(text(b.name), undefined, { sensitivity: 'base' }),
+    );
+    indexers = ordered.map((idx, i) => {
       const numId = Number(idx.id);
       const allowed = !restricted || globalSet.has(numId);
       const usedBy = Number.isFinite(numId) ? librariesUsingIndexer(numId, routing.libraries) : [];
@@ -278,6 +335,39 @@ export function ProwlarrPanel({
           <span className={itemClass.main}>{text(idx.name)}</span>
           {idx.privacy ? <span className={itemClass.dim}>{idx.privacy}</span> : null}
           <span className={itemClass.dim}>{idx.protocol === 'usenet' ? 'Usenet' : 'Torrent'}</span>
+          {idx.source === 'jackett' ? (
+            <span className={itemClass.dim} data-indexer-source="jackett">
+              Jackett
+            </span>
+          ) : null}
+          {list?.state === 'rows' && Number.isFinite(numId) && numId > 0 ? (
+            <label
+              className={itemClass.dim}
+              data-indexer-priority=""
+              title={
+                idx.source === 'jackett'
+                  ? 'Priority: 1 is searched first, and wins a tie between two equal releases. Jackett has no priority of its own, so SoulSync keeps it.'
+                  : "Prowlarr's priority: 1 is searched first, and wins a tie between two equal releases. Saved in Prowlarr."
+              }
+            >
+              Priority{' '}
+              <input
+                key={`${numId}-${idx.priority ?? 25}`}
+                type="number"
+                min={1}
+                max={50}
+                defaultValue={idx.priority ?? 25}
+                aria-label={`Priority of ${text(idx.name) || `Indexer ${numId}`}`}
+                style={{ width: '4.5em' }}
+                onBlur={(event) =>
+                  void savePriority(numId, event.currentTarget.value, idx.priority, idx.source)
+                }
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') event.currentTarget.blur();
+                }}
+              />
+            </label>
+          ) : null}
           {inline && usedBy.length > 0 ? (
             <span className={itemClass.cells}>
               {usedBy.map((lib) => (
@@ -300,7 +390,7 @@ export function ProwlarrPanel({
   } else {
     indexers = (
       <FieldNote>
-        Test and load indexers to see the indexers SoulSync can search through Prowlarr.
+        Test and load indexers to see the indexers SoulSync can search through Prowlarr and Jackett.
       </FieldNote>
     );
   }
@@ -354,6 +444,51 @@ export function ProwlarrPanel({
           onChange={(event) => store.set('flaresolverr', 'url', event.target.value)}
         />
       </SheetField>
+    </>
+  );
+
+  // #2860: Jackett beside Prowlarr. Its torrent indexers join the list below
+  // and every torrent search, music, video, audiobooks and games
+  const jackettFields = (
+    <>
+      <SheetField
+        label="Jackett URL"
+        htmlFor="jackett-url"
+        help="The full address of your Jackett, for example http://192.168.1.100:9117. Use it instead of Prowlarr, or as well."
+        more="Jackett's torrent indexers are searched next to Prowlarr's, with the same pacing and the same indexer picks below. Jackett has no usenet, so usenet stays Prowlarr's."
+      >
+        <TextField
+          full
+          id="jackett-url"
+          placeholder="http://localhost:9117"
+          value={str(j.url)}
+          onChange={(event) => setJackett('url', event.target.value)}
+        />
+      </SheetField>
+      <SheetField
+        label="Jackett API key"
+        htmlFor="jackett-api-key"
+        help={secretNote(jackettKey, 'At the top of the Jackett page, API Key.')}
+      >
+        <SecretField
+          id="jackett-api-key"
+          placeholder="Your Jackett API key"
+          value={jackettKey}
+          onChange={(value) => setJackett('api_key', value)}
+        />
+      </SheetField>
+      <ActionRow label="Connection" help="Tests Jackett, then lists its indexers below.">
+        <StatusWords id="jackett-connection-status" tone={jackettTest.status.tone} live>
+          {jackettTest.status.text}
+        </StatusWords>
+        <Btn
+          id="jackett-test-btn"
+          small
+          onClick={() => void jackettTest.run(() => void loadIndexers())}
+        >
+          Test and load Jackett indexers
+        </Btn>
+      </ActionRow>
     </>
   );
 
@@ -470,6 +605,12 @@ export function ProwlarrPanel({
             {connectionFields}
           </Card>
           <Card
+            title="Jackett connection"
+            hint="Optional: torrent indexers from Jackett, searched alongside Prowlarr's"
+          >
+            {jackettFields}
+          </Card>
+          <Card
             title="Available indexers"
             hint="Pick indexers by name to restrict globally, and see which libraries target each one"
           >
@@ -497,6 +638,8 @@ export function ProwlarrPanel({
         <>
           <SheetGroup title="Connection" />
           {connectionFields}
+          <SheetGroup title="Jackett" />
+          {jackettFields}
           <SheetGroup title="Indexers" />
           {indexersBlock}
           <SheetGroup title="Searching" />
@@ -1107,6 +1250,8 @@ interface YtdlpState {
   installedWarn: boolean;
   latest: string;
   latestWarn: boolean;
+  /** a newer build the daily check got ready for the next start */
+  staged: string;
   badge: { hidden: boolean; title: string };
 }
 
@@ -1115,6 +1260,7 @@ const YTDLP_LOADING: YtdlpState = {
   installedWarn: false,
   latest: 'Loading...',
   latestWarn: false,
+  staged: '',
   badge: { hidden: true, title: '' },
 };
 
@@ -1145,19 +1291,17 @@ export function YoutubePanel({
   const [paste, setPaste] = useState('');
 
   // ── yt-dlp ──
-  const [channel, setChannel] = useState('nightly');
+  const channel = str(y.ytdlp_channel, 'nightly');
   const [ytdlp, setYtdlp] = useState<YtdlpState>(YTDLP_LOADING);
   const [updating, setUpdating] = useState(false);
   const [update, setUpdate] = useState<{ text: string; tone: Tone } | null>(null);
   const [detail, setDetail] = useState('');
   const loads = useSyncExternalStore(store.subscribe, () => store.getState().loads);
 
-  async function loadYtdlp(chosen = channel) {
+  async function loadYtdlp() {
     setYtdlp((s) => ({ ...s, installed: 'Loading...', latest: 'Loading...' }));
     try {
-      const data = await json(
-        '/api/ytdlp/status?channel=' + encodeURIComponent(chosen || 'nightly'),
-      );
+      const data = await json('/api/ytdlp/status?channel=' + encodeURIComponent(channel));
       // after an update the running yt-dlp and the one on disk differ until a
       // restart: say both, or a good update reads as "still behind"
       const pending = !!data.restart_pending;
@@ -1171,13 +1315,16 @@ export function YoutubePanel({
           text(data.latest) ||
           (data.lookup_error ? "Couldn't check: no connection to PyPI" : 'Unknown'),
         latestWarn: !!data.behind,
+        staged: text(data.staged),
         badge: {
           hidden: !(data.behind || pending),
           title: pending
             ? 'yt-dlp is updated on disk. Restart SoulSync to use it'
-            : data.behind
-              ? 'A newer yt-dlp is available'
-              : '',
+            : data.staged
+              ? 'A newer yt-dlp is ready. Restart SoulSync to use it'
+              : data.behind
+                ? 'A newer yt-dlp is available'
+                : '',
         },
       });
     } catch (error) {
@@ -1186,10 +1333,11 @@ export function YoutubePanel({
     }
   }
 
-  // read where it now lives: arriving on Sources, and opening YouTube
+  // read where it now lives: arriving on Sources, opening YouTube, and for
+  // another channel
   useEffect(() => {
     if (active && opened) void loadYtdlp();
-  }, [opened, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [opened, active, channel]); // eslint-disable-line react-hooks/exhaustive-deps
   useOnOpen(model, 'youtube', () => void loadYtdlp());
 
   async function runUpdate() {
@@ -1422,16 +1570,29 @@ export function YoutubePanel({
         <Select
           id="ytdlp-channel"
           value={channel}
-          onChange={(event) => {
-            setChannel(event.target.value);
-            void loadYtdlp(event.target.value);
-          }}
+          onChange={(event) => set('ytdlp_channel', event.target.value)}
           options={[
             { value: 'nightly', label: 'Nightly (recommended)' },
             { value: 'stable', label: 'Stable' },
           ]}
         />
       </Row>
+      <Row
+        label="Keep yt-dlp up to date"
+        htmlFor="ytdlp-auto-update"
+        help="Looks for a newer build once a day and gets it ready. It's used after the next restart, and SoulSync goes back to the one you have if the new one doesn't start. Off by default."
+      >
+        <Switch
+          id="ytdlp-auto-update"
+          checked={y.ytdlp_auto_update === true}
+          onChange={(event) => set('ytdlp_auto_update', event.target.checked)}
+        />
+      </Row>
+      <Say id="ytdlp-staged" hidden={!ytdlp.staged} tone="ok">
+        {ytdlp.staged
+          ? `A newer version is ready (${ytdlp.staged}). It's used after the next restart.`
+          : null}
+      </Say>
       <ActionRow
         label="Update yt-dlp"
         help="When YouTube downloads start failing with 403 Forbidden, an out-of-date yt-dlp is nearly always why. An update takes effect only after you restart SoulSync: the running process keeps the version it loaded at startup."

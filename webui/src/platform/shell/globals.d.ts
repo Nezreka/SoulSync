@@ -20,6 +20,24 @@ interface SoulSyncNavProfile {
 declare global {
   interface Window {
     openKometaReview?: () => Promise<void>;
+    mountServerCollections?: (
+      host: HTMLElement,
+      toast: (text: string, bad?: boolean) => void,
+    ) => Promise<() => void>;
+    mountCollectionsGallery?: (
+      host: HTMLElement,
+      studio: {
+        edit: (id: number) => void;
+        create: () => void;
+        presets: () => void;
+        toast: (text: string, bad?: boolean) => void;
+      },
+    ) => Promise<{
+      refresh: () => void;
+      selected: () => number[];
+      leave: () => boolean;
+      unmount: () => void;
+    }>;
     /** static/downloads.js. opts.history false shows the toast but keeps it
      *  out of the notification panel and its journal: a refusal or a
      *  progress line isn't something to come back to (#2191) */
@@ -32,12 +50,20 @@ declare global {
         journal?: boolean;
         /** a button on the toast (and on its line in the notification panel) */
         action?: { label: string; run?: () => void; page?: string };
+        /** how long it stands, ms, instead of its type's own time */
+        duration?: number;
+        /** once, when it leaves the screen, whatever took it off */
+        onClose?: () => void;
       },
     ) => void;
+    /** src/platform/undo.ts: send what still waits on its Undo, before the profile changes */
+    finishRemovals?: () => Promise<void>;
     /** index.html: the signed-in profile the server rendered in, null when it knows none (#2156) */
     SOULSYNC_BOOT_PROFILE?: SoulSyncNavProfile | null;
     /** the sides off for the whole server when the page was served (#2783) */
     SOULSYNC_SIDES_OFF?: string[];
+    /** SOULSYNC_MUSIC_ONLY is set on the server: no switch here changes it (#2973) */
+    SOULSYNC_MUSIC_ONLY?: boolean;
     /** static/profile-nav.js: the sidebar's permission rule and the landing page (#2154, #2156) */
     SoulSyncProfileNav?: {
       MUSIC_LANDING: string[];
@@ -217,12 +243,21 @@ declare global {
       options: { toast: boolean; fetchIfNeeded: boolean },
     ) => void;
     startLibraryRadio?: () => void | Promise<void>;
+    /** media-player.js: a radio from an album, an artist or a playlist.
+     *  false when nothing plays; it says why itself. */
+    startSetRadio?: (
+      kind: 'album' | 'artist' | 'playlist',
+      id: number,
+      name: string,
+    ) => Promise<boolean>;
     /** media-player.js — the track the player has loaded (title, artist,
      *  album, image_url, artist_id...), or null. */
     getCurrentTrack?: () => unknown;
     /** media-player.js — play a resolved library track list (radio-row shape)
      *  as the queue, labeled with a "Playing from" context. */
     cancelPendingPlayback?: () => void;
+    /** media-player.js: pause what's loaded, or go on with it. */
+    togglePlayback?: () => void;
     /** media-player.js — the queue's auto-download switch for missing rows. */
     isQueueAutoDownloadEnabled?: () => boolean;
     playTrackList?: (
@@ -233,6 +268,33 @@ declare global {
       | void
       | { status: string; error?: string }
       | Promise<void | { status: string; error?: string }>;
+    /** routes/player/-engine/loudness.ts: the levelling rules, for the dock player. */
+    SoulSyncLevelling?: Pick<
+      typeof import('@/routes/player/-engine/loudness'),
+      'dbToLinear' | 'inAlbumContext' | 'levelPrefsFrom' | 'songLevelDb'
+    >;
+    /** lib/milkdrop: the visual, for the dock player. */
+    SoulSyncMilkdrop?: typeof import('@/lib/milkdrop').milkdrop;
+    /** media-player-v2.js: shows its row when it's the visual picked. */
+    npv2SyncMilkdrop?: () => void;
+    /** platform/audio-output.ts: the output picker, for the dock player. */
+    SoulSyncAudioOutput?: Pick<
+      typeof import('@/platform/audio-output'),
+      | 'canPickOutput'
+      | 'chooseOutput'
+      | 'moreOutputs'
+      | 'outputState'
+      | 'refreshOutputs'
+      | 'speakers'
+      | 'subscribeOutput'
+    >;
+    /** media-player.js: shuffle everything a library view shows (the songs
+     *  list's filters), however much that is: the queue fills up as it runs
+     *  low. rejects when the songs can't be loaded. */
+    shuffleLibraryView?: (
+      view: Record<string, string>,
+      contextName?: string,
+    ) => Promise<{ status: string; error?: string }>;
     /** sync-services.js — the WHOLE ListenBrainz playlist sync: fetch, virtual
      *  playlist, status polling into the discover-lb-playlist-<id>-sync-*
      *  spans. Shared (survives discover.js's deletion), so the React page

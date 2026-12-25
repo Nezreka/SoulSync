@@ -148,13 +148,16 @@ CREATE TABLE IF NOT EXISTS {TABLE} (
     reference_lufs   REAL,
     source           TEXT,                  -- 'measured' | 'tags' (read off the file) | 'failed'
     attempts         INTEGER NOT NULL DEFAULT 0,
-    error            TEXT
+    error            TEXT,
+    album_written    REAL                   -- the album gain SoulSync put in the file: its own to refresh
 )"""
 
 
 def ensure_schema(cursor: Any) -> None:
     """additive: a new table, created on start like the rest of lib2"""
     cursor.execute(DDL)
+    if "album_written" not in {row[1] for row in cursor.execute(f"PRAGMA table_info({TABLE})").fetchall()}:
+        cursor.execute(f"ALTER TABLE {TABLE} ADD COLUMN album_written REAL")
     cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_track ON {TABLE}(track_id)")
     # a file gone, or another file at the row (an upgrade, a re-import):
     # what was measured was another file's

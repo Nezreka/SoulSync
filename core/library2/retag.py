@@ -175,6 +175,7 @@ def scan_finding_options(details: Dict[str, Any], *, fill_only: bool = False) ->
 
 
 def _policy_diff(file_tags, db_data, options):
+    from core.metadata.musicbrainz_tags import RELEASE_GROUP_TAG, RELEASE_ID_TAG
     from core.tag_writer import build_tag_diff
     selected = options.get('fields')
     diff = build_tag_diff(file_tags, db_data, keep_version_titles=True)
@@ -182,6 +183,8 @@ def _policy_diff(file_tags, db_data, options):
         key = item['file_key']
         # the ARTISTS list belongs to the artist field
         chosen = 'artist' if key == 'artists' else key
+        if key == RELEASE_GROUP_TAG and selected is not None and key not in selected:
+            chosen = RELEASE_ID_TAG   # and a release's group to the release
         if selected is not None and chosen not in selected and _POLICY_DATA_KEYS.get(chosen) not in selected:
             item['changed'] = False
         elif key == 'cover_art':
@@ -189,9 +192,35 @@ def _policy_diff(file_tags, db_data, options):
                                and (options['cover_art'] == 'replace' or not file_tags.get('has_cover_art')))
         elif key == 'lyrics' and options['lyrics'] == 'skip':
             item['changed'] = False
-        elif options['mode'] == 'fill_missing' and item.get('file_value') not in ('', None, '0'):
+        elif options['mode'] == 'fill_missing' and not _nothing_there(key, item.get('file_value')):
+            # whose release it is, on its source's word: not written over the
+            # file in this mode, and not passed over either (refiled_options)
+            item['refiled'] = bool(item['changed'] and key == 'album_artist'
+                                   and db_data.get('album_artist_vouched'))
             item['changed'] = False
+    rows = {item['file_key']: item for item in diff}
+    group, release = rows.get(RELEASE_GROUP_TAG), rows.get(RELEASE_ID_TAG)
+    if (group and release and not release['changed'] and release['file_value']
+            and release['file_value'].lower() != release['db_value'].lower()):
+        # the file keeps its other release: the library's group isn't that one's
+        group['changed'] = False
     return diff
+
+
+def refiled_options(options: Dict[str, Any], entry: Dict[str, Any]) -> Dict[str, Any]:
+    """the write a finding offers that also shows an album artist "fill
+    missing" left alone: the fields it showed, over what the file has"""
+    keys = {'artist' if d['file_key'] == 'artists' else d['file_key']
+            for d in [*entry['diff'], *entry['refiled']]}
+    return {**options, 'mode': 'overwrite', 'fields': sorted(keys)}
+
+
+def _nothing_there(key, value) -> bool:
+    """the file has no value to keep. a bpm of 0.0 (or 9999) is none (#2954)"""
+    if key == 'bpm':
+        from core.library2.tag_cache import plausible_bpm
+        return plausible_bpm(value) is None
+    return value in ('', None, '0')
 
 
 def _lyrics_for_row(row):
@@ -509,15 +538,24 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     artists = _credited_artists(conn, row["id"])
     # ARCH-04: the ALBUMARTIST tag comes from the same effective projection.
     from core.library2.metadata_overrides import effective_artist_name
+    from core.library2.release_credit import vouched
 
     album_artist_name = effective_artist_name(
         conn, row["album_artist_id"], row["album_artist_name"])
     own_artist = row["own_artist"] if "own_artist" in row.keys() else None
     artists = _performers(artists, album_artist_name, own_artist, row['album_artist_name'])
+    if artists:
+        # a guest the library has no artist for is still on the song: without
+        # this Re-tag proposed taking them out of a correct file (#2959)
+        from core.library2.provider_credits import guests_not_in_library
+        from core.text.normalize import dedupe_credit_names
+        artists = dedupe_credit_names(
+            artists + guests_not_in_library(conn, row["id"], (own_artist, row["title"])))
     track_artist = _artist_joiner().join(artists) if artists else (album_artist_name or "")
     data: Dict[str, Any] = {
         "title": row["title"],
         "artist_name": album_artist_name or (artists[0] if artists else None),
+        "album_artist_vouched": vouched(conn, row["album_id"], row["album_artist_name"]),
         "track_artist": track_artist or None,
         "album_title": row["album_title"],
         "year": row["year"],
@@ -615,6 +653,9 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     from core.library2.native_enrich import _stored_source_ids
     known = {}
     album_row = conn.execute('SELECT * FROM lib2_albums WHERE id=?', (row['album_id'],)).fetchone()
+    if album_row is not None and 'musicbrainz_release_group_id' in album_row.keys():
+        # one for all the album's editions (#2979)
+        data['musicbrainz_release_group_id'] = album_row['musicbrainz_release_group_id'] or None
     if data.get('edition_id'):
         album_row = conn.execute('SELECT * FROM lib2_release_editions WHERE id=?', (data['edition_id'],)).fetchone()
     artist_row = conn.execute('SELECT * FROM lib2_artists WHERE id=?', (row['album_artist_id'],)).fetchone()
@@ -790,6 +831,7 @@ def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=
                 row["db_data"].get("_manual_fields") or {},
             )
             changed = [d for d in diff if d.get("changed")]
+            refiled = [d for d in diff if d.get("refiled")]
             # what re-tag leaves alone on purpose, and why (#2549)
             kept = [d for d in diff if d.get("reason")]
             # The write reaches every sibling file (dd28-38), so the preview
@@ -808,6 +850,7 @@ def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=
                     if d.get("changed")]
             entry.update(
                 diff=changed,
+                refiled=refiled,
                 kept=kept,
                 has_changes=bool(changed),
                 # Counted here so the bulk prompt can say "23 findings, 4 of
@@ -1020,8 +1063,9 @@ def _change_record(file, diff, written, before, after, cover):
 def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                        protect_hand_tagged=False, overwrite_manual=None,
                        progress=None, lyrics_value=None, legacy=False, record_changes=False,
-                       file_is_the_track=False):
+                       file_is_the_track=False, new_files=False):
     """Policy adapter around effective metadata, diff and the partial writer."""
+    from core.library import server_look
     from core.library2.paths import resolve_lib2_path
     from core.library2.tag_cache import read_tag_snapshot
     from core.metadata.common import get_file_lock
@@ -1090,6 +1134,11 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             # counted apart, like a lock: a caller can say why
                             stats['hand_tagged'] = stats.get('hand_tagged', 0) + 1
                             continue
+                    # #2978: a file that just moved: Navidrome finds it at its
+                    # new place first, then it follows the new tags as well
+                    if not new_files:
+                        server_look.before_tags([path], say=progress and (
+                            lambda words, at=i: progress(words, at, len(rows))))
                     # Reorganize's mover holds the same lock: a move of this
                     # file finishes first, or waits until the write is done
                     with get_file_lock(path):
@@ -1146,7 +1195,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             continue
                         diff = _policy_diff(tags, diff_data, policy)
                         from core.metadata.source import known_source_id_tags
-                        sources = known_source_id_tags(data) if data.get('known_source_ids') else {}
+                        sources = known_source_id_tags(data)
                         fields = {}
                         for item in diff:
                             key = item['file_key']
@@ -1267,7 +1316,7 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                force_cover: bool = False, overwrite_manual: Any = None,
                progress=None, file_ids=None, protect_hand_tagged: bool = True,
                options=None, lyrics_value=None, record_changes: bool = False,
-               file_is_the_track: bool = False) -> Dict[str, Any]:
+               file_is_the_track: bool = False, new_files: bool = False) -> Dict[str, Any]:
     """Write lib2 DB metadata into the files' tags.
 
     ``overwrite_manual`` releases fields a person set by hand back to the
@@ -1286,6 +1335,10 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
     cover gets (re-)embedded even when no text field changed — ``build_tag_diff``
     only compares text fields (docs §"A1"), so a cover-only change would
     otherwise be silently skipped forever.
+
+    ``new_files``: an import just brought these, no media server knows them
+    yet. ``progress(stage, current, total)`` says ``retag`` for a file being
+    written, and what it waits for otherwise.
     """
     from core.metadata.common import get_config_manager
     policy = retag_options(options)
@@ -1298,7 +1351,7 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                               overwrite_manual=overwrite_manual, progress=progress,
                               lyrics_value=lyrics_value, legacy=options is None,
                               record_changes=record_changes,
-                              file_is_the_track=file_is_the_track)
+                              file_is_the_track=file_is_the_track, new_files=new_files)
 
 
 def write_approved(database, track_ids: List[int], fields: List[str], *,

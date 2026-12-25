@@ -6,8 +6,7 @@
   overflow-wrap: anywhere;
   color: var(--text-1);
 }
-.box,
-.stats {
+.box {
   background: var(--white-a05);
   border: 1px solid var(--line-a10);
   border-radius: var(--radius-card);
@@ -22,8 +21,7 @@
   color: var(--text-2);
   font-size: 13px;
 }
-.actions,
-.stats {
+.actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -51,7 +49,7 @@
   min-width: 0;
 }
 .content option {
-  background: var(--bg-1);
+  background: var(--bg-raised);
 }
 .content button,
 .close,
@@ -61,13 +59,6 @@
 .content button:hover,
 .close:hover {
   border-color: var(--accent);
-}
-.stats {
-  justify-content: space-between;
-}
-.stats strong {
-  display: block;
-  font-size: 20px;
 }
 .row {
   border-top: 1px solid var(--line-a10);
@@ -81,4 +72,190 @@
 }
 .content [role='alert'] {
   font-weight: 600;
+}
+.primary,
+.content button.primary {
+  background: rgba(var(--accent-rgb), 0.85);
+  border-color: transparent;
+  font-weight: 700;
+}
+.content button:disabled,
+.close:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.content :is(button, summary, input, select):focus-visible,
+.close:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+.alert {
+  padding: 12px 16px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-card);
+}
+.dropping {
+  outline: 2px dashed rgb(var(--accent-rgb));
+  outline-offset: 8px;
+}
+.start {
+  display: grid;
+  justify-items: center;
+  padding: 32px 24px;
+  text-align: center;
+  background: rgba(var(--accent-rgb), 0.08);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  border-radius: var(--radius-card);
+}
+.start b {
+  font-size: 20px;
+}
+.start p {
+  max-width: 56ch;
+}
+.ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+}
+.ways .actions input {
+  flex-basis: 140px;
+}
+.progress {
+  display: grid;
+  gap: 10px;
+}
+.progress div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.progress b {
+  font-size: 18px;
+}
+.progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: rgb(var(--accent-rgb));
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line-a10);
+}
+.content .tabs button {
+  padding: 10px 14px;
+  background: transparent;
+  color: var(--text-2);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.content .tabs button[aria-selected='true'] {
+  color: var(--text-1);
+  border-bottom-color: rgb(var(--accent-rgb));
+}
+.tabs i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 7px;
+  background: var(--warning);
+  border-radius: var(--radius-circle);
+}
+.panel:not([hidden]) {
+  display: grid;
+  gap: 14px;
+}
+.group summary {
+  font-weight: 700;
+}
+.group ul {
+  margin: 10px 0 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  background: var(--white-a05);
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-card);
+}
+.source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+}
+.source + .source {
+  border-top: 1px solid var(--line-a10);
+}
+.sourceName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.sourceName small {
+  flex-basis: 100%;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.sourceActions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+.moves {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+}
+.content .moves button {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  text-align: left;
+}
+.moves strong {
+  font-size: 26px;
+}
+.moves span {
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.content .moves button[aria-pressed='true'] {
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: rgb(var(--accent-rgb));
+}
+.found {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.content .found button {
+  border-radius: var(--radius-pill);
+}
+.content .found button[aria-pressed='true'] {
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: rgb(var(--accent-rgb));
+}
+.busy {
+  margin-right: auto;
+  color: var(--text-2);
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .source {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }

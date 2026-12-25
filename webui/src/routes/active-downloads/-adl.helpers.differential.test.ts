@@ -402,6 +402,13 @@ describe('verification helpers are identical to the vanilla', () => {
     }
   });
 
+  it('says a song was matched by its id, a status the old page never had (#2963)', () => {
+    const badge = (status: string) =>
+      verificationBadge({ status, verification_status: 'id_matched' } as AdlDownload);
+    expect(badge('completed')?.title).toContain('Matched by ID');
+    expect(badge('downloading')).toBeNull();
+  });
+
   it('shows the quality chip on exactly the same rows', () => {
     const rows: Partial<AdlDownload>[] = [];
     for (const status of ['completed', 'downloading', 'failed', 'skipped', 'already_owned']) {

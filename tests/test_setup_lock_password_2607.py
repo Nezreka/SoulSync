@@ -56,9 +56,13 @@ def fresh(monkeypatch):
     # only the admin's own password is the question here: every other
     # profile the suite made has a way in
     real_methods = type(db).profile_sign_in_methods
-    monkeypatch.setattr(type(db), 'profile_sign_in_methods',
-                        lambda self, pid: real_methods(self, pid) if int(pid) == 1
-                        else {'password': True, 'plex': False, 'oidc': False})
+
+    def methods(self, pid):
+        return real_methods(self, pid) if int(pid) == 1 else {'password': True, 'plex': False, 'oidc': False}
+    monkeypatch.setattr(type(db), 'profile_sign_in_methods', methods)
+    # the settings gate reads everyone's at once (#2816)
+    monkeypatch.setattr(type(db), 'all_profile_sign_in_methods',
+                        lambda self: {int(p['id']): methods(self, p['id']) for p in self.get_all_profiles()})
     monkeypatch.setattr('core.security.step_up.request_refusal', lambda *a, **k: None)
 
     c = web_server.app.test_client()

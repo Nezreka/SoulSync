@@ -87,6 +87,16 @@ def _visible(rows):
     return [r for r in rows if not isinstance(r, dict) or _row_refused(r) is None]
 
 
+def _of_sides_on(rows):
+    """the rows of the sides this server runs. an automation of a side that's
+    off never runs (automation_engine.feature_paused), and showing it with a
+    next run says it does (#2973). they're all back with the side."""
+    from core import sides, ui_features
+    if not isinstance(rows, list) or not sides.off_sides():
+        return rows
+    return [r for r in rows if not sides.is_off(ui_features.feature_for_automation(r) or 'music')]
+
+
 def _refused(automation_ids, check):
     """A 403 when this caller may not do `check` to one of these automations
     (core/automation/access.py), else None."""
@@ -140,7 +150,7 @@ def list_automations():
     """List all automations for the current profile."""
     try:
         profile_id = session.get('profile_id', 1)
-        return jsonify(_visible(_auto_api.list_automations(get_database(), profile_id)))
+        return jsonify(_of_sides_on(_visible(_auto_api.list_automations(get_database(), profile_id))))
     except Exception as e:
         logger.error(f"Error listing automations: {e}")
         return jsonify({"error": str(e)}), 500
@@ -451,6 +461,9 @@ def test_automation_notify():
             'status': 'completed',
             'artist': 'Test Artist', 'title': 'Test Track', 'album': 'Test Album',
             'kind': 'movie', 'quality': '1080p', 'error': 'sample error text',
+            'releases': 'Test Release', 'releases_typed': 'Test Release (Single)', 'release_type': 'Single',
+            # soulsync's own icon, somewhere the other end can open it
+            'image_url': 'https://raw.githubusercontent.com/Nezreka/SoulSync/main/webui/static/pwa-icon-512.png',
         }
         senders = {
             'discord_webhook': automation_engine._send_discord_notification,

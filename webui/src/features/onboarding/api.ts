@@ -21,11 +21,13 @@ export async function discoverServices(services?: string[]): Promise<Record<stri
   return body.found ?? {};
 }
 
+/** `create` makes the folders that are only missing, else it just looks */
 export async function checkPaths(
   paths: Record<string, string>,
+  { create = false }: { create?: boolean } = {},
 ): Promise<Record<string, PathCheck>> {
   const body = await readJson<{ results: Record<string, PathCheck> }>(
-    apiClient.post('onboarding/check-paths', { json: { paths } }),
+    apiClient.post('onboarding/check-paths', { json: create ? { paths, create } : { paths } }),
   );
   return body.results ?? {};
 }

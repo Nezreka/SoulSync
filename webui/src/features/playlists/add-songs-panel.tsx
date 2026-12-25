@@ -11,6 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { thumb } from '@/platform/artwork-thumb';
 import { streamSearchTrack } from '@/routes/search/-search.actions';
 import { fetchEnhancedSearch } from '@/routes/search/-search.api';
@@ -46,14 +47,18 @@ function SongRow({
   /** #2550: "In your library" on a suggestion you already own */
   note?: string;
 }) {
+  const { t } = useTranslation();
   const done = state === 'added' || state === 'in';
   return (
     <div className={`as-row${done ? ' as-row--done' : ''}`}>
       <button
         type="button"
         className="as-cover"
-        aria-label={`Play a sample of ${song.track_name}`}
-        title="Play a sample"
+        aria-label={t('common.playlists.addSongs.playSampleOf', {
+          defaultValue: 'Play a sample of {{track}}',
+          track: song.track_name,
+        })}
+        title={t('common.playlists.addSongs.playSample', { defaultValue: 'Play a sample' })}
         onClick={() =>
           void streamSearchTrack({
             name: song.track_name,
@@ -91,8 +96,14 @@ function SongRow({
         disabled={state !== 'idle'}
         aria-label={
           done
-            ? `${song.track_name} is in this playlist`
-            : `Add ${song.track_name} to this playlist`
+            ? t('common.playlists.addSongs.inThisPlaylist', {
+                defaultValue: '{{track}} is in this playlist',
+                track: song.track_name,
+              })
+            : t('common.playlists.addSongs.addToThisPlaylist', {
+                defaultValue: 'Add {{track}} to this playlist',
+                track: song.track_name,
+              })
         }
         onClick={onAdd}
       >
@@ -113,27 +124,27 @@ function SongRow({
         {state === 'adding'
           ? null
           : state === 'added'
-            ? 'Added'
+            ? t('common.playlists.addSongs.added', { defaultValue: 'Added' })
             : state === 'in'
-              ? 'In playlist'
-              : 'Add'}
+              ? t('common.playlists.addSongs.inPlaylist', { defaultValue: 'In playlist' })
+              : t('common.playlists.add', { defaultValue: 'Add' })}
       </button>
     </div>
   );
 }
 
+type SuggestedCandidate = SongCandidate & { in_library: boolean; reason?: string | null };
+
 /** suggestions as rows: one per song, keyed like the rest of the panel */
-export function suggestionCandidates(
-  tracks: readonly SuggestedTrack[],
-): (SongCandidate & { in_library: boolean })[] {
+export function suggestionCandidates(tracks: readonly SuggestedTrack[]): SuggestedCandidate[] {
   const seen = new Set<string>();
-  const out: (SongCandidate & { in_library: boolean })[] = [];
-  for (const t of tracks) {
-    if (!t.track_name || !t.artist_name) continue;
-    const key = songKey(t.track_name, t.artist_name);
+  const out: SuggestedCandidate[] = [];
+  for (const track of tracks) {
+    if (!track.track_name || !track.artist_name) continue;
+    const key = songKey(track.track_name, track.artist_name);
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ ...t, key });
+    out.push({ ...track, key });
   }
   return out;
 }
@@ -145,14 +156,16 @@ export function AddSongsPanel({
   onAdded,
   onClose,
 }: AddSongsPanelProps) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SongCandidate[] | null>(null);
   const [recent, setRecent] = useState<SongCandidate[] | null>(null);
   // #2550: from the playlist's own artists and the ones like them
-  const [suggested, setSuggested] = useState<(SongCandidate & { in_library: boolean })[] | null>(
-    null,
-  );
+  const [suggested, setSuggested] = useState<SuggestedCandidate[] | null>(null);
   const [basedOn, setBasedOn] = useState<string[]>([]);
+  // the next page of suggestions, null when there isn't one
+  const [nextPage, setNextPage] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   // #2726: an empty playlist's suggestions come from what you play most
   const [fromListening, setFromListening] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -162,7 +175,8 @@ export function AddSongsPanel({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const have = useMemo(
-    () => new Set(existing.map((t) => songKey(t.track_name ?? '', t.artist_name ?? ''))),
+    () =>
+      new Set(existing.map((track) => songKey(track.track_name ?? '', track.artist_name ?? ''))),
     [existing],
   );
 
@@ -181,6 +195,7 @@ export function AddSongsPanel({
         setBasedOn(data.based_on);
         setFromListening(data.from_listening);
         setSuggested(suggestionCandidates(data.tracks));
+        setNextPage(data.more ? 1 : null);
       })
       .catch(() => live && setSuggested([]));
     return () => {
@@ -219,13 +234,32 @@ export function AddSongsPanel({
     };
   }, [query]);
 
+  const showMore = async () => {
+    if (nextPage === null || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const data = await fetchPlaylistSuggestions(playlistId, nextPage);
+      setSuggested((cur) => suggestionCandidates([...(cur ?? []), ...data.tracks]));
+      setNextPage(data.more ? nextPage + 1 : null);
+    } catch {
+      window.showToast?.(
+        t('common.playlists.addSongs.noMoreSuggestions', {
+          defaultValue: 'No more suggestions right now',
+        }),
+        'error',
+      );
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const stateOf = (song: SongCandidate): RowState =>
     added[song.key] ?? (have.has(song.key) ? 'in' : 'idle');
 
-  const add = async (song: SongCandidate & { in_library?: boolean }) => {
+  const add = async (song: SongCandidate & { in_library?: boolean; reason?: string | null }) => {
     setAdded((m) => ({ ...m, [song.key]: 'adding' }));
     try {
-      const { key: _key, in_library: _owned, ...track } = song;
+      const { key: _key, in_library: _owned, reason: _why, ...track } = song;
       const result = await addToUserPlaylist(playlistId, [track]);
       // the server's looser match found it already there
       setAdded((m) => ({ ...m, [song.key]: result.added > 0 ? 'added' : 'in' }));
@@ -236,7 +270,12 @@ export function AddSongsPanel({
         delete next[song.key];
         return next;
       });
-      window.showToast?.(err instanceof Error ? err.message : 'Could not add that song', 'error');
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : t('common.playlists.addSongs.couldNotAdd', { defaultValue: 'Could not add that song' }),
+        'error',
+      );
     }
   };
 
@@ -256,31 +295,73 @@ export function AddSongsPanel({
         { track_name: title, artist_name: artist },
       ]);
       if (result.added > 0) {
-        window.showToast?.(`Added ${title}. It's matched as soon as it turns up`, 'success');
+        window.showToast?.(
+          t('common.playlists.addSongs.addedByName', {
+            defaultValue: "Added {{title}}. It's matched as soon as it turns up",
+            title,
+          }),
+          'success',
+        );
         setByName({ open: true, artist: '', title: '' });
         onAdded();
       } else {
-        window.showToast?.(`${title} is already in it`, 'info');
+        window.showToast?.(
+          t('common.playlists.addSongs.alreadyInIt', {
+            defaultValue: '{{title}} is already in it',
+            title,
+          }),
+          'info',
+        );
       }
     } catch (err) {
-      window.showToast?.(err instanceof Error ? err.message : 'Could not add that song', 'error');
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : t('common.playlists.addSongs.couldNotAdd', { defaultValue: 'Could not add that song' }),
+        'error',
+      );
     }
   };
 
   const showing = query.trim() ? results : recent;
-  const heading = query.trim() ? 'Results' : 'From your recent plays';
+  const heading = query.trim()
+    ? t('common.playlists.addSongs.results', { defaultValue: 'Results' })
+    : t('common.playlists.addSongs.fromYourRecentPlays', {
+        defaultValue: 'From your recent plays',
+      });
   const suggestions = query.trim() ? [] : (suggested ?? []).filter((s) => !have.has(s.key));
 
   return (
-    <section className="as-panel" aria-label={`Add songs to ${playlistName}`}>
+    <section
+      className="as-panel"
+      aria-label={t('common.playlists.addSongs.addSongsTo', {
+        defaultValue: 'Add songs to {{name}}',
+        name: playlistName,
+      })}
+    >
       <div className="as-head">
         <div>
-          <h3 className="as-heading">Let’s find something for {playlistName}</h3>
+          <h3 className="as-heading">
+            {t('common.playlists.addSongs.letsFindSomethingFor', {
+              defaultValue: 'Let’s find something for {{name}}',
+              name: playlistName,
+            })}
+          </h3>
           <p className="as-lede">
-            Search every source, or pick from songs like these and what you’ve been playing.
+            {t('common.playlists.addSongs.lede', {
+              defaultValue:
+                'Search every source, or pick from songs like these and what you’ve been playing.',
+            })}
           </p>
         </div>
-        <button type="button" className="as-close" aria-label="Close add songs" onClick={onClose}>
+        <button
+          type="button"
+          className="as-close"
+          aria-label={t('common.playlists.addSongs.closeAddSongs', {
+            defaultValue: 'Close add songs',
+          })}
+          onClick={onClose}
+        >
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
             <path
               d="M6 6l12 12M18 6 6 18"
@@ -300,8 +381,12 @@ export function AddSongsPanel({
           ref={inputRef}
           type="search"
           className="as-input"
-          placeholder="Search for songs"
-          aria-label="Search for songs"
+          placeholder={t('common.playlists.addSongs.searchForSongs', {
+            defaultValue: 'Search for songs',
+          })}
+          aria-label={t('common.playlists.addSongs.searchForSongs', {
+            defaultValue: 'Search for songs',
+          })}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -315,62 +400,118 @@ export function AddSongsPanel({
         {searching ? <span className="as-spin as-spin--search" aria-hidden="true" /> : null}
       </label>
 
-      {suggestions.length ? (
-        <>
-          <div
-            className="as-section"
-            title={basedOn.length ? `Based on ${basedOn.join(', ')}` : undefined}
-          >
-            {fromListening ? 'Suggested from what you play' : 'Suggested for this playlist'}
-          </div>
-          <div className="as-list" aria-label="Suggested songs">
-            {suggestions.map((song) => (
+      <div className="as-scroll">
+        {suggestions.length ? (
+          <>
+            <div
+              className="as-section"
+              title={
+                basedOn.length
+                  ? t('common.playlists.addSongs.basedOn', {
+                      defaultValue: 'Based on {{names}}',
+                      names: basedOn.join(', '),
+                    })
+                  : undefined
+              }
+            >
+              {fromListening
+                ? t('common.playlists.addSongs.suggestedFromListening', {
+                    defaultValue: 'Suggested from what you play',
+                  })
+                : t('common.playlists.addSongs.suggestedForPlaylist', {
+                    defaultValue: 'Suggested for this playlist',
+                  })}
+            </div>
+            <div
+              className="as-list"
+              aria-label={t('common.playlists.addSongs.suggestedSongs', {
+                defaultValue: 'Suggested songs',
+              })}
+            >
+              {suggestions.map((song) => (
+                <SongRow
+                  key={`s-${song.key}`}
+                  song={song}
+                  state={stateOf(song)}
+                  note={
+                    [
+                      song.reason,
+                      song.in_library
+                        ? t('common.playlists.addSongs.inYourLibrary', {
+                            defaultValue: 'In your library',
+                          })
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || undefined
+                  }
+                  onAdd={() => void add(song)}
+                />
+              ))}
+            </div>
+            {nextPage !== null ? (
+              <button
+                type="button"
+                className="mm-pill mm-pill--quiet"
+                disabled={loadingMore}
+                onClick={() => void showMore()}
+              >
+                {loadingMore
+                  ? t('common.playlists.addSongs.findingMore', { defaultValue: 'Finding more…' })
+                  : t('common.playlists.addSongs.moreSuggestions', {
+                      defaultValue: 'More suggestions',
+                    })}
+              </button>
+            ) : null}
+          </>
+        ) : null}
+        <div className="as-section">{heading}</div>
+        <div className="as-list" aria-busy={searching || showing === null || undefined}>
+          {showing === null || (searching && !results?.length) ? (
+            Array.from({ length: 4 }, (_, i) => (
+              <div key={i} className="as-row as-row--skeleton" aria-hidden="true">
+                <span className="as-art" />
+                <span className="as-text">
+                  <span className="as-bar" />
+                  <span className="as-bar as-bar--short" />
+                </span>
+              </div>
+            ))
+          ) : failed ? (
+            <div className="as-note">
+              {t('common.playlists.addSongs.searchFailed', {
+                defaultValue: 'The search didn’t come back. Try again in a moment.',
+              })}
+            </div>
+          ) : showing.length === 0 ? (
+            <div className="as-note">
+              {query.trim()
+                ? t('common.playlists.addSongs.nothingFoundFor', {
+                    defaultValue: 'Nothing found for “{{query}}”.',
+                    query: query.trim(),
+                  })
+                : t('common.playlists.addSongs.searchAbove', {
+                    defaultValue: 'Search above to find songs to add.',
+                  })}
+            </div>
+          ) : (
+            showing.map((song) => (
               <SongRow
-                key={`s-${song.key}`}
+                key={song.key}
                 song={song}
                 state={stateOf(song)}
-                note={song.in_library ? 'In your library' : undefined}
                 onAdd={() => void add(song)}
               />
-            ))}
-          </div>
-        </>
-      ) : null}
-      <div className="as-section">{heading}</div>
-      <div className="as-list" aria-busy={searching || showing === null || undefined}>
-        {showing === null || (searching && !results?.length) ? (
-          Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="as-row as-row--skeleton" aria-hidden="true">
-              <span className="as-art" />
-              <span className="as-text">
-                <span className="as-bar" />
-                <span className="as-bar as-bar--short" />
-              </span>
-            </div>
-          ))
-        ) : failed ? (
-          <div className="as-note">The search didn’t come back. Try again in a moment.</div>
-        ) : showing.length === 0 ? (
-          <div className="as-note">
-            {query.trim()
-              ? `Nothing found for “${query.trim()}”.`
-              : 'Search above to find songs to add.'}
-          </div>
-        ) : (
-          showing.map((song) => (
-            <SongRow
-              key={song.key}
-              song={song}
-              state={stateOf(song)}
-              onAdd={() => void add(song)}
-            />
-          ))
-        )}
+            ))
+          )}
+        </div>
       </div>
       {byName.open ? (
         <form
           className="as-section"
-          aria-label="Add a song by name"
+          aria-label={t('common.playlists.addSongs.addByName', {
+            defaultValue: 'Add a song by name',
+          })}
           onSubmit={(e) => {
             e.preventDefault();
             void addByName();
@@ -379,8 +520,8 @@ export function AddSongsPanel({
           <label className="as-search">
             <input
               className="as-input"
-              placeholder="Artist"
-              aria-label="Artist"
+              placeholder={t('common.playlists.addSongs.artist', { defaultValue: 'Artist' })}
+              aria-label={t('common.playlists.addSongs.artist', { defaultValue: 'Artist' })}
               value={byName.artist}
               onChange={(e) => setByName((b) => ({ ...b, artist: e.target.value }))}
             />
@@ -388,8 +529,8 @@ export function AddSongsPanel({
           <label className="as-search">
             <input
               className="as-input"
-              placeholder="Title"
-              aria-label="Title"
+              placeholder={t('common.playlists.addSongs.title', { defaultValue: 'Title' })}
+              aria-label={t('common.playlists.addSongs.title', { defaultValue: 'Title' })}
               value={byName.title}
               onChange={(e) => setByName((b) => ({ ...b, title: e.target.value }))}
             />
@@ -399,7 +540,7 @@ export function AddSongsPanel({
             className="mm-pill"
             disabled={!byName.artist.trim() || !byName.title.trim()}
           >
-            Add it
+            {t('common.playlists.addSongs.addIt', { defaultValue: 'Add it' })}
           </button>
         </form>
       ) : (
@@ -408,7 +549,9 @@ export function AddSongsPanel({
           className="mm-pill mm-pill--quiet"
           onClick={() => setByName((b) => ({ ...b, open: true }))}
         >
-          Can’t find it? Add it by name
+          {t('common.playlists.addSongs.cantFindItAddByName', {
+            defaultValue: 'Can’t find it? Add it by name',
+          })}
         </button>
       )}
     </section>

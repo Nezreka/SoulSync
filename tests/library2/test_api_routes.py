@@ -2091,6 +2091,34 @@ def test_unlink_alias_detaches_one_row_only(api):
     assert member_ids == {ids["artist"], alias_2}
 
 
+def test_an_unlinked_artist_is_not_linked_again_by_itself(api):
+    # the next look through the names put back every link a person took off (#2974)
+    from core.library2.artist_merges import kept_apart
+    from core.library2.dedup_repair import _link_alias_named_twins
+    client, db, ids = api
+    alias_id = _new_artist(db, "Aubrey Graham")
+    with _conn(db) as conn:
+        conn.execute("UPDATE lib2_artists SET musicbrainz_id='mb-drake', aliases='[\"Drake\", \"Aubrey Graham\"]', "
+                     "name_key='drake' WHERE id=?", (ids["artist"],))
+        conn.execute("UPDATE lib2_artists SET name_key='aubrey graham' WHERE id=?", (alias_id,))
+        _link_alias_named_twins(conn, {})
+        linked = conn.execute("SELECT canonical_artist_id FROM lib2_artists WHERE id=?", (alias_id,)).fetchone()[0]
+        assert linked == ids["artist"]
+        conn.commit()
+
+    assert client.delete(f"/api/library/v2/artists/{alias_id}/link-alias").status_code == 200
+    with _conn(db) as conn:
+        assert kept_apart(conn, alias_id, ids["artist"])
+        _link_alias_named_twins(conn, {})
+        assert conn.execute("SELECT canonical_artist_id FROM lib2_artists WHERE id=?", (alias_id,)).fetchone()[0] is None
+
+    # linked by hand after all: that is the newer word
+    assert client.post(f"/api/library/v2/artists/{alias_id}/link-alias",
+                       json={"alias_of": ids["artist"]}).status_code == 200
+    with _conn(db) as conn:
+        assert not kept_apart(conn, alias_id, ids["artist"])
+
+
 def test_unlink_alias_unknown_artist_is_404(api):
     client, _db, _ids = api
     resp = client.delete("/api/library/v2/artists/999999/link-alias")
@@ -4852,6 +4880,23 @@ def test_a_profile_that_hides_explicit_music_never_sees_it_listed(api, monkeypat
     assert ids["album_track"] not in [s["id"] for s in quick["songs"]]
     assert ids["views"] not in [a["id"] for a in quick["albums"]]
     assert ids["views"] not in [a["id"] for a in client.get("/api/library/v2/recent-albums").get_json()["albums"]]
+
+
+def test_hidden_songs_dont_use_up_a_quick_search(api, monkeypatch):
+    """the explicit songs came first and were taken out after the cut, so a
+    kid's search showed nothing while clean songs were right behind them"""
+    from tests import lib2_seed
+    client, db, _ids = api
+    conn = _conn(db)
+    for n in range(4):
+        lib2_seed.track(conn, "Zed Quartet", "Loud", f"Zed {n}", explicit=1 if n < 2 else 0, play_count=9 - n)
+    conn.commit()
+    conn.close()
+    ask = lambda: [s["title"] for s in client.get(  # noqa: E731
+        "/api/library/v2/quick-search?q=zed&songs=2").get_json()["songs"]]
+    assert ask() == ["Zed 0", "Zed 1"]
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
+    assert ask() == ["Zed 2", "Zed 3"]
 
 
 

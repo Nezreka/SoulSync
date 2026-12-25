@@ -80,7 +80,7 @@ def album_environment(tmp_path, monkeypatch):
     settings = {
         "soulseek.transfer_path": str(library), "soulseek.download_path": str(downloads),
         "active_media_server": "soulsync", "album_downloads.atomic_publish": False,
-        "post_processing.verify_flac_decode": True,
+        "post_processing.verify_decode": True,
         "post_processing.replaygain_enabled": False,
         "file_organization.enabled": True,
         "file_organization.auto_disambiguation": False,

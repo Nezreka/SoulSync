@@ -21,7 +21,7 @@ The dashboard is organized into bands that appear when they have something to sh
 - **The board** — four cards, two by two: **This week** (hours listened, the seven days, top artist, discoveries, streak), the **Watchlist and Wishlist** tiles, **Playlist sync**, and **Up next**.
 - **Content rails** — what's new in your library: recently added albums, new releases from watched artists. The newest card is larger.
 - **Listening history** — what you've been playing, once history exists.
-- **Footer** — quick settings toggles.
+- **Footer** — theme, accent color and effects, for profiles that can't open Settings. An admin has them in **Settings > Appearance**.
 
 Stats update in real time over WebSocket — no page refresh needed.
 
@@ -146,12 +146,12 @@ Under the listen band the dashboard holds four live cards:
 - **Playlist sync** — a ring for the share of playlist tracks in your library, with how many of how many, and a bar splitting your playlists into complete and missing tracks. Each row shows how much of that playlist you own. Sort by **Most missing**, **Last synced**, **Next run** or **Name**. Each row says what the playlist needs and when it syncs next; point at a row (or tap it) for **Listen**, **Sync**, and **Sync and download**. **Manage** opens the sync board.
 - **Up next** — a line of the next hour with a mark per automation due, then the next five with how long until each. Point at a row for pause and **Run**. The **Automations** link opens the full [Automations page](#auto-overview).
 
-The dashboard footer holds quick settings toggles.
+For profiles that can't open Settings, the dashboard footer has the theme, accent color and effects switches. An admin finds the same ones in **Settings > Appearance**.
 
 ![Dashboard sidebar with the playlist sync rail, automations card, and quick navigation tiles](dash-tools.jpg)
 
 > [!TIP]
-> The old per-tool dashboard cards (Database Updater, Metadata Updater, Retag, Backup Manager, repair jobs) now live on the dedicated **Tools** page, organized into Operations and Tools tabs.
+> The old per-tool dashboard cards (Database Updater, Metadata Updater, Retag, repair jobs) now live on the dedicated **Tools** page, and backups in **Settings > System > Backups**.
 `
         },
         {
@@ -185,20 +185,18 @@ Values taken from file tags stay until you let go of them. The window counts the
         },
         {
             id: 'dash-backup',
-            title: 'Backup Manager',
+            title: 'Backups',
             lede: 'Protect your database: create, download, restore, and prune backups.',
             body: `
 ## Where it lives now
 
-The **Backup Manager** is a server card on the **Tools** page. It protects your SoulSync database — library data, watchlists, playlists, automations, and settings.
+Backups have one place: **Settings > System > Backups**, for every database SoulSync keeps (music, video, player, audiobooks). They protect your library data, watchlists, playlists, automations and settings. See [Backups](#set-db-maintenance) for all of it.
 
-- **Backup Now** — creates a timestamped copy of the database.
+- **Back up now** — creates a timestamped copy of the database.
 - **Download** — save any backup to your local machine.
 - **Restore** — restore from a selected backup (your current state is backed up first, so restores are reversible).
 - **Delete** — remove individual backups.
-- **Rolling cleanup** — automatically keeps only the 5 most recent backups to save disk space.
-
-![Backup Manager with timestamped database backups and restore controls](dash-backup.jpg)
+- **Rolling cleanup** — automatically keeps the newest backups of each database, five unless you change it there.
 
 > [!TIP]
 > The **Auto-Backup Database** system automation creates a backup every 3 days automatically. Adjust the interval in [Automations](#auto-system).
@@ -218,7 +216,7 @@ Repair and maintenance live on the **Tools** page, which has four pills:
 - **Findings** — what the repair jobs found (missing tags, duplicates, dead files, …), with the library's health score. You fix them one at a time or in bulk.
 - **Jobs** — what is running, **Run a check** (a few jobs queued together), the **Areas**, and every job with its schedule, switch and settings.
 - **History** — every run of every job: what it checked, what it found, and why it failed if it did.
-- **Tools** — scans and maintenance you start by hand: **Media Server Scan**, **Metadata Updater**, **Backup Manager**, **Download Blacklist**, **Metadata Cache**, **Discovery Pool**, and more.
+- **Tools** — scans and maintenance you start by hand: **Media Server Scan**, **Metadata Updater**, **Download Blacklist**, **Metadata Cache**, **Discovery Pool**, and more.
 
 The **Scheduled jobs** switch at the top lets enabled jobs run on their schedules. With it off, a job only runs when you start it.
 
@@ -347,8 +345,8 @@ The bell sits bottom right on every page. The red count is notes you have not se
 
 - **Health** — a pill in the header counts what is down, what is a warning and what is fine. Click it for **System health**: one row per check, the worst first, with the facts of a healthy check as small labels. The **storage checks** really write, flush, read back, rename and delete a small hidden file in each music folder, and time it, so a network share that accepts writes but can't rename, or a slow or sleeping mount, shows up. They also say whether finished downloads move into the library instantly (one drive) or get copied (two drives: slower, and room for both while it runs).
 - **Filters** — **All**, **Problems**, **Warnings**, **Done** and **Info**, each with how many it holds. A kind with nothing in it is not offered.
-- **Running now** — a row for every long job (scans, automations, sync, imports, overlays, games indexing and catalog syncs, the backup download) with its progress and a link to its page. Three show; the rest fold under "and N more running". **See all** opens Activity.
-- **Needs you** — a job that is paused, or was stopped by a restart, with how long it ran. It waits for you to resume or cancel it in Activity; the bell does not ring for it.
+- **Running now** — a row for every long job (scans, automations, sync, imports, overlays, games indexing and catalog syncs, the library upgrade and the matching after it, the backup download) with its progress and a link to its page. Three show; the rest fold under "and N more running". **See all** opens Activity.
+- **Needs you** — a job that is paused, or was stopped by a restart, with how long it ran. It waits for you to resume or cancel it in Activity; the bell does not ring for it. One does mark the bell: a library upgrade that failed, because downloads, sync and automations wait for it. Its row says why, and an admin gets **Retry now**.
 - **Activity** — the list button in the header opens Activity (below). Its label says how many jobs are running.
 - **New** — notes that arrived since you last closed the panel, marked with a dot. They stay new until you close it, then move under **Earlier today**, **Yesterday** or **Older**.
 - **A note** — a file path is cut to the file's name in the sentence, with the whole path on its own line and **Copy path**. Three or more notes in a row that say the same thing about different things fold into one with "and N more like this". Point at a note to dismiss it.
@@ -358,7 +356,7 @@ The bell sits bottom right on every page. The red count is notes you have not se
 
 ## What a member sees
 
-The panel is everyone's, but what the server is doing is the admin's. A member's panel holds their own notes, their own downloads, their own automations and their listening imports. Health, the footer (downloads across the server, uptime, memory), library scans, repair jobs, the wishlist run and the video jobs are not there, and the server refuses those feeds to a member too.
+The panel is everyone's, but what the server is doing is the admin's. A member's panel holds their own notes, their own downloads, their own automations, their listening imports, and the library upgrade while it holds everybody up. Health, the footer (downloads across the server, uptime, memory), library scans, repair jobs, the wishlist run and the video jobs are not there, and the server refuses those feeds to a member too.
 
 The dashboards follow the same line. A member's hero shows the size of their own library, and under it a **Browse library** button when they may open the Library page (and **Repair** when an admin gave them Tools). The media server's name and state, when it was last scanned, the database's size, the disk the video library takes, the scans, **Review downloads**, **Poster manager** and the alerts band (a server down, a Spotify ban) are the admin's. So is the **Spotify Rate Limited** window and the toasts around it: a member's searches fall back on their own, there is nothing for them to do about it.
 
@@ -372,7 +370,7 @@ One place for every long job SoulSync runs, whichever page started it: indexing 
 
 Leaving a page, refreshing or opening another tab never loses a job or starts it again: Activity reads each job from the part of SoulSync that runs it. A refresh with Activity open opens it again. A games index cut off by a restart waits there, stopped by a restart, until you resume or cancel it.
 
-A member sees their own jobs (their automations, their downloads); the server's jobs and their controls are the admin's.
+A member sees their own jobs (their automations, their downloads) and the library upgrade; the server's other jobs, and the controls, are the admin's.
 
 ## Toasts
 
@@ -547,6 +545,8 @@ Bulk: **✔ Approve all**, **🧹 Clean orphaned** (removes dead log rows whose 
 > [!TIP]
 > Approve means "I listened, it's the right track" — the file is marked human-verified and nothing flags it again.
 
+New and small releases often aren't in AcoustID at all. If you'd rather not approve those by hand, turn on **Approve songs AcoustID doesn't know** (Settings → Connections → AcoustID, off by default): a file AcoustID has no entry for skips this list when the MusicBrainz ID in its tags is the song's and its length is within 3 seconds. It shows as **Matched by ID**. A mismatch or an unclear answer still waits here.
+
 ### 🛡 Quarantine
 Files that **failed** verification and were **not** imported. Trigger badges: **DURATION / INTEGRITY**, **ACOUSTID MISMATCH**, **ACOUSTID UNVERIFIED**, **BIT DEPTH FILTER**. Alternative rejected candidates for the same track fold behind "▾ N more"; **🗑 Delete all N** clears a whole candidate group. The ⋯ menu also deletes one kind at a time (in your library, not confirmed, failed integrity check, AcoustID mismatch, bit depth filter), each with its count, so you can clear the noise before going through the rest.
 
@@ -622,7 +622,7 @@ The tracker also logs rate-limit **events** (bans, peaks, escalations — last 2
             title: 'Config Migration',
             lede: 'Export every setting as one JSON file to move installs — or import one here.',
             body: `
-The **Config Migration** card ("Export every setting (music + video) as one JSON file to move to a new install, or import one here.") opens the export/import modal via **Export / Import Config**. **Admin only.**
+**Settings > System > Backups** has a **Settings only** card: every setting of every side as one JSON file, to set up a new install the same way. **Export or import settings** opens the window below. **Admin only.**
 
 ![Config Migration modal for exporting or importing every setting as one JSON file](dash-config-migration.jpg)
 
@@ -714,7 +714,7 @@ When the library learns something after a download (enrichment finds a genre, a 
 
 | Setting | What it writes |
 |---|---|
-| **Fill empty tags only** (the default while post-processing writes tags) | A tag that is blank in the file and known to the library: title, artist, album artist, album, year, genre, track and disc numbers and totals. A cover only when the file has none and the album already has one in your library. A tag the file has is never replaced |
+| **Fill empty tags only** (the default while post-processing writes tags) | A tag that is blank in the file and known to the library: title, artist, album artist, album, year, genre, BPM, track and disc numbers and totals. A BPM of 0 counts as blank. A cover only when the file has none and the album already has one in your library. A tag the file has is never replaced |
 | **Fill and update** | Also replaces tags that differ from the library, the same write as applying the finding. A genre or year difference stays alone unless **Flag genre differences** / **Flag year differences** is on |
 | **Off** | Nothing. Blanks are filed as Library Re-tag findings, as before. An import does not fill blanks either |
 
@@ -807,7 +807,7 @@ The **Duplicate Cleaner** card ("Detect and remove duplicate tracks in your musi
 
 ## How it decides
 
-It scans your music library folder and groups audio files (FLAC, MP3, M4A, AAC, Opus, OGG, WAV, APE, WMA, ALAC, AIFF, DSF, DFF) by **same directory + same filename ignoring extension**.
+It scans your music library folder and groups audio files (FLAC, MP3, M4A, AAC, Opus, OGG, OGA, WAV, APE, WavPack, WMA, ALAC, AIFF, DSF, DFF) by **same directory + same filename ignoring extension**.
 
 - **Keep rule:** best format wins — FLAC/lossless tier > OPUS/OGG > M4A/AAC > MP3/WMA; same-format ties broken by **larger file size**.
 - **Losers are moved, not deleted** — into a \`.deleted/\` folder inside your music library folder with relative paths preserved, recorded in the deleted-files quarantine so they can be restored and aged by your retention policy (see the 🗑 Deleted view on [Active Downloads](#dash-downloads-deep)).
@@ -839,7 +839,7 @@ The **\<Server\> Database Updater** card (e.g. "Plex Database Updater") shows **
 
 Pick from the update-type select, then click **Update Database** (the button stays as **Stop Update** while running — even during "Starting…" so a wedged start is cancellable):
 
-- **Incremental Update** (default) — only what is new since the last update. Fast. With a media server it reads the server's recently added albums; with SoulSync Standalone it walks your music folders and adds the files the library doesn't know yet.
+- **Incremental Update** (default) — only what is new since the last update. Fast. With a media server it reads what the server added recently. On Jellyfin it also reads every song that changed there since the last update, because a renamed or moved file is a new song to Jellyfin; the first of these updates looks at your whole library once. With SoulSync Standalone it walks your music folders and adds the files the library doesn't know yet.
 - **Full Refresh** — confirm dialog: "A full refresh re-reads your whole library and updates what changed. Nothing is cleared first. It can take a long time." With Standalone it also re-reads every known file's tags and quality.
 - **Deep Scan** — confirm dialog: "A deep scan re-checks every track in your library… Catches what the regular scans missed · Removes tracks that are no longer there · Preserves all existing metadata and enrichment data." With a media server it adds tracks that were missed and removes ones the server no longer has. With Standalone it adds the files in your music folder the library doesn't know and records the ones that have gone missing, without re-reading every file's tags. (If you turned off "Music Library is my permanent library", files it doesn't know go to the Import folder to be matched instead.)
 

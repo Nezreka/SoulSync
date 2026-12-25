@@ -33,4 +33,5 @@ def test_the_play_log_sends_the_playlist():
 def test_now_playing_sends_the_playlist():
     body = _function("npMaybeSendNowPlaying")
     assert "'/api/library/now-playing'" in body
-    assert "context: currentTrack.play_context || null" in body
+    assert "JSON.stringify(npNowPlayingBody())" in body
+    assert "context: currentTrack.play_context || null" in _function("npNowPlayingBody")

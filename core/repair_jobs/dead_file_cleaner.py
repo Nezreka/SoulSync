@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 from core.repair_jobs import register_job
 from core.repair_jobs.base import JobContext, JobResult, RepairJob, scoped_file_subjects
@@ -12,6 +13,9 @@ logger = get_logger("repair_job.dead_files")
 
 # files per rescan call: Stop / Pause are honoured between them
 _CHUNK = 500
+# a large library: files per look at the disk, and looks at the same time
+_LOOK_BATCH = 500
+_LOOKERS = 4
 # 3.6.1's guard: from this many files on, half of them unreachable at once is
 # a mount or path-mapping problem, not that many deleted files
 _GUARD_MIN_FILES = 25
@@ -276,6 +280,29 @@ def _unreachable_paths(context: JobContext, subjects: list):
     return unreachable
 
 
+def _absent(rows: list, config_manager) -> set:
+    """the file ids of ``rows`` (``(path, id, state)`` in path order) that are
+    not on disk. Each folder is listed once: a look per file, in the order the
+    files were added, went back and forth over the disks at 80 files a second"""
+    from core.library2.paths import remembered_roots, resolve_lib2_path
+
+    absent, folder, names = set(), None, set()
+    with remembered_roots():
+        for path, file_id, _state in rows:
+            head, name = os.path.split(path)
+            if head == folder and name in names:
+                continue
+            found = resolve_lib2_path(path, config_manager=config_manager)
+            if not found or not os.path.exists(found):
+                absent.add(file_id)
+            elif head != folder and os.path.basename(found) == name:
+                try:
+                    folder, names = head, set(os.listdir(os.path.dirname(found)))
+                except OSError:
+                    folder, names = None, set()
+    return absent
+
+
 @register_job
 class DeadFileCleanerJob(RepairJob):
     job_id = "dead_file_cleaner"
@@ -322,7 +349,7 @@ class DeadFileCleanerJob(RepairJob):
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
         try:
-            from core.library2.maintenance_subjects import active_file_subjects
+            from core.library2.maintenance_subjects import LibraryTooLarge, active_file_subjects
             from core.library2.scan import rescan_files
 
             before = scoped_file_subjects(context, active_file_subjects(
@@ -373,6 +400,13 @@ class DeadFileCleanerJob(RepairJob):
             after = scoped_file_subjects(context, active_file_subjects(
                 context.db, context.config_manager, include_missing=True,
             ))
+        except LibraryTooLarge:
+            try:
+                return self._scan_by_path(context, result)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Native dead-file scan failed: %s", exc, exc_info=True)
+                result.errors += 1
+                return result
         except Exception as exc:  # noqa: BLE001
             logger.error("Native dead-file scan failed: %s", exc, exc_info=True)
             result.errors += 1
@@ -391,6 +425,73 @@ class DeadFileCleanerJob(RepairJob):
                 db=context.db, config_manager=context.config_manager)
             result.findings_created += created
             result.findings_skipped_dedup += skipped
+        return result
+
+    def _scan_by_path(self, context: JobContext, result: JobResult) -> JobResult:
+        """The same scan for a library whose records do not fit in memory:
+        every path is looked at first (read only), and only the files that
+        are not there, or were already waiting for a second look, are handed
+        to the rescan that marks them."""
+        from core.library2.maintenance_subjects import active_file_subjects, indexed_file_states
+        from core.library2.scan import _made_up_server_path, rescan_files
+
+        share, minimum = self._guard_settings(context)
+        gone, again, confirmed, look_at, live = [], [], [], [], 0
+        for file_id, path, state, source in indexed_file_states(context.db):
+            if state == "missing_confirmed":
+                confirmed.append(file_id)
+            elif state == "active" or not _made_up_server_path({"path": path, "source": source}):
+                # (a waiting made-up path was never a place on disk: no scan can settle it)
+                look_at.append((path, file_id, state))
+        look_at.sort()
+        total = len(look_at)
+        if context.report_progress:
+            context.report_progress(phase=f'Checking {total} files...', total=total)
+        batches = [look_at[i:i + _LOOK_BATCH] for i in range(0, total, _LOOK_BATCH)]
+        with ThreadPoolExecutor(_LOOKERS, thread_name_prefix="dead-files") as pool:
+            for start in range(0, len(batches), _LOOKERS):
+                if context.check_stop() or context.wait_if_paused():
+                    return result
+                window = batches[start:start + _LOOKERS]
+                for batch, absent in zip(window, pool.map(
+                        lambda rows: _absent(rows, context.config_manager), window), strict=True):
+                    for path, file_id, state in batch:
+                        if state != "active":
+                            again.append(file_id)
+                            continue
+                        live += 1
+                        if file_id in absent:
+                            gone.append((file_id, path))
+                    result.scanned += len(batch)
+                if context.update_progress:
+                    context.update_progress(result.scanned, total)
+        del look_at, batches
+        if live and live >= minimum and len(gone) >= live * share:
+            result.stopped_early = _unreachable_report(
+                context, missing=len(gone), checked=live, paths=[p for _i, p in gone[:1000]])
+            return result
+
+        def allowed(ids):
+            # the jobs' own rules on what a run may touch (locked albums)
+            return [s for start in range(0, len(ids), _CHUNK) for s in active_file_subjects(
+                context.db, context.config_manager, include_missing=True,
+                file_ids=ids[start:start + _CHUNK])]
+
+        look = [int(s["file_id"]) for s in allowed([i for i, _p in gone] + again)]
+        for start in range(0, len(look), _CHUNK):
+            if context.check_stop() or context.wait_if_paused():
+                return result
+            rescan_files(context.db, file_ids=look[start:start + _CHUNK], outage_guard=False)
+        dead = [s for s in allowed(confirmed + look) if s.get("file_state") == "missing_confirmed"]
+        logger.info("Dead file scan: %d of %d files not found, %d confirmed missing",
+                    len(gone), live, len(dead))
+        if context.create_finding:
+            created, skipped = file_dead_findings(
+                context.create_finding, dead, check_stop=context.check_stop)
+            result.findings_created += created
+            result.findings_skipped_dedup += skipped
+        if context.update_progress:
+            context.update_progress(total, total)
         return result
 
     def estimate_scope(self, context: JobContext) -> int:

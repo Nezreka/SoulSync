@@ -49,6 +49,7 @@ import {
   useAudiobookFolderConfigured,
   useSetAudiobookRoute,
 } from '@/features/audiobook-routes/audiobook-routes.queries';
+import { useLeftOut } from '@/features/left-out/left-out';
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
 import { thumb } from '@/platform/artwork-thumb';
 import { getShellBridge } from '@/platform/shell/bridge';
@@ -62,7 +63,6 @@ import type {
   ArtistDetailResponse,
 } from '../../artist-detail/-artist-detail.types';
 
-import { playLibraryV2ArtistRadio } from '../-artist-radio';
 import { bitrateKbps, formatBitrate, formatQuality, qualityParts } from '../-bitrate';
 import { catalogueAbout } from '../-library-v2.about';
 import {
@@ -167,14 +167,13 @@ import { albumQueueRows, artistQueueRows, playlistTrack, queueableRows } from '.
 import { copiesNote, releaseLeads, withoutShadowEntries } from '../-library-v2.releases';
 import { getServiceUrl } from '../-library-v2.service-links';
 import {
-  fetchLibraryShuffle,
   fetchSongsToPlay,
   type LibrarySearch,
   type LibrarySong,
   librarySongsListQueryOptions,
   PLAY_ALL_LIMIT,
   readSongsResponse,
-  shuffled,
+  songFilters,
   songQueueTrack,
 } from '../-library-v2.songs';
 import {
@@ -188,6 +187,7 @@ import {
   type LibraryV2AlbumListItem,
   type LibraryV2AlbumSort,
   type LibraryV2AlbumSummary,
+  type LibraryV2ArtistAliasMember,
   type LibraryV2ArtistDetail,
   type LibraryV2ArtistSettings,
   type LibraryV2ArtistSummary,
@@ -230,12 +230,14 @@ import { ActionMenu } from '../../artist-detail/-ui/action-menu';
 import { AppearsOnSection } from '../../artist-detail/-ui/appears-on-section';
 import { ArtistVideosSection } from '../../artist-detail/-ui/artist-videos-section';
 import { ConcertsSection } from '../../artist-detail/-ui/concerts-section';
+import { ConnectionsSection } from '../../artist-detail/-ui/connections-section';
 import { DiscographyModal } from '../../artist-detail/-ui/discography-modal';
 import { NewsSection } from '../../artist-detail/-ui/news-section';
 import { ReassignModal } from '../../artist-detail/-ui/reassign-modal';
 import { ReidentifyModal } from '../../artist-detail/-ui/reidentify-modal';
 import { SimilarArtistsSection } from '../../artist-detail/-ui/similar-artists-section';
 import { WatchlistAddModal } from '../../artist-detail/-ui/watchlist-add-modal';
+import { AlbumCredits } from './album-credits';
 import { AlbumVersionsModal } from './album-versions-modal';
 import { AlbumArtPickerModal, ArtistImagePickerModal } from './art-picker-modal';
 import { ArtistHeroVideo } from './artist-hero-video';
@@ -419,6 +421,11 @@ function profileLabel(name: string, source?: LibraryV2QualityProfileSource): str
 export function clampPercent(value: number | null | undefined): number {
   if (value == null || Number.isNaN(value)) return 0;
   return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+/** "1 match", "7,561 artists", and "10,000+ songs" where the count was cut short. */
+function counted(count: number, one: string, many: string, capped = false): string {
+  return `${count.toLocaleString()}${capped ? '+' : ''} ${count === 1 && !capped ? one : many}`;
 }
 
 /** `duration` travels in milliseconds (`lib2_tracks.duration`) end to end. */
@@ -1623,6 +1630,21 @@ export function TrackCheckBadge({ file }: { file: LibraryV2TrackFile | null }) {
       </span>
     );
   }
+  // approved by its id while AcoustID had no entry for it (#2963, opt-in): not
+  // "Verified", nothing listened to it, and nothing to review either
+  if (file.verification_status === 'id_matched') {
+    return (
+      <span
+        className={`${styles.verificationBadge} ${styles.verificationHuman}`}
+        title={
+          detail ||
+          'AcoustID has no entry for this song. Its MusicBrainz recording and length match'
+        }
+      >
+        Matched by ID
+      </span>
+    );
+  }
   if (file.acoustid_status === 'skip') {
     return (
       <span
@@ -2092,10 +2114,20 @@ function ArtistMatchChips({
  *  alias id's detail response to its canonical — see docs §24.4), so the
  *  rendered chips are exactly its linked aliases. Deliberately minimal (no
  *  suggestion/recovery UX) — that is §41's separate, larger scope. */
-export function ArtistAliases({ artistId, artistName }: { artistId: number; artistName: string }) {
+export function ArtistAliases({
+  artistId,
+  artistName,
+  onPreviewRetag,
+  onPreviewRename,
+}: {
+  artistId: number;
+  artistName: string;
+  onPreviewRetag?: () => void;
+  onPreviewRename?: () => void;
+}) {
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
-  const [linking, setLinking] = useState(false);
+  const [linking, setLinking] = useState<LibraryV2ArtistAliasMember | boolean>(false);
   const query = useQuery(libraryV2ArtistAliasesQueryOptions(artistId));
   const unlink = useMutation({
     mutationFn: (aliasId: number) => {
@@ -2110,13 +2142,31 @@ export function ArtistAliases({ artistId, artistName }: { artistId: number; arti
   return (
     <div className={styles.aliasChips}>
       {aliases.map((m) => (
-        <span key={m.id} className={styles.aliasChip}>
+        <span
+          key={m.id}
+          className={styles.aliasChip}
+          title={m.music_moved ? `Music under ${m.name} is filed as ${artistName}` : undefined}
+        >
           {m.name}
+          {canWrite && !m.music_moved ? (
+            <button
+              type="button"
+              className={styles.aliasChipRemove}
+              title={`Move the music of ${m.name} to ${artistName}`}
+              onClick={() => setLinking(m)}
+            >
+              Move music
+            </button>
+          ) : null}
           {canWrite ? (
             <button
               type="button"
               className={styles.aliasChipRemove}
-              title={`Unlink ${m.name} (it becomes a standalone artist again)`}
+              title={
+                m.music_moved
+                  ? `Unlink ${m.name} (it becomes a standalone artist again, with its albums)`
+                  : `Unlink ${m.name} (it becomes a standalone artist again)`
+              }
               disabled={unlink.isPending}
               onClick={() => unlink.mutate(m.id)}
             >
@@ -2156,6 +2206,9 @@ export function ArtistAliases({ artistId, artistName }: { artistId: number; arti
         <LinkArtistAliasModal
           artistId={artistId}
           artistName={artistName}
+          linked={typeof linking === 'object' ? linking : undefined}
+          onPreviewRetag={onPreviewRetag}
+          onPreviewRename={onPreviewRename}
           onClose={() => setLinking(false)}
         />
       ) : null}
@@ -2164,19 +2217,30 @@ export function ArtistAliases({ artistId, artistName }: { artistId: number; arti
 }
 
 /** Search the local library for the OTHER artist row to link as an alias —
- *  reuses the existing artist search endpoint (no new search infra). */
+ *  reuses the existing artist search endpoint (no new search infra).
+ *  #2948: the alias keeps its own albums, or its music moves here; what moved
+ *  still says the old name in its files, so the window goes on to the Retag
+ *  and Organize previews. ``linked``: an alias already there, only to move. */
 function LinkArtistAliasModal({
   artistId,
   artistName,
+  linked,
+  onPreviewRetag,
+  onPreviewRename,
   onClose,
 }: {
   artistId: number;
   artistName: string;
+  linked?: LibraryV2ArtistAliasMember;
+  onPreviewRetag?: () => void;
+  onPreviewRename?: () => void;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const canWrite = useLibraryV2CanWrite();
   const [query, setQuery] = useState('');
+  const [moveMusic, setMoveMusic] = useState(Boolean(linked));
+  const [moved, setMoved] = useState<{ name: string; albums: number } | null>(null);
   const search = useMutation({
     mutationFn: (q: string) =>
       fetchLibraryV2Artists({ q, sort: 'name', page: 1, monitored: 'all' }),
@@ -2185,18 +2249,120 @@ function LinkArtistAliasModal({
   // reverse made this artist the alias, so a second link failed with "already
   // has aliases of its own".
   const link = useMutation({
-    mutationFn: (aliasId: number) => {
+    mutationFn: (alias: { id: number; name: string }) => {
       if (!canWrite) throw new Error('Library changes require the admin profile');
-      return linkLibraryV2ArtistAlias(aliasId, artistId);
+      return linkLibraryV2ArtistAlias(alias.id, artistId, moveMusic);
     },
-    onSuccess: async () => {
+    onSuccess: async (albums, alias) => {
+      if (moveMusic) setMoved({ name: alias.name, albums });
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
-      onClose();
+      if (!moveMusic) onClose();
     },
   });
   const results = (search.data?.artists ?? []).filter((a) => a.id !== artistId);
+  if (moved) {
+    const next = (open?: () => void) => () => {
+      onClose();
+      open?.();
+    };
+    return (
+      <ModalShell title={`${moved.name} is now ${artistName}`} onClose={onClose}>
+        <p>
+          {moved.albums > 0
+            ? `${moved.albums} ${moved.albums === 1 ? 'album' : 'albums'} moved here. `
+            : 'There were no albums to move. '}
+          New downloads and imports under {moved.name} are filed as {artistName} from now on.
+        </p>
+        {moved.albums > 0 ? (
+          <p className={styles.aliasNextStep}>
+            The files still say {moved.name} in their tags and folders. Preview what would change
+            before anything is written.
+          </p>
+        ) : null}
+        <div className={styles.modalActions}>
+          {moved.albums > 0 && onPreviewRename ? (
+            <button type="button" className={styles.btnGhost} onClick={next(onPreviewRename)}>
+              Preview folders
+            </button>
+          ) : null}
+          {moved.albums > 0 && onPreviewRetag ? (
+            <button type="button" className={styles.btnGhost} onClick={next(onPreviewRetag)}>
+              Preview tags
+            </button>
+          ) : null}
+          <button type="button" className={styles.btnPrimary} onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </ModalShell>
+    );
+  }
+  if (linked) {
+    return (
+      <ModalShell title={`Move the music of ${linked.name}?`} onClose={onClose}>
+        <p>
+          Its albums become {artistName}’s, and so does everything that comes in under {linked.name}{' '}
+          from now on. No file is changed yet, and unlinking brings the albums back.
+        </p>
+        {link.isError ? (
+          <div className={styles.searchError}>
+            {mutationErrorMessage(link.error, 'Move failed')}
+          </div>
+        ) : null}
+        <div className={styles.modalActions}>
+          <button type="button" className={styles.btnGhost} onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className={styles.btnPrimary}
+            data-requires-write=""
+            disabled={link.isPending || !canWrite}
+            onClick={() => link.mutate(linked)}
+          >
+            {link.isPending ? 'Moving…' : 'Move music'}
+          </button>
+        </div>
+      </ModalShell>
+    );
+  }
   return (
     <ModalShell title={`Link an alias of ${artistName}`} onClose={onClose}>
+      <div className={styles.aliasModes} role="radiogroup" aria-label="What happens to its music">
+        <label
+          className={`${styles.fileRemovalChoice} ${moveMusic ? '' : styles.fileRemovalChoiceActive}`}
+        >
+          <input
+            type="radio"
+            name="alias-music"
+            checked={!moveMusic}
+            disabled={link.isPending}
+            onChange={() => setMoveMusic(false)}
+          />
+          <span>
+            <strong>Only show them together</strong>
+            <small>Both names keep their own albums, folders and tags.</small>
+          </span>
+        </label>
+        <label
+          className={`${styles.fileRemovalChoice} ${moveMusic ? styles.fileRemovalChoiceActive : ''}`}
+        >
+          <input
+            type="radio"
+            name="alias-music"
+            checked={moveMusic}
+            disabled={link.isPending}
+            onChange={() => setMoveMusic(true)}
+          />
+          <span>
+            <strong>Move the music here</strong>
+            <small>
+              Its albums become {artistName}’s, and new music under that name is filed here too.
+              Unlinking brings the albums back.
+            </small>
+          </span>
+        </label>
+      </div>
       <div className={styles.matchSearchRow}>
         <input
           className={styles.searchInput}
@@ -2241,10 +2407,10 @@ function LinkArtistAliasModal({
               data-requires-write=""
               disabled={link.isPending || !canWrite}
               onClick={() => {
-                if (canWrite) link.mutate(a.id);
+                if (canWrite) link.mutate(a);
               }}
             >
-              {link.isPending ? 'Linking…' : 'Link'}
+              {link.isPending ? 'Linking…' : moveMusic ? 'Link and move' : 'Link'}
             </button>
           </div>
         ))}
@@ -2654,6 +2820,7 @@ export function ArtistSettingsModal({
                 <HolidayFlag entity="artist" id={artist.id} />
               </div>
             ) : null}
+            <TasteSetting name={artist.name} />
             <AudiobookRouteSetting name={artist.name} />
           </aside>
         </div>
@@ -3630,6 +3797,18 @@ export function AlbumOverflowMenu({
               >
                 Copy link
               </button>
+              {album.owns_files ? (
+                <button
+                  type="button"
+                  className={styles.overflowMenuItem}
+                  onClick={() => {
+                    setOpen(false);
+                    void window.startSetRadio?.('album', album.id, album.title || 'this album');
+                  }}
+                >
+                  Start radio
+                </button>
+              ) : null}
               <button
                 type="button"
                 className={styles.overflowMenuItem}
@@ -5570,7 +5749,9 @@ function ArtistIndexView() {
           <h1 className={styles.title}>Library</h1>
           <p className={styles.subtitle}>
             {pagination
-              ? `${pagination.total_count} ${hasActiveArtistFilters ? 'matches' : 'artists'}`
+              ? hasActiveArtistFilters
+                ? counted(pagination.total_count, 'match', 'matches')
+                : counted(pagination.total_count, 'artist', 'artists')
               : 'Browse your complete music collection'}
           </p>
         </div>
@@ -5845,7 +6026,9 @@ function AlbumIndexView() {
           <h1 className={styles.title}>Library</h1>
           <p className={styles.subtitle}>
             {pagination
-              ? `${pagination.total_count} ${filtered ? 'matches' : 'albums'}`
+              ? filtered
+                ? counted(pagination.total_count, 'match', 'matches')
+                : counted(pagination.total_count, 'album', 'albums')
               : 'Albums across all artists'}
           </p>
         </div>
@@ -6216,26 +6399,25 @@ function SongIndexView() {
     void navigate({ search: (p) => ({ ...p, ...patch, page: 1 }) });
 
   /** Play all: the first PLAY_ALL_LIMIT songs of what's shown, in order.
-   *  Shuffle: with nothing filtered, songs from the whole library at random;
-   *  filtered, the first PLAY_ALL_LIMIT matches shuffled. */
+   *  Shuffle: all of what's shown, the queue fills up as it runs low. */
   const [queueing, setQueueing] = useState(false);
   const playSongs = async (shuffle: boolean) => {
     if (queueing) return;
     setQueueing(true);
     try {
-      const whole = shuffle && !filtered;
-      const list = (await (whole ? fetchLibraryShuffle() : fetchSongsToPlay(asked))).filter(
-        (s) => s.file_path,
-      );
+      const name = q ? `Songs matching "${q}"` : 'Your songs';
+      if (shuffle) {
+        const played = await window.shuffleLibraryView?.(songFilters(asked), name);
+        if (played?.status === 'empty') window.showToast?.('Nothing here to play', 'info');
+        return;
+      }
+      const list = (await fetchSongsToPlay(asked)).filter((s) => s.file_path);
       if (!list.length) {
         window.showToast?.('Nothing here to play', 'info');
         return;
       }
-      await window.playTrackList?.(
-        (shuffle ? shuffled(list) : list).map(songQueueTrack),
-        q ? `Songs matching "${q}"` : 'Your songs',
-      );
-      if (!whole && ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped)) {
+      await window.playTrackList?.(list.map(songQueueTrack), name);
+      if ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped) {
         window.showToast?.(`Playing the first ${PLAY_ALL_LIMIT} songs`, 'info');
       }
     } catch {
@@ -6277,9 +6459,9 @@ function SongIndexView() {
           <h1 className={styles.title}>Library</h1>
           <p className={styles.subtitle}>
             {pagination
-              ? `${pagination.total_count.toLocaleString()}${pagination.total_capped ? '+' : ''} ${
-                  filtered ? 'matches' : 'songs'
-                }`
+              ? filtered
+                ? counted(pagination.total_count, 'match', 'matches', pagination.total_capped)
+                : counted(pagination.total_count, 'song', 'songs', pagination.total_capped)
               : 'Songs across all artists'}
           </p>
         </div>
@@ -6337,11 +6519,7 @@ function SongIndexView() {
           <button
             type="button"
             disabled={queueing || songs.length === 0}
-            title={
-              filtered
-                ? `Shuffle these songs (up to ${PLAY_ALL_LIMIT})`
-                : `Shuffle ${PLAY_ALL_LIMIT} songs from your whole library`
-            }
+            title={filtered ? 'Shuffle all of these songs' : 'Shuffle your whole library'}
             onClick={() => void playSongs(true)}
           >
             Shuffle
@@ -6385,7 +6563,7 @@ function SongIndexView() {
           query={q}
           context={q ? `Songs matching "${q}"` : 'Your songs'}
           stale={songsQuery.isPlaceholderData}
-          search={search}
+          search={asked}
           totalCount={pagination?.total_count ?? songs.length}
           onChanged={() => void songsQuery.refetch()}
         />
@@ -6495,17 +6673,14 @@ function LibrarySectionTabs() {
       >
         Songs
       </button>
-      <button
-        type="button"
-        className={search.section === 'wanted' ? styles.viewActive : ''}
-        onClick={() =>
-          void navigate({
-            search: (previous) => librarySectionSearch(previous, 'wanted'),
-          })
-        }
-      >
-        Wanted
-      </button>
+      {/* what's missing is worked through on the Wishlist, so it isn't a fourth
+          way to browse here. the list still opens from a missing count (an
+          artist's, or the one on top), and shows its tab while you're on it. */}
+      {search.section === 'wanted' ? (
+        <button type="button" className={styles.viewActive} aria-current="page">
+          Missing tracks
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -6581,7 +6756,7 @@ function WantedIndexView() {
           <p className={styles.subtitle}>
             {pagination
               ? `${pagination.total_count} ${WANTED_KIND_LABELS[search.wantedKind].toLowerCase()} track${pagination.total_count === 1 ? '' : 's'}`
-              : 'Wanted tracks across the whole library'}
+              : 'Missing tracks across the whole library'}
           </p>
         </div>
       </header>
@@ -7451,6 +7626,7 @@ function AlbumDetailView({ albumId }: { albumId: number }) {
             currentArtistId={previousArtist}
             onOpenArtist={openTrackArtist}
           />
+          <AlbumCredits albumId={album.id} />
           {modalAction && INTERACTIVE_RE.test(modalAction.action) ? (
             <InteractiveSearchModal
               initialQuery={buildSearchQuery(
@@ -7595,6 +7771,7 @@ const TOOLBAR_BUTTON_NOTES: Partial<Record<ArtistToolbarButton, string>> = {
 const SECTION_HINTS: Partial<Record<LibraryViewSection, string>> = {
   your_plays: 'Your plays of this artist, month by month',
   most_played: 'Their songs you play most',
+  connections: 'Who is in the band, and the bands they are in',
 };
 
 /** View Settings' artist page part, kept per profile: which toolbar buttons
@@ -8958,8 +9135,10 @@ function CatalogueArtistHero({
   headerToggle,
   facts,
   otherSourceCounts,
+  filePreviews,
 }: {
   artist: LibraryV2ArtistDetail;
+  filePreviews: { onPreviewRetag: () => void; onPreviewRename: () => void };
   onPickImage: () => void;
   headerToggle: ReactNode;
   facts?: ReactNode;
@@ -9038,7 +9217,7 @@ function CatalogueArtistHero({
           <button
             type="button"
             className={`library-artist-radio-btn ${styles.heroSecondary}`}
-            onClick={() => void playLibraryV2ArtistRadio(artist.id, artist.name)}
+            onClick={() => void window.startSetRadio?.('artist', artist.id, artist.name)}
           >
             <SvgIcon name="radio" />
             Artist Radio
@@ -9049,7 +9228,7 @@ function CatalogueArtistHero({
             imageUrl={artist.image_url ?? ''}
             providerIds={artist.provider_ids}
           />
-          <ArtistAliases artistId={artist.id} artistName={artist.name} />
+          <ArtistAliases artistId={artist.id} artistName={artist.name} {...filePreviews} />
           <OwnedArtistHeroExtras
             artistId={artist.id}
             artistName={artist.name}
@@ -9129,6 +9308,25 @@ function AudiobookRouteSetting({ name }: { name: string }) {
           checked={routed}
           disabled={!canWrite || query.isPending || query.isError || noFolder || toggle.isPending}
           onChange={(checked) => toggle.mutate(checked)}
+        />
+      </div>
+    </SettingsGroup>
+  );
+}
+
+/** whether what you play by them shapes your recommendations. each person's own */
+function TasteSetting({ name }: { name: string }) {
+  const taste = useLeftOut({ kind: 'artist', name });
+  if (!taste.offered) return null;
+  return (
+    <SettingsGroup title="Recommendations">
+      <div className={ls.rows}>
+        <SwitchRow
+          label={taste.label}
+          sub="What you play by them still counts in your history, stats and scrobbles. It doesn't shape your mixes, radio or recommendations."
+          checked={taste.out}
+          disabled={taste.busy}
+          onChange={() => void taste.toggle()}
         />
       </div>
     </SettingsGroup>
@@ -9525,6 +9723,10 @@ function ProviderArtistView({
             <div className={styles.musicVideosPanel}>
               <ArtistVideosSection artistName={artistName} />
             </div>
+            <ConnectionsSection
+              artistName={artistName}
+              mbid={String(info?.musicbrainz_id || (source === 'musicbrainz' ? providerId : ''))}
+            />
             <SimilarArtistsSection />
             <ConcertsSection
               artistName={artistName}
@@ -9827,6 +10029,12 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
   const [showMaintenance, setShowMaintenance] = useState(false);
   const [showManageTracks, setShowManageTracks] = useState(false);
   const [showReorganizeAll, setShowReorganizeAll] = useState(false);
+  // what the alias window goes on to once it moved an artist's music (#2948)
+  const filePreviews = {
+    onPreviewRename: () => setShowReorganizeAll(true),
+    onPreviewRetag: () =>
+      setRetagTarget({ entity: 'artists', id: artistId, title: artist?.name ?? '' }),
+  };
   // after the page is up: it plans every album, so it never races the page itself
   const renameCheck = useRenameCheck(
     artistQuery.data && artistQuery.data.in_library !== false ? artistId : 0,
@@ -10282,6 +10490,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
               onPickImage={() => setShowArtPicker(true)}
               headerToggle={headerToggle}
               facts={libraryFacts}
+              filePreviews={filePreviews}
               otherSourceCounts={{
                 album: otherSources.byBucket('album').length,
                 ep: otherSources.byBucket('ep').length,
@@ -10331,7 +10540,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                 ) : null}
                 <div className={styles.artistLinkedMetadata}>
                   <ArtistMatchChips artist={artist} />
-                  <ArtistAliases artistId={artist.id} artistName={artist.name} />
+                  <ArtistAliases artistId={artist.id} artistName={artist.name} {...filePreviews} />
                 </div>
               </div>
             </header>
@@ -10518,6 +10727,12 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
             onOpenAlbum={(a) => void navigate({ search: (p) => ({ ...p, album: Number(a.id) }) })}
             onOpenArtist={(id) => openArtist(Number(id))}
           />
+          {showSection('connections') ? (
+            <ConnectionsSection
+              artistName={artist.name}
+              mbid={String(artist.provider_ids?.musicbrainz ?? '')}
+            />
+          ) : null}
           {showSimilar ? <SimilarArtistsSection /> : null}
           {showSection('concerts') ? (
             <ConcertsSection
@@ -11268,7 +11483,8 @@ const RESPONSIVE_COLUMN_MIN_WIDTHS: Record<string, number> = {
   play: 48,
   disc: 62,
   artists: 96,
-  duration: 82,
+  // "DURATION" with its sort arrow
+  duration: 100,
   bpm: 58,
   // The complete configured provider set still fits in at most two compact
   // rows. Unlike the other text columns Match must never be squeezed below
@@ -16512,8 +16728,11 @@ export function ImportButton({
   // import/migration is active so its progress remains visible, and keep the
   // empty-state trigger below for installations that genuinely have nothing.
   // Completion/artwork/error text may still be useful without presenting a
-  // misleading action that starts the legacy bootstrap again.
-  const hideImportAction = hasArtists && !running && !migrating && !startImport.isPending;
+  // misleading action that starts the legacy bootstrap again. A failed upgrade
+  // keeps its button: its text says you can start it here.
+  const failed = migration?.tone === 'error';
+  const hideImportAction =
+    hasArtists && !running && !migrating && !failed && !startImport.isPending;
   const showStatusOnly = hideImportAction && Boolean(statusMessage);
 
   if (hideImportAction && !showStatusOnly) return null;
@@ -16531,7 +16750,7 @@ export function ImportButton({
             if (canWrite) startImport.mutate({ force: false });
           }}
         >
-          {migrating ? 'Migrating…' : busy ? 'Importing…' : 'Import library'}
+          {migrating ? 'Migrating…' : busy ? 'Importing…' : failed ? 'Retry now' : 'Import library'}
         </button>
       ) : null}
       {canForce && !hideImportAction ? (

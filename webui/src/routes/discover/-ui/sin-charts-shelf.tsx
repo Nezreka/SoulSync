@@ -11,6 +11,7 @@ import { useCallback, useState } from 'react';
 
 import { openSinChart, type SinChart } from '@/features/metasync/charts';
 import { SinChartCard } from '@/features/metasync/sin-chart-card';
+import { useTranslation } from '@/i18n';
 
 import { DiscoverSection } from './discover-section';
 
@@ -23,6 +24,7 @@ export function SinChartsShelf({
   loaded: boolean;
   onToast?: (message: string) => void;
 }) {
+  const { t } = useTranslation();
   const [opening, setOpening] = useState<string | null>(null);
   const open = useCallback(
     async (chart: SinChart) => {
@@ -39,8 +41,11 @@ export function SinChartsShelf({
   return (
     <DiscoverSection
       id="sin-charts"
-      title="SoulSync charts"
-      subtitle="What the SoulSync network is collecting this week. Open one to sync or download it — nothing downloads until you do."
+      title={t('discover.sinCharts.title', { defaultValue: 'SoulSync charts' })}
+      subtitle={t('discover.sinCharts.subtitle', {
+        defaultValue:
+          'What the SoulSync network is collecting this week. Open one to sync or download it — nothing downloads until you do.',
+      })}
       count={charts.length}
       loaded={loaded}
     >

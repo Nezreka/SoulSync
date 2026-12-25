@@ -208,6 +208,23 @@ def pack_vehicle(sheet: Image.Image, rect, width: float, dir_: int, out: Path, r
     return size
 
 
+def lit_part(img: Image.Image, key: str, out: Path) -> dict:
+    """the part of a light mask with any light in it, as its own file and where
+    it sits in the whole mask (0..1). a mask covers its whole tile and is nearly
+    all empty: five a tile, drawn screen high, were most of what a roku drew
+    (15 frames a second at the coast, 30 without them). snapped to 3 px so the
+    2/3 copy lands on whole pixels, with an empty edge left round the light"""
+    box = img.getchannel('A').point(lambda a: 255 if a > 2 else 0).getbbox()
+    if not box:
+        return {'w': 0, 'h': 0}
+    x0, y0 = (max(0, (v - 3) // 3 * 3) for v in box[:2])
+    x1, y1 = (min(edge, -(-(v + 3) // 3) * 3) for v, edge in zip(box[2:], img.size, strict=True))
+    rel = f'sprites/lit/{key}.png'
+    both_scales(img.crop((x0, y0, x1, y1)), out, rel)
+    return {'file': rel, 'x': round(x0 / img.width, 5), 'y': round(y0 / img.height, 5),
+            'w': round((x1 - x0) / img.width, 5), 'h': round((y1 - y0) / img.height, 5)}
+
+
 def pack_actors(bake: Path, out: Path, actors: dict) -> dict:
     sprites = {}
     for key, origin in actors.items():
@@ -216,8 +233,12 @@ def pack_actors(bake: Path, out: Path, actors: dict) -> dict:
             # The transparent extent encodes the parent's coordinate system.
             rel = f'sprites/{key}.png'
             sprites[key] = {'file': rel, **both_scales(img, out, rel)}
+            if not key.startswith('emit-motion-'):
+                sprites[key]['lit'] = lit_part(img, key, out)
             continue
         box = img.getchannel('A').getbbox()
+        if not box and ('rooms-' in key or key.startswith('shops-')):
+            box = (0, 0, 2, 2)
         if not box:
             raise ValueError(f'empty city sprite: {key}')
         rel = f'sprites/{key}.png'
@@ -299,11 +320,45 @@ def pack_sprites(checkout: Path, out: Path) -> dict:
     # the cove cabin (stamp: left = cabin - 192, bottom = track + 6, width 1030)
     rel = 'sprites/cove.png'
     s['cove'] = {'file': rel, **sprite(Image.open(art / 'cove.png').convert('RGBA'), 1030, out, rel)}
+    rel = 'sprites/winter-cove.png'
+    s['winter-cove'] = {'file': rel, **sprite(sheet('fest-cove'), 1030, out, rel)}
     # the lighthouse (stamp light: left a - 134, bottom 712, width 324), the
     # liner (harbor: left a - 398, bottom 738, width 796), the sea serpent
     for key, width in (('light', 324), ('harbor', 796), ('serpent', 166)):
         rel = f'sprites/{key}.png'
         s[key] = {'file': rel, **sprite(Image.open(art / f'{key}.png').convert('RGBA'), width, out, rel)}
+    # Keep the winter paintings on the same moving planes as their summer
+    # counterparts. Bake the apron behind the train into the castle sprite.
+    frames = json.loads((art / 'festive.json').read_text())['frames']
+    for key, width in (('engine', 356), ('coach', 380), ('light', 215), ('harbor', 796)):
+        atlas = 'coast' if key in ('light', 'harbor') else 'winter'
+        img = cut(sheet(f'fest-{atlas}'), frames[atlas][key])
+        rel = f'sprites/winter-{key}.png'
+        s[f'winter-{key}'] = {'file': rel, **sprite(img, width, out, rel)}
+    castle = cut(sheet('fest-winter'), frames['winter']['castle'])
+    forest = cut(sheet('fest-coast'), frames['coast']['forest'])
+    ch = cw * castle.height / castle.width
+    top = track - 155 - ch
+    c = Canvas(1780, math.ceil(track + 34 - top), -890, top)
+    c.image(castle, -cw / 2, top, cw, ch)
+    c.image(foot, -890, track + 15 - fh, 1780, fh)
+    height = 1520 * forest.height / forest.width
+    c.image(forest, -760, track + 34 - height, 1520, height)
+    rel = 'sprites/winter-castle.png'
+    s['winter-castle'] = {'file': rel, 'top': round(top, 1), **both_scales(c.pil(), out, rel)}
+
+    # Roku can slide the two alternating rows independently without doing
+    # any pixel work on its render thread.
+    for hull in ('harbor', 'winter-harbor'):
+        with Image.open(out / 'fhd' / s[hull]['file']) as source:
+            rows = np.array(source.convert('RGBA'))[:-73:-1].copy()
+        for band in range(2):
+            pixels = rows.copy()
+            for y, row in enumerate(pixels):
+                fade = 0.45 * (1 - y / len(rows)) if (y // 3) % 2 == band else 0
+                row[:, 3] = row[:, 3] * fade
+            rel = f'sprites/wake-{hull}-{band}.png'
+            s[f'wake-{hull}-{band}'] = {'file': rel, **both_scales(Image.fromarray(pixels), out, rel)}
     # far planes: towers (parallax 0.56) and the ridge (both directions)
     towers = Image.open(art / 'towers.png').convert('RGBA')
     rel = 'sprites/towers.png'
@@ -493,6 +548,8 @@ def main(argv):
         'layers': pack_tiles(bake, out),
         'sprites': {**pack_sprites(checkout, out), **pack_actors(bake, out, meta['actors'])},
         'seasons': meta['seasons'],
+        'visitors': meta.get('visitors', {}),
+        'motion': meta.get('motion', []),
         'chimneys': meta['chimneys'],
         'audio': pad(checkout, out),
     }

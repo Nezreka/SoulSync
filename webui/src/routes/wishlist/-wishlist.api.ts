@@ -211,6 +211,7 @@ export async function removeWishlistAlbum(albumName: string, artistName: string)
   const payload = await readJson<SuccessResponse>(
     apiClient.post('wishlist/remove-album', {
       json: { album_name: albumName, artist_name: artistName },
+      keepalive: true,
     }),
   );
   assertSuccess(payload, 'Failed');
@@ -218,7 +219,11 @@ export async function removeWishlistAlbum(albumName: string, artistName: string)
 
 export async function removeWishlistTrack(trackId: string): Promise<void> {
   const payload = await readJson<SuccessResponse>(
-    apiClient.post('wishlist/remove-track', { json: { spotify_track_id: trackId } }),
+    apiClient.post('wishlist/remove-track', {
+      json: { spotify_track_id: trackId },
+      // the undo toast may send it as the page closes
+      keepalive: true,
+    }),
   );
   assertSuccess(payload, 'Failed');
 }
@@ -237,7 +242,10 @@ export async function bulkWishlistAction(
   if (action === 'grab' && options.lidarrWholeAlbum !== undefined) {
     json.lidarr_whole_album = options.lidarrWholeAlbum;
   }
-  return readJson<WishlistBulkResponse>(apiClient.post('wishlist/bulk', { json }));
+  return readJson<WishlistBulkResponse>(
+    // a skip is a removal, which the undo toast may send as the page closes
+    apiClient.post('wishlist/bulk', { json, keepalive: action === 'skip' }),
+  );
 }
 
 /** "Whole album via Lidarr": undefined leaves the server's default. */

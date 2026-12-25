@@ -1,10 +1,12 @@
 """Mutagen's easy view, for the files it has no easy view for (#1919).
 
-``mutagen.File(path, easy=True)`` maps ID3 to plain keys only for MP3. AIFF
-and WAV carry the same ID3 frames, but come back with the raw ID3 object, so
+``mutagen.File(path, easy=True)`` maps ID3 to plain keys only for MP3. AIFF,
+WAV and DSD carry the same ID3 frames, but come back with the raw ID3 object, so
 ``tags.get('title')`` found nothing and the scanner filed every AIFF under
 Unknown Artist with its filename as the title. ``open_easy`` hands those the
-same keys, read from the frames. For reading only: nothing here writes.
+same keys, read from the frames. WavPack and Monkey's Audio carry APE tags,
+which call the track number, the year and the album artist something else.
+For reading only: nothing here writes.
 """
 
 from __future__ import annotations
@@ -55,13 +57,39 @@ def easy_frames(id3: Any) -> Dict[str, List[str]]:
     return out
 
 
+# what the taggers call these in an APE tag (any case), best first
+_APE = {
+    'albumartist': ('Album Artist', 'AlbumArtist', 'Album_Artist'),
+    'tracknumber': ('Track', 'TrackNumber'),
+    'discnumber': ('Disc', 'DiscNumber'),
+    'date': ('Year', 'Date'),
+}
+
+
+def easy_ape(ape: Any) -> Dict[str, List[str]]:
+    out = _EasyFrames()
+    for key, value in ape.items():
+        if getattr(value, 'kind', None) == 0:   # text: not a cover, not a link
+            out[key.lower()] = [str(t) for t in value]
+    for key, names in _APE.items():
+        found = next((out[n.lower()] for n in names if out.get(n.lower())), None)
+        if found:
+            out[key] = found
+    return out
+
+
 def open_easy(file_path: str) -> Optional[Any]:
     """``mutagen.File(file_path, easy=True)``, with an easy view of raw ID3
-    tags (AIFF, WAV). Returns None when mutagen can't read the file."""
+    tags (AIFF, WAV, DSD) and APE ones (WavPack, Monkey's Audio). Returns None
+    when mutagen can't read the file."""
     from mutagen import File as MutagenFile
+    from mutagen.apev2 import APEv2
     from mutagen.id3 import ID3
 
     audio = MutagenFile(file_path, easy=True)
-    if audio is not None and isinstance(getattr(audio, 'tags', None), ID3):
-        audio.tags = easy_frames(audio.tags)
+    tags = getattr(audio, 'tags', None)
+    if isinstance(tags, ID3):
+        audio.tags = easy_frames(tags)
+    elif isinstance(tags, APEv2):
+        audio.tags = easy_ape(tags)
     return audio

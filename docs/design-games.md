@@ -223,7 +223,11 @@ step as any other source. Games-specific steps:
   also settles the v1 4:4:4 question: WebRTC H.264 here is 4:2:0; there
   is no 4:4:4 path for browser clients.)
 - **Input**: clients send gamepad state (Gamepad API on desktop/web,
-  native controllers on Android). Keyboard mapping on desktop. Per-profile
+  native controllers on Android). Keyboard mapping on desktop. A core that
+  takes a keyboard says so (`keyboard` in the host's stats): the client then
+  sends `{"type":"key","vk","down","mods"}` on the input channel, the same
+  message a PC's bridge takes, and the host plugs a keyboard into the last
+  free port (`services/emu_host/src/game_keyboard.hpp`). Per-profile
   controller profiles. **Rumble flows back**: the libretro rumble
   interface's weak/strong motor events are sent to the driving client
   over the same DataChannel (Chromium `vibrationActuator`, native
@@ -262,6 +266,10 @@ step as any other source. Games-specific steps:
   disabled for that core); second-instance mode where a core's audio
   state doesn't survive state loads. Cost is real CPU: the core runs
   frames multiple times, which the concurrency budget (§6) must count.
+  Only a core libretro lists as `deterministic` (`savestate_features`)
+  is saved and loaded around its frames. bsnes isn't one, its games
+  stayed black: the host turns bsnes's own run-ahead up and down
+  instead (`own_run_ahead` in `core/games/cores.py`).
   **Multi-slot rule**: Run-Ahead re-simulates frames when input changes;
   with more than one controller slot active, a jittery remote player's
   late packets would trigger repeated rollbacks and CPU spikes, so
@@ -326,6 +334,24 @@ step as any other source. Games-specific steps:
 
 - Battery saves (SRAM) and save states live **on the server**, per profile
   per game. Start on one client, continue on another.
+- Five cores write a game's save themselves, in a file named after the
+  game's: bsnes (`.srm`, only as the game is unloaded), melonDS (`.sav`),
+  LRPS2 (`.ps2`), Flycast (`.A1.bin`, `.B1.bin` to `.D1.bin` for the other
+  controllers' units) and Genesis Plus GX for a Sega CD disc (`.brm`, only as
+  it's unloaded). `saves.ready_save` finds that file under an older name, on
+  the other core of the same console or on the memory all games used to share
+  before the game starts, and keeps a backup of whatever it replaces.
+- A PS2, Dreamcast or Sega CD game has a memory card of its own
+  (`core/games/console_memory.py`). The cores' default is one for all games:
+  it fills up, and a Dreamcast's is part of every save state, so going on
+  with one game undid what another had saved since. The setting for it is
+  sent even when a core couldn't be listed in time. An admin can have the
+  games share one again; a Dreamcast game then goes on from Instant Resume
+  only when nobody saved on the shared unit since.
+- GameCube, PSP, PS3, Xbox and Xbox 360 keep all their games' saves in the
+  console. The save manager says where instead of "nothing yet"
+  (`save_kind`), and the app's own backup takes them, all but the original
+  Xbox's hard disk.
 - SRAM is the durable layer. Save states are core- and core-version-
   specific; a core upgrade can orphan old states, so states are treated as
   convenience, SRAM as truth, and the save manager says so.
@@ -590,3 +616,8 @@ their own phase.
 *End of plan v2 — frozen as the build order Dec 12, 2026. Remaining
 unknowns are the §12 open items and the LRPS2 headless-GPU spike; none
 of them block P0–P2.*
+
+*Operational references: see `Support/LATENCY-MEASUREMENT.md` for F9 HUD
+frame arrival-to-display metrics, 240 fps camera Latency Test instructions,
+`SOULSYNC_EMU_ZERO_COPY=1` NVIDIA CUDA/GL capture A/B benchmarking, and PS5
+Remote Play `remote_play_quality` / WebHID DualSense notes.*

@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { canCopyAsMine, copyPlaylistAsMine, type ImportSpec } from './-sync.importer';
+import {
+  canCopyAsMine,
+  copyPlaylistAsMine,
+  fetchMirrorIndex,
+  type ImportSpec,
+  mirrorKey,
+} from './-sync.importer';
 
 /** #1913: keep a playlist as your own copy in My Playlists. */
 
@@ -41,6 +47,37 @@ function stubFetch(response: unknown = { success: true, id: 5 }) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('fetchMirrorIndex', () => {
+  it('finds a spotify playlist by either way in, account or link', async () => {
+    stubFetch([
+      {
+        id: 7,
+        source: 'spotify',
+        source_playlist_id: 'abc',
+        twin_source: 'spotify_public',
+        twin_source_playlist_id: 'hash-of-abc',
+      },
+      { id: 8, source: 'tidal', source_playlist_id: 't1' },
+    ]);
+    const index = await fetchMirrorIndex();
+    expect(index.get(mirrorKey('spotify', 'abc'))).toBe(7);
+    expect(index.get(mirrorKey('spotify_public', 'hash-of-abc'))).toBe(7);
+    expect(index.get(mirrorKey('tidal', 't1'))).toBe(8);
+  });
+
+  it('one already mirrored both ways keeps opening its own', async () => {
+    const account = { id: 7, source: 'spotify', source_playlist_id: 'abc' };
+    const link = { id: 9, source: 'spotify_public', source_playlist_id: 'hash-of-abc' };
+    stubFetch([
+      { ...account, twin_source: link.source, twin_source_playlist_id: link.source_playlist_id },
+      { ...link, twin_source: account.source, twin_source_playlist_id: account.source_playlist_id },
+    ]);
+    const index = await fetchMirrorIndex();
+    expect(index.get(mirrorKey('spotify', 'abc'))).toBe(7);
+    expect(index.get(mirrorKey('spotify_public', 'hash-of-abc'))).toBe(9);
+  });
+});
 
 describe('canCopyAsMine', () => {
   it('needs a playlist that loads its own songs', () => {

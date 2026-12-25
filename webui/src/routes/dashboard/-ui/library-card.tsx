@@ -26,8 +26,9 @@ import type { RefObject } from 'react';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { getShellBridge } from '@/platform/shell/bridge';
-import { fetchReviewQueueSummary } from '@/routes/active-downloads/-adl.api';
+import { appURL } from '@/platform/url-base';
 
 import type { ServiceStatusPayload } from '../-dash.api';
 import type { DbStats, LibraryCardView, ScanHistory } from '../-dash.library';
@@ -48,14 +49,20 @@ interface ScanProgress {
   detail: string;
 }
 
-const IDLE_PROGRESS: ScanProgress = { phase: 'Scanning...', width: 0, detail: '0 / 0' };
+function idleProgress(): ScanProgress {
+  return {
+    phase: i18nT('dashboard.library.scanning', { defaultValue: 'Scanning...' }),
+    width: 0,
+    detail: '0 / 0',
+  };
+}
 
 export function useLibraryCard() {
   const [dbStats, setDbStats] = useState<DbStats | null>(null);
   const [dbStatsSeen, setDbStatsSeen] = useState(false);
   const [status, setStatus] = useState<ServiceStatusPayload | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [progress, setProgress] = useState<ScanProgress>(IDLE_PROGRESS);
+  const [progress, setProgress] = useState<ScanProgress>(() => idleProgress());
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const scanningRef = useRef(false);
   const mountedRef = useRef(true);
@@ -149,7 +156,13 @@ export function useLibraryCard() {
               window.showToast?.(completeToast, 'success');
             } else if (scanStatus.status === 'error') {
               window.showToast?.(
-                `${errorPrefix}: ${scanStatus.error_message || 'Unknown'}`,
+                i18nT('dashboard.library.scanErrorDetail', {
+                  defaultValue: '{{prefix}}: {{message}}',
+                  prefix: errorPrefix,
+                  message:
+                    scanStatus.error_message ||
+                    i18nT('dashboard.library.unknown', { defaultValue: 'Unknown' }),
+                }),
                 'error',
               );
             }
@@ -178,10 +191,16 @@ export function useLibraryCard() {
             pollRef.current = null;
           }
           setScanningBoth(false);
-          window.showToast?.('Library scan stopped', 'info');
+          window.showToast?.(
+            i18nT('dashboard.library.scanStopped', { defaultValue: 'Library scan stopped' }),
+            'info',
+          );
           await refreshStats();
         } catch {
-          window.showToast?.('Failed to stop scan', 'error');
+          window.showToast?.(
+            i18nT('dashboard.library.stopScanFailed', { defaultValue: 'Failed to stop scan' }),
+            'error',
+          );
         }
         return;
       }
@@ -189,21 +208,38 @@ export function useLibraryCard() {
       try {
         setScanningBoth(true);
         applyDbStats(null); // the vanilla renders the scanning state with null stats
-        setProgress(IDLE_PROGRESS);
+        setProgress(idleProgress());
 
         const response = await startLibraryScan(fullRefresh);
         const data = (await response.json()) as { success?: boolean; error?: string };
         if (!data.success) {
           setScanningBoth(false);
-          window.showToast?.(data.error || 'Failed to start scan', 'error');
+          window.showToast?.(
+            data.error ||
+              i18nT('dashboard.library.scanStartFailed', { defaultValue: 'Failed to start scan' }),
+            'error',
+          );
           return;
         }
 
-        window.showToast?.('Library scan started', 'success');
-        startPoll('Scanning...', 'Library scan complete', 'Scan error');
+        window.showToast?.(
+          i18nT('dashboard.library.scanStarted', { defaultValue: 'Library scan started' }),
+          'success',
+        );
+        startPoll(
+          i18nT('dashboard.library.scanning', { defaultValue: 'Scanning...' }),
+          i18nT('dashboard.library.scanComplete', { defaultValue: 'Library scan complete' }),
+          i18nT('dashboard.library.scanError', { defaultValue: 'Scan error' }),
+        );
       } catch (error) {
         setScanningBoth(false);
-        window.showToast?.(`Scan failed: ${(error as Error).message}`, 'error');
+        window.showToast?.(
+          i18nT('dashboard.library.scanFailedDetail', {
+            defaultValue: 'Scan failed: {{message}}',
+            message: (error as Error).message,
+          }),
+          'error',
+        );
       }
     },
     [applyDbStats, refreshStats, setScanningBoth, startPoll],
@@ -214,40 +250,67 @@ export function useLibraryCard() {
    *  incremental flow does NOT do. */
   const deepScan = useCallback(async () => {
     if (scanningRef.current) {
-      window.showToast?.('A scan is already running', 'warning');
+      window.showToast?.(
+        i18nT('dashboard.library.scanAlreadyRunning', {
+          defaultValue: 'A scan is already running',
+        }),
+        'warning',
+      );
       return;
     }
 
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Deep Scan Library',
-      message:
-        'A deep scan re-checks every track in your library.\n\n' +
-        '• Catches what the regular scans missed\n' +
-        '• Removes tracks that are no longer there\n' +
-        '• Preserves all existing metadata and enrichment data\n\n' +
-        'This may take a while for large libraries. Continue?',
+      title: i18nT('dashboard.library.deepScanTitle', { defaultValue: 'Deep Scan Library' }),
+      message: i18nT('dashboard.library.deepScanMessage', {
+        defaultValue:
+          'A deep scan re-checks every track in your library.\n\n• Catches what the regular scans missed\n• Removes tracks that are no longer there\n• Preserves all existing metadata and enrichment data\n\nThis may take a while for large libraries. Continue?',
+      }),
     });
     if (!confirmed) return;
 
     try {
       setScanningBoth(true);
       applyDbStats(null);
-      setProgress({ ...IDLE_PROGRESS, phase: 'Deep scanning...' });
+      setProgress({
+        ...idleProgress(),
+        phase: i18nT('dashboard.library.deepScanning', { defaultValue: 'Deep scanning...' }),
+      });
 
       const response = await startLibraryDeepScan();
       const data = (await response.json()) as { success?: boolean; error?: string };
       if (!data.success) {
         setScanningBoth(false);
-        window.showToast?.(data.error || 'Failed to start deep scan', 'error');
+        window.showToast?.(
+          data.error ||
+            i18nT('dashboard.library.deepScanStartFailed', {
+              defaultValue: 'Failed to start deep scan',
+            }),
+          'error',
+        );
         await refreshStats();
         return;
       }
 
-      window.showToast?.('Deep scan started — this may take a while', 'success');
-      startPoll('Deep scanning...', 'Deep scan complete', 'Deep scan error');
+      window.showToast?.(
+        i18nT('dashboard.library.deepScanStarted', {
+          defaultValue: 'Deep scan started — this may take a while',
+        }),
+        'success',
+      );
+      startPoll(
+        i18nT('dashboard.library.deepScanning', { defaultValue: 'Deep scanning...' }),
+        i18nT('dashboard.library.deepScanComplete', { defaultValue: 'Deep scan complete' }),
+        i18nT('dashboard.library.deepScanError', { defaultValue: 'Deep scan error' }),
+      );
     } catch (error) {
       setScanningBoth(false);
-      window.showToast?.(`Deep scan failed: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        i18nT('dashboard.library.deepScanFailedDetail', {
+          defaultValue: 'Deep scan failed: {{message}}',
+          message: (error as Error).message,
+        }),
+        'error',
+      );
     }
   }, [applyDbStats, refreshStats, setScanningBoth, startPoll]);
 
@@ -255,79 +318,77 @@ export function useLibraryCard() {
 }
 
 /** The markup's pre-data shell — shown until the first dbStats payload. */
-const CHECKING: LibraryCardView = {
-  cardClass: 'library-status-card',
-  title: 'Library',
-  subtitle: 'Checking status...',
-  scanVisible: false,
-  scanScanning: false,
-  scanLabel: 'Quick Scan',
-  deepVisible: false,
-  statsVisible: false,
-  stats: null,
-  progressVisible: false,
-  message: null,
-};
+function checkingView(): LibraryCardView {
+  return {
+    cardClass: 'library-status-card',
+    title: i18nT('dashboard.library.title', { defaultValue: 'Library' }),
+    subtitle: i18nT('dashboard.library.checkingStatus', { defaultValue: 'Checking status...' }),
+    scanVisible: false,
+    scanScanning: false,
+    scanLabel: i18nT('dashboard.library.scanQuick', { defaultValue: 'Quick Scan' }),
+    deepVisible: false,
+    statsVisible: false,
+    stats: null,
+    progressVisible: false,
+    message: null,
+  };
+}
 
-/** How often the dashboard re-checks the review queue. */
-const REVIEW_POLL_MS = 30000;
-
-/**
- * How many downloads are sitting waiting on a human.
- *
- * There was no way to know without opening the downloads page and clicking
- * into the tab, so people had files waiting for days. TheHomeGuy asked for
- * exactly this. Slower poll than the downloads page uses, nothing here moves
- * fast and the dashboard is already busy.
- */
-function useReviewCount(): number | null {
-  const [count, setCount] = useState<number | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    const pull = async () => {
-      const summary = await fetchReviewQueueSummary();
-      // null means the fetch failed. leave the last number up rather than
-      // claiming there is nothing to review.
-      if (live && summary) setCount(summary.total);
-    };
-    void pull();
-    const timer = setInterval(() => void pull(), REVIEW_POLL_MS);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
-  }, []);
-
-  return count;
+/** the folder the library is in, for an install without a media server */
+function LibraryFolderLink() {
+  const { t } = useTranslation();
+  return (
+    <a className="link" href={appURL('/settings?tab=library&view=folders')}>
+      {t('dashboard.library.settings', { defaultValue: 'Settings' })}
+    </a>
+  );
 }
 
 function SettingsLink() {
+  const { t } = useTranslation();
   return (
     <span className="link" onClick={() => void window.navigateToPage?.('settings')}>
-      Settings
+      {t('dashboard.library.settings', { defaultValue: 'Settings' })}
     </span>
   );
 }
 
-/** One-click db backup — the same POST the Tools backup manager makes, with
+/** One-click db backup — the same POST Settings > System > Backups makes, with
  *  the strip's own confirm + toasts. Never window.confirm (house rule). */
 async function backupNow(): Promise<void> {
   const confirmed = await window.showConfirmDialog?.({
-    title: 'Back Up Database',
-    message:
-      'Creates a snapshot of the SoulSync database (library, wishlist, history, enrichment).\n\n' +
-      'Backups are managed on the Tools page. Continue?',
+    title: i18nT('dashboard.library.backupTitle', { defaultValue: 'Back Up Database' }),
+    message: i18nT('dashboard.library.backupConfirmMessage', {
+      defaultValue:
+        'Creates a snapshot of the SoulSync database (library, wishlist, history, enrichment).\n\nBackups are managed in Settings, under System. Continue?',
+    }),
   });
   if (!confirmed) return;
-  window.showToast?.('Backup started...', 'info');
+  window.showToast?.(
+    i18nT('dashboard.library.backupStarted', { defaultValue: 'Backup started...' }),
+    'info',
+  );
   try {
     const response = await fetch('/api/database/backup', { method: 'POST' });
     const data = (await response.json()) as { success?: boolean; error?: string };
-    if (data.success) window.showToast?.('Database backup created', 'success');
-    else window.showToast?.(data.error || 'Backup failed', 'error');
+    if (data.success)
+      window.showToast?.(
+        i18nT('dashboard.library.backupCreated', { defaultValue: 'Database backup created' }),
+        'success',
+      );
+    else
+      window.showToast?.(
+        data.error || i18nT('dashboard.library.backupFailed', { defaultValue: 'Backup failed' }),
+        'error',
+      );
   } catch (error) {
-    window.showToast?.(`Backup failed: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('dashboard.library.backupFailedDetail', {
+        defaultValue: 'Backup failed: {{message}}',
+        message: (error as Error).message,
+      }),
+      'error',
+    );
   }
 }
 
@@ -375,6 +436,7 @@ export function LibraryCard({ admin }: { admin: boolean }) {
  * Nothing they may open, no line at all.
  */
 function MemberLibraryCard() {
+  const { t } = useTranslation();
   const bridge = getShellBridge();
   const libraryAllowed = bridge?.isPageAllowed('library') ?? false;
   // Repair opens Tools, which an admin can give a member
@@ -398,7 +460,7 @@ function MemberLibraryCard() {
           <div className="library-status-info">
             {/* no status dot: the server's state is the admin's */}
             <h4 className="library-status-title" id="library-status-title">
-              Library
+              {t('dashboard.library.title', { defaultValue: 'Library' })}
             </h4>
           </div>
           <div className="library-status-actions" id="library-status-actions">
@@ -408,17 +470,21 @@ function MemberLibraryCard() {
                 id="library-status-browse-btn"
                 onClick={() => void window.navigateToPage?.('library')}
               >
-                <span>Browse library</span>
+                <span>
+                  {t('dashboard.library.browseLibrary', { defaultValue: 'Browse library' })}
+                </span>
               </button>
             ) : null}
             {toolsAllowed ? (
               <button
                 className="library-status-btn"
                 id="library-status-repair-btn"
-                title="Open the Tools maintenance center"
+                title={t('dashboard.library.openToolsCenter', {
+                  defaultValue: 'Open the Tools maintenance center',
+                })}
                 onClick={() => void window.navigateToPage?.('tools')}
               >
-                <span>Repair</span>
+                <span>{t('dashboard.library.repair', { defaultValue: 'Repair' })}</span>
               </button>
             ) : null}
           </div>
@@ -431,11 +497,18 @@ function MemberLibraryCard() {
 /** When each scan kind last finished for this server, and how its newest
  * run went (#2721). Information, not menu items. */
 function ScanHistoryList({ history }: { history: ScanHistory | null | undefined }) {
+  const { t } = useTranslation();
   if (history === undefined) return null; // a member's stats carry none
   const rows = scanHistoryRows(history, new Date());
   return (
-    <div className="library-status-history" role="group" aria-label="Scan history">
-      <div className="library-status-history-title">Scan history</div>
+    <div
+      className="library-status-history"
+      role="group"
+      aria-label={t('dashboard.library.scanHistory', { defaultValue: 'Scan history' })}
+    >
+      <div className="library-status-history-title">
+        {t('dashboard.library.scanHistory', { defaultValue: 'Scan history' })}
+      </div>
       {rows.map((row) => (
         <div className="library-status-history-row" key={row.kind} data-scan-kind={row.kind}>
           <span className="library-status-history-kind">{row.label}</span>
@@ -467,14 +540,15 @@ function ScanHistoryList({ history }: { history: ScanHistory | null | undefined 
  * stays mounted (just hidden) so those ids always resolve.
  */
 function AdminLibraryCard() {
+  const { t } = useTranslation();
   const { dbStats, dbStatsSeen, status, scanning, progress, scan, deepScan } = useLibraryCard();
-  const reviewCount = useReviewCount();
-  const view = dbStatsSeen ? libraryCardView(dbStats, status, scanning, new Date()) : CHECKING;
+  const view = dbStatsSeen
+    ? libraryCardView(dbStats, status, scanning, new Date())
+    : checkingView();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   useDismiss(menuOpen, closeMenu, menuRef);
-  const reviewWaiting = reviewCount !== null && reviewCount > 0;
 
   const pick = (action: () => void) => () => {
     setMenuOpen(false);
@@ -516,12 +590,10 @@ function AdminLibraryCard() {
             </button>
             <button
               type="button"
-              className={
-                reviewWaiting
-                  ? 'library-status-more library-status-more--attention'
-                  : 'library-status-more'
-              }
-              aria-label="More library actions"
+              className="library-status-more"
+              aria-label={t('dashboard.library.moreActionsAria', {
+                defaultValue: 'More library actions',
+              })}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((open) => !open)}
@@ -536,8 +608,10 @@ function AdminLibraryCard() {
                 style={view.deepVisible ? undefined : { display: 'none' }}
                 onClick={pick(() => void deepScan())}
               >
-                Deep scan
-                <span className="library-status-menu-hint">re-read every file</span>
+                {t('dashboard.library.deepScan', { defaultValue: 'Deep scan' })}
+                <span className="library-status-menu-hint">
+                  {t('dashboard.library.deepScanHint', { defaultValue: 're-read every file' })}
+                </span>
               </button>
               <button
                 role="menuitem"
@@ -545,54 +619,40 @@ function AdminLibraryCard() {
                 id="library-status-browse-btn"
                 onClick={pick(() => void window.navigateToPage?.('library'))}
               >
-                Browse library
+                {t('dashboard.library.browseLibrary', { defaultValue: 'Browse library' })}
               </button>
               <button
                 role="menuitem"
                 className="library-status-menu-item"
                 id="library-status-verify-btn"
-                title="Open the enrichment manager's Verify Matches repair flow"
+                title={t('dashboard.library.verifyMatchesTitle', {
+                  defaultValue: "Open the enrichment manager's Verify Matches repair flow",
+                })}
                 onClick={pick(() => window.openEnrichmentManager?.())}
               >
-                Verify matches
+                {t('dashboard.library.verifyMatches', { defaultValue: 'Verify matches' })}
               </button>
               <button
                 role="menuitem"
                 className="library-status-menu-item"
                 id="library-status-repair-btn"
-                title="Open the Tools maintenance center"
+                title={t('dashboard.library.openToolsCenter', {
+                  defaultValue: 'Open the Tools maintenance center',
+                })}
                 onClick={pick(() => void window.navigateToPage?.('tools'))}
               >
-                Repair
+                {t('dashboard.library.repair', { defaultValue: 'Repair' })}
               </button>
               <button
                 role="menuitem"
                 className="library-status-menu-item"
                 id="library-status-backup-btn"
-                title="Back up the SoulSync database now"
+                title={t('dashboard.library.backupNowTitle', {
+                  defaultValue: 'Back up the SoulSync database now',
+                })}
                 onClick={pick(() => void backupNow())}
               >
-                Back up now
-              </button>
-              <button
-                role="menuitem"
-                className={
-                  reviewWaiting
-                    ? 'library-status-menu-item library-status-btn-attention'
-                    : 'library-status-menu-item'
-                }
-                id="library-status-review-btn"
-                title={
-                  reviewWaiting
-                    ? `${reviewCount} downloads waiting for you to look at them`
-                    : 'Downloads waiting for review'
-                }
-                onClick={pick(() => void window.navigateToPage?.('active-downloads'))}
-              >
-                Review downloads
-                {reviewWaiting ? (
-                  <span className="library-status-btn-badge">{reviewCount}</span>
-                ) : null}
+                {t('dashboard.library.backupNow', { defaultValue: 'Back up now' })}
               </button>
               <ScanHistoryList history={dbStats?.scan_history} />
             </div>
@@ -622,20 +682,40 @@ function AdminLibraryCard() {
           id="library-status-message"
           style={view.message ? undefined : { display: 'none' }}
         >
-          {view.message?.kind === 'no-server' ? (
+          {view.message?.kind === 'disconnected' ? (
             <>
-              SoulSync needs a media server to manage your library. Go to <SettingsLink /> to
-              connect Plex, Jellyfin, or Navidrome.
+              {t('dashboard.library.messageDisconnected', {
+                defaultValue:
+                  "Your {{server}} server is configured but not responding. Check that it's running and the connection details are correct in",
+                server: view.message.serverName,
+              })}{' '}
+              <SettingsLink />.
             </>
-          ) : view.message?.kind === 'disconnected' ? (
+          ) : view.message?.kind === 'no-folder' ? (
             <>
-              Your {view.message.serverName} server is configured but not responding. Check that
-              it&apos;s running and the connection details are correct in <SettingsLink />.
+              {t('dashboard.library.messageNoFolder', {
+                defaultValue:
+                  "SoulSync can't open the folder your music library is in. Check that its drive is connected, or pick another folder in",
+              })}{' '}
+              <LibraryFolderLink />.
+            </>
+          ) : view.message?.kind === 'own-empty' ? (
+            <>
+              {t('dashboard.library.messageOwnEmpty', {
+                defaultValue:
+                  'Find something in Search and download it, or put music into your library folder and scan it.',
+              })}
             </>
           ) : view.message?.kind === 'empty' ? (
             <>
-              Your server is connected but SoulSync hasn&apos;t imported your library yet. Click{' '}
-              <strong>Scan Now</strong> to pull your artists, albums, and tracks into SoulSync.
+              {t('dashboard.library.messageEmptyPrefix', {
+                defaultValue:
+                  "Your server is connected but SoulSync hasn't imported your library yet. Click",
+              })}{' '}
+              <strong>{t('dashboard.library.scanNow', { defaultValue: 'Scan Now' })}</strong>{' '}
+              {t('dashboard.library.messageEmptySuffix', {
+                defaultValue: 'to pull your artists, albums, and tracks into SoulSync.',
+              })}
             </>
           ) : null}
         </div>

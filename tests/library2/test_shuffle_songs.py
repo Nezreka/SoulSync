@@ -53,3 +53,21 @@ def test_an_empty_library(tmp_path):
     c = lib2_seed.row_conn(str(tmp_path / "empty.db"))
     ensure_library_v2_schema(c)
     assert shuffle_song_ids(c, count=10) == []
+
+
+def test_a_seed_gives_the_same_songs_all_day(tmp_path):
+    c, have, gone = _library(tmp_path)
+    a = shuffle_song_ids(c, count=20, seed="music|Mon Dec 21 2026")
+    assert a == shuffle_song_ids(c, count=20, seed="music|Mon Dec 21 2026")
+    assert len(set(a)) == 20 and set(a) <= have
+    assert a != shuffle_song_ids(c, count=20, seed="music|Tue Dec 22 2026")
+
+
+def test_a_song_that_arrives_moves_only_itself(tmp_path):
+    # the guide is built again many times a day: a download in between must not
+    # change what the music channel has been airing
+    c, _, _ = _library(tmp_path)
+    before = shuffle_song_ids(c, count=20, seed="music|Mon Dec 21 2026")
+    new = lib2_seed.track(c, "Late", "Arrival", "New song", owned=True)
+    after = shuffle_song_ids(c, count=20, seed="music|Mon Dec 21 2026")
+    assert [i for i in after if i != new] == before[:len(after) - (new in after)]

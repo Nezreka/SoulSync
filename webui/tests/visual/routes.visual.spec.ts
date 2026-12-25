@@ -99,7 +99,13 @@ const STATES: Shot[] = [
   { name: 'issues-empty', path: '/issues', handlers: stateHandlers.issuesEmpty },
   // `{}` for every call is the error state: the list never arrives.
   { name: 'issues-error', path: '/issues', handlers: [] },
-  { name: 'stats-error', path: '/stats', handlers: stateHandlers.statsError },
+  {
+    name: 'stats-error',
+    path: '/stats',
+    handlers: stateHandlers.statsError,
+    // the page tries once more before it gives up: a slow runner shot "Loading"
+    act: (page) => page.getByText('Failed to load listening stats').waitFor(),
+  },
 ];
 
 /** The key routes also checked at the 768px breakpoint. */

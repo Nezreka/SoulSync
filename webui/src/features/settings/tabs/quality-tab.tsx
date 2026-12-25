@@ -6,7 +6,8 @@
  * shared order list with the upgrade cutoff drawn in it, upgrades and
  * searching, what is kept after a download, and the rarer checks behind More.
  *
- * Every control but "Verify FLAC decode" belongs to the profile on screen.
+ * Every control but "Check every download for damage" belongs to the profile on
+ * screen.
  * An edit is saved to that profile (POST /api/quality-profile/custom/<id>/update)
  * through the settings store, so autosave, the autosave switch and the save
  * button treat it like any other change. The server copies the default
@@ -1250,8 +1251,8 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
         </p>
         <More
           label="Checks and imports"
-          count={5}
-          names="AcoustID-verified only, ffmpeg check, FLAC decode, replace on import, album releases"
+          count={6}
+          names="AcoustID-verified only, longer and unconfirmed, ffmpeg check, damaged files, replace on import, album releases"
         >
           <Row
             id="acoustid-require-verified-group"
@@ -1281,6 +1282,21 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
               onChange={(event) => editExtras({ acoustidRequired: event.target.checked })}
             />
           </Row>
+          {!extras.acoustidRequired && (
+            <Row
+              sub
+              label="Try the next copy when a longer file can't be confirmed"
+              htmlFor="acoustid-reject-longer-unconfirmed"
+              help="A file that runs longer than expected and that AcoustID can't confirm is quarantined, and the next candidate is tried."
+              more="A file may run up to 15 seconds longer than the song, because a longer file is usually another master, not a broken download. But a live take of an album track is longer too, and AcoustID often doesn't know it. Each sign on its own still lets a file in; this only acts when both show up together. A live version you asked for isn't affected, its expected length is the live one. The quarantined file can still be approved, and approving it lets the other copies of that song back in."
+            >
+              <Switch
+                id="acoustid-reject-longer-unconfirmed"
+                checked={extras.rejectLongerUnconfirmed}
+                onChange={(event) => editExtras({ rejectLongerUnconfirmed: event.target.checked })}
+              />
+            </Row>
+          )}
           <Row
             label="Verify real audio with ffmpeg"
             htmlFor="audio-completeness-check"
@@ -1322,26 +1338,26 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
           <Row
             label={
               <>
-                Verify FLAC decode with flac -t <Tag>applies to every profile</Tag>
+                Check every download for damage <Tag>applies to every profile</Tag>
               </>
             }
-            htmlFor="verify-flac-decode"
-            help="A second integrity check: a FLAC is fully decoded and its MD5 checked."
+            htmlFor="verify-decode"
+            help="Reads each download from start to end. A damaged one is quarantined and the next candidate is tried."
             more={
               <>
-                A FLAC that passes the size, parse and duration checks is fully decoded with{' '}
-                <code>flac -t</code>, which also checks the STREAMINFO MD5. A file that fails is
-                quarantined and the next candidate is tried, so a damaged replacement never takes
-                the place of a good file. <strong>Off by default.</strong> It fails open: if the
-                flac binary is missing or the check times out, the file is left alone.
+                A download that broke off or got scrambled can still have the right size and length
+                on paper. This reads the sound itself, in every format, and adds about a second to a
+                song. Only files with sound missing are turned away: one with a small fault that
+                still plays in full is kept. <strong>On by default.</strong> If the check itself
+                can't run, the file is let in. Files you import yourself are not checked.
               </>
             }
           >
             <Switch
-              id="verify-flac-decode"
-              checked={state.settings.post_processing?.verify_flac_decode === true}
+              id="verify-decode"
+              checked={state.settings.post_processing?.verify_decode !== false}
               onChange={(event) =>
-                store.set('post_processing', 'verify_flac_decode', event.target.checked)
+                store.set('post_processing', 'verify_decode', event.target.checked)
               }
             />
           </Row>

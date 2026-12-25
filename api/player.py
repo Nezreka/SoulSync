@@ -313,6 +313,17 @@ def continue_rail():
         from core.player import card_art
         items = card_art.attach(items, get_video_db())
         items = _link_youtube(items)
+        # asked for by a player that can open them there: to any other they are
+        # cards of a kind it doesn't know
+        if request.args.get("friends") == "1" and (not types or any(t in ("movie", "episode") for t in types)):
+            # what you're part way through at a friend's (core/friends/place.py)
+            try:
+                from core.friends.place import home_rows
+                from database.music_database import get_database as _music_db
+                items = sorted(items + home_rows(_music_db(), player_db(), pid, request.args.get("limit")),
+                               key=lambda r: str(r.get("updated_at") or ""), reverse=True)
+            except Exception:  # noqa: BLE001 - this server's own rail stands without them
+                logger.debug("friend continue rows unreadable", exc_info=True)
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -348,8 +359,11 @@ def _video_view():
     off the same checks the video blueprint's gate and kids filters use."""
     from api.video import access
     from api.video.kids import video_cap
+    from core.friends import sharing
     side = access.any_side()
-    return (side and access.has_kind("movie"), side and access.has_kind("show"), side, video_cap())
+    # youtube downloads are in no share: a friend's server never hears of them
+    youtube = side and sharing.current() is None
+    return (side and access.has_kind("movie"), side and access.has_kind("show"), youtube, video_cap())
 
 
 def _library_of(video_db):
@@ -627,6 +641,51 @@ def youtube_poster(video_id):
     abort(404)
 
 
+def _shaped_catalog(view, force=False):
+    """the catalog as this view may see it; view is _video_view()'s answer"""
+    sees_movies, sees_shows, sees_youtube, cap = view
+    raw = _read_catalog(sees_movies, sees_shows, sees_youtube, force=force)
+    out = shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap)
+    out["libraries"] = _visible_libraries(sees_movies, sees_shows)
+    return out
+
+
+def _guide_catalog(view, force=False):
+    """(the view's key, the guide's pool): frozen for the day, so the shared
+    timeline doesn't re-seed when the library changes (core/player/guide_day.py)"""
+    from core.player import guide_day
+    from api.video.kids import hidden_libraries
+    sees_movies, sees_shows, sees_youtube, cap = view
+    # a profile with a library hidden gets its own frozen pool: the day's
+    # guide for everyone else must not be built from, or shown to, it
+    gone = ",".join(str(i) for i in sorted(hidden_libraries(cap)))
+    # libraries kept out of the guide (home videos by default)
+    from core.player import libraries as player_libraries
+    off = player_libraries.guide_off(player_db())
+    key = (f"catalog:{int(bool(sees_movies))}{int(bool(sees_shows))}{int(bool(sees_youtube))}:{cap}"
+           + (f":hide{gone}" if gone else "")
+           + (f":off{','.join(str(i) for i in sorted(off))}" if off else ""))
+
+    def pool():
+        out = guide_pool(_shaped_catalog(view, force), off)
+        # home video libraries switched into the guide (off by default)
+        try:
+            from api.player_home import guide_items
+            out["home"] = guide_items(player_db(), get_video_db(), hidden_libraries(cap))
+        except Exception:  # noqa: BLE001 - a guide without home videos, never a broken one
+            logger.debug("guide: home videos unreadable", exc_info=True)
+            out["home"] = []
+        return out
+
+    home_on = ",".join(str(lib["id"]) for lib in player_libraries.libraries(player_db())
+                       if lib["kind"] == "home" and lib["in_guide"])
+    if home_on:
+        key += f":home{home_on}"
+    return key, guide_day.frozen(
+        player_db(), key, pool,
+        keep=lambda c: bool(c.get("movies") or c.get("shows") or c.get("youtube")))
+
+
 @bp.route("/api/player/video-catalog", methods=["GET"])
 @device_playback
 @requires_any("movies.access", "tv.access")
@@ -641,49 +700,14 @@ def video_catalog():
             sees_movies = sees_shows = sees_youtube = False
         force = str(request.args.get("refresh") or "").strip().lower() in ("1", "true", "yes")
 
-        def shaped():
-            raw = _read_catalog(sees_movies, sees_shows, sees_youtube, force=force)
-            out = shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap)
-            out["libraries"] = _visible_libraries(sees_movies, sees_shows)
-            return out
-
+        view = (sees_movies, sees_shows, sees_youtube, cap)
         if str(request.args.get("guide") or "") == "1":
-            # the guide's pool: frozen for the day, so the shared timeline
-            # doesn't re-seed when the library changes (core/player/guide_day.py)
             from core.player import guide_day
-            from api.video.kids import hidden_libraries
-            # a profile with a library hidden gets its own frozen pool: the day's
-            # guide for everyone else must not be built from, or shown to, it
-            gone = ",".join(str(i) for i in sorted(hidden_libraries(cap)))
-            # libraries kept out of the guide (home videos by default)
-            from core.player import libraries as player_libraries
-            off = player_libraries.guide_off(player_db())
-            view = (f"catalog:{int(bool(sees_movies))}{int(bool(sees_shows))}{int(bool(sees_youtube))}:{cap}"
-                    + (f":hide{gone}" if gone else "")
-                    + (f":off{','.join(str(i) for i in sorted(off))}" if off else ""))
-            def pool():
-                out = guide_pool(shaped(), off)
-                # home video libraries switched into the guide (off by default)
-                try:
-                    from api.player_home import guide_items
-                    out["home"] = guide_items(player_db(), get_video_db(), hidden_libraries(cap))
-                except Exception:  # noqa: BLE001 - a guide without home videos, never a broken one
-                    logger.debug("guide: home videos unreadable", exc_info=True)
-                    out["home"] = []
-                return out
-
-            home_on = ",".join(str(lib["id"]) for lib in player_libraries.libraries(player_db())
-                               if lib["kind"] == "home" and lib["in_guide"])
-            if home_on:
-                view += f":home{home_on}"
-            day = guide_day.frozen(
-                player_db(), view, pool,
-                keep=lambda c: bool(c.get("movies") or c.get("shows") or c.get("youtube")),
-            )
+            _key, day = _guide_catalog(view, force)
             # and the clock the day is counted on, so every device seeds the
             # same schedule whatever timezone it is in
             return jsonify({"success": True, **day, "frozen": True, "clock": guide_day.clock()})
-        out = shaped()
+        out = _shaped_catalog(view, force)
         # this profile's watched titles and where it is in the ones it started,
         # a small layer over the shared catalog: the home rows' cards show a
         # check or a bar (core/player/watched_overlay.py). the rows are the
@@ -809,6 +833,86 @@ def guide_premieres():
         logger.exception("guide premieres failed")
         # no premieres is a guide without them, never a broken guide
         return jsonify({"success": True, "now": 0, "premieres": []})
+
+
+def _season_mode():
+    from core.player import settings
+    return settings.get(player_db(), 0)["seasonal_channels"]
+
+
+@bp.route("/api/player/guide/seasons", methods=["GET"])
+@device_playback
+@requires_any("movies.access", "tv.access")
+def guide_seasons():
+    """the holiday channels on the guide today (core/player/seasons.py), made
+    from the same frozen pool as the rest of it: only what this profile sees.
+    kept for the day like the pool, so a film added at noon moves nothing"""
+    import datetime as _datetime
+    from core.player import guide_day, seasons
+    mode = _season_mode()
+    try:
+        sees_movies, sees_shows, sees_youtube, cap = _video_view()
+        if "video" in _off_sides() or mode == "off":
+            return jsonify({"success": True, "mode": mode, "channels": []})
+        key, pool = _guide_catalog((sees_movies, sees_shows, sees_youtube, cap))
+
+        def make():
+            conn = get_video_db()._get_connection()
+            try:
+                return seasons.build(conn, pool, _datetime.date.fromisoformat(guide_day.today()), mode)
+            finally:
+                conn.close()
+
+        # a catalog that isn't there yet (the server is starting) isn't kept
+        channels = guide_day.frozen(player_db(), f"seasons:{mode}:{key}", make,
+                                    keep=lambda _c: bool(pool.get("movies") or pool.get("shows")))
+        return jsonify({"success": True, "mode": mode, "channels": channels})
+    except StillBuilding:
+        return _busy_building()
+    except Exception:  # noqa: BLE001
+        logger.exception("guide seasons failed")
+        # a guide without them, never a broken guide
+        return jsonify({"success": True, "mode": mode, "channels": []})
+
+
+# the web player's settings page only: a paired device never gets a setting
+@bp.route("/api/player/guide/seasons/config", methods=["GET"])
+@self_only
+def get_guide_seasons_config():
+    """when the holiday channels are on the guide, for everyone: {mode, on:
+    [names on now], next: {name, from}, can_edit}"""
+    if _profile() is None:
+        return _signed_out()
+    return jsonify({"success": True, **_season_config()})
+
+
+def _season_config():
+    import datetime as _datetime
+    from core.player import guide_day, seasons
+    mode = _season_mode()
+    day = _datetime.date.fromisoformat(guide_day.today())
+    return {"mode": mode, "on": [h.name for h in seasons.on_now(day, mode)],
+            "next": seasons.upcoming(day) if mode == "season" else None, "can_edit": _is_player_admin()}
+
+
+@bp.route("/api/player/guide/seasons/config", methods=["PUT"])
+@self_only
+def put_guide_seasons_config():
+    """{mode: season | always | off}: an admin's, for everyone's guide"""
+    from core.player import settings
+    if _profile() is None:
+        return _signed_out()
+    if not _is_player_admin():
+        return jsonify({"success": False, "error": "admin_required",
+                        "message": "Only an admin can change the guide's seasonal channels."}), 403
+    try:
+        settings.put(player_db(), 0, {"seasonal_channels": (request.get_json(silent=True) or {}).get("mode")})
+    except settings.SettingsError as e:
+        return _bad(e)
+    except Exception:  # noqa: BLE001
+        return _failed("seasonal channels save", "Couldn't save that setting.")
+    _guide_stale(None)
+    return jsonify({"success": True, **_season_config()})
 
 
 @bp.route("/api/player/collections/<int:collection_id>/poster", methods=["GET"])
@@ -1186,16 +1290,33 @@ def get_watchlist():
     if pid is None:
         return _signed_out()
     try:
-        return jsonify({"success": True, "items": _link_youtube(watchlist.list_items(player_db(), pid))})
+        items = watchlist.list_items(player_db(), pid)
+        items = watchlist.resolve_owned(items, _watchlist_library().library_for)
+        return jsonify({"success": True, "items": _link_youtube(items)})
     except Exception:  # noqa: BLE001
         return _failed("watchlist read")
+
+
+def _watchlist_library():
+    from core.player.watchlist_sync import Library
+    return Library(get_video_db)
+
+
+def _watchlist_changed(pid):
+    """a link that exports takes the edit over soon (#2845)"""
+    try:
+        from core.player import watchlist_sync
+        watchlist_sync.nudge(pid)
+    except Exception:  # noqa: BLE001
+        logger.debug("watchlist sync nudge skipped", exc_info=True)
 
 
 @bp.route("/api/player/watchlist", methods=["PUT"])
 @device_playback
 @self_only
 def add_to_watchlist():
-    """{item_type: movie|show|youtube, item_id, meta?}"""
+    """{item_type: movie|show|youtube, item_id, meta?}. a movie or show you
+    don't own goes on by its tmdb id: item_id "tmdb:<id>" (#2845)"""
     from core.player import watchlist
     pid = _profile()
     if pid is None:
@@ -1203,6 +1324,7 @@ def add_to_watchlist():
     body = request.get_json(silent=True) or {}
     try:
         item = watchlist.add(player_db(), pid, body.get("item_type"), body.get("item_id"), body.get("meta"))
+        _watchlist_changed(pid)
         return jsonify({"success": True, "item": item})
     except watchlist.WatchlistError as e:
         return _bad(e)
@@ -1219,12 +1341,280 @@ def remove_from_watchlist():
     if pid is None:
         return _signed_out()
     try:
-        removed = watchlist.remove(player_db(), pid, request.args.get("item_type"), request.args.get("item_id"))
+        kind, ident = request.args.get("item_type"), request.args.get("item_id")
+        removed = watchlist.remove(player_db(), pid, kind, ident)
+        # a title saved by tmdb id goes out under its library id once owned:
+        # taking it off by that id takes the tmdb row too
+        if kind in ("movie", "show") and watchlist.tmdb_of(ident) is None and str(ident or "").isdigit():
+            tmdb = _watchlist_library().tmdb_for(kind, [ident]).get(int(ident))
+            if tmdb:
+                removed = watchlist.remove_title(player_db(), pid, kind, tmdb) > 0 or removed
+        if removed:
+            _watchlist_changed(pid)
         return jsonify({"success": True, "removed": removed})
     except watchlist.WatchlistError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("watchlist remove")
+
+
+# ── watchlist sync with plex, jellyfin and emby (#2845) ─────────────────
+
+# a plex pin belongs to the profile that asked for it: plex hands its token to
+# whoever checks the pin, so another profile must never be able to check it
+_wl_pins: dict = {}
+_wl_pins_lock = threading.Lock()
+_WL_PIN_TTL = 15 * 60
+
+
+def _wl_service(service):
+    from core.player.watchlist_sync import SERVICES
+    return service if service in SERVICES else None
+
+
+def _wl_view(pid):
+    """what the settings card shows, per service"""
+    from core.player import watchlist_remotes, watchlist_sync
+    db = player_db()
+    links = {l["service"]: l for l in watchlist_sync.list_links(db, pid)}
+    from core.video.sources import video_jellyfin_config, video_plex_config
+    plex_ok = bool((video_plex_config() or {}).get("base_url"))
+    jelly_ok = bool((video_jellyfin_config() or {}).get("base_url"))
+    jelly_user = watchlist_remotes.jellyfin_user_for(pid) if jelly_ok else ""
+    out = []
+    for service, available in (("plex", plex_ok), ("jellyfin", jelly_ok)):
+        link = links.get(service)
+        row = {
+            "service": service,
+            "available": available,
+            "connected": link is not None,
+            "account": (link or {}).get("account_name") or "",
+            "direction": (link or {}).get("direction") or watchlist_sync.DEFAULT_DIRECTION,
+            "auto": bool((link or {}).get("auto", True)),
+            "last_run": (link or {}).get("last_run"),
+            "last_ok": (link or {}).get("last_ok"),
+            "last_error": (link or {}).get("last_error"),
+            "counts": (link or {}).get("last_counts"),
+            "synced_once": bool((link or {}).get("synced_once")),
+            # plex's watchlist holds anything; favorites only what the server has
+            "holds": "any title" if service == "plex" else "titles on the server",
+        }
+        if service == "plex":
+            row["can_use_server_account"] = available and _is_player_admin()
+            row["uses_server_account"] = (link or {}).get("token_source") == "server"
+        else:
+            row["user_set"] = bool(jelly_user)
+        out.append(row)
+    return out
+
+
+def _wl_gate():
+    """(profile id, None) or (None, error response)"""
+    from core.player import watchlist_remotes
+    pid = _profile()
+    if pid is None:
+        return None, _signed_out()
+    if _is_guest(pid):
+        return None, (jsonify({"success": False, "error": "The guest profile doesn't keep a watchlist"}), 403)
+    if not watchlist_remotes.sync_allowed():
+        return None, (jsonify({"success": False, "error": "Watchlist sync is turned off on this server",
+                               "code": "watchlist_sync_off"}), 403)
+    return pid, None
+
+
+@bp.route("/api/player/watchlist/sync", methods=["GET"])
+@device_playback
+@self_only
+def watchlist_sync_status():
+    """{enabled, is_admin, services: [{service, available, connected, account,
+    direction, auto, last_run, last_ok, last_error, counts, ...}]}"""
+    from core.player import watchlist_remotes
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    enabled = watchlist_remotes.sync_allowed()
+    try:
+        services = _wl_view(pid) if enabled and not _is_guest(pid) else []
+        return jsonify({"success": True, "enabled": enabled, "is_admin": _is_player_admin(), "services": services})
+    except Exception:  # noqa: BLE001
+        return _failed("watchlist sync status", "Couldn't read the watchlist sync settings")
+
+
+@bp.route("/api/player/watchlist/sync/enabled", methods=["PUT"])
+@device_playback
+@self_only
+def watchlist_sync_enabled():
+    """admins: {enabled} turns the feature on or off for everyone"""
+    if not _is_player_admin():
+        return jsonify({"success": False, "error": "Only an admin can change this"}), 403
+    from core.settings import config_manager
+    enabled = bool((request.get_json(silent=True) or {}).get("enabled"))
+    config_manager.set("player.watchlist_sync_enabled", enabled)
+    return jsonify({"success": True, "enabled": enabled})
+
+
+@bp.route("/api/player/watchlist/sync/plex/pin", methods=["POST"])
+@device_playback
+@self_only
+def watchlist_sync_plex_pin():
+    """start connecting this profile's own plex account: {pin_id, url}. the
+    url is plex's page that approves it; then poll the check route"""
+    pid, err = _wl_gate()
+    if err:
+        return err
+    from core.player import watchlist_remotes
+    from core.security import plex_signin
+    try:
+        pin = plex_signin.start_pin(watchlist_remotes.plex_client_id())
+    except Exception:  # noqa: BLE001
+        logger.warning("watchlist sync: plex pin failed", exc_info=True)
+        return jsonify({"success": False, "error": "Couldn't reach Plex. Try again in a moment."}), 502
+    now = time.time()
+    with _wl_pins_lock:
+        for k in [k for k, v in _wl_pins.items() if now - v[1] > _WL_PIN_TTL]:
+            _wl_pins.pop(k, None)
+        _wl_pins[int(pin["id"])] = (pid, now)
+    return jsonify({"success": True, "pin_id": int(pin["id"]), "url": pin["url"]})
+
+
+@bp.route("/api/player/watchlist/sync/plex/pin/<int:pin_id>", methods=["POST"])
+@device_playback
+@self_only
+def watchlist_sync_plex_check(pin_id):
+    """{connected: false} until the pin is approved, then the link"""
+    pid, err = _wl_gate()
+    if err:
+        return err
+    with _wl_pins_lock:
+        owner = _wl_pins.get(int(pin_id))
+    if not owner or owner[0] != pid or time.time() - owner[1] > _WL_PIN_TTL:
+        return jsonify({"success": False, "error": "That Plex sign-in expired. Start again."}), 404
+    from core.player import watchlist_remotes, watchlist_sync
+    from core.security import plex_signin
+    from core.settings import config_manager
+    cid = watchlist_remotes.plex_client_id()
+    try:
+        token = plex_signin.check_pin(cid, int(pin_id))
+    except Exception:  # noqa: BLE001
+        logger.warning("watchlist sync: plex pin check failed", exc_info=True)
+        return jsonify({"success": False, "error": "Couldn't reach Plex. Try again in a moment."}), 502
+    if not token:
+        return jsonify({"success": True, "connected": False})
+    with _wl_pins_lock:
+        _wl_pins.pop(int(pin_id), None)
+    name = _plex_account_name(cid, token)
+    enc = config_manager._encrypt_value(token)
+    if not enc:
+        return _failed("watchlist sync token save", "Couldn't keep the Plex sign-in")
+    watchlist_sync.connect(player_db(), pid, "plex", account_name=name, token_enc=enc, token_source="account")
+    return jsonify({"success": True, "connected": True, "services": _wl_view(pid)})
+
+
+def _plex_account_name(cid, token):
+    import requests as _rq
+    from core.security import plex_signin
+    try:
+        r = _rq.get("https://plex.tv/api/v2/user", headers=plex_signin._headers(cid, token),
+                    timeout=plex_signin.TIMEOUT)
+        if r.ok:
+            data = r.json() or {}
+            return str(data.get("username") or data.get("title") or data.get("email") or "Plex account")
+    except Exception:  # noqa: BLE001
+        logger.debug("plex account name read failed", exc_info=True)
+    return "Plex account"
+
+
+@bp.route("/api/player/watchlist/sync/<service>/connect", methods=["POST"])
+@device_playback
+@self_only
+def watchlist_sync_connect(service):
+    """jellyfin / emby: link the user this profile is set to. plex, admins:
+    {server_account: true} uses the plex account the server is set up with"""
+    pid, err = _wl_gate()
+    if err:
+        return err
+    service = _wl_service(service)
+    if service is None:
+        return _bad("unknown service")
+    from core.player import watchlist_remotes, watchlist_sync
+    if service == "plex":
+        if not _is_player_admin():
+            return jsonify({"success": False, "error": "Connect your own Plex account with Connect Plex"}), 403
+        if not watchlist_remotes.server_plex_token():
+            return _bad("This server has no Plex account set up")
+        watchlist_sync.connect(player_db(), pid, "plex", account_name="the server's Plex account",
+                               token_source="server")
+    else:
+        uid = watchlist_remotes.jellyfin_user_for(pid)
+        if not uid:
+            return _bad("Your profile isn't set to a Jellyfin or Emby user yet. An admin sets it in "
+                        "Settings > Profiles.")
+        name = watchlist_remotes.jellyfin_user_name(uid) or "your user"
+        watchlist_sync.connect(player_db(), pid, "jellyfin", account_name=name, token_source="user")
+    return jsonify({"success": True, "services": _wl_view(pid)})
+
+
+@bp.route("/api/player/watchlist/sync/<service>", methods=["PUT"])
+@device_playback
+@self_only
+def watchlist_sync_update(service):
+    """{direction?: import|export|both, auto?: bool}"""
+    pid, err = _wl_gate()
+    if err:
+        return err
+    service = _wl_service(service)
+    if service is None:
+        return _bad("unknown service")
+    from core.player import watchlist_sync
+    body = request.get_json(silent=True) or {}
+    try:
+        watchlist_sync.update(player_db(), pid, service, direction=body.get("direction"), auto=body.get("auto"))
+    except watchlist_sync.SyncError as e:
+        return _bad(e)
+    return jsonify({"success": True, "services": _wl_view(pid)})
+
+
+@bp.route("/api/player/watchlist/sync/<service>", methods=["DELETE"])
+@device_playback
+@self_only
+def watchlist_sync_disconnect(service):
+    """forget the link and its token. the watchlist itself stays as it is"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    service = _wl_service(service)
+    if service is None:
+        return _bad("unknown service")
+    from core.player import watchlist_sync
+    watchlist_sync.disconnect(player_db(), pid, service)
+    return jsonify({"success": True, "services": _wl_view(pid)})
+
+
+@bp.route("/api/player/watchlist/sync/<service>/run", methods=["POST"])
+@device_playback
+@self_only
+def watchlist_sync_run(service):
+    """{preview?: bool, force?: bool}. preview says what would move and moves
+    nothing; force lets held removals through (Sync anyway)"""
+    pid, err = _wl_gate()
+    if err:
+        return err
+    service = _wl_service(service)
+    if service is None:
+        return _bad("unknown service")
+    from core.player import watchlist_remotes, watchlist_sync
+    body = request.get_json(silent=True) or {}
+    try:
+        result = watchlist_sync.run(player_db(), pid, service, remote_for=watchlist_remotes.remote_for,
+                                    library=_watchlist_library(), dry_run=bool(body.get("preview")),
+                                    force=bool(body.get("force")))
+    except watchlist_sync.SyncError as e:
+        return _bad(e)
+    except Exception:  # noqa: BLE001
+        return _failed("watchlist sync run", "The sync failed")
+    if result.get("status") == "busy":
+        return jsonify({"success": False, "error": "A sync is already running", "code": "busy"}), 409
+    return jsonify({"success": result.get("status") != "error", **result, "services": _wl_view(pid)})
 
 
 def _home_libraries():
@@ -1554,6 +1944,60 @@ def player_playlists():
         return _failed("playlists", "Couldn't load your playlists.")
 
 
+@bp.route("/api/player/playlists/<int:playlist_id>/pin", methods=["POST"])
+@device_playback
+@requires("music.access")
+def player_pin_playlist(playlist_id):
+    """keep a playlist at the top of this profile's lists, or stop. body
+    ``{"pinned": true}``"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    pinned = (request.get_json(silent=True) or {}).get("pinned")
+    if not isinstance(pinned, bool):
+        return _bad("Say pinned: true or false.")
+    from core.playlists import shelf_order
+    try:
+        done = shelf_order.set_pinned(get_database(), pid, playlist_id, pinned)
+    except Exception:  # noqa: BLE001
+        return _failed("pin playlist", "Couldn't pin that playlist." if pinned else "Couldn't unpin that playlist.")
+    if done is None:
+        return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
+    return jsonify({"success": True, **done})
+
+
+@bp.route("/api/player/playlists/order", methods=["PUT", "DELETE"])
+@device_playback
+@requires("music.access")
+def player_order_playlists():
+    """this profile's own order of its playlists. PUT ``{"ids": [...]}``, in the
+    order they show (all of them or one kind; pinned ones are ordered among the
+    pinned). DELETE goes back to the usual order, for the ``ids`` it's sent or
+    for all of them, and keeps the pins"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.playlists import shelf_order
+    try:
+        clearing = request.method == "DELETE"
+        ids = (request.get_json(silent=True) or {}).get("ids")
+        if clearing and ids is None:
+            shelf_order.clear_order(get_database(), pid)
+            return jsonify({"success": True})
+        if not isinstance(ids, list) or not ids or len(ids) > shelf_order.MAX_IDS \
+                or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+            return _bad("Send the playlists' ids in their new order.")
+        if clearing:
+            shelf_order.clear_order(get_database(), pid, ids)
+            return jsonify({"success": True})
+        placed = shelf_order.save_order(get_database(), pid, ids)
+    except Exception:  # noqa: BLE001
+        return _failed("playlist order", "Couldn't save that order.")
+    if not placed:
+        return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
+    return jsonify({"success": True, "placed": placed})
+
+
 @bp.route("/api/player/playlists/<int:playlist_id>", methods=["GET"])
 @device_playback
 @requires("music.access")
@@ -1663,21 +2107,53 @@ def artist_top_tracks(artist_id):
     return jsonify({"success": True, "tracks": rows})
 
 
+def _ids_arg(name, cap):
+    """?name=1,2,3 as ids, the junk left out"""
+    return [int(x) for x in str(request.args.get(name) or "").split(",") if x.strip().isdigit()][:cap]
+
+
 @bp.route("/api/player/music/radio/<int:track_id>", methods=["GET"])
 @device_playback
 @requires("music.access")
 def music_track_radio(track_id):
-    """a radio from one song: the songs that sound like it (the sonic index),
-    or the artist's songs while the analysis hasn't reached it. ?count= up to 100"""
+    """a radio from one song: what sounds like it and artists like its own,
+    weighed by what this profile plays. ?count= up to 100. to keep one going,
+    ?recent= is the songs just played (newest first), ?exclude= the ones in
+    the queue"""
     from core.player import radio
     from core.player.sources.music import _scope, hides_explicit
     try:
         with get_database()._get_connection() as conn:
             out = radio.track_radio(conn, get_database(), track_id, scope=_scope(),
                                     hide_explicit=hides_explicit(),
-                                    count=request.args.get("count", 50, type=int) or 50)
+                                    count=request.args.get("count", 50, type=int) or 50,
+                                    recent=_ids_arg("recent", 5), exclude=_ids_arg("exclude", 500),
+                                    profile_id=get_current_profile_id())
     except Exception:  # noqa: BLE001
         return _failed("radio", "Couldn't start a radio from this song.")
+    return jsonify({"success": True, **out})
+
+
+@bp.route("/api/player/music/radio/<kind>/<int:ref>", methods=["GET"])
+@device_playback
+@requires("music.access")
+def music_set_radio(kind, ref):
+    """a radio from an album, an artist or a playlist (yours, mirrored or
+    shared with you): opens with one of its songs (``seed``), then what fits
+    it. ?count= up to 100. to keep it going, the radio from a song above"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.player import radio
+    from core.player.sources.music import _scope, hides_explicit
+    if kind not in radio.SETS:
+        return _bad("a radio starts from an album, an artist or a playlist")
+    try:
+        with get_database()._get_connection() as conn:
+            out = radio.set_radio(conn, get_database(), kind, ref, scope=_scope(), hide_explicit=hides_explicit(),
+                                  count=request.args.get("count", 50, type=int) or 50, profile_id=pid)
+    except Exception:  # noqa: BLE001
+        return _failed("radio", "Couldn't start that radio.")
     return jsonify({"success": True, **out})
 
 
@@ -1686,7 +2162,8 @@ def music_track_radio(track_id):
 @requires("music.access")
 def music_sonic_adventure():
     """a sonic adventure: ?from=<track id>&to=<track id>&steps= (3 to 30), the
-    path of songs between them, only ones this profile may play"""
+    path of songs between them, only ones this profile may play. ?avoid= is
+    the songs of an earlier try, for another way there"""
     from core.player import radio
     from core.player.sources.music import _scope, hides_explicit
     start = request.args.get("from", type=int)
@@ -1697,7 +2174,8 @@ def music_sonic_adventure():
         with get_database()._get_connection() as conn:
             out = radio.adventure(conn, get_database(), start, end, scope=_scope(),
                                   hide_explicit=hides_explicit(),
-                                  steps=request.args.get("steps", 12, type=int) or 12)
+                                  steps=request.args.get("steps", 12, type=int) or 12,
+                                  avoid=_ids_arg("avoid", 200), profile_id=get_current_profile_id())
     except Exception:  # noqa: BLE001
         return _failed("adventure", "Couldn't plan that journey.")
     return jsonify({"success": True, **out})
@@ -2089,6 +2567,23 @@ def _beat_client() -> dict:
                               ("platform", system)) if v}
 
 
+def _tell_scrobble_accounts(pid: int, screen) -> None:
+    """last.fm and listenbrainz show what the player, the apps and the tvs
+    play too, not only the sidebar player. songs of the library: one that
+    was found online may be a clip"""
+    if not str(screen.item_id).isdigit():
+        return
+    try:
+        from core.settings import config_manager
+        from core.playback.record_play import now_playing
+        now_playing(get_database(), config_manager, pid, {
+            "title": screen.meta.get("title") or "", "artist": screen.meta.get("subtitle") or "",
+            "album": screen.meta.get("parent_title") or "", "duration_seconds": screen.duration or 0},
+            context=screen.context, beats=True)
+    except Exception:  # noqa: BLE001 - a scrobble account being down isn't the player's problem
+        logger.debug("now playing send failed", exc_info=True)
+
+
 @bp.route("/api/player/presence", methods=["POST"])
 @device_playback
 @self_only
@@ -2098,8 +2593,10 @@ def presence_beat():
     seconds. every beat is kept, marked with whether the profile shares
     (members only ever see profiles that share; the admin's Server Activity
     sees all). the answer carries the admin's orders for this screen:
-    {stop: {message}} or {message: {header, text}}"""
-    from core.player import presence
+    {stop: {message}} or {message: {header, text}}. a browser that can be
+    driven from another adds remote: {key, volume, muted}, and is answered
+    remote: {orders, watched, known} (core/player/browsers.py)"""
+    from core.player import browsers, presence
     pid = _profile()
     if pid is None:
         return _signed_out()
@@ -2107,11 +2604,14 @@ def presence_beat():
     shared = _shares(pid)
     try:
         dev = getattr(g, "device", None) or {}
-        presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
-                      device_id=dev.get("id"))
+        screen = presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
+                               device_id=dev.get("id"))
     except presence.PresenceError as e:
         return _bad(e)
-    return jsonify({"success": True, "shared": shared,
+    if presence.newly_heard(screen):
+        _tell_scrobble_accounts(pid, screen)
+    driven = browsers.beat(pid, body) if screen is not None and screen.device_id is None else None
+    return jsonify({"success": True, "shared": shared, **({"remote": driven} if driven else {}),
                     **presence.orders(pid, str((body or {}).get("session") or ""))})
 
 
@@ -2119,11 +2619,12 @@ def presence_beat():
 @device_playback
 @self_only
 def presence_stop():
-    from core.player import presence
+    from core.player import browsers, presence
     pid = _profile()
     if pid is None:
         return _signed_out()
     presence.stop(pid, request.args.get("session") or "")
+    browsers.gone(pid, request.args.get("session") or "")
     return jsonify({"success": True})
 
 
@@ -2473,6 +2974,16 @@ def guide_channels():
     return jsonify({"success": True, **out, "can_edit_server": _is_player_admin()})
 
 
+def _guide_stale(pid) -> None:
+    """a channel or the lineup changed: the server-built guide re-reads it on
+    the next ask (pid None: every profile's, for a channel on everyone's)"""
+    try:
+        from core.player.guide import service
+        service.stale(None if pid is None else str(pid))
+    except Exception:  # noqa: BLE001 - the five-minute re-read still catches it
+        logger.debug("guide: marking stale failed", exc_info=True)
+
+
 @bp.route("/api/player/guide/channels", methods=["POST"])
 @device_playback
 @self_only
@@ -2493,7 +3004,35 @@ def add_guide_channel():
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("channel save", "Couldn't make that channel.")
+    _guide_stale(None if server else pid)
     return jsonify({"success": True, "channel": ch})
+
+
+@bp.route("/api/player/guide/channels/preview", methods=["POST"])
+@device_playback
+@self_only
+def preview_guide_channel():
+    """{spec, channel_id?}: what a channel being made or changed would air,
+    counted and its next hours scheduled as the guide will (rows as
+    /guide/schedule's). nothing is saved"""
+    from core.player import lineup
+    from core.player.guide import service
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    body = request.get_json(silent=True) or {}
+    try:
+        spec = lineup.clean_spec(body.get("spec"))
+    except lineup.LineupError as e:
+        return _bad(e)
+    channel_id = body.get("channel_id")
+    if channel_id is not None and (not isinstance(channel_id, str) or len(channel_id) > 80):
+        channel_id = None
+    try:
+        out = service.preview(str(pid), _guide_fetch(), spec, channel_id=channel_id)
+    except Exception:  # noqa: BLE001
+        return _failed("channel preview", "Couldn't work out what that channel would air.")
+    return jsonify(out)
 
 
 @bp.route("/api/player/guide/channels/<channel_id>", methods=["PUT"])
@@ -2511,6 +3050,7 @@ def edit_guide_channel(channel_id):
         return _bad(e)
     if ch is None:
         return jsonify({"success": False, "error": "not_found", "message": "No such channel of yours."}), 404
+    _guide_stale(None)
     return jsonify({"success": True, "channel": ch})
 
 
@@ -2524,6 +3064,7 @@ def remove_guide_channel(channel_id):
         return _signed_out()
     if not lineup.remove_channel(player_db(), pid, channel_id, admin=_is_player_admin()):
         return jsonify({"success": False, "error": "not_found", "message": "No such channel of yours."}), 404
+    _guide_stale(None)
     return jsonify({"success": True})
 
 
@@ -2661,6 +3202,7 @@ def put_guide_lineup():
         entries = lineup.put_lineup(player_db(), pid, (request.get_json(silent=True) or {}).get("entries"))
     except lineup.LineupError as e:
         return _bad(e)
+    _guide_stale(pid)
     return jsonify({"success": True, "entries": entries})
 
 
@@ -2764,6 +3306,9 @@ def _hydrate_party_profiles(party: dict, who: dict) -> dict:
     pee = party.get("pee_break")
     if isinstance(pee, dict) and pee.get("profile_id") is not None:
         pee["profile"] = who.get(int(pee["profile_id"]), {"name": "Someone"})
+    if party.get("music"):
+        from api.player_listening import for_viewer
+        return for_viewer(party, who)
     return party
 
 
@@ -2815,13 +3360,15 @@ def _party_may_see(item_type: str, item_id: str) -> bool:
 @device_playback
 @self_only
 def list_watch_parties():
-    """Active and scheduled watch parties visible to this profile."""
+    """Active and scheduled watch parties visible to this profile. ``music=1``:
+    with the listening parties (an app that doesn't know them doesn't get them)."""
     from core.player import parties
     pid = _profile()
     if pid is None:
         return _signed_out()
     try:
-        rows = parties.list_parties(player_db(), pid, may_see=_party_may_see)
+        rows = parties.list_parties(player_db(), pid, may_see=_party_may_see,
+                                    music=request.args.get("music") == "1")
     except Exception:  # noqa: BLE001
         return _failed("parties list", "Couldn't load watch parties.")
     who = _profiles_by_id()
@@ -2832,12 +3379,16 @@ def list_watch_parties():
 @device_playback
 @self_only
 def create_watch_party():
-    """Create a watch party (instant theater lobby or scheduled premiere)."""
+    """Create a watch party (instant theater lobby or scheduled premiere), or
+    with ``item_type`` "track" a listening party (api/player_listening.py)."""
     from core.player import parties
     pid = _profile()
     if pid is None:
         return _signed_out()
     body = request.get_json(silent=True) or {}
+    if body.get("item_type") == "track":
+        from api.player_listening import start_listening
+        return start_listening(pid, body)
     default_lobby = None if body.get("lobby_music") is False else _pick_default_lobby_track()
     try:
         party = parties.create_party(player_db(), pid, body, default_lobby_track=default_lobby)
@@ -2881,6 +3432,8 @@ def _tell_party_guests(party, host_id, invite, who):
             if kind in ("movie", "show"):
                 profiles = [p for p in profiles if item is not None
                             and int(item) in notify_gen._real_allow(p, kind, [int(item)])]
+            elif kind == "track":
+                profiles = [p for p in profiles if notify_gen._perm(p, "music.access")]
             elif not named:
                 return
             notifications.party_invites(player_db(), party, host_name, [p["id"] for p in profiles])
@@ -2894,12 +3447,14 @@ def _tell_party_guests(party, host_id, invite, who):
 @device_playback
 @self_only
 def get_watch_party(party_id):
-    """Live room state: members, ready flags, synced position, lobby music, chat."""
+    """Live room state: members, ready flags, synced position, lobby music, chat.
+    a listening party's queue comes along unless ``rev`` names the one they have."""
     from core.player import parties
     pid = _profile()
     if pid is None:
         return _signed_out()
-    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see)
+    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see,
+                              music_rev=request.args.get("rev", type=int))
     if not party:
         return jsonify({"success": False, "error": "not_found", "message": "Watch party not found."}), 404
     who = _profiles_by_id()

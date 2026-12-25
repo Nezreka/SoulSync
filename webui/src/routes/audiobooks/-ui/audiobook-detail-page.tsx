@@ -2,6 +2,7 @@ import { Link, useParams } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { EmptyState, Skeleton } from '@/components/primitives';
+import { useTranslation } from '@/i18n';
 import {
   offTitle,
   useAdminName,
@@ -48,6 +49,7 @@ const EMPTY_RELATED: Related = { series: [], byAuthor: [], byNarrator: [], simil
 export function AudiobookDetailPage() {
   const { asin } = useParams({ from: '/audiobooks/$asin' });
   const { playSample, isPlaying } = useAudiobookContext();
+  const { t } = useTranslation();
 
   const [book, setBook] = useState<AudiobookItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -113,11 +115,18 @@ export function AudiobookDetailPage() {
         <AudiobookBackButton />
         <EmptyState
           className={styles.emptyState}
-          title="Not found"
-          description={<>The catalogue has nothing for {asin}.</>}
+          title={t('audiobooks.detail.notFound', { defaultValue: 'Not found' })}
+          description={
+            <>
+              {t('audiobooks.detail.catalogueNothingFor', {
+                asin,
+                defaultValue: 'The catalogue has nothing for {{asin}}.',
+              })}
+            </>
+          }
         >
           <Link to="/audiobooks" className={styles.heroSecondary}>
-            Back to audiobooks
+            {t('audiobooks.detail.backToAudiobooks', { defaultValue: 'Back to audiobooks' })}
           </Link>
         </EmptyState>
       </div>
@@ -153,13 +162,20 @@ export function AudiobookDetailPage() {
               where the wishlist and releases buttons would be */}
           {booksGet === 'none' && (
             <p className={styles.detailCalm} role="note">
-              {offTitle(perms, 'books')}. Ask {admin || 'your admin'} if you’d like it.
+              {offTitle(perms, 'books')}.{' '}
+              {t('audiobooks.detail.askAdmin', {
+                admin: admin || t('audiobooks.detail.yourAdmin', { defaultValue: 'your admin' }),
+                defaultValue: 'Ask {{admin}} if you’d like it.',
+              })}
             </p>
           )}
           {/* Ask first (#2188): Request sends it to the admin's Requests */}
           {booksGet === 'ask' && book.source === 'audible' && (
             <p className={styles.detailCalm} role="note">
-              Books need approval: Request sends it to {admin || 'your admin'} first.
+              {t('audiobooks.detail.booksNeedApproval', {
+                admin: admin || t('audiobooks.detail.yourAdmin', { defaultValue: 'your admin' }),
+                defaultValue: 'Books need approval: Request sends it to {{admin}} first.',
+              })}
             </p>
           )}
 
@@ -179,7 +195,7 @@ export function AudiobookDetailPage() {
                   strokeLinejoin="round"
                 />
               </svg>
-              Find releases
+              {t('audiobooks.detail.findReleases', { defaultValue: 'Find releases' })}
             </button>
           )}
 
@@ -195,14 +211,19 @@ export function AudiobookDetailPage() {
                   <path d="M8 5v14l11-7z" fill="currentColor" />
                 )}
               </svg>
-              {playing ? 'Pause sample' : 'Play sample'}
+              {playing
+                ? t('audiobooks.common.pauseSample', { defaultValue: 'Pause sample' })
+                : t('audiobooks.common.playSample', { defaultValue: 'Play sample' })}
             </button>
           )}
         </div>
 
         <div className={styles.detailInfo}>
           {book.genres.length > 0 && (
-            <nav className={styles.breadcrumb} aria-label="Genre">
+            <nav
+              className={styles.breadcrumb}
+              aria-label={t('audiobooks.detail.genre', { defaultValue: 'Genre' })}
+            >
               {book.genres.slice(0, 3).map((genre, index) => (
                 <span key={genre}>
                   {index > 0 && <span className={styles.breadcrumbSep}>›</span>}
@@ -224,7 +245,7 @@ export function AudiobookDetailPage() {
                   strokeLinejoin="round"
                 />
               </svg>
-              In your library
+              {t('audiobooks.common.inYourLibrary', { defaultValue: 'In your library' })}
             </p>
           )}
 
@@ -233,7 +254,12 @@ export function AudiobookDetailPage() {
 
           {seriesEntry && (
             <p className={styles.detailSeriesLine}>
-              {seriesEntry.sequence ? `Book ${seriesEntry.sequence} of ` : 'Part of '}
+              {seriesEntry.sequence
+                ? t('audiobooks.detail.bookNOf', {
+                    sequence: seriesEntry.sequence,
+                    defaultValue: 'Book {{sequence}} of',
+                  })
+                : t('audiobooks.detail.partOf', { defaultValue: 'Part of' })}{' '}
               <strong>{seriesEntry.title}</strong>
             </p>
           )}
@@ -241,7 +267,9 @@ export function AudiobookDetailPage() {
           <div className={styles.detailCredits}>
             {book.authors.length > 0 && (
               <div className={styles.creditRow}>
-                <span className={styles.creditLabel}>Written by</span>
+                <span className={styles.creditLabel}>
+                  {t('audiobooks.detail.writtenBy', { defaultValue: 'Written by' })}
+                </span>
                 <AudiobookPersonLinks
                   people={book.authors}
                   role="author"
@@ -251,7 +279,9 @@ export function AudiobookDetailPage() {
             )}
             {book.narrators.length > 0 && (
               <div className={styles.creditRow}>
-                <span className={styles.creditLabel}>Narrated by</span>
+                <span className={styles.creditLabel}>
+                  {t('audiobooks.common.narratedBy', { defaultValue: 'Narrated by' })}
+                </span>
                 <AudiobookPersonLinks
                   people={book.narrators}
                   role="narrator"
@@ -262,11 +292,40 @@ export function AudiobookDetailPage() {
           </div>
 
           <div className={styles.detailFacts}>
-            {book.runtime_formatted && <Fact label="Runtime" value={book.runtime_formatted} />}
-            {book.format_type && <Fact label="Format" value={titleCase(book.format_type)} />}
-            {book.release_date && <Fact label="Released" value={book.release_date} />}
-            {book.publisher && <Fact label="Publisher" value={book.publisher} />}
-            {book.language && <Fact label="Language" value={titleCase(book.language)} />}
+            {book.runtime_formatted && (
+              <Fact
+                label={t('audiobooks.detail.runtime', { defaultValue: 'Runtime' })}
+                value={book.runtime_formatted}
+              />
+            )}
+            {book.format_type && (
+              <Fact
+                label={t('audiobooks.detail.format', { defaultValue: 'Format' })}
+                value={
+                  book.format_type === 'unabridged'
+                    ? t('audiobooks.common.unabridged', { defaultValue: 'Unabridged' })
+                    : titleCase(book.format_type)
+                }
+              />
+            )}
+            {book.release_date && (
+              <Fact
+                label={t('audiobooks.detail.released', { defaultValue: 'Released' })}
+                value={book.release_date}
+              />
+            )}
+            {book.publisher && (
+              <Fact
+                label={t('audiobooks.detail.publisher', { defaultValue: 'Publisher' })}
+                value={book.publisher}
+              />
+            )}
+            {book.language && (
+              <Fact
+                label={t('audiobooks.common.language', { defaultValue: 'Language' })}
+                value={titleCase(book.language)}
+              />
+            )}
           </div>
 
           {book.summary && (
@@ -280,7 +339,9 @@ export function AudiobookDetailPage() {
                   className={styles.summaryToggle}
                   onClick={() => setSummaryOpen((open) => !open)}
                 >
-                  {summaryOpen ? 'Show less' : 'Show more'}
+                  {summaryOpen
+                    ? t('audiobooks.detail.showLess', { defaultValue: 'Show less' })
+                    : t('audiobooks.detail.showMore', { defaultValue: 'Show more' })}
                 </button>
               )}
             </div>
@@ -299,14 +360,29 @@ export function AudiobookDetailPage() {
       )}
 
       <AudiobookRail
-        title={`More by ${book.author_names[0] ?? 'this author'}`}
+        title={t('audiobooks.detail.moreBy', {
+          author:
+            book.author_names[0] ??
+            t('audiobooks.detail.thisAuthor', { defaultValue: 'this author' }),
+          defaultValue: 'More by {{author}}',
+        })}
         books={related.byAuthor}
       />
       <AudiobookRail
-        title={`More narrated by ${book.narrator_names[0] ?? 'this narrator'}`}
+        title={t('audiobooks.detail.moreNarratedBy', {
+          narrator:
+            book.narrator_names[0] ??
+            t('audiobooks.detail.thisNarrator', { defaultValue: 'this narrator' }),
+          defaultValue: 'More narrated by {{narrator}}',
+        })}
         books={related.byNarrator}
       />
-      <AudiobookRail title="Listeners also enjoyed" books={related.similar} />
+      <AudiobookRail
+        title={t('audiobooks.detail.listenersAlsoEnjoyed', {
+          defaultValue: 'Listeners also enjoyed',
+        })}
+        books={related.similar}
+      />
 
       {releasesOpen && (
         <AudiobookReleasesModal

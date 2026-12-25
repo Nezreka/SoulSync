@@ -14,9 +14,12 @@ from core.downloads import decisions as _decisions
 from core.downloads.decisions import format_duration as _fmt_dur
 from core.downloads.soulseek_identity import match_track
 from core.matching_engine import _romanize_kana_only
+from core.text.normalize import spell_out_umlauts
 from core.imports.file_integrity import (
     _LONGER_VERSION_TOLERANCE_S,
+    _SAME_RECORDING_TOLERANCE_S,
     resolve_duration_tolerance,
+    same_recording,
 )
 # One definition of "could this release satisfy the profile", shared with the
 # album-bundle picker. It lived here and the picker used the probed-file rule
@@ -258,18 +261,36 @@ def _duration_tolerance_seconds(expected_duration_ms):
     return (5.0 if expected_seconds > 600.0 else 3.0), False
 
 
-def _duration_mismatch_exceeds_integrity_tolerance(expected_duration_ms, candidate_duration_ms):
+def _duration_mismatch_exceeds_integrity_tolerance(expected_duration_ms, candidate_duration_ms,
+                                                   is_same_recording=False):
     if not expected_duration_ms or not candidate_duration_ms:
         return False
     tolerance, user_pinned = _duration_tolerance_seconds(expected_duration_ms)
     expected_secs = expected_duration_ms / 1000.0
     cand_secs = candidate_duration_ms / 1000.0
+    if is_same_recording and not user_pinned:
+        # the import goes by the store's own length for it then
+        # (file_integrity.duration_reference_for_context)
+        tolerance = max(tolerance, _SAME_RECORDING_TOLERANCE_S)
     if cand_secs > expected_secs and not user_pinned:
         # Longer side on the auto default: post-download integrity grants the
         # 15s longer-version allowance (#937) — a candidate the import would
         # accept must not die in the pre-download strict check (#1640).
         tolerance = max(tolerance, _LONGER_VERSION_TOLERANCE_S)
     return abs(cand_secs - expected_secs) > tolerance
+
+
+def _youtube_length_refused(expected_duration_ms, candidate) -> bool:
+    """the import would turn this video's length away, and the search already
+    said it: over half of the YouTube downloads of one day were fetched only
+    to be quarantined for it. listed in whole seconds, so one second of doubt
+    goes to the candidate."""
+    listed = getattr(candidate, 'duration', None) or 0
+    if getattr(candidate, 'username', None) != 'youtube' or not listed or not expected_duration_ms:
+        return False
+    off = listed - expected_duration_ms
+    nearer = listed - max(-1000, min(1000, off))
+    return _duration_mismatch_exceeds_integrity_tolerance(expected_duration_ms, nearer)
 
 
 # Version / alternate-recording markers — a candidate carrying one of these
@@ -347,9 +368,11 @@ def _artist_word_sets(artists, alias_words=()):
     for by its romaji, so a folder spelled "nunununu" names it (#2392)."""
     sets = []
     for artist_name in artists or ():
-        words = set(matching_engine.normalize_string(artist_name).split())
-        if words:
-            sets.append((words - _ARTIST_FILLER_WORDS) or words)
+        # "Die \u00c4rzte" is also filed under "Die Aerzte"
+        for spelled in dict.fromkeys((artist_name, spell_out_umlauts(artist_name))):
+            words = set(matching_engine.normalize_string(spelled).split())
+            if words:
+                sets.append((words - _ARTIST_FILLER_WORDS) or words)
         romaji = _romanize_kana_only(str(artist_name or ''))
         if romaji:
             romaji_words = set(matching_engine.normalize_string(romaji).split())
@@ -539,7 +562,49 @@ def _select(results, spotify_track, query, profile_id, why):
 
     if p2p:
         accepted.extend(_match_filename_candidates(p2p, spotify_track, profile_id, why=why))
+    accepted = _keep_the_right_guest(accepted, spotify_track, why)
     return _keep_the_named_recording(accepted, spotify_track, why)
+
+
+def _keep_the_right_guest(accepted, spotify_track, why):
+    """an album with "Song" and "Song (feat. X)" on it: the scoring drops the
+    credit, so either answers for the other, and on a soundtrack they can be
+    the same length too (#2949, #2950). asked for the plain one, a result that
+    names X is the other song. asked for X's, results that name X win over the
+    ones that don't; when none does, the lengths have already spoken."""
+    title = getattr(spotify_track, 'name', '') or ''
+    album = getattr(spotify_track, 'album', None)
+    if not accepted or not title or not album:
+        return accepted
+    from core.library2.guest_versions import guests, other_versions
+    try:
+        from database.music_database import get_database
+        others = other_versions(get_database(), title, album)
+    except Exception as exc:  # noqa: BLE001 - no proof is the usual scoring
+        logger.debug("guest version lookup for %r skipped: %s", title, exc)
+        return accepted
+    if not others:
+        return accepted
+    wanted = guests(title)
+    unwanted = frozenset().union(*(guests(other) for other in others)) - wanted
+
+    def names(row, who):
+        text = matching_engine.normalize_string(
+            ' '.join(str(getattr(row, key, '') or '') for key in ('artist', 'title', 'filename')))
+        return any((key := matching_engine.normalize_string(name)) and
+                   re.search(r'\b' + re.escape(key) + r'\b', text) for name in who)
+
+    kept = [row for row in accepted if not names(row, unwanted)]
+    if wanted and any(names(row, wanted) for row in kept):
+        kept = [row for row in kept if names(row, wanted)]
+    if why is not None:
+        kept_ids = {id(row) for row in kept}
+        for row in accepted:
+            if id(row) not in kept_ids:
+                _note(why, row, 'version_conflict',
+                      "the album has this song with and without a guest, and this is the other one",
+                      getattr(row, 'confidence', None))
+    return kept
 
 
 def _keep_the_named_recording(accepted, spotify_track, why):
@@ -670,7 +735,7 @@ def _release_artist_matches(expected_artists, candidate_artist):
     bracket ("(hed) p.e.") still matches as itself; then the groups come off
     one at a time, so "(Nu Metal) (hed) p.e." is still tried as "(hed) p.e."."""
     from difflib import SequenceMatcher
-    from core.matching.artist_aliases import artist_names_match
+    from core.matching.artist_aliases import artist_names_match, symbol_names_match
 
     def similarity(expected, actual):
         wanted = matching_engine.normalize_string(expected).removeprefix('the ')
@@ -678,8 +743,8 @@ def _release_artist_matches(expected_artists, candidate_artist):
         return SequenceMatcher(None, wanted, found).ratio() if wanted and found else 0.0
 
     def matches(name):
-        return any(artist_names_match(artist, name, threshold=0.80,
-                                      similarity=similarity)[0] for artist in expected_artists if artist)
+        return any(artist_names_match(artist, name, threshold=0.80, similarity=similarity)[0]
+                   or symbol_names_match(artist, name) for artist in expected_artists if artist)
 
     if matches(candidate_artist):
         return True
@@ -888,10 +953,15 @@ def _score_streaming_candidates(results, spotify_track, why=None):
         if not has_only_fallback_artist:
             from difflib import SequenceMatcher
             import re as _re
+            from core.matching.artist_aliases import symbol_names_match
             _cand_artist_raw = r.artist or ''
             _cand_artist = matching_engine.normalize_string(_cand_artist_raw)
             _best_artist = 0.0
             for _ea in expected_artists:
+                # "!!!" normalises to nothing: compare it as it is written
+                if symbol_names_match(_ea, _cand_artist_raw):
+                    _best_artist = 1.0
+                    break
                 _ea_norm = matching_engine.normalize_string(_ea)
                 if not _ea_norm:
                     continue
@@ -1015,8 +1085,11 @@ def _score_streaming_candidates(results, spotify_track, why=None):
         # one right-artist version of a different length was lost among them
         if (
             r.username in _strict_duration_sources
-            and _duration_mismatch_exceeds_integrity_tolerance(expected_duration, r.duration or 0)
-        ):
+            and _duration_mismatch_exceeds_integrity_tolerance(
+                expected_duration, r.duration or 0,
+                same_recording(getattr(spotify_track, 'isrc', None),
+                               (getattr(r, '_source_metadata', None) or {}).get('isrc')))
+        ) or _youtube_length_refused(expected_duration, r):
             logger.info(
                 "[%s] Rejecting candidate due to duration mismatch before download: "
                 "expected %.1fs, candidate %.1fs",
@@ -1069,6 +1142,13 @@ def _artist_aliases(name):
     return _resolve_expected_artist_aliases(name)
 
 
+def _unreadable(row) -> bool:
+    """the matcher took this file for its album folder, title and length: the
+    artist is written in another script than the folders, so a missing name
+    says nothing (#2958)"""
+    return bool(getattr(row, 'artist_unreadable', False))
+
+
 def _segments_name(filename, words) -> bool:
     for segment in re.split(r'[/\\]', str(filename or '')):
         seg_words = _segment_words(segment) if segment else set()
@@ -1083,12 +1163,16 @@ def _rescue_by_artist_alias(results, accepted, spotify_track, max_q):
     Only files whose path names the alias are rescored, each as if the
     request had named the artist that way. Returns the alias word sets, for
     the path gate after the quality filter. Looked up only when something
-    was refused, so a clean search never asks.
+    was refused, so a clean search never asks. A file taken without its
+    artist's name is asked again as well: under an alias it may name him, and
+    is worth more then.
     """
     artists = list(getattr(spotify_track, 'artists', None) or [])
     if not artists or matching_engine is None:
         return []
-    taken = {id(r) for r in accepted}
+    there = {id(r) for r in accepted}
+    unread = {id(r): getattr(r, 'confidence', None) for r in accepted if _unreadable(r)}
+    taken = there - set(unread)
     leftovers = [r for r in results or ()
                  if id(r) not in taken
                  and getattr(r, 'username', None) not in _STREAMING_USERNAMES
@@ -1119,10 +1203,15 @@ def _rescue_by_artist_alias(results, accepted, spotify_track, max_q):
         except AttributeError:
             continue
         for row in matching_engine.find_best_slskd_matches_enhanced(alias_track, named):
-            if id(row) not in taken:
+            if id(row) not in taken and not _unreadable(row):
                 taken.add(id(row))
-                accepted.append(row)
+                if id(row) not in there:
+                    accepted.append(row)
                 logger.info("[Soulseek] %s accepted under the artist's alias %r", row.filename, alias)
+    for row in accepted:
+        if id(row) in unread and id(row) not in taken:
+            # no alias named him: as it was taken
+            row.confidence, row.artist_unreadable = unread[id(row)], True
     return word_sets
 
 
@@ -1286,20 +1375,30 @@ def _match_filename_candidates(results, spotify_track, profile_id=None, why=None
         # the artist only those are ranked; when none does, nothing changes
         # (the check below turns them away and says why).
         _named = _results_naming_the_artist(initial_candidates, spotify_track, alias_words)
-        _pool = _named or initial_candidates
+        _named_ids = {id(c) for c in _named}
+        _unread = [c for c in initial_candidates if _unreadable(c) and id(c) not in _named_ids]
+        _pool = _named or _unread or initial_candidates
         quality_filtered_candidates = soulseek.filter_results_by_quality_preference(
             _pool, profile_id=profile_id)
         if why is not None:
             _note_soulseek_quality_drops(
                 _pool, quality_filtered_candidates, soulseek, why)
-            if _named:
-                _named_ids = {id(c) for c in _named}
-                for _c in initial_candidates:
-                    if id(_c) not in _named_ids:
-                        _note(why, _c, 'artist_mismatch',
-                              f"no folder or filename names "
-                              f"{', '.join(map(str, spotify_track.artists or []))}",
-                              getattr(_c, 'confidence', None))
+            _pool_ids = {id(c) for c in _pool}
+            for _c in initial_candidates:
+                if id(_c) not in _pool_ids:
+                    _note(why, _c, 'artist_mismatch',
+                          "another copy names the artist" if _named and _unreadable(_c) else
+                          f"no folder or filename names "
+                          f"{', '.join(map(str, spotify_track.artists or []))}",
+                          getattr(_c, 'confidence', None))
+        if _named and _unread and not quality_filtered_candidates:
+            # the copies that name him are all in a quality this profile doesn't
+            # take: the ones in the album's own folder are next (#2958)
+            quality_filtered_candidates = soulseek.filter_results_by_quality_preference(
+                _unread, profile_id=profile_id)
+            if why is not None:
+                _note_soulseek_quality_drops(
+                    _unread, quality_filtered_candidates, soulseek, why)
 
         # IMPORTANT: Respect empty results from quality filter
         # If user has strict quality requirements (e.g., FLAC-only with fallback disabled),
@@ -1352,6 +1451,16 @@ def _match_filename_candidates(results, spotify_track, profile_id=None, why=None
                               "no artist evidence and the title has words beyond the song",
                               getattr(candidate, 'confidence', None))
                         continue
+                # a version taken on purpose is measured against its own length
+                _want_ms = (getattr(spotify_track, 'duration_ms', 0) or 0) if spotify_track else 0
+                if (not getattr(candidate, 'preferred_version_hit', False)
+                        and _youtube_length_refused(_want_ms, candidate)):
+                    logger.info("[Youtube] Fallthrough rejecting %r — %s, expected %s",
+                                candidate.title or '', _fmt_dur(candidate.duration), _fmt_dur(_want_ms))
+                    _note(why, candidate, 'duration_mismatch',
+                          f"{_fmt_dur(candidate.duration)} vs expected {_fmt_dur(_want_ms)}",
+                          getattr(candidate, 'confidence', None))
+                    continue
             verified_candidates.append(candidate)
             continue
 
@@ -1364,7 +1473,7 @@ def _match_filename_candidates(results, spotify_track, profile_id=None, why=None
         # This prevents false positives where a short artist name like "Sia" accidentally
         # matches inside a folder name like "Enthusiastic" — by checking words within
         # individual segments rather than a flat substring of the entire path.
-        artist_found = _path_names_an_artist(candidate.filename, artist_word_sets)
+        artist_found = _unreadable(candidate) or _path_names_an_artist(candidate.filename, artist_word_sets)
 
         if artist_found:
             verified_candidates.append(candidate)

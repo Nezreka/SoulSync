@@ -82,7 +82,11 @@ def library_album_artist_names(conn, album_id: int, primary_artist_id: int) -> L
     headliners (never a featured guest). the download names the album folder
     and spots a various artists release from these; without them a wanted
     track of a compilation or a split release was filed under the track's
-    own artist."""
+    own artist.
+
+    a joint credit the album's files were filed under stays whole: the library
+    lists "Kristen Anderson-Lopez & Robert Lopez" under the first of them, and
+    the next song of the album opened a second folder for that one (#2946)."""
     names: List[str] = []
     for row in conn.execute(
             """SELECT ar.name FROM lib2_artists ar WHERE ar.id = ?
@@ -95,7 +99,27 @@ def library_album_artist_names(conn, album_id: int, primary_artist_id: int) -> L
         name = str(row[0] or "").strip()
         if name and name.casefold() not in {n.casefold() for n in names}:
             names.append(name)
-    return names
+    joint = _joint_credit_of_files(conn, album_id, names[0]) if names else None
+    return [joint] if joint else names
+
+
+def _joint_credit_of_files(conn, album_id: int, primary: str) -> Optional[str]:
+    """the album artist most of the album's files are tagged with, when it is
+    ``primary`` together with others. None for a plain name, or a tag that
+    doesn't name ``primary`` at all (the library was corrected since)."""
+    from core.library2.importer import normalize_name, split_artist_credits
+    row = conn.execute(
+        """SELECT TRIM(json_extract(f.tags_json, '$.albumartist')) AS tagged, COUNT(*) AS files
+             FROM lib2_track_files f JOIN lib2_tracks t ON t.id = f.track_id
+            WHERE t.album_id = ? AND COALESCE(f.file_state,'active') = 'active'
+              AND json_valid(f.tags_json)
+              AND COALESCE(json_type(f.tags_json, '$.albumartist'), '') = 'text'
+            GROUP BY tagged ORDER BY files DESC, tagged LIMIT 1""", (album_id,)).fetchone()
+    tagged = str(row[0] or "") if row else ""
+    if not tagged or normalize_name(tagged) == normalize_name(primary):
+        return None
+    pieces = {normalize_name(name) for name in split_artist_credits(tagged)}
+    return tagged if len(pieces) > 1 and normalize_name(primary) in pieces else None
 
 
 def _wishlist_source_ids(conn, t) -> tuple:
@@ -467,19 +491,29 @@ def mirror_projected_tracks_wishlist(
     profile_id: int = 1,
     user_initiated: bool = False,
 ) -> int:
-    """Mirror current wanted projection states for the requested tracks."""
+    """Mirror current wanted projection states for the requested tracks.
+
+    In batches, each committed before it is drained: a profile edit or an
+    upgrade search asks for every wanted track, and other writers get their
+    turn between batches (#2937). Commits ``conn``, like
+    :func:`mirror_tracks_wishlist`."""
     from core.library2.mirror_outbox import drain, enqueue_projected_tracks
-    outbox_ids = enqueue_projected_tracks(
-        conn,
-        track_ids,
-        profile_id=profile_id,
-        user_initiated=user_initiated,
-    )
-    if not outbox_ids:
-        return 0
-    conn.commit()
-    drain(db, ids=outbox_ids)
-    return _done_count(conn, outbox_ids)
+    done = 0
+    ids = list(track_ids)
+    for start in range(0, len(ids), _MIRROR_BATCH):
+        outbox_ids = enqueue_projected_tracks(
+            conn,
+            ids[start:start + _MIRROR_BATCH],
+            profile_id=profile_id,
+            user_initiated=user_initiated,
+        )
+        # also when nothing was queued: building a payload can store a
+        # track's stable id, and that write would wait for the next batch
+        conn.commit()
+        if outbox_ids:
+            drain(db, ids=outbox_ids)
+            done += _done_count(conn, outbox_ids)
+    return done
 
 
 _UPGRADE_CANDIDATE_CHUNK = 5000
@@ -673,6 +707,8 @@ def _done_count(conn, outbox_ids: List[int]) -> int:
 # a full projection walk, committed per chunk so the write lock is held a
 # chunk at a time instead of for the whole library (iss32-M05)
 _REFRESH_BATCH = 2000
+# tracks whose wishlist rows are built, committed and written out together
+_MIRROR_BATCH = 200
 # the Quality page's routes hand the refresh to a thread (RUN_INLINE: tests)
 RUN_INLINE = False
 _refresh_lock = threading.Lock()
