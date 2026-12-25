@@ -1817,6 +1817,69 @@
       "asked": "guard-secret",
       "click": ["#qobuz-download-token-btn"]
     },
+    "#qobuz-play-email": {
+      "sel": "#qobuz-play-email",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard@guard.example",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/qobuz/auth/login",
+            "body": "{\"email\":\"guard@guard.example\",\"password\":\"guard-secret\",\"login\":\"play\"}"
+          }
+        ]
+      },
+      "asked": "guard@guard.example",
+      "also": {
+        "#qobuz-play-password": "guard-secret"
+      },
+      "click": ["#qobuz-play-login-btn"]
+    },
+    "#qobuz-play-password": {
+      "sel": "#qobuz-play-password",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/qobuz/auth/login",
+            "body": "{\"email\":\"guard@guard.example\",\"password\":\"guard-secret\",\"login\":\"play\"}"
+          }
+        ]
+      },
+      "asked": "guard-secret",
+      "also": {
+        "#qobuz-play-email": "guard@guard.example"
+      },
+      "click": ["#qobuz-play-login-btn"]
+    },
+    "#qobuz-play-token": {
+      "sel": "#qobuz-play-token",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/qobuz/auth/token",
+            "body": "{\"token\":\"guard-secret\",\"login\":\"play\"}"
+          }
+        ]
+      },
+      "asked": "guard-secret",
+      "click": ["#qobuz-play-login-btn"]
+    },
     "#qobuz-cooldown-minutes": {
       "sel": "#qobuz-cooldown-minutes",
       "kind": "number",
@@ -15764,6 +15827,19 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#tidal-download-settings-container \"A second login, only for playing· never waits for a download\"": {
+      "label": "A second login, only for playing· never waits for a download",
+      "anchor": "tidal-download-settings-container",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#tidal-play-auth-btn": {
+      "id": "tidal-play-auth-btn",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#tidal-download-settings-container \"Download pacing· off, for accounts that watch how much they stream\"": {
       "label": "Download pacing· off, for accounts that watch how much they stream",
       "anchor": "tidal-download-settings-container",
@@ -15807,6 +15883,19 @@
     },
     "#qobuz-download-token-btn": {
       "id": "qobuz-download-token-btn",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#qobuz-settings-container \"A second login, only for playing· never waits for a download\"": {
+      "label": "A second login, only for playing· never waits for a download",
+      "anchor": "qobuz-settings-container",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#qobuz-play-login-btn": {
+      "id": "qobuz-play-login-btn",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

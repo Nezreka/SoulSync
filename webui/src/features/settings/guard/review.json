@@ -62,6 +62,24 @@
       "click": ["#qobuz-download-token-btn"]
     },
     {
+      "match": "^#qobuz-play-email$",
+      "also": {
+        "#qobuz-play-password": "guard-secret"
+      },
+      "click": ["#qobuz-play-login-btn"]
+    },
+    {
+      "match": "^#qobuz-play-password$",
+      "also": {
+        "#qobuz-play-email": "guard@guard.example"
+      },
+      "click": ["#qobuz-play-login-btn"]
+    },
+    {
+      "match": "^#qobuz-play-token$",
+      "click": ["#qobuz-play-login-btn"]
+    },
+    {
       "match": "^#navidrome-playlist-username$",
       "also": {
         "#navidrome-playlist-password": "guard-secret"
