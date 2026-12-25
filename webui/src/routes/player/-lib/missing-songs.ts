@@ -1,7 +1,7 @@
 /**
  * songs of a queue that aren't in the library (api/player_missing.py): the
- * server finds the whole song, or a 30 second clip, and the engine plays that
- * like any other. what was found is kept a while, which is how the next song
+ * server finds the whole song (its own login at a music service, or youtube),
+ * or a 30 second clip, and the engine plays that like any other. what was found is kept a while, which is how the next song
  * is ready before its turn.
  */
 
@@ -50,6 +50,7 @@ async function look(item: PlayItem): Promise<Playable> {
     url?: string;
     clip?: boolean;
     seconds?: number | null;
+    service?: string;
   };
   if (!body.success || !body.url) throw new NotToBeHad(`${item.title} isn't in your library`);
   return {
@@ -57,6 +58,7 @@ async function look(item: PlayItem): Promise<Playable> {
     duration: body.clip ? (body.seconds ?? null) : (item.duration ?? body.seconds ?? null),
     via: 'online',
     clip: !!body.clip,
+    service: body.service,
   };
 }
 

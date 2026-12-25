@@ -67,6 +67,7 @@ describe('the values', () => {
   it('reads saved settings the way loadSettingsData did', () => {
     expect(resolveDownloads({})).toMatchObject({
       streamSource: 'youtube',
+      playFromLogin: true, // on unless switched off
       maxConcurrent: '3',
       searchTimeout: '',
       retryNext: true,
@@ -121,6 +122,7 @@ describe('the words that name each setting', () => {
     );
     const names: Record<string, RegExp> = {
       'stream-source': /^Stream and preview source/,
+      'play-from-own-login': /^Play songs you don't own from your Deezer login/,
       'max-concurrent-downloads': /^Concurrent downloads/,
       'source-search-timeout': /^Source search timeout/,
       'retry-next-candidate': /^Retry next-best candidate on mismatch/,
@@ -157,6 +159,7 @@ describe('Download Behaviour', () => {
     fireEvent.change(document.getElementById('stream-source')!, {
       target: { value: 'deezer_preview' },
     });
+    fireEvent.click(document.getElementById('play-from-own-login')!);
     fireEvent.change(document.getElementById('max-concurrent-downloads')!, {
       target: { value: '8' },
     });
@@ -167,6 +170,7 @@ describe('Download Behaviour', () => {
     expect(saved()).toEqual({
       download_source: {
         stream_source: 'deezer_preview',
+        play_from_own_login: false,
         max_concurrent: 8,
         source_search_timeout: 0,
       },

@@ -1056,7 +1056,9 @@ def deezer_download_test():
         # An empty/redaction-sentinel value means "test the SAVED token" — the
         # settings field round-trips a mask for a saved-but-untouched secret, so
         # testing it must use the stored ARL, not the mask (#870).
-        arl = config_manager.resolve_secret('deezer_download.arl', data.get('arl'))
+        # login 'play': the second one, only for playing (core/player/own_deezer.py)
+        key = 'deezer_download.play_arl' if data.get('login') == 'play' else 'deezer_download.arl'
+        arl = config_manager.resolve_secret(key, data.get('arl'))
         if not arl:
             return jsonify({'success': False, 'error': 'No ARL token provided'})
 
@@ -1105,6 +1107,15 @@ def deezer_download_test():
     except Exception as e:
         logger.error(f"Deezer download test failed: {e}")
         return jsonify({'success': False, 'error': str(e)})
+
+
+@bp.route('/api/deezer-download/play-login', methods=['DELETE'])
+@admin_only
+def deezer_play_login_remove():
+    """Forget the second login, the one that only plays. an emptied field
+    keeps a saved token, so it takes a button of its own."""
+    config_manager.clear_secret('deezer_download.play_arl')
+    return jsonify({'success': True})
 
 
 @bp.route('/api/deezer-download/test-search', methods=['GET'])

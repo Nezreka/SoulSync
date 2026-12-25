@@ -151,6 +151,8 @@ export interface Playable {
   via?: string;
   /** a 30 second clip of the song, not the song */
   clip?: boolean;
+  /** the music service a song that isn't in the library plays from */
+  service?: string;
   /** how long the server took to find the file (a sleeping drive shows here) */
   took_ms?: number;
   /** the file version playing, and its facts (for stats for nerds) */
@@ -379,6 +381,7 @@ export interface SourceInfo {
   via: string;
   /** a 30 second clip plays, not the song */
   clip?: boolean;
+  service?: string;
   tookMs: number | null;
   /** the file version playing, and what stats for nerds shows about it */
   fileId?: number | null;
@@ -1583,6 +1586,7 @@ export class PlayerEngine {
       source: {
         via: playable.via ?? 'disk',
         clip: playable.clip,
+        service: playable.service,
         tookMs: playable.took_ms ?? null,
         fileId: playable.file_id ?? null,
         file: playable.file ?? null,

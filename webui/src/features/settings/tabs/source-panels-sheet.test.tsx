@@ -326,6 +326,7 @@ describe('one Test per thing', () => {
     expect(testing.sort()).toEqual(
       [
         'Check account',
+        'Check account', // Deezer's second login, only for playing
         'Check status',
         'Check status',
         'Check All Instances',

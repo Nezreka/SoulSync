@@ -413,7 +413,9 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
               ) : null}
               {item.missing ? (
                 <span className={s.qualityChip}>
-                  {state.source?.clip ? '30 s clip' : 'Not in your library'}
+                  {state.source?.clip
+                    ? '30 s clip'
+                    : ['Not in your library', state.source?.service].filter(Boolean).join(' · ')}
                 </span>
               ) : null}
               {together ? <div className={s.loading}>{together}</div> : null}

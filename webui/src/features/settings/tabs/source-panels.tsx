@@ -264,13 +264,14 @@ export function SourceCooldown({
 
 // ── Deezer ──
 
-export function DeezerPanel({ store }: { store: SettingsStore }) {
+/** one Deezer login: its token, and whose account that is. ``play``: the second
+ *  one, only for playing songs you don't own (core/player/own_deezer.py) */
+function DeezerLogin({ store, play = false }: { store: SettingsStore; play?: boolean }) {
   const settings = useSettings(store);
-  const arl = text(settings.deezer_download?.arl);
+  const key = play ? 'play_arl' : 'arl';
+  const id = play ? 'deezer-play' : 'deezer-download';
+  const arl = text(settings.deezer_download?.[key]);
   const [status, setStatus] = useState<Status>({ text: '' });
-
-  // the Connections tab's Deezer card holds the same token (the same key)
-  const change = (value: string) => store.set('deezer_download', 'arl', value);
 
   async function test() {
     setStatus(CHECKING);
@@ -281,7 +282,7 @@ export function DeezerPanel({ store }: { store: SettingsStore }) {
       const data = await json('/api/deezer-download/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ arl: sent }),
+        body: JSON.stringify(play ? { arl: sent, login: 'play' } : { arl: sent }),
       });
       if (data.success) {
         setStatus({
@@ -296,13 +297,29 @@ export function DeezerPanel({ store }: { store: SettingsStore }) {
     }
   }
 
+  // an emptied field keeps the saved token, so forgetting it is a button
+  async function remove() {
+    try {
+      const data = await json('/api/deezer-download/play-login', { method: 'DELETE' });
+      if (!data.success) throw new Error(text(data.error));
+      store.assume('deezer_download', { play_arl: '' });
+      setStatus({ text: 'Removed', tone: 'ok' });
+    } catch {
+      setStatus({ text: "Couldn't remove it", tone: 'bad' });
+    }
+  }
+
   return (
-    <Panel id="deezer-download-settings-container">
-      <SheetGroup title="Account" />
+    <>
       <SheetField
         label="ARL token"
-        htmlFor="deezer-download-arl"
-        help={secretNote(arl, 'The token that signs SoulSync in to your Deezer account.')}
+        htmlFor={`${id}-arl`}
+        help={secretNote(
+          arl,
+          play
+            ? "The other account's token. Songs you don't own play from it."
+            : 'The token that signs SoulSync in to your Deezer account.',
+        )}
         more={
           <>
             To get it: sign in at{' '}
@@ -314,21 +331,42 @@ export function DeezerPanel({ store }: { store: SettingsStore }) {
           </>
         }
       >
+        {/* the Connections tab's Deezer card holds the first token too (the same key) */}
         <SecretField
-          id="deezer-download-arl"
+          id={`${id}-arl`}
           placeholder="Paste your ARL cookie token here"
           value={arl}
-          onChange={change}
+          onChange={(value) => store.set('deezer_download', key, value)}
         />
       </SheetField>
-      <ActionRow label="Account" help="Signs in with the token and says whose account it is.">
-        <StatusWords id="deezer-download-status" tone={status.tone} live>
+      <ActionRow
+        label="Account"
+        help={play ? 'Whose it is.' : 'Signs in with the token and says whose account it is.'}
+      >
+        <StatusWords id={`${id}-status`} tone={status.tone} live>
           {status.text}
         </StatusWords>
-        <Btn id="deezer-download-test-btn" small onClick={() => void test()}>
+        <Btn id={`${id}-test-btn`} small onClick={() => void test()}>
           Check account
         </Btn>
+        {play && arl ? (
+          <Btn id="deezer-play-remove-btn" small onClick={() => void remove()}>
+            Remove
+          </Btn>
+        ) : null}
       </ActionRow>
+    </>
+  );
+}
+
+export function DeezerPanel({ store }: { store: SettingsStore }) {
+  return (
+    <Panel id="deezer-download-settings-container">
+      <SheetGroup title="Account" />
+      <DeezerLogin store={store} />
+      <More label="A second login, only for playing" names="never waits for a download">
+        <DeezerLogin store={store} play />
+      </More>
       <SourceCooldown store={store} source="deezer" name="Deezer" />
     </Panel>
   );

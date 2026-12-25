@@ -109,6 +109,7 @@ class ConfigManager:
         # Download sources
         'soulseek.api_key',
         'deezer_download.arl',
+        'deezer_download.play_arl',  # a second login, only for playing (#2994)
         'soundcloud_download.oauth_token',
         'lidarr_download.api_key',
         'prowlarr.api_key',
@@ -674,6 +675,8 @@ class ConfigManager:
                 # here starts at most one track every N minutes; a track only it
                 # has waits for it. Empty = no cooldowns (the default).
                 "cooldown_minutes": {},
+                # songs you don't own play from the server's own deezer login when it has one (#2994)
+                "play_from_own_login": True,
                 "stream_source": "youtube",  # Options: "youtube" (instant, default), "active" (use download source; falls back to youtube if soulseek), "deezer_preview" (30s deezer clip, youtube when there is none)
                 # Album-bundle (torrent / usenet single-source) poll tuning.
                 # Downloader is polled every N seconds until the release

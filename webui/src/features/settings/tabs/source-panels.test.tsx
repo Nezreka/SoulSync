@@ -523,6 +523,32 @@ describe('Deezer', () => {
     await waitFor(() => expect(status('deezer-download-status').textContent).toBe('bad arl'));
     expect(calls[1].body).toEqual({ arl: 'abc' });
   });
+
+  it('a second login, only for playing: its own token, checked and removed by itself (#2994)', async () => {
+    routes['POST /api/deezer-download/test'] = () => ({ success: true, user: 'Two', tier: 'HiFi' });
+    routes['DELETE /api/deezer-download/play-login'] = () => ({ success: true });
+    act(() => store.hydrate({ deezer_download: { arl: REDACTED_SECRET_SENTINEL } }));
+    render(<DeezerPanel store={store} />);
+    fireEvent.click(screen.getByRole('button', { name: /A second login, only for playing/ }));
+    expect(document.getElementById('deezer-play-remove-btn')).toBeNull(); // nothing to remove yet
+    fireEvent.change(input('deezer-play-arl'), { target: { value: 'second' } });
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved()).toEqual({ deezer_download: { play_arl: 'second' } });
+
+    fireEvent.click(document.getElementById('deezer-play-test-btn')!);
+    await waitFor(() =>
+      expect(status('deezer-play-status').textContent).toBe('Connected as Two (HiFi)'),
+    );
+    const check = calls.find((c) => c.url === '/api/deezer-download/test');
+    expect(check?.body).toEqual({ arl: 'second', login: 'play' });
+    expect(status('deezer-download-status').textContent).toBe('');
+
+    fireEvent.click(document.getElementById('deezer-play-remove-btn')!);
+    await waitFor(() => expect(input('deezer-play-arl').value).toBe(''));
+    expect(calls.at(-1)?.url).toBe('/api/deezer-download/play-login');
+    expect(input('deezer-download-arl').value).toBe(REDACTED_SECRET_SENTINEL); // the other one stays
+    expect(store.hasPending()).toBe(false);
+  });
 });
 
 describe('SoundCloud', () => {

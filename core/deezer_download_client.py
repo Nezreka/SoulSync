@@ -97,6 +97,10 @@ def _keep_album_artist(album_artists: dict, album_id: str, album_data) -> None:
 class DeezerDownloadClient(DownloadSourcePlugin):
     """Deezer download client using ARL token authentication."""
 
+    # where its token is kept. the login that only plays has its own
+    # (core/player/own_deezer.py)
+    ARL_KEY = 'deezer_download.arl'
+
     # sign-in event state (see __init__), declared here too so a client built
     # without __init__ still has it: an alert must never be what breaks a login
     _event_emit = None
@@ -162,13 +166,13 @@ class DeezerDownloadClient(DownloadSourcePlugin):
         self._event_emit = None
         self._signin_lock = threading.Lock()
         self._signin_failing = False
-        self._last_good_arl = config_manager.get('deezer_download.arl', '') or None
+        self._last_good_arl = config_manager.get(self.ARL_KEY, '') or None
 
         # Quality preference
         self._quality = quality_tier_for_source('deezer', default='flac')
 
         # Try to authenticate on init if ARL is configured
-        arl = config_manager.get('deezer_download.arl', '')
+        arl = config_manager.get(self.ARL_KEY, '')
         if arl:
             from core.boot_phase import is_boot_phase
             if is_boot_phase():
@@ -425,7 +429,7 @@ class DeezerDownloadClient(DownloadSourcePlugin):
         returns {'status': 'ok'|'failed'|'unreachable'|'skipped', ...}. a
         logged-in client is probed from a fresh session, its own left alone; a
         logged-out one gets a full sign-in, the same as its own retry would make."""
-        arl = self._config.get('deezer_download.arl', '')
+        arl = self._config.get(self.ARL_KEY, '')
         if not arl:
             return {'status': 'skipped', 'reason': 'no ARL set'}
         if not self._authenticated:
@@ -555,7 +559,7 @@ class DeezerDownloadClient(DownloadSourcePlugin):
     def reconnect(self, arl: str = None) -> bool:
         """Re-authenticate with a new or existing ARL."""
         if arl is None:
-            arl = self._config.get('deezer_download.arl', '')
+            arl = self._config.get(self.ARL_KEY, '')
         if not arl:
             return False
         self._authenticated = False

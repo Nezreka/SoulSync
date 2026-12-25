@@ -7,7 +7,8 @@
 
 a whole song is for profiles that may search music. one that may only play it
 hears clips, where the server streams clips. the player setting "play songs
-you don't have" turns it off.
+you don't have" turns it off. the server's own logins at a music service are
+the admin's, and everyone's when they're shared (core/player/own_login.py).
 """
 
 from __future__ import annotations
@@ -29,8 +30,9 @@ TOKEN_TYPE = "missing"
 _deps: dict = {}
 
 
-def configure(*, config_manager, deezer, proxy, serve_file):
-    _deps.update(config_manager=config_manager, deezer=deezer, proxy=proxy, serve_file=serve_file)
+def configure(*, config_manager, deezer, proxy, serve_file, own_logins=None):
+    _deps.update(config_manager=config_manager, deezer=deezer, proxy=proxy, serve_file=serve_file,
+                 own_logins=own_logins)
 
 
 def create_blueprint():
@@ -51,6 +53,31 @@ def _clips_only() -> bool:
     """a clean profile, or one that may not search: never a whole song"""
     from api.content_guard import hide_explicit_profile
     return hide_explicit_profile() or (enforcing() and not can(None, "music.search"))
+
+
+def _own_logins():
+    """the server's own logins, or None when this listener may not use them"""
+    from core.player.own_login import SETTING
+    from core.playlists.account_isolation import refusal_for_request
+    logins = _deps.get("own_logins")
+    if logins is None or not _deps["config_manager"].get(SETTING, True):
+        return None
+    # a visitor (a friend's, or one with a link) is below zero and in no table
+    if int(getattr(g, "profile_id", None) or 0) < 0 or refusal_for_request("deezer"):
+        return None
+    return logins
+
+
+def _listener(device=None):
+    """who a login plays for. ``device``: the one a signed address was made for"""
+    from api.player_stream import _request_device_id
+    return get_current_profile_id(), device or _request_device_id()
+
+
+def _mp3_only():
+    """safari can't seek in a flac"""
+    from core.player.song_convert import wants_mp4
+    return wants_mp4(request)
 
 
 @bp.route("/api/player/music/missing", methods=["POST"])
@@ -78,8 +105,10 @@ def find_missing_song():
     try:
         db = _db()
         maybe_prune(db, cfg.get)
+        logins, who, mp3 = _own_logins(), _listener(), _mp3_only()
         found = missing_songs.find(db, song, deezer=_deps["deezer"], clean=_clean(),
-                                   clips_first=clips_first, clips_only=clips_only)
+                                   clips_first=clips_first, clips_only=clips_only,
+                                   own=logins and (lambda song: logins.find(song, who=who, mp3=mp3)))
     except Exception:  # noqa: BLE001 - one song, the queue goes on
         logger.exception("couldn't look for a missing song")
         found = None
@@ -98,7 +127,9 @@ def _signed(key):
     pid = getattr(g, "profile_id", None)
     if not pid:
         return None
-    ct = _sign_cast_token(int(pid), TOKEN_TYPE, key, None, device_id=_request_device_id())
+    device = _request_device_id()
+    # the device again as the part: whoever plays it is then who asked for it
+    ct = _sign_cast_token(int(pid), TOKEN_TYPE, key, None if device is None else str(device), device_id=device)
     return f"/api/player/token-stream/missing/{key}?ct={quote(ct, safe='')}"
 
 
@@ -112,7 +143,7 @@ def missing_song_by_token(key):
     # what it may do now, not when the address was made
     if enforcing() and not can(None, "music.access"):
         return refusal("music.access")
-    return _sound(key)
+    return _sound(key, int(who[1]) if who[1] else None)
 
 
 @bp.route("/api/player/music/missing/<key>", methods=["GET"])
@@ -122,10 +153,17 @@ def missing_song_audio(key):
     return _sound(key)
 
 
-def _sound(key):
+def _sound(key, device=None):
     from core.player import missing_songs
+    logins = _own_logins()
+
+    def own(key):
+        return logins.sound(key, who=_listener(device), mp3=_mp3_only(), head=request.method == "HEAD",
+                            range_header=request.headers.get("Range"))
+
     answer = missing_songs.audio(_db(), key, deezer=_deps["deezer"], proxy=_deps["proxy"],
-                                 serve_file=_deps["serve_file"], clean=_clean(), clips_only=_clips_only())
+                                 serve_file=_deps["serve_file"], clean=_clean(), clips_only=_clips_only(),
+                                 own=logins and own)
     if answer is None:
         return jsonify({"success": False, "error": "not_found"}), 404
     return answer

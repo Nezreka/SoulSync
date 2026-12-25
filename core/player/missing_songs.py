@@ -1,10 +1,12 @@
 """a song in a queue that isn't in the library, played anyway.
 
-youtube first, in full: the same checked search music apps get their
-on-the-fly songs from (core/subsonic/on_the_fly: title, artist and length
-have to fit). nothing close enough, or no answer in time: deezer's 30 second
-clip. nothing is downloaded. asking twice is cheap (the answer is kept for
-20 minutes), which is how the player gets the next song ready early.
+from the server's own login at a music service, when it has one this listener
+may use and it's free (core/player/own_login). then youtube, in full: the same
+checked search music apps get their on-the-fly songs from
+(core/subsonic/on_the_fly: title, artist and length have to fit). nothing close
+enough, or no answer in time: deezer's 30 second clip. nothing is downloaded.
+asking twice is cheap (the answer is kept for 20 minutes), which is how the
+player gets the next song ready early.
 
 a clean (kids) profile only ever hears a clip deezer doesn't mark explicit:
 nobody can vouch for a whole song from youtube (#2752).
@@ -25,6 +27,8 @@ logger = get_logger("player.missing_songs")
 # how long a look for the whole song may take before the clip stands in. the
 # look goes on by itself, so asking again finds it
 FULL_WAIT_S = 18.0
+# a login gets this much of it, youtube the rest
+OWN_WAIT_S = 7.0
 _CLIP_URL_TTL_S = 5 * 60.0      # deezer signs its addresses, they don't live long
 _CLIP_URLS_MAX = 200
 
@@ -57,18 +61,34 @@ def _clip(client: Any, song: Dict[str, Any], *, clean: bool) -> Optional[Dict[st
             "image_url": hit.get("image_url"), "mime": "audio/mpeg"}
 
 
+def _own(look: Callable[[Dict[str, Any]], Any], song: Dict[str, Any], wait_s: float) -> Optional[Dict[str, Any]]:
+    try:
+        return _pool.submit(look, song).result(timeout=wait_s)
+    except FuturesTimeout:
+        logger.info("no login had %s - %s after %ss", song["artist"], song["title"], int(wait_s))
+        return None
+
+
 def find(db: Any, song: Dict[str, Any], *, deezer: Callable[[], Any], clean: bool = False,
          clips_first: bool = False, clips_only: bool = False,
+         own: Optional[Callable[[Dict[str, Any]], Any]] = None,
          wait_s: float = FULL_WAIT_S) -> Optional[Dict[str, Any]]:
     """how this song can be heard, or None. ``clips_first``: the server's
-    stream source is deezer clips. ``deezer`` gives the client when it's needed"""
+    stream source is deezer clips. ``deezer`` gives the client when it's needed.
+    ``own`` looks in the server's own logins, for a listener who may use them"""
+    began = time.monotonic()
+
     def clip():
         return _clip(deezer(), song, clean=clean)
 
     if clean or clips_only:
         return clip()
-    ways = [clip, lambda: _full(db, song, wait_s)]
-    for way in ways if clips_first else reversed(ways):
+
+    def full():
+        got = _own(own, song, min(OWN_WAIT_S, wait_s)) if own else None
+        return got or _full(db, song, max(0.0, wait_s - (time.monotonic() - began)))
+
+    for way in (clip, full) if clips_first else (full, clip):
         got = way()
         if got:
             return got
@@ -91,8 +111,10 @@ def _clip_url(client: Any, deezer_id: str) -> Optional[Dict[str, Any]]:
 
 
 def audio(db: Any, key: str, *, deezer: Callable[[], Any], proxy: Callable[..., Any],
-          serve_file: Callable[[str], Any], clean: bool = False, clips_only: bool = False) -> Any:
-    """the song's sound as a response, or None when there is none (any more)"""
+          serve_file: Callable[[str], Any], clean: bool = False, clips_only: bool = False,
+          own: Optional[Callable[[str], Any]] = None) -> Any:
+    """the song's sound as a response, or None when there is none (any more).
+    ``own`` plays a song of a login, for a listener who may use it"""
     import os
 
     kind, number = key[:1], key[1:]
@@ -104,8 +126,10 @@ def audio(db: Any, key: str, *, deezer: Callable[[], Any], proxy: Callable[..., 
         if not info or (clean and info.get("explicit")):
             return None
         return proxy(info["url"])
-    if kind != "s" or clean or clips_only:
+    if clean or clips_only:
         return None
+    if kind != "s":
+        return own(key) if own else None
     from core.subsonic import on_the_fly as OTF
     row = OTF.get_track(db, int(number))
     if not row:
