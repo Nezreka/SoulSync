@@ -785,7 +785,7 @@ def _persist_tracklist_tracks(
 
 def _project_for_rule_holders(conn, album_id: int, artist_id, created_ids: set,
                               *, skip) -> None:
-    """Carry a household member's wish onto tracks that just landed.
+    """Carry a wish for this release onto its tracks that just landed.
 
     review 5 R5-B-1: a member who wishes for a release with no tracks yet only
     gets an album rule. the loop above recomputes the shared library and the
@@ -795,17 +795,29 @@ def _project_for_rule_holders(conn, album_id: int, artist_id, created_ids: set,
     this call created get queued for its wishlist. only the new ones: existing
     tracks were mirrored when the rule was written, and a cached tracklist
     persists again on every resolve.
+
+    ``skip`` holds the profiles the caller recomputed already. they still get
+    the new tracks queued when they hearted this release themselves: the admin
+    did, the songs landed a second later and sat out of the wishlist until the
+    hourly reconcile. an imported rule asked for nothing and stays with that job.
     """
     from core.library2.mirror_outbox import enqueue_projected_tracks, intent_profile_ids
+    from core.library2.monitor_rules import PROVENANCE_USER
     from core.library2.wanted import recompute_wanted_for_entity
     # album rules only: a wish names this release. an artist watch alone
     # would queue the artist's whole back catalogue onto the member's
     # wishlist as each tracklist lands (their refresh is catalogue-only)
     holders = intent_profile_ids(conn, album_ids=[album_id])
-    for profile_id in sorted(holders - {int(p) for p in skip}):
+    recomputed = {int(p) for p in skip}
+    hearted = {int(r[0]) for r in conn.execute(
+        """SELECT profile_id FROM lib2_monitor_rules
+            WHERE entity_type='album' AND entity_id=? AND monitored=1 AND provenance=?""",
+        (int(album_id), PROVENANCE_USER))} if created_ids else set()
+    for profile_id in sorted((holders - recomputed) | (hearted & recomputed)):
         if profile_id <= 0:
             continue
-        recompute_wanted_for_entity(conn, "album", album_id, profile_id=profile_id)
+        if profile_id not in recomputed:
+            recompute_wanted_for_entity(conn, "album", album_id, profile_id=profile_id)
         if created_ids:
             enqueue_projected_tracks(conn, sorted(created_ids), profile_id=profile_id)
 
@@ -1011,7 +1023,7 @@ def resolve_tracklist(config_manager, conn, album_id: int, *,
 
 def load_album_catalogue(database, config_manager, conn, album_id, *, services=None,
                          inherit_monitoring=True, provider_result=None, enrich=True,
-                         tracklist_first=False):
+                         tracklist_first=False, on_tracklist=None):
     """The shared album-page/download loader: enrich, resolve and reconcile.
 
     Existing complete, edition-bound snapshots skip the provider walk. A
@@ -1023,6 +1035,7 @@ def load_album_catalogue(database, config_manager, conn, album_id, *, services=N
     before the all-services enrichment, which walks every configured source
     and took ~10 s; then enrich and resolve once more, so the cache binds the
     enriched edition reference just as the default order does.
+    ``on_tracklist()`` is called in between, with the tracks committed.
 
     Commits the caller's connection, including before waiting for a concurrent
     catalogue load. The same transaction contract as ``resolve_tracklist``
@@ -1039,6 +1052,9 @@ def load_album_catalogue(database, config_manager, conn, album_id, *, services=N
                 inherit_monitoring=inherit_monitoring, provider_result=None, enrich=False)
             if not tracks:
                 return tracks
+            if on_tracklist is not None:
+                conn.commit()
+                on_tracklist()
         return _load_album_catalogue(
             database, config_manager, conn, album_id, services=services,
             inherit_monitoring=inherit_monitoring, provider_result=provider_result,

@@ -654,6 +654,112 @@ def test_a_members_wish_for_a_release_with_no_tracks_reaches_their_wishlist(worl
     assert world.db.get_wishlist_count(profile_id=1) == 0
 
 
+def _provider_with_two_songs(monkeypatch, on_enrich=None):
+    """the real loader on a stand-in provider: the tracklist lands first, then
+    the all-services enrichment (``on_enrich(conn, album_id)``) runs"""
+    from core.library2 import completeness, native_enrich, track_reconcile_trigger
+
+    def resolve(_config, conn, album_id, **_kw):
+        tracks = [{"title": "One", "track_number": 1, "disc_number": 1, "ids": {"deezer": "901"}},
+                  {"title": "Two", "track_number": 2, "disc_number": 1, "ids": {"deezer": "902"}}]
+        completeness._persist_tracklist_tracks(conn, album_id, tracks, complete=True)
+        conn.commit()
+        return tracks
+
+    monkeypatch.setattr(completeness, "resolve_tracklist", resolve)
+    monkeypatch.setattr(native_enrich, "enrich_native_entity_all_services",
+                        lambda conn, _entity, album_id, **_kw: on_enrich and on_enrich(conn, album_id))
+    monkeypatch.setattr(track_reconcile_trigger, "schedule_album_track_reconcile", lambda *a, **k: None)
+
+
+def _release_without_tracks(world, artist_id, *, provenance=None, profile_id=1):
+    from core.library2.monitor_rules import record_rule
+    with world.db._get_connection() as conn:
+        album = seed_album(conn, server_id="al-nosongs", title="Nothing Fetched", artist_id=artist_id,
+                           server_source="soulsync", origin="discography")
+        conn.execute("UPDATE lib2_albums SET monitored=0 WHERE id=?", (album,))
+        if provenance:
+            conn.execute("UPDATE lib2_albums SET monitored=1 WHERE id=?", (album,))
+            record_rule(conn, "album", album, True, provenance, profile_id=profile_id)
+        conn.commit()
+    return album
+
+
+def test_a_hearted_release_with_no_tracks_is_on_the_admins_wishlist_when_they_land(world, monkeypatch):
+    """the admin hearted five albums off the artist page and the wishlist stayed
+    empty: the songs landed a second later, were wanted, and waited for the
+    hourly reconcile. they are there before the slow enrichment even starts"""
+    before_enrichment = []
+    _provider_with_two_songs(monkeypatch, on_enrich=lambda conn, _album: before_enrichment.append(
+        world.db.get_wishlist_count(profile_id=1)))
+    album = _release_without_tracks(world, world.ids["h"])
+    world.as_profile(1)
+    r = world.client.post(f"/api/library/v2/albums/{album}/monitor", json={"monitored": True})
+    assert r.status_code == 200, r.get_json()
+    _join_lib2_threads()
+    assert _album_tracks_wanted(world, album, 1) == 2
+    assert before_enrichment == [2]
+    assert world.db.get_wishlist_count(profile_id=1) == 2
+    # nobody else asked
+    assert world.db.get_wishlist_count(profile_id=world.sam) == 0
+
+    # and the heart takes them back off
+    world.client.post(f"/api/library/v2/albums/{album}/monitor", json={"monitored": False})
+    assert world.db.get_wishlist_count(profile_id=1) == 0
+
+
+def test_taking_the_heart_back_works_after_the_enrichment_found_more_ids(world, monkeypatch):
+    """the wishlist row is written with the ids known when the songs landed. the
+    enrichment a moment later can find better ones; the row still comes off"""
+    def keys():
+        with world.db._get_connection() as conn:
+            return {r[0] for r in conn.execute("SELECT spotify_track_id FROM wishlist_tracks")}
+
+    queued_as = []
+
+    def enrich(conn, album_id):
+        queued_as.append(keys())
+        conn.execute("UPDATE lib2_albums SET spotify_id='sp-album', musicbrainz_id='mb-album' WHERE id=?",
+                     (album_id,))
+        conn.execute("UPDATE lib2_tracks SET spotify_id='sp-' || id WHERE album_id=?", (album_id,))
+        conn.commit()
+
+    _provider_with_two_songs(monkeypatch, on_enrich=enrich)
+    album = _release_without_tracks(world, world.ids["h"])
+    world.as_profile(1)
+    world.client.post(f"/api/library/v2/albums/{album}/monitor", json={"monitored": True})
+    _join_lib2_threads()
+    # queued before the ids came, and still under those
+    assert len(queued_as[0]) == 2 and keys() == queued_as[0]
+    assert not any("sp-" in key for key in queued_as[0])
+    world.client.post(f"/api/library/v2/albums/{album}/monitor", json={"monitored": False})
+    assert keys() == set()
+
+
+def test_a_library_of_its_own_gets_a_hearted_releases_songs_when_they_land(world, monkeypatch):
+    _provider_with_two_songs(monkeypatch)
+    album = _release_without_tracks(world, world.ids["k"])
+    world.as_profile(world.kim)
+    r = world.client.post(f"/api/library/v2/albums/{album}/monitor", json={"monitored": True})
+    assert r.status_code == 200, r.get_json()
+    _join_lib2_threads()
+    assert world.db.get_wishlist_count(profile_id=world.kim) == 2
+    assert world.db.get_wishlist_count(profile_id=1) == 0
+
+
+def test_an_imported_flag_never_queues_a_landing_tracklist(world, monkeypatch):
+    """only a heart of your own does. the upgrade flagged whole libraries as
+    monitored, and their tracklists land by the thousand"""
+    from core.library2 import completeness
+    from core.library2.monitor_rules import PROVENANCE_LEGACY
+    album = _release_without_tracks(world, world.ids["h"], provenance=PROVENANCE_LEGACY)
+    with world.db._get_connection() as conn:
+        completeness._persist_tracklist_tracks(
+            conn, album, [{"title": "Old One", "track_number": 1, "disc_number": 1}], complete=True)
+        conn.commit()
+        assert conn.execute("SELECT COUNT(*) FROM lib2_mirror_outbox").fetchone()[0] == 0
+
+
 def test_a_members_artist_watch_alone_never_queues_a_landing_tracklist(world):
     """review 5 R5-B-1 follow-up: only a wish for this release carries the
     landed tracks onto the member's wishlist. a watch on the artist alone
