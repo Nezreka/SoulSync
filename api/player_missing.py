@@ -63,7 +63,7 @@ def _own_logins():
     if logins is None or not _deps["config_manager"].get(SETTING, True):
         return None
     # a visitor (a friend's, or one with a link) is below zero and in no table
-    if int(getattr(g, "profile_id", None) or 0) < 0 or refusal_for_request("deezer"):
+    if int(getattr(g, "profile_id", None) or 0) < 0 or refusal_for_request("deezer"):     # the same for each
         return None
     return logins
 

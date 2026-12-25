@@ -671,7 +671,8 @@
 
 .rowHelp a,
 .rowMore a,
-.fieldNote a {
+.fieldNote a,
+.noteBody a {
   color: var(--accent-light-ink);
 }
 

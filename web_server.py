@@ -27121,13 +27121,17 @@ from api.discord_status import create_blueprint as _bp_discord_status
 app.register_blueprint(_bp_discord_status())
 # ...and the songs of a queue that aren't in the library
 from api.player_missing import configure as _cfg_missing, create_blueprint as _bp_missing
-from core.player.own_deezer import DeezerSongs as _DeezerSongs
+from core.player import own_services as _own_services
 from core.player.own_login import OwnLogins as _OwnLogins
 _cfg_missing(config_manager=config_manager, deezer=lambda: _get_deezer_client(),
              proxy=_proxy_stream_url_with_range,
              serve_file=lambda path: _serve_audio_file_with_range(path, for_browser=True),
-             own_logins=_OwnLogins([_DeezerSongs(config_manager, lambda: download_orchestrator.client("deezer"),
-                                                 lambda: _get_deezer_client())]))
+             own_logins=_OwnLogins([
+                 _own_services.QobuzSongs(config_manager, lambda: download_orchestrator.client("qobuz")),
+                 _own_services.TidalSongs(config_manager, lambda: download_orchestrator.client("tidal"),
+                                          lambda path: _serve_audio_file_with_range(path, for_browser=True)),
+                 _own_services.DeezerSongs(config_manager, lambda: download_orchestrator.client("deezer"),
+                                           lambda: _get_deezer_client())]))
 app.register_blueprint(_bp_missing())
 # ...and listening together: a party that plays music
 from api.player_listening import create_blueprint as _bp_player_listening

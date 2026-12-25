@@ -81,11 +81,11 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Play songs you don't own from your Deezer login"
+          label="Play songs you don't own from your music services"
           htmlFor="play-from-own-login"
           changed={ds('play_from_own_login')}
-          help="In the player, a playlist or mix song you don't own plays whole from the Deezer account this server is signed in to. Off: it plays from YouTube."
-          more="It plays from YouTube too when Deezer doesn't have the song, or while that login is downloading or playing for someone else. A second login only for playing (Sources, Deezer) never waits for a download. Other people use your login only when you share your connected accounts (System, Security). Kids' profiles never do."
+          help="In the player, a playlist or mix song you don't own plays whole from the Qobuz, Tidal or Deezer account this server is signed in to. Off: it plays from YouTube."
+          more="They're asked in that order. It plays from YouTube too when none of them has the song, and while a login is downloading or playing for someone else. A second login only for playing (Sources, in each one's sheet) never waits for a download. Other people use your login only when you share your connected accounts (System, Security). Kids' profiles never do."
         >
           <Switch
             id="play-from-own-login"

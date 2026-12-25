@@ -98,7 +98,7 @@ class DeezerDownloadClient(DownloadSourcePlugin):
     """Deezer download client using ARL token authentication."""
 
     # where its token is kept. the login that only plays has its own
-    # (core/player/own_deezer.py)
+    # (core/player/own_services.py)
     ARL_KEY = 'deezer_download.arl'
 
     # sign-in event state (see __init__), declared here too so a client built

@@ -1056,7 +1056,7 @@ def deezer_download_test():
         # An empty/redaction-sentinel value means "test the SAVED token" — the
         # settings field round-trips a mask for a saved-but-untouched secret, so
         # testing it must use the stored ARL, not the mask (#870).
-        # login 'play': the second one, only for playing (core/player/own_deezer.py)
+        # login 'play': the second one, only for playing (core/player/own_services.py)
         key = 'deezer_download.play_arl' if data.get('login') == 'play' else 'deezer_download.arl'
         arl = config_manager.resolve_secret(key, data.get('arl'))
         if not arl:
@@ -1221,12 +1221,48 @@ def _get_tidal_download_client():
         raise RuntimeError("Tidal download client not available — ensure tidalapi is installed")
     return tidal
 
+# the second login of a service, only for playing (core/player/own_services.py).
+# tidal's stays between "here's your code" and "it was approved"
+_tidal_play: dict = {}
+
+
+def _for_playing():
+    """does this request mean the login that's only for playing"""
+    body = request.get_json(silent=True) if request.method == 'POST' else None
+    return 'play' in (request.args.get('login'), (body or {}).get('login'))
+
+
+def _qobuz_login():
+    if not _for_playing():
+        return download_orchestrator.client("qobuz")
+    from core.player.own_services import QobuzPlayClient
+    return QobuzPlayClient()
+
+
+def _tidal_login():
+    if not _for_playing():
+        return _get_tidal_download_client()
+    from core.player.own_services import TidalPlayClient
+    if 'client' not in _tidal_play:
+        _tidal_play['client'] = TidalPlayClient()
+    return _tidal_play['client']
+
+
+@bp.route('/api/tidal/download/play-login', methods=['DELETE'])
+@admin_only
+def tidal_play_login_remove():
+    """Forget the second login, the one that only plays."""
+    config_manager.set('tidal_download.play_session', {})
+    _tidal_play.clear()
+    return jsonify({'success': True})
+
+
 @bp.route('/api/tidal/download/auth/start', methods=['POST'])
 @admin_only
 def tidal_download_auth_start():
     """Start Tidal device-code OAuth flow for download client."""
     try:
-        tidal_dl = _get_tidal_download_client()
+        tidal_dl = _tidal_login()
         result = tidal_dl.start_device_auth()
         if result:
             return jsonify({"success": True, **result})
@@ -1241,7 +1277,7 @@ def tidal_download_auth_start():
 def tidal_download_auth_check():
     """Check status of Tidal device-code OAuth flow."""
     try:
-        tidal_dl = _get_tidal_download_client()
+        tidal_dl = _tidal_login()
         result = tidal_dl.check_device_auth()
         return jsonify(result)
     except Exception as e:
@@ -1253,7 +1289,7 @@ def tidal_download_auth_check():
 def tidal_download_auth_status():
     """Check if Tidal download client is authenticated."""
     try:
-        tidal_dl = _get_tidal_download_client()
+        tidal_dl = _tidal_login()
         authenticated = tidal_dl.is_authenticated()
         return jsonify({"authenticated": authenticated})
     except Exception as e:
@@ -1292,7 +1328,7 @@ def qobuz_auth_login():
         if not email or not password:
             return jsonify({"success": False, "error": "Email and password required"}), 400
 
-        qobuz = download_orchestrator.client("qobuz")
+        qobuz = _qobuz_login()
         result = qobuz.login(email, password)
 
         if result['status'] == 'success':
@@ -1316,7 +1352,7 @@ def qobuz_auth_token():
         if not token:
             return jsonify({"success": False, "error": "Auth token required"}), 400
 
-        qobuz = download_orchestrator.client("qobuz")
+        qobuz = _qobuz_login()
         result = qobuz.login_with_token(token)
 
         if result['status'] == 'success':
@@ -1334,7 +1370,7 @@ def qobuz_auth_token():
 def qobuz_auth_status():
     """Check if Qobuz client is authenticated."""
     try:
-        qobuz = download_orchestrator.client("qobuz")
+        qobuz = _qobuz_login()
         authenticated = qobuz.is_authenticated()
         user_info = {}
         if authenticated and qobuz.user_info:
@@ -1352,7 +1388,7 @@ def qobuz_auth_status():
 def qobuz_auth_logout():
     """Logout from Qobuz."""
     try:
-        download_orchestrator.client("qobuz").logout()
+        _qobuz_login().logout()
         _sync_qobuz_credentials_to_worker()
         return jsonify({"success": True})
     except Exception as e:

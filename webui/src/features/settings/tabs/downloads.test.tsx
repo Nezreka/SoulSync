@@ -122,7 +122,7 @@ describe('the words that name each setting', () => {
     );
     const names: Record<string, RegExp> = {
       'stream-source': /^Stream and preview source/,
-      'play-from-own-login': /^Play songs you don't own from your Deezer login/,
+      'play-from-own-login': /^Play songs you don't own from your music services/,
       'max-concurrent-downloads': /^Concurrent downloads/,
       'source-search-timeout': /^Source search timeout/,
       'retry-next-candidate': /^Retry next-best candidate on mismatch/,

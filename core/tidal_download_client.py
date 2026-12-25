@@ -310,6 +310,10 @@ class TidalDownloadClient(DownloadSourcePlugin):
     Provides search, matching, and download capabilities as a drop-in alternative to YouTube/Soulseek.
     """
 
+    # where its session is kept. the login that only plays has its own
+    # (core/player/own_services.py)
+    SESSION_KEY = 'tidal_download.session'
+
     def __init__(self, download_path: str = None):
         if tidalapi is None:
             logger.warning("tidalapi not installed — Tidal downloads unavailable")
@@ -367,7 +371,7 @@ class TidalDownloadClient(DownloadSourcePlugin):
 
         self.session = tidalapi.Session()
 
-        saved = config_manager.get('tidal_download.session', {})
+        saved = config_manager.get(self.SESSION_KEY, {})
         token_type = saved.get('token_type', '')
         access_token = saved.get('access_token', '')
         refresh_token = saved.get('refresh_token', '')
@@ -526,7 +530,7 @@ class TidalDownloadClient(DownloadSourcePlugin):
     def _save_session(self):
         if not self.session:
             return
-        config_manager.set('tidal_download.session', {
+        config_manager.set(self.SESSION_KEY, {
             'token_type': self.session.token_type or '',
             'access_token': self.session.access_token or '',
             'refresh_token': self.session.refresh_token or '',
