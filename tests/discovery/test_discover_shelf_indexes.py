@@ -25,11 +25,14 @@ def _plan(conn, sql, params=()):
 
 
 def test_decades_are_read_from_the_covering_index(db):
-    from api.discover_routes import AVAILABLE_DECADES_SQL
+    from core.personalized_playlists import PersonalizedPlaylistsService, _ensure_owned_ids
 
     with closing(db._get_connection()) as conn:
-        plan = _plan(conn, AVAILABLE_DECADES_SQL, (1,))
-    assert "COVERING INDEX idx_discovery_pool_profile_release" in plan, plan
+        _ensure_owned_ids(conn)
+        plan = _plan(conn, PersonalizedPlaylistsService.DECADE_COUNTS_SQL, ("deezer", 1, 1, 10))
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert "COVERING INDEX idx_discovery_pool_decades" in plan, plan
+    assert "idx_discovery_pool_profile_release" not in names
 
 
 def test_label_explorer_starts_from_the_played_tracks(db):

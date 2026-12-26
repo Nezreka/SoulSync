@@ -470,9 +470,23 @@ class PersonalizedPlaylistsService:
         return draw(tracks, weight, self.rng)
 
     def _get_active_source(self) -> str:
-        """Determine which music source is active — delegates to centralized metadata_service."""
+        """the music source the pool is read for: the one in use, or, when this
+        profile's pool has nothing from that one, the one it was filled from.
+
+        signed out of spotify you're on deezer until you sign in again, and a
+        pool full of spotify songs showed nothing at all (#3061)."""
         from core.metadata_service import get_primary_source
-        return get_primary_source()
+        active = get_primary_source()
+        try:
+            with self.database._get_connection() as conn:
+                row = conn.execute(
+                    """SELECT source FROM discovery_pool WHERE profile_id = ?
+                       GROUP BY source ORDER BY source = ? DESC, COUNT(*) DESC LIMIT 1""",
+                    (_blocklist_profile(), active)).fetchone()
+            return row[0] if row else active
+        except Exception as e:  # noqa: BLE001 - the pool reads say what's wrong
+            logger.debug(f"pool source check failed: {e}")
+            return active
 
     def _get_popularity_thresholds(self, source: str) -> Tuple[Optional[int], Optional[int]]:
         """Return (popular_min, hidden_max) thresholds for the given source.
@@ -810,43 +824,64 @@ class PersonalizedPlaylistsService:
         # the decade as you'd hear it, not a random tenth of it
         all_tracks = self._taste_ordered(all_tracks)
 
-        max_per_album, max_per_artist = self._compute_adaptive_diversity_limits(all_tracks)
-        unique_artists = len(set(t['artist_name'] for t in all_tracks))
-        logger.info(
-            f"{decade}s has {unique_artists} unique artists - using limits: "
-            f"{max_per_album} per album, {max_per_artist} per artist"
-        )
-
-        diverse_tracks = self._apply_diversity_filter(
-            all_tracks,
-            max_per_album=max_per_album,
-            max_per_artist=max_per_artist,
-            limit=limit,
-        )
+        diverse_tracks = self._decade_cut(all_tracks, limit)
 
         logger.info(f"Found {len(diverse_tracks)} tracks from {decade}s in discovery pool (adaptive diversity)")
         return diverse_tracks
 
+    def _decade_cut(self, tracks: List[Dict], limit: int) -> List[Dict]:
+        """what of a decade's songs goes in its mix"""
+        max_per_album, max_per_artist = self._compute_adaptive_diversity_limits(tracks)
+        return self._apply_diversity_filter(
+            tracks, max_per_album=max_per_album, max_per_artist=max_per_artist, limit=limit)
+
+    # idx_discovery_pool_decades covers this: without it every pool row is read
+    # in full to get at its release date (6.9s live)
+    DECADE_COUNTS_SQL = f"""
+        SELECT (CAST(SUBSTR(release_date, 1, 4) AS INTEGER) / 10) * 10 AS decade, COUNT(*) AS n
+        FROM discovery_pool
+        {_POOL_WHERE}
+        {_OWNED_CLAUSE}
+          AND release_date IS NOT NULL
+          AND CAST(SUBSTR(release_date, 1, 4) AS INTEGER) BETWEEN 1950 AND 2029
+        GROUP BY decade
+        HAVING n >= ?
+        ORDER BY decade"""
+
+    def decade_counts(self, min_tracks: int = 10, source: str = None) -> List[Tuple[int, int]]:
+        """(decade, songs), 1950 to 2020, for the decades with at least
+        min_tracks. the songs a mix draws from and no others: the shelf used to
+        count every source and what you own, and its card opened empty (#3061)."""
+        source = source or self._get_active_source()
+        profile = _blocklist_profile()
+        with self.database._get_connection() as conn:
+            _ensure_owned_ids(conn)
+            return [(int(r[0]), int(r[1])) for r in conn.execute(
+                self.DECADE_COUNTS_SQL, (source, profile, profile, min_tracks)).fetchall()]
+
+    def decade_cards(self, limit: int = 50) -> List[Dict]:
+        """the decades with how many songs their mix opens with"""
+        source = self._get_active_source()
+        cards = []
+        for decade, songs in self.decade_counts(source=source):
+            size = min(songs, limit)
+            if songs < limit * 6:
+                # few enough that one artist or album can be most of them, and
+                # a mix only takes so many of each
+                size = len(self._decade_cut(self._select_discovery_tracks(
+                    source=source,
+                    extra_where=("AND release_date IS NOT NULL "
+                                 "AND CAST(SUBSTR(release_date, 1, 4) AS INTEGER) BETWEEN ? AND ?"),
+                    extra_params=(decade, decade + 9), fetch_limit=songs), limit))
+            if size:
+                cards.append({'year': decade, 'track_count': size})
+        return cards
+
     def available_decades(self, min_tracks: int = 10, source: str = None) -> List[int]:
-        """decades (1950..2020) this profile's pool has at least min_tracks
-        tracks for, oldest first. a decade with nothing built an empty
-        time machine. fail-soft -> []."""
+        """the decades there is a mix for, oldest first. a decade with nothing
+        built an empty time machine. fail-soft -> []."""
         try:
-            with self.database._get_connection() as conn:
-                rows = conn.execute(
-                    """
-                    SELECT (CAST(SUBSTR(release_date, 1, 4) AS INTEGER) / 10) * 10 AS decade,
-                           COUNT(*) AS n
-                    FROM discovery_pool
-                    WHERE profile_id = ? AND source = ? AND release_date IS NOT NULL
-                      AND CAST(SUBSTR(release_date, 1, 4) AS INTEGER) BETWEEN 1950 AND 2029
-                    GROUP BY decade
-                    HAVING n >= ?
-                    ORDER BY decade
-                    """,
-                    (_blocklist_profile(), source or self._get_active_source(), min_tracks),
-                ).fetchall()
-            return [int(r[0]) for r in rows]
+            return [decade for decade, _n in self.decade_counts(min_tracks, source)]
         except Exception as e:  # noqa: BLE001 - the picker falls back
             logger.debug(f"available decades failed: {e}")
             return []

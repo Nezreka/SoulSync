@@ -4607,49 +4607,16 @@ def generate_custom_playlist():
         traceback.print_exc()
         return jsonify({"success": False, "error": str(e)}), 500
 
-# served by idx_discovery_pool_profile_release, which covers it: without that
-# every call read each pool row in full to reach release_date (6.9s live)
-AVAILABLE_DECADES_SQL = """
-    SELECT DISTINCT
-        (CAST(SUBSTR(release_date, 1, 4) AS INTEGER) / 10) * 10 as decade,
-        COUNT(*) as track_count
-    FROM discovery_pool
-    WHERE release_date IS NOT NULL
-      AND profile_id = ?
-      AND CAST(SUBSTR(release_date, 1, 4) AS INTEGER) >= 1950
-      AND CAST(SUBSTR(release_date, 1, 4) AS INTEGER) <= 2029
-    GROUP BY decade
-    HAVING track_count >= 10
-    ORDER BY decade ASC
-"""
-
-
 @bp.route('/api/discover/decades/available', methods=['GET'])
 @requires("music.discover")
 @_discover_shelf_cache()
 def get_available_decades():
     """Get list of decades that have content in discovery pool"""
     try:
-        database = get_database()
+        from core.personalized_playlists import get_personalized_playlists_service
 
-        with database._get_connection() as conn:
-            cursor = conn.cursor()
-
-            # Get distinct decades from discovery pool
-            cursor.execute(AVAILABLE_DECADES_SQL, (get_current_profile_id(),))
-
-            rows = cursor.fetchall()
-            decades = []
-            for row in rows:
-                decades.append({
-                    'year': row[0],
-                    'track_count': row[1]
-                })
-
-            return jsonify({
-                "success": True,
-                "decades": decades
-            })
+        service = get_personalized_playlists_service(get_database(), _spotify_client())
+        return jsonify({"success": True, "decades": service.decade_cards()})
 
     except Exception as e:
         logger.error(f"Error getting available decades: {e}")
@@ -4680,7 +4647,7 @@ def get_discover_decade_playlist(decade):
         spotify_tracks = []
         for track in tracks:
             spotify_tracks.append({
-                'id': track.get('spotify_track_id', track.get('id')),
+                'id': track.get('track_id'),
                 'name': track.get('track_name', track.get('name')),
                 'artists': [track.get('artist_name', 'Unknown')],
                 'album': {
@@ -4750,7 +4717,7 @@ def get_discover_genre_playlist(genre_name):
         spotify_tracks = []
         for track in tracks:
             spotify_tracks.append({
-                'id': track.get('spotify_track_id', track.get('id')),
+                'id': track.get('track_id'),
                 'name': track.get('track_name', track.get('name')),
                 'artists': [track.get('artist_name', 'Unknown')],
                 'album': {

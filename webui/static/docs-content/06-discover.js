@@ -297,7 +297,7 @@ It covers daily mixes, genre and decade mixes, discovery playlists, recipe mixes
             title: 'Time Machine',
             lede: 'Browse your discovery pool by decade, from the 1950s to today.',
             body: `
-Browse discovery pool content by **decade** — a **Decades** shelf of mix cards from the 1950s through the 2020s. Each decade pulls top tracks from pool artists active in that era.
+Browse discovery pool content by **decade** — a **Decades** shelf of mix cards from the 1950s through the 2020s. Each decade is up to 50 songs from your discovery pool that you **don't have yet**, so it says nothing about how many you own from those years. The number on a card is how many songs its mix opens with.
 
 > [!TIP]
 > Time Machine is perfect for themed listening — throw on the 70s mix for a dinner party or the 90s mix for a nostalgia trip.
