@@ -93,7 +93,10 @@ def is_healthy(db_path: str, *, timeout: float = 30.0) -> bool:
 
 
 # a rolling backup's name: <db>.backup_YYYYMMDD_HHMMSS and nothing after it
-_BACKUP_NAME = re.compile(r"\.backup_\d{8}_\d{6}$")
+# a backup file: ``<db>.backup_<stamp>``, or ``<db>.backup_<stamp>.gz`` when
+# it was compressed (database.backups_compress)
+_BACKUP_NAME = re.compile(r"\.backup_\d{8}_\d{6}(\.gz)?$")
+COMPRESSED_SUFFIX = ".gz"
 # ``.verified``: what the backup's check found when it was made (size and
 # sha-256), so the rotation trusts it instead of reading the whole file again
 # over a network share (#2599). ``.partial``: a copy to the backup folder
@@ -237,6 +240,13 @@ def remove_backup(path: str) -> None:
             os.remove(target)
 
 
+def _young(path: str, seconds: float = 3600) -> bool:
+    try:
+        return time.time() - os.path.getmtime(path) < seconds
+    except OSError:
+        return False
+
+
 def sweep_backup_leftovers(db_path: str) -> list:
     """delete the sidecars of backups that are gone (a ``-wal``, ``-shm`` or
     ``.meta.json`` whose backup file no longer exists). returns what went."""
@@ -252,6 +262,8 @@ def sweep_backup_leftovers(db_path: str) -> list:
             if not n.startswith(prefix):
                 continue
             for side in _SIDECARS:
+                if side == _PARTIAL and _young(os.path.join(folder, n)):
+                    continue    # a copy or a compression still being written
                 if n.endswith(side) and _BACKUP_NAME.search(n[:-len(side)]) and n[:-len(side)] not in have:
                     with contextlib.suppress(OSError):
                         os.remove(os.path.join(folder, n))
@@ -265,6 +277,211 @@ def sweep_backup_leftovers(db_path: str) -> list:
 BACKUPS_KEEP_KEY = "database.backups_keep"
 BACKUPS_KEEP_DEFAULT = 5
 BACKUPS_KEEP_RANGE = (1, 50)
+
+
+# compress the older backups (#large libraries): every rolling backup of the
+# music database but the newest, once it has passed its check. a 29 GB
+# database packs to about 4 GB. the newest stays a plain file, restorable
+# at once; an older one is unpacked beside the database when restored
+BACKUPS_COMPRESS_KEY = "database.backups_compress"
+
+
+def backups_compressed(config=None) -> bool:
+    """whether the admin asked for older backups to be compressed (off when unset)"""
+    try:
+        if config is None:
+            from core.settings import config_manager as config
+        value = config.get(BACKUPS_COMPRESS_KEY, False)
+    except Exception:  # noqa: BLE001 - unreadable: off
+        return False
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def is_compressed(path: str) -> bool:
+    return str(path).endswith(COMPRESSED_SUFFIX)
+
+
+def _verified_record(path: str) -> dict:
+    import json
+    try:
+        with open(path + _VERIFIED) as f:
+            record = json.load(f)
+        return record if isinstance(record, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def unpacked_size(path: str) -> int:
+    """the size a compressed backup unpacks to: from its check record, else
+    a guess on the safe side (ten times the packed size)"""
+    try:
+        size = int(_verified_record(path).get("unpacked_size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if size > 0:
+        return size
+    try:
+        return os.path.getsize(path) * 10
+    except OSError:
+        return 0
+
+
+# packing is gentle like the backup copy: 8 MiB a step, then a pause as long
+# as the step took (at most this), so the disk and a core stay free for the
+# running server about half of the time
+_PACK_CHUNK = 8 * 1024 * 1024
+_PACK_MAX_PAUSE_SECONDS = 2.0
+_PACK_LEVEL = 1     # the fastest level: 29 GB packed to ~13% in tests; higher
+                    # levels cost several times the CPU for a few points more
+
+
+def _pace(started: float, gentle: bool) -> None:
+    if gentle:
+        time.sleep(min(_PACK_MAX_PAUSE_SECONDS, max(0.0, time.monotonic() - started)))
+
+
+def decompress_backup(src: str, dst: str, *, gentle: bool = False) -> str:
+    """unpack a compressed backup to ``dst``; returns the sha-256 of what was
+    written. raises on a damaged file (gzip checks its own CRC and length)"""
+    import gzip
+    import hashlib
+    h = hashlib.sha256()
+    with gzip.open(src, "rb") as fin, open(dst, "wb") as fout:
+        while True:
+            started = time.monotonic()
+            chunk = fin.read(_PACK_CHUNK)
+            if not chunk:
+                break
+            h.update(chunk)
+            fout.write(chunk)
+            _pace(started, gentle)
+        fout.flush()
+        os.fsync(fout.fileno())
+    return h.hexdigest()
+
+
+def compress_backup(path: str, *, gentle: bool = True) -> str:
+    """pack one plain backup into ``<backup>.gz``, prove the packed file
+    unpacks to the same bytes, then swap it in for the plain one. returns
+    the packed path. on any failure the plain backup is left as it was and
+    nothing half-written stays behind."""
+    import gzip
+    import hashlib
+    import json
+    packed = path + COMPRESSED_SUFFIX
+    partial = packed + _PARTIAL
+    raw_hash = hashlib.sha256()
+    raw_size = 0
+    try:
+        with open(path, "rb") as fin, open(partial, "wb") as raw_out:
+            # mtime=0 and no name: the same backup always packs to the same bytes
+            with gzip.GzipFile(filename="", mode="wb", compresslevel=_PACK_LEVEL,
+                               fileobj=raw_out, mtime=0) as fout:
+                while True:
+                    started = time.monotonic()
+                    chunk = fin.read(_PACK_CHUNK)
+                    if not chunk:
+                        break
+                    raw_hash.update(chunk)
+                    raw_size += len(chunk)
+                    fout.write(chunk)
+                    _pace(started, gentle)
+            raw_out.flush()
+            os.fsync(raw_out.fileno())
+        if raw_size != os.path.getsize(path):
+            raise OSError("the backup changed while it was being compressed")
+        # read back: the packed file must give the very bytes it was made from
+        check = hashlib.sha256()
+        unpacked = 0
+        with gzip.open(partial, "rb") as fin:
+            while True:
+                started = time.monotonic()
+                chunk = fin.read(_PACK_CHUNK)
+                if not chunk:
+                    break
+                check.update(chunk)
+                unpacked += len(chunk)
+                _pace(started, gentle)
+        if unpacked != raw_size or check.hexdigest() != raw_hash.hexdigest():
+            raise OSError("the compressed backup did not unpack to the same bytes")
+        stat = os.stat(path)
+        os.replace(partial, packed)
+        # the rotation and the list go by date: the packed file keeps the backup's
+        os.utime(packed, (stat.st_atime, stat.st_mtime))
+        with open(packed + _VERIFIED, "w") as f:
+            json.dump({"size": os.path.getsize(packed), "unpacked_size": raw_size,
+                       "unpacked_sha256": raw_hash.hexdigest(), "checked": int(time.time())}, f)
+        if os.path.exists(path + ".meta.json"):
+            os.replace(path + ".meta.json", packed + ".meta.json")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(partial)
+        raise
+    remove_backup(path)
+    return packed
+
+
+def compress_older_backups(db_path: str, *, gentle: bool = True) -> list:
+    """with database.backups_compress on: pack every rolling backup of
+    ``db_path`` but the newest, each only once it has passed its check (a
+    kept one, pin_backup, is left as it is). returns the packed paths. one
+    that can't be packed (no room, a read error) stays plain and is tried
+    again after the next backup."""
+    if not backups_compressed():
+        return []
+    rolling = sorted((p for p in list_backups(db_path) if backup_pin(p) is None), key=_safe_mtime)
+    packed = []
+    for path in rolling[:-1]:
+        if is_compressed(path):
+            continue
+        if os.path.exists(path + COMPRESSED_SUFFIX):
+            # packed before a restart cut the swap short: the plain one is spare
+            if backup_is_healthy(path + COMPRESSED_SUFFIX):
+                remove_backup(path)
+            continue
+        if os.path.exists(path + "-wal") and os.path.getsize(path + "-wal") > 0:
+            continue    # part of it still lives in its -wal: left as it is
+        if not backup_is_healthy(path):
+            logger.warning("backup %s failed its check, left uncompressed", os.path.basename(path))
+            continue
+        # the packed file is about a sixth of the plain one; ask for half
+        short = room_for(path + COMPRESSED_SUFFIX, os.path.getsize(path) // 2)
+        if short:
+            logger.warning("backup %s not compressed: %s", os.path.basename(path), short)
+            break
+        started = time.monotonic()
+        try:
+            before = os.path.getsize(path)
+            done = compress_backup(path, gentle=gentle)
+        except Exception as e:  # noqa: BLE001 - the plain backup is untouched
+            logger.warning("backup %s not compressed: %s", os.path.basename(path), e)
+            continue
+        logger.info("compressed backup %s: %.1f GB to %.1f GB in %d s", os.path.basename(path),
+                    before / 1024 ** 3, os.path.getsize(done) / 1024 ** 3,
+                    int(time.monotonic() - started))
+        packed.append(done)
+    return packed
+
+
+def compress_older_backups_soon(db_path: str) -> Optional[threading.Thread]:
+    """compress_older_backups on a thread of its own, after any backup or
+    restore that is running (it holds backup_lock while it works: a restore
+    never reads a backup that is being swapped). None when it is off."""
+    if not backups_compressed():
+        return None
+
+    def work():
+        with backup_lock:
+            try:
+                compress_older_backups(db_path)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("compressing older backups failed: %s", e)
+
+    thread = threading.Thread(target=work, name="backup-compress", daemon=True)
+    thread.start()
+    return thread
 
 
 def backups_to_keep(config=None) -> int:
@@ -606,6 +823,9 @@ def backup_is_healthy(path: str) -> bool:
             return True
     except (OSError, ValueError, TypeError, AttributeError):
         pass
+    if is_compressed(path):
+        # sqlite can't read a packed file; without its record it is unproven
+        return False
     return is_healthy(path)
 
 
@@ -618,6 +838,22 @@ def readable_copy(backup_path: str, beside: str):
     an hour). no room for the copy: the backup itself, as before"""
     import shutil
     here = os.path.dirname(os.path.abspath(beside))
+    if is_compressed(backup_path):
+        # a compressed backup is never read in place: unpacked beside the
+        # live database, checked and restored from there, removed afterwards
+        local = os.path.join(here, "." + os.path.basename(backup_path)[:-len(COMPRESSED_SUFFIX)]
+                             + ".restore-check")
+        short = room_for(local, unpacked_size(backup_path))
+        if short:
+            raise OSError(short + " (to unpack the compressed backup)")
+        try:
+            decompress_backup(backup_path, local)
+            yield local
+        finally:
+            for leftover in (local, local + "-wal", local + "-shm"):
+                with contextlib.suppress(OSError):
+                    os.remove(leftover)
+        return
     if _same_drive(os.path.dirname(os.path.abspath(backup_path)), here):
         yield backup_path
         return
