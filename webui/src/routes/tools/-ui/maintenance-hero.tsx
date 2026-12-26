@@ -263,11 +263,15 @@ export function MaintenanceHero({
     if (media === 'video') {
       // a video library is movies AND episodes. both are things a finding can
       // be about, so both count toward the per-1,000 health normalisation.
+      // while an anime library is usable the episodes leave anime out, so
+      // anime episodes are added back.
       void fetchVideoLibraryStats().then((stats) => {
         if (!stats) return;
-        setTrackCount(stats.movies + stats.episodes);
+        const anime = stats.animeEpisodes;
+        setTrackCount(stats.movies + stats.episodes + (anime ?? 0));
         setSizeLabel(
-          `${stats.movies.toLocaleString()} movies · ${stats.episodes.toLocaleString()} episodes`,
+          `${stats.movies.toLocaleString()} movies · ${stats.episodes.toLocaleString()} episodes` +
+            (anime != null ? ` · ${anime.toLocaleString()} anime episodes` : ''),
         );
       });
     } else {

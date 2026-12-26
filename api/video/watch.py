@@ -54,7 +54,9 @@ def register_routes(bp):
         except Exception:
             srv = None
         results = []
-        for plural, kind in (("movies", "movie"), ("shows", "show")):
+        # anime is a side of its own while an anime library is usable (shows
+        # then leaves it out); its rows are still shows
+        for plural, kind in (("movies", "movie"), ("shows", "show"), ("anime", "show")):
             try:
                 # include_size=False: this runs per debounced KEYSTROKE, and
                 # the library-wide size aggregate it doesn't need costs

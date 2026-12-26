@@ -124,8 +124,10 @@ API_TOOLS: List[Tool] = [
     # video
     _api("video_search", "Search movies and shows", "TMDB search for movies, shows and people.",
          "GET", "/video/search", {"q": STR}, ("q",), open_world=True),
-    _api("video_library", "Video library", "Movies and shows already in the library.",
-         "GET", "/video/library", {"kind": {"type": "string", "enum": ["movies", "shows"]},
+    _api("video_library", "Video library",
+         "Movies and shows already in the library. With an anime library set up, shows leaves "
+         "anime out and anime lists it.",
+         "GET", "/video/library", {"kind": {"type": "string", "enum": ["movies", "shows", "anime"]},
                                    "search": STR, "page": PAGE, "limit": LIMIT}),
     _api("video_wishlist", "Video wishlist", "Movies and episodes waiting to be downloaded.",
          "GET", "/video/wishlist", {"kind": {"type": "string", "enum": ["movie", "show"]},

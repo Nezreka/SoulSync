@@ -218,7 +218,7 @@ export interface LegacyItem {
 }
 
 export async function fetchLegacyLibrary(
-  kind: 'movies' | 'shows' | 'channels',
+  kind: Side | 'channels',
   search: string,
   sort: string,
   page: number,
@@ -227,6 +227,13 @@ export async function fetchLegacyLibrary(
   const params = new URLSearchParams({ kind, sort, page: String(page), limit: String(limit) });
   if (search) params.set('search', search);
   return send(`/api/video/library?${params}`);
+}
+
+/** is there an anime side (an anime library is usable), for a profile the
+ *  manager is not for: the library names any profile can read say */
+export async function fetchAnimeSide(): Promise<boolean> {
+  const data = await send<{ anime_side?: boolean }>('/api/video/library/video-libraries');
+  return Boolean(data.anime_side);
 }
 
 export interface TitleDetail {

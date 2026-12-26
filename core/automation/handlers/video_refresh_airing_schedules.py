@@ -23,6 +23,9 @@ from typing import Any, Callable, Dict, List, Optional
 from core.automation.deps import AutomationDeps
 
 from core.automation.handlers.video_run_guard import VideoRunGuard
+from utils.logging_config import get_logger
+
+logger = get_logger("automation.video_refresh_airing_schedules")
 
 # Overlap guard: the engine skips a run while this is True (busy).
 _RUN_GUARD = VideoRunGuard(timeout_seconds=7200)  # refresh can take a while
@@ -59,6 +62,15 @@ def _default_fetch_shows() -> List[Dict[str, Any]]:
             if s.get('library_id') not in seen:
                 seen.add(s.get('library_id'))
                 shows.append(s)
+    # while an anime library is usable each show says whether it is anime
+    # (the library page's anime side), so the result counts anime apart
+    try:
+        if shows and db.anime_side_on():
+            anime = db.anime_side_refs(show_ids=[s.get('library_id') for s in shows])['ids']
+            for s in shows:
+                s['anime'] = s.get('library_id') in anime
+    except Exception:   # noqa: BLE001 - unmarked shows are counted together, as before
+        logger.debug('anime side not read', exc_info=True)
     return shows
 
 
@@ -98,7 +110,10 @@ def auto_video_refresh_airing_schedules(
     """Refresh the TMDB episode schedule for every still-airing watchlist library show, so
     the airing automation's calendar read is current.
 
-    Returns ``{'status': 'completed', 'refreshed': int, 'failed': int, 'shows': int, ...}``."""
+    Returns ``{'status': 'completed', 'refreshed': int, 'failed': int, 'shows': int, ...}``.
+    When the shows say whether they are anime (``anime``, while an anime library
+    is usable) anime is counted apart (``anime``, ``anime_refreshed``) and
+    ``shows`` / ``refreshed`` leave it out."""
     with _RUN_GUARD:
         fetch_shows = fetch_shows or _default_fetch_shows
         refresh_show = refresh_show or _default_refresh_show
@@ -117,7 +132,8 @@ def auto_video_refresh_airing_schedules(
                 return {'status': 'completed', 'refreshed': 0, 'failed': 0, 'shows': 0,
                         '_manages_own_progress': True}
 
-            refreshed = failed = 0
+            split = any('anime' in s for s in shows)
+            refreshed = failed = anime_refreshed = 0
             for i, s in enumerate(shows):
                 title = s.get('title') or ('show %s' % s.get('library_id'))
                 deps.update_progress(
@@ -128,7 +144,9 @@ def auto_video_refresh_airing_schedules(
                     ok = bool((refresh_show(s.get('library_id')) or {}).get('ok'))
                 except Exception:   # noqa: BLE001 - one show failing must not stop the rest
                     ok = False
-                if ok:
+                if ok and s.get('anime'):
+                    anime_refreshed += 1
+                elif ok:
                     refreshed += 1
                 else:
                     failed += 1
@@ -136,15 +154,23 @@ def auto_video_refresh_airing_schedules(
             # Stamp the receipt if anything got fresher. A run that failed every show
             # has not made the calendar any truer — no stamp. (The zero-show early
             # return above stamps: nothing to refresh is trivially current.)
-            if refreshed and not _stamp_refresh():
+            if (refreshed or anime_refreshed) and not _stamp_refresh():
                 deps.update_progress(automation_id, log_type='warning',
                                      log_line='Schedules refreshed, but the calendar '
                                               'freshness stamp could not be written')
-            done = 'Refreshed %d show schedule(s)' % refreshed + (' · %d failed' % failed if failed else '')
+            done = 'Refreshed %d show schedule(s)' % refreshed
+            if split:
+                done += ' and %d anime schedule(s)' % anime_refreshed
+            if failed:
+                done += ' · %d failed' % failed
             deps.update_progress(automation_id, status='finished', progress=100, phase='Complete',
                                  log_line=done, log_type='success')
-            return {'status': 'completed', 'refreshed': refreshed, 'failed': failed, 'shows': total,
-                    '_manages_own_progress': True}
+            out = {'status': 'completed', 'refreshed': refreshed, 'failed': failed, 'shows': total,
+                   '_manages_own_progress': True}
+            if split:
+                n_anime = sum(1 for s in shows if s.get('anime'))
+                out.update({'shows': total - n_anime, 'anime': n_anime, 'anime_refreshed': anime_refreshed})
+            return out
         except Exception as e:  # noqa: BLE001
             deps.update_progress(automation_id, status='error', phase='Error', log_line=str(e), log_type='error')
             return {'status': 'error', 'error': str(e), '_manages_own_progress': True}

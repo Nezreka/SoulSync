@@ -504,7 +504,8 @@ export interface StatsPayload {
   headline: {
     people: number;
     hours: number;
-    top_kind: 'tv' | 'films' | 'music' | 'books' | 'other' | null;
+    /** anime only while an anime library is usable (tv then leaves it out) */
+    top_kind: 'tv' | 'anime' | 'films' | 'music' | 'books' | 'other' | null;
     busiest_daypart: 'morning' | 'afternoon' | 'evening' | 'night' | null;
     converted_pct: number | null;
     converted_one_in: number | null;
@@ -516,7 +517,15 @@ export interface StatsPayload {
     plays: { value: number; prev: number; change_pct: number | null };
     hours: {
       value: number;
-      by_kind: { tv: number; films: number; music: number; books: number; other: number };
+      by_kind: {
+        tv: number;
+        /** only while an anime library is usable: tv then leaves anime out */
+        anime?: number;
+        films: number;
+        music: number;
+        books: number;
+        other: number;
+      };
       estimated_hours: number;
     };
     most_at_once: { value: number; at: number | null } | null;
@@ -538,7 +547,14 @@ export interface StatsPayload {
   players: { product: string; plays: number; hours: number }[];
   locations: { label: string; home: boolean; plays: number; hours: number }[];
   people: PersonCard[];
-  top: { films: ShelfItem[]; shows: ShelfItem[]; artists: ShelfItem[]; books: ShelfItem[] };
+  /** anime: only while an anime library is usable; shows then leaves it out */
+  top: {
+    films: ShelfItem[];
+    shows: ShelfItem[];
+    anime?: ShelfItem[];
+    artists: ShelfItem[];
+    books: ShelfItem[];
+  };
   unknown_method_plays: number;
 }
 

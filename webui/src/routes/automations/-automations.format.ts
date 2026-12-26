@@ -139,6 +139,9 @@ const videoLibraryRead = (r: Record<string, unknown>): string => {
   if (num(r.movies)) parts.push(plural(num(r.movies), 'movie'));
   if (num(r.shows)) parts.push(plural(num(r.shows), 'show'));
   if (num(r.episodes)) parts.push(plural(num(r.episodes), 'episode'));
+  // while an anime library is usable shows / episodes leave anime out
+  if (num(r.anime)) parts.push(`${num(r.anime).toLocaleString()} anime`);
+  if (num(r.anime_episodes)) parts.push(plural(num(r.anime_episodes), 'anime episode'));
   return parts.length ? `Read ${parts.join(', ')}` : 'Nothing new on the server';
 };
 
@@ -270,21 +273,28 @@ const ACTION_SENTENCES: Record<string, Sentence> = {
   // episodes_added / shows_pruned
   video_add_airing_episodes: (r) => {
     const added = num(r.episodes_added);
+    // while an anime library is usable episodes_added leaves anime out
+    const anime = num(r.anime_episodes_added);
     const pruned = num(r.shows_pruned);
-    const parts = [
-      added ? `Wishlisted ${plural(added, 'aired episode')}` : 'No new aired episodes',
-    ];
+    const wished = [
+      added ? plural(added, 'aired episode') : '',
+      anime ? plural(anime, 'aired anime episode') : '',
+    ].filter(Boolean);
+    const parts = [wished.length ? `Wishlisted ${wished.join(' and ')}` : 'No new aired episodes'];
     if (pruned) parts.push(`dropped ${plural(pruned, 'ended show')}`);
     return parts.join(', ');
   },
   // refreshed / failed
   video_refresh_airing_schedules: (r) => {
     const refreshed = num(r.refreshed);
+    // while an anime library is usable refreshed leaves anime out
+    const anime = num(r.anime_refreshed);
     const failed = num(r.failed);
-    if (!refreshed && !failed) return 'No airing shows to refresh';
-    return failed
-      ? `Refreshed ${plural(refreshed, 'show schedule')}, ${failed} failed`
-      : `Refreshed ${plural(refreshed, 'show schedule')}`;
+    if (!refreshed && !anime && !failed) return 'No airing shows to refresh';
+    const done =
+      `Refreshed ${plural(refreshed, 'show schedule')}` +
+      (anime ? ` and ${plural(anime, 'anime schedule')}` : '');
+    return failed ? `${done}, ${failed} failed` : done;
   },
   // scanned / skipped
   video_scan_server: (r) => {

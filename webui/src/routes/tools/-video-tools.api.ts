@@ -40,6 +40,9 @@ export interface VideoLibraryStats {
   movies: number;
   shows: number;
   episodes: number;
+  /** counted apart from shows while an anime library is usable, else null */
+  anime: number | null;
+  animeEpisodes: number | null;
   sizeBytes: number;
   /** 'plex' | 'jellyfin' | null. names the scan cards like music's. */
   server: string | null;
@@ -47,7 +50,14 @@ export interface VideoLibraryStats {
 
 export async function fetchVideoLibraryStats(): Promise<VideoLibraryStats | null> {
   const data = await getJson<{
-    library?: { movies?: number; shows?: number; episodes?: number; size_bytes?: number };
+    library?: {
+      movies?: number;
+      shows?: number;
+      episodes?: number;
+      anime?: number;
+      anime_episodes?: number;
+      size_bytes?: number;
+    };
     server?: string | null;
     error?: string;
   }>('/api/video/dashboard');
@@ -57,6 +67,8 @@ export async function fetchVideoLibraryStats(): Promise<VideoLibraryStats | null
     movies: lib.movies || 0,
     shows: lib.shows || 0,
     episodes: lib.episodes || 0,
+    anime: lib.anime ?? null,
+    animeEpisodes: lib.anime_episodes ?? null,
     sizeBytes: lib.size_bytes || 0,
     server: data.server || null,
   };
@@ -75,6 +87,9 @@ export interface VideoScanStatus {
   movies?: number;
   shows?: number;
   episodes?: number;
+  /** counted apart from shows while an anime library is usable */
+  anime?: number;
+  anime_episodes?: number;
   percent?: number | null;
   removed?: number;
   /** #2488: titles that look removed but were kept, waiting for an admin */
@@ -349,8 +364,13 @@ export function formatLibrarySize(bytes: number): string {
 export function scanCountsLabel(status: VideoScanStatus): string {
   const target = status.media_type || 'all';
   if (target === 'movie') return `${status.movies || 0} movies`;
-  if (target === 'show') return `${status.shows || 0} shows, ${status.episodes || 0} episodes`;
-  return `${status.movies || 0} movies, ${status.shows || 0} shows`;
+  const anime = status.anime != null ? `, ${status.anime} anime` : '';
+  if (target === 'show') {
+    const animeEpisodes =
+      status.anime != null ? `, ${status.anime_episodes || 0} anime episodes` : '';
+    return `${status.shows || 0} shows, ${status.episodes || 0} episodes${anime}${animeEpisodes}`;
+  }
+  return `${status.movies || 0} movies, ${status.shows || 0} shows${anime}`;
 }
 
 export function serverLabel(server: string | null | undefined): string {

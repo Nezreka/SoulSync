@@ -35,6 +35,24 @@ logger = get_logger("automation.video_scan_library")
 from core.automation.deps import AutomationDeps
 
 
+def _anime_counts(result: Dict[str, Any]) -> Dict[str, int]:
+    """the anime a scan counted apart (only while an anime library is
+    usable): {anime, anime_episodes}, else {}"""
+    if 'anime' not in result:
+        return {}
+    return {'anime': int(result.get('anime', 0) or 0),
+            'anime_episodes': int(result.get('anime_episodes', 0) or 0)}
+
+
+def _shows_said(shows: int, episodes: int, anime: Dict[str, int]) -> str:
+    """'94 shows, 1200 episodes', and with anime counted apart
+    '94 shows, 1200 episodes, 41 anime, 900 anime episodes'"""
+    said = f'{shows} shows, {episodes} episodes'
+    if anime:
+        said += f", {anime['anime']} anime, {anime['anime_episodes']} anime episodes"
+    return said
+
+
 def _default_server_refresh(media_type: str = "all") -> Dict[str, Any]:
     """Production wiring: nudge the media server to rescan its video sections.
     ``media_type`` scopes it to the Movie or TV section; 'all' nudges both."""
@@ -142,13 +160,14 @@ def auto_video_scan_library(
         movies = int(result.get('movies', 0) or 0)
         shows = int(result.get('shows', 0) or 0)
         episodes = int(result.get('episodes', 0) or 0)
+        anime = _anime_counts(result)
         # Summary names only the scanned library so a TV scan doesn't read "0 movies".
         if media_type == 'movie':
             summary = f'Movie library scanned: {movies} movies'
         elif media_type == 'show':
-            summary = f'TV library scanned: {shows} shows, {episodes} episodes'
+            summary = f'TV library scanned: {_shows_said(shows, episodes, anime)}'
         else:
-            summary = f'Video library scanned: {movies} movies, {shows} shows, {episodes} episodes'
+            summary = f'Video library scanned: {movies} movies, {_shows_said(shows, episodes, anime)}'
         deps.update_progress(
             automation_id,
             status='finished',
@@ -163,6 +182,7 @@ def auto_video_scan_library(
             'movies': movies,
             'shows': shows,
             'episodes': episodes,
+            **anime,
         }
 
     except Exception as e:  # noqa: BLE001 — automation handlers must never raise into the engine
@@ -413,22 +433,23 @@ def auto_video_update_database(
         movies = int(result.get('movies', 0) or 0)
         shows = int(result.get('shows', 0) or 0)
         episodes = int(result.get('episodes', 0) or 0)
+        anime = _anime_counts(result)
         if media_type == 'movie':
             summary = f'Video database updated: {movies} movies'
         elif media_type == 'show':
-            summary = f'Video database updated: {shows} shows, {episodes} episodes'
+            summary = f'Video database updated: {_shows_said(shows, episodes, anime)}'
         else:
-            summary = f'Video database updated: {movies} movies, {shows} shows, {episodes} episodes'
+            summary = f'Video database updated: {movies} movies, {_shows_said(shows, episodes, anime)}'
         deps.update_progress(automation_id, status='finished', progress=100, phase='Complete',
                              log_line=summary, log_type='success')
         try:      # 'Video Database Updated' event trigger (chain: → overlays/collections)
             deps.engine.emit('video_database_update_completed',
                              {'media_type': media_type, 'mode': mode,
-                              'movies': movies, 'shows': shows, 'episodes': episodes})
+                              'movies': movies, 'shows': shows, 'episodes': episodes, **anime})
         except Exception:   # noqa: BLE001 - the event is a nicety
             logger.exception('video update-completed emit failed')
         return {'status': 'completed', '_manages_own_progress': True,
-                'movies': movies, 'shows': shows, 'episodes': episodes}
+                'movies': movies, 'shows': shows, 'episodes': episodes, **anime}
     except Exception as e:  # noqa: BLE001
         deps.update_progress(automation_id, status='error', phase='Error', log_line=str(e), log_type='error')
         return {'status': 'error', 'error': str(e), '_manages_own_progress': True}

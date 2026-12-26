@@ -989,6 +989,63 @@ def _show_type_sql(tmdb_expr: str, *, with_genre: bool) -> str:
     parts = [hand, lib, hint] + ([genre] if with_genre else [])
     return "COALESCE(" + ", ".join(part.format(t=tmdb_expr) for part in parts) + ")"
 
+
+def _show_routing_type_sql(alias: str) -> str:
+    """SQL for the routing type of the show row ``alias``, the rule
+    routing_series_type answers: by its TMDB id (set by hand, then an
+    anime-marked library, never the genre); a row with no TMDB id judged by
+    itself (set by hand, else its own library marked anime). NULL = standard."""
+    own_lib = (f"(SELECT 'anime' WHERE {alias}.library_name IN (SELECT j.value FROM json_each(COALESCE("
+               "(SELECT CASE WHEN json_valid(vs.value) THEN vs.value END FROM video_settings vs "
+               f"WHERE vs.key = {alias}.server_source || '.anime_libraries'), '[]')) j))")
+    return (f"(CASE WHEN {alias}.tmdb_id IS NOT NULL THEN "
+            + _show_type_sql(f"{alias}.tmdb_id", with_genre=False)
+            + f" ELSE COALESCE({alias}.series_type, {own_lib}) END)")
+
+
+#: an anime library is usable: the anime folder is set (no anime folder, no
+#: anime library and no Anime 4K either)
+ANIME_SIDE_ON_SQL = ("EXISTS (SELECT 1 FROM video_settings WHERE key = 'anime_path' "
+                     "AND TRIM(COALESCE(value, '')) <> '')")
+
+
+def anime_side_sql(alias: str, *, gated: bool = True) -> str:
+    """SQL, true when the show row ``alias`` is on the anime side: the library
+    page's Anime tab and every count that splits shows from anime.
+
+    A show with a library (``video_library_id``, stamped by folder after each
+    scan) is anime when that library is Anime or Anime 4K, else a show. A show
+    with no library (no files yet, or none in a library folder) is anime when
+    its routing type says so (:func:`_show_routing_type_sql`). Every show is on
+    exactly one side.
+
+    ``gated`` (the default) is false whenever no anime library is usable, so
+    every show stays a show and nothing splits. Pass False only where the gate
+    is asked separately (:meth:`VideoDatabase.anime_side_on`).
+
+    The row is judged through its own alias (``a_side``): the type lookups
+    name their inner rows ``s``, which would otherwise capture a caller's
+    ``s``."""
+    me = "a_side"
+    lib = (f"{me}.video_library_id IN (SELECT vl.id FROM video_libraries vl "
+           "WHERE vl.builtin IN ('anime', 'anime4k'))")
+    rule = f"COALESCE({_show_routing_type_sql(me)}, '') = 'anime'"
+    side = (f"COALESCE((SELECT CASE WHEN {me}.video_library_id IS NOT NULL THEN {lib} ELSE {rule} END "
+            f"FROM shows {me} WHERE {me}.id = {alias}.id), 0)")
+    return f"({ANIME_SIDE_ON_SQL} AND {side})" if gated else side
+
+
+def anime_tmdb_sql(tmdb_expr: str, *, gated: bool = True) -> str:
+    """SQL, true when the show with TMDB id ``tmdb_expr`` is on the anime side,
+    for rows that name a show by its id (wishlist episodes): by its library
+    rows when the library has the show (any of them on the anime side), else
+    by its routing type (the stored hint). Gated like :func:`anime_side_sql`."""
+    rows = f"(SELECT 1 FROM shows x WHERE x.tmdb_id = {tmdb_expr})"
+    side = (f"(CASE WHEN EXISTS {rows} THEN EXISTS (SELECT 1 FROM shows x WHERE x.tmdb_id = {tmdb_expr} "
+            f"AND {anime_side_sql('x', gated=False)}) "
+            f"ELSE COALESCE({_show_type_sql(tmdb_expr, with_genre=False)}, '') = 'anime' END)")
+    return f"({ANIME_SIDE_ON_SQL} AND {side})" if gated else side
+
 def _naming_needs(conn) -> tuple:
     """(absolute, series_type): which of the anime naming columns the saved
     naming templates read. $absolute in either episode template needs the
@@ -1037,13 +1094,8 @@ def _episode_naming_sql(conn, show_id=None) -> tuple:
         cols[0] = ("CASE WHEN e.season_number >= 1 AND e.episode_number >= 1 THEN ab.n END "
                    "AS absolute_number")
     if series_type:
-        own_lib = ("(SELECT 'anime' WHERE x.library_name IN (SELECT j.value FROM json_each(COALESCE("
-                   "(SELECT CASE WHEN json_valid(vs.value) THEN vs.value END FROM video_settings vs "
-                   "WHERE vs.key = x.server_source || '.anime_libraries'), '[]')) j))")
         with_sql = ("WITH show_types AS MATERIALIZED (SELECT x.id AS show_id, "
-                    "CASE WHEN x.tmdb_id IS NOT NULL THEN "
-                    + _show_type_sql("x.tmdb_id", with_genre=False)
-                    + " ELSE COALESCE(x.series_type, " + own_lib + ") END AS series_type "
+                    + _show_routing_type_sql("x") + " AS series_type "
                     "FROM shows x" + only_show + ") ")
         joins += " LEFT JOIN show_types st ON st.show_id = e.show_id"
         cols[1] = "st.series_type AS series_type"
@@ -3895,6 +3947,71 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def anime_side_server_ids(self, server_source, server_ids) -> set:
+        """Which of these shows (the server's ids) are on the anime side;
+        none while no anime library is usable. Never raises."""
+        ids = [str(i) for i in (server_ids or []) if i is not None]
+        if not ids:
+            return set()
+        conn = self._get_connection()
+        try:
+            out = set()
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                out |= {str(r[0]) for r in conn.execute(
+                    "SELECT s.server_id FROM shows s WHERE s.server_source = ? AND s.server_id IN (%s) AND %s"
+                    % (",".join("?" * len(chunk)), anime_side_sql("s")),
+                    [server_source] + chunk)}
+            return out
+        except sqlite3.Error:
+            return set()
+        finally:
+            conn.close()
+
+    def anime_side_refs(self, *, show_ids=(), server_ids=(), tmdb_ids=()) -> dict:
+        """Which of these shows are on the anime side, by however a caller
+        names them: library show ids, (server, server id) pairs, or TMDB ids
+        (anime_tmdb_sql). {'ids': set, 'server_ids': set of pairs, 'tmdb_ids':
+        set}, every set empty while no anime library is usable. Never raises."""
+        out = {"ids": set(), "server_ids": set(), "tmdb_ids": set()}
+        conn = self._get_connection()
+        try:
+            if not conn.execute("SELECT " + ANIME_SIDE_ON_SQL).fetchone()[0]:
+                return out
+            ids = sorted({int(i) for i in show_ids if str(i).isdigit()})
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                out["ids"] |= {int(r[0]) for r in conn.execute(
+                    "SELECT s.id FROM shows s WHERE s.id IN (%s) AND %s"
+                    % (",".join("?" * len(chunk)), anime_side_sql("s", gated=False)), chunk)}
+            pairs = sorted({(str(a), str(b)) for a, b in server_ids if a and b})
+            for source in sorted({a for a, _b in pairs}):
+                sids = [b for a, b in pairs if a == source]
+                out["server_ids"] |= {(source, sid) for sid in self.anime_side_server_ids(source, sids)}
+            tmdbs = sorted({int(t) for t in tmdb_ids if str(t).isdigit()})
+            for i in range(0, len(tmdbs), 500):
+                chunk = tmdbs[i:i + 500]
+                out["tmdb_ids"] |= {int(r[0]) for r in conn.execute(
+                    "SELECT j.value FROM json_each(?) j WHERE %s" % anime_tmdb_sql("j.value", gated=False),
+                    (json.dumps(chunk),))}
+            return out
+        except sqlite3.Error:
+            return {"ids": set(), "server_ids": set(), "tmdb_ids": set()}
+        finally:
+            conn.close()
+
+    def anime_side_on(self) -> bool:
+        """An anime library is usable (the anime folder is set), so the
+        library page has an Anime tab and its counts split shows from anime
+        (:func:`anime_side_sql`). Never raises: unreadable means no."""
+        conn = self._get_connection()
+        try:
+            return bool(conn.execute("SELECT " + ANIME_SIDE_ON_SQL).fetchone()[0])
+        except sqlite3.Error:
+            return False
+        finally:
+            conn.close()
+
     def set_setting(self, key: str, value: str) -> None:
         conn = self._get_connection()
         try:
@@ -6204,7 +6321,8 @@ class VideoDatabase:
         """Newest movies + shows for the dashboard's Recently Added row. A SHOW ranks by its
         NEWEST EPISODE's add-date (so a show with a freshly-added episode surfaces — matching
         Plex's own Recently Added), falling back to the show's own add-date. Movies rank by
-        their add-date. [{kind, id, title, year, added_at}], newest first."""
+        their add-date. [{kind, id, title, year, added_at, anime}], newest first; ``anime``
+        is true for a show on the anime side while an anime library is usable."""
         limit = max(1, min(50, int(limit)))
         m_where = "server_id IS NOT NULL AND server_id <> '' AND added_at IS NOT NULL"
         s_where = "s.server_id IS NOT NULL AND s.server_id <> ''"
@@ -6217,8 +6335,10 @@ class VideoDatabase:
             # each half takes its own newest `limit` first. one ORDER BY over
             # the union read every movie row (wide ones) before it could sort,
             # this way movies walk idx_movies_server_added and stop
+            # anime is worked out for the rows shown, not for every show
             rows = conn.execute(
-                "SELECT kind, id, title, year, added_at FROM ("
+                "SELECT kind, id, title, year, added_at, "
+                f"(kind = 'show' AND {anime_side_sql('r')}) AS anime FROM ("
                 "  SELECT * FROM ("
                 f"    SELECT 'movie' AS kind, id, title, year, added_at FROM movies WHERE {m_where}"
                 "    ORDER BY added_at DESC, id DESC LIMIT ?)"
@@ -6232,9 +6352,9 @@ class VideoDatabase:
                 "                      s.added_at) AS added_at "
                 f"      FROM shows s WHERE {s_where}"
                 "    ) WHERE added_at IS NOT NULL ORDER BY added_at DESC, id DESC LIMIT ?)"
-                ") ORDER BY added_at DESC, id DESC LIMIT ?",
+                ") r ORDER BY added_at DESC, id DESC LIMIT ?",
                 p + [limit] + p + [limit] + [limit]).fetchall()
-            return [dict(r) for r in rows]
+            return [dict(r, anime=bool(r["anime"])) for r in rows]
         except sqlite3.Error:
             logger.exception("recently_added query failed")
             return []
@@ -6425,17 +6545,42 @@ class VideoDatabase:
         VideoDatabase._size_cache[key] = (time.monotonic(), size)
         return size
 
+    def _show_counts(self, conn, server_source=None) -> dict:
+        """{shows, episodes} scoped to the server, and while an anime library
+        is usable {shows, episodes, anime, anime_episodes} with anime counted
+        apart (anime_side_sql). An episode counts when it has a file: tmdb
+        backfill adds the ones you don't have."""
+        sw = " WHERE s.server_source=?" if server_source else ""
+        sv = (server_source,) if server_source else ()
+        try:
+            on = bool(conn.execute("SELECT " + ANIME_SIDE_ON_SQL).fetchone()[0])
+        except sqlite3.Error:
+            on = False
+        side = anime_side_sql("s", gated=False) if on else "0"
+        row = conn.execute(
+            f"WITH t AS MATERIALIZED (SELECT s.id, {side} AS anime FROM shows s{sw}) "
+            "SELECT COALESCE(SUM(t.anime = 0), 0), COALESCE(SUM(t.anime = 1), 0), "
+            "(SELECT COUNT(*) FROM episodes e JOIN t ON t.id = e.show_id "
+            " WHERE e.has_file = 1 AND t.anime = 0), "
+            "(SELECT COUNT(*) FROM episodes e JOIN t ON t.id = e.show_id "
+            " WHERE e.has_file = 1 AND t.anime = 1) FROM t", sv).fetchone()
+        out = {"shows": int(row[0] or 0), "episodes": int(row[2] or 0)}
+        if on:
+            out.update(anime=int(row[1] or 0), anime_episodes=int(row[3] or 0))
+        return out
+
     def dashboard_stats(self, server_source=None) -> dict:
         """Live counts for the video dashboard, straight from video.db. Library
         counts are scoped to the active video server (``server_source``) so Plex
         and Jellyfin never commingle.
 
         Shape is stable so the frontend can map it directly; with an empty
-        database every number is a real 0 (not a stub).
+        database every number is a real 0 (not a stub). While an anime
+        library is usable, ``library`` counts anime apart (``anime``,
+        ``anime_episodes``) and ``shows`` / ``episodes`` leave it out.
         """
         # server_source given → scope to that server; None → all servers.
         mw = " WHERE server_source=?" if server_source else ""
-        sw = " WHERE s.server_source=?" if server_source else ""
         sv = (server_source,) if server_source else ()
         size_sql = ("SELECT COALESCE(SUM(size_bytes), 0) FROM media_files mf "
                     "WHERE mf.movie_id IN (SELECT id FROM movies WHERE server_source=?) "
@@ -6448,17 +6593,13 @@ class VideoDatabase:
             def scalar(sql: str, params=()):
                 return conn.execute(sql, params).fetchone()[0]
 
+            library = {
+                "movies": scalar("SELECT COUNT(*) FROM movies" + mw, sv),
+                **self._show_counts(conn, server_source),
+                "size_bytes": self._library_size(conn, server_source, size_sql, sv),
+            }
             return {
-                "library": {
-                    "movies": scalar("SELECT COUNT(*) FROM movies" + mw, sv),
-                    "shows": scalar("SELECT COUNT(*) FROM shows" + mw, sv),
-                    # an episode row is not an owned episode: tmdb backfill adds the
-                    # ones you don't have, so only count the ones with a file
-                    "episodes": scalar(
-                        "SELECT COUNT(*) FROM episodes e JOIN shows s ON s.id=e.show_id"
-                        + (sw + " AND" if sw else " WHERE") + " e.has_file=1", sv),
-                    "size_bytes": self._library_size(conn, server_source, size_sql, sv),
-                },
+                "library": library,
                 # video_downloads is the live queue. the old downloads table is
                 # never written, so reading it kept these tiles at 0
                 "downloads": {
@@ -17981,13 +18122,19 @@ class VideoDatabase:
         Returns {items, total_size_bytes, pagination:{...}}.
 
         ``watcher``: whose watch state the watched/unwatched filters and the
-        play counts read (see _watch_cols)."""
+        play counts read (see _watch_cols).
+
+        ``kind='anime'`` is the shows on the anime side (anime_side_sql) and
+        ``kind='shows'`` the rest, so every show is on exactly one. while no
+        anime library is usable there is no anime side: anime is empty and
+        shows is every show."""
         try:
             page = max(1, int(page or 1))
             limit = max(1, min(500, int(limit or 75)))
         except (TypeError, ValueError):
             page, limit = 1, 75
-        is_shows = kind == "shows"
+        side = kind
+        is_shows = kind in ("shows", "anime")
         alias = "s" if is_shows else "m"
         tbl = "shows" if is_shows else "movies"
         if is_shows:
@@ -18022,6 +18169,10 @@ class VideoDatabase:
         if server_source:
             where.append(f"{alias}.server_source = ?")
             params.append(server_source)
+        if side == "anime":
+            where.append(anime_side_sql(alias))
+        elif side == "shows":
+            where.append(f"NOT {anime_side_sql(alias)}")
         # the video library its files sit in (#2029, stamped by the scan)
         try:
             vlib = int(video_library) if video_library not in (None, "", "0", 0) else None

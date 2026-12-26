@@ -308,6 +308,13 @@ export function VideoLibraryScanCard() {
         { label: 'Movies:', value: (stats?.movies ?? 0).toLocaleString() },
         { label: 'Shows:', value: (stats?.shows ?? 0).toLocaleString() },
         { label: 'Episodes:', value: (stats?.episodes ?? 0).toLocaleString() },
+        // while an anime library is usable shows / episodes leave anime out
+        ...(stats?.anime != null
+          ? [
+              { label: 'Anime:', value: stats.anime.toLocaleString() },
+              { label: 'Anime episodes:', value: (stats.animeEpisodes ?? 0).toLocaleString() },
+            ]
+          : []),
         { label: 'Size:', value: formatLibrarySize(stats?.sizeBytes ?? 0) },
       ]}
       controls={

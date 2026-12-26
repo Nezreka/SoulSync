@@ -62,6 +62,54 @@ describe('stats', () => {
     ).toHaveLength(2);
   });
 
+  it('anime has a shelf of its own while an anime library is usable', async () => {
+    const shelf = {
+      title: 'Frieren',
+      thumb: null,
+      image: null,
+      hours: 2,
+      plays: 2,
+      people: 1,
+      link: null,
+      episodes: 2,
+    };
+    serve({ ...DATA, days: 7, top: { ...DATA.top, anime: [shelf] } });
+    render(<Stats days={7} onNavigate={() => {}} />);
+    const anime = await screen.findByRole('region', { name: 'Anime' });
+    expect(anime).toHaveTextContent('Frieren');
+    expect(anime).toHaveTextContent('2 episodes');
+    expect(screen.getByRole('region', { name: 'Shows' })).not.toHaveTextContent('Frieren');
+  });
+
+  it('anime hours are their own while an anime library is usable, and can be most of it', async () => {
+    serve({
+      ...DATA,
+      days: 7,
+      headline: { ...DATA.headline, hours: 6, top_kind: 'anime' },
+      tiles: {
+        ...DATA.tiles,
+        hours: {
+          ...DATA.tiles.hours,
+          value: 6,
+          by_kind: { tv: 2, anime: 3, films: 1, music: 0, books: 0, other: 0 },
+        },
+      },
+    });
+    render(<Stats days={7} onNavigate={() => {}} />);
+    expect((await screen.findByText(/In the last 7 days/)).closest('p')).toHaveTextContent(
+      'Most of it was anime',
+    );
+    expect(screen.getByText('Hours played').parentElement).toHaveTextContent('anime 3');
+    expect(screen.getByText('Hours played').parentElement).toHaveTextContent('TV 2');
+  });
+
+  it('there is no Anime shelf without an anime library', async () => {
+    serve({ ...DATA, days: 7 });
+    render(<Stats days={7} onNavigate={() => {}} />);
+    await screen.findByRole('region', { name: 'Shows' });
+    expect(screen.queryByRole('region', { name: 'Anime' })).toBeNull();
+  });
+
   it('reads each day of the chart with the arrow keys', async () => {
     serve();
     render(<Stats days={7} onNavigate={() => {}} />);

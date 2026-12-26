@@ -21,6 +21,9 @@ from core.automation.deps import AutomationDeps
 
 from core.automation.handlers.video_run_guard import VideoRunGuard
 from core.owner_gate import OwnerGate
+from utils.logging_config import get_logger
+
+logger = get_logger("automation.video_auto_wishlist_airing")
 
 # Overlap guard: the engine skips a run while this is True (busy).
 _RUN_GUARD = VideoRunGuard(timeout_seconds=3600)
@@ -56,12 +59,23 @@ def _profile() -> int:
 
 
 def _default_fetch_airing(start: str, end: str) -> List[Dict[str, Any]]:
-    """Production wiring: the calendar's episodes airing in [start, end] for followed shows."""
+    """Production wiring: the calendar's episodes airing in [start, end] for followed shows,
+    each marked ``anime`` (its show on the library page's anime side) while an anime
+    library is usable."""
     from api.video import get_video_db
     from core.video.sources import resolve_video_server
-    return get_video_db().calendar_upcoming(
+    db = get_video_db()
+    rows = db.calendar_upcoming(
         start, end, server_source=resolve_video_server(), watchlist_only=True,
         profile_id=_profile())
+    try:
+        if rows and db.anime_side_on():
+            anime = db.anime_side_refs(show_ids=[r.get('show_id') for r in rows])['ids']
+            for r in rows:
+                r['anime'] = r.get('show_id') in anime
+    except Exception:   # noqa: BLE001 - unmarked rows are counted together, as before
+        logger.debug('anime side not read', exc_info=True)
+    return rows
 
 
 def _default_get_bookmark() -> Optional[str]:
@@ -142,9 +156,19 @@ def _default_unowned_follows() -> List[Dict[str, Any]]:
     the None test, and is skipped by BOTH passes (never wishlisted, silently)."""
     from api.video import get_video_db
     from core.video.sources import resolve_video_server
-    return [r for r in (get_video_db().followed_shows(
+    db = get_video_db()
+    rows = [r for r in (db.followed_shows(
         profile_id=_profile(), server_source=resolve_video_server()) or [])
         if r.get('library_id') is None and r.get('tmdb_id')]
+    # not in the library: anime by its stored type, while an anime library is usable
+    try:
+        if rows and db.anime_side_on():
+            anime = db.anime_side_refs(tmdb_ids=[r.get('tmdb_id') for r in rows])['tmdb_ids']
+            for r in rows:
+                r['anime'] = str(r.get('tmdb_id')).isdigit() and int(r['tmdb_id']) in anime
+    except Exception:   # noqa: BLE001 - unmarked rows are counted together, as before
+        logger.debug('anime side not read', exc_info=True)
+    return rows
 
 
 def _default_tmdb_airings(tmdb_id: Any, start: str, end: str) -> Dict[str, Any]:
@@ -348,7 +372,10 @@ def auto_video_add_airing_episodes(
     that have ended / been canceled.
 
     Returns ``{'status': 'completed', 'episodes_added': int, 'shows': int,
-    'shows_pruned': int, ...}``."""
+    'shows_pruned': int, ...}``. When the rows say whether their show is anime
+    (``anime``, while an anime library is usable) anime is counted apart
+    (``anime``, ``anime_episodes_added``) and ``shows`` / ``episodes_added``
+    leave it out."""
     with _RUN_GUARD:
         fetch_airing = fetch_airing or _default_fetch_airing
         add_episodes = add_episodes or _default_add_episodes
@@ -498,7 +525,12 @@ def auto_video_add_airing_episodes(
             # left without a receipt, so it's offered again (inside the week)
             # once they may; ask first files one request per episode, unless
             # an approved request for the show already covers what comes next.
-            added = requested = skipped = 0
+            # the production reads mark each row's show anime or not while an
+            # anime library is usable; rows that don't say leave the counts whole
+            flagged = [(r.get('show_tmdb_id'), r) for r in cand if 'anime' in r] + \
+                      [(u.get('tmdb_id'), u) for u in unowned if 'anime' in u]
+            anime = {str(tid) for tid, r in flagged if r.get('anime')} if flagged else None
+            added = requested = skipped = anime_added = 0
             for (tid, title), grp in by_show.items():
                 poster = _show_poster_url(grp['library_id']) or grp.get('poster_url')
                 w = gate.want('tv', tmdb_id=tid, title=str(title or tid))
@@ -509,12 +541,20 @@ def auto_video_add_airing_episodes(
                     requested += _request_episodes(gate, request_db(), tid, title, poster, grp['eps'],
                                                    w.quality_profile_id, mark_offered)
                     continue
-                added += int(add_episodes(tid, title, grp['eps'], grp['library_id'], poster) or 0)
+                n = int(add_episodes(tid, title, grp['eps'], grp['library_id'], poster) or 0)
+                if anime is not None and str(tid) in anime:
+                    anime_added += n
+                else:
+                    added += n
                 mark_offered([_key(tid, e['season_number'], e['episode_number']) for e in grp['eps']])
-            shows = len(by_show)
+            n_anime = sum(1 for tid, _title in by_show if anime is not None and str(tid) in anime)
+            shows = len(by_show) - n_anime
 
             done = ('Added %d aired episode(s) across %d show(s) to the wishlist'
                     % (added, shows)) if added else 'No new aired episodes to wishlist'
+            if anime is not None and anime_added:
+                done = ('Added %d aired episode(s) across %d show(s) and %d across %d anime to the wishlist'
+                        % (added, shows, anime_added, n_anime))
             if requested:
                 done += ' · sent %d episode(s) for approval' % requested
             if pruned:
@@ -522,9 +562,12 @@ def auto_video_add_airing_episodes(
             deps.update_progress(
                 automation_id, status='finished', progress=100, phase='Complete',
                 log_line=done, log_type='success')
-            return {'status': 'completed', 'episodes_added': added, 'shows': shows,
-                    'shows_pruned': pruned, 'requested': requested, 'skipped': skipped,
-                    '_manages_own_progress': True}
+            out = {'status': 'completed', 'episodes_added': added, 'shows': shows,
+                   'shows_pruned': pruned, 'requested': requested, 'skipped': skipped,
+                   '_manages_own_progress': True}
+            if anime is not None:
+                out.update({'anime': n_anime, 'anime_episodes_added': anime_added})
+            return out
         except Exception as e:  # noqa: BLE001
             deps.update_progress(automation_id, status='error', phase='Error', log_line=str(e), log_type='error')
             return {'status': 'error', 'error': str(e), '_manages_own_progress': True}

@@ -152,9 +152,19 @@ class VideoLibraryScanner:
                   by_hand=picked is not None)
         return self.get_status()
 
-    def _finish_cancelled(self, movies, shows, episodes) -> None:
+    @staticmethod
+    def _show_counts(shows, episodes, anime=None) -> dict:
+        """the show counts a status carries: while an anime library is usable
+        (``anime`` = (shows, episodes) on the anime side), anime apart and
+        shows / episodes without it"""
+        if anime is None:
+            return {"shows": shows, "episodes": episodes}
+        return {"shows": shows - anime[0], "episodes": episodes - anime[1],
+                "anime": anime[0], "anime_episodes": anime[1]}
+
+    def _finish_cancelled(self, movies, shows, episodes, anime=None) -> None:
         self._set(state="cancelled", phase="cancelled", finished_at=time.time(),
-                  movies=movies, shows=shows, episodes=episodes)
+                  movies=movies, **self._show_counts(shows, episodes, anime))
         logger.info("Video scan cancelled at %d movies, %d shows", movies, shows)
 
     def _pause_for_scan(self) -> bool:
@@ -367,12 +377,18 @@ class VideoLibraryScanner:
             shows = 0
             episodes = 0
             removed_s = 0
+            # while an anime library is usable anime is counted apart: each
+            # show by its row as it is filed, then again once the scan has
+            # stamped which library each show's files sit in
+            anime_on = do_shows and self.db.anime_side_on()
+            filed: dict[str, int] = {}          # server id -> episodes, for that recount
+            anime = [0, 0] if anime_on else None
             if do_shows:
                 self._set(phase="scanning shows")
                 consec = 0
                 for show in source.iter_shows(incremental=incremental, since=since):
                     if self._cancel:
-                        return self._finish_cancelled(movies, shows, episodes)
+                        return self._finish_cancelled(movies, shows, episodes, anime)
                     sid = str(show["server_id"])
                     # the "Ss Recycle" show of #2526: soulsync's own bin, never a show
                     if item_in_soulsync_folder(show):
@@ -410,9 +426,15 @@ class VideoLibraryScanner:
                         continue
                     seen_shows.add(sid)
                     shows += 1
-                    episodes += sum(len(s.get("episodes", [])) for s in show.get("seasons", []))
+                    eps = sum(len(s.get("episodes", [])) for s in show.get("seasons", []))
+                    episodes += eps
+                    if anime is not None:
+                        filed[sid] = eps
+                        if self.db.anime_side_server_ids(server, [sid]):
+                            anime[0] += 1
+                            anime[1] += eps
                     processed += 1
-                    self._set(shows=shows, episodes=episodes, percent=pct())
+                    self._set(**self._show_counts(shows, episodes, anime), percent=pct())
                 seen_shows |= {str(i) for i in getattr(source, "walked", lambda _t: set())("shows")}
                 self.db.release_held("shows", server, seen_shows)
                 # Final prune (the one that delays "done" on a deep scan) — show it.
@@ -453,6 +475,9 @@ class VideoLibraryScanner:
                 attribute_files(self.db)
             except Exception:   # noqa: BLE001 - never fails the scan itself
                 logger.exception("video scan: library attribution failed")
+            if anime is not None and filed:
+                on_side = self.db.anime_side_server_ids(server, list(filed))
+                anime = [len(on_side), sum(filed[sid] for sid in on_side)]
 
             # home videos (core/video/home_videos.py) are read on their own
             # thread after a whole-library scan: never matched, so never in
@@ -530,7 +555,7 @@ class VideoLibraryScanner:
 
             # what reconciling found, removed and kept, and why it kept any (#2488)
             self._set(state="done", phase="complete", finished_at=time.time(),
-                      movies=movies, shows=shows, episodes=episodes, percent=100,
+                      movies=movies, **self._show_counts(shows, episodes, anime), percent=100,
                       removed=removed_m + removed_s,
                       kept=sum(r.get("kept", 0) for r in prune_report.values()),
                       prune=prune_report)

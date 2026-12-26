@@ -74,9 +74,14 @@ export function wishlistMissing(body: {
   scope: CalendarScope;
   specials: boolean;
 }) {
-  return readJson<{ success: boolean; added: number; shows: number; error?: string }>(
-    apiClient.post('video/calendar/wishlist-missing', { json: body }),
-  );
+  return readJson<{
+    success: boolean;
+    added: number;
+    shows: number;
+    /** counted apart while an anime library is usable */
+    anime_added?: number;
+    error?: string;
+  }>(apiClient.post('video/calendar/wishlist-missing', { json: body }));
 }
 
 function showPoster(ep: CalendarEpisode): string | null {

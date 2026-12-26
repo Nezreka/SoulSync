@@ -153,6 +153,22 @@ def _followed_rows(db, pid, start, end, today, *, specials):
     return out
 
 
+def _anime_groups(db, groups):
+    """the tmdb ids of these shows (``{tmdb id: {"e": an episode row}}``) that
+    are anime, the library page's anime side: a library show by its own row,
+    a followed show not in the library by its stored type. None while no
+    anime library is usable."""
+    if not groups or not db.anime_side_on():
+        return None
+    owned = {tid: g["e"].get("show_id") for tid, g in groups.items()
+             if g["e"].get("show_id") and not g["e"].get("not_in_library")}
+    refs = db.anime_side_refs(show_ids=list(owned.values()),
+                              tmdb_ids=[tid for tid in groups if tid not in owned])
+    return {tid for tid in groups
+            if (owned[tid] in refs["ids"] if tid in owned
+                else str(tid).isdigit() and int(tid) in refs["tmdb_ids"])}
+
+
 def register_routes(bp):
     @bp.route("/calendar", methods=["GET"])
     @device_playback
@@ -242,7 +258,9 @@ def register_routes(bp):
         """Wish for every aired, monitored, unowned episode in the window that
         nothing is looking for. Same rows the page counts as Missing, decided
         here so the button and the count can't disagree. Each one gets an
-        airing receipt, so the automation doesn't offer it a second time."""
+        airing receipt, so the automation doesn't offer it a second time.
+        While an anime library is usable anime is counted apart (``anime``,
+        ``anime_added``) and ``added`` / ``shows`` leave it out."""
         from . import get_video_db
         try:
             body = request.get_json(silent=True) or {}
@@ -288,17 +306,22 @@ def register_routes(bp):
                                  "episode_number": e["episode_number"],
                                  "title": e.get("title"), "air_date": e.get("air_date"),
                                  "overview": e.get("overview"), "still_url": e.get("still_url")})
-            added = 0
+            added = anime_added = 0
             server = resolve_video_server()
+            anime = _anime_groups(db, groups)
             for tid, g in groups.items():
                 e = g["e"]
                 # a show you don't own has no poster proxy; TMDB's poster keeps the
                 # wishlist row from reading as unmatched
                 poster = (e.get("poster_url") if e.get("not_in_library") else
                           ("/api/video/poster/show/%s" % e["show_id"]) if e.get("show_has_poster") else None)
-                added += int(db.add_episodes_to_wishlist(
+                n = int(db.add_episodes_to_wishlist(
                     tid, e.get("show_title"), g["eps"], poster_url=poster,
                     library_id=e.get("show_id"), server_source=server, profile_id=pid) or 0)
+                if anime is not None and tid in anime:
+                    anime_added += n
+                else:
+                    added += n
                 if quality is not None:
                     for x in g["eps"]:
                         db.set_wishlist_quality_for_tmdb(tid, quality, season_number=x["season_number"],
@@ -306,7 +329,10 @@ def register_routes(bp):
                                                          profile_id=pid)
                 db.mark_airing_offered(pid, [(tid, x["season_number"], x["episode_number"])
                                              for x in g["eps"]])
-            return jsonify({"success": True, "added": added, "shows": len(groups)})
+            out = {"success": True, "added": added, "shows": len(groups)}
+            if anime is not None:
+                out.update(shows=len(groups) - len(anime), anime=len(anime), anime_added=anime_added)
+            return jsonify(out)
         except Exception:
             logger.exception("calendar wishlist-missing failed")
             return jsonify({"success": False, "error": "could not add them"}), 500

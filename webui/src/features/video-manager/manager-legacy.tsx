@@ -10,9 +10,10 @@ import type { Side } from './types';
 
 import { type LegacyItem, fetchLegacyLibrary } from './api';
 import { openTitle } from './manager-page';
+import { kindOf } from './types';
 import s from './video-manager.module.css';
 
-function usePaged(kind: 'movies' | 'shows' | 'channels', search: string) {
+function usePaged(kind: Side | 'channels', search: string) {
   const [items, setItems] = useState<LegacyItem[]>([]);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
@@ -73,7 +74,7 @@ function Pager({
 
 export function LegacyPosters({ side, search }: { side: Side; search: string }) {
   const { items, page, pages, loading, setPage } = usePaged(side, search);
-  const kind = side === 'shows' ? 'show' : 'movie';
+  const kind = kindOf(side);
   if (!loading && !items.length) return <div className={s.empty}>Nothing here yet</div>;
   return (
     <>

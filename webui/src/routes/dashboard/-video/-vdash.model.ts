@@ -16,12 +16,23 @@ export interface RecentItem {
   year?: number | null;
   /** sqlite utc 'YYYY-MM-DD HH:MM:SS' */
   added_at?: string | null;
+  /** a show on the anime side, while an anime library is usable */
+  anime?: boolean;
 }
 
 /** GET /api/video/dashboard (api/video/dashboard.py) */
 export interface VideoDashboardStats {
-  /** size_bytes is the admin's: a member's payload leaves it out (#2207) */
-  library: { movies: number; shows: number; episodes: number; size_bytes?: number };
+  /** size_bytes is the admin's: a member's payload leaves it out (#2207).
+   *  anime / anime_episodes only while an anime library is usable: then
+   *  shows / episodes leave anime out */
+  library: {
+    movies: number;
+    shows: number;
+    episodes: number;
+    anime?: number;
+    anime_episodes?: number;
+    size_bytes?: number;
+  };
   downloads: { active: number; finished: number; speed_bps: number };
   watchlist: number;
   wishlist: number;
@@ -70,6 +81,8 @@ export interface ScanStatus {
   percent?: number | null;
   movies?: number | null;
   shows?: number | null;
+  /** counted apart from shows while an anime library is usable */
+  anime?: number | null;
   mode?: string | null;
   error?: string | null;
 }
@@ -107,7 +120,7 @@ export function compactCount(n: number): string {
 }
 
 export interface HeroNumber {
-  id: 'movies' | 'shows' | 'episodes' | 'size';
+  id: 'movies' | 'shows' | 'episodes' | 'anime' | 'anime_episodes' | 'size';
   label: string;
   value: string;
 }
@@ -116,12 +129,22 @@ export interface HeroNumber {
 export function videoHeroNumbers(stats: VideoDashboardStats | null | undefined): HeroNumber[] {
   const lib = stats?.library;
   if (!lib) return [];
-  if (!lib.movies && !lib.shows) return [];
+  if (!lib.movies && !lib.shows && !lib.anime) return [];
   const out: HeroNumber[] = [
     { id: 'movies', label: 'Movies', value: compactCount(lib.movies) },
     { id: 'shows', label: 'Shows', value: compactCount(lib.shows) },
     { id: 'episodes', label: 'Episodes', value: compactCount(lib.episodes) },
   ];
+  // while an anime library is usable anime is counted apart from shows
+  if (lib.anime != null)
+    out.push(
+      { id: 'anime', label: 'Anime', value: compactCount(lib.anime) },
+      {
+        id: 'anime_episodes',
+        label: 'Anime episodes',
+        value: compactCount(lib.anime_episodes ?? 0),
+      },
+    );
   if (lib.size_bytes && lib.size_bytes > 0)
     out.push({ id: 'size', label: 'On disk', value: formatBytes(lib.size_bytes) });
   return out;
@@ -183,7 +206,7 @@ export function libraryStrip(
     };
   }
   const name = serverLabel(server);
-  if (!stats.library.movies && !stats.library.shows) {
+  if (!stats.library.movies && !stats.library.shows && !stats.library.anime) {
     return {
       state: 'empty',
       title: `${name} connected`,

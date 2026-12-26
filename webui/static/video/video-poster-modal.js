@@ -234,20 +234,23 @@
         if (!box) return;
         if (q.length < 2) { box.innerHTML = emptyRail(); return; }
         box.innerHTML = '<div class="vpm-note" style="padding:24px;">Searching…</div>';
-        Promise.all([libSearch('movies', q), libSearch('shows', q)]).then(function (r) {
+        // anime is its own side while an anime library is usable (shows then
+        // leaves it out); its rows are still shows
+        Promise.all([libSearch('movies', q), libSearch('shows', q), libSearch('anime', q)]).then(function (r) {
             if (!overlay) return;
             var rows = [];
             (r[0] || []).forEach(function (m) { rows.push(mkItem('movie', m)); });
             (r[1] || []).forEach(function (s) { rows.push(mkItem('show', s)); });
+            (r[2] || []).forEach(function (s) { rows.push(mkItem('show', s, true)); });
             rows.sort(function (a, b) { return String(a.title).localeCompare(String(b.title)); });
             if (!rows.length) { box.innerHTML = '<div class="vpm-note" style="padding:24px;">No matches in your library.</div>'; return; }
             box.innerHTML = rows.map(renderResult).join('');
         });
     }
 
-    function mkItem(kind, it) {
+    function mkItem(kind, it, anime) {
         return { kind: kind, id: it.id, tmdbId: it.tmdb_id || null, title: it.title || '',
-            year: it.year || null, hasPoster: !!it.has_poster };
+            year: it.year || null, hasPoster: !!it.has_poster, anime: !!anime };
     }
 
     function renderResult(it) {
@@ -258,7 +261,7 @@
             '<div class="vpm-result-txt">' +
                 '<div class="vpm-result-title">' + esc(it.title) + '</div>' +
                 '<div class="vpm-result-meta">' +
-                    '<span class="vpm-tag' + (it.kind === 'show' ? ' vpm-tag--show' : '') + '">' + (it.kind === 'show' ? 'TV' : 'Movie') + '</span>' +
+                    '<span class="vpm-tag' + (it.kind === 'show' ? ' vpm-tag--show' : '') + '">' + (it.anime ? 'Anime' : it.kind === 'show' ? 'TV' : 'Movie') + '</span>' +
                     (it.year ? '<span>' + esc(it.year) + '</span>' : '') +
                 '</div>' +
             '</div></div>';

@@ -29,6 +29,7 @@ import {
   windowFor,
   windowRange,
   windowTitle,
+  wishedLine,
 } from '../-calendar.model';
 import { CalendarHero } from './calendar-hero';
 import { AgendaView, MonthView, WeekView } from './calendar-views';
@@ -190,12 +191,7 @@ export function CalendarPage({
         specials,
       });
       if (!r.success) throw new Error(r.error || 'failed');
-      toast(
-        r.added
-          ? `Added ${r.added} episode${r.added === 1 ? '' : 's'} to the wishlist`
-          : 'Nothing new to add',
-        'success',
-      );
+      toast(wishedLine(r.added, r.anime_added), 'success');
       document.dispatchEvent(new CustomEvent('soulsync:video-wishlist-changed'));
     } catch {
       toast('Could not add them to the wishlist', 'error');

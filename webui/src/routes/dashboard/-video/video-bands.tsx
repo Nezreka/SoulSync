@@ -187,7 +187,16 @@ export function DownloadsBand() {
 
 // ── recently added ──────────────────────────────────────────────────────────
 
-type RecentTab = 'all' | 'movie' | 'show';
+type RecentTab = 'all' | 'movie' | 'show' | 'anime';
+
+/** which tab a recent title is on: anime has its own beside shows */
+const recentTab = (it: RecentItem): Exclude<RecentTab, 'all'> =>
+  it.kind === 'movie' ? 'movie' : it.anime ? 'anime' : 'show';
+const KIND_LABEL: Record<Exclude<RecentTab, 'all'>, string> = {
+  movie: 'Movie',
+  show: 'Show',
+  anime: 'Anime',
+};
 
 function PosterCard({ it, now }: { it: RecentItem; now: number }) {
   const [broken, setBroken] = useState(false);
@@ -209,7 +218,7 @@ function PosterCard({ it, now }: { it: RecentItem; now: number }) {
         ) : (
           <img src={posterOf(it, 300)} alt="" loading="lazy" onError={() => setBroken(true)} />
         )}
-        <span className={styles.posterKind}>{it.kind === 'show' ? 'Show' : 'Movie'}</span>
+        <span className={styles.posterKind}>{KIND_LABEL[recentTab(it)]}</span>
       </span>
       <span className={styles.posterName}>{it.title}</span>
       {sub ? <span className={styles.posterSub}>{sub}</span> : null}
@@ -220,13 +229,18 @@ function PosterCard({ it, now }: { it: RecentItem; now: number }) {
 export function RecentBand({ items }: { items: RecentItem[] | undefined }) {
   const [tab, setTab] = useState<RecentTab>('all');
   if (!items?.length) return null;
-  const movies = items.filter((i) => i.kind === 'movie').length;
-  const shows = items.length - movies;
-  const shown = tab === 'all' ? items : items.filter((i) => i.kind === tab);
+  const shown = tab === 'all' ? items : items.filter((i) => recentTab(i) === tab);
   const now = Date.now();
   const tabs: [RecentTab, string][] = [['all', 'Everything']];
+  const kinds = (
+    [
+      ['movie', 'Movies'],
+      ['show', 'Shows'],
+      ['anime', 'Anime'],
+    ] as [RecentTab, string][]
+  ).filter(([id]) => items.some((i) => recentTab(i) === id));
   // a tab that would only repeat Everything is noise
-  if (movies && shows) tabs.push(['movie', 'Movies'], ['show', 'Shows']);
+  if (kinds.length > 1) tabs.push(...kinds);
   return (
     <article className="dash-card dash-card--rail" data-card="recent">
       <Masthead

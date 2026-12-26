@@ -513,6 +513,7 @@ export const RANGE_WORDS: Record<number, string> = {
 
 const KIND_WORDS: Record<string, string> = {
   tv: 'TV',
+  anime: 'anime',
   films: 'films',
   music: 'music',
   books: 'books and podcasts',

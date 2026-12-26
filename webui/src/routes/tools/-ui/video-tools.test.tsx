@@ -309,6 +309,64 @@ describe('the video tools tab', () => {
       ),
     );
   });
+
+  it('counts anime apart in what a scan read, while an anime library is usable', () => {
+    expect(
+      videoScanProgressText({ state: 'done', media_type: 'all', movies: 3, shows: 2, anime: 4 }),
+    ).toEqual({ phase: 'Complete', details: '3 movies, 2 shows, 4 anime', percent: 100 });
+    expect(
+      videoScanProgressText({
+        state: 'scanning',
+        media_type: 'show',
+        shows: 2,
+        episodes: 20,
+        anime: 4,
+        anime_episodes: 48,
+        percent: 50,
+      }).details,
+    ).toBe('2 shows, 20 episodes, 4 anime, 48 anime episodes · 50%');
+  });
+
+  it('the library scan card counts anime apart, and only while an anime library is usable', async () => {
+    const card = async (library: Record<string, number>) => {
+      routes({
+        '/api/video/dashboard': { library, server: 'plex' },
+        '/api/video/scan/status': { state: 'idle' },
+      });
+      const { container, unmount } = render(<ToolsPage media="video" isAdmin={false} />);
+      await flush();
+      const text =
+        (container.querySelector('#video-library-scan-card') as HTMLElement).textContent || '';
+      unmount();
+      return text;
+    };
+    const split = await card({
+      movies: 475,
+      shows: 94,
+      episodes: 3340,
+      anime: 41,
+      anime_episodes: 1239,
+    });
+    expect(split).toContain('94Shows');
+    expect(split).toContain('41Anime');
+    expect(split).toContain('1,239Anime episodes');
+    const plain = await card({ movies: 475, shows: 135, episodes: 4579 });
+    expect(plain).toContain('135Shows');
+    expect(plain).not.toContain('Anime');
+  });
+
+  it("the maintenance hero's library size keeps anime episodes in", async () => {
+    routes({
+      '/api/video/dashboard': {
+        library: { movies: 2, shows: 1, episodes: 10, anime: 1, anime_episodes: 5 },
+      },
+    });
+    const { container } = render(<ToolsPage media="video" />);
+    await flush();
+    await waitFor(() =>
+      expect(container.textContent).toContain('2 movies · 10 episodes · 5 anime episodes'),
+    );
+  });
 });
 
 // ── video findings ───────────────────────────────────────────────────────────

@@ -12,7 +12,7 @@ import json
 import threading
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import core.server_activity as sa
 from core.server_activity import store
@@ -99,15 +99,24 @@ def _hours(ms: float) -> float:
 
 def compute(plays: List[Dict[str, Any]], *, start: float, end: float, days: int, tz,
             prev_plays: int = 0, minutes: Optional[List[Dict[str, Any]]] = None,
-            live_users: Optional[List[str]] = None) -> Dict[str, Any]:
-    """every number on the stats sheet. pure."""
+            live_users: Optional[List[str]] = None,
+            anime: Optional[Callable[[Dict[str, Any]], bool]] = None) -> Dict[str, Any]:
+    """every number on the stats sheet. pure. ``anime`` tells an episode
+    play of an anime show (only while an anime library is usable): anime
+    then has its own hours (``anime`` beside ``tv``, and it can be the top
+    kind) and a shelf of its own, and tv and the Shows shelf leave it out."""
     minutes = minutes or []
     live_users = set(live_users or [])
     total_ms = sum(_ms(p) for p in plays)
     est_ms = sum(_ms(p) for p in plays if (p.get("source") or "live") != "live")
     by_kind_ms: Dict[str, int] = {"tv": 0, "films": 0, "music": 0, "books": 0, "other": 0}
+    if anime is not None:
+        by_kind_ms["anime"] = 0
     for p in plays:
-        by_kind_ms[_KIND_GROUP.get(p.get("kind") or "", "other")] += _ms(p)
+        group = _KIND_GROUP.get(p.get("kind") or "", "other")
+        if group == "tv" and anime is not None and anime(p):
+            group = "anime"
+        by_kind_ms[group] += _ms(p)
 
     # days and hours
     start_day = datetime.fromtimestamp(start, tz).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -267,10 +276,10 @@ def compute(plays: List[Dict[str, Any]], *, start: float, end: float, days: int,
         })
 
     # shelves
-    def shelf(kinds, key_fn, extra, role=None):
+    def shelf(kinds, key_fn, extra, role=None, keep=None):
         acc: Dict[Any, Dict[str, Any]] = {}
         for p in plays:
-            if p.get("kind") not in kinds:
+            if p.get("kind") not in kinds or (keep is not None and not keep(p)):
                 continue
             k = key_fn(p)
             if not k or not k[0]:
@@ -293,7 +302,11 @@ def compute(plays: List[Dict[str, Any]], *, start: float, end: float, days: int,
 
     films = shelf({"movie"}, lambda p: (p.get("title"), p.get("year")), lambda k, e, last: {"year": k[1]})
     shows = shelf({"episode"}, lambda p: (p.get("grandparent_title"),),
-                  lambda k, e, last: {"episodes": len(e["items"])})
+                  lambda k, e, last: {"episodes": len(e["items"])},
+                  keep=None if anime is None else (lambda p: not anime(p)))
+    anime_shelf = None if anime is None else shelf(
+        {"episode"}, lambda p: (p.get("grandparent_title"),),
+        lambda k, e, last: {"episodes": len(e["items"])}, keep=anime)
     artists = shelf({"track"}, lambda p: (p.get("grandparent_title"),),
                     lambda k, e, last: {"tracks": e["plays"]}, role="artist")
 
@@ -347,7 +360,8 @@ def compute(plays: List[Dict[str, Any]], *, start: float, end: float, days: int,
         "heatmap": heatmap,
         "players": players_out, "locations": places_out,
         "people": people_out,
-        "top": {"films": films, "shows": shows, "artists": artists, "books": books},
+        "top": {"films": films, "shows": shows, **({"anime": anime_shelf} if anime is not None else {}),
+                "artists": artists, "books": books},
         "unknown_method_plays": len(plays) - len(known),
     }
 
@@ -356,6 +370,45 @@ _COLS = ("started_at, stopped_at, last_seen, played_ms, duration_ms, kind, user,
          "player_product, player_name, location, remote, ip, sent_kb, title, parent_title, grandparent_title, "
          "rating_key, parent_key, grandparent_key, thumb, lossless, book_percent, percent, source, server, link, "
          "year")
+
+
+def _play_show(p: Dict[str, Any]) -> tuple:
+    """how an episode play names its show: (library show id, (server, show's
+    server id), tmdb id), each None when the play does not say"""
+    link = _loads(p.get("link"), None)
+    link = link if isinstance(link, dict) else {}
+    show_id = link.get("id") if link.get("kind") == "show" and link.get("source") == "library" else None
+    tmdb = link.get("id") if link.get("kind") == "show" and link.get("source") == "tmdb" else None
+    server_key = (p.get("server"), str(p.get("grandparent_key"))) if p.get("grandparent_key") else None
+    return show_id, server_key, tmdb
+
+
+def _anime_test(plays: List[Dict[str, Any]]) -> Optional[Callable[[Dict[str, Any]], bool]]:
+    """tells an episode play of an anime show, by the video library's anime
+    side; None while no anime library is usable (or there is no video side),
+    so the sheet reads as it always did"""
+    episodes = [p for p in plays if p.get("kind") == "episode"]
+    try:
+        from api.video import get_video_db
+        vdb = get_video_db()
+        if not vdb.anime_side_on():
+            return None
+        named = [_play_show(p) for p in episodes]
+        refs = vdb.anime_side_refs(show_ids=[n[0] for n in named if n[0] is not None],
+                                   server_ids=[n[1] for n in named if n[1]],
+                                   tmdb_ids=[n[2] for n in named if n[2] is not None])
+    except Exception:   # noqa: BLE001 - no video side: no anime shelf
+        logger.debug("server activity: anime side not read", exc_info=True)
+        return None
+
+    def is_anime(p: Dict[str, Any]) -> bool:
+        show_id, server_key, tmdb = _play_show(p)
+        if show_id is not None:
+            return int(show_id) in refs["ids"]
+        if server_key:
+            return server_key in refs["server_ids"]
+        return tmdb is not None and str(tmdb).isdigit() and int(tmdb) in refs["tmdb_ids"]
+    return is_anime
 
 
 def get_stats(days: int = 30, tz: Optional[str] = None, now: Optional[float] = None) -> Dict[str, Any]:
@@ -426,7 +479,7 @@ def _build(days: int, tz: Optional[str], now: float, gen: int) -> Dict[str, Any]
         logger.exception("server activity stats failed")
         return {"ok": False, "reason": "error"}
     data = compute(plays, start=start, end=now, days=days, tz=zone, prev_plays=int(prev or 0), minutes=minutes,
-                   live_users=[r["user"] for r in live])
+                   live_users=[r["user"] for r in live], anime=_anime_test(plays))
     data["tz"] = str(tz or "")
     with _cache_lock:
         _cache[(days, tz or "")] = (now, data, gen)

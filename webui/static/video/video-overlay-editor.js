@@ -3533,10 +3533,12 @@
             return api('GET', '/api/video/library?kind=' + k + '&search=' + encodeURIComponent(q) + '&limit=8')
                 .then(function (d) { return (d && d.items) || []; }).catch(function () { return []; });
         }
-        Promise.all([one('movies'), one('shows')]).then(function (r) {
+        // anime is its own side while an anime library is usable (shows then
+        // leaves it out); its rows are still shows
+        Promise.all([one('movies'), one('shows'), one('anime')]).then(function (r) {
             var rows = [];
             (r[0] || []).forEach(function (m) { rows.push({ kind: 'movie', id: m.id, title: m.title, year: m.year, hasPoster: m.has_poster, tmdbId: m.tmdb_id }); });
-            (r[1] || []).forEach(function (s) { rows.push({ kind: 'show', id: s.id, title: s.title, year: s.year, hasPoster: s.has_poster, tmdbId: s.tmdb_id }); });
+            (r[1] || []).concat(r[2] || []).forEach(function (s) { rows.push({ kind: 'show', id: s.id, title: s.title, year: s.year, hasPoster: s.has_poster, tmdbId: s.tmdb_id }); });
             renderPreviewResults(box, rows);
         });
     }

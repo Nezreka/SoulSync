@@ -557,7 +557,8 @@ function People({ stats }: { stats: StatsPayload }) {
 function shelfSub(kind: keyof StatsPayload['top'], item: ShelfItem): string {
   const hrs = hoursShort(item.hours);
   if (kind === 'films') return `${count(item.people, 'person', 'people')} · ${hrs}`;
-  if (kind === 'shows') return `${count(item.episodes ?? item.plays, 'episode')} · ${hrs}`;
+  if (kind === 'shows' || kind === 'anime')
+    return `${count(item.episodes ?? item.plays, 'episode')} · ${hrs}`;
   if (kind === 'artists') return `${count(item.tracks ?? item.plays, 'track')} · ${hrs}`;
   if (item.kind === 'podcast') return `podcast · ${count(item.episodes ?? item.plays, 'episode')}`;
   const how = item.finished ? 'finished' : item.percent != null ? `${item.percent}% through` : hrs;
@@ -571,6 +572,7 @@ const SHELVES: {
 }[] = [
   { key: 'films', title: 'Films', kind: 'movie' },
   { key: 'shows', title: 'Shows', kind: 'episode' },
+  { key: 'anime', title: 'Anime', kind: 'episode' },
   { key: 'artists', title: 'Artists', kind: 'track' },
   { key: 'books', title: 'Books & podcasts', kind: 'audiobook' },
 ];
@@ -578,8 +580,9 @@ const SHELVES: {
 function Shelves({ stats, onNavigate }: { stats: StatsPayload; onNavigate: () => void }) {
   return (
     <div className={st.grid4}>
-      {SHELVES.map((shelf) => {
-        const items = stats.top[shelf.key].slice(0, 5);
+      {SHELVES.filter((shelf) => stats.top[shelf.key]).map((shelf) => {
+        // the Anime shelf is there only while an anime library is usable
+        const items = (stats.top[shelf.key] ?? []).slice(0, 5);
         return (
           <section key={shelf.key} className={st.panel} aria-label={shelf.title}>
             <div className={st.panelHead}>
