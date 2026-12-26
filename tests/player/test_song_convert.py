@@ -561,6 +561,9 @@ def test_playable_offers_the_smaller_copy(client, loud, songs):
     body = client.get("/api/player/playable/track/loud?kbps=128").get_json()
     assert body["url"] == "/api/player/stream/track/loud?kbps=128" and body["mime"] == "audio/mp4"
     assert body["smaller"]["kbps"] == 128
+    # and on the bytes, for a player that loads them ahead
+    assert client.get("/api/player/stream/track/loud?kbps=128").headers["X-Song-Kbps"] == "128"
+    assert "X-Song-Kbps" not in client.get("/api/player/stream/track/mp3?kbps=128").headers
     small = client.get("/api/player/playable/track/mp3?kbps=128").get_json()
     assert small["url"] == "/api/player/stream/track/mp3" and "smaller" not in small
 

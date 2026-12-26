@@ -160,6 +160,8 @@ export interface Playable {
   transcode_unavailable?: string;
   /** a song converted for this browser: the url is its converted copy (a real file, it seeks) */
   converted?: ConvertedInfo | null;
+  /** a song in a smaller size, because this browser asked for it (song-size.ts) */
+  smaller?: { kbps: number; ready: boolean } | null;
   /** audio quality facts for the quality chip and stats for nerds */
   audio?: AudioInfo | null;
   /** a video's quality badges (resolution, hdr, sound, direct or converted) */
@@ -423,6 +425,8 @@ export interface SourceInfo {
   mime?: string | null;
   /** a song converted for this browser (alac to flac): what, and whether it was ready */
   converted?: ConvertedInfo | null;
+  /** a song sent in a smaller size, and whether that was ready */
+  smaller?: { kbps: number; ready: boolean } | null;
   /** audio quality metadata for music tracks */
   audio?: AudioInfo | null;
   /** a video's quality badges, as the server sent them */
@@ -1689,6 +1693,7 @@ export class PlayerEngine {
         file: playable.file ?? null,
         mime: playable.mime ?? null,
         converted: playable.converted ?? null,
+        smaller: playable.smaller ?? null,
         audio: playable.audio ?? null,
         quality: playable.quality ?? null,
       },

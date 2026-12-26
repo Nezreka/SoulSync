@@ -1,6 +1,7 @@
 /**
  * Wave 4: Format the Now Playing audio quality chip (e.g. "FLAC 24/96 · Direct",
- * "FLAC 16/44.1 · -3.2 dB", "MP3 320k") and determine its visual tier.
+ * "FLAC 16/44.1 · -3.2 dB", "MP3 320k") and determine its visual tier. A song
+ * sent in a smaller size says so: "AAC 256k · from FLAC 24/96".
  */
 
 import type { AudioInfo, ConvertedInfo, PlayerState } from '../-engine/engine';
@@ -23,6 +24,8 @@ export function formatAudioQualityChip(
   converted: ConvertedInfo | null | undefined,
   level: PlayerState['level'],
   mime?: string | null,
+  /** the size it's sent in, when that's not the file itself (kbps) */
+  smaller?: number | null,
 ): QualityChipInfo | null {
   const fmt =
     audio?.format ||
@@ -52,14 +55,16 @@ export function formatAudioQualityChip(
     spec = `${spec} ${br}k`;
   }
 
-  const path: 'Direct' | 'Converted' = converted ? 'Converted' : 'Direct';
+  const path: 'Direct' | 'Converted' = converted || smaller ? 'Converted' : 'Direct';
   const replayGain =
     level && Number.isFinite(level.db)
       ? `${level.db > 0 ? '+' : ''}${level.db.toFixed(1)} dB`
       : null;
 
   let tone: 'hires' | 'lossless' | 'standard' = 'standard';
-  if (
+  if (smaller) {
+    tone = 'standard';
+  } else if (
     audio?.lossless &&
     ((bit && bit >= 24) || (audio.sample_rate && audio.sample_rate > 48_000))
   ) {
@@ -68,8 +73,10 @@ export function formatAudioQualityChip(
     tone = 'lossless';
   }
 
-  const parts = [spec];
-  if (converted) parts.push(`${converted.to}`);
+  const parts = smaller ? [`AAC ${smaller}k`] : [spec];
+  if (smaller) {
+    if (audio?.format) parts.push(`from ${spec}`);
+  } else if (converted) parts.push(`${converted.to}`);
   else parts.push(path);
   if (replayGain) parts.push(replayGain);
 

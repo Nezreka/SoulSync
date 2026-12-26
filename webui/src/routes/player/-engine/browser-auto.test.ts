@@ -30,6 +30,7 @@ const ask = vi.fn();
 vi.mock('../-ui/playback/fourk-ask', () => ({ askFourK: (q: unknown) => ask(q) }));
 
 import { browserDeps } from './browser';
+import { setSongKbps } from './song-size';
 
 const movie = { type: 'movie', id: '5', title: 'Dune' } as never;
 const pick = { audio: 0, burn: null };
@@ -38,6 +39,27 @@ beforeEach(() => {
   calls.length = 0;
   answers = [];
   ask.mockReset();
+});
+
+describe('a song from the browser', () => {
+  it('asks for the size picked here, and only a song does', async () => {
+    const song = { type: 'track', id: '7', title: 'Song' } as never;
+    await browserDeps().playable(song, 'original', pick);
+    expect(calls[0]).not.toHaveProperty('kbps');
+    setSongKbps(128);
+    try {
+      answers = [
+        { success: true, url: '/s/track/7?kbps=128', smaller: { kbps: 128, ready: false } },
+      ];
+      const got = await browserDeps().playable(song, 'original', pick);
+      expect(calls[1]).toMatchObject({ kbps: 128 });
+      expect(got.smaller).toEqual({ kbps: 128, ready: false });
+      await browserDeps().playable(movie, 'original', pick);
+      expect(calls[2]).not.toHaveProperty('kbps');
+    } finally {
+      setSongKbps(0);
+    }
+  });
 });
 
 describe('auto quality from the browser', () => {

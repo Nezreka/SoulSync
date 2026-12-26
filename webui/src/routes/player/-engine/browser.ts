@@ -27,7 +27,7 @@ import { notify } from '../-ui/notice';
 import { askFourK } from '../-ui/playback/fourk-ask';
 import { deviceCaps, measuredKbps, rememberedFourK } from './auto-caps';
 import { fetchBlend } from './blend-browser';
-import { getCachedTrackBlobUrl, getCachedTrackLoudness } from './crossfade';
+import { getCachedTrack } from './crossfade';
 import { endlessSound, FINDING, whyNot } from './endless-browser';
 import {
   applyEqToChain,
@@ -36,6 +36,7 @@ import {
   subscribeEq,
   type EqAudioChain,
 } from './eq';
+import { wantedKbps } from './song-size';
 
 const STORE_PREFIX = 'ss-player:';
 const PLAYABLE_TIMEOUT_MS = 90_000;
@@ -85,12 +86,19 @@ function passedOver(item: PlayItem, gone: boolean) {
 async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Promise<Playable> {
   if (item.missing) return findMissing(item);
   if (item.type === 'track') {
-    const cachedBlob = getCachedTrackBlobUrl(item.id);
-    if (cachedBlob) {
+    const song = getCachedTrack(item.id);
+    if (song) {
       // its loudness came with its bytes; a song that came without asks for it
-      const loudness =
-        getCachedTrackLoudness(item.id) ?? (await trackLoudness(item.id).catch(() => null));
-      return { url: cachedBlob, duration: item.duration ?? null, via: 'cache', loudness };
+      const loudness = song.loudness ?? (await trackLoudness(item.id).catch(() => null));
+      return {
+        url: song.url,
+        duration: item.duration ?? null,
+        via: 'cache',
+        loudness,
+        audio: song.audio,
+        mime: song.blob.type,
+        smaller: song.kbps ? { kbps: song.kbps, ready: true } : null,
+      };
     }
   }
   if (item.type === 'podcast_episode') {
@@ -106,6 +114,8 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
   // decisions as auto. speed, stall cap, and 4K consent stay auto-only.
   const video = item.type !== 'track' && item.type !== 'audiobook';
   const auto: Record<string, string | number> = {};
+  const size = item.type === 'track' ? wantedKbps() : 0;
+  if (size) auto.kbps = size;
   if (video) {
     const caps = deviceCaps();
     Object.assign(auto, caps);
