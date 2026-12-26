@@ -428,4 +428,6 @@ def test_a_found_link_that_no_longer_loads_is_not_stored(tmp_path, monkeypatch):
                    found_artwork_url=dead, _fix_action='album')
     res = _worker(db)._fix_missing_cover_art('album', 'lib2:1', None, details)
     assert res['success'] is False and 'no longer loads' in res['error']
+    # #2890: no retry can bring the link back, so the finding retires
+    assert res['stale'] is True
     assert db.image_url() is None

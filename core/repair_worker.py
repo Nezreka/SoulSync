@@ -833,8 +833,17 @@ SPLIT_NEEDS_CONFIRMATION = (
 )
 
 RETAG_NO_COVER_FOUND = (
-    "No cover art was found for this album on any source. Open the album in the Library, "
-    "pick one with Change Cover, then apply again."
+    "No cover art was found for this album on any source. Open the album in the Library "
+    "and pick one with Change Cover."
+)
+
+RETAG_KEEPS_FILE_COVER = (
+    "No source has a cover for this album. The library keeps showing the one in the file."
+)
+
+RETAG_COVER_NOT_ASKED = (
+    "A cover source did not answer, so nobody knows yet if there is a cover for this album. "
+    "Try again later."
 )
 
 
@@ -6200,6 +6209,8 @@ class RepairWorker:
         release = details.get('_fix_action') == 'overwrite_manual'
         cover_enabled = (options is None or options['cover_art'] != 'skip') and (selected is None or 'cover_art' in selected)
         no_cover_found = False
+        cover_not_asked = False
+        only_cover = selected is not None and set(selected) <= {'cover_art'}
 
         try:
             # A finding's path and hand-tag status may have changed since scan.
@@ -6210,11 +6221,25 @@ class RepairWorker:
                 if not allowed:
                     return {'success': True, 'action': 'preserved_hand_tags', 'message': 'Hand-tagged file preserved'}
             if cover_enabled and validation.get('checks', {}).get('artwork_database') == 'missing':
+                from contextlib import closing
+                from core.library2 import no_cover
                 from core.library2.provider_adapters import fetch_artwork_url
+                from core.lookup_failures import watch_lookup_failures
                 reference = validation.get('reference') or {}
-                art = fetch_artwork_url('album', artist_name=reference.get('artist_name') or '',
-                                        album_title=reference.get('album_title') or '',
-                                        source_ids=self._album_art_ids(validation.get('album_id')))
+                with closing(self.db._get_connection()) as conn:
+                    known_empty = (not details.get('_explicit_single_fix')
+                                   and no_cover.nobody_has_one(conn, validation.get('album_id')))
+                art = None
+                if not known_empty:
+                    # one album is one question, however many of its files
+                    # have a finding. a person asking for this one asks again
+                    with watch_lookup_failures() as health:
+                        art = fetch_artwork_url('album', artist_name=reference.get('artist_name') or '',
+                                                album_title=reference.get('album_title') or '',
+                                                source_ids=self._album_art_ids(validation.get('album_id')))
+                    cover_not_asked = not art and health.count > 0
+                    if not art and not cover_not_asked:
+                        no_cover.remember(self.db, validation['album_id'])
                 if art:
                     conn = self.db._get_connection()
                     try:
@@ -6227,13 +6252,14 @@ class RepairWorker:
                     # the album has no cover and no source has one. the fix
                     # used to write nothing, fail its own check and answer
                     # "Repair is incomplete or could not be verified", with
-                    # nothing in the log to say why
+                    # nothing in the log to say why. it goes on: another file
+                    # of the album may have a cover this one can take, and its
+                    # own can go to the folder. stopping here left a finding
+                    # about nothing but the cover open for good (#2890)
                     no_cover_found = True
                     logger.warning("Library re-tag: no cover art found on any source for %s - %s (%s)",
                                    reference.get('artist_name') or '?', reference.get('album_title') or '?',
                                    entity_id)
-                    if selected is not None and set(selected) <= {'cover_art'}:
-                        return {'success': False, 'error': RETAG_NO_COVER_FOUND}
             stats = retag.write_tags(
                 self.db, [native_track_id],
                 embed_cover=cover_enabled and bool(validation or options), overwrite_manual=release,
@@ -6293,6 +6319,11 @@ class RepairWorker:
         if no_cover_found:
             # the tags were written; the cover is what keeps the finding open
             result['incomplete_reason'] = RETAG_NO_COVER_FOUND
+            if only_cover and not numbers_held and not stats.get('written'):
+                own = validation['checks'].get('cover')
+                if cover_not_asked and own == 'missing':
+                    return {'success': False, 'error': RETAG_COVER_NOT_ASKED, 'retryable': True}
+                result['message'] = RETAG_KEEPS_FILE_COVER if own == 'correct' else RETAG_NO_COVER_FOUND
         return result
 
     def _album_art_ids(self, album_id) -> dict:
@@ -7037,7 +7068,9 @@ class RepairWorker:
             if artist_result is not None:
                 return artist_result
             if found_gone and not wanted:
-                return {'success': False, 'error': (
+                # what this was filed for is gone, so no retry can apply it:
+                # it retires, and the next scan looks again (#2890)
+                return {'success': False, 'stale': True, 'error': (
                     'The cover a source had when this was found no longer loads, and there is '
                     'no other cover to copy. Use Change cover to pick one')}
             if wanted:
