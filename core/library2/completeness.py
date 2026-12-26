@@ -20,6 +20,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from core.library2 import field_history
 from core.library2.provider_ids import parse_external_ids, provider_only
 from utils.logging_config import get_logger
 
@@ -1214,7 +1215,8 @@ def _resolve_stage(database, config_manager, album_ids: List[int], *,
 
     max_workers = _precache_max_workers(config_manager)
     with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="Lib2Tracklist") as executor:
-        futures = [executor.submit(_resolve_one, album_id) for album_id in album_ids]
+        resolve = field_history.carry(_resolve_one)
+        futures = [executor.submit(resolve, album_id) for album_id in album_ids]
         for future in as_completed(futures):
             if future.result():
                 resolved += 1

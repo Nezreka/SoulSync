@@ -124,6 +124,15 @@ def _held(cursor, entity_type: str, entity_id: int) -> bool:
                         conn=getattr(cursor, "connection", None))
 
 
+def _own_title(cursor, table: str, row_id: int, title: str) -> str:
+    """the title an existing row gets: the incoming spelling, but its own when
+    that is another version's. "Song" does not become of "Song (Instrumental)"
+    (#2549), nor the other way round"""
+    from core.library2.native_enrich import names_another_version
+    current = cursor.execute(f"SELECT title FROM {table} WHERE id=?", (row_id,)).fetchone()
+    return current[0] if current and names_another_version(current[0], title) else title
+
+
 def upsert_artist(cursor, *, server_source: str, server_id: str, name: str,
                   image_url: Optional[str] = None,
                   genres_json: Optional[str] = None,
@@ -381,9 +390,10 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
         if _has_genres_source(cursor, "lib2_albums"):
             genres_set += f", genres_source=CASE WHEN {takes} THEN ? ELSE genres_source END"
             params += [genres_json, _genre_owner(server_source)]
+        title = _own_title(cursor, "lib2_albums", album_id, title)
         cursor.execute(
             "UPDATE lib2_albums"
-            "   SET primary_artist_id=?, title=?, year=COALESCE(?, year),"
+            "   SET primary_artist_id=?, title=?, year=COALESCE(NULLIF(year, 0), ?),"
             "       image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url "
             "                      ELSE COALESCE(NULLIF(?, ''), image_url) END,"
             f"       {genres_set},"
@@ -587,12 +597,7 @@ def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
         # Ownership may correct an existing row, never blank it: a caller that
         # does not know the disc (the importer never passes one) must not stamp
         # its default over the disc the catalogue already holds.
-        from core.library2.version_words import drops_version_qualifier
-        current = cursor.execute("SELECT title FROM lib2_tracks WHERE id=?", (track_id,)).fetchone()
-        if current and drops_version_qualifier(current[0], title):
-            # the server's title is the row's minus "(Instrumental)": the row
-            # keeps its own (#2549)
-            title = current[0]
+        title = _own_title(cursor, "lib2_tracks", track_id, title)
         cursor.execute(
             "UPDATE lib2_tracks"
             "   SET album_id=?, title=?,"

@@ -120,8 +120,10 @@ def automation():
 def carry(fn):
     """A thread target that keeps who started it. A thread has no request
     and would count as automation, so a fetch a person kicked off from a page
-    would be turned away from the very thing they asked about."""
-    as_user = acting_as_user()
+    would be turned away from the very thing they asked about. The history
+    names them too."""
+    from core.library2 import field_history
+    fn, as_user = field_history.carry(fn), acting_as_user()
 
     def run(*args, **kwargs):
         with (user_action() if as_user else automation()):

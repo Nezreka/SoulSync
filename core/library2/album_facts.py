@@ -13,14 +13,19 @@ for the other two:
   date is that pressing's: it only fills an album that has none, unless that
   source is the main one. A date nobody is recorded for (the import's own, or
   written before this) gives way to the main source, or to an earlier date.
+* an album came out once. A later year is a reissue's or an upload's, whoever
+  says it and however often: it never replaces an earlier one. One re-tag made
+  a 1977 album one of this year because the main source had put it up again.
 
-A Full Retag is the user asking for the providers' values and goes by its own
-order, preferred last.
+This goes for an enrich and a Full Retag alike. Only a retag from one provider
+somebody picked takes that one's cover, whatever the cover order says. An
+album pinned to a release by hand has that release's date.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 from typing import Any, List, Optional, Sequence
 from urllib.parse import urlsplit
 
@@ -76,12 +81,22 @@ def takes_cover(current: Any, provider: Any, order: Optional[Sequence[str]] = No
     return has not in order or order.index(name) <= order.index(has)
 
 
+def _no_date(value: str) -> bool:
+    """nothing, or what a source writes for it: 0, 1900-01-01"""
+    return not value[:4].isdigit() or int(value[:4]) <= 1900
+
+
 def takes_date(current: Any, written_by: Any, provider: Any, incoming: Any,
                order: Optional[Sequence[str]] = None) -> bool:
     """may ``provider``'s ``incoming`` date replace the album's ``current`` one?"""
     current, incoming = str(current or "").strip(), str(incoming or "").strip()
     name, has = str(provider or "").strip().lower(), str(written_by or "").strip().lower()
-    if not current or name == has:
+    if _no_date(current):
+        return True
+    # one that isn't out yet can still be put off
+    if incoming[:4] > current[:4] and current <= date.today().isoformat():
+        return False
+    if name == has:
         return True
     if order is None:
         from core.library2.provider_adapters import configured_source_order
@@ -97,19 +112,28 @@ def takes_date(current: Any, written_by: Any, provider: Any, incoming: Any,
     return has not in order or has in _ONE_PRESSING and has != order[0] or order.index(name) <= order.index(has)
 
 
-def keep_better(conn: Any, album_id: int, metadata: Any, provider: Any) -> Any:
+def _pinned_to(row: Any, provider: Any) -> bool:
+    """somebody chose this source's release for the album"""
+    keys = row.keys()
+    return bool("canonical_locked" in keys and row["canonical_locked"]
+                and str(row["canonical_source"] or "").lower() == str(provider or "").strip().lower())
+
+
+def keep_better(conn: Any, album_id: int, metadata: Any, provider: Any, *, any_cover: bool = False) -> Any:
     """``metadata`` without the cover and date this album has better ones for"""
     row = conn.execute("SELECT * FROM lib2_albums WHERE id=?", (int(album_id),)).fetchone()
     if row is None:
         return metadata
     keys = row.keys()
     changes = {}
-    if getattr(metadata, "image_url", None) and not takes_cover(row["image_url"], provider):
+    if not any_cover and getattr(metadata, "image_url", None) and not takes_cover(row["image_url"], provider):
         changes["image_url"] = None
-    current = row["release_date"] or row["year"]
+    current = str(row["release_date"] or row["year"] or "")
+    if row["year"] and str(row["year"]) < current[:4]:
+        current = str(row["year"])  # the two disagree: it was out by then
     incoming = getattr(metadata, "release_date", None) or getattr(metadata, "year", None)
     written_by = row["date_source"] if "date_source" in keys else None
-    if incoming and not takes_date(current, written_by, provider, incoming):
+    if incoming and not _pinned_to(row, provider) and not takes_date(current, written_by, provider, incoming):
         changes.update(release_date=None, year=None)
     return replace(metadata, **changes) if changes else metadata
 

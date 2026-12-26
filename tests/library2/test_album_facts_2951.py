@@ -72,10 +72,19 @@ def test_locked_art_stays(imported_conn, monkeypatch):
     ("", None, "discogs", "2023", True),
     ("2019", None, "deezer", "2019-09-13", True),
     ("2019-09-13", None, "deezer", "2019", False),
-    ("2023-02-03", "discogs", "itunes", "2024-01-01", True),
     ("2019-09-13", "spotify", "itunes", "2018-01-01", False),
-    ("2019-09-13", "itunes", "deezer", "2020-01-01", True),
-    ("2019-09-13", "deezer", "deezer", "2020-01-01", True),
+    ("2019-09-13", "itunes", "deezer", "2018-01-01", True),
+    # an album came out once: a later year is an upload's, whoever says it
+    ("2023-02-03", "discogs", "itunes", "2024-01-01", False),
+    ("2019-09-13", "itunes", "deezer", "2020-01-01", False),
+    ("2019-09-13", "deezer", "deezer", "2020-01-01", False),
+    ("1977", None, "deezer", "2026-01-28", False),
+    # the same year, or no real date yet
+    ("2019-09-13", "deezer", "deezer", "2019-10-04", True),
+    ("0", "deezer", "deezer", "2019-10-04", True),
+    ("1900-01-01", "deezer", "deezer", "2019-10-04", True),
+    # not out yet, so it can be put off
+    ("2999-10-01", "deezer", "deezer", "3000-01-15", True),
     ("2019-09-13", "deezer", "musicbrainz", "2018-01-01", False),
 ])
 def test_who_may_write_a_date(current, written_by, provider, incoming, takes):
@@ -83,7 +92,7 @@ def test_who_may_write_a_date(current, written_by, provider, incoming, takes):
 
 
 def test_a_pressing_source_somebody_chose_as_the_main_one_counts():
-    assert F.takes_date("2019-09-13", "deezer", "discogs", "2023-02-03", ("discogs", *ORDER[:3]))
+    assert F.takes_date("2019-09-13", "deezer", "discogs", "2018-02-03", ("discogs", *ORDER[:3]))
 
 
 @pytest.mark.parametrize("url, source", [

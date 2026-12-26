@@ -9,6 +9,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, Optional
 
+from core.library2 import field_history
 from utils.logging_config import get_logger
 
 from .status import EXPECTED_TAGS
@@ -447,8 +448,9 @@ def precache_tag_cache(database, config_manager, *, progress=None,
             with ThreadPoolExecutor(
                 max_workers=max_workers, thread_name_prefix="Lib2TagCache"
             ) as executor:
+                read_one = field_history.carry(_read_one)
                 futures = {
-                    executor.submit(_read_one, fid, p): fid for fid, p in pending
+                    executor.submit(read_one, fid, p): fid for fid, p in pending
                 }
                 for future in as_completed(futures):
                     counts["scanned"] += 1

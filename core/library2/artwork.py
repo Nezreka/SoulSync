@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 from urllib.parse import urljoin, urlsplit
 
+from core.library2 import field_history
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.artwork")
@@ -1476,8 +1477,9 @@ def precache_all_artwork(database, config_manager, *, progress=None) -> Dict[str
             with ThreadPoolExecutor(
                 max_workers=max_workers, thread_name_prefix="Lib2Artwork"
             ) as executor:
+                build = field_history.carry(_build_one)
                 futures = {
-                    executor.submit(_build_one, kind, eid): kind for kind, eid in pending
+                    executor.submit(build, kind, eid): kind for kind, eid in pending
                 }
                 for future in as_completed(futures):
                     if future.result():

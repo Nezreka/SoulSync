@@ -211,6 +211,11 @@ search for the kernel. The ones that exist:
 | who leads a release credited to this string (its folder, its album artist tag, whose album it is)? | `core/matching/artist_credit.release_lead` (the import calls it `collab_artist.collab_primary`) |
 | whose release is this album? | `core/library2/release_credit` (`credited_to`, `owner_named`; Re-tag: `vouched`). A person's word, then the provider of the release id the row carries, then the files' tags. A file's album artist never outvotes the first two |
 | is this album or song a provider found by its title the library's? | `core/library2/whose` (`whose_album`, `whose_song`), asked through `core/library2/ours`: `pick` for a list of answers, `on_its_album` for a song, `refuses` for a stored id. The artist by name or id, or the songs on disk by title and length; a song also by the isrc of its file and its length. What can't be told is no match, and a stored one stays. A match somebody made by hand is never doubted (`hand_back.chosen_by_hand`). A stranger's goes with everything it brought (`hand_back`), and matches made before that rule are checked once at a start (`match_repair`) |
+| is a source's song the recording on disk? | `core/library2/whose.its_recording`. The right artist is not enough: their own remix, live take or instrumental has all the right names. A title that names a version neither the file nor its album speaks of is another recording, and so is another length once a second source has the file's. A file that none of its sources has may be the odd one itself, so that is no answer. `whose_song` asks it for every match, new or stored, and the refresh before it writes |
+| does one title make another version of the other, whichever way round? | `core/library2/native_enrich.names_another_version` |
+| may this provider's date replace the album's? | `core/library2/album_facts.takes_date`. A later year never does once the album is out |
+| what does the library say that contradicts the disk or its own history? | `core/library2/integrity` (`look_at_song`, `look_at_album`, `mass_changes`) |
+| who wrote this value, when, and what was there before? | `core/library2/field_history` |
 | which row is a provider's release already filed under, whoever leads the song at hand? | `core/library2/release_credit.album_of_release` |
 | whose album does a download belong to, before it is in the library? | `core/downloads/album_context.download_contexts`, for a transfer and for a file from the staging folder. The request's own album artists, then the source its id belongs to, then the row that already holds the release (`release_credit.known_release`: by its id, else the one album of that title with this song on its list. What the row doesn't say yet, date and artists, comes from the download that filed it, `filed_release`), then the artist it was picked on, then the singer |
 | is this song already in the library, asked for from another of its artists? | `core/library2/release_credit.album_with_song`: the provider's release id and track id both agree; no name or title is asked, the row with the file wins |
@@ -405,6 +410,42 @@ ones nobody has yet.
 - With its provenance: which provider, which id, when.
 - Never over a user's value or a lock.
 
+### Which field a provider may replace
+
+Anybody may fill an empty field. Replacing a value has one owner, the refresh
+(`native_enrich.refresh_native_entity_metadata`), and one rule per field:
+
+| Field | Rule |
+|---|---|
+| any field of a song on disk | only from a match that is the recording on disk. One that is not writes nothing and is handed back; where that can't be told, empty fields only |
+| title | another spelling, never another version |
+| length | only an empty one. The song on disk is as long as it is |
+| year, release date | the owner by the source order, never a later year once the album is out. An album pinned by hand has that release's |
+| cover, genres | the cover order, the genre order |
+| anything else | the first provider in the metadata order that knows it, once per refresh |
+| a value somebody took back | not written again (`field_history.refused`) |
+
+`tests/library2/test_catalogue_writers_ratchet.py` lists the modules that
+replace a title, name, length, year, date or kind, each with its reason.
+
+### The history of a field
+
+Triggers on `lib2_artists`, `lib2_albums` and `lib2_tracks` write every change
+of a descriptive field into `lib2_field_history`: old value, new value, when.
+No writer has to remember it and none can go around it. The connection pool
+puts the name on it before the commit: the job and its run, or the code that
+wrote (`field_history.written_by`), the provider (`note_source`), the profile.
+
+- `field_history.revert` takes back a run, single changes or a row, with a dry
+  run. It leaves what has changed since. The rollback is a change like any
+  other, so it can be taken back too.
+- Ids and who-is-on-what are traced but not put back by it: a wrong match goes
+  with `hand_back`, a merge or a move with its own undo.
+- `field_history.adopt_backup` reads a database backup into it, for the time
+  before the history.
+- A thread pool that writes the catalogue starts its work through
+  `field_history.carry`, or the changes lose their name.
+
 ## Checklist for a change (people and agents)
 
 - [ ] Does the code read lib2, or does it call a provider? A catalogue reader that calls
@@ -415,6 +456,8 @@ ones nobody has yet.
       again?
 - [ ] Is a negative answer stored, so the next run doesn't ask again?
 - [ ] Does the user's value (override, lock) still win?
+- [ ] Does it fill an empty field, or replace a value? A replacement belongs in
+      the refresh, under the field's rule.
 - [ ] Does a healer commit catalogue changes before delegating file work?
 - [ ] Does anything but Re-tag write a library file's tags, or anything but
       Reorganize move one? A job hands its files on (`follow.follow_approved`

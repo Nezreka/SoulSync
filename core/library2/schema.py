@@ -1642,6 +1642,12 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
             logger.info("Backfilled %d Library external identifier events", backfilled)
     except Exception as e:  # noqa: BLE001
         logger.error("external-id-history migration failed (will retry next start): %s", e)
+    # every change of a title, a date, a cover ...: old, new, and who it was
+    try:
+        from core.library2.field_history import ensure_field_history_schema
+        ensure_field_history_schema(cursor)
+    except Exception as e:  # noqa: BLE001
+        logger.error("field-history schema failed (will retry next start): %s", e)
     # Merge/move/link history (Roadmap 4): relationship triggers capture the
     # existing Manage-Tracks, file move and ADR-04 shadow mutation paths.
     try:

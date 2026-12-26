@@ -1454,7 +1454,8 @@ def refresh_metadata(database, track_ids, *, source='auto', **kwargs):
         try:
             with closing(database._get_connection()) as conn:
                 with refresh_cached_entity(source, kind, provider_id):
-                    metadata = refresh_native_entity_metadata(conn, kind, entity_id, {source: provider_id})
+                    metadata = refresh_native_entity_metadata(conn, kind, entity_id, {source: provider_id},
+                                                              asked_for=True)
                 conn.commit()
             result['refreshed' if metadata is not None else 'unavailable'] += 1
         except Exception as exc:

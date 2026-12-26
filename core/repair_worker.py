@@ -16,6 +16,7 @@ import sys
 import sqlite3
 import threading
 import time
+import uuid
 from difflib import SequenceMatcher
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -228,6 +229,9 @@ FINDING_TYPE_META = {
                                              'tracks are downloaded again under their quality profile.')},
     'canonical_version':        {'label': 'Canonical Version', 'verb': 'Pin Version'},
     'misfiled_song_repair': {'label': 'Misfiled Song', 'verb': 'Move Song'},
+    'wrong_recording': {'label': 'Another Recording', 'verb': 'Put Right'},
+    'changed_release_facts': {'label': "Another Release's Facts", 'verb': 'Put Back'},
+    'mass_metadata_change': {'label': 'Mass Change', 'verb': 'Take Back'},
     'genre_cleanup':            {'label': 'Genre Cleanup', 'verb': 'Clean Genres'},
     'comma_artist_split':       {'label': 'Combined Artists', 'verb': 'Split Artists'},
     # Emitted, but no handler exists — the UI must show review-only, never a
@@ -288,6 +292,7 @@ JOB_CATEGORIES = {
     'library_retag': 'Tags & metadata',
     'mbid_mismatch_detector': 'Tags & metadata',
     'provider_id_check': 'Tags & metadata',
+    'metadata_integrity': 'Tags & metadata',
     'genre_cleanup': 'Tags & metadata',
     'genre_enrichment': 'Tags & metadata',
     'comma_artist_splitter': 'Tags & metadata',
@@ -2037,6 +2042,12 @@ class RepairWorker:
 
         logger.info("Repair worker thread finished")
 
+    @staticmethod
+    def _written_by(job_id: str, run_id: Optional[int]):
+        """what this run changes in the catalogue has its name on it"""
+        from core.library2.field_history import written_by
+        return written_by(f'repair:{job_id}', f'repair:{run_id}' if run_id else None)
+
     @with_job("repair", lambda self, job_id, *a, **k: job_id)
     def _run_job(self, job_id: str, forced: bool = False, background: bool = False,
                  run_scope: Optional[dict] = None):
@@ -2255,6 +2266,7 @@ class RepairWorker:
                 # #2046: a job is automation however it was started, and it
                 # says its name so a locked album can show what was kept away
                 with library_scope((run_scope or {}).get('library')), \
+                        self._written_by(job_id, run_id), \
                         locks.automation(), \
                         locks.doing(job.display_name, scope=getattr(job, 'lock_scope', None)):
                     self._release_pairs = {}
@@ -2293,7 +2305,8 @@ class RepairWorker:
         # Optional Library-v2 interoperability pass. The callee repeats the
         # strict feature gate; failures are counted because the underlying
         # mutation succeeded but its Library-v2 view did not converge.
-        _flush_reported_changes()
+        with self._written_by(job_id, run_id):
+            _flush_reported_changes()
         result.errors += sync_errors[0]
 
         # A completed sweep is the moment we know the library's real state, so
@@ -4507,12 +4520,14 @@ class RepairWorker:
             # locked. The finding stays open and says why; the same fix asked
             # for on the finding itself goes through.
             from core.library2 import locks
+            from core.library2.field_history import written_by
             locked_result = None if explicit else self._locked_fix_refusal(
                 job_id, entity_type, entity_id, file_path, details)
             if locked_result is not None:
                 result = locked_result
             else:
                 with (locks.user_action() if explicit else locks.automation()), \
+                        written_by(f'repair:{job_id}', f'finding:{fid}'), \
                         locks.doing(self._job_label(job_id)):
                     # Dispatch fix by finding type
                     result = self._execute_fix(finding_type, entity_type, entity_id,
@@ -4832,6 +4847,9 @@ class RepairWorker:
             'native_duplicate_releases': self._fix_native_catalogue_duplicate,
             'canonical_version': self._fix_canonical_version,
             'misfiled_song_repair': self._fix_misfiled_song,
+            'wrong_recording': self._fix_metadata_integrity,
+            'changed_release_facts': self._fix_metadata_integrity,
+            'mass_metadata_change': self._fix_metadata_integrity,
             'genre_cleanup': self._fix_genre_cleanup,
             'genre_enrichment': self._fix_genre_enrichment,
             'comma_artist_split': self._fix_comma_artist_split,
@@ -5323,6 +5341,15 @@ class RepairWorker:
     def _fix_misfiled_song(self, entity_type, entity_id, file_path, details):
         from core.repair_jobs.misfiled_song_repair import apply_suggestion
         return apply_suggestion(self.db, self._config_manager, entity_type, entity_id, details)
+
+    def _fix_metadata_integrity(self, entity_type, entity_id, file_path, details):
+        """Heal the catalogue; the projection jobs look at the files after."""
+        from core.repair_jobs.metadata_integrity import apply
+        out = apply(self.db, entity_type, entity_id, details)
+        if out.get('tracks'):
+            out['projection'] = self.request_projection(out['tracks'], reason='Metadata Check')
+            out['message'] += _projection_note(out['projection'])
+        return out
 
     def _fix_canonical_version(self, entity_type, entity_id, file_path, details):
         """Apply an approved native edition review through the manual pin contract."""
@@ -9508,9 +9535,12 @@ class RepairWorker:
             other_artist_skipped = 0
             needs_you: Dict[str, int] = {}
             errors = []
+            from core.library2.field_history import written_by
+            run_id = f'bulk-fix:{uuid.uuid4().hex[:12]}'
             for fid in self._files_move_last(ids_to_fix):
                 try:
-                    result = self.fix_finding(fid, fix_action=fix_action)
+                    with written_by(f"repair:{job_id or 'all'}", run_id):
+                        result = self.fix_finding(fid, fix_action=fix_action)
                 except Exception as e:  # noqa: BLE001
                     # One bad finding must not abandon the rest. Without this
                     # the whole loop fell to the outer handler and returned
@@ -9760,6 +9790,11 @@ class RepairWorker:
                 conn.close()
 
     def _run_bulk_fix(self, ids: List[int], fix_action: str = None):
+        from core.library2.field_history import written_by
+        with written_by(f"repair:{self._bulk_fix_state.get('job_id') or 'all'}", f'bulk-fix:{uuid.uuid4().hex[:12]}'):
+            self._bulk_fix(ids, fix_action)
+
+    def _bulk_fix(self, ids: List[int], fix_action: str = None):
         state = self._bulk_fix_state
         types = self._types_for_findings(ids)
         ids = self._files_move_last(ids, types)

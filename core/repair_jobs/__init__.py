@@ -46,6 +46,7 @@ JOB_DATA_BASIS: dict[str, str] = {
     'compilation_origins': 'lib2',
     'artist_merge_review': 'lib2',
     'provider_id_check': 'lib2',
+    'metadata_integrity': 'lib2',
     'live_commentary_cleaner': 'lib2',
     'short_preview_track': 'lib2',
     'skip_audit_cleanup': 'lib2',
@@ -133,6 +134,9 @@ JOB_LIBRARY_V2_EFFECTS: dict[str, frozenset[str]] = {
     # compares stored artist ids with the provider's name; an approved
     # finding clears one id from the catalogue (#2786)
     'provider_id_check': frozenset({'observe', 'metadata'}),
+    # compares the catalogue with the stored file tags and its own history; an
+    # approved finding heals the catalogue, Re-tag and Reorganize see the files
+    'metadata_integrity': frozenset({'observe', 'metadata'}),
     'live_commentary_cleaner': frozenset({'observe', 'delete', 'wanted'}),
     'short_preview_track': frozenset({'observe', 'delete', 'wanted'}),
     'skip_audit_cleanup': frozenset({'none'}),
@@ -204,6 +208,7 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     # whose albums are whose: a reviewed artist keeps what it holds
     'artist_merge_review': 'match',
     'provider_id_check': 'match',
+    'metadata_integrity': 'metadata',
     'artist_nfo_backfill': 'files',
     'audio_corruption_detector': 'report',
     'bpm_backfill': 'tags',
@@ -406,6 +411,7 @@ _JOB_MODULES = [
     'core.repair_jobs.compilation_origins',
     'core.repair_jobs.artist_merge_review',
     'core.repair_jobs.provider_id_check',
+    'core.repair_jobs.metadata_integrity',
     'core.repair_jobs.live_commentary_cleaner',
     'core.repair_jobs.short_preview_track',
     'core.repair_jobs.audio_corruption_detector',

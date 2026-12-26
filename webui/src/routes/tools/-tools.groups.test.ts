@@ -425,6 +425,9 @@ describe('the blurbs', () => {
     'album_needs_enrichment',
     'album_release_year_mismatch',
     'provider_id_mismatch',
+    'wrong_recording',
+    'changed_release_facts',
+    'mass_metadata_change',
     'misfiled_song_repair',
   ];
 

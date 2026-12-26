@@ -1158,6 +1158,8 @@ class MusicDatabase:
     def _initialize_database_once(self):
         """Run schema setup and migrations once per database path per process."""
         db_key = str(self.database_path.resolve())
+        from core.library2.field_history import stamp
+        connection_pool.before_commit[os.fspath(self.database_path)] = stamp
 
         with _database_initialization_lock:
             if db_key in _database_initialized_paths:

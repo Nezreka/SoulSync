@@ -738,7 +738,7 @@ def test_full_refresh_updates_catalogue_before_manual_projection(imported_conn, 
     def fetch(entity, source_ids, **kwargs):
         calls.append((entity, dict(source_ids)))
         if entity == 'album':
-            return DescriptiveMetadataProviderResult('spotify', 'pinned-release', release_date='2024-06-17', genres=('new genre',))
+            return DescriptiveMetadataProviderResult('spotify', 'pinned-release', release_date='2016-03-11', genres=('new genre',))
         if entity == 'track':
             return DescriptiveMetadataProviderResult('spotify', 'sp1', bpm=125)
         return None
@@ -747,7 +747,7 @@ def test_full_refresh_updates_catalogue_before_manual_projection(imported_conn, 
     assert out['refreshed'] >= 2 and not out['errors']
     row = retag.track_contexts(imported_conn, [track_id])[0]
     assert row['db_data']['title'] == 'My title'
-    assert row['db_data']['release_date'] == '2024-06-17'
+    assert row['db_data']['release_date'] == '2016-03-11'
     assert row['db_data']['genres'] == ['new genre']
     assert row['db_data']['bpm'] == 125
     assert ('album', {'spotify': 'pinned-release'}) in calls

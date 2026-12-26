@@ -209,6 +209,7 @@
       "tryAgainFailed": "Не удалось повторить",
       "undoRetagFailed": "Не удалось отменить перетегирование",
       "undoTagBatchFailed": "Не удалось отменить пакет тегов",
+      "undoMetadataChangeFailed": "Не удалось отменить изменение",
       "undoTitleChangeFailed": "Не удалось отменить изменение названия",
       "unlinkFailed": "Не удалось отвязать",
       "updateListFailed": "Не удалось обновить ваш список",

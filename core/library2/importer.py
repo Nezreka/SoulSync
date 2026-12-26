@@ -3060,12 +3060,15 @@ def seed_wishlist_tracks(cursor, resolver: _ArtistResolver,
             )
             album_id = cursor.lastrowid
         elif shared_intent:  # another library's wish leaves the release as it is
+            # what a provider said when the song was wished for only fills in
+            # what the release has no value for
             cursor.execute(
                 """
                 UPDATE lib2_albums
-                   SET title=COALESCE(NULLIF(?, ''), title),
+                   SET title=COALESCE(NULLIF(title, ''), ?),
                        album_type=COALESCE(?, album_type),
-                       release_date=COALESCE(?, release_date), year=COALESCE(?, year),
+                       release_date=COALESCE(NULLIF(release_date, ''), ?),
+                       year=COALESCE(NULLIF(year, 0), ?),
                        spotify_id=COALESCE(NULLIF(spotify_id, ''), ?),
                        -- new ids as the base, the stored ones patched over the
                        -- top: adopt what is missing, never overwrite what is there
@@ -3123,7 +3126,7 @@ def seed_wishlist_tracks(cursor, resolver: _ArtistResolver,
             cursor.execute(
                 """
                 UPDATE lib2_tracks
-                   SET title=?, track_number=COALESCE(track_number, ?),
+                   SET title=COALESCE(NULLIF(title, ''), ?), track_number=COALESCE(track_number, ?),
                        disc_number=COALESCE(disc_number, ?), duration=COALESCE(duration, ?),
                        quality_profile_id=?, quality_profile_explicit=1, monitored=1,
                        updated_at=CURRENT_TIMESTAMP
