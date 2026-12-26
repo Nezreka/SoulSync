@@ -112,20 +112,6 @@ function TabStrip({
   counts: Partial<Record<string, number>>;
 }) {
   const strip = useRef<HTMLDivElement>(null);
-  const [atEnd, setAtEnd] = useState(false);
-  // the fade on the right says there are more tabs that way (phones)
-  useEffect(() => {
-    const el = strip.current;
-    if (!el) return;
-    const check = () => setAtEnd(el.scrollLeft + el.clientWidth >= el.scrollWidth - 4);
-    check();
-    el.addEventListener('scroll', check, { passive: true });
-    window.addEventListener('resize', check);
-    return () => {
-      el.removeEventListener('scroll', check);
-      window.removeEventListener('resize', check);
-    };
-  }, []);
   // the open tab is on screen in the strip
   useEffect(() => {
     strip.current
@@ -133,12 +119,7 @@ function TabStrip({
       ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [state.tab]);
   return (
-    <nav
-      className={s.tabsWrap}
-      aria-label="Settings categories"
-      data-ui=""
-      data-end={atEnd ? '' : undefined}
-    >
+    <nav className={s.tabsWrap} aria-label="Settings categories" data-ui="">
       <div className={clsx(s.tabs, 'stg-tabbar')} ref={strip}>
         {TABS.map((tab) => {
           const on = tab.key === state.tab;

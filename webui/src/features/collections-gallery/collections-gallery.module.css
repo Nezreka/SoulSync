@@ -86,6 +86,7 @@
 }
 /* the way around a long page: it stays in reach while you scroll */
 .jump {
+  composes: hscroll-fade from global;
   position: sticky;
   top: 0;
   z-index: 5;

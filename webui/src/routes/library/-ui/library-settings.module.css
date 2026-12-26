@@ -32,6 +32,7 @@
 }
 
 .pills {
+  composes: hscroll-fade from global;
   display: inline-flex;
   max-width: 100%;
   padding: 3px;

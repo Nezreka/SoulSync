@@ -61,6 +61,7 @@
 }
 
 .kinds {
+  composes: hscroll-fade from global;
   display: flex;
 }
 

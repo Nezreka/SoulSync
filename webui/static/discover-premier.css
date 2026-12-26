@@ -682,18 +682,11 @@
 
 /* Oct 13 batch, M-03: the sticky chip bar starts at the page's left
    edge, so on phones its first chip slides under the fixed hamburger
-   ("For You" reads "r You") and the chip scroller runs straight into
-   the layout button, slicing a chip mid-word at rest. Clear the
-   hamburger on the left; give the scroller end padding and a fade so a
-   partially-scrolled chip reads as scrollable, not clipped. */
+   ("For You" reads "r You"). Clear the hamburger on the left; the chip
+   scroller fades where it runs on (scrollbars.css). */
 @media (max-width: 768px) {
     .dsc-nav {
         padding-left: 64px;
-    }
-    .dsc-nav-chips {
-        padding-right: 20px;
-        mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
-        -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
     }
 }
 
@@ -1389,6 +1382,7 @@
 }
 
 .dz-ed-search {
+    box-sizing: border-box;
     width: 100% !important;
     max-width: 380px !important;
     background: var(--elev-a07) !important;

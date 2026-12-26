@@ -218,11 +218,8 @@ describe('M-03 — Discover sticky chip bar clears the hamburger', () => {
     expect(blockAfter(PREMIER.slice(at), '.dsc-nav {')).toContain('padding-left: 64px');
   });
 
-  it('the chip scroller gets end padding and a fade', () => {
-    const block = blockAfter(PREMIER, '.dsc-nav-chips {\n        padding-right: 20px;');
-    expect(block).toContain(
-      'mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent)',
-    );
+  it('the chip scroller has no right-only fade of its own (#3046)', () => {
+    expect(blockAfter(PREMIER, '.dsc-nav-chips {')).not.toContain('mask-image');
   });
 });
 

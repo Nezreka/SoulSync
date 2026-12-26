@@ -2600,10 +2600,6 @@ body.max-performance #dashboard-page.dash-room .room-backdrop {
     transform: translateY(-4px);
     box-shadow: 0 16px 34px var(--shadow-a50);
 }
-#dashboard-page.dash-room .room-shelves .dash-rail {
-    -webkit-mask-image: linear-gradient(90deg, var(--black-a95) calc(100% - 56px), transparent);
-    mask-image: linear-gradient(90deg, var(--black-a95) calc(100% - 56px), transparent);
-}
 
 /* ── things arrive in order, once ── */
 #dashboard-page.dash-room .room-top,
@@ -2931,9 +2927,9 @@ body.max-performance #dashboard-page.dash-room .dash-tile-sub::before {
         display: flex;
     }
     #dashboard-page.dash-room .dash-sync-sort {
-        flex: 1 1 0;
-        min-width: 0;
-        padding: 0 4px;
+        /* as wide as its words: squeezed, they ran into each other (#3046) */
+        flex: 1 0 auto;
+        padding: 0 10px;
         font-size: 12px;
         white-space: nowrap;
     }

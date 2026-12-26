@@ -8206,6 +8206,19 @@ textarea.searchInput {
   background: var(--elev-a06);
 }
 
+/* a phone: every line of controls ends where the search field does */
+@media (max-width: 600px) {
+  .page > .toolbar > *,
+  .page > .toolbar .select,
+  .page .viewToggle button {
+    flex-grow: 1;
+  }
+
+  .page > .toolbar .btnGhost {
+    justify-content: center;
+  }
+}
+
 @media (max-width: 900px) {
   /* no room for one line: two, no taller than the cover. the title with the
      actions at its end, the facts with the track count and the toggle at theirs */

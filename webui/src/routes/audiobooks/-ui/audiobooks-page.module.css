@@ -668,6 +668,7 @@
 }
 
 .railTrack {
+  composes: hscroll-fade from global;
   display: flex;
   gap: 18px;
   overflow-x: auto;
@@ -2533,7 +2534,12 @@
   }
   .detailCoverWrap {
     width: 100%;
-    max-width: 260px;
+    max-width: 420px;
+  }
+  /* they wrap here, and a divider would push every line but the first in */
+  .fact + .fact::before,
+  .personFact + .personFact::before {
+    content: none;
   }
   .detailCover {
     width: 100%;

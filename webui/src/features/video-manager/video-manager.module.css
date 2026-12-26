@@ -100,6 +100,7 @@
 }
 
 .needs {
+  composes: hscroll-fade from global;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;

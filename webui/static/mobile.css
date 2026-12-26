@@ -363,7 +363,8 @@
     .downloads-content {
         grid-template-columns: 1fr;
         height: auto;
-        padding: 0 12px 16px 12px;
+        /* the frame's rounded corner ran through the title at 0 */
+        padding: 18px 16px 64px;
         overflow: hidden;
     }
 

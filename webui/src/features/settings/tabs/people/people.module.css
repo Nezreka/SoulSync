@@ -15,6 +15,7 @@
 /* ── pills ── */
 
 .pills {
+  composes: hscroll-fade from global;
   display: inline-flex;
   max-width: 100%;
   padding: 3px;
@@ -571,6 +572,7 @@
 }
 
 .rail {
+  composes: hscroll-fade from global;
   position: sticky;
   top: 16px;
   display: flex;

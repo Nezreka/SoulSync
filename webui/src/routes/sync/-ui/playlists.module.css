@@ -425,6 +425,7 @@ opened from Add) ---------- */
   color: var(--text-2);
 }
 .shelf {
+  composes: hscroll-fade from global;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(168px, 188px);

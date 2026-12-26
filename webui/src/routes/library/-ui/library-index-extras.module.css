@@ -27,6 +27,7 @@
 }
 
 .alphabet {
+  composes: hscroll-fade from global;
   display: flex;
   flex-wrap: wrap;
   gap: 2px;

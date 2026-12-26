@@ -54,6 +54,7 @@
   font-size: 12px;
 }
 .segments {
+  composes: hscroll-fade from global;
   display: inline-flex;
   gap: 2px;
   padding: 3px;
