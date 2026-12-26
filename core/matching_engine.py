@@ -2,7 +2,7 @@ from typing import List, Optional, Dict, Any, Tuple
 import re
 import unicodedata
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from core import acceleration
 from functools import lru_cache
 from unidecode import unidecode
 from utils.logging_config import get_logger
@@ -304,6 +304,11 @@ class MusicMatchingEngine:
         """
         if not text:
             return ""
+        if acceleration.native is not None and not self._keep_in_words and type(text) is str and text.isascii():
+            normalized = acceleration.native.normalize_ascii(text)
+            if normalized is not None:
+                return normalized
+
         # Handle Korn/KoЯn variations - both uppercase Я (U+042F) and lowercase я (U+044F)
         char_map = {
             'Я': 'R',  # Cyrillic 'Ya' to 'R'
@@ -442,7 +447,7 @@ class MusicMatchingEngine:
         # 'Group Therapy 696' is another release, not a near miss (#2134)
         if numbers_conflict(wanted_album or '', candidate_album or ''):
             return 0.0
-        sim = SequenceMatcher(None, wanted, got).ratio()
+        sim = acceleration.ratio(wanted, got)
         if sim >= 0.85:
             return 0.10
         if sim >= 0.60:
@@ -506,7 +511,7 @@ class MusicMatchingEngine:
             return 1.0
 
         # Standard similarity
-        standard_ratio = SequenceMatcher(None, str1, str2).ratio()
+        standard_ratio = acceleration.ratio(str1, str2)
 
         # numbers name the release or part: 'group therapy 638' is not
         # 'group therapy 160' however alike the letters are. same 0.30 as a
@@ -1361,7 +1366,7 @@ class MusicMatchingEngine:
             for part in (folder, bare, *re.split(r'\s+[-–—]\s+', bare)):
                 part = self.normalize_string(re.sub(r'^\s*(?:19|20)\d{2}(?:[.\-]\d{2}){0,2}(?=\s|$)', '', part))
                 if (part and not numbers_conflict(album_name, part)
-                        and SequenceMatcher(None, wanted, part).ratio() >= 0.85):
+                        and acceleration.ratio(wanted, part) >= 0.85):
                     return True
         return False
 
@@ -1402,7 +1407,7 @@ class MusicMatchingEngine:
             return False
         # "Some Artist - Titel": each piece speaks for itself
         pieces = {song, *(self.normalize_string(p) for p in re.split(r'\s+-\s+', song_raw or ''))}
-        likeness = max(SequenceMatcher(None, *pair).ratio()
+        likeness = max(acceleration.ratio(*pair)
                        for piece in pieces if piece for pair in ((title, piece), (piece, title)))
         return likeness < 0.6 if elsewhere else likeness <= 0.5
 
@@ -1459,7 +1464,7 @@ class MusicMatchingEngine:
         spotify_cleaned_title = self.clean_title(_collapsed_spotify or spotify_track.name)
 
         # Calculate full-string similarity ratio (0.0 to 1.0) like Soularr does
-        title_ratio = SequenceMatcher(None, spotify_cleaned_title, slskd_filename_norm).ratio()
+        title_ratio = acceleration.ratio(spotify_cleaned_title, slskd_filename_norm)
 
         # Boost score if title appears as a complete word in the file's own
         # name. it was looked for in the whole path, album folder included, so
@@ -1470,7 +1475,7 @@ class MusicMatchingEngine:
         _collapsed_cand = _collapse_spaced_characters(_candidate_song_raw)
         _song_norm = self.normalize_string(_collapsed_cand or _candidate_song_raw)
         if _collapsed_cand:
-            title_ratio = max(title_ratio, SequenceMatcher(None, spotify_cleaned_title, _song_norm).ratio())
+            title_ratio = max(title_ratio, acceleration.ratio(spotify_cleaned_title, _song_norm))
         # the file's name as the WHOLE path's normalising left it, too: a
         # path with CJK in it keeps other scripts as they are, where the file
         # name normalised on its own would transliterate them (#2246)
@@ -1555,7 +1560,7 @@ class MusicMatchingEngine:
                 for seg_norm in _artist_segments_norm:
                     if not seg_norm or seg_norm in self._SHARE_FOLDERS:
                         continue
-                    seg_ratio = SequenceMatcher(None, artist, seg_norm).ratio()
+                    seg_ratio = acceleration.ratio(artist, seg_norm)
                     best_artist_similarity = max(best_artist_similarity, seg_ratio)
 
         # If no exact artist match, use best similarity with penalty
@@ -1608,7 +1613,7 @@ class MusicMatchingEngine:
                     # the 696 folder is not the 699 album, however alike (#2134)
                     if numbers_conflict(album_name, segment):
                         continue
-                    sim = SequenceMatcher(None, album_cleaned, seg_cleaned).ratio()
+                    sim = acceleration.ratio(album_cleaned, seg_cleaned)
                     best_album_sim = max(best_album_sim, sim)
 
                 if best_album_sim >= 0.85:
@@ -2286,7 +2291,7 @@ class MusicMatchingEngine:
                     wanted_forms.append(alt)
         best = 0.0
         for form in wanted_forms:
-            best = max(best, SequenceMatcher(None, form, cand_base).ratio())
+            best = max(best, acceleration.ratio(form, cand_base))
         if best >= floor:
             return True, wanted_base, cand_base, best
         # a file name with more than one " - " part keeps the song title in the
@@ -2303,7 +2308,7 @@ class MusicMatchingEngine:
                 tail = self.base_title_of(stem.rsplit(' - ', 1)[1], artist, from_filename=True)
                 if tail:
                     for form in wanted_forms:
-                        sim = SequenceMatcher(None, form, tail).ratio()
+                        sim = acceleration.ratio(form, tail)
                         if sim >= floor:
                             return True, wanted_base, tail, sim
         # the main non-latin run, spaces ignored, inside the candidate

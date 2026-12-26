@@ -13,7 +13,7 @@ gate and duration guard are defined exactly once.
 import math
 import re
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from core.acceleration import ratio
 from enum import Enum
 from typing import Any, List, Optional
 
@@ -186,7 +186,7 @@ def similarity(a: str, b: str) -> float:
         for nb in vb:
             if na == nb:
                 return 1.0
-            best = max(best, SequenceMatcher(None, na, nb).ratio())
+            best = max(best, ratio(na, nb))
     return best
 
 
