@@ -164,3 +164,13 @@ def test_partial_evidence_never_records_a_song_as_dead(monkeypatch):
     assert current == ['extra', 'keep']
     # 'old' has no candidate in what was asked, which is not proof it is gone
     assert client._last_validated_write_skipped == []
+
+
+def test_a_call_that_never_reaches_the_server_clears_the_previous_code():
+    record_api_error_code(70)
+    client = NavidromeClient.__new__(NavidromeClient)
+    client.base_url = None
+    client.username = None
+    client.last_api_error = 'Song not found'
+    with pytest.raises(IdentityError):
+        identity._get_song(client, 'old')

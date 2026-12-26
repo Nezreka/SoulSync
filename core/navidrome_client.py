@@ -697,10 +697,12 @@ class NavidromeClient(MediaServerBase):
         opposite of the ``_apply_profile_library`` pattern, which sets
         ``client.user_id`` on the shared singleton and leaks it to everyone.
         """
+        # first, before any early return: a call that never reaches the
+        # server must not leave the previous call's code behind
+        record_api_error_code(None)
         if not self.base_url or not self.username:
             return None
 
-        record_api_error_code(None)
         url = f"{self.base_url}/rest/{endpoint}"
 
         # Add authentication parameters
