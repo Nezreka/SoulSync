@@ -135,6 +135,12 @@ export type AcquisitionMode = 'auto' | 'manual';
 export type AcquisitionKind = 'music' | 'movie' | 'tv' | 'audiobook';
 export type AcquisitionModes = Record<AcquisitionKind, AcquisitionMode>;
 
+/** GET /api/requests/acquisition: the modes, and whether this viewer may change them */
+export interface AcquisitionSettings {
+  modes: AcquisitionModes;
+  mayChange: boolean;
+}
+
 /** a music ask approved on hold: its wishlist rows wait for a pick. */
 export interface AwaitingMusicGroup extends Omit<MusicRequestGroup, 'status'> {
   status: 'awaiting_selection';
