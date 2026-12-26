@@ -411,4 +411,4 @@ def test_a_folder_that_differs_only_by_case_is_not_followed(storm):
     _set(storm["db"], "UPDATE lib2_track_files SET path=? WHERE id=?",
          (str(storm["old_root"] / "artist" / "album" / "01 - Song 1.flac"), storm["ids"][0]))
     path_repoint.walk(storm["db"], apply=True)
-    assert _path(storm["db"], storm["ids"][0]).endswith("artist/album/01 - Song 1.flac")
+    assert _path(storm["db"], storm["ids"][0]).endswith(os.path.join("artist", "album", "01 - Song 1.flac"))
