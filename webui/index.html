@@ -2725,7 +2725,7 @@
                             </svg>
                             <span>1×</span>
                         </button>
-                        <button class="np-util-btn" id="np-v2-eq-btn" title="Equalizer on/off (Shift+click opens Settings)">
+                        <button class="np-util-btn" id="np-v2-eq-btn" title="Equalizer (Shift+click turns it on or off)">
                             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <line x1="4" y1="21" x2="4" y2="14" />
@@ -3088,11 +3088,15 @@
                                 <label class="np-v2-switch"><input type="checkbox" id="np-v2-reduce-motion"><span class="np-v2-slider"></span></label>
                             </div>
                             <h3>Equalizer</h3>
-                            <div class="np-v2-eq-head">
-                                <select class="np-v2-select" id="np-v2-eq-preset" aria-label="Equalizer preset"></select>
-                                <label class="np-v2-switch"><input type="checkbox" id="np-v2-eq-toggle"><span class="np-v2-slider"></span></label>
+                            <div class="np-v2-setting-row">
+                                <div class="np-v2-setting-label"><span id="np-v2-eq-name">Flat</span>
+                                    <small>Presets, bands of your own, or your headphones' own file.</small>
+                                </div>
+                                <div class="np-v2-eq-row">
+                                    <button type="button" class="np-v2-ghost-btn" id="np-v2-eq-open">Open</button>
+                                    <label class="np-v2-switch"><input type="checkbox" id="np-v2-eq-toggle" aria-label="Equalizer"><span class="np-v2-slider"></span></label>
+                                </div>
                             </div>
-                            <div id="np-v2-eq-sliders"></div>
                             <div class="np-v2-setting-row">
                                 <div class="np-v2-setting-label">Volume levelling
                                     <small>Plays every song about as loud, from what your library measured.</small>

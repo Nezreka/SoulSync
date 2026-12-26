@@ -184,6 +184,9 @@ OPTED_IN = {
     "discover_routes.remove_left_out": A.PLAYBACK,
     "player.get_player_settings": A.PLAYBACK,
     "player.put_player_settings": A.PLAYBACK,
+    # its own equalizer curves
+    "player.list_eq_curves": A.PLAYBACK,
+    "player.change_eq_curve": A.PLAYBACK,
     "player.presence_beat": A.PLAYBACK,
     "player.presence_stop": A.PLAYBACK,
     "player.presence_list": A.PLAYBACK,

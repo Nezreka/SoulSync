@@ -281,6 +281,10 @@ declare global {
       typeof import('@/routes/player/-engine/loudness'),
       'dbToLinear' | 'inAlbumContext' | 'levelPrefsFrom' | 'songLevelDb'
     >;
+    /** features/equalizer/dock.ts: /player's equalizer, for the dock player. */
+    SoulSyncEqualizer?: typeof import('@/features/equalizer/dock').dockEqualizer;
+    /** media-player-v2.js: follows the equalizer once it's there. */
+    npv2SyncEqualizer?: () => void;
     /** lib/milkdrop: the visual, for the dock player. */
     SoulSyncMilkdrop?: typeof import('@/lib/milkdrop').milkdrop;
     /** media-player-v2.js: shows its row when it's the visual picked. */

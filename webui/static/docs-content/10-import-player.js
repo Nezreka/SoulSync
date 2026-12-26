@@ -260,9 +260,21 @@ A Roku lets an app mute, and nothing else. There your server makes the sound at 
 
 A mute ends when you close the player. While it lasts, the small player says **Muted**.
 
+## The equalizer
+
+**EQ**, in \`/player\` and in the sidebar player, opens the equalizer. It's one for both: what you set in one plays in the other. Pick a preset, or move the ten sliders.
+
+**Your headphones' own file.** Sites like AutoEq, PEQdB and squig.link make a text file for a pair of headphones, with a preamp and a list of filters (parametric EQ, the kind Equalizer APO reads). Press **Load a file**, drop the file on the panel, or **Paste one**, and it plays at once: every filter with its own frequency, gain and width. A \`GraphicEQ\` file works too, as ten bands close to its curve.
+
+**Your own bands.** **Set your own bands** starts from what plays now. Drag a dot: sideways for the frequency, up and down for the gain, the mouse wheel on it for the width. Or type the numbers in the list below it. A band is a peak, a low or high shelf, a low or high pass, or a notch, and there can be 32 of them. **Save as a file** gives you the curve for another player.
+
+Your curves are kept with your profile, so they're in the list in every browser you sign in to. Which one is on is each browser's own, and there's a profile each for headphones, speakers, car and studio.
+
+**Preamp** turns the whole song down first, so what the bands turn up has room. **Prevent clipping** does it for you: it turns down by as much as the loudest part of the curve turns up.
+
 ## Headphones or speakers
 
-**The headphones button** by the volume in \`/player\`, and **Output** in the sidebar player's settings, pick what this browser plays through. One choice counts for both and is kept for your next visit. Unplug the headphones and the default plays, plug them in again and it goes back. The equalizer in \`/player\` remembers which profile each one was last heard with. It needs https (or localhost) and a browser that can do it, else it isn't shown; Chrome may ask for the microphone first, that's how it names your outputs.
+**The headphones button** by the volume in \`/player\`, and **Output** in the sidebar player's settings, pick what this browser plays through. One choice counts for both and is kept for your next visit. Unplug the headphones and the default plays, plug them in again and it goes back. The equalizer remembers which profile each one was last heard with. It needs https (or localhost) and a browser that can do it, else it isn't shown; Chrome may ask for the microphone first, that's how it names your outputs.
 `
         },
         {

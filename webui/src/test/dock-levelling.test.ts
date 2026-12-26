@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { dockEqualizer } from '../features/equalizer/dock';
 import {
   dbToLinear,
   inAlbumContext,
@@ -99,10 +100,12 @@ beforeEach(() => {
   server.settings = { loudness_mode: 'track' };
   vi.stubGlobal('AudioContext', FakeContext);
   window.SoulSyncLevelling = { dbToLinear, inAlbumContext, levelPrefsFrom, songLevelDb };
+  window.SoulSyncEqualizer = dockEqualizer;
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   delete window.SoulSyncLevelling;
+  delete window.SoulSyncEqualizer;
 });
 
 describe('volume levelling in the dock', () => {
@@ -112,7 +115,7 @@ describe('volume levelling in the dock', () => {
     // on the way out of the player: source, level, equalizer
     const main = chain.find((n) => n.source?.id === 'audio-player')!;
     expect(main.to).toEqual([dock.run('NPV2.eq.level')]);
-    expect(dock.run('NPV2.eq.level.to[0] === NPV2.eq.bands[0]')).toBe(true);
+    expect(dock.run('NPV2.eq.level.to[0] === NPV2.eq.chain.input')).toBe(true);
     await dock.end();
     expect(db()).toBeCloseTo(4, 5);
     await dock.end();
@@ -152,7 +155,7 @@ describe('volume levelling in the dock', () => {
     expect(wired).toHaveLength(1); // an element can be wired only once
     const level = wired[0].to[0] as FakeNode;
     expect(20 * Math.log10(level.gain.value)).toBeCloseTo(4, 5);
-    expect(level.to).toEqual([dock.run('NPV2.eq.bands[0]')]);
+    expect(level.to).toEqual([dock.run('NPV2.eq.chain.input')]);
     // the song still playing keeps its own
     expect(20 * Math.log10(dock.run('NPV2.eq.level.gain.value'))).toBeCloseTo(-9, 5);
   });

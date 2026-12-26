@@ -2381,6 +2381,41 @@ def put_player_settings():
     return jsonify({"success": True, "settings": out})
 
 
+@bp.route("/api/player/eq-curves", methods=["GET"])
+@device_playback
+@self_only
+def list_eq_curves():
+    """this profile's own equalizer curves (#3059)"""
+    from core.player import eq_curves
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        return jsonify({"success": True, "curves": eq_curves.curves(player_db(), pid)})
+    except Exception:  # noqa: BLE001
+        return _failed("equalizer curves read", "Couldn't load your equalizer curves.")
+
+
+@bp.route("/api/player/eq-curves/<curve_id>", methods=["PUT", "DELETE"])
+@device_playback
+@self_only
+def change_eq_curve(curve_id):
+    """save one ({name, preampDb, filters}), or delete it"""
+    from core.player import eq_curves
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        if request.method == "DELETE":
+            return jsonify({"success": True, "deleted": eq_curves.delete(player_db(), pid, curve_id)})
+        return jsonify({"success": True,
+                        "curve": eq_curves.save(player_db(), pid, curve_id, request.get_json(silent=True))})
+    except eq_curves.CurveError as e:
+        return _bad(e)
+    except Exception:  # noqa: BLE001
+        return _failed("equalizer curve save", "Couldn't save that curve.")
+
+
 @bp.route("/api/player/commercials/config", methods=["GET"])
 @device_playback
 @self_only

@@ -3,6 +3,7 @@ import '@/i18n'; // initialize i18next before the first render
 import { createRoot } from 'react-dom/client';
 
 import { mountJobsActivityHost } from '@/features/activity/host';
+import { installDockEqualizer } from '@/features/equalizer/dock';
 import { mountFeaturePickerHost } from '@/features/feature-picker/host';
 import { mountHelpHost } from '@/features/help/host';
 import { mountOnboardingHost } from '@/features/onboarding/host';
@@ -113,6 +114,8 @@ window.mountServerCollections = async (host, toast) => {
 installDockOutput();
 // and how loud each song: /player's rules, on the same measurements
 window.SoulSyncLevelling = { dbToLinear, inAlbumContext, levelPrefsFrom, songLevelDb };
+// the equalizer, the same one in both
+installDockEqualizer();
 // milkdrop, for the dock player's visuals
 window.SoulSyncMilkdrop = milkdrop;
 window.npv2SyncMilkdrop?.();
