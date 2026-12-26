@@ -649,6 +649,9 @@ def test_resume_and_cancel_racing_from_threads_end_cancelled(
 ) -> None:
     for i in range(3):
         job_id = _paused_job(lib, tmp_path, monkeypatch, name=f"share{i}")
+        # no file gets done before the cancel is in: three small ones were
+        # sometimes through already, and then "done" is the right answer
+        gate, _reached, _calls = _gate(monkeypatch, after=0)
         barrier = threading.Barrier(2)
 
         def go(fn):
@@ -660,6 +663,7 @@ def test_resume_and_cancel_racing_from_threads_end_cancelled(
             t.start()
         for t in threads:
             t.join(10)
+        gate.set()
         assert _wait(lib, job_id)["state"] == "cancelled"
 
 

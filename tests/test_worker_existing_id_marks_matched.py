@@ -194,6 +194,7 @@ class TestTidalWorkerMarksMatched:
             conn.commit()
 
         fake_client = MagicMock()
+        fake_client.get_artist.return_value = None      # asked by its id since #3027
         worker = tw.TidalWorker(db, client=fake_client)
         worker._process_artist(artist_id, "A")
 
@@ -217,6 +218,7 @@ class TestQobuzWorkerMarksMatched:
             conn.commit()
 
         fake_client = MagicMock()
+        fake_client.get_artist.return_value = None      # asked by its id since #3027
         worker = qw.QobuzWorker(db, client=fake_client)
         worker._process_artist(artist_id, "A")
 
