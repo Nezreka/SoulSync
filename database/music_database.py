@@ -13342,6 +13342,19 @@ class MusicDatabase:
             logger.error(f"Error checking if track {track_id} exists for server {server_source}: {e}")
             return False
     
+    def get_other_track_ids(self, server_source: str) -> Dict[str, str]:
+        """{an id a song had on this server before: the id it is linked by now}.
+        A server that lists a song twice still has both
+        (``media_mappings.upsert_mapping``)."""
+        conn = self._get_connection()
+        try:
+            return {other: str(row[0]) for row in conn.execute(
+                "SELECT server_id, other_ids FROM lib2_media_server_mappings "
+                "WHERE server_source=? AND other_ids IS NOT NULL", (server_source,))
+                for other in json.loads(row[1])}
+        finally:
+            conn.close()
+
     def get_track_by_id(self, track_id) -> Optional[DatabaseTrackWithMetadata]:
         """Get a track by its Library-v2 catalogue ID."""
         return self._get_track_with_metadata("t.id = ?", (track_id,), "t.id")

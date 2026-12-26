@@ -1354,6 +1354,26 @@ class PlexClient(MediaServerBase):
             logger.error(f"Error getting recently updated albums: {exc}")
             return []
 
+    def _known_ids(self, ids) -> Optional[set]:
+        """the ids plex has an item for, None when it couldn't say. an item in
+        its trash (``deletedAt``) has no file any more and isn't counted"""
+        if not self.ensure_connection():
+            return None
+        known: set = set()
+        try:
+            wanted = [int(i) for i in dict.fromkeys(ids)]
+            for i in range(0, len(wanted), 100):
+                try:
+                    items = self.server.fetchItems(wanted[i:i + 100])
+                except NotFound:
+                    continue  # it has none of these
+                known.update(str(item.ratingKey) for item in items
+                             if not item._data.attrib.get('deletedAt'))
+        except Exception as exc:
+            logger.debug(f"Could not ask Plex which ids it has: {exc}")
+            return None
+        return known
+
     def get_music_library_folders(self) -> List[Dict[str, Any]]:
         """every music library on the server with its folders, as Plex names
         them: ``[{library, folders}]``. All of them, not only the selected

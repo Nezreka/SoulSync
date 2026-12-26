@@ -9,6 +9,7 @@ projection while older call sites and existing databases converge.
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, Iterable, List, Optional
 
 from core.media_server import specs
@@ -46,6 +47,7 @@ CREATE TABLE IF NOT EXISTS lib2_media_server_mappings (
     server_id TEXT NOT NULL,
     server_path TEXT,                         -- observed mount, never catalogue ownership
     server_names TEXT,                        -- what the server last called the track (seen_names)
+    other_ids TEXT,                           -- ids it had for the track before (json, newest first)
     match_status TEXT NOT NULL DEFAULT 'recognized',
     first_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -105,6 +107,8 @@ def ensure_media_mapping_schema(cursor: Any) -> None:
         cursor.execute("ALTER TABLE lib2_media_server_mappings ADD COLUMN server_path TEXT")
     if "server_names" not in columns:
         cursor.execute("ALTER TABLE lib2_media_server_mappings ADD COLUMN server_names TEXT")
+    if "other_ids" not in columns:
+        cursor.execute("ALTER TABLE lib2_media_server_mappings ADD COLUMN other_ids TEXT")
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_lib2_media_mappings_entity "
         "ON lib2_media_server_mappings(entity_type, entity_id)"
@@ -119,6 +123,12 @@ def ensure_media_mapping_schema(cursor: Any) -> None:
         "CREATE INDEX IF NOT EXISTS idx_lib2_media_mappings_track_path "
         "ON lib2_media_server_mappings(server_source, server_path) "
         "WHERE entity_type = 'track'"
+    )
+    # every quick update reads all of these: only the few songs that have any
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_lib2_media_mappings_other_ids "
+        "ON lib2_media_server_mappings(server_source, server_id, other_ids) "
+        "WHERE other_ids IS NOT NULL"
     )
     for entity_type, table in ENTITY_TABLES.items():
         cursor.execute(
@@ -167,6 +177,17 @@ def repoint_server_track_id(cursor: Any, server_source: str, old_id: str, new_id
         logger.debug("sync cache repoint skipped: %s", exc)
 
 
+# no song has this many copies: past it are ids the server gave up long ago
+MAX_OTHER_IDS = 20
+
+
+def _other_ids(kept: Optional[str], left: str, now: str) -> str:
+    """the ids a song has besides ``now``, after its link left the id ``left``"""
+    ids = dict.fromkeys([left, *json.loads(kept or "[]")])
+    ids.pop(now, None)
+    return json.dumps(list(ids)[:MAX_OTHER_IDS])
+
+
 def upsert_mapping(cursor: Any, entity_type: str, entity_id: int,
                    server_source: Any, server_id: Any,
                    server_library_id: Any = "", *, compat: bool = True,
@@ -178,6 +199,9 @@ def upsert_mapping(cursor: Any, entity_type: str, entity_id: int,
     entity in a server's second library deleted the row that mapped the same
     server id in its first -- which is the collision the column was added to
     end, and it stayed live because the value was never written.
+
+    A track whose id changes keeps the one it had in ``other_ids``. A server
+    can list a song twice, and the copy that lost the link is no new song.
     """
     source = str(server_source or "").strip().lower()
     sid = str(server_id or "").strip()
@@ -195,24 +219,27 @@ def upsert_mapping(cursor: Any, entity_type: str, entity_id: int,
         (entity_type, source, library, sid, int(entity_id)),
     )
     previous = cursor.execute(
-        "SELECT server_id FROM lib2_media_server_mappings "
+        "SELECT server_id, other_ids FROM lib2_media_server_mappings "
         "WHERE entity_type=? AND entity_id=? AND server_source=? AND server_library_id=?",
         (entity_type, int(entity_id), source, library),
     ).fetchone() if entity_type == "track" else None
+    moved = previous is not None and str(previous[0] or "") not in ("", sid)
     cursor.execute(
         """INSERT INTO lib2_media_server_mappings(
-               entity_type,entity_id,server_source,server_library_id,server_id,server_path,server_names,match_status)
-           VALUES(?,?,?,?,?,?,?,'recognized')
+               entity_type,entity_id,server_source,server_library_id,server_id,server_path,server_names,other_ids,match_status)
+           VALUES(?,?,?,?,?,?,?,?,'recognized')
            ON CONFLICT(entity_type,entity_id,server_source,server_library_id)
            DO UPDATE SET
                server_id=excluded.server_id,
                server_path=COALESCE(NULLIF(excluded.server_path, ''), server_path),
                server_names=COALESCE(excluded.server_names, server_names),
+               other_ids=COALESCE(excluded.other_ids, other_ids),
                match_status='recognized',
                last_seen_at=CURRENT_TIMESTAMP""",
-        (entity_type, int(entity_id), source, library, sid, server_path, server_names),
+        (entity_type, int(entity_id), source, library, sid, server_path, server_names,
+         _other_ids(previous[1], str(previous[0]), sid) if moved else None),
     )
-    if previous is not None and str(previous[0] or "") not in ("", sid):
+    if moved:
         repoint_server_track_id(cursor, source, str(previous[0]), sid)
     # Compatibility only.  New code reads the mapping table, so replacing this
     # snapshot cannot erase another server's durable mapping.

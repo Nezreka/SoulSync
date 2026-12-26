@@ -1255,6 +1255,7 @@ class DatabaseUpdateWorker:
             consecutive_complete_albums = 0
             processed_artist_ids = set()
             total_tracks_checked = 0
+            self._other_track_ids = None  # read once, when a song asks for it
             
             for i, album in enumerate(recent_albums):
                 if self.should_stop:
@@ -1269,6 +1270,7 @@ class DatabaseUpdateWorker:
                     album_title = getattr(album, 'title', f'Album_{i}')
                     album_has_new_tracks = False
                     missing_tracks_count = 0
+                    unknown_ids = []
                     
                     # Check each individual track in this album
                     try:
@@ -1291,6 +1293,7 @@ class DatabaseUpdateWorker:
                                     track_exists = self.database.track_exists(track_id)
                                 
                                 if not track_exists:
+                                    unknown_ids.append(track_id)
                                     missing_tracks_count += 1
                                     album_has_new_tracks = True
                                     logger.debug(f"Track '{track_title}' is new - album needs processing")
@@ -1303,6 +1306,13 @@ class DatabaseUpdateWorker:
                                 missing_tracks_count += 1
                                 continue
                         
+                        # a song the server lists twice has one link, and the other
+                        # copy is no new song: it queued its artist on every run
+                        second_copies = (len(unknown_ids) == missing_tracks_count
+                                         and self._are_second_copies(unknown_ids))
+                        if second_copies:
+                            album_has_new_tracks = False
+
                         # Evaluate album completion status
                         if album_has_new_tracks:
                             albums_with_new_content += 1
@@ -1316,7 +1326,7 @@ class DatabaseUpdateWorker:
                                 consecutive_complete_albums = 0  # Reset counter
                                 logger.info(f"Album '{album_title}' has metadata changes - needs processing")
                                 album_has_new_tracks = True  # Mark for artist processing
-                            elif self._named_differently(tracks):
+                            elif second_copies or self._named_differently(tracks):
                                 # nothing to read again, and no step towards the stop
                                 # either: such an album never was one. with enough of
                                 # them the scan reads every album it was given, down to
@@ -1324,7 +1334,7 @@ class DatabaseUpdateWorker:
                                 # album's updatedAt, never its addedAt). how far the
                                 # scan looks is left as it was
                                 consecutive_complete_albums = 0
-                                logger.debug(f"Album '{album_title}' is named differently here - nothing to read again")
+                                logger.debug(f"Album '{album_title}' is named differently here or a second copy - nothing to read again")
                             else:
                                 consecutive_complete_albums += 1
                                 logger.debug(f"Album '{album_title}' is fully up-to-date (consecutive complete: {consecutive_complete_albums})")
@@ -1893,6 +1903,26 @@ class DatabaseUpdateWorker:
             except Exception as e:
                 logger.debug(f"Error comparing names for track: {e}")
         return False
+
+    def _are_second_copies(self, track_ids) -> bool:
+        """Whether each of these ids, linked to no song, is one a song had
+        before, and the id it is linked by now is still on the server. If that
+        one is gone, or the server can't say, the song counts as new: reading
+        its artist moves the link to the copy that is left."""
+        known_ids = getattr(self.media_client, '_known_ids', None)
+        if not track_ids or not callable(known_ids):
+            return False
+        try:
+            if self._other_track_ids is None:
+                self._other_track_ids = self.database.get_other_track_ids(self.server_type)
+            linked = {self._other_track_ids.get(i) for i in track_ids}
+            if None in linked:
+                return False
+            there = known_ids(linked)
+            return there is not None and linked <= there
+        except Exception as e:
+            logger.debug(f"Could not check for second copies: {e}")
+            return False
 
     def _library_artist_id(self, artist_id):
         # Library v2 stores the server's native id: an own library's rows are
