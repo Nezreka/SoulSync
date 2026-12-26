@@ -252,24 +252,30 @@ def _persist_present_observation(
     try:
         row = conn.execute(
             "SELECT file_state, missing_scan_count, missing_since, verification_status, "
+            "tags_json, missing_tags_json, metadata_gaps_json, "
             f"{', '.join(_QUALITY_COLUMNS)} FROM lib2_track_files WHERE id=?", (int(file_id),)
         ).fetchone()
         if not row:
             return {"updated": False, "recovered": False}
         row = dict(row)
-        warm_finding_links(conn)
         changed = False
         recovered = row["file_state"] in ("missing_suspected", "missing_confirmed")
+        reset_missing = int(row["missing_scan_count"] or 0) != 0 or row["missing_since"] is not None
+        # The tag writer warms finding links before its first write. Only
+        # warm here too if an earlier state change can take the lock.
+        if recovered or reset_missing:
+            warm_finding_links(conn)
         if recovered:
             set_file_state(conn, int(file_id), "active")
             changed = True
-        if int(row["missing_scan_count"] or 0) != 0 or row["missing_since"] is not None:
+        if reset_missing:
             conn.execute(
                 "UPDATE lib2_track_files SET missing_scan_count=0, missing_since=NULL WHERE id=?",
                 (int(file_id),),
             )
             changed = True
-        changed |= persist_tag_cache_changed(conn, int(file_id), file_tags, source=source)[1]
+        stored = None if changed else (row["tags_json"], row["missing_tags_json"], row["metadata_gaps_json"])
+        changed |= persist_tag_cache_changed(conn, int(file_id), file_tags, source=source, stored=stored)[1]
         changed |= _persist_verification_observation(conn, int(file_id), file_tags,
                                                      row["verification_status"])
         if quality is not None:

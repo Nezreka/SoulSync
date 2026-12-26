@@ -161,3 +161,22 @@ def test_open_pages_hear_only_about_files_that_changed(scan_env, monkeypatch):
     scan_env.tags["title"] = "Changed"
     _rescan(scan_env)
     assert told == [[scan_env.file_id]]
+
+
+def test_scan_reuses_the_tag_columns_and_skips_empty_isrc_lookup(scan_env, monkeypatch):
+    _rescan(scan_env)
+    _rescan(scan_env)
+    queries = []
+    connect = scan_env.db._get_connection
+
+    def traced():
+        conn = connect()
+        conn.set_trace_callback(lambda sql: queries.append(" ".join(sql.lower().split())))
+        return conn
+
+    monkeypatch.setattr(scan_env.db, "_get_connection", traced)
+    assert _rescan(scan_env)["updated"] == 0
+    assert not any(q.startswith("select tags_json, missing_tags_json, metadata_gaps_json from lib2_track_files")
+                   for q in queries)
+    assert not any(q.startswith("select track_id from lib2_track_files where id=") and "is_primary=1" in q
+                   for q in queries)

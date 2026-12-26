@@ -97,15 +97,17 @@ def _same_list(stored_json: Any, value: Any) -> bool:
 
 
 def persist_tag_cache_changed(conn, file_id: int, file_tags: Dict[str, Any], config_manager=None, *,
-                              source='scan'):
+                              source='scan', stored=None):
     """``persist_tag_cache``, returning ``(read ok, anything written)``.
 
     reads come first and a row is only written when it changes: a rescan of a
     file nobody touched takes no write lock (an UPDATE that changes nothing
     still takes it, and holds it to the commit)."""
-    stored = conn.execute(
-        "SELECT tags_json, missing_tags_json, metadata_gaps_json FROM lib2_track_files WHERE id=?",
-        (int(file_id),)).fetchone()
+    # A rescan already has these three columns from this same connection.
+    if stored is None:
+        stored = conn.execute(
+            "SELECT tags_json, missing_tags_json, metadata_gaps_json FROM lib2_track_files WHERE id=?",
+            (int(file_id),)).fetchone()
     if file_tags.get("error"):
         if stored is not None and (stored[0], stored[1], stored[2]) == ("{}", "null", "null"):
             return False, False
@@ -244,6 +246,8 @@ def file_isrc(conn, track_id: int) -> Optional[str]:
 
 def adopt_file_isrc(conn, file_id: int, value: Any) -> bool:
     """adopt_track_isrc, for the track whose primary file this is"""
+    if not value:
+        return False
     row = conn.execute(
         "SELECT track_id FROM lib2_track_files WHERE id=? AND is_primary=1",
         (int(file_id),),

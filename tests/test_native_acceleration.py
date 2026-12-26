@@ -118,3 +118,88 @@ def test_background_wav_keeps_excerpt_offsets(tmp_path, monkeypatch):
         last = None if length is None else first + int(length * 22050)
         expected = data[first:last].mean(axis=1)
         np.testing.assert_array_equal(_read_wav(path, 22050, start, length), expected)
+
+
+needs_new_wheel = pytest.mark.skipif(
+    not hasattr(acc.native, "key_scores"), reason="needs the 0.2 native wheel")
+
+
+def test_normalize_many_keeps_mixed_names_and_search_punctuation(monkeypatch):
+    from core.matching_engine import MusicMatchingEngine
+
+    engine = MusicMatchingEngine()
+    names = ["One & Two", "Pt. 2", "Three_Four", "A$AP"] * 65 + ["歌曲", "M@GICAL", "", None]
+    for punctuation in ["", "@*"]:
+        engine._keep_in_words = punctuation
+        with monkeypatch.context() as plain:
+            plain.setattr(acc, "native", None)
+            expected = list(map(engine.normalize_string, names))
+        assert engine.normalize_many(names) == expected
+        assert engine.normalize_many(iter(names)) == expected
+
+
+@needs_new_wheel
+def test_key_profiles_match_numpy_and_defer_ambiguous_results(monkeypatch):
+    from core.analysis import features as f
+    from core.sample import key
+
+    rng = np.random.default_rng(55)
+    examples = [np.roll(profile, i) for profile in (f._KK_MAJ, f._KK_MIN) for i in range(12)]
+    examples.extend(rng.random((48, 12)).astype(np.float32))
+    examples.extend([np.full(12, 0.5), np.ones(12) + 1e-12 * rng.random(12)])
+    for c in examples:
+        with monkeypatch.context() as plain, np.errstate(invalid="ignore"):
+            plain.setattr(acc, "native", None)
+            expected = f.key_of(c), key.key_from_chroma(c)
+        with np.errstate(invalid="ignore"):
+            assert (f.key_of(c), key.key_from_chroma(c)) == expected
+    assert acc.native.key_scores([1.0] * 12, [key.MAJOR_PROFILE, key.MINOR_PROFILE]) is None
+    assert acc.native.key_scores(key.MINOR_PROFILE, [key.MAJOR_PROFILE, key.MINOR_PROFILE])[0] == 1
+
+
+@needs_new_wheel
+def test_tempo_lag_matches_numpy_including_prior_and_limits():
+    rng = np.random.default_rng(291)
+    for fps in [86.1328125, 172.265625, 375.0]:
+        lags = np.arange(1, int(fps * 1.5) + 2)
+        bpms = fps * 60 / lags
+        valid = (bpms >= 50) & (bpms <= 220)
+        for _ in range(50):
+            ac = rng.random(len(lags) + 1)
+            scores = ac[1:] * np.exp(-0.5 * np.log2(bpms / 120.0) ** 2)
+            assert acc.native.tempo_lag(ac.tolist(), fps) == 1 + np.argmax(np.where(valid, scores, -np.inf))
+    assert acc.native.tempo_lag([0.0] * 100, 100.0) is None
+    assert acc.native.tempo_lag([1.0, np.nan], 100.0) is None
+
+
+@needs_new_wheel
+def test_native_poll_snapshots_match_python_in_every_slice(tmp_path, monkeypatch):
+    from core.library.folder_watch import DirectoryPoller
+
+    excluded = tmp_path / "Excluded"
+    for directory in [tmp_path, tmp_path / "écho 月", tmp_path / ".hidden", excluded,
+                      tmp_path / "other.soulsync-moving"]:
+        directory.mkdir(exist_ok=True)
+        for name in ("02.FLAC", "aa.ogg", "Ab.ogg", "x.mp3.part", ".track.wav", "~$copy.flac", "μ.m4a"):
+            (directory / name).write_bytes(name.encode())
+    poller = DirectoryPoller(str(tmp_path), slices=3, excluded=(str(excluded),))
+    for i in range(3):
+        poller.rounds = i
+        with monkeypatch.context() as plain:
+            plain.setattr(acc, "native", None)
+            expected = poller._walk()
+        assert poller._walk() == expected
+        assert len(expected) == 2
+    assert acc.native.poll_directory(str(tmp_path / "absent"), [".flac"], True) is None
+    assert acc.native.poll_directory(str(tmp_path), [".flac"], True)[1] == "02.FLAC"
+
+
+@needs_new_wheel
+def test_native_poll_discards_partial_observation_on_symlink(tmp_path):
+    target = tmp_path / "track.flac"
+    target.write_bytes(b"sound")
+    try:
+        (tmp_path / "link.flac").symlink_to(target)
+    except OSError:
+        pytest.skip("symlink creation unavailable")
+    assert acc.native.poll_directory(str(tmp_path), [".flac"], True) is None

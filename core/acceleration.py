@@ -25,6 +25,26 @@ def _load():
 native = _load()
 
 
+def key_scores(chroma, profiles, *, studio=False):
+    """Return the key index and rounded confidence, or defer close decisions.
+
+    The 0.1 wheel still works with this server. A missing new function leaves
+    that operation in Python, as does a rounding boundary or a near tie.
+    """
+    score = getattr(native, "key_scores", None)
+    if score is None or chroma.shape != (12,):
+        return None
+    result = score(chroma.tolist(), profiles)
+    if result is None:
+        return None
+    index, best, second = result
+    confidence = best if studio else (best - second) * 5 + max(0.0, best) * 0.5
+    confidence = max(0.0, min(1.0, confidence))
+    if abs(confidence * 1000 % 1 - 0.5) < 1e-5:
+        return None
+    return index, round(confidence, 3)
+
+
 def ratio(a: str, b: str) -> float:
     """Respect difflib's ordering, including ties and its long-string heuristic."""
     if native is not None and type(a) is str and type(b) is str and max(len(a), len(b)) < 200:

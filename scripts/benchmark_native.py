@@ -14,7 +14,9 @@ import numpy as np
 import soundfile as sf
 
 from core import acceleration as acc
+from core.analysis.features import key_of
 from core.analysis.without_compiler import _peak_pick
+from core.library.folder_watch import DirectoryPoller
 from core.matching_engine import MusicMatchingEngine
 from core.sample.analyze import compute_peaks
 
@@ -46,6 +48,9 @@ def main():
     pairs = [(s, s[:9] + rng.choice(titles)[9:]) for s in titles]
     engine = MusicMatchingEngine()
     compare("normalize", lambda: [engine.normalize_string(s) for s in titles])
+    compare("batch normalize", lambda: engine.normalize_many(titles))
+    profiles = np.random.default_rng(922).random((48, 12))
+    compare("key profiles", lambda: [key_of(c) for c in profiles])
     scores = compare("title ratios", lambda: [acc.ratio(a, b) for a, b in pairs])
     compare("artist block", lambda: list(acc.similar_names(titles[0], titles, 0, 0.8)))
     x = np.random.default_rng(620).normal(size=10000).astype(np.float32)
@@ -57,6 +62,15 @@ def main():
 
     compare("onset selection", picks)
     with TemporaryDirectory() as folder:
+        library = Path(folder) / "library"
+        library.mkdir()
+        for i in range(16):
+            album = library / str(i)
+            album.mkdir()
+            for j in range(32):
+                (album / f"song-{j}.flac").touch()
+        poller = DirectoryPoller(str(library), slices=1)
+        compare("poll 512 files", poller._walk)
         stereo = np.random.default_rng(897).uniform(-0.6, 0.6, (44100, 2))
         for ext in ("wav", "flac"):
             path = str(Path(folder) / f"sample.{ext}")

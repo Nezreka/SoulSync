@@ -1168,7 +1168,7 @@ gunicorn -c gunicorn.conf.py wsgi:application
 
 #### Optional native acceleration
 
-Docker includes a Rust extension for matching, waveform peaks and onset detection. Python installs can [use a prebuilt wheel or build locally](native/README.md). The extension is optional. Set `SOULSYNC_NATIVE=0` and restart to use the Python implementations.
+Docker includes a Rust extension for matching, folder polling, waveform peaks, onset detection and tempo and key scoring. Python installs can [use a prebuilt wheel or build locally](native/README.md). The extension is optional. Set `SOULSYNC_NATIVE=0` and restart to use the Python implementations.
 
 #### Where your data lives
 

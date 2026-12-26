@@ -73,8 +73,13 @@ print(json.dumps({"replies": [json.loads(x) for x in replies.getvalue().splitlin
 """
 
 
-def test_a_song_gets_the_same_answers_without_the_compiler(songs):
+def test_a_song_gets_the_same_answers_without_the_compiler(songs, monkeypatch):
+    from core import acceleration
+
+    # Exercise the installed wheel in the worker, but always compare the
+    # complete returned fingerprint, tempo and key against plain Python.
     said = json.loads(_run(CHILD, *songs))
+    monkeypatch.setattr(acceleration, "native", None)
     assert said["loaded"] == [], "the analysis process holds what it doesn't need"
     assert said["given"] == len(songs), "what a song took stays until the next one"
     for path, reply in zip(songs, said["replies"], strict=True):

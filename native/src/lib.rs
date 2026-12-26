@@ -1,10 +1,12 @@
-//! Optional accelerators. No file I/O or thread pools. Python owns scheduling.
+//! Optional accelerators. No thread pools. Python owns scheduling.
 #![forbid(unsafe_code)]
 
 use pyo3::prelude::*;
 
 mod audio;
+mod detection;
 mod matching;
+mod poll;
 
 #[pymodule]
 fn soulsync_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -14,5 +16,9 @@ fn soulsync_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(matching::ratios, m)?)?;
     m.add_function(wrap_pyfunction!(audio::peak_pick, m)?)?;
     m.add_function(wrap_pyfunction!(audio::stereo_peaks, m)?)?;
+    m.add_function(wrap_pyfunction!(matching::normalize_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(detection::tempo_lag, m)?)?;
+    m.add_function(wrap_pyfunction!(detection::key_scores, m)?)?;
+    m.add_function(wrap_pyfunction!(poll::poll_directory, m)?)?;
     Ok(())
 }

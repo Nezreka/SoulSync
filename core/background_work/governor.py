@@ -467,6 +467,12 @@ _governor: Optional[Governor] = None
 _glock = threading.Lock()
 
 
+def current_governor() -> Optional[Governor]:
+    """The running governor, without starting a sampler for a directory check."""
+    with _glock:
+        return _governor
+
+
 def get_governor() -> Governor:
     global _governor
     with _glock:
