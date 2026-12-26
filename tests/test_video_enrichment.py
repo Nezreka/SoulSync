@@ -933,15 +933,15 @@ def test_tmdb_show_returns_season_posters(monkeypatch):
         def raise_for_status(self): pass
         def json(self): return self._b
     detail = {"overview": "O", "external_ids": {}, "seasons": [
-        {"season_number": 1, "poster_path": "/a.jpg"},
+        {"season_number": 1, "poster_path": "/a.jpg", "episode_count": 8},
         {"season_number": 2, "poster_path": None}]}
     monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(get=lambda u, **k: _Resp(detail)))
     m = TMDBClient("KEY").match("show", "Show", 2020, known_id=1396)["metadata"]
     # The FULL season list now comes back (poster None where TMDB has none) so the
     # episode cascade can represent missing seasons too.
     assert m["seasons"] == [
-        {"season_number": 1, "poster_url": "https://image.tmdb.org/t/p/original/a.jpg"},
-        {"season_number": 2, "poster_url": None}]
+        {"season_number": 1, "poster_url": "https://image.tmdb.org/t/p/original/a.jpg", "episode_count": 8},
+        {"season_number": 2, "poster_url": None, "episode_count": None}]
 
 
 def test_tmdb_client_raises_on_rate_limit(monkeypatch):
