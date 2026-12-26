@@ -3,16 +3,20 @@
 Run from the checkout with python -m scripts.benchmark_native.
 RapidFuzz is optional and only used to compare scores.
 """
+from pathlib import Path
 from random import Random
+from tempfile import TemporaryDirectory
 from statistics import median
 from time import perf_counter
 from unittest.mock import patch
 
 import numpy as np
+import soundfile as sf
 
 from core import acceleration as acc
 from core.analysis.without_compiler import _peak_pick
 from core.matching_engine import MusicMatchingEngine
+from core.sample.analyze import compute_peaks
 
 
 def timed(fn):
@@ -52,6 +56,14 @@ def main():
         return out.tobytes()
 
     compare("onset selection", picks)
+    with TemporaryDirectory() as folder:
+        stereo = np.random.default_rng(897).uniform(-0.6, 0.6, (44100, 2))
+        for ext in ("wav", "flac"):
+            path = str(Path(folder) / f"sample.{ext}")
+            with sf.SoundFile(path, "w", 44100, 2, subtype="PCM_16") as stream:
+                for _ in range(60):
+                    stream.write(stereo)
+            compare(f"stereo {ext}", lambda path=path: compute_peaks(path, 1500))
     try:
         from rapidfuzz.fuzz import ratio
     except ImportError:

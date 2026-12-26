@@ -131,17 +131,22 @@ def _read_wav(path: str, sr: int, start: float, length: Optional[float]) -> Opti
     """a plain wav needs no ffmpeg"""
     try:
         import soundfile as sf
-        info = sf.info(path)
-        first = int(start * info.samplerate)
-        frames = -1 if length is None else int(length * info.samplerate)
-        y, native = sf.read(path, start=first, frames=frames, dtype="float32", always_2d=True)
+        from core.sample.analyze import read_mono_frames
+        with sf.SoundFile(path) as audio:
+            native = audio.samplerate
+            first = min(len(audio), int(start * native))
+            if first:
+                audio.seek(first)
+            frames = len(audio) - first
+            if length is not None:
+                frames = min(frames, int(length * native))
+            y = read_mono_frames(audio, frames)
     except Exception:  # noqa: BLE001 - not one soundfile reads: ffmpeg's turn
         return None
-    y = y.mean(axis=1)
     if native != sr:
         import librosa
         y = librosa.resample(y, orig_sr=native, target_sr=sr)
-    return y.astype(np.float32)
+    return y.astype(np.float32, copy=False)
 
 
 def _governed(cmd: Sequence[str], timeout: float):

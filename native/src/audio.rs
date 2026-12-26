@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-/// librosa peak selection in the background analysis worker. Preserve the
+/// Librosa peak selection in the background analysis worker. Preserve the
 /// order and precision of the cumulative sum, including the f32 threshold
 /// comparison used by NumPy with weak scalar promotion.
 #[pyfunction]
@@ -66,4 +66,38 @@ pub fn peak_pick<'py>(
         Some(mask)
     })?;
     Some(PyBytes::new(py, &mask))
+}
+
+/// Reduce a bounded interleaved PCM16 block to bucket extrema. Summing
+/// two signed samples into i32 is exact, as is scaling by 2^-16 in f32.
+#[pyfunction]
+pub fn stereo_peaks(
+    py: Python<'_>,
+    pcm: &[u8],
+    first: usize,
+    width: usize,
+) -> Option<(Vec<f32>, Vec<f32>)> {
+    if width == 0 || first == 0 || first > width || !pcm.len().is_multiple_of(4) {
+        return None;
+    }
+    py.detach(|| {
+        let (mut lo, mut hi) = (Vec::new(), Vec::new());
+        let mut block = pcm;
+        let mut bucket = first;
+        while !block.is_empty() {
+            let (head, tail) = block.split_at(bucket.min(block.len() / 4) * 4);
+            let (mut least, mut greatest) = (i32::MAX, i32::MIN);
+            for frame in head.chunks_exact(4) {
+                let value = i16::from_ne_bytes([frame[0], frame[1]]) as i32
+                    + i16::from_ne_bytes([frame[2], frame[3]]) as i32;
+                least = least.min(value);
+                greatest = greatest.max(value);
+            }
+            lo.push(least as f32 / 65536.0);
+            hi.push(greatest as f32 / 65536.0);
+            bucket = width;
+            block = tail;
+        }
+        Some((lo, hi))
+    })
 }

@@ -2,12 +2,13 @@
 name = "soulsync-native"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.87"
 publish = false
 license = "MIT"
 
 [lib]
 name = "soulsync_native"
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 
 [dependencies]
 pyo3 = { version = "0.27.2", features = ["abi3-py311", "generate-import-lib"] }

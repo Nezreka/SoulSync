@@ -13,5 +13,6 @@ fn soulsync_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(matching::ratio, m)?)?;
     m.add_function(wrap_pyfunction!(matching::ratios, m)?)?;
     m.add_function(wrap_pyfunction!(audio::peak_pick, m)?)?;
+    m.add_function(wrap_pyfunction!(audio::stereo_peaks, m)?)?;
     Ok(())
 }

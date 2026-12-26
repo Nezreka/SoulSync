@@ -5,6 +5,9 @@ import os
 from difflib import SequenceMatcher
 
 
+_KERNELS = ("normalize_ascii", "ratio", "ratios", "peak_pick", "stereo_peaks")
+
+
 def _load():
     if os.environ.get("SOULSYNC_NATIVE", "").strip().lower() in {"0", "false", "off"}:
         return None
@@ -12,9 +15,11 @@ def _load():
         import soulsync_native
     except (ImportError, OSError):
         return None
-    if getattr(soulsync_native, "API_VERSION", None) == 1:
-        return soulsync_native
-    return None
+    if getattr(soulsync_native, "API_VERSION", None) != 1:
+        return None
+    if not all(callable(getattr(soulsync_native, name, None)) for name in _KERNELS):
+        return None
+    return soulsync_native
 
 
 native = _load()
@@ -41,7 +46,7 @@ def similar_names(query: str, names: list[str], start: int, threshold: float):
             try:
                 scores = native.ratios(query, batch)
             except UnicodeEncodeError:
-                pass
+                scores = None
         for i, name in enumerate(batch):
             score = scores[i] if scores is not None else None
             if (score if score is not None else ratio(query, name)) >= threshold:

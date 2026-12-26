@@ -2,9 +2,9 @@ from typing import List, Optional, Dict, Any, Tuple
 import re
 import unicodedata
 from dataclasses import dataclass
-from core import acceleration
 from functools import lru_cache
 from unidecode import unidecode
+from core import acceleration
 from utils.logging_config import get_logger
 from core.settings import config_manager
 

@@ -15,12 +15,15 @@ needs_wheel = pytest.mark.skipif(acc.native is None, reason="optional native whe
 
 
 def test_disable_and_version_guard(monkeypatch):
-    monkeypatch.setitem(sys.modules, "soulsync_native", SimpleNamespace(API_VERSION=1))
+    wheel = SimpleNamespace(API_VERSION=1, **dict.fromkeys(acc._KERNELS, str))
+    monkeypatch.setitem(sys.modules, "soulsync_native", wheel)
     monkeypatch.setenv("SOULSYNC_NATIVE", "off")
     assert acc._load() is None
     monkeypatch.setenv("SOULSYNC_NATIVE", "1")
-    assert acc._load() is not None
-    monkeypatch.setitem(sys.modules, "soulsync_native", SimpleNamespace(API_VERSION=0))
+    assert acc._load() is wheel
+    wheel.API_VERSION = 0
+    assert acc._load() is None
+    monkeypatch.setitem(sys.modules, "soulsync_native", SimpleNamespace(API_VERSION=1))
     assert acc._load() is None
     monkeypatch.setitem(sys.modules, "soulsync_native", None)
     assert acc._load() is None
@@ -32,7 +35,7 @@ def test_long_repetitions_and_surrogate_paths():
 
 
 def test_artist_batches_keep_order_and_thresholds():
-    choices = ["abc", "abd", "x", "abcd", "é", "a\udcff"] * 65
+    choices = ["abc", "abd", "x", "abcd", "é"] * 78 + ["a\udcff"]
     for threshold in [0, 0.5, 2/3, 1]:
         expected = [b for b in choices[5:] if SequenceMatcher(None, "abc", b).ratio() >= threshold]
         assert list(acc.similar_names("abc", choices, 5, threshold)) == expected
@@ -54,7 +57,7 @@ def test_normalization_preserves_search_and_unicode_rules(monkeypatch):
 
     engine = MusicMatchingEngine()
     rng = random.Random(813)
-    examples = ["A$AP", "Pt. 2", "Vol. IV", "KoЯn", "千葉", "AC/DC", "M@GICAL", "A*wy", "x\udcff"]
+    examples = ["A$AP", "Pt. 2", "Vol. IV", "KoЯn", "千葉", "AC/DC", "M@GICAL", "A*wy"]
     examples += ["a" + chr(i) + "B" for i in range(128)]
     examples += ["".join(chr(rng.randrange(128)) for _ in range(40)) for _ in range(500)]
     for kept in ["", "@*"]:
@@ -79,3 +82,39 @@ def test_native_onsets_match_python_including_skipped_output(monkeypatch, dtype)
                 kernels._peak_pick(x, *args, a)
             kernels._peak_pick(x, *args, b)
             np.testing.assert_array_equal(a, b)
+
+
+@needs_wheel
+@pytest.mark.parametrize("ext", ["flac", "wav"])
+@pytest.mark.parametrize("frames", [1024, 1033, 65537])
+def test_stereo_pcm16_partial_buckets(tmp_path, monkeypatch, ext, frames):
+    import soundfile as sf
+    from core.sample import analyze
+
+    path = str(tmp_path / ("blocks." + ext))
+    y = np.random.default_rng(23).integers(-32768, 32768, (frames, 2), dtype=np.int16)
+    y[:512] = 32767
+    y[-100:] = -32768
+    sf.write(path, y, 44100, subtype="PCM_16")
+    monkeypatch.setattr(analyze, "_BLOCK_FRAMES", 251)
+    with monkeypatch.context() as plain:
+        plain.setattr(acc, "native", None)
+        expected = analyze.compute_peaks(path, 16)
+    monkeypatch.setattr(analyze, "_mono_blocks", lambda *a: pytest.fail("native path bypassed"))
+    assert analyze.compute_peaks(path, 16) == expected
+
+
+def test_background_wav_keeps_excerpt_offsets(tmp_path, monkeypatch):
+    import soundfile as sf
+    from core.analysis.features import _read_wav
+    from core.sample import analyze
+
+    path = str(tmp_path / "selection.wav")
+    data = np.random.default_rng(625).normal(size=(90000, 2)).astype(np.float32)
+    sf.write(path, data, 22050, subtype="FLOAT")
+    monkeypatch.setattr(analyze, "_BLOCK_FRAMES", 1000)
+    for start, length in [(0, None), (0.5, 2.5), (3, 10), (8, 2)]:
+        first = int(start * 22050)
+        last = None if length is None else first + int(length * 22050)
+        expected = data[first:last].mean(axis=1)
+        np.testing.assert_array_equal(_read_wav(path, 22050, start, length), expected)

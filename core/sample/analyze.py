@@ -15,6 +15,7 @@ import shutil
 import subprocess
 from typing import Any, Dict, List, Tuple
 
+from core import acceleration
 from utils.logging_config import get_logger
 
 logger = get_logger("sample.analyze")
@@ -36,7 +37,7 @@ SURE_TEMPO = 0.5
 # (99.4 vs 99.4 on the real 100-BPM spike fixture; <=1.6% on synthetic).
 _ANALYSIS_SR = 22050
 
-# soundfile cannot decode these — go straight to ffmpeg for them.
+# Keep the existing FFmpeg mix and rate for these formats.
 _LOSSY_EXTS = {".mp3", ".m4a", ".aac", ".opus", ".ogg", ".wma"}
 
 # Tuned on the Phase-1 spike fixture (12s @100 BPM, 40 ground-truth onsets):
@@ -124,13 +125,18 @@ def _read_audio(file_path: str, read):
         return read(audio)
 
 
-def _mono_blocks(audio):
-    """Downmix a block at a time so the multichannel track never has to fit."""
-    for start in range(0, len(audio), _BLOCK_FRAMES):
-        count = min(_BLOCK_FRAMES, len(audio) - start)
-        block = audio.read(count, dtype="float32", always_2d=True)
+def _blocks(audio, frames, dtype):
+    for start in range(0, frames, _BLOCK_FRAMES):
+        count = min(_BLOCK_FRAMES, frames - start)
+        block = audio.read(count, dtype=dtype, always_2d=True)
         if len(block) != count:
             raise RuntimeError("short audio read")
+        yield start, block
+
+
+def _mono_blocks(audio, frames):
+    """Downmix a block at a time so the multichannel track never has to fit."""
+    for start, block in _blocks(audio, frames, "float32"):
         if audio.channels == 1:
             mono = block[:, 0]
         elif audio.channels == 2:
@@ -141,17 +147,19 @@ def _mono_blocks(audio):
         yield start, mono
 
 
-def decode_mono(file_path: str) -> Tuple[Any, int]:
-    """Decode an audio file to mono float32 for analysis."""
+def read_mono_frames(audio, frames: int):
+    """Read from the current position of an open SoundFile."""
     import numpy as np
 
-    def read(audio):
-        mono = np.empty(len(audio), dtype=np.float32)
-        for start, block in _mono_blocks(audio):
-            mono[start:start + len(block)] = block
-        return mono, audio.samplerate
+    mono = np.empty(frames, dtype=np.float32)
+    for start, block in _mono_blocks(audio, frames):
+        mono[start:start + len(block)] = block
+    return mono
 
-    return _read_audio(file_path, read)
+
+def decode_mono(file_path: str) -> Tuple[Any, int]:
+    """Decode an audio file to mono float32 for analysis."""
+    return _read_audio(file_path, lambda audio: (read_mono_frames(audio, len(audio)), audio.samplerate))
 
 
 def _tempo_of(y: Any, sr: int, beats: float) -> Tuple[float, bool]:
@@ -244,6 +252,26 @@ def warm_dsp() -> None:
         logger.debug("DSP warmup skipped", exc_info=True)
 
 
+def _peak_blocks(audio, width):
+    """Extrema per block, including the pieces of buckets split across reads."""
+    import numpy as np
+
+    # Conversion to int16 is lossless only for PCM16. For short buckets,
+    # converting many tiny results back to arrays costs more than it saves.
+    if (acceleration.native is not None and width >= 64 and audio.channels == 2
+            and audio.format in ("WAV", "FLAC") and audio.subtype == "PCM_16"):
+        for start, block in _blocks(audio, len(audio), "int16"):
+            first, offset = divmod(start, width)
+            low, high = acceleration.native.stereo_peaks(block.tobytes(), width - offset, width)
+            yield first, low, high
+        return
+
+    for start, block in _mono_blocks(audio, len(audio)):
+        first, offset = divmod(start, width)
+        cuts = np.r_[0, np.arange(width - offset, len(block), width)]
+        yield first, np.minimum.reduceat(block, cuts), np.maximum.reduceat(block, cuts)
+
+
 def compute_peaks(file_path: str, buckets: int = 1500) -> Dict[str, Any]:
     """Min/max waveform peaks for the editor canvas.
 
@@ -271,15 +299,10 @@ def compute_peaks(file_path: str, buckets: int = 1500) -> Dict[str, Any]:
         # Zero padding contributes to the final partial bucket and
         # every empty one, but must never flatten a wholly positive bucket.
         lo[frames // per_bucket:] = hi[frames // per_bucket:] = 0
-        for start, block in _mono_blocks(audio):
-            # Reduce at the global bucket boundaries. A bucket spanning two
-            # or more reads keeps the extremes from all of them.
-            first = start // per_bucket
-            boundary = (first + 1) * per_bucket - start
-            cuts = np.r_[0, np.arange(boundary, len(block), per_bucket)]
-            span = slice(first, first + len(cuts))
-            lo[span] = np.minimum(lo[span], np.minimum.reduceat(block, cuts))
-            hi[span] = np.maximum(hi[span], np.maximum.reduceat(block, cuts))
+        for first, low, high in _peak_blocks(audio, per_bucket):
+            span = slice(first, first + len(low))
+            lo[span] = np.minimum(lo[span], low)
+            hi[span] = np.maximum(hi[span], high)
 
         return {"buckets": buckets, "duration_s": round(frames / sr, 3),
                 "bucket_s": per_bucket / sr,
