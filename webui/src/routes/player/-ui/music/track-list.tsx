@@ -136,6 +136,8 @@ const Row = memo(function Row({
   const playable = plays(row);
   const requestable = !playable && !!(row.onRequest || row.onMissingAction);
   const interactive = playable || requestable;
+  // its page offers to get it, whether it plays meanwhile or not
+  const asks = !!row.onMissingAction && (!playable || !!row.missing);
   const activate = () => {
     if (playable) act.play(index);
     else if (row.onMissingAction) row.onMissingAction();
@@ -254,9 +256,9 @@ const Row = memo(function Row({
             ) : null}
             {!playable ? <span className={s.missingTag}>Missing</span> : null}
           </span>
-          {row.artist ? (
+          {row.artist || row.missing ? (
             <span className={s.trackSub}>
-              {row.artistHref ? (
+              {row.artist && row.artistHref ? (
                 <PlayerLink href={row.artistHref} onClick={(e) => e.stopPropagation()} data-nav>
                   {row.artist}
                 </PlayerLink>
@@ -264,7 +266,10 @@ const Row = memo(function Row({
                 row.artist
               )}
               {!playable || row.missing ? (
-                <span className={s.trackWhy}> · {row.why ?? 'Not in your library'}</span>
+                <span className={s.trackWhy}>
+                  {row.artist ? ' · ' : ''}
+                  {row.why ?? 'Not in your library'}
+                </span>
               ) : null}
             </span>
           ) : null}
@@ -281,10 +286,7 @@ const Row = memo(function Row({
           </span>
         ) : null}
       </div>
-      <span
-        className={s.trackActions}
-        style={liked || (!playable && row.onMissingAction) ? { opacity: 1 } : undefined}
-      >
+      <span className={s.trackActions} style={liked || asks ? { opacity: 1 } : undefined}>
         {playable && row.song ? (
           <button
             type="button"
@@ -305,7 +307,7 @@ const Row = memo(function Row({
         {playable || removable ? (
           <MoreButton label={row.title} target={() => act.target(row, index)} />
         ) : null}
-        {!playable && row.onMissingAction ? (
+        {asks ? (
           <button
             type="button"
             className={s.trackBtn}

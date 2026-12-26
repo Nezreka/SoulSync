@@ -137,7 +137,7 @@ export function PlaybackSection() {
       </Row>
       <Row
         label="Play songs you don't have"
-        help="Songs in a playlist or mix that aren't in your library are found online and played. Some are only a 30 second clip."
+        help="Songs of an album, playlist or mix that aren't in your library are found online and played, and an artist's page lists the releases you don't have. Some songs are only a 30 second clip."
       >
         <Switch
           label="Play songs you don't have"

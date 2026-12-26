@@ -3,6 +3,9 @@
 // ───────────────────────────────────────────────────────────────────
 // Content lives in webui/static/docs-content/*.js, each calling
 //   registerDocsSection({ id, title, icon, pages: [{ id, title, lede, body }] })
+// index.html lists those files (#docs-content-files) and loadContent() gets
+// them when somebody opens a guide or searches: they were 384 KB of every
+// page's first load.
 // Body is Markdown (subset). This file renders nav, article, TOC,
 // search palette, prev/next, deep links and scroll-spy.
 //
@@ -10,6 +13,7 @@
 //   - initializeDocsPage()   — called by init.js when #help-page shows
 //   - navigateToDocsSection(id) — global; used by downloads.js "Learn more →"
 //   - window.SoulSyncDocs.sections() — the registry, for the help sheet
+//   - window.SoulSyncDocs.ready() — resolves once the guides are in it
 //   - DOM: #docs-nav, #docs-content, .docs-nav-section[-title|-child|-children]
 //     with data-target / data-parent attrs
 // ═══════════════════════════════════════════════════════════════════
@@ -115,6 +119,38 @@
     // Expose globally for docs-content/*.js
     window.registerDocsSection = registerDocsSection;
 
+    const _loadedFiles = new Set();
+    let _loading = null;
+
+    function _contentFiles() {
+        const list = document.getElementById('docs-content-files');
+        try {
+            return (list ? JSON.parse(list.textContent) : []).filter((src) => !_loadedFiles.has(src));
+        } catch (_e) {
+            return [];
+        }
+    }
+
+    function _loadFile(src) {
+        return new Promise((resolve) => {
+            const script = document.createElement('script');
+            script.src = src;
+            script.async = false;   // the menu follows the order they run in
+            script.onload = () => { _loadedFiles.add(src); resolve(); };
+            script.onerror = () => { script.remove(); resolve(); };
+            document.head.appendChild(script);
+        });
+    }
+
+    /** the guides. never rejects: what did not come is asked for next time */
+    function loadContent() {
+        if (_loading) return _loading;
+        const files = _contentFiles();
+        if (!files.length) return Promise.resolve();
+        _loading = Promise.all(files.map(_loadFile)).then(() => { _loading = null; });
+        return _loading;
+    }
+
     /** a page someone else may read but this viewer may not */
     function _hiddenFromViewer(id) {
         if (findEntry(id)) return false;
@@ -125,6 +161,7 @@
     // the sections this viewer may read, in page order, as copies so a reader
     // can't reorder ours.
     window.SoulSyncDocs = {
+        ready: loadContent,
         sections: function () {
             _applyAudience();
             return _sections.map(function (s) {
@@ -1455,9 +1492,38 @@
     /* ── Public API ───────────────────────────────────────────────── */
     let _docsInitialized = false;
 
+    function _docsNotice(text, retry) {
+        const content = document.getElementById('docs-content');
+        if (!content) return;
+        content.textContent = '';
+        const box = document.createElement('p');
+        box.setAttribute('role', 'status');
+        box.textContent = text;
+        content.appendChild(box);
+        if (!retry) return;
+        const again = document.createElement('button');
+        again.type = 'button';
+        again.className = 'btn btn--secondary';
+        again.textContent = 'Try again';
+        again.addEventListener('click', initializeDocsPage);
+        content.appendChild(again);
+    }
+
     function initializeDocsPage() {
         if (_docsInitialized) return;
-        if (!_sections.length) return; // content scripts not loaded yet
+        if (_contentFiles().length) {
+            _docsNotice('Opening the guides…', false);
+            loadContent().then(() => {
+                if (_sections.length) _showDocsPage();
+                else _docsNotice('The guides did not load.', true);
+            });
+            return;
+        }
+        if (_sections.length) _showDocsPage();
+    }
+
+    function _showDocsPage() {
+        if (_docsInitialized) return;
         _docsInitialized = true;
 
         const nav = document.getElementById('docs-nav');
@@ -1502,11 +1568,11 @@
     window.navigateToDocsSection = function (sectionId) {
         if (!sectionId) return;
         if (typeof navigateToPage === 'function') navigateToPage('help');
-        let tries = 0;
         const attempt = () => {
-            tries++;
-            if (!_sections.length && tries < 20) { setTimeout(attempt, 150); return; }
-            if (!_docsInitialized) initializeDocsPage();
+            if (!_docsInitialized) {
+                if (!_sections.length) return;  // the page says so and offers to try again
+                _showDocsPage();
+            }
             const entry = findEntry(sectionId);
             if (entry) {
                 renderPage(entry.page.id);
@@ -1515,7 +1581,7 @@
                 renderPage(_flatPages[0].page.id);
             }
         };
-        setTimeout(attempt, 60);
+        setTimeout(() => loadContent().then(attempt), 60);
     };
 
     // Legacy alias used in older markup

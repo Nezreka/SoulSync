@@ -8,14 +8,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { RailCard } from '../../-lib/rails';
 
 import { playsMissingSongs } from '../../-lib/missing-songs';
-import { albumItems } from '../../-lib/play-items';
 import { playlistItems } from '../../-lib/playlists';
-import {
-  albumQuery,
-  discoverPlaylistQuery,
-  playerSettingsQuery,
-  playlistQuery,
-} from '../../-player.api';
+import { discoverPlaylistQuery, playerSettingsQuery, playlistQuery } from '../../-player.api';
+import { fetchAlbumQueue } from './album-queue';
 import { usePlayTitle } from './play-title';
 import { playItems } from './use-player';
 
@@ -28,8 +23,7 @@ export function usePlayCard() {
   };
   return async (target: NonNullable<RailCard['play']>) => {
     if (target.kind === 'album') {
-      const album = await queryClient.fetchQuery(albumQuery(target.id));
-      const queue = album ? albumItems(album) : [];
+      const { items: queue } = await fetchAlbumQueue(queryClient, target.id);
       if (queue.length) playItems(queue);
       return queue.length > 0;
     }

@@ -228,6 +228,12 @@ export interface LibRelease {
   track_count?: number;
 }
 
+/** how far the list of an artist's releases that aren't in the library is
+ *  (resolve=1). off: this profile only plays what is */
+export interface ArtistListing {
+  status: 'off' | 'pending' | 'ready';
+}
+
 export interface LibArtistDetail {
   id: number;
   name: string;
@@ -246,6 +252,7 @@ export interface LibArtistDetail {
   eps?: LibRelease[];
   singles?: LibRelease[];
   appears_on?: LibRelease[];
+  listing?: ArtistListing;
 }
 
 export interface LibTrackFile {

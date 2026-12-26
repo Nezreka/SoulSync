@@ -2006,3 +2006,49 @@ def test_unlocked_same_release_can_enrich_track_count(
     ).fetchone()
 
     assert row["expected_track_count"] == 12
+
+
+# -- the player's artist page (#2994): who may fetch a catalogue by looking ----
+
+def _set(conn, sql, *args):
+    conn.execute(sql, args)
+    conn.commit()
+
+
+def test_a_player_may_fetch_a_catalogue_nobody_fetched_and_refresh_an_old_one(
+        legacy_db, imported_conn, fake_discography):
+    aid = _artist_id(imported_conn)
+    _set(imported_conn, "UPDATE lib2_artists SET monitored=0 WHERE id=?", aid)
+    assert D.player_listing_due(legacy_db, aid)
+    D.expand_artist_discography(legacy_db, aid)
+    assert not D.player_listing_due(legacy_db, aid)
+    _set(imported_conn, "UPDATE lib2_artists SET discography_synced_at=datetime('now','-8 days') WHERE id=?", aid)
+    assert D.player_listing_due(legacy_db, aid)
+
+
+@pytest.mark.parametrize("watched_by", ["the library", "a profile's watchlist"])
+def test_a_player_never_files_a_watched_artists_new_release_as_known(
+        legacy_db, imported_conn, fake_discography, watched_by, monkeypatch):
+    """a walk that wishes for nothing would take the release from the watch"""
+    aid = _artist_id(imported_conn)
+    if watched_by == "the library":
+        _set(imported_conn, "UPDATE lib2_artists SET monitored=1 WHERE id=?", aid)
+    else:
+        _set(imported_conn, "UPDATE lib2_artists SET monitored=0 WHERE id=?", aid)
+        monkeypatch.setattr("core.library2.artist_settings.watching_profile_ids", lambda _conn, _id: [2])
+    assert D.player_listing_due(legacy_db, aid), "a first walk files nothing as new"
+    D.expand_artist_discography(legacy_db, aid)
+    _set(imported_conn, "UPDATE lib2_artists SET discography_synced_at=datetime('now','-90 days') WHERE id=?", aid)
+    assert not D.player_listing_due(legacy_db, aid)
+    # releases listed without a stamp count as a walk too
+    _set(imported_conn, "UPDATE lib2_artists SET discography_synced_at=NULL WHERE id=?", aid)
+    assert not D.player_listing_due(legacy_db, aid)
+
+
+def test_one_watched_alias_keeps_a_player_from_walking_the_group(
+        legacy_db, imported_conn, fake_discography):
+    aid = _artist_id(imported_conn)
+    _set(imported_conn, "UPDATE lib2_artists SET monitored=0 WHERE id=?", aid)
+    _set(imported_conn, "INSERT INTO lib2_artists(name, sort_name, monitored, canonical_artist_id, "
+         "discography_synced_at) VALUES('Drizzy','Drizzy',1,?,datetime('now','-90 days'))", aid)
+    assert not D.player_listing_due(legacy_db, aid)

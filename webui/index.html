@@ -3119,7 +3119,7 @@
                             </div>
                             <div class="np-v2-setting-row">
                                 <div class="np-v2-setting-label">Play songs you don't have
-                                    <small>Songs in a playlist or mix that aren't in your library are found online and played.</small>
+                                    <small>Songs of an album, playlist or mix that aren't in your library are found online and played.</small>
                                 </div>
                                 <label class="np-v2-switch"><input type="checkbox" id="np-v2-missing-toggle" checked><span class="np-v2-slider"></span></label>
                             </div>
@@ -3794,25 +3794,28 @@
     </button>
 
     <script src="{{ url_for('static', filename='docs.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/01-getting-started.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/02-guides.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/03-dashboard.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/04-search.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/05-sync.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/06-discover.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/07-artists.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/08-automations.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/09-library.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/10-import-player.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/11-settings.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/12-profiles.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/13-troubleshooting.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/14-video.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/15-sample-studio.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/16-api.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/17-podcasts-audiobooks.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/18-metasync.js', v=static_v) }}"></script>
-    <script src="{{ url_for('static', filename='docs-content/19-games.js', v=static_v) }}"></script>
+    <!-- the guides, 384 KB of them: docs.js gets them when somebody reads one -->
+    <script type="application/json" id="docs-content-files">[
+        "{{ url_for('static', filename='docs-content/01-getting-started.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/02-guides.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/03-dashboard.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/04-search.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/05-sync.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/06-discover.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/07-artists.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/08-automations.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/09-library.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/10-import-player.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/11-settings.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/12-profiles.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/13-troubleshooting.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/14-video.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/15-sample-studio.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/16-api.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/17-podcasts-audiobooks.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/18-metasync.js', v=static_v) }}",
+        "{{ url_for('static', filename='docs-content/19-games.js', v=static_v) }}"
+    ]</script>
     <script src="{{ url_for('static', filename='helper.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='particles.js', v=static_v) }}"></script>
     <script src="{{ url_for('static', filename='worker-orbs.js', v=static_v) }}"></script>

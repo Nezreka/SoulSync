@@ -151,7 +151,7 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
     "keep_music_going": (True, _bool,
                          "music goes on with songs like the last ones when the queue runs out"),
     "play_missing_songs": (True, _bool,
-                           "songs in a playlist or mix that aren't in the library are found online and played"),
+                           "songs of an album, artist, playlist or mix that aren't in the library are found online and played"),
     "still_watching_after": (3, _int(0, 20),
                              "episodes in a row nobody touched before asking (0: never ask)"),
     "skip_intro": ("ask", _skip_mode,

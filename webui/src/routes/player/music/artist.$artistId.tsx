@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
@@ -10,9 +10,9 @@ import type { LibRelease } from '../-player.types';
 
 import { plainText } from '../-lib/format';
 import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
-import { albumName, ownedReleases } from '../-lib/music';
+import { albumName, isHere, pageReleases } from '../-lib/music';
 import { artistItems } from '../-lib/play-items';
-import { artistQuery, artistQueue, topTracksQuery } from '../-player.api';
+import { artistPageQuery, artistQueue, topTracksQuery } from '../-player.api';
 import { TasteIcon } from '../-ui/icons';
 import { Art, CardRail, Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
@@ -20,17 +20,26 @@ import m from '../-ui/music/music.module.css';
 import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
+import { fetchAlbumQueue } from '../-ui/playback/album-queue';
 import { playShuffle } from '../-ui/playback/play-shuffle';
 import { getEngine, playItems } from '../-ui/playback/use-player';
 import { useSections } from '../-ui/sections';
 
-/** everything of theirs on disk, in order or shuffled */
-async function playArtist(artistId: number, shuffle: boolean) {
+/** everything of theirs on disk, in order or shuffled. nothing on disk: their newest
+ *  release that isn't (``listed``) */
+async function playArtist(
+  client: QueryClient,
+  artistId: number,
+  listed: LibRelease | undefined,
+  shuffle: boolean,
+) {
   const { rows, more } = await artistQueue(artistId);
   // more than these: a shuffle plays all of them. a friend's server has no such draw
   if (shuffle && more && !currentPlace() && (await playShuffle({ artist: String(artistId) })))
     return;
   const items = artistItems(rows);
+  if (!items.length && listed)
+    items.push(...(await fetchAlbumQueue(client, Number(listed.id))).items);
   if (!items.length) return;
   playItems(items, shuffle ? Math.floor(Math.random() * items.length) : 0);
   if (shuffle) getEngine().toggleShuffle();
@@ -50,6 +59,7 @@ function releaseCards(releases: LibRelease[]): RailCard[] {
     href: `/player/music/album/${r.id}`,
     play: { kind: 'album' as const, id: Number(r.id) },
     shape: 'square',
+    muted: isHere(r) ? undefined : 'Not in your library',
   }));
 }
 
@@ -118,7 +128,11 @@ type DiscFilter = 'all' | 'albums' | 'eps' | 'singles' | 'appears';
 function ArtistPage() {
   const sections = useSections();
   const id = Number(Route.useParams().artistId);
-  const artist = useQuery({ ...artistQuery(id), enabled: sections.music && Number.isFinite(id) });
+  const queryClient = useQueryClient();
+  const artist = useQuery({
+    ...artistPageQuery(id),
+    enabled: sections.music && Number.isFinite(id),
+  });
   const [discFilter, setDiscFilter] = useState<DiscFilter>('all');
   const [bioOpen, setBioOpen] = useState(false);
 
@@ -128,12 +142,19 @@ function ArtistPage() {
   const a = artist.data;
   if (!a) return <NotFound what="Artist" />;
 
-  const albums = ownedReleases(a.albums);
-  const eps = ownedReleases(a.eps);
-  const singles = ownedReleases(a.singles);
-  const appears = ownedReleases(a.appears_on);
-  const allOwned = [...albums, ...eps, ...singles];
-  const latest = allOwned.slice().sort((x, y) => (y.year ?? 0) - (x.year ?? 0))[0];
+  const albums = pageReleases(a.albums, a.listing);
+  const eps = pageReleases(a.eps, a.listing);
+  const singles = pageReleases(a.singles, a.listing);
+  const appears = pageReleases(a.appears_on, a.listing);
+  const every = [...albums, ...eps, ...singles];
+  const allOwned = every.filter(isHere);
+  const looking = a.listing?.status === 'pending';
+  const newestOf = (list: LibRelease[]) =>
+    list.slice().sort((x, y) => (y.year ?? 0) - (x.year ?? 0))[0] as LibRelease | undefined;
+  const latest = newestOf(allOwned);
+  const newest = newestOf(every);
+  const ownAlbums = albums.filter(isHere).length;
+  const ownShort = [...eps, ...singles].filter(isHere).length;
   const about = plainText(a.about?.bio) || plainText(a.summary);
   const tags = [
     ...(a.about?.tags ?? []),
@@ -141,10 +162,10 @@ function ArtistPage() {
     ...(a.mood ? [a.mood] : []),
   ].filter((t, i, arr) => t && arr.indexOf(t) === i);
   const image = a.image_url ?? a.remote_image_url;
-  const scene = image ?? allOwned.map((r) => r.image_url ?? r.remote_image_url).find(Boolean);
+  const scene = image ?? every.map((r) => r.image_url ?? r.remote_image_url).find(Boolean);
 
   const discAll: { id: DiscFilter; label: string; count: number }[] = [
-    { id: 'all', label: 'All releases', count: allOwned.length + appears.length },
+    { id: 'all', label: 'All releases', count: every.length + appears.length },
     { id: 'albums', label: 'Albums', count: albums.length },
     { id: 'eps', label: 'EPs', count: eps.length },
     { id: 'singles', label: 'Singles', count: singles.length },
@@ -163,15 +184,14 @@ function ArtistPage() {
         title={a.name}
         meta={
           <>
-            {albums.length ? (
+            {ownAlbums ? (
               <span>
-                {albums.length} album{albums.length === 1 ? '' : 's'}
+                {ownAlbums} album{ownAlbums === 1 ? '' : 's'}
               </span>
             ) : null}
-            {eps.length + singles.length ? (
+            {ownShort ? (
               <span>
-                {eps.length + singles.length} single{eps.length + singles.length === 1 ? '' : 's'}{' '}
-                &amp; EPs
+                {ownShort} single{ownShort === 1 ? '' : 's'} &amp; EPs
               </span>
             ) : null}
             <MusicGenreLinks genres={(a.genres ?? []).slice(0, 4)} />
@@ -180,11 +200,11 @@ function ArtistPage() {
         }
         actions={
           <>
-            <PlayButton onPlay={() => void playArtist(a.id, false)} />
+            <PlayButton onPlay={() => void playArtist(queryClient, a.id, newest, false)} />
             <PlayButton
               label="Shuffle"
               primary={false}
-              onPlay={() => void playArtist(a.id, true)}
+              onPlay={() => void playArtist(queryClient, a.id, newest, true)}
             />
             {allOwned.length + appears.length && !sections.visiting ? (
               <RadioButton from={{ kind: 'artist', id: String(a.id) }} title={a.name} />
@@ -274,7 +294,13 @@ function ArtistPage() {
         <CardRail title="Appears on" cards={releaseCards(appears)} />
       ) : null}
 
-      {!albums.length && !eps.length && !singles.length && !appears.length ? (
+      {looking ? (
+        <p className={m.plNote} role="status">
+          Looking up everything {a.name} has released…
+        </p>
+      ) : null}
+
+      {!every.length && !appears.length && !looking ? (
         <div className={s.rail}>
           <Empty title="Nothing by this artist on disk yet">
             Releases show up here once at least one of their tracks is in your library.

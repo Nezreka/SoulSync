@@ -20,6 +20,7 @@ import type { ShareItem } from '../-player.types';
 
 import { resumeFrom } from '../-engine/resume';
 import { listeningRoom } from '../-lib/listening';
+import { usePlaysMissing } from '../-lib/missing-songs';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
 import { radioSetOf } from '../-lib/radio';
@@ -62,6 +63,7 @@ import {
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
 import { openAdventure, startRadio, startSetRadio } from './music/sonic-adventure';
+import { fetchAlbumQueue } from './playback/album-queue';
 import { StartOverIcon } from './playback/icons';
 import { getEngine, playFromStart, playInto, playItems } from './playback/use-player';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
@@ -457,6 +459,7 @@ export function ContextMenuHost() {
   // your own taste: not in a friend's place
   const taste = useLeftOut(target && !currentPlace() ? tasteThing(target) : null);
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
+  const playsMissing = usePlaysMissing();
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
   const saved = useQuery({
@@ -601,9 +604,8 @@ export function ContextMenuHost() {
         }
       }
       if (target.kind === 'album' && Number.isFinite(idNum)) {
-        const album = await qc.fetchQuery(albumQuery(idNum));
+        const { album, items } = await fetchAlbumQueue(qc, idNum);
         if (!album) throw new Error('album not found');
-        const items = albumItems(album);
         if (items.length) {
           playItems(items, shuffle ? Math.floor(Math.random() * items.length) : 0);
           if (shuffle) getEngine().toggleShuffle();
@@ -644,9 +646,8 @@ export function ContextMenuHost() {
     setBusyMsg('Adding to queue…');
     try {
       if (target.kind === 'album' && Number.isFinite(idNum)) {
-        const album = await qc.fetchQuery(albumQuery(idNum));
+        const { album, items } = await fetchAlbumQueue(qc, idNum);
         if (!album) throw new Error('album not found');
-        const items = albumItems(album);
         if (items.length) {
           getEngine().append(items);
           closeContextMenu();
@@ -725,7 +726,10 @@ export function ContextMenuHost() {
 
   const isOwned = target.owned !== false;
   // a song that isn't in the library plays too, when its list says how
-  const plays = isOwned || (target.kind === 'track' && !!target.onPlay);
+  const plays =
+    isOwned ||
+    (target.kind === 'track' && !!target.onPlay) ||
+    (target.kind === 'album' && playsMissing);
   const info = infoFor(target);
   const download = downloadsOff ? null : downloadFor(target);
   const report = target.report ?? null;
@@ -767,7 +771,7 @@ export function ContextMenuHost() {
       keepOpen: true,
     });
   }
-  if (!target.page && isOwned && target.kind === 'album') {
+  if (!target.page && plays && target.kind === 'album') {
     items.push({
       key: 'shuffle',
       label: 'Shuffle album',

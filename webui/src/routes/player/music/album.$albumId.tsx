@@ -9,8 +9,9 @@ import type { LibTrack } from '../-player.types';
 
 import { runtime } from '../-lib/format';
 import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
+import { usePlaysMissing } from '../-lib/missing-songs';
 import { fileQuality, ownedReleases } from '../-lib/music';
-import { albumItems, isLibTrackOwned } from '../-lib/play-items';
+import { albumSongs, isLibTrackOwned } from '../-lib/play-items';
 import { sharePageLink } from '../-lib/share';
 import { SHARE_LINKS_PERMISSION } from '../-lib/share-links';
 import { albumMoreQuery, albumQuery, artistQuery, requestMusicTrack } from '../-player.api';
@@ -93,6 +94,7 @@ function AlbumPage() {
     Record<string, 'sending' | 'wishlist' | 'requested' | 'owned' | 'error'>
   >({});
   const [requestingAll, setRequestingAll] = useState(false);
+  const playsMissing = usePlaysMissing();
 
   if (!sections.music) return <NotPartOfProfile what="Music" single />;
   if (album.isLoading)
@@ -110,7 +112,8 @@ function AlbumPage() {
     ...new Set(owned.map((t) => fileQuality(t.file)).filter((q): q is string => !!q)),
   ];
   const albumArtist = a.primary_artist?.name;
-  const queue = albumItems(a);
+  const songs = albumSongs(a, playsMissing);
+  const queue = songs.map((x) => x.item);
 
   const moreByArtist: RailCard[] = ownedReleases([
     ...(artistDetail.data?.albums ?? []),
@@ -128,8 +131,8 @@ function AlbumPage() {
       shape: 'square',
     }));
 
-  const playTrack = (trackId: number | null) => {
-    const at = queue.findIndex((x) => x.id === String(trackId));
+  const playTrack = (track: LibTrack | undefined) => {
+    const at = songs.findIndex((x) => x.track === track);
     if (at >= 0) playItems(queue, at);
   };
 
@@ -237,7 +240,7 @@ function AlbumPage() {
               }
               why="None of this album's tracks are on disk."
             />
-            {queue.length && !sections.visiting ? (
+            {owned.length && !sections.visiting ? (
               <RadioButton from={{ kind: 'album', id: String(a.id) }} title={a.title} />
             ) : null}
             <RateButton
@@ -245,10 +248,10 @@ function AlbumPage() {
               id={String(id)}
               meta={{ title: a.title, subtitle: a.primary_artist?.name ?? null }}
             />
-            {queue.length ? (
+            {owned.length ? (
               <CopyButton key={a.id} kind="album" id={String(a.id)} title={a.title} />
             ) : null}
-            {queue.length ? (
+            {owned.length ? (
               <DownloadButton type="album" id={String(a.id)} title={a.title} />
             ) : null}
             <button
@@ -268,7 +271,7 @@ function AlbumPage() {
             >
               {shareNote ?? 'Share'}
             </button>
-            {canShareLinks && queue.length && !sections.visiting ? (
+            {canShareLinks && owned.length && !sections.visiting ? (
               <button
                 type="button"
                 className={s.btn}
@@ -287,7 +290,7 @@ function AlbumPage() {
                 One-time link
               </button>
             ) : null}
-            {queue.length && !sections.visiting ? (
+            {owned.length && !sections.visiting ? (
               <button
                 type="button"
                 className={s.btn}
@@ -331,6 +334,7 @@ function AlbumPage() {
           rows={a.tracks.map((track, index) => {
             const artists = trackArtists(track);
             const playable = isLibTrackOwned(track);
+            const missing = playable ? null : (songs.find((x) => x.track === track)?.item ?? null);
             const rowKey = String(track.id ?? `missing-${index}`);
             const st = reqState[rowKey];
             const missingLabel =
@@ -358,8 +362,9 @@ function AlbumPage() {
               artist: artists && artists !== albumArtist ? artists : undefined,
               duration: track.duration ? track.duration / 1000 : null,
               explicit: track.explicit,
-              playable,
-              why: playable ? undefined : 'not in your library',
+              playable: playable || !!missing,
+              missing,
+              why: playable ? undefined : 'Not in your library',
               end: playable ? trackQ : undefined,
               // a song without its name yet can't be asked for by name
               onMissingAction:
@@ -384,7 +389,7 @@ function AlbumPage() {
                 : undefined,
             };
           })}
-          onPlay={(i) => playTrack(a.tracks[i]?.id ?? null)}
+          onPlay={(i) => playTrack(a.tracks[i])}
         />
       </div>
 

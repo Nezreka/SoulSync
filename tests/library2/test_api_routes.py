@@ -5554,3 +5554,81 @@ def test_only_an_admin_cleans_up(api):
     db.active_profile = 2
     r = client.post(f"/api/library/v2/albums/{ids['views']}/stray-tracks", json={"track_ids": [stray]})
     assert r.status_code in (403, 404)
+
+
+# -- ?resolve=1 on an artist: a player's page (#2994) --------------------------
+
+def _listed(db, ids, title="Listed Only", kind="album"):
+    conn = _conn(db)
+    aid = conn.execute(
+        "INSERT INTO lib2_albums(primary_artist_id, title, album_type, origin, monitored) "
+        "VALUES(?,?,?,'discography',0)", (ids["artist"], title, kind)).lastrowid
+    conn.execute("INSERT INTO lib2_album_artists(album_id, artist_id) VALUES(?,?)", (aid, ids["artist"]))
+    conn.commit()
+    conn.close()
+    return aid
+
+
+def _artist_page(client, ids):
+    artist = client.get(f"/api/library/v2/artists/{ids['artist']}?resolve=1").get_json()["artist"]
+    return artist["listing"]["status"], {e["title"] for e in artist["albums"]}
+
+
+def test_an_artists_page_fetches_the_catalogue_once_and_shows_it(api, monkeypatch):
+    client, db, ids = api
+    monkeypatch.setattr("api.player_missing.lists_unowned", lambda: True)
+    walks, go = [], threading.Event()
+
+    def walk(_db, artist_id):
+        go.wait(30)
+        walks.append(artist_id)
+        _listed(db, ids)
+    monkeypatch.setattr("core.library2.discography.expand_artist_discography", walk)
+
+    assert _artist_page(client, ids) == ("pending", {"Views"})
+    assert _artist_page(client, ids)[0] == "pending"
+    go.set()
+    for _ in _patience():
+        status, titles = _artist_page(client, ids)
+        if status == "ready":
+            break
+        time.sleep(0.01)
+    assert (status, titles) == ("ready", {"Views", "Listed Only"})
+    assert walks == [ids["artist"]]
+
+
+def test_a_catalogue_no_provider_has_is_not_fetched_by_every_poll(api, monkeypatch):
+    client, _db, ids = api
+    monkeypatch.setattr("api.player_missing.lists_unowned", lambda: True)
+    walks = []
+
+    def walk(_db, artist_id):
+        walks.append(artist_id)
+        raise RuntimeError("provider is down")
+    monkeypatch.setattr("core.library2.discography.expand_artist_discography", walk)
+    _artist_page(client, ids)
+    _join_route_threads()
+    assert [_artist_page(client, ids)[0] for _ in range(3)] == ["ready"] * 3
+    assert walks == [ids["artist"]]
+
+
+def test_a_listener_who_plays_only_the_library_sees_only_the_library(api, monkeypatch):
+    client, db, ids = api
+    monkeypatch.setattr("api.player_missing.lists_unowned", lambda: False)
+    monkeypatch.setattr("core.library2.discography.expand_artist_discography",
+                        lambda *_a: pytest.fail("nobody asked for it"))
+    _listed(db, ids)
+    assert _artist_page(client, ids) == ("off", {"Views"})
+    # the manager's page asks without it and still gets the whole list
+    plain = client.get(f"/api/library/v2/artists/{ids['artist']}").get_json()["artist"]
+    assert "listing" not in plain
+    assert {e["title"] for e in plain["albums"]} == {"Views", "Listed Only"}
+
+
+def test_a_provider_entry_behind_an_owned_copy_is_not_shown_twice(api, monkeypatch):
+    client, db, ids = api
+    monkeypatch.setattr("api.player_missing.lists_unowned", lambda: True)
+    monkeypatch.setattr("core.library2.discography.player_listing_due", lambda *_a: False)
+    twin = _listed(db, ids, title="Views")
+    artist = client.get(f"/api/library/v2/artists/{ids['artist']}?resolve=1").get_json()["artist"]
+    assert [e["id"] for e in artist["albums"]] == [ids["views"]], twin
