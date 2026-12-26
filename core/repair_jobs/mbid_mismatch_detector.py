@@ -178,13 +178,13 @@ class MbidMismatchDetectorJob(RepairJob):
                 self._scan_album_releases(context, result, subjects, reads)
             if context.check_stop():
                 break
+            if changes is not None and (not run['off'] or result.unfinished):
+                # an album with a recording musicbrainz never answered isn't
+                # judged in this pass: the next run looks at it again, not
+                # each turn of this one
+                changes.leave_out(run.pop('unanswered_albums', ()))
             if changes is not None and not run['off']:
-                # an album with a recording musicbrainz never answered is
-                # looked at again in the next pass
-                unanswered = run.get('unanswered_albums', set())
-                changes.checked({s['album_id'] for s in subjects
-                                 if s.get('album_id') is not None
-                                 and s['album_id'] not in unanswered})
+                changes.checked({s['album_id'] for s in subjects if s.get('album_id') is not None})
             if run['off'] and context.slice_ends is not None:
                 return result   # a later turn goes on with these albums
             if context.slice_over():
@@ -204,7 +204,8 @@ class MbidMismatchDetectorJob(RepairJob):
         if context.report_progress:
             context.report_progress(
                 scanned=total, total=total,
-                phase='Partial — retry unverified MBIDs' if result.stopped_early else 'Complete',
+                phase=('Partial — retry unverified MBIDs' if result.stopped_early or run.get('passed_over')
+                       else 'Complete'),
                 log_line=f'{result.findings_created} finding(s); {result.errors} verification errors',
                 log_type='success' if result.findings_created == 0 and result.errors == 0 else 'warning')
         return result
@@ -267,21 +268,26 @@ class MbidMismatchDetectorJob(RepairJob):
                             return True
             except NoAnswer as exc:
                 result.errors += 1
-                result.stopped_early = f'{exc} Verification is incomplete; retry this scan.'
+                # one recording musicbrainz never answers stopped every turn
+                # at the same track, and the next turn walked the same chunk
+                # to it again: it is passed over (its album stays unchecked)
+                # unless several in a row go unanswered. the run isn't
+                # "stopped early" for it, or the worker starts it again every
+                # half hour for as long as musicbrainz has no answer
+                run['unanswered'] = run.get('unanswered', 0) + 1 if 'server issue' in str(exc) else 0
+                stops = run['unanswered'] >= UNANSWERED_IN_A_ROW
+                if stops:
+                    result.stopped_early = f'{exc} Verification is incomplete; retry this scan.'
                 if context.report_progress:
-                    context.report_progress(log_line=result.stopped_early, log_type='warning')
-                if 'server issue' in str(exc):
-                    # one recording musicbrainz never answers stopped every
-                    # turn at the same track, and the next turn walked the
-                    # same chunk to it again: it is passed over (its album
-                    # stays unchecked) unless several in a row go unanswered
-                    run['unanswered'] = run.get('unanswered', 0) + 1
-                    if run['unanswered'] >= UNANSWERED_IN_A_ROW:
-                        return True
-                    if subject.get('album_id') is not None:
-                        run.setdefault('unanswered_albums', set()).add(subject['album_id'])
-                    logger.info("MusicBrainz never answered for track %s: passed over, "
-                                "its album is checked again next pass", track_id)
+                    context.report_progress(log_line=result.stopped_early or f'{exc} Passed over: {subject.get("title")}',
+                                            log_type='warning')
+                if stops:
+                    return True
+                run['passed_over'] = run.get('passed_over', 0) + 1
+                if subject.get('album_id') is not None:
+                    run.setdefault('unanswered_albums', set()).add(subject['album_id'])
+                logger.info("No answer for the MusicBrainz id of track %s: passed over, "
+                            "its album is checked again next run", track_id)
                 continue
             run['unanswered'] = 0
             title = subject.get('title')

@@ -23,7 +23,7 @@ def db(tmp_path):
     return database
 
 
-def _scan(db, monkeypatch, failures, waits=(0, 0), stop=None):
+def _scan(db, monkeypatch, failures, waits=(0, 0), stop=None, changes=None):
     """`failures`: how often each recording id fails before it answers"""
     asked = []
 
@@ -39,6 +39,7 @@ def _scan(db, monkeypatch, failures, waits=(0, 0), stop=None):
                          mb_client=SimpleNamespace(get_recording=lookup))
     if stop:
         context.stop_event = stop
+    context.album_changes = changes
     return detector.MbidMismatchDetectorJob().scan(context), asked
 
 
@@ -61,6 +62,38 @@ def test_one_recording_never_answered_is_passed_over(db, monkeypatch):
     result, asked = _scan(db, monkeypatch, {"0": 99})
     assert asked.count("0") == 3 and "1" in asked and "2" in asked
     assert result.errors == 1 and result.scanned == 3
+    # it went through the library: the worker starts a run that "stopped
+    # early" again every half hour
+    assert not result.stopped_early
+
+
+def test_the_next_run_looks_at_the_album_passed_over_again(db, monkeypatch):
+    """the pass counts as done, the album without an answer as not looked at"""
+    from core.library2.album_changes import AlbumChanges
+    with db._get_connection() as conn:
+        track(conn, "Artist", "Other", "Song 7", path="/music/7.flac", musicbrainz_id="7" * 36)
+        conn.commit()
+        albums = dict(conn.execute("SELECT title, id FROM lib2_albums").fetchall())
+    monkeypatch.setattr("core.library2.album_changes.album_signatures",
+                        lambda conn, **kw: {a: b"same" for a in albums.values()})
+    changes = AlbumChanges(db, "mbid_mismatch_detector")
+    result, _asked = _scan(db, monkeypatch, {"1": 99}, changes=changes)
+    assert not result.stopped_early and changes.wanted(albums["Other"])
+    # the rest of this pass, after a turn, does without it as well
+    assert changes.left()._wanted == set()
+    changes.record_run()
+    again = AlbumChanges(db, "mbid_mismatch_detector")
+    assert again.reason == "changed albums only" and again._wanted == {albums["Album"]}
+
+
+def test_ids_a_mirror_does_not_have_do_not_start_the_run_again(db, monkeypatch):
+    from core.library2 import mb_recordings
+
+    def not_there(*a, **k):
+        raise mb_recordings.NoAnswer("The recording id is not on the configured mirror; ask again later.")
+    monkeypatch.setattr(mb_recordings, "recording_answer", not_there)
+    result, _asked = _scan(db, monkeypatch, {})
+    assert result.errors == 3 and result.scanned == 3 and not result.stopped_early
 
 
 def test_a_stop_is_heard_during_the_wait(db, monkeypatch):
