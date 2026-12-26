@@ -8,7 +8,7 @@ import pytest
 import core.library.navidrome_identity as identity
 from core.library.navidrome_identity import (
     IdentityError, repair_if_needed, same_path_pairs)
-from core.navidrome_client import NavidromeClient
+from core.navidrome_client import NavidromeClient, record_api_error_code
 from tests.test_navidrome_identity import _old_db
 
 
@@ -44,15 +44,18 @@ def _client(live, *, inventory='small', unclear=()):
         calls.append((endpoint, dict(params or {})))
         if endpoint == 'getScanStatus':
             return {'scanStatus': {'scanning': False, 'count': 7}}
+        record_api_error_code(None)
         if endpoint == 'getSong':
             sid = params['id']
             if sid in unclear:
-                client.last_api_error = 'request failed: read timed out'
+                # an HTTP 404 reads "not found" too, but carries no Subsonic code
+                client.last_api_error = 'request failed: 404 Client Error: Not Found'
                 return None
             if sid in live:
                 client.last_api_error = None
                 return {'song': live[sid]}
             client.last_api_error = 'Song not found'
+            record_api_error_code(70)
             return None
         if endpoint == 'search3':
             if params.get('query'):

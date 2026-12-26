@@ -30,6 +30,24 @@ logger = get_logger("navidrome_client")
 # connections, so a lookup happens per new connection, not per call. subsonic
 # auth rides in the params, and cookies are refused so nothing one caller
 # (or one profile acting as its own user) gets back can follow another's call.
+# The Subsonic error code of the last call this thread made, None when it
+# succeeded or never reached an answer (timeout, HTTP error, bad JSON). Per
+# thread, because the client is shared and its last_api_error is not: a
+# caller that acts on "not found" (code 70) must read its own call's code.
+_call_outcome = threading.local()
+
+
+def last_call_api_error_code():
+    """The Subsonic error code of this thread's last Navidrome call, or None."""
+    return getattr(_call_outcome, 'code', None)
+
+
+def record_api_error_code(code):
+    """Note the Subsonic error code of this thread's call (None for success
+    or no answer). _make_request does it; test doubles may too."""
+    _call_outcome.code = code
+
+
 _http_session: Optional[requests.Session] = None
 _http_session_lock = threading.Lock()
 
@@ -682,6 +700,7 @@ class NavidromeClient(MediaServerBase):
         if not self.base_url or not self.username:
             return None
 
+        record_api_error_code(None)
         url = f"{self.base_url}/rest/{endpoint}"
 
         # Add authentication parameters
@@ -707,6 +726,7 @@ class NavidromeClient(MediaServerBase):
             if subsonic_response.get('status') == 'failed':
                 error = subsonic_response.get('error', {})
                 error_message = error.get('message', 'Unknown error')
+                record_api_error_code(error.get('code'))
                 logger.error(f"Navidrome API error: {error_message}")
                 # callers can inspect WHY (e.g. get_all_artists tells an
                 # empty library apart from a broken one — #stale-artists)

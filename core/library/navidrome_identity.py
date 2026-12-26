@@ -85,14 +85,17 @@ _LOOKUP_LIMIT = 2000
 
 def _get_song(client, sid):
     """The live song for one id, None when Navidrome says it does not have
-    it. Anything short of an explicit "not found" (a timeout, a refused
-    login, an unreadable answer) is no evidence at all and raises: the
+    it. Anything short of an explicit "not found" (a timeout, an HTTP
+    error, a refused login, an unreadable answer) is no evidence and raises: the
     callers only ever act on proof that an id is gone."""
+    from core.navidrome_client import last_call_api_error_code
     response = _request(client, 'getSong', {'id': sid})
     song = (response or {}).get('song')
     if isinstance(song, dict) and str(song.get('id') or '') == str(sid):
         return song
-    if response is None and 'not found' in str(getattr(client, 'last_api_error', '') or '').lower():
+    # Subsonic error 70 ("the requested data was not found"), answered to
+    # this very call: an HTTP 404 or a timeout leaves the code unset
+    if response is None and str(last_call_api_error_code()) == '70':
         return None
     raise IdentityError(f'Navidrome gave no clear answer for song {sid}; no changes made')
 
