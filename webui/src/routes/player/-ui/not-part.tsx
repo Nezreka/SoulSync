@@ -11,6 +11,7 @@ function sideOf(what: string): SideId | null {
   if (/game/.test(w)) return 'games';
   if (/audiobook/.test(w)) return 'audiobooks';
   if (/podcast/.test(w)) return 'podcasts';
+  if (/music/.test(w)) return 'music';
   if (/movie|tv|show|youtube|video/.test(w)) return 'video';
   return null;
 }

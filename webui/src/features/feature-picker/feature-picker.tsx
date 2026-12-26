@@ -29,6 +29,7 @@ import { FeatureIcon } from './icons';
 /** the parts an admin turns on or off for the whole server (#3051), and what
  *  each one is. only the ones the server says it can switch are drawn. */
 const SERVER_SIDES: { id: SideId; desc: string }[] = [
+  { id: 'music', desc: 'Your music library, playlists and discovery.' },
   { id: 'video', desc: 'Movies, shows and YouTube channels.' },
   { id: 'games', desc: 'The retro library and server-hosted play.' },
   { id: 'audiobooks', desc: 'Books, authors you follow and your shelf.' },
@@ -119,7 +120,7 @@ export function FeaturePicker() {
     save({ off: next }, next);
   };
 
-  /** the server's switches: one side (#3051), or all of them but music (#2973) */
+  /** the server's switches: one side (#3051), or music and nothing else (#2973) */
   const setServer = async (
     what: { side: SideId; on: boolean } | { music_only: boolean },
   ): Promise<void> => {
@@ -206,6 +207,7 @@ export function FeaturePicker() {
       (offered ? offered.includes(f.id) : reachable(f)) &&
       !goneForAll(f.id) &&
       !(f.group === 'video' && (off.includes('video') || goneForAll('video'))) &&
+      !(f.group === 'music' && goneForAll('music')) &&
       !(f.parent && off.includes(f.parent)),
   );
   const presetNow =
@@ -215,6 +217,13 @@ export function FeaturePicker() {
   const name = (window as ShellGlobals)._currentProfileName;
   const musicOnly = data?.music_only;
   const serverSides = SERVER_SIDES.filter((s) => data?.background?.[s.id]);
+  // a server that runs nothing has no way back in, so the last one stays on
+  const onForAll = serverSides.filter((s) => !goneForAll(s.id));
+  const lastOn = serverSides.length > 1 && onForAll.length === 1 ? onForAll[0]?.id : null;
+  // search and library are pages of music, movies and games
+  const always = (['music', 'video', 'games'] as const).every(goneForAll)
+    ? ALWAYS.slice(2)
+    : ALWAYS;
 
   return (
     <DialogFrame
@@ -247,23 +256,26 @@ export function FeaturePicker() {
       </div>
 
       <div className={styles.body}>
-        <div className={styles.presets} role="radiogroup" aria-label="Start from">
-          {(data?.presets ?? []).map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              role="radio"
-              aria-checked={presetNow === p.id}
-              aria-disabled={locked || undefined}
-              disabled={locked}
-              className={styles.preset}
-              onClick={() => pickPreset(p.id)}
-            >
-              <span className={styles.presetTitle}>{p.label}</span>
-              <span className={styles.presetDesc}>{p.desc}</span>
-            </button>
-          ))}
-        </div>
+        {/* "Simple" is music and little else: no choice on a server without it */}
+        {goneForAll('music') ? null : (
+          <div className={styles.presets} role="radiogroup" aria-label="Start from">
+            {(data?.presets ?? []).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={presetNow === p.id}
+                aria-disabled={locked || undefined}
+                disabled={locked}
+                className={styles.preset}
+                onClick={() => pickPreset(p.id)}
+              >
+                <span className={styles.presetTitle}>{p.label}</span>
+                <span className={styles.presetDesc}>{p.desc}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {musicOnly ? (
           <section className={styles.group} aria-label="For the whole server">
@@ -286,17 +298,24 @@ export function FeaturePicker() {
                           {SIDE_LABELS[id]}
                         </span>
                         <span className={styles.rowDesc}>
-                          {on ? desc : 'Off for everyone. Nothing of it runs.'}
+                          {!on
+                            ? 'Off for everyone. Nothing of it runs.'
+                            : lastOn === id && !musicOnly.fixed
+                              ? 'The only one on. Turn another one on first.'
+                              : desc}
                         </span>
                       </span>
                       <Switch
                         aria-labelledby={`fp-server-${id}`}
                         checked={on}
-                        disabled={musicOnly.fixed || busy}
+                        disabled={musicOnly.fixed || busy || lastOn === id}
                         onCheckedChange={(next) => void setSide(id, next)}
                       />
                     </label>
-                    {on ? null : <FreeUpSpace side={id} label={SIDE_LABELS[id]} />}
+                    {/* the others keep using music's database, so it frees nothing */}
+                    {on || id === 'music' ? null : (
+                      <FreeUpSpace side={id} label={SIDE_LABELS[id]} />
+                    )}
                   </Fragment>
                 );
               })}
@@ -328,7 +347,7 @@ export function FeaturePicker() {
         <div className={styles.always}>
           <span className={styles.groupLabel}>Always here</span>
           <div className={styles.chips}>
-            {ALWAYS.map((label) => (
+            {always.map((label) => (
               <span key={label} className={styles.chip}>
                 {label}
               </span>

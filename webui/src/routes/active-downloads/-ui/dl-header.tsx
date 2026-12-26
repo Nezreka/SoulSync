@@ -96,9 +96,17 @@ const SIDES: readonly { media: DownloadsMedia; label: string; icon: React.ReactN
  *  an old link still shows where you are */
 function MediaSwitch({ ctx }: { ctx: DownloadsMediaState }) {
   const off = useSidesOff();
-  const on = { music: true, video: useFeatureOn('video'), games: useFeatureOn('games') };
-  const shown = SIDES.filter(
-    (s) => s.media === ctx.media || (on[s.media] && !off.includes(s.media)),
+  // podcasts and audiobooks download on music's list: without music it's
+  // theirs, and gone when they are too (#3051)
+  const listen = [useFeatureOn('podcasts'), useFeatureOn('audiobooks')].some(Boolean);
+  const musicOff = off.includes('music');
+  const on = {
+    music: !musicOff || listen,
+    video: useFeatureOn('video') && !off.includes('video'),
+    games: useFeatureOn('games') && !off.includes('games'),
+  };
+  const shown = SIDES.filter((s) => s.media === ctx.media || on[s.media]).map((s) =>
+    s.media === 'music' && musicOff ? { ...s, label: 'Audio' } : s,
   );
   if (shown.length < 2) return null;
   const side = (media: DownloadsMedia, label: string, icon: React.ReactNode) => {

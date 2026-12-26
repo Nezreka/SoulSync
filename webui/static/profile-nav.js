@@ -215,6 +215,36 @@
         return [];
     }
 
+    /** music is off for the server and podcasts and audiobooks aren't there
+     *  either (#3051): the audio menu has nothing in it */
+    function audioMenuGone() {
+        try {
+            var f = window.SoulSyncFeatures && window.SoulSyncFeatures.get && window.SoulSyncFeatures.get();
+            if (f && Array.isArray(f.off)) return f.off.indexOf('audio_menu') > -1;
+        } catch (e) { /* fall back to the cache */ }
+        try {
+            var c = JSON.parse(localStorage.getItem('ss_features') || 'null');
+            return !!c && Array.isArray(c.off) && c.off.indexOf('audio_menu') > -1;
+        } catch (e2) { return false; }
+    }
+
+    // music's own pages, gone while it's off for the server. the same list as
+    // MUSIC_PAGES in core/ui_features.py
+    var MUSIC_PAGES = ['dashboard', 'search', 'discover', 'charts', 'news', 'shows', 'releases', 'sync',
+        'playlist-explorer', 'library', 'artist-detail', 'label-detail', 'import', 'stats',
+        'sample-studio', 'hydrabase'];
+
+    /** not a preference like the rest of the hidden pages: nothing lands here */
+    function pageGone(pageId) {
+        if (MUSIC_PAGES.indexOf(pageId) === -1) return false;
+        var off = null;
+        try {
+            var f = window.SoulSyncFeatures && window.SoulSyncFeatures.get && window.SoulSyncFeatures.get();
+            off = f && f.payload && f.payload.sides_off;
+        } catch (e) { /* not loaded yet */ }
+        return (off || window.SOULSYNC_SIDES_OFF || []).indexOf('music') > -1;
+    }
+
     /**
      * the page a profile lands on.
      *   home      their own home page, wins whenever they can open it
@@ -225,10 +255,11 @@
      *   fallback  the page every profile can open (help)
      */
     function landingPage(opts) {
-        var allowed = opts.allowed || function () { return true; };
+        var mayOpen = opts.allowed || function () { return true; };
+        var allowed = function (pageId) { return !pageGone(pageId) && mayOpen(pageId); };
         var hidden = opts.hidden || [];
         if (opts.home && allowed(opts.home)) return opts.home;
-        if (opts.isAdmin) return opts.adminPage;
+        if (opts.isAdmin && !pageGone(opts.adminPage)) return opts.adminPage;
         var order = opts.order || [];
         var i;
         for (i = 0; i < order.length; i++) {
@@ -252,6 +283,7 @@
         refreshSectionLabels: refreshSectionLabels,
         apply: apply,
         featureHiddenPages: featureHiddenPages,
+        audioMenuGone: audioMenuGone,
         landingPage: landingPage,
     };
 

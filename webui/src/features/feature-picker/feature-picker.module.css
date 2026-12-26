@@ -188,15 +188,6 @@
   border-top: 1px solid var(--line-a06);
 }
 
-/* the background pause under a hidden part (admins only) */
-.subRow {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 0 16px 12px 66px;
-  cursor: pointer;
-}
-
 .subText {
   display: flex;
   flex: 1 1 auto;

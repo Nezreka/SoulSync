@@ -33,12 +33,19 @@
 
     var SIDE_KEY = 'soulsync_side';
     var MUSIC_SUBTITLE = 'Music Sync & Manager';
+    var AUDIO_SUBTITLE = 'Podcasts & Audiobooks';
     var VIDEO_SUBTITLE = 'Movies, TV & YouTube';
     var GAMES_SUBTITLE = 'Retro Games & Emulation';
     function sideSubtitle(side) {
         if (side === 'video') return __t('nav.side.taglineVideo', VIDEO_SUBTITLE);
         if (side === 'games') return __t('nav.side.taglineGames', GAMES_SUBTITLE);
+        // music off for the server (#3051): what's left in its menu
+        if (sideOffForServer('music')) return __t('nav.side.taglineAudio', AUDIO_SUBTITLE);
         return __t('common.app.tagline', MUSIC_SUBTITLE);
+    }
+    function drawSubtitle() {
+        var subtitle = document.querySelector('.sidebar-header .app-subtitle');
+        if (subtitle) subtitle.textContent = sideSubtitle(currentSide());
     }
     var DEFAULT_VIDEO_PAGE = 'video-dashboard';
 
@@ -264,10 +271,56 @@
         var clean = (path || '').replace(/\/+$/, '');
         if (clean === '/video' || parseDetailPath(clean) || parsePagePath(clean) ||
             parseSharedPath(clean, search)) return 'video';
-        if (clean && !onPlayerPath(clean)) return 'music';
+        // music off for the server and nothing else in its menu (#3051)
+        var instead = !audioGone() ? 'music'
+            : sideOffForServer('video') || !sideAllowed('video') ? 'games' : 'video';
+        if (clean && !onPlayerPath(clean)) return instead;
         var last = readSide();
         // a side switched off for the server can't be where you start
-        return last !== 'music' && sideOffForServer(last) ? 'music' : last;
+        return last === 'music' || sideOffForServer(last) ? instead : last;
+    }
+
+    // the address without the folder a proxy serves us under
+    function bareAddress() {
+        return window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname;
+    }
+
+    function openAddress(href) {
+        var router = window.SoulSyncWebRouter;
+        if (router && typeof router.navigateToHref === 'function') {
+            router.navigateToHref(href, { replace: true });
+            return;
+        }
+        window.location.replace(window.SoulSyncURL ? window.SoulSyncURL.resolve(href) : href);
+    }
+
+    function audioGone() {
+        var nav = window.SoulSyncProfileNav;
+        return !!nav && typeof nav.audioMenuGone === 'function' && nav.audioMenuGone();
+    }
+
+    // the page of another side's menu that is this address there: /settings is
+    // /video-settings, and /settings?media=games. '' when that side has none
+    function twinOf(side, path) {
+        var seg = (path || '').replace(/^\/+|\/+$/g, '');
+        if (!seg || seg.indexOf('/') >= 0) return '';
+        if (side === 'video') return isPageId('video-' + seg) ? 'video-' + seg : '';
+        var link = document.querySelector('.nav-button[data-games-path^="/' + seg + '?"], '
+            + '.nav-button[data-games-path="/games/' + seg + '"]');
+        return link ? link.getAttribute('data-games-path') : '';
+    }
+
+    // a settings link keeps the place it names when it opens over there
+    function openTwin(side, twin, search) {
+        var at = {};
+        if (/settings/.test(twin)) {
+            new URLSearchParams(search || '').forEach(function (v, k) {
+                if (k === 'tab' || k === 'view' || k === 'open') at[k] = v;
+            });
+        }
+        if (side === 'video') { navigate(twin, 'replace', at.tab ? at : undefined); return; }
+        var more = new URLSearchParams(at).toString();
+        openAddress(twin + (more ? '&' + more : ''));
     }
 
     function pageMeta(pageId) {
@@ -867,8 +920,7 @@
     // — callers decide which page to show and whether to push a URL.
     function applySide(side) {
         document.body.setAttribute('data-side', side);
-        var subtitle = document.querySelector('.sidebar-header .app-subtitle');
-        if (subtitle) subtitle.textContent = sideSubtitle(side);
+        drawSubtitle();
         var toggleButtons = document.querySelectorAll('.side-toggle-btn');
         for (var i = 0; i < toggleButtons.length; i++) {
             toggleButtons[i].classList.toggle(
@@ -889,8 +941,11 @@
             persistSide('games');
             applySide('games');
             if (onPlayerNow()) return;
+            // its own menu went away under this page: the same page here
+            var there = opts && opts.sameMenu ? twinOf('games', bareAddress()) : '';
             try {
                 var gamesRouter = window.SoulSyncWebRouter;
+                if (there) { openTwin('games', there, window.location.search); return; }
                 if (gamesRouter && typeof gamesRouter.navigateToPage === 'function') {
                     gamesRouter.navigateToPage('games');
                     return;
@@ -921,7 +976,10 @@
             goMusicHome();
             return;
         }
-        if (side === 'video') {
+        var twin = side === 'video' && opts && opts.sameMenu ? twinOf('video', bareAddress()) : '';
+        if (twin) {
+            openTwin('video', twin, window.location.search);
+        } else if (side === 'video') {
             // Land on the last-active video page and give it a real URL.
             var active = document.querySelector('.video-nav .nav-button[data-video-page].active');
             navigate(active ? active.getAttribute('data-video-page') : DEFAULT_VIDEO_PAGE);
@@ -1116,6 +1174,7 @@
             '.video-nav .nav-button[data-video-page="' + DEFAULT_VIDEO_PAGE + '"]');
         if (defaultNav) defaultNav.classList.add('active');
 
+        window.addEventListener('ss:features-changed', drawSubtitle);
         var bootSide = sideOfAddress(BOOT_PATH, BOOT_SEARCH);
         // Side access: if the profile is already known at boot (fast path),
         // land straight on the allowed side. When the profile loads later, the
@@ -1129,11 +1188,14 @@
         // the bare address with games used last: its dashboard, not the music
         // one under the games menu. (video's is opened below)
         if (bootSide === 'games' && !isGamesUrl(BOOT_PATH, BOOT_SEARCH) && !onPlayerPath(BOOT_PATH)) {
+            // games is all that's on (#3051): its own page for this address
+            var gamesTwin = twinOf('games', BOOT_PATH);
             whenProfileKnown(function () {
                 // hidden in the meantime, or somebody clicked on: leave it
                 if (currentSide() !== 'games' || onPlayerNow() || isGamesPath()) return;
                 try {
                     var wsr = window.SoulSyncWebRouter;
+                    if (gamesTwin) { openTwin('games', gamesTwin, BOOT_SEARCH); return; }
                     if (wsr && typeof wsr.navigateToPage === 'function') wsr.navigateToPage('games', { replace: true });
                 } catch (e) { /* the page under it still works */ }
             });
@@ -1147,7 +1209,8 @@
         if (bootSide === 'video' && !bootDetail && !onPlayerPath(BOOT_PATH)) {
             // no deep link: their video landing, picked once the profile is
             // known (#2154), the same page the bare address opens for them
-            var initialPage = bootPage || bootShared || '';
+            var bootTwin = bootPage || bootShared ? '' : twinOf('video', BOOT_PATH);
+            var initialPage = bootPage || bootShared || bootTwin;
             if (initialPage) setActiveNav(initialPage);
             var pagePath = buildPagePath(initialPage);
             // A page handed off to a React route (the wishlist) lives at the
@@ -1173,7 +1236,8 @@
                     setActiveNav(initialPage);
                 }
                 reassertPage();
-                navigate(initialPage, 'restore');
+                if (bootTwin) openTwin('video', bootTwin, BOOT_SEARCH);
+                else navigate(initialPage, 'restore');
                 if (bootPage) [120, 350, 700].forEach(function (ms) { setTimeout(reassertPage, ms); });
             });
         }

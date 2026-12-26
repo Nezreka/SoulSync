@@ -8,6 +8,7 @@ import { ICONS } from './icons';
 import styles from './not-part-of-profile.module.css';
 
 const ICON_FOR: Record<SideId, PermMedia> = {
+  music: 'music',
   video: 'movies',
   audiobooks: 'books',
   podcasts: 'podcasts',
@@ -18,7 +19,7 @@ const ICON_FOR: Record<SideId, PermMedia> = {
 export function sideOfMedia(media: PermMedia): SideId | null {
   if (media === 'movies' || media === 'tv') return 'video';
   if (media === 'books') return 'audiobooks';
-  if (media === 'podcasts' || media === 'games') return media;
+  if (media === 'music' || media === 'podcasts' || media === 'games') return media;
   return null;
 }
 

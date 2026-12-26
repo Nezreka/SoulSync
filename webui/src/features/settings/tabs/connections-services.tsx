@@ -30,6 +30,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { sidesOffNow, startKind } from '@/platform/sides-off';
+
 import type { SettingsPayload } from '../settings-store';
 
 import { KindSwitch } from '../kinds';
@@ -158,9 +160,11 @@ function createServicesModel() {
   const sideKind = (): Kind =>
     state.chosen
       ? state.kind
-      : document.body.getAttribute('data-side') === 'video'
-        ? 'video'
-        : 'music';
+      : startKind<Kind>(
+          ['music', 'video'],
+          document.body.getAttribute('data-side') === 'video' ? 'video' : 'music',
+          sidesOffNow(),
+        );
   return {
     subscribe: (listener: () => void) => {
       listeners.add(listener);

@@ -58,6 +58,11 @@ body[data-side="games"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb 
     transform: translateX(33.3333%);
 }
 
+/* audio is the one that's gone (#3051): video is the first of the two */
+body[data-side="video"] .side-toggle[data-visible-sides="2"]:has([data-side-target="music"].nav-feature-hidden) .side-toggle-thumb {
+    transform: none;
+}
+
 .side-toggle-btn {
     position: relative;
     z-index: 1;
@@ -150,6 +155,9 @@ html[data-sidebar="collapsed"] .side-toggle[data-visible-sides="2"] .side-toggle
 html[data-sidebar="collapsed"] body[data-side="video"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb,
 html[data-sidebar="collapsed"] body[data-side="games"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb {
     transform: translateY(100%);
+}
+html[data-sidebar="collapsed"] body[data-side="video"] .side-toggle[data-visible-sides="2"]:has([data-side-target="music"].nav-feature-hidden) .side-toggle-thumb {
+    transform: none;
 }
 html[data-sidebar="collapsed"] .side-toggle-btn,
 html[data-sidebar="collapsed"] .side-toggle-btn.active {

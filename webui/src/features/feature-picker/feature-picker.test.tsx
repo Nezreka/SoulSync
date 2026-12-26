@@ -362,6 +362,27 @@ describe('turning a side off for the whole server (admins)', () => {
     }
   });
 
+  it('#3051: music has its switch too, and never offers to free its space', async () => {
+    const sent = sideServer({ music: {}, video: {}, podcasts: {} });
+    await openPicker();
+    fireEvent.click(whole().getByRole('switch', { name: 'Music' }));
+    await waitFor(() => expect(sent).toEqual([{ side: 'music', on: false }]));
+    await whole().findByText('Off for everyone. Nothing of it runs.');
+    expect(screen.queryByText(/free up space/i)).toBeNull();
+    // the ready-made picks are music's
+    expect(screen.queryByRole('radiogroup', { name: 'Start from' })).toBeNull();
+  });
+
+  it('#3051: the last one on stays on', async () => {
+    const sent = sideServer({ music: { off: true }, video: {}, podcasts: { off: true } });
+    await openPicker();
+    const last = whole().getByRole('switch', { name: 'Movies & TV' });
+    expect(last).toHaveAttribute('data-disabled');
+    fireEvent.click(last);
+    expect(whole().getByText('The only one on. Turn another one on first.')).toBeTruthy();
+    expect(sent).toEqual([]);
+  });
+
   it('offers free up space only once the side is off, and asks first (#2783)', async () => {
     const frees: unknown[] = [];
     server.use(

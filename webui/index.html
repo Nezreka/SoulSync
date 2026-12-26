@@ -1199,6 +1199,8 @@
                             if (btns.length) {
                                 var vBtn = t.querySelector('[data-side-target="video"]');
                                 var gBtn = t.querySelector('[data-side-target="games"]');
+                                var mBtn = t.querySelector('[data-side-target="music"]');
+                                if (mBtn) mBtn.classList.toggle('nav-feature-hidden', offList.indexOf('audio_menu') !== -1);
                                 if (vBtn) vBtn.classList.toggle('nav-feature-hidden', vOff);
                                 if (gBtn) gBtn.classList.toggle('nav-feature-hidden', gOff);
                                 var shown = 0;

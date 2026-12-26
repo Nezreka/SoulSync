@@ -696,6 +696,37 @@ describe('watchlist route', () => {
     expect(screen.getByText('700 eps')).toBeInTheDocument();
   });
 
+  it('#3051: music off for the server leaves the podcasts and authors', async () => {
+    window.SOULSYNC_SIDES_OFF = ['music'];
+    try {
+      stubFetch({ podcasts: [] });
+      renderWatchlistRoute(['/watchlist']);
+      await waitFor(() => {
+        expect(screen.getByText('No podcasts in watchlist')).toBeInTheDocument();
+      });
+      const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
+      expect(tabs.map((text) => text?.replace(/\d+$/, ''))).toEqual(['Podcasts', 'Audiobooks']);
+      expect(screen.queryByRole('button', { name: /Scan now|Add artist/ })).toBeNull();
+    } finally {
+      delete window.SOULSYNC_SIDES_OFF;
+    }
+  });
+
+  it('#3051: a music page says music is off, and its menu entry stays lit', async () => {
+    window.SOULSYNC_SIDES_OFF = ['music'];
+    try {
+      stubFetch();
+      renderWatchlistRoute(['/stats']);
+      await waitFor(() => {
+        expect(screen.getByText('Music is turned off on this server')).toBeInTheDocument();
+      });
+      expect(window.SoulSyncWebShellBridge!.showReactHost).toHaveBeenCalledWith('stats');
+      expect(window.SoulSyncWebShellBridge!.setActivePageChrome).toHaveBeenCalledWith('stats');
+    } finally {
+      delete window.SOULSYNC_SIDES_OFF;
+    }
+  });
+
   it('shows the podcasts empty state when nothing is followed', async () => {
     stubFetch({ podcasts: [] });
     renderWatchlistRoute(['/watchlist?tab=podcasts']);

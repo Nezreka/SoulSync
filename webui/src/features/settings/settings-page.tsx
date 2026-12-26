@@ -36,6 +36,7 @@ import {
   type TabDef,
   legacyKey,
   nav,
+  shownViews,
   tabDef,
   useNav,
   viewsFor,
@@ -111,6 +112,8 @@ function TabStrip({
   admin: boolean;
   counts: Partial<Record<string, number>>;
 }) {
+  const side = useSide();
+  const off = useSidesOff();
   const strip = useRef<HTMLDivElement>(null);
   // the open tab is on screen in the strip
   useEffect(() => {
@@ -131,7 +134,11 @@ function TabStrip({
               className={clsx(s.tab, on && s.tabOn, 'stg-tab', on && 'active')}
               data-tab={tab.key}
               aria-current={on ? 'page' : undefined}
-              hidden={(tab.key === 'people' || tab.key === 'devices') && !admin}
+              // and one whose every pill is for a side that's off
+              hidden={
+                ((tab.key === 'people' || tab.key === 'devices') && !admin) ||
+                (!on && !shownViews(tab, side, off).length)
+              }
               onClick={() => nav.go(tab.key)}
             >
               <span className={s.tabIcon}>
@@ -263,11 +270,8 @@ function LoadFailed() {
 /** the pills of the open tab that this side shows, without those of a side
  *  that's off for the whole server (the open one always) */
 function pillsOf(def: TabDef, state: NavState, side: SettingsSide, off: string[]) {
-  return viewsFor(def, side).filter(
-    (view) =>
-      view.key === state.view ||
-      ((!view.side || view.side === side) && !(view.of && off.includes(view.of))),
-  );
+  const shown = shownViews(def, side, off);
+  return viewsFor(def, side).filter((view) => view.key === state.view || shown.includes(view));
 }
 
 export function SettingsPage({

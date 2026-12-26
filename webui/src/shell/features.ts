@@ -54,6 +54,9 @@ export interface FeaturesPayload {
   >;
   /** the sides off for the whole server, for everyone (#2783) */
   sides_off?: string[];
+  /** false when the audio menu has nothing left for this profile: music is off
+   *  for the server and podcasts and audiobooks aren't there either (#3051) */
+  audio_menu?: boolean;
   /** admins only: every side but music off with one switch (#2973). `fixed` is
    *  SOULSYNC_MUSIC_ONLY on the server, `others` the people who'd lose a side */
   music_only?: { on: boolean; fixed: boolean; others: number };
@@ -79,6 +82,9 @@ interface State {
 }
 
 const state: State = { loaded: false, payload: null, off: [], hiddenPages: [] };
+
+/** what `off` says when there is no audio side to be on (#3051) */
+export const NO_AUDIO = 'audio_menu';
 
 /** hiding the video side moved this tab to music. turning it back on undoes
  *  that, or the sidebar stays on a side with nothing in it (#2157). */
@@ -161,10 +167,15 @@ export function applyFeatures(
   // open, so it would land on an empty sidebar with no way back (#2157)
   const videoOff = off.includes('video') && sides !== 'video';
   const gamesOff = off.includes('games');
+  // music off for the server, and nothing else in its menu: the same goes for
+  // the audio side, as long as there's another one to be on (#3051)
+  const elsewhere = !videoOff && sides !== 'music' ? 'video' : gamesOff ? null : 'games';
+  const audioOff = off.includes(NO_AUDIO) && elsewhere !== null;
   const toggle = root.querySelector('.side-toggle');
   if (toggle) {
     const btns = toggle.querySelectorAll<HTMLElement>('.side-toggle-btn');
     if (btns.length) {
+      toggle.querySelector('[data-side-target="music"]')?.classList.toggle(HIDDEN, audioOff);
       toggle.querySelector('[data-side-target="video"]')?.classList.toggle(HIDDEN, videoOff);
       toggle.querySelector('[data-side-target="games"]')?.classList.toggle(HIDDEN, gamesOff);
       let shown = 0;
@@ -179,11 +190,14 @@ export function applyFeatures(
   }
   const side = root.body?.getAttribute('data-side');
   const sw = g._switchAppSide;
-  if (videoOff && side === 'video') {
-    if (typeof sw === 'function') sw('music', { force: true });
-    movedOffVideo = true;
+  if (audioOff && side === 'music') {
+    if (typeof sw === 'function') sw(elsewhere, { force: true, sameMenu: true });
+  } else if (videoOff && side === 'video') {
+    if (typeof sw === 'function') sw(audioOff ? 'games' : 'music', { force: true });
+    movedOffVideo = !audioOff;
   } else if (gamesOff && side === 'games') {
-    if (typeof sw === 'function') sw(sides === 'video' ? 'video' : 'music', { force: true });
+    if (typeof sw === 'function')
+      sw(sides === 'video' || audioOff ? 'video' : 'music', { force: true });
   } else if (!videoOff && side !== 'video' && (movedOffVideo || sides === 'video')) {
     movedOffVideo = false;
     if (typeof sw === 'function') sw('video', { force: true });
@@ -210,7 +224,13 @@ function publish(payload: FeaturesPayload): void {
   state.loaded = true;
   state.payload = payload;
   // a side that's off for the server is off here too, whatever they picked
-  state.off = [...new Set([...payload.off, ...(payload.sides_off ?? [])])];
+  state.off = [
+    ...new Set([
+      ...payload.off,
+      ...(payload.sides_off ?? []),
+      ...(payload.audio_menu === false ? [NO_AUDIO] : []),
+    ]),
+  ];
   state.hiddenPages = payload.hidden_pages.slice();
   writeCache(state.off, state.hiddenPages, !!payload.locked);
   applyFeatures(state.off, state.hiddenPages);

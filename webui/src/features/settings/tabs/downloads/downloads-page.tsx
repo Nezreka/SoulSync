@@ -7,6 +7,8 @@
 
 import { type ReactNode, useEffect, useRef, useSyncExternalStore } from 'react';
 
+import { sidesOffNow, startKind } from '@/platform/sides-off';
+
 import type { SettingsTabProps } from '../../host';
 
 import { TABS, nav, useNav } from '../../nav';
@@ -60,7 +62,11 @@ export function ViewPanel({
 
 const side = (): PolicyScope => {
   const raw = document.body.getAttribute('data-side');
-  return raw === 'video' ? 'video' : raw === 'games' ? 'games' : 'music';
+  return startKind<PolicyScope>(
+    ['music', 'audiobooks', 'video', 'games'],
+    raw === 'video' ? 'video' : raw === 'games' ? 'games' : 'music',
+    sidesOffNow(),
+  );
 };
 
 /** the address and the sources model say the same kind and the same open
