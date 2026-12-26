@@ -93,3 +93,18 @@ def test_the_searches_leave_the_guest_out():
                engine.generate_download_queries(want("Dancing with Myself", "Billy Idol")))
     assert any("without you" in q.lower() for q in
                engine.generate_download_queries(want("Lost (with or without you)", "An Artist")))
+
+@pytest.mark.parametrize("title,bare", [
+    ("P5hng Me A*wy (Mike Shinoda Reanimation) [feat. Stephen Richards]", "P5hng Me A*wy (Mike Shinoda Reanimation)"),
+    ("Song [ft. X] [Live]", "Song [Live]"),
+    ("Song [Featuring X & Y] - Remix", "Song - Remix"),
+    ("Song[feat X]", "Song"),
+])
+def test_a_guest_in_square_brackets_is_in_no_query(title, bare):
+    """#3033: the cleaned queries said "featured stephen richards" and found nothing"""
+    assert engine.clean_title(title) == engine.clean_title(bare)
+    assert not any("featured" in query.lower() for query in engine.generate_download_queries(want(title, "Linkin Park"))[:3])
+
+
+def test_a_word_that_starts_like_a_guest_credit_stays():
+    assert engine.clean_title("Song [Featurette]") == "song featurette"
