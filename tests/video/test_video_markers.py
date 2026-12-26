@@ -226,6 +226,39 @@ def test_fingerprints_of_different_algorithms_never_compare():
     assert A.best_match(a, b, min_s=10, max_s=150) is None
 
 
+def test_a_long_sound_is_measured_in_small_parts(monkeypatch):
+    """#2936: the envelope held the sound as floats twice, 230 MB for a 45
+    minute episode, in the server itself. fpcalc got two copies of it"""
+    import subprocess
+    import tracemalloc
+    pcm = np.tile(_episode(20, 1), 6)[: R * 600 + 77]
+    n = pcm.size // 147
+    x = pcm[: n * 147].astype(np.float32).reshape(n, 147) / 32768.0
+    whole = np.clip(np.round(20 * np.log10(np.sqrt(np.mean(x * x, axis=1) + 1e-12)) + 100), 0, 100)
+    del x
+    given = []
+
+    def fake(cmd, **kw):
+        given.append(bytes(kw["input"]))
+        return subprocess.CompletedProcess(cmd, 0, b"FINGERPRINT=1,2,3\n", b"")
+
+    def peak(fn):
+        tracemalloc.start()
+        try:
+            return fn(), tracemalloc.get_traced_memory()[1] / pcm.nbytes
+        finally:
+            tracemalloc.stop()
+    env, held = peak(lambda: A.envelope(pcm))
+    assert env.dtype == np.uint8 and np.array_equal(env, whole)
+    assert held < 1, "as much as the sound itself, or more"
+    monkeypatch.setattr(A, "bg_run", fake)
+    fp, held = peak(lambda: A.chromaprint("fpcalc", pcm))
+    assert given == [pcm.astype("<i2").tobytes()] and fp.tolist() == [1, 2, 3]
+    assert held < 1.5, "a copy more than the fake's own"
+    # shorter than one value, and a piece of an odd length
+    assert A.envelope(pcm[:100]).size == 0 and np.array_equal(A.envelope(pcm[:147 * 4097 + 9]), whole[:4097])
+
+
 def test_blob_round_trip():
     p = A.fingerprint(_episode(20, 1)[: R * 60], 0, None)
     assert np.array_equal(A.from_blob(A.to_blob(p.fp, "<u4"), "<u4"), p.fp)

@@ -1,10 +1,10 @@
 """Song analysis in its own process.
 
-librosa and numba run all day here (the background analysis), and inside the
-server that has three costs: a segfault in numba's compiled code takes the
-whole app down (it happened in sample studio, core/sample/isolated.py), the
-~400 MB librosa keeps after a song is never given back, and the governor
-can't pause work that runs on the server's own threads.
+librosa runs all day here (the background analysis), and inside the server
+that has three costs: a segfault in numba's compiled code takes the whole app
+down (it happened in sample studio, core/sample/isolated.py), what librosa
+takes for a song is never given back, and the governor can't pause work that
+runs on the server's own threads.
 
 So one child process answers analysis requests, one song at a time, over a
 line protocol on its stdin and stdout:
@@ -19,6 +19,9 @@ line protocol on its stdin and stdout:
   its own, ``APART_MAX`` of those at the most
 - its memory is watched: past the cap (``background_work.analysis_memory_mb``,
   2048 by default) it's stopped and restarted, and that song fails with why
+- between two songs it holds about 135 MB, not 410: numba stays out unless
+  something needs it (core/analysis/without_compiler.py), and what a song took
+  goes back to the system when it's done (#2936)
 - idle for ``IDLE_EXIT_S`` it exits and hands its memory back; the next song
   starts it again (numba's disk cache makes that seconds, not a recompile)
 - paused it keeps its memory. when memory is what's missing, or the pause goes
@@ -56,7 +59,7 @@ IDLE_EXIT_S = float(os.environ.get("SOULSYNC_SONG_ANALYSIS_IDLE_EXIT", "120") or
 TIMEOUT_S = 900.0            # one song, not counting time the governor held it
 POLL_S = 0.5
 DEFAULT_MEMORY_MB = 2048
-NEEDS_MB = 500               # what one takes for an ordinary song, and a little over
+NEEDS_MB = 500               # the most a long song takes (402 measured), and a little over
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _LOCK = threading.Lock()
@@ -427,6 +430,9 @@ def _json_default(o: Any) -> Any:
 def _serve() -> None:
     # only replies use the real stdout; anything else printed goes to stderr
     out, sys.stdout = sys.stdout, sys.stderr
+    from core import memory_return
+    from core.analysis import without_compiler
+    without_compiler.install()      # before anything here can load librosa
     from core.analysis import blend, endless, features
     how = {"endless": endless.analyze, "blend": blend.analyze}
     for line in sys.stdin:
@@ -440,6 +446,7 @@ def _serve() -> None:
             reply = {"error": str(exc) or type(exc).__name__}
         out.write(json.dumps(reply, default=_json_default) + "\n")
         out.flush()
+        memory_return.give_back()
 
 
 if __name__ == "__main__":
