@@ -1136,7 +1136,10 @@ def _keep_best_plan(database, review: dict, *, config_manager, keep_file_id, con
     for i, a in enumerate(files):
         for b in files[i + 1:]:
             if not _candidate_pair(a, b, options, companions, guest_versions):
-                raise ValueError("The reviewed copies no longer form a compatible duplicate group")
+                # an id one copy lacked was filled in since and it isn't the
+                # other's: no retry can apply this, so it retires (#2890)
+                raise StaleReview("These copies are no longer the same recording; "
+                                  "the next duplicate scan reviews them again")
             if (not _strong_evidence(a, b) or a["norm_title"] != b["norm_title"]) and confirm_recording is not True:
                 raise NeedsRecordingConfirmation(
                     "Similar tags are review evidence only; confirm the same recording before Keep Best")
