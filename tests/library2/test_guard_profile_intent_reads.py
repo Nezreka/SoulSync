@@ -62,7 +62,10 @@ BACKGROUND_BASELINE = {
     "core/library2/dedup_repair.py": 1,
     # +1: the shared library's re-expansion follows the shared artist row;
     # members' new releases come from their own watchlist scan (split literal)
-    "core/library2/discography.py": 5,
+    # +1: whether the player may fetch an artist's catalogue (#2994). nobody is
+    # shown it: an artist the shared library or any profile watches is left to
+    # the watch, or a new release would be filed as known and never wished for
+    "core/library2/discography.py": 6,
     # an artist only a stranger's list named (#2974) stays when somebody follows
     # them: the shared flag and every profile's rule are both read for that
     "core/library2/hand_back.py": 1,
