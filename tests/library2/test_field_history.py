@@ -131,6 +131,21 @@ def test_a_connection_from_outside_cannot_write_past_it(db):
     assert outside["writer"] is None, "not the next writer's"
 
 
+def test_changes_from_outside_are_not_looked_at_again_by_every_commit(db):
+    # nobody signs them. left open, each commit after went through all of them
+    with closing(sqlite3.connect(str(db.database_path))) as outside:
+        outside.execute("INSERT INTO lib2_field_history(entity_type, entity_id, field, new_value, stamped, occurred_at)"
+                        " VALUES('track', 2, 'title', 'Undertow!', 0, datetime('now', '-1 hour'))")
+        outside.commit()
+    _retag(db)
+    with closing(db._get_connection()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM lib2_field_history WHERE stamped=0").fetchone()[0] == 0
+        theirs = changes(conn, entity_type="track", entity_ids=[2])[0]
+        ours = changes(conn, entity_type="track", entity_ids=[1])[0]
+    assert (theirs["writer"], theirs["run_id"], theirs["new_value"]) == (None, None, "Undertow!")
+    assert ours["writer"] == "repair:library_retag"
+
+
 def test_the_journal_cannot_be_rewritten(db):
     with closing(sqlite3.connect(str(db.database_path))) as raw:
         raw.execute("UPDATE lib2_tracks SET title='Outside' WHERE id=2")

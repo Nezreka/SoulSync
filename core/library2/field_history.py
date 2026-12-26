@@ -88,6 +88,8 @@ _INDEXES = (
 )
 _OPEN = "SELECT 1 FROM lib2_field_history WHERE stamped=0 LIMIT 1"
 _OPEN_IDS = "SELECT 1 FROM lib2_external_id_history WHERE stamped=0 LIMIT 1"
+#: how many of another connection's rows one commit closes
+_CLOSES = 5000
 
 
 # ── the journal ──────────────────────────────────────────────────────────────
@@ -211,9 +213,9 @@ def _frames() -> List[str]:
     frame = sys._getframe(1)
     while frame is not None:
         name = frame.f_code.co_filename
-        if name.startswith(_ROOT) and "/.venv/" not in name and "/site-packages/" not in name:
+        if name.startswith(_ROOT):
             path = name[len(_ROOT):].replace(os.sep, "/")
-            if path not in _PLUMBING:
+            if path not in _PLUMBING and "site-packages/" not in path and not path.startswith(".venv/"):
                 found.append(f"{path.removesuffix('.py').replace('/', '.')}.{frame.f_code.co_name}")
         frame = frame.f_back
     return found
@@ -239,7 +241,8 @@ def _open(conn: Any, question: str) -> bool:
 def stamp(conn: Any, age: float = 0.0) -> None:
     """put a name on what the transaction that is about to commit has written.
     ``age``: how long it has been open, in seconds. an older row without a
-    name is another connection's and stays that way. never raises"""
+    name is another connection's: it's closed without one, or every commit
+    after this would go through it again. never raises"""
     try:
         tables = [table for table, question in (("lib2_field_history", _OPEN), ("lib2_external_id_history", _OPEN_IDS))
                   if _open(conn, question)]
@@ -252,6 +255,8 @@ def stamp(conn: Any, age: float = 0.0) -> None:
                 f"UPDATE {table} SET writer=?, run_id=?, trail=?, by_profile=?, change_id=?, stamped=1"
                 " WHERE stamped=0 AND occurred_at>=datetime('now', ?)",
                 (writer, run_id, trail, profile, change_id, since))
+            conn.execute(f"UPDATE {table} SET stamped=1 WHERE id IN"
+                         f" (SELECT id FROM {table} WHERE stamped=0 LIMIT {_CLOSES})")
     except Exception as exc:  # noqa: BLE001 - a name is missing, the change is not
         logger.warning("could not say who wrote a catalogue change: %s", exc)
 
