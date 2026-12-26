@@ -154,7 +154,8 @@ def _still_there(folder: str) -> str:
 
 def plan_folder_scan(conn, server_source: str, since_utc: str,
                      locations: Sequence[str], roots=None,
-                     also: Iterable[str] = (), max_folders: Optional[int] = None) -> Optional[List[str]]:
+                     also: Iterable[str] = (), max_folders: Optional[int] = None,
+                     written: Optional[Iterable[str]] = None) -> Optional[List[str]]:
     """The server folders to scan for what changed since ``since_utc``, or None
     when a whole-library scan is the safe answer: nothing changed, too much
     changed, a folder no learned root covers, or one outside every library
@@ -164,7 +165,11 @@ def plan_folder_scan(conn, server_source: str, since_utc: str,
     a server whose whole-library scan costs hours takes far more folders."""
     if max_folders is None:
         max_folders = MAX_FOLDERS
-    folders = changed_folders(conn, since_utc, limit=max_folders + 1)
+    # ``written``: the folders finished downloads put files into, when the
+    # caller knows them. Then they are the plan, and the catalogue's
+    # updated_at (touched by background work too) isn't asked
+    written = list(dict.fromkeys(written or ()))
+    folders = written[:max_folders + 1] if written else changed_folders(conn, since_utc, limit=max_folders + 1)
     folders += [folder for folder in dict.fromkeys(_still_there(f) for f in also) if folder not in folders]
     if not folders or len(folders) > max_folders:
         return None

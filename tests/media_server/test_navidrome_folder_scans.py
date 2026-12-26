@@ -176,3 +176,66 @@ def test_with_nothing_kept_the_servers_last_scan_says_from_when(monkeypatch):
                         lambda _c, _s, since, left=(): planned.append(since) or ["/music/A/B"])
     mgr._execute_scan()
     assert planned == ["2026-12-25 20:50:00"]
+
+
+# ── the folders downloads wrote into ───────────────────────────────────────
+
+_ROOTS = sp.learn_roots([("/app/Transfer/X/Y/1.flac", "/music/X/Y/1.flac")], min_votes=1)
+
+def test_written_folders_are_the_plan_not_the_catalogues_updated_at(monkeypatch):
+    # background work stamps updated_at on thousands of rows an hour; asked
+    # alone, the catalogue named more folders than the limit
+    monkeypatch.setattr(sp, "changed_folders", lambda *a, **k: pytest.fail("updated_at asked"))
+    plan = sp.plan_folder_scan(None, "navidrome", "t", ["/music"], roots=_ROOTS,
+                               max_folders=500, written=["/app/Transfer/A/B", "/app/Transfer/A/B"])
+    assert plan == ["/music/A/B"]
+
+
+def test_without_written_folders_the_catalogue_still_says(monkeypatch):
+    monkeypatch.setattr(sp, "changed_folders", lambda conn, since, limit=0: ["/app/Transfer/C/D"])
+    assert sp.plan_folder_scan(None, "navidrome", "t", ["/music"], roots=_ROOTS,
+                               written=None) == ["/music/C/D"]
+
+
+def _downloads_manager(monkeypatch, since="2026-12-25 20:00:00"):
+    calls, planned = [], []
+    client = SimpleNamespace(trigger_folder_scan=lambda folders: calls.append(("folders", folders)) or True,
+                             trigger_library_scan=lambda: calls.append(("full",)) or True,
+                             get_scan_state=lambda: {"scanning": False, "last_scan": None})
+    mgr = wsm.WebScanManager(media_server_engine=None, delay_seconds=60)
+    monkeypatch.setattr(mgr, "_get_active_media_client", lambda: (client, "navidrome"))
+    monkeypatch.setattr(mgr, "_start_periodic_completion_check", lambda: None)
+    monkeypatch.setattr(mgr, "_saved_trigger_utc", lambda: since)
+    monkeypatch.setattr(mgr, "_save_trigger_utc", lambda value: None)
+
+    def plan(_c, _s, _since, left=()):
+        planned.append(set(mgr._scan_written))
+        return ["/music/A/B"]
+    monkeypatch.setattr(mgr, "_folder_scan_plan", plan)
+    return mgr, calls, planned
+
+
+def test_a_finished_download_names_its_folder_for_the_next_scan(monkeypatch):
+    mgr, calls, planned = _downloads_manager(monkeypatch)
+    mgr.note_written("/app/Transfer/A/B/01 - Song.flac")
+    mgr.note_written("/app/Transfer/A/B/02 - Song.flac")
+    mgr._execute_scan()
+    assert planned == [{"/app/Transfer/A/B"}]
+    mgr._reset_scan_state()
+    mgr._execute_scan()                       # the next scan starts empty
+    assert planned[-1] == set()
+
+
+def test_a_scan_the_server_refused_keeps_the_written_folders(monkeypatch):
+    mgr, calls, planned = _downloads_manager(monkeypatch)
+    mgr.note_written("/app/Transfer/A/B/01 - Song.flac")
+    monkeypatch.setattr(mgr, "_get_active_media_client", lambda: (None, None))
+    mgr._execute_scan()
+    assert mgr._written_folders == {"/app/Transfer/A/B"}
+
+
+def test_written_folders_plan_even_with_nothing_kept(monkeypatch):
+    mgr, calls, planned = _downloads_manager(monkeypatch, since=None)
+    mgr.note_written("/app/Transfer/A/B/01 - Song.flac")
+    mgr._execute_scan()
+    assert calls == [("folders", ["/music/A/B"])]

@@ -59,6 +59,10 @@ class WebScanManager:
         self._queued_downloads_only = True
         # folders a file moved away from, for the next folder scan
         self._left_folders = set()
+        # folders finished downloads wrote a file into (note_written), and the
+        # ones the scan running now was planned from
+        self._written_folders = set()
+        self._scan_written = frozenset()
         # catalogue clock (utc) of the last scan's trigger. None until this
         # process has scanned once: downloads from before a restart may never
         # have been scanned, so the first scan is always the whole library
@@ -241,6 +245,8 @@ class WebScanManager:
             downloads_only = self._pending_downloads_only
             self._pending_downloads_only = True
             left_folders, self._left_folders = self._left_folders, set()
+            # a whole-library scan covers them too
+            self._scan_written, self._written_folders = frozenset(self._written_folders), set()
             since = self._last_trigger_utc or self._saved_trigger_utc()
             self._timer = None
             self._timer_due = None
@@ -292,7 +298,7 @@ class WebScanManager:
                 # nothing kept yet: the server's own last scan says from when
                 since = self._catalogue_time(self._scan_baseline.get("last_scan"))
             folders = (self._folder_scan_plan(media_client, server_type, since, left_folders)
-                       if downloads_only and since else None)
+                       if downloads_only and (since or self._scan_written) else None)
             self._last_trigger_utc = self._utc_now(margin_seconds=120)
             self._save_trigger_utc(self._last_trigger_utc)
             success = False
@@ -339,6 +345,8 @@ class WebScanManager:
         with self._lock:
             self._last_trigger_utc = since
             self._left_folders |= left_folders
+            self._written_folders |= self._scan_written
+            self._scan_written = frozenset()
         self._save_trigger_utc(since)
         self._reset_scan_state()
 
@@ -399,6 +407,18 @@ class WebScanManager:
         so a file written while the scan was being triggered is caught next time"""
         return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - margin_seconds))
 
+    def note_written(self, path) -> None:
+        """a finished download put a file at ``path``: its folder goes in the
+        next downloads scan. The catalogue's updated_at can't say this alone:
+        background work (tags, quality info) touches thousands of rows an
+        hour without a file changing, and a plan from it alone grew past the
+        folder limit, so downloads got whole-library scans"""
+        text = str(path or "")
+        folder = text[:max(text.rfind("/"), text.rfind("\\"))]
+        if folder:
+            with self._lock:
+                self._written_folders.add(folder)
+
     def _folder_scan_plan(self, media_client, server_type, since, left_folders=()):
         """the folders, as the server sees them, that changed since the last
         scan; None means scan the whole library (see core.library2.scan_paths)"""
@@ -425,7 +445,8 @@ class WebScanManager:
                 limit = int(getattr(media_client, "folder_scan_limit", scan_paths.MAX_FOLDERS))
                 return scan_paths.plan_folder_scan(conn, server_type, since, locations,
                                                    roots=cached[1] or None, also=left_folders,
-                                                   max_folders=limit)
+                                                   max_folders=limit,
+                                                   written=self._scan_written or None)
         except Exception as e:  # noqa: BLE001 - any doubt scans the whole library
             logger.debug(f"folder scan plan failed, scanning everything: {e}")
             return None
