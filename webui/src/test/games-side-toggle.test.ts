@@ -72,6 +72,8 @@ function loadSwitchSide(): (side: string) => void {
     // i18n.js puts this on the page. here it knows one line in another language
     `var __t = (key, fallback) => (key === 'nav.side.taglineGames' ? 'Ретро-игры' : fallback);`,
     extractFunction('sideSubtitle', SIDE),
+    extractFunction('currentSide', SIDE),
+    extractFunction('drawSubtitle', SIDE),
     extractFunction('persistSide', SIDE),
     extractFunction('applySide', SIDE),
     // the games branch never reaches these; they exist so the lifted
