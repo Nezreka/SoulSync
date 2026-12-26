@@ -264,7 +264,9 @@ A mute ends when you close the player. While it lasts, the small player says **M
 
 **EQ**, in \`/player\` and in the sidebar player, opens the equalizer. It's one for both: what you set in one plays in the other. Pick a preset, or move the ten sliders.
 
-**Your headphones' own file.** Sites like AutoEq, PEQdB and squig.link make a text file for a pair of headphones, with a preamp and a list of filters (parametric EQ, the kind Equalizer APO reads). Press **Load a file**, drop the file on the panel, or **Paste one**, and it plays at once: every filter with its own frequency, gain and width. A \`GraphicEQ\` file works too, as ten bands close to its curve.
+**Find your headphones.** Press it and type the model. AutoEq has worked out curves for thousands of headphones from measurements by oratory1990, crinacle, Rtings and others, and the one you pick plays at once. When a model has several, the first is the one AutoEq trusts most. Your server gets the list from AutoEq's page on GitHub, so it has to be online.
+
+**A file of your own.** Sites like AutoEq, PEQdB and squig.link make a text file for a pair of headphones, with a preamp and a list of filters (parametric EQ, the kind Equalizer APO reads). Press **Load a file**, drop the file on the panel, or **Paste one**, and it plays at once: every filter with its own frequency, gain and width. A \`GraphicEQ\` file works too, as ten bands close to its curve.
 
 **Your own bands.** **Set your own bands** starts from what plays now. Drag a dot: sideways for the frequency, up and down for the gain, the mouse wheel on it for the width. Or type the numbers in the list below it. A band is a peak, a low or high shelf, a low or high pass, or a notch, and there can be 32 of them. **Save as a file** gives you the curve for another player.
 

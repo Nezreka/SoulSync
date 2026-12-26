@@ -187,6 +187,7 @@ OPTED_IN = {
     # its own equalizer curves
     "player.list_eq_curves": A.PLAYBACK,
     "player.change_eq_curve": A.PLAYBACK,
+    "player.find_headphones": A.PLAYBACK,
     "player.presence_beat": A.PLAYBACK,
     "player.presence_stop": A.PLAYBACK,
     "player.presence_list": A.PLAYBACK,

@@ -2416,6 +2416,28 @@ def change_eq_curve(curve_id):
         return _failed("equalizer curve save", "Couldn't save that curve.")
 
 
+@bp.route("/api/player/headphones", methods=["GET"])
+@device_playback
+@self_only
+def find_headphones():
+    """?q=: headphones with an equalizer curve of their own, from autoeq.
+    ?id=: that one's file, as text"""
+    from core.player import headphones
+    if _profile() is None:
+        return _signed_out()
+    try:
+        if "id" not in request.args:
+            return jsonify({"success": True, "headphones": headphones.search(request.args.get("q"))})
+        got = headphones.curve(request.args["id"])
+        if got is None:
+            return jsonify({"success": False, "error": "Those headphones aren't in the list"}), 404
+        return jsonify({"success": True, **got})
+    except headphones.HeadphonesError as e:
+        return jsonify({"success": False, "error": str(e)}), 502
+    except Exception:  # noqa: BLE001
+        return _failed("headphones search", "Couldn't search for headphones.")
+
+
 @bp.route("/api/player/commercials/config", methods=["GET"])
 @device_playback
 @self_only

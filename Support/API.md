@@ -1240,6 +1240,7 @@ The profile's own equalizer curves, the same list on every device of theirs. Whi
 - `GET /api/player/eq-curves`: `{curves: [{id, name, preampDb, filters}]}`, by name. A filter is `{on, kind, freq, gain, q}`: `kind` is `peak`, `lowshelf`, `highshelf`, `lowpass`, `highpass` or `notch`, `freq` 10 to 22000 Hz, `gain` -30 to 30 dB (0 for the last three), `q` 0.1 to 20. They are the Audio EQ Cookbook's filters, which AutoEq and Equalizer APO files mean too.
 - `PUT /api/player/eq-curves/<id>` with `{name, preampDb, filters}`: a new curve, or a change to one. The id is the client's own: up to 40 letters, numbers, `-` and `_`. `preampDb` is -40 to 12. Up to 60 curves of 32 filters each; anything else is a 400 that says what.
 - `DELETE /api/player/eq-curves/<id>`: `{deleted}`.
+- `GET /api/player/headphones?q=hd 650`: `{headphones: [{id, name, by}]}`, up to 30 headphones AutoEq has a curve for, the closest name first; `by` is who measured them. `?id=<id>` answers `{id, name, by, text}`, `text` being its parametric EQ file. 404 when it isn't in the list, 502 when AutoEq's page can't be reached.
 
 #### Notifications
 

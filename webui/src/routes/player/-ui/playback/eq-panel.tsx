@@ -41,6 +41,7 @@ import {
   peqText,
 } from '../../-engine/peq';
 import { EqGraph } from './eq-graph';
+import { Headphones } from './eq-headphones';
 import s from './eq-panel.module.css';
 import { CloseIcon } from './icons';
 
@@ -311,6 +312,7 @@ export function EqPanel({ onClose, className }: { onClose: () => void; className
   const preamp = curve ? curve.preampDb : profile.preampDb;
   const [said, setSaid] = useState<string | null>(null);
   const [paste, setPaste] = useState<string | null>(null);
+  const [finding, setFinding] = useState(false);
   const [over, setOver] = useState(false);
   const file = useRef<HTMLInputElement>(null);
 
@@ -463,6 +465,18 @@ export function EqPanel({ onClose, className }: { onClose: () => void; className
       </div>
 
       <div className={s.files}>
+        <button
+          type="button"
+          className={s.button}
+          aria-expanded={finding}
+          onClick={() => {
+            setSaid(null);
+            setPaste(null);
+            setFinding(!finding);
+          }}
+        >
+          Find your headphones
+        </button>
         <button type="button" className={s.button} onClick={() => file.current?.click()}>
           Load a file
         </button>
@@ -472,6 +486,7 @@ export function EqPanel({ onClose, className }: { onClose: () => void; className
           aria-expanded={paste !== null}
           onClick={() => {
             setSaid(null);
+            setFinding(false);
             setPaste(paste === null ? '' : null);
           }}
         >
@@ -493,7 +508,7 @@ export function EqPanel({ onClose, className }: { onClose: () => void; className
             Set your own bands
           </button>
         )}
-        <small>A parametric EQ file from AutoEq, PEQdB, squig.link or Equalizer APO.</small>
+        <small>Thousands of headphones measured by AutoEq, or any parametric EQ file.</small>
         <input
           ref={file}
           type="file"
@@ -506,6 +521,15 @@ export function EqPanel({ onClose, className }: { onClose: () => void; className
           }}
         />
       </div>
+      {finding ? (
+        <Headphones
+          onPick={(text, name) => {
+            const got = take(text, name);
+            setSaid(got.said);
+            if (got.ok) setFinding(false);
+          }}
+        />
+      ) : null}
       {paste !== null ? (
         <form
           className={s.paste}

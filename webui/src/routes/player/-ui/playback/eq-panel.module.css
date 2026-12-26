@@ -424,6 +424,59 @@
   gap: calc(var(--u) * 0.5);
 }
 
+.find {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.4);
+}
+
+.find .name {
+  flex: none;
+  width: 100%;
+}
+
+.found {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--u) * 12);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.foundRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--u) * 0.1) calc(var(--u) * 0.75);
+  width: 100%;
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.55);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--pl-text);
+  font: inherit;
+  font-size: calc(var(--u) * 0.82);
+  text-align: left;
+  cursor: pointer;
+}
+
+.foundRow small {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.72);
+}
+
+.foundRow:hover:not(:disabled) {
+  background: var(--elev-a06);
+}
+
+.foundRow:disabled {
+  cursor: default;
+}
+
 .text {
   flex: 1 1 auto;
   height: auto;
