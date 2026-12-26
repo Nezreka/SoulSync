@@ -802,6 +802,10 @@ export function auditSentence(e: AuditEntry, catalogue: Catalogue | null = null)
       return `${actor} changed what ${target} sees`;
     case 'feature_defaults_changed':
       return `${actor} changed what new profiles see`;
+    case 'side_turned_off':
+      return `${actor} turned ${e.target_name} off for everyone`;
+    case 'side_turned_on':
+      return `${actor} turned ${e.target_name} back on`;
     case 'device_signed_out':
       return self
         ? `${actor} signed out one of their devices`
@@ -813,9 +817,14 @@ export function auditSentence(e: AuditEntry, catalogue: Catalogue | null = null)
 
 export const isAccessEntry = (e: AuditEntry) =>
   e.action.startsWith('permissions_') ||
-  ['admin_granted', 'admin_revoked', 'features_changed', 'feature_defaults_changed'].includes(
-    e.action,
-  );
+  [
+    'admin_granted',
+    'admin_revoked',
+    'features_changed',
+    'feature_defaults_changed',
+    'side_turned_off',
+    'side_turned_on',
+  ].includes(e.action);
 
 /** invites still open */
 export const openInvites = (invites: Invite[]) => invites.filter((i) => i.state === 'open').length;

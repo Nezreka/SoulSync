@@ -1767,7 +1767,7 @@ def _my_features(db, profile_id):
         body['off'] + [side for side in off if side in body['offered']])
     # install-wide, so only an admin sees or changes it
     if is_admin_request():
-        body['background'] = ui_features.background_state(db)
+        body['background'] = ui_features.background_state(db, profile_id)
         body['music_only'] = ui_features.music_only_state(db, profile_id)
     else:
         # their own switch for it would do nothing
@@ -1927,16 +1927,23 @@ def set_feature_defaults():
 def set_feature_background():
     """pause a part's background jobs (#1909). admin only, install-wide. it
     only bites while every profile has the part hidden. {music_only: true}
-    turns every side but music off, whoever uses it (#2973)."""
+    turns every side but music off, whoever uses it (#2973), and
+    {side: 'games', on: false} just that one (#3051)."""
     from core import sides, ui_features
     if not is_admin_request():
         return jsonify({'success': False, 'error': 'Admin only'}), 403
     data = request.json or {}
     feature = data.get('feature')
     music_only = data.get('music_only')
-    if not isinstance(music_only, bool) and feature not in ui_features.BACKGROUND_FEATURES:
+    side, side_on = data.get('side'), data.get('on')
+    if side is not None:
+        if side not in ui_features.BACKGROUND_FEATURES or not isinstance(side_on, bool):
+            return jsonify({'success': False, 'error': "Send a side that can be turned off, and on: true or false"}), 400
+        turns_on = side_on
+    elif not isinstance(music_only, bool) and feature not in ui_features.BACKGROUND_FEATURES:
         return jsonify({'success': False, 'error': 'That part has no background pause'}), 400
-    turns_on = not (music_only if isinstance(music_only, bool) else data.get('paused'))
+    else:
+        turns_on = not (music_only if isinstance(music_only, bool) else data.get('paused'))
     if turns_on and sides.music_only_env():
         return jsonify({'success': False, 'fixed': True,
                         'error': f'{sides.MUSIC_ONLY_ENV} is set on this server, so it runs music only. '
@@ -1948,13 +1955,16 @@ def set_feature_background():
                         'error': 'Free up space or a restore is running. Try again when it finishes.'}), 409
     try:
         db = get_database()
-        if isinstance(music_only, bool):
+        if side is not None:
+            ui_features.set_side(db, side, side_on, asking=get_current_profile_id())
+            _audit('side_turned_on' if side_on else 'side_turned_off', None, sides.LABELS[side])
+        elif isinstance(music_only, bool):
             ui_features.set_music_only(db, music_only)
         else:
             ui_features.set_paused(db, feature, bool(data.get('paused')))
         # the answers below are asked for right away, not up to 15 s old
         sides.forget()
-        return jsonify({'success': True, 'background': ui_features.background_state(db),
+        return jsonify({'success': True, 'background': ui_features.background_state(db, get_current_profile_id()),
                         'music_only': ui_features.music_only_state(db, get_current_profile_id())})
     except Exception as e:
         logger.error("background pause save failed: %s", e)

@@ -46,9 +46,12 @@ export interface FeaturesPayload {
   admin_set?: boolean;
   /** admin view only: the member's own pick, null when they never made one */
   own_off?: string[] | null;
-  /** admins only, per side (podcasts, audiobooks, video, games): paused by
-   *  an admin, hidden by everyone, and so off for the server (#2783) */
-  background?: Record<string, { paused: boolean; everyone_hid: boolean; off?: boolean }>;
+  /** admins only, per side (podcasts, audiobooks, video, games): off for the
+   *  server (#2783), and how many others would lose it (#3051) */
+  background?: Record<
+    string,
+    { paused: boolean; everyone_hid: boolean; off?: boolean; others?: number }
+  >;
   /** the sides off for the whole server, for everyone (#2783) */
   sides_off?: string[];
   /** admins only: every side but music off with one switch (#2973). `fixed` is

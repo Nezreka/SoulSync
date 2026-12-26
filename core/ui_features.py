@@ -698,6 +698,43 @@ def set_paused(db, feature: str, paused: bool) -> List[str]:
     return clean
 
 
+def set_side(db, side: str, on: bool, asking: Optional[int] = None) -> None:
+    """an admin turns one side on or off for the whole server, whoever still
+    uses it (#3051). it took hiding it in every profile and then a second
+    switch, which nobody found. nothing is deleted and nobody's own choice is
+    touched, so on again it's all as it was. ``asking`` is the admin who
+    flipped it: on, it shows again for them, or they'd turn it on and not see
+    it."""
+    if side not in BACKGROUND_FEATURES:
+        raise ValueError(f"{side} can't be turned off")
+    now = set(load_paused(db))
+    if on:
+        now.discard(side)
+    else:
+        now.add(side)
+    _save_paused(db, now)
+    _set_latched(db, side, not on)
+    if (side in _latched(db)) == on:
+        raise RuntimeError("couldn't save which sides are on")
+    if on and asking is not None:
+        hidden = load_off(db, asking)
+        if side in hidden and not is_locked(db, asking):
+            save_off(db, asking, [f for f in hidden if f != side])
+    _nudge_sides()
+
+
+def users_of(db, side: str, asking: Optional[int] = None) -> int:
+    """how many other people still use this side, for the question before it
+    goes. the guest and a disabled profile don't count."""
+    try:
+        return sum(1 for p in (db.get_all_profiles() or [])
+                   if p.get("id") != asking and not p.get("is_guest") and not p.get("disabled")
+                   and not _profile_hides(db, p, side))
+    except Exception:  # noqa: BLE001 - only what the question says
+        logger.debug("who uses %s is unknown", side, exc_info=True)
+        return 0
+
+
 # "Music only" (#2973): one switch for what took hiding four parts in every
 # profile and then four more switches. it's the admin's call for the whole
 # server, whoever still uses a side. what was off before it is kept, so
@@ -883,14 +920,16 @@ def turn_on_from_setup(db, profile_id: Optional[int], purposes: Any) -> List[str
     return back
 
 
-def background_state(db) -> Dict[str, Dict[str, bool]]:
-    """per side: paused by an admin, hidden by everyone, and so off for the
-    server (#2783: nothing of it runs)."""
+def background_state(db, asking: Optional[int] = None) -> Dict[str, Dict[str, Any]]:
+    """per side: paused by an admin, hidden by everyone, off for the server
+    (#2783: nothing of it runs), and how many others would lose it (#3051)."""
     paused = set(load_paused(db))
     out = {}
     for f in BACKGROUND_FEATURES:
         hid = everyone_hid(db, f)
-        out[f] = {"paused": f in paused, "everyone_hid": hid, "off": side_off(db, f)}
+        off = side_off(db, f)
+        out[f] = {"paused": f in paused, "everyone_hid": hid, "off": off,
+                  "others": 0 if off else users_of(db, f, asking)}
     return out
 
 
@@ -920,6 +959,6 @@ __all__ = ["FEATURES", "FEATURE_IDS", "GROUPS", "PRESETS", "normalize_off", "pre
            "is_locked", "set_locked", "reset", "profile_payload", "default_payload",
            "admin_set_off", "own_off", "carry_over_2157", "save_admin_off", "admin_lock", "reset_own", "admin_payload",
            "BACKGROUND_FEATURES", "feature_for_automation", "everyone_hid", "load_paused",
-           "set_paused", "music_only", "set_music_only", "music_only_state", "background_paused", "side_off", "background_state", "pause_from_setup",
+           "set_paused", "set_side", "users_of", "music_only", "set_music_only", "music_only_state", "background_paused", "side_off", "background_state", "pause_from_setup",
            "turn_on_from_setup",
            "payload"]

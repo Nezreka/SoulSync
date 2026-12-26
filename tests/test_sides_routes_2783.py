@@ -84,7 +84,7 @@ def test_the_switches_turn_the_side_off_for_the_server(db, video_off):
     assert sides.is_off('video')
     assert not sides.is_off('games')
     state = uf.background_state(db)['video']
-    assert state == {'paused': True, 'everyone_hid': True, 'off': True}
+    assert state == {'paused': True, 'everyone_hid': True, 'off': True, 'others': 0}
 
 
 def test_showing_it_again_in_a_picker_only_changes_that_view(db, video_off):
@@ -301,6 +301,60 @@ def test_one_side_back_on_leaves_the_others_off(db, member):
             uf.set_paused(db, side, False)
 
 
+def test_an_admin_turns_one_side_off_for_everyone(db, member):
+    """#3051: one switch per side, whoever still uses it"""
+    c = _client(1)
+    before = _features(1)['background']['games']
+    assert before['off'] is False and before['others'] >= 1
+    try:
+        r = c.post(SWITCH, json={'side': 'games', 'on': False})
+        assert r.status_code == 200
+        assert r.get_json()['background']['games'] == {
+            'paused': True, 'everyone_hid': False, 'off': True, 'others': 0}
+        assert sides.off_sides() == ['games']
+        mine = _features(member)
+        # gone for them, and their own choice is still what it was
+        assert mine['off'] == [] and 'games-dashboard' in mine['hidden_pages']
+        assert 'games' not in mine['offered']
+        assert _client(member).post('/api/games/settings', json={}).status_code in (403, 409)
+        assert c.post('/api/games/settings', json={}).status_code == 409
+        assert uf.background_paused(db, uf.feature_for_automation({'action_type': 'games_seeding_sweep'}))
+        sides.apply()
+        assert not [w.name for w in sides.workers('games') if w.running and w.stop]
+        assert db.list_profile_audit(1, 0)[0]['action'] == 'side_turned_off'
+    finally:
+        c.post(SWITCH, json={'side': 'games', 'on': True})
+    assert sides.off_sides() == [] and _features(member)['hidden_pages'] == []
+
+
+def test_turned_on_again_it_shows_for_the_admin_who_did_it(db, member):
+    """hiding it was how it used to go off: on again, they'd not see it"""
+    c = _client(1)
+    uf.save_off(db, 1, ['podcasts', 'stats'])
+    uf.save_off(db, member, ['podcasts'])
+    try:
+        c.post(SWITCH, json={'side': 'podcasts', 'on': False})
+        c.post(SWITCH, json={'side': 'podcasts', 'on': True})
+        assert uf.load_off(db, 1) == ['stats']
+        assert uf.load_off(db, member) == ['podcasts']      # their own business
+        assert sides.off_sides() == []
+    finally:
+        uf.reset(db, 1)
+        uf.set_paused(db, 'podcasts', False)
+
+
+@pytest.mark.parametrize('body', [{'side': 'discover', 'on': False}, {'side': 'games'},
+                                  {'side': 'games', 'on': 'no'}])
+def test_only_a_side_and_a_yes_or_no(db, body):
+    assert _client(1).post(SWITCH, json=body).status_code == 400
+    assert sides.off_sides() == []
+
+
+def test_a_member_cant_turn_a_side_off(db, member):
+    assert _client(member).post(SWITCH, json={'side': 'games', 'on': False}).status_code == 403
+    assert sides.off_sides() == []
+
+
 def test_music_only_waits_out_free_up_space(db, member):
     c = _client(1)
     c.post(SWITCH, json={'music_only': True})
@@ -322,7 +376,7 @@ def test_the_server_can_be_set_to_music_only_from_outside(db, member, monkeypatc
     c = _client(1)
     assert _features(1)['music_only'] == {'on': True, 'fixed': True, 'others': 0}
     # no switch here changes it, and the answers say why
-    for body in ({'music_only': False}, {'feature': 'video', 'paused': False}):
+    for body in ({'music_only': False}, {'feature': 'video', 'paused': False}, {'side': 'video', 'on': True}):
         r = c.post(SWITCH, json=body)
         assert r.status_code == 409 and r.get_json()['fixed'] is True
         assert 'SOULSYNC_MUSIC_ONLY' in r.get_json()['error']

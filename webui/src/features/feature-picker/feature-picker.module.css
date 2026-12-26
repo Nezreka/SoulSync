@@ -177,9 +177,14 @@
   padding: 12px 16px;
   cursor: pointer;
 }
+.groupNote {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-3);
+}
 .row + .row,
-.subRow + .row,
-.subNote + .row {
+.rows > * + .row {
   border-top: 1px solid var(--line-a06);
 }
 

@@ -2852,6 +2852,8 @@ function pfAuditSentence(entry) {
         case 'profile_enabled': return `${actor} turned ${theirs} profile back on`;
         case 'features_changed': return `${actor} changed what ${target} sees`;
         case 'feature_defaults_changed': return `${actor} changed what new profiles see`;
+        case 'side_turned_off': return `${actor} turned ${entry.target_name} off for everyone`;
+        case 'side_turned_on': return `${actor} turned ${entry.target_name} back on`;
         case 'device_signed_out': {
             // the device's label rides in detail when the server keeps it
             const where = entry.detail ? ` on ${entry.detail}` : ' on one device';
