@@ -970,6 +970,11 @@ class SoulseekClient(DownloadSourcePlugin):
             logger.error("Error starting download of %s from %s: %s", filename, username, error)
         return None
 
+    def _peer_of_transfer(self, transfer_id: str) -> str:
+        """who a download of ours comes from, '' when it isn't one"""
+        wanted = str(transfer_id or '').strip()
+        return next((user for user, ids in list(self._owned_downloads().items()) if wanted in ids), '')
+
     @staticmethod
     def _looks_like_transfer_id(value: str) -> bool:
         """Whether this is a slskd transfer UUID rather than a filename.
@@ -1012,9 +1017,16 @@ class SoulseekClient(DownloadSourcePlugin):
         # for it as a path segment is what slskd rejects.
         if not self._looks_like_transfer_id(download_id):
             return await self._status_from_listing(filename=download_id)
-        
+
         try:
-            response = await self._make_request('GET', f'transfers/downloads/{download_id}')
+            # slskd reads the first part as a username: with the id alone it
+            # answered 404 for every download, and a finished one ended up as
+            # "stopped reporting" (#3058). it finds the transfer by its id,
+            # whatever name is in front, so one from before a restart is asked
+            # for with a dash.
+            peer = self._peer_of_transfer(download_id) or '-'
+            response = await self._make_request(
+                'GET', f'transfers/downloads/{self._quote(peer)}/{self._quote(download_id)}')
             if not response:
                 return None
 

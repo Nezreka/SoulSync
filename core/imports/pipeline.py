@@ -928,6 +928,42 @@ def _settle_wishlist_for_kept_existing(context: dict, final_path: str) -> None:
         logger.warning("[Protection] wishlist not settled for a kept library file: %s", exc)
 
 
+def _locked_against_us(file_path: str) -> bool:
+    """a file we can read but not tag: neither it nor its folder is ours to write"""
+    return not os.access(file_path, os.W_OK) and not os.access(os.path.dirname(file_path) or '.', os.W_OK)
+
+
+def _copy_we_may_tag(file_path: str, config_manager) -> str:
+    """the file to tag: itself, or a copy of ours when it's locked.
+
+    slskd running as another user leaves files SoulSync can read and not
+    change. every one of them went into the library without tags or a cover,
+    and only the log said so (#3058). the copy sits in the library's hidden
+    staging folder, so the move out of it is a rename. no room or no staging
+    folder: the file as it is, like before."""
+    if not _locked_against_us(file_path):
+        return file_path
+    import uuid
+    from core.downloads.atomic_album_publish import discard_unused_copy, note_copy, release_copies_dir
+    copies = release_copies_dir(docker_resolve_path(config_manager.get('soulseek.transfer_path', './Transfer')))
+    if not copies:
+        return file_path
+    copy = os.path.join(copies, uuid.uuid4().hex, os.path.basename(file_path))
+    try:
+        os.makedirs(os.path.dirname(copy))
+        shutil.copyfile(file_path, copy)   # not its mode: that one is why we're here
+        note_copy(copy, file_path)
+    except OSError as exc:
+        logger.warning("[Metadata] %s can't be tagged where it is, and copying it failed too: %s",
+                       os.path.basename(file_path), exc)
+        discard_unused_copy(copy, original=file_path)
+        return file_path
+    logger.warning("[Metadata] SoulSync may not change %s, so a copy of it is tagged and imported. Run your "
+                   "download client and SoulSync as the same user to stop files piling up in the download folder",
+                   file_path)
+    return copy
+
+
 def _is_soulsync_work_copy(file_path: str, config_manager) -> bool:
     """Whether ``file_path`` is a copy SoulSync owns and may transform before
     the move: in the downloads folder, or in a library's hidden staging folder
@@ -1629,6 +1665,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
     from core.imports import in_flight as _in_flight
     _in_flight.hold(file_path)
     _held_final = None
+    _own_copy = _locked_source = None
     try:
         if not os.path.exists(file_path):
             existing_final = context.get('_final_processed_path')
@@ -2738,6 +2775,12 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 )
             else:
                 logger.info("[Metadata Input] album_info: None (single track)")
+            # (a reorganize moves the library's own files: never a second copy of those)
+            _tagged = file_path if context.get('_library_reorganize') else _copy_we_may_tag(file_path, config_manager)
+            if _tagged != file_path:
+                _locked_source, _own_copy = file_path, _tagged
+                _in_flight.hold(_own_copy)
+                file_path = _own_copy
             _enhance_started = time.time()
             # a reused context must not carry an earlier attempt's release
             context.pop('_release_media', None)
@@ -3364,6 +3407,11 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 except OSError as _left_err:
                     logger.debug("unused lossy copy not removed (%s): %s", _left, _left_err)
         _in_flight.release(file_path)
+        if _own_copy:
+            from core.downloads.atomic_album_publish import discard_unused_copy
+            _in_flight.release(_own_copy)
+            _in_flight.release(_locked_source)
+            discard_unused_copy(_own_copy, original=_locked_source)
         _in_flight.release(_held_final)
         file_lock.release()
         with post_process_locks_lock:

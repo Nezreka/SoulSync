@@ -95,7 +95,27 @@ def test_a_real_transfer_id_still_uses_the_direct_endpoint(monkeypatch):
     found = asyncio.run(client.get_download_status("uuid-1"))
 
     assert found.id == "uuid-1"
-    assert asked == ["transfers/downloads/uuid-1"]
+    # slskd's address is downloads/{username}/{id}: the id alone was read as a
+    # username and answered 404 (#3058). not ours: a dash, it goes by the id
+    assert asked == ["transfers/downloads/-/uuid-1"]
+
+
+def test_one_of_ours_is_asked_for_under_its_peer(monkeypatch):
+    client = _client()
+    asked = []
+
+    async def _request(method, endpoint, **kwargs):
+        asked.append((method, endpoint))
+        if method == "POST":
+            return {"enqueued": [{"id": "own-1", "filename": "a\\x.flac", "username": "dj #1"}], "failed": []}
+        return None
+
+    monkeypatch.setattr(client, "_make_request", _request)
+    monkeypatch.setattr(client, "_store_update", lambda **k: None, raising=False)
+    assert asyncio.run(client.download("dj #1", "a\\x.flac", 10)) == "own-1"
+    asyncio.run(client.get_download_status("own-1"))
+
+    assert asked[-1] == ("GET", "transfers/downloads/dj%20%231/own-1")
 
 
 def test_the_match_is_on_the_leaf_name_not_the_whole_path(monkeypatch):

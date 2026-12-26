@@ -8836,7 +8836,7 @@ _QUICK_DONE = ('succeeded', 'completed', 'complete')
 _QUICK_DEAD = ('errored', 'error', 'failed', 'rejected', 'cancelled', 'canceled', 'aborted')
 
 
-def _track_quick_download(download_id, title, artist='', size_bytes=0, source_label=''):
+def _track_quick_download(download_id, title, artist='', size_bytes=0, source_label='', context_key=''):
     """Put a basic-search download on the Downloads page and keep it moving.
 
     This path hands the file to the orchestrator and returns, so there is no
@@ -8866,6 +8866,8 @@ def _track_quick_download(download_id, title, artist='', size_bytes=0, source_la
             if direct_download_state.is_cancelled(download_id):
                 direct_download_state.mark_status(download_id, 'cancelled')
                 return
+            if direct_download_state.is_settled(download_id):
+                return   # the import had the last word (#3058)
             try:
                 st = run_async(download_orchestrator.get_download_status(download_id),
                                timeout=20)
@@ -8876,6 +8878,10 @@ def _track_quick_download(download_id, title, artist='', size_bytes=0, source_la
                 misses += 1
                 # Gone from the client: finished and reaped, or never started.
                 if misses >= 15:
+                    if context_key and context_key in processed_download_ids:
+                        # the sweep has its file: it was done, and slskd cleared it
+                        direct_download_state.mark_status(download_id, 'completed')
+                        return
                     direct_download_state.mark_status(
                         download_id, 'failed',
                         error='The download client stopped reporting this transfer.')
@@ -9227,6 +9233,7 @@ def start_download():
                                 artist=track_data.get('artist') or '',
                                 size_bytes=file_size,
                                 source_label='Album download',
+                                context_key=context_key,
                             )
                         started_downloads += 1
                     else:
@@ -9448,6 +9455,7 @@ def start_download():
                     artist=data.get('artist') or username or '',
                     size_bytes=file_size,
                     source_label=source_label or 'Search',
+                    context_key=context_key,
                 )
                 logger.info(f"Starting simple track download: '{track_name}'")
                 add_activity_item("", "Track Download Started", f"'{track_name}'", "Now")
@@ -9781,6 +9789,7 @@ def _sweep_completed_downloads():
     # context is only dropped when no live transfer of that file exists (#2518)
     _dead_transfers = []
     _live_transfer_keys = set()
+    _not_on_disk = []
 
     if not transfers_data:
         # No Soulseek transfers, but continue to check YouTube/Tidal downloads below
@@ -9926,8 +9935,16 @@ def _sweep_completed_downloads():
                                                     processed_download_ids.add(context_key)
                                                     # Clean up retry tracking
                                                     del _download_retry_attempts[context_key]
+                                                    if not context.get('task_id'):
+                                                        _not_on_disk.append((context_key, file_info.get('id')))
                                                 else:
                                                     logger.warning(f"File not found yet: '{os.path.basename(filename_from_api)}' - Will retry (attempt {retry_count}/{_download_retry_max}, elapsed: {elapsed:.1f}s)")
+
+    # its card said it was done, and nothing was ever imported (#3058)
+    for _lost_key, _lost_id in _not_on_disk:
+        from core.downloads.file_finder import why_not_found
+        _give_up_taskless_import(_lost_key, download_id=_lost_id, reason=why_not_found(
+            docker_resolve_path(config_manager.get('soulseek.download_path', './downloads'))))
 
     for _dead_key, _dead_id, _dead_state in _dead_transfers:
         if _dead_key not in _live_transfer_keys:      # a newer grab of the same file is alive

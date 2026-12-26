@@ -392,6 +392,17 @@ def check_paths() -> List[dict]:
                                f"{shown} is made the first time SoulSync uses it.", fix, "gs-folders"))
         elif res.get("state") == "ok":
             out.append(finding(fid, "ok", "paths", f"{label} writable"))
+            stuck = res.get("stuck")
+            if stuck and key == "download":
+                # new ones keep coming in as that user, so changing the owner
+                # of what's there fixes nothing (#3058)
+                out.append(finding(
+                    fid + ".locked", "warning", "paths", "Downloads come in as another user",
+                    f"{stuck.get('count')} files or folders in {shown} belong to {stuck.get('owner')} and SoulSync "
+                    "can't change them, so finished downloads are copied and the originals stay behind. "
+                    + ("Give your download client and SoulSync the same PUID and PGID."
+                       if docker else "Run your download client and SoulSync as the same user."),
+                    fix, docs))
     return out
 
 

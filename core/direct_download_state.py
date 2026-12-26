@@ -206,6 +206,13 @@ def set_phase(batch_id: str, phase: str) -> None:
             batch["completion_time"] = time.time()
 
 
+def is_settled(task_id: str) -> bool:
+    """the card says how it ended: whoever still follows it can stop"""
+    with tasks_lock:
+        task = download_tasks.get(str(task_id or "").strip())
+        return bool(task) and task.get("status") in ("completed", "failed", "cancelled")
+
+
 def is_cancelled(task_id: str) -> bool:
     """True when the user cancelled the card on the Downloads page."""
     task_id = str(task_id or "").strip()
