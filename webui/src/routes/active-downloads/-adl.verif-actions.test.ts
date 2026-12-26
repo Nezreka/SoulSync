@@ -396,6 +396,19 @@ describe('bulk actions', () => {
     expect(sleeps).toEqual([500, 500, 500]);
   });
 
+  it('says when the file to delete was already gone', async () => {
+    ok('/api/verification/:id/delete', { success: true, file_deleted: false });
+    await unverifiedDelete('42', vi.fn());
+    expect(toasts[0].message).toBe(
+      'The file was already gone, so only the review entry was removed',
+    );
+
+    toasts = [];
+    ok('/api/verification/:id/delete', { success: true, file_deleted: true });
+    await unverifiedDelete('42', vi.fn());
+    expect(toasts[0].message).toBe('File deleted');
+  });
+
   it('pluralises the clean-orphans result correctly', async () => {
     ok('/api/verification/clean-orphans', { success: true, removed: 1, checked: 10 });
     await cleanOrphans(vi.fn());

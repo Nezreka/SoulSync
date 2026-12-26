@@ -179,7 +179,7 @@ def test_deleting_a_wrong_file_in_review_drops_its_library_row(db, tmp_path, mon
         conn.commit()
     monkeypatch.setattr(ver, 'get_database', lambda: db)
     monkeypatch.setattr(ver, '_get_library_history_row', lambda hid: {'id': hid, 'file_path': str(f)})
-    monkeypatch.setattr(ver, '_resolve_history_audio_path', lambda row: str(f))
+    monkeypatch.setattr(ver, '_resolve_recorded_audio_path', lambda row: str(f))
     monkeypatch.setattr(db, 'delete_library_history_rows', lambda ids: len(ids))
     view = ver.delete_verification_item.__wrapped__
     with Flask(__name__).app_context():

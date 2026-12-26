@@ -321,8 +321,13 @@ export function verificationApprove(historyId: string): Promise<AdlResult> {
   );
 }
 
-export function verificationDelete(historyId: string): Promise<AdlResult> {
-  return readJson<AdlResult>(
+export interface VerificationDeleteResult extends AdlResult {
+  /** false when the recorded file was already gone and only the entry went. */
+  file_deleted?: boolean;
+}
+
+export function verificationDelete(historyId: string): Promise<VerificationDeleteResult> {
+  return readJson<VerificationDeleteResult>(
     apiClient.post(`verification/${encodeURIComponent(historyId)}/delete`),
   );
 }

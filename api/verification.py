@@ -100,6 +100,17 @@ def _resolve_history_audio_path(row):
     )
 
 
+def _resolve_recorded_audio_path(row):
+    """The file this row was made for, or None when it is gone. No lookup by
+    title: once the file was replaced, that finds the replacement (#3030)."""
+    from core.matching.history_paths import resolve_recorded_audio_path
+    return resolve_recorded_audio_path(
+        row,
+        exists=os.path.exists,
+        resolve_library_path=_resolve_library_file_path,
+    )
+
+
 
 @bp.route('/api/verification/<int:history_id>/stream', methods=['GET'])
 @requires("music.access")
@@ -375,9 +386,10 @@ def delete_verification_item(history_id):
 
 def _reject_review_item(db, row, history_id, reason_code="human_rejected"):
     """the file is wrong: its source is blacklisted, the file and its library
-    row are deleted, and the review entry goes. returns (file_deleted,
-    blacklisted)."""
-    on_disk = _resolve_history_audio_path(row)
+    row are deleted, and the review entry goes. only the recorded file is
+    deleted, never another file of the same song (#3030). returns
+    (file_deleted, blacklisted)."""
+    on_disk = _resolve_recorded_audio_path(row)
     blacklisted = _blacklist_rejected_source(db, row, on_disk)
     file_deleted = False
     if on_disk and os.path.exists(on_disk):
@@ -480,7 +492,7 @@ def clean_orphan_verification_items():
         # decision (accepted a version mismatch) and stays for human approval.
         rows = db.get_library_history_unverified() or []
         result = find_orphan_history_ids(
-            rows, _resolve_history_audio_path,
+            rows, _resolve_recorded_audio_path,
             deletable=lambda r: r.get('verification_status') == 'unverified')
         if result['suspicious']:
             return jsonify({
