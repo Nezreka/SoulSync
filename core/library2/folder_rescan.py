@@ -61,9 +61,8 @@ def _reachable(folder: str) -> bool:
         return False
 
 
-def _audio_under(folder: str, recursive: bool, excluded: Iterable[str]) -> Dict[str, int]:
-    """``{path: size}`` of the audio files in ``folder``."""
-    out: Dict[str, int] = {}
+def _audio_under(folder: str, recursive: bool, excluded: Iterable[str]) -> Iterable[Tuple[str, int]]:
+    """Stream files into the watcher's one disk snapshot."""
     stack = [folder]
     excluded = tuple(excluded)
     while stack:
@@ -78,12 +77,11 @@ def _audio_under(folder: str, recursive: bool, excluded: Iterable[str]) -> Dict[
                                 stack.append(entry.path)
                             continue
                         if is_audio_name(entry.name):
-                            out[entry.path] = entry.stat().st_size
+                            yield entry.path, entry.stat().st_size
                     except OSError:
                         continue
         except OSError:
             continue
-    return out
 
 
 def _spellings(folder: str) -> List[str]:
@@ -355,7 +353,7 @@ def process_changes(database, root: str, units: List[Tuple[str, bool]],
     for folder, recursive in units:
         if not os.path.isdir(folder):
             continue
-        for path, size in _audio_under(folder, recursive, excluded).items():
+        for path, size in _audio_under(folder, recursive, excluded):
             if own_writes.is_own(path):
                 stats["own_writes_skipped"] += 1
                 continue

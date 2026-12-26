@@ -313,3 +313,25 @@ def test_player_settings_hold_levelling(tmp_path):
                 {"loudness_preamp": True}, {"video_loudness": "yes"}):
         with pytest.raises(S.SettingsError):
             S.put(db, 1, bad)
+
+
+@pytest.mark.parametrize("name", ["silence.mp3", "silence.flac", "silence.m4a", "silence.ogg", "silence.opus"])
+def test_tag_snapshot_reads_gain_from_one_parse(tmp_path, name, monkeypatch):
+    import mutagen
+    from core import tag_writer
+
+    path = _copy(tmp_path, name)
+    assert RG.write_replaygain_tags(path, -5.25, -0.5, -7.5, -0.2)
+    expected = RG.read_replaygain_tags(path)
+    real, opened = mutagen.File, []
+
+    def counted(*args, **kwargs):
+        opened.append(args[0])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(mutagen, "File", counted)
+    monkeypatch.setattr(tag_writer, "MutagenFile", counted)
+    tags = tag_writer.read_file_tags(path)
+    assert not tags["error"]
+    assert opened == [path]
+    assert {key: tags["replaygain_" + key] for key in expected} == expected

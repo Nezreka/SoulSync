@@ -463,7 +463,6 @@ def precache_tag_cache(database, config_manager, *, progress=None,
                             counts["updated"] += 1
                         if progress and counts["scanned"] % 50 == 0:
                             progress("tags", min(counts["scanned"], total), total)
-
     except Exception as e:  # noqa: BLE001
         logger.debug("tag cache precache error: %s", e)
     if progress:
