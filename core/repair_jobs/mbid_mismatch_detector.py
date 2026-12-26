@@ -28,6 +28,7 @@ The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import defaultdict
 from contextlib import closing
 from difflib import SequenceMatcher
@@ -35,6 +36,7 @@ from typing import Any, Dict, List, Optional
 
 from core.repair_jobs import register_job
 from core.repair_jobs.base import JobContext, JobResult, RepairJob, scoped_file_subjects
+from core.text.title_match import base_title_before_dash
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.mbid_mismatch")
@@ -51,13 +53,15 @@ SERVER_ISSUE_WAITS = (5, 30, 120, 300)
 # recordings in a row musicbrainz never answers before a turn gives up: one
 # alone is passed over, several mean musicbrainz itself is not answering
 UNANSWERED_IN_A_ROW = 3
+_UNBRACKETED_GUEST = re.compile(r'\s+(?:feat\.?|ft\.?|featuring)\s+.*$')
 
 
 def _normalize(s):
     """Lowercase, strip whitespace and common suffixes for comparison."""
     if not s:
         return ''
-    s = s.lower().strip()
+    # NFKC: a full-width space or bracket reads as the plain one
+    s = unicodedata.normalize('NFKC', s).lower().strip()
     # Strip parentheticals like (Live), (Remastered), (feat. X)
     s = re.sub(r'\s*\(.*?\)\s*', ' ', s)
     # Strip brackets like [Deluxe Edition]
@@ -73,6 +77,14 @@ def _title_matches(file_title, mb_title, threshold=TITLE_SIMILARITY_THRESHOLD):
         return True  # Can't compare, assume OK
     if a == b:
         return True
+    if SequenceMatcher(None, a, b).ratio() >= threshold:
+        return True
+    # One service writes a title longer than the other: "Go feat. X" and "Go",
+    # "Enemy - From the series ..." and "Enemy". The shorter reading can only
+    # clear a title, because approving a finding deletes the id
+    a, b = _UNBRACKETED_GUEST.sub('', a), _UNBRACKETED_GUEST.sub('', b)
+    if (' - ' in a) != (' - ' in b):   # two tails can name two recordings
+        a, b = base_title_before_dash(a), base_title_before_dash(b)
     return SequenceMatcher(None, a, b).ratio() >= threshold
 
 
