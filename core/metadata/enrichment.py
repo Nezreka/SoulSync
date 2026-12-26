@@ -184,7 +184,10 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
             if audio_file.tags is not None:
                 if len(audio_file.tags) > 0:
                     tag_keys = list(audio_file.tags.keys())[:15]
-                    logger.info("Clearing %s existing tags: %s", len(audio_file.tags), ", ".join(str(k) for k in tag_keys))
+                    # a key can carry raw bytes (a malformed frame id): only
+                    # its printable start is logged, or the log goes binary
+                    logger.info("Clearing %s existing tags: %s", len(audio_file.tags),
+                                ", ".join(_printable_key(k) for k in tag_keys))
                 audio_file.tags.clear()
             else:
                 audio_file.add_tags()
@@ -409,3 +412,9 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
             from core.metadata.core_tag_guard import ensure_core_tags
             ensure_core_tags(file_path, context, artist, album_info)
             return False
+
+
+def _printable_key(key, limit: int = 60) -> str:
+    """a tag key fit for a log line: printable characters only, cut short"""
+    text = ''.join(ch if ch.isprintable() else '?' for ch in str(key))
+    return text if len(text) <= limit else text[:limit] + '…'
