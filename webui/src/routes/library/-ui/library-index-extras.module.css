@@ -392,7 +392,8 @@
     flex: 1 1 100%;
   }
 
-  .searchWrap input {
+  .searchWrap input,
+  .filterButton {
     width: 100%;
   }
 
