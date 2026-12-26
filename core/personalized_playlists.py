@@ -11,6 +11,7 @@ from collections import Counter
 import random
 import json
 import threading
+from core.library2.provider_ids import external_id_sql
 from utils.logging_config import get_logger
 
 logger = get_logger("personalized_playlists")
@@ -39,7 +40,7 @@ _OWNED_PROVIDER_IDS_SQL = """
                       AND (t.spotify_id IS NOT NULL OR t.external_ids NOT IN ('', '{}'))"""
 
 # the provider ids of every track you own, which every discover shelf leaves
-# out. building them walks the whole catalogue (~4s on a big library).
+# out. building them walked the whole catalogue (~4s on a big library).
 #
 # they used to be kept in temp tables "per pooled connection", refilled after
 # five minutes. the pool drops a connection's temp tables when it is handed
@@ -104,8 +105,46 @@ def _owned_pool_stamp(conn) -> tuple:
             conn.execute("SELECT MAX(id) FROM discovery_pool").fetchone()[0])
 
 
+# a pool row's id, the index that finds the library track carrying it, and what
+# that index is built on
+_OWNED_LOOKUPS = (
+    ('spotify_track_id', 'idx_lib2_tracks_spotify', 't.spotify_id'),
+    ('itunes_track_id', 'idx_lib2_tracks_ext_itunes', external_id_sql('t.external_ids', 'itunes')),
+    ('deezer_track_id', 'idx_lib2_tracks_ext_deezer', external_id_sql('t.external_ids', 'deezer')),
+)
+
+
 def _build_owned_pool_ids(conn) -> Tuple[int, ...]:
-    """The ids of the discovery pool rows whose track is already owned."""
+    """The ids of the discovery pool rows whose track is already owned.
+
+    asked from the pool's side: each pool id is looked up in the index the
+    library keeps for it. unpacking the ids of all 310k owned tracks first took
+    6s of cpu, 17s from a cold disk, for the same answer this has in 1s"""
+    import sqlite3
+    owned: set = set()
+    try:
+        for column, index, expression in _OWNED_LOOKUPS:
+            # TRIM: a bare text column would turn the expression index off.
+            # INDEXED BY: without its index this reads the library once per
+            # pool row, so that has to fail here instead. one json row, not a
+            # row a track (#2816)
+            packed = conn.execute(f"""
+                SELECT json_group_array(p.id) FROM discovery_pool p
+                 WHERE p.{column} IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM lib2_tracks t INDEXED BY {index}
+                                WHERE {expression} = TRIM(p.{column})
+                                  AND EXISTS (SELECT 1 FROM lib2_track_files f
+                                               WHERE f.track_id = t.id AND f.file_state = 'active'
+                                                 AND TRIM(f.path) <> ''))""").fetchone()[0]
+            owned.update(json.loads(packed))
+    except sqlite3.OperationalError as e:
+        logger.debug("owned pool ids: an id index is missing, reading every track: %s", e)
+        return _build_owned_pool_ids_by_reading_all(conn)
+    return tuple(sorted(owned))
+
+
+def _build_owned_pool_ids_by_reading_all(conn) -> Tuple[int, ...]:
+    """the same for a library whose id indexes aren't there (yet)"""
     names = ('owned_spotify', 'owned_itunes', 'owned_deezer')
     try:
         conn.execute("DROP TABLE IF EXISTS temp.owned_all")
