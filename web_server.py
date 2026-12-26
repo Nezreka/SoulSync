@@ -7354,6 +7354,22 @@ def auth_tidal():
         return f"<h1>Tidal Authentication Error</h1><p>{str(e)}</p>", 500
 
 
+def _auth_failed_page(service: str, why) -> str:
+    """what a sign in that didn't work shows. the words can come straight from
+    the address bar (these pages are open to anyone), so never as html"""
+    from html import escape
+    return f"<h1>{service} Authentication Failed</h1><p>{escape(str(why))}</p>"
+
+
+def _spotify_refused(error) -> str:
+    """the log line, the activity and the sentence for a failed exchange"""
+    from core.metadata.spotify_signin import why_refused
+    from core.spotify_client import normalize_spotify_oauth_config
+    why = why_refused(error, normalize_spotify_oauth_config(config_manager.get_spotify_config()))
+    add_activity_item("", "Spotify Auth Failed", why, "Now")
+    return why
+
+
 def _spotify_auth_result_page(detail_text: str, authenticated: bool = True) -> str:
     """Return the post-auth page and notify the opener."""
     title = "Spotify Authentication Successful" if authenticated else "Spotify Authentication Completed"
@@ -7412,7 +7428,7 @@ def spotify_callback():
         if error:
             logger.error(f"Spotify OAuth error on port 8008: Spotify returned error: {error}")
             add_activity_item("", "Spotify Auth Failed", f"Spotify returned error: {error}", "Now")
-            return f"<h1>Spotify Authentication Failed</h1><p>Spotify returned error: {error}</p>", 400
+            return _auth_failed_page("Spotify", f"Spotify returned error: {error}"), 400
 
         # No code AND no error — check if query params were stripped
         if request.args:
@@ -7501,9 +7517,9 @@ def spotify_callback():
         else:
             raise Exception("Failed to exchange authorization code for access token")
     except Exception as e:
-        logger.error(f"Spotify OAuth callback error on port 8008: {e}")
-        add_activity_item("", "Spotify Auth Failed", f"Token processing failed: {str(e)}", "Now")
-        return f"<h1>Spotify Authentication Failed</h1><p>{str(e)}</p>", 400
+        why = _spotify_refused(e)
+        logger.error(f"Spotify OAuth callback error on port 8008: {e} ({why})")
+        return _auth_failed_page("Spotify", why), 400
 
 
 @app.route('/api/spotify/disconnect', methods=['POST'])
@@ -7611,7 +7627,7 @@ def tidal_callback():
     if not auth_code:
         error = request.args.get('error', 'Unknown error')
         error_description = request.args.get('error_description', 'No description provided.')
-        return f"<h1>Tidal Authentication Failed</h1><p>Error: {error}</p><p>{error_description}</p><p>Please close this window and try again.</p>", 400
+        return _auth_failed_page("Tidal", f"{error}: {error_description} Please close this window and try again."), 400
 
     try:
         outcome = _finish_tidal_auth(auth_code)
@@ -7666,7 +7682,7 @@ def deezer_callback():
     error_reason = request.args.get('error_reason', '')
 
     if not auth_code:
-        return f"<h1>Deezer Authentication Failed</h1><p>{error_reason or 'No authorization code received.'}</p>", 400
+        return _auth_failed_page("Deezer", error_reason or 'No authorization code received.'), 400
 
     # the install-wide deezer account is the admin's to bind
     if not _oauth_callback_allowed("deezer:global"):
@@ -24173,12 +24189,12 @@ def start_oauth_callback_servers():
                         else:
                             raise Exception("Failed to exchange authorization code for access token")
                     except Exception as e:
-                        _oauth_logger.error(f"Spotify token processing error: {e}")
-                        add_activity_item("", "Spotify Auth Failed", f"Token processing failed: {str(e)}", "Now")
+                        why = _spotify_refused(e)
+                        _oauth_logger.error(f"Spotify token processing error: {e} ({why})")
                         self.send_response(400)
                         self.send_header('Content-type', 'text/html')
                         self.end_headers()
-                        self.wfile.write(f'<h1>Spotify Authentication Failed</h1><p>{str(e)}</p>'.encode())
+                        self.wfile.write(_auth_failed_page("Spotify", why).encode())
                 elif 'error' in query_params:
                     error = query_params['error'][0]
                     _oauth_logger.error(f"Spotify OAuth error returned by Spotify: {error}")
@@ -24187,7 +24203,7 @@ def start_oauth_callback_servers():
                     self.send_response(400)
                     self.send_header('Content-type', 'text/html')
                     self.end_headers()
-                    self.wfile.write(f'<h1>Spotify Authentication Failed</h1><p>Spotify returned error: {error}</p>'.encode())
+                    self.wfile.write(_auth_failed_page("Spotify", f"Spotify returned error: {error}").encode())
                 else:
                     # No code AND no error — callback was hit without OAuth params
                     _oauth_logger.error("Spotify callback received without OAuth parameters (no code or error)")

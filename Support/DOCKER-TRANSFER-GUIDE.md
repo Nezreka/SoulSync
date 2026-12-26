@@ -82,15 +82,7 @@ limits:
 ```
 
 **Option 2: Reduce SoulSync workers**
-In SoulSync settings → `config.json`:
-```json
-{
-  "database": {
-    "path": "database/music_library.db",
-    "max_workers": 3  // Reduce from 5 to 3
-  }
-}
-```
+In SoulSync, lower **Concurrent downloads** under Settings > Downloads.
 
 ### 5. Understanding the Workflow
 
