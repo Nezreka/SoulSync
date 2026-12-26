@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from core.player.guide import service
+from core.player.guide.schedule import MAX_SECONDS
 
 HERE = Path(__file__).parent
 
@@ -187,6 +188,47 @@ def test_a_rebuild_keeps_the_schedules_of_unchanged_channels(src):
     service.carry_days(second, changed)
     assert "type-movies" not in changed["days"]
     assert "type-tv" in changed["days"]
+
+
+def test_a_day_points_at_the_pools_items_and_a_rebuild_keeps_them(src):
+    """every program was a full copy of its item, a quarter of a million of
+    them for one profile (#2936)"""
+    first = service.build(src["inputs"], src["now"])
+    service.carry_days(None, first)
+    service.window(first, src["from"], src["to"])
+
+    def items(built):
+        ads = {id(c) for ch in built["channels"]
+               for c in ((ch.get("schedule") or {}).get("commercials") or {}).get("clips") or []}
+        first_airings = {id(p["item"]) for ch in built["channels"]
+                         for p in (ch.get("schedule") or {}).get("premieres") or []}
+        return {id(i) for ch in built["channels"] for i in ch["pool"]} | ads | first_airings
+    # a film over six hours airs cut to that, so it is its own item
+    slots = [s for days in first["days"].values() for day in days.values() for s in day
+             if s[0].get("seconds") != MAX_SECONDS]
+    assert slots and {id(s[0]) for s in slots} <= items(first)
+    # the five-minute rebuild reads everything anew: the kept days and the
+    # channels share one set of items, not two
+    second = service.build(json.loads(json.dumps(src["inputs"])), src["now"])
+    assert service.carry_days(first, second) == len(second["channels"])
+    pools = {c["id"]: c["pool"] for c in first["channels"]}
+    assert all(c["pool"] is pools[c["id"]] for c in second["channels"])
+
+
+def test_a_guide_nobody_opens_is_let_go(src, monkeypatch):
+    service.reset()
+    for who in ("away", "daily"):
+        assert service.guide_for(who, _fetch_from(src["inputs"]), now_ms=src["now"], wait=30.0)
+    real, later = time.time, [service.IDLE_SECONDS - 60]
+    monkeypatch.setattr(service.time, "time", lambda: real() + later[0])
+    built = service.guide_for("daily", _fetch_from(src["inputs"]), now_ms=src["now"])
+    assert built and "away" in service._state
+    later[0] = service.IDLE_SECONDS + 60
+    assert service.guide_for("daily", _fetch_from(src["inputs"]), now_ms=src["now"])
+    assert set(service._state) == {"daily"}
+    for st in list(service._state.values()):
+        st["thread"].join(30)
+    service.reset()
 
 
 def test_a_published_build_warms_the_days_without_holding_the_answer(src, monkeypatch):

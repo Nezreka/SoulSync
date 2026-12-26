@@ -30,6 +30,9 @@ logger = get_logger("player.guide")
 
 INPUTS_TTL = 300.0
 KEEP_BUILDS = 24
+# a guide nobody opened for this long is let go: each profile's is its own, and
+# on a big library that's tens of MB (#2936). a daily viewer never waits for one
+IDLE_SECONDS = 48 * 3600.0
 # the inputs read side by side (in-process requests, mostly waiting on the db)
 FETCH_WORKERS = 6
 _lock = threading.Lock()
@@ -259,17 +262,24 @@ def carry_days(previous: Optional[Dict[str, Any]], built: Dict[str, Any]) -> int
     """sign the new build's channels and hand over the previous build's
     scheduled days for every channel that didn't change (a five-minute
     refresh whose inputs moved, someone watched a film, rebuilt every
-    channel's day from nothing before). returns how many were kept"""
+    channel's day from nothing before). a channel kept also keeps the pool it
+    had: the days point at its items, so the new one would be a second copy.
+    returns how many were kept"""
     sigs = {c["id"]: _channel_sig(c) for c in built["channels"]}
     built["sigs"] = sigs
     if not previous or previous.get("clock_raw") != built.get("clock_raw"):
         return 0
     old_sigs = previous.get("sigs") or {}
     old_days = previous.get("days") or {}
+    old_pools = {c["id"]: c["pool"] for c in previous.get("channels") or []}
     kept = 0
-    for cid, sig in sigs.items():
+    for c in built["channels"]:
+        cid = c["id"]
+        if old_sigs.get(cid) != sigs[cid]:
+            continue
+        c["pool"] = old_pools.get(cid, c["pool"])
         days = old_days.get(cid)
-        if days and old_sigs.get(cid) == sig:
+        if days:
             built["days"][cid] = days
             kept += 1
     return kept
@@ -327,6 +337,13 @@ def stale(who: Optional[str] = None) -> None:
                 st["again"] = True
 
 
+def _let_go(now: float) -> None:
+    """drop the guides nobody opened for a while (the caller holds the lock)"""
+    for who in [k for k, st in _state.items()
+                if now - st.get("used", now) > IDLE_SECONDS and not _alive(st)]:
+        del _state[who]
+
+
 def _alive(st: Dict[str, Any]) -> bool:
     return st["thread"] is not None and st["thread"].is_alive()
 
@@ -357,6 +374,8 @@ def guide_for(who: str, fetch: Fetch, *, now_ms: Optional[float] = None, refresh
     with _lock:
         st = _state.setdefault(who, {"built": None, "at": 0.0, "fingerprint": None,
                                      "thread": None, "error": None})
+        st["used"] = time.time()
+        _let_go(st["used"])
         current = _current(st)
         if current and time.time() - st["at"] < INPUTS_TTL:
             return st["built"]

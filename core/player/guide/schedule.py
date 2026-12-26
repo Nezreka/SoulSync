@@ -21,7 +21,7 @@ from __future__ import annotations
 import datetime as _dt
 import math
 import re
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 MIN_SECONDS = 60
 MAX_SECONDS = 6 * 60 * 60
@@ -196,10 +196,35 @@ def _clip_seconds(c: Dict[str, Any]) -> float:
     return max(10, min(95, c.get("duration_seconds") or 30))
 
 
+# what airs, kept small: (item, start, end, how). a day is remembered for every
+# channel of every profile's guide, so it points at the pool's own item; as a
+# full copy each, 943 channels took a quarter of a million dicts (#2936)
+Slot = Tuple[Dict[str, Any], float, float, int]
+_AS_IS, _PREMIERE, _AD = 0, 1, 2
+
+
+def program(slot: Slot) -> Dict[str, Any]:
+    """the program a slot stands for, as the web page has it"""
+    item, start, end, how = slot
+    if how == _AD:
+        return {"key": f"commercial:{item['id']}", "kind": "commercial", "title": item.get("title"),
+                "subtitle": "Commercial Break", "seconds": _clip_seconds(item), "start": start, "end": end}
+    if how == _PREMIERE:
+        return {**item, "seconds": min(item["seconds"], MAX_SECONDS), "start": start, "end": end,
+                "premiere": True}
+    return {**item, "start": start, "end": end}
+
+
 def schedule_day(channel_id: str, pool: Sequence[Dict[str, Any]], day_ms: float,
                  options: Optional[Dict[str, Any]], clock: GuideClock) -> List[Dict[str, Any]]:
     """scheduleDayUncached: one day of a channel from midnight until the pool
     runs past the end of the day"""
+    return [program(s) for s in day_slots(channel_id, pool, day_ms, options, clock)]
+
+
+def day_slots(channel_id: str, pool: Sequence[Dict[str, Any]], day_ms: float,
+              options: Optional[Dict[str, Any]], clock: GuideClock) -> List[Slot]:
+    """the same day as slots"""
     options = options or {}
     items = airable(pool)
     if not items:
@@ -211,7 +236,7 @@ def schedule_day(channel_id: str, pool: Sequence[Dict[str, Any]], day_ms: float,
 
     comm = options.get("commercials")
     comm_clips = comm["clips"] if comm and comm.get("enabled") and comm.get("clips") else None
-    out: List[Dict[str, Any]] = []
+    out: List[Slot] = []
     state = {"cursor": day_start, "since_break": 0, "last_break": set()}
 
     def place_break(after: Dict[str, Any]) -> None:
@@ -253,11 +278,8 @@ def schedule_day(channel_id: str, pool: Sequence[Dict[str, Any]], day_ms: float,
         for c in chosen:
             if state["cursor"] >= day_end:
                 break
-            dur = _clip_seconds(c)
-            c_end = state["cursor"] + dur * 1000
-            out.append({"key": f"commercial:{c['id']}", "kind": "commercial", "title": c.get("title"),
-                        "subtitle": "Commercial Break", "seconds": dur,
-                        "start": state["cursor"], "end": c_end})
+            c_end = state["cursor"] + _clip_seconds(c) * 1000
+            out.append((c, state["cursor"], c_end, _AD))
             state["cursor"] = c_end
 
     premieres = sorted(
@@ -271,8 +293,7 @@ def schedule_day(channel_id: str, pool: Sequence[Dict[str, Any]], day_ms: float,
             p = premieres[nxt["i"]]
             nxt["i"] += 1
             seconds = min(p["item"]["seconds"], MAX_SECONDS)
-            out.append({**p["item"], "seconds": seconds, "start": state["cursor"],
-                        "end": state["cursor"] + seconds * 1000, "premiere": True})
+            out.append((p["item"], state["cursor"], state["cursor"] + seconds * 1000, _PREMIERE))
             state["cursor"] += seconds * 1000
 
     def place(item: Dict[str, Any]) -> None:
@@ -284,7 +305,7 @@ def schedule_day(channel_id: str, pool: Sequence[Dict[str, Any]], day_ms: float,
         if nxt["i"] < len(premieres) and premieres[nxt["i"]]["at"] < end:
             end = premieres[nxt["i"]]["at"]
         if end - cursor >= MIN_SECONDS * 1000:
-            out.append({**item, "start": cursor, "end": end})
+            out.append((item, cursor, end, _AS_IS))
         aired = max(0, js_round((end - cursor) / 1000))
         state["cursor"] = max(cursor, end)
         if comm_clips and aired > 0:
@@ -556,7 +577,7 @@ def _js_num(value: float) -> str:
 
 def programs_in_window(channel_id: str, pool: Sequence[Dict[str, Any]], frm: float, to: float,
                        options: Optional[Dict[str, Any]], clock: GuideClock,
-                       day_cache: Optional[Dict[Any, List[Dict[str, Any]]]] = None) -> List[Dict[str, Any]]:
+                       day_cache: Optional[Dict[Any, List[Slot]]] = None) -> List[Dict[str, Any]]:
     """programsInWindow: the programs overlapping [frm, to). yesterday's run
     can still be airing after midnight, so the window looks at the day before"""
     if to <= frm:
@@ -565,17 +586,17 @@ def programs_in_window(channel_id: str, pool: Sequence[Dict[str, Any]], frm: flo
     day_start = clock.start_of_day(frm) - DAY_MS
     while day_start < to:
         key = (channel_id, day_start)
-        programs = day_cache.get(key) if day_cache is not None else None
-        if programs is None:
-            programs = schedule_day(channel_id, pool, day_start, options, clock)
+        slots = day_cache.get(key) if day_cache is not None else None
+        if slots is None:
+            slots = day_slots(channel_id, pool, day_start, options, clock)
             if day_cache is not None:
-                day_cache[key] = programs
+                day_cache[key] = slots
         next_day = clock.start_of_day(day_start + 36 * 3_600_000)
-        for program in programs:
-            end = min(program["end"], next_day)
-            if program["start"] >= next_day:
+        for slot in slots:
+            end = min(slot[2], next_day)
+            if slot[1] >= next_day:
                 break
-            if end > frm and program["start"] < to:
-                out.append({**program, "end": end})
+            if end > frm and slot[1] < to:
+                out.append({**program(slot), "end": end})
         day_start = next_day
     return out
