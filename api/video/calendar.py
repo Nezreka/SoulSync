@@ -260,7 +260,8 @@ def register_routes(bp):
         here so the button and the count can't disagree. Each one gets an
         airing receipt, so the automation doesn't offer it a second time.
         While an anime library is usable anime is counted apart (``anime``,
-        ``anime_added``) and ``added`` / ``shows`` leave it out."""
+        ``anime_added``) and ``added`` / ``shows`` leave it out. Each show
+        gets this profile's usual quality for it: an anime show anime's."""
         from . import get_video_db
         try:
             body = request.get_json(silent=True) or {}
@@ -277,11 +278,6 @@ def register_routes(bp):
                 return jsonify({"success": True, "added": 0, "shows": 0})
             db = get_video_db()
             pid = _profile()
-            # the quality these get (#2168): this profile's usual one for shows
-            from .access import member_quality
-            quality, refused = member_quality(db, "show")
-            if refused:
-                return refused
             from .kids import video_cap
             eps = _episodes(db, start, end,
                             scope="all" if body.get("scope") == "all" else "watchlist",
@@ -309,6 +305,22 @@ def register_routes(bp):
             added = anime_added = 0
             server = resolve_video_server()
             anime = _anime_groups(db, groups)
+            # the quality each show gets (#2168): this profile's usual one,
+            # an anime show's on the anime rows. all of them before anything
+            # is added, so a refusal adds nothing
+            from . import access
+            held_anime = anime is not None and access.anime_live()
+            usual: dict = {}
+            quality_for: dict = {}
+            for tid in groups:
+                kind = "anime" if held_anime and tid in anime else "show"
+                key = (kind, tid if kind == "anime" else None)
+                if key not in usual:
+                    usual[key] = access.member_quality(db, kind, tmdb_id=key[1])
+                quality, refused = usual[key]
+                if refused:
+                    return refused
+                quality_for[tid] = quality
             for tid, g in groups.items():
                 e = g["e"]
                 # a show you don't own has no poster proxy; TMDB's poster keeps the
@@ -322,6 +334,7 @@ def register_routes(bp):
                     anime_added += n
                 else:
                     added += n
+                quality = quality_for.get(tid)
                 if quality is not None:
                     for x in g["eps"]:
                         db.set_wishlist_quality_for_tmdb(tid, quality, season_number=x["season_number"],

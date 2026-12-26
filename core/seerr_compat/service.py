@@ -50,8 +50,9 @@ _FILTERS = {
 # soulsync kind -> (permission rows, resolver media); "anime" is a show on
 # the anime side, held to the anime rows
 _ROWS = {"movie": ("movies", "movie"), "show": ("tv", "tv"), "anime": ("anime", "anime")}
-# the quality profiles' media type each kind asks for (anime uses the show ones)
-_QUALITY_MEDIA = {"movie": "movie", "show": "tv", "anime": "tv"}
+# the quality profiles' media types each kind asks for (anime takes the anime
+# and the show ones; a tv series never an anime-only one)
+_QUALITY_MEDIA = {"movie": ("movie",), "show": ("tv",), "anime": ("anime", "tv")}
 
 REFUSE_UNKNOWN = "refuse"
 FALLBACK_UNKNOWN = "profile"
@@ -316,7 +317,7 @@ class SeerrCompat:
         cat, mt = _ROWS[kind][0], _QUALITY_MEDIA[kind]
         c = self.ctx(p)
         return [q for q in self._all_qualities()
-                if q.get("media_type") in (None, mt) and P.can(c, cat + ".quality", q["id"])]
+                if (q.get("media_type") or None) in (None,) + mt and P.can(c, cat + ".quality", q["id"])]
 
     def default_quality(self, p: dict, kind: str, allowed: List[dict]) -> Optional[int]:
         pick = (self.ctx(p).get("perms") or {}).get(_ROWS[kind][0] + ".quality_default")

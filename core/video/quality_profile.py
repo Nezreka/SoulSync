@@ -372,11 +372,25 @@ def quality_options(db) -> list:
     return out
 
 
+# the media types a profile may carry for each kind to be offered for it
+# (None, both, always fits). anime shows take the anime profiles and the tv
+# ones, so nothing a tv profile did for anime stops working; a tv show never
+# gets an anime-only one
+MEDIA_TYPES_FOR = {"movie": ("movie",), "show": ("tv",), "anime": ("anime", "tv")}
+
+
+def media_types_for(kind: Any) -> tuple:
+    """the media types that fit a kind: movie, anime, else a show's."""
+    if str(kind or "").strip().lower() == "anime":
+        return MEDIA_TYPES_FOR["anime"]
+    return MEDIA_TYPES_FOR["movie" if title_kind(kind) == "movie" else "show"]
+
+
 def options_for_kind(options: list, kind: Any) -> list:
-    """the options a movie (or a show) can use: its own media type or both."""
-    k = title_kind(kind)
-    want = "movie" if k == "movie" else "tv"
-    return [o for o in options if (o.get("media_type") or None) in (None, want)]
+    """the options a movie, a show or an anime show can use: a media type
+    that fits it (media_types_for) or both."""
+    want = media_types_for(kind)
+    return [o for o in options if (o.get("media_type") or None) in (None,) + want]
 
 
 def _profile_from_row(row: Any) -> dict:
@@ -534,5 +548,5 @@ __all__ = [
     "normalize_tiers", "load", "save", "list_profiles", "profile_by_id",
     "save_named", "delete_named", "load_for_item",
     "title_kind", "kind_default_id", "kind_defaults", "set_kind_default",
-    "profile_tags", "quality_options", "options_for_kind",
+    "profile_tags", "quality_options", "options_for_kind", "MEDIA_TYPES_FOR", "media_types_for",
 ]

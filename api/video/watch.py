@@ -305,9 +305,13 @@ def register_routes(bp):
         if cap is not None and not tmdb_title_allowed(
                 get_video_db(), "movie" if kd == "m" else "show", tmdb_id, cap):
             return restricted_response("movie" if kd == "m" else "show")
-        # the quality (#2168): this profile's usual one for the kind
-        from .access import member_quality
-        quality, refused = member_quality(get_video_db(), "movie" if kd == "m" else "show")
+        # the quality (#2168): this profile's usual one for the kind (an
+        # anime show: anime's, its default the anime library's)
+        from . import access
+        kind = "movie" if kd == "m" else "show"
+        if kind == "show" and not access.is_admin():
+            kind = access.place_show(get_video_db(), tmdb_id)
+        quality, refused = access.member_quality(get_video_db(), kind, tmdb_id=tmdb_id)
         if refused:
             return refused
         # Bus-carried fallbacks (already length-capped by the protocol layer).

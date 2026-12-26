@@ -336,15 +336,29 @@ def _title_keys(src) -> tuple:
     return library_id, tmdb
 
 
+def _held_kind(db, kind, src):
+    """the rows a member's get of this title is held to: 'anime' for a show
+    on the anime side while the anime rows count (access.place_show), else
+    the kind. admins: the kind (they aren't held)."""
+    from . import access
+    if kind != "show" or access.is_admin():
+        return kind
+    tmdb = _title_tmdb_for(db, "show", src or {})
+    return access.place_show(db, tmdb) if tmdb else "show"
+
+
 def _profile_for_request(db, src):
     """The quality profile a get-modal search/grab should be judged under:
     the title's own assignment (resolved from its library id or tmdb_id,
     whichever the client sends) → else the Default profile (P2, per-title
     profiles). A show page's episode search names its show by library id;
-    reading only tmdb ids judged every episode by the Default."""
+    reading only tmdb ids judged every episode by the Default. A member's
+    anime show with no assignment of its own takes what an anime ask would
+    (their anime default, else the Anime library's, else the show default)."""
     from core.video.quality_profile import kind_default_id, profile_by_id
     scope = str(src.get("scope") or src.get("kind") or "movie").lower()
     kind = "movie" if scope == "movie" else "show"
+    held = _held_kind(db, kind, src)
     pid = src.get("quality_profile_id")
     if pid in (None, "", 0, "0"):
         pid = None
@@ -358,29 +372,48 @@ def _profile_for_request(db, src):
                 pid = None
     # nothing assigned: its video library's default (#2029), else the kind's
     # default (Default for movies / for TV), so a grab records the profile it
-    # was really judged under
+    # was really judged under. a member's anime show: the anime rows' answer
+    if not pid and held == "anime":
+        pid = _anime_default(db, src)
     if not pid:
         from core.video.libraries import default_profile_for
         pid = default_profile_for(db, kind, tmdb_id=_title_tmdb_for(db, kind, src),
                                   explicit_id=src.get("video_library_id"), title=src.get("title"))
     if not pid:
         pid = kind_default_id(db, kind)
-    pid = _member_held(db, kind, pid)
+    pid = _member_held(db, held, pid, _title_tmdb_for(db, kind, src) if held == "anime" else None)
     return profile_by_id(db, pid, kind=kind), pid
 
 
-def _member_held(db, kind, pid):
+def _anime_default(db, src):
+    """a member's quality for an anime show with none of its own: their
+    anime default, else the household's for anime (the library it files
+    into), as an anime ask resolves it. None: the normal default chain."""
+    from . import access
+    tmdb = _title_tmdb_for(db, "show", src)
+    try:
+        d = access.resolve(db, "anime", None, tmdb_id=tmdb)
+        if not d.refused and d.profile_id is not None:
+            return d.profile_id
+        return access._kind_default(db, "anime", tmdb) or None   # noqa: SLF001 - the one household default
+    except Exception:  # noqa: BLE001 - judging never fails a search; the grab checks again
+        logger.debug("member anime quality failed", exc_info=True)
+        return None
+
+
+def _member_held(db, kind, pid, tmdb_id=None):
     """a member is judged only by a profile they may pick for this kind
-    (#2168): the title's own (or the household default) when it's in their
-    set, else their default. admins: unchanged."""
+    (#2168; 'anime' for an anime show, the anime rows): the title's own (or
+    the household default) when it's in their set, else their default.
+    admins: unchanged."""
     from . import access
     if access.is_admin():
         return pid
     try:
-        d = access.resolve(db, kind, pid or 0)
+        d = access.resolve(db, kind, pid or 0, tmdb_id=tmdb_id)
         if not d.refused:
             return pid
-        mine = access.resolve(db, kind, None)
+        mine = access.resolve(db, kind, None, tmdb_id=tmdb_id)
     except Exception:  # noqa: BLE001 - judging never fails a search; the grab checks again
         logger.debug("member quality hold failed", exc_info=True)
         return pid
@@ -395,25 +428,27 @@ NEEDS_OK_MESSAGE = ("That quality needs an OK first. Ask for it from the title's
 
 def _quality_refusal(db, body, kind=None, *, fetch=False):
     """a member's quality pick on a manual search or grab (#2168): only what
-    they may pick for this kind, else the calm refusal. the pick is put back
-    on the body resolved. ``fetch`` (a grab, a pack, a clients-tab match):
-    a quality that always needs an OK is refused here, it has to be asked
-    for. None when fine (admins always)."""
+    they may pick for this kind (an anime show: the anime rows), else the
+    calm refusal. the pick is put back on the body resolved. ``fetch`` (a
+    grab, a pack, a clients-tab match): a quality that always needs an OK
+    is refused here, it has to be asked for. None when fine (admins
+    always)."""
     from . import access
     if access.is_admin() or body is None:
         return None
     raw = str(kind or body.get("kind") or body.get("scope") or "movie").lower()
     if raw == "youtube" or str(body.get("source") or "").lower() == "youtube":
         return None
-    k = "movie" if raw == "movie" else "show"
+    k = "movie" if raw == "movie" else _held_kind(db, "show", body)
+    tmdb = _title_tmdb_for(db, "show", body) if k == "anime" else None
     wanted = body.get("quality_profile_id")
     if wanted in (None, "", 0, "0"):
         if not fetch:
             return None
         _prof, pid = _profile_for_request(db, body)
-        d = access.resolve(db, k, pid or 0)
+        d = access.resolve(db, k, pid or 0, tmdb_id=tmdb)
     else:
-        d = access.resolve(db, k, wanted)
+        d = access.resolve(db, k, wanted, tmdb_id=tmdb)
         if d.refused:
             return access.quality_refusal(d)
         body["quality_profile_id"] = d.profile_id
@@ -1631,7 +1666,8 @@ def register_routes(bp):
         """The profile a title is searched and grabbed under, for the Get /
         Manual search modals: its own assignment (library row, the modal's
         earlier pick, its wishlist rows), else its kind's default, else the
-        Default. Query: kind/scope, media_id, media_source, tmdb_id."""
+        Default. A member picks from their rows for it: an anime show's are
+        anime's. Query: kind/scope, media_id, media_source, tmdb_id."""
         from . import get_video_db
         from core.video.quality_profile import kind_default_id, list_profiles
         db = get_video_db()
@@ -1652,10 +1688,13 @@ def register_routes(bp):
         if access.is_admin():
             profiles = [{"id": p["id"], "name": p["name"]} for p in list_profiles(db)]
         else:
-            # a member picks only from what they may have for this kind, and
-            # the title's own pick is the household's, not theirs to change
+            # a member picks only from what they may have for this kind (an
+            # anime show: anime's), and the title's own pick is the
+            # household's, not theirs to change
+            held = _held_kind(db, kind, src)
+            tmdb = _title_tmdb_for(db, kind, src) if held == "anime" else None
             profiles = [{"id": q["id"], "name": q["name"], "asks": q["asks"], "tags": q["tags"]}
-                        for q in access.allowed_qualities(db, kind)]
+                        for q in access.allowed_qualities(db, held, tmdb)]
         return jsonify({
             "kind": kind, "profile_id": int(pid or 0), "profile": profile,
             "assigned": bool(own), "kind_default_id": int(kind_default_id(db, kind) or 0),
@@ -1789,10 +1828,11 @@ def register_routes(bp):
     @bp.route("/downloads/quality/profiles", methods=["GET"])
     def video_quality_profiles_list():
         """Every selectable profile, Default (id 0) first, with what each is
-        for (media_type: movie, tv, null = both) and its tags (4k, extended).
+        for (media_type: movie, tv, anime, null = both) and its tags (4k, extended).
         Admins get the full profiles; a member gets only the ones they may
-        pick (?kind=movie|show for one kind), names and tags, never the
-        blobs (#2168, S23)."""
+        pick (?kind=movie|show|anime for one kind; every kind they have,
+        anime while the anime rows count), names and tags, never the blobs
+        (#2168, S23)."""
         from . import access, get_video_db
         from core.video.quality_profile import list_profiles, quality_options
         db = get_video_db()
@@ -1801,8 +1841,12 @@ def register_routes(bp):
             return jsonify({"profiles": [
                 {**p, "media_type": (meta.get(p["id"]) or {}).get("media_type"),
                  "tags": (meta.get(p["id"]) or {}).get("tags", [])} for p in list_profiles(db)]})
-        kinds = [access.title_kind(request.args.get("kind"))] if access.title_kind(
-            request.args.get("kind")) else ["movie", "show"]
+        anime = access.anime_live()
+        asked = request.args.get("kind")
+        one = access.title_kind(asked) or ("anime" if access.row_for(asked) == "anime" else None)
+        if one == "anime" and not anime:
+            one = "show"
+        kinds = [one] if one else ["movie", "show"] + (["anime"] if anime else [])
         out, seen = [], set()
         for k in kinds:
             for q in access.allowed_qualities(db, k):
@@ -1815,7 +1859,9 @@ def register_routes(bp):
     @bp.route("/downloads/quality/profiles/<int:profile_id>/media-type", methods=["PUT"])
     def video_quality_profile_media_type(profile_id):
         """What a named profile is for (#2168): {"media_type": "movie" | "tv" |
-        null (both)}. Default (id 0) is always both."""
+        "anime" | null (both)}. Default (id 0) is always both. anime only
+        while there is an anime library (the anime folder is set): nothing
+        else could use it."""
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         if profile_id <= 0:
@@ -1823,10 +1869,13 @@ def register_routes(bp):
         db = get_video_db()
         if not db.get_named_quality_profile(profile_id):
             return jsonify({"success": False, "error": "No such quality profile"}), 404
+        if body.get("media_type") == "anime" and not db.anime_side_on():
+            return jsonify({"success": False,
+                            "error": "Anime needs an anime library. Set the anime folder first."}), 400
         try:
             ok = db.set_named_quality_profile_media_type(profile_id, body.get("media_type"))
         except ValueError:
-            return jsonify({"success": False, "error": "media_type is movie, tv or both"}), 400
+            return jsonify({"success": False, "error": "media_type is movie, tv, anime or both"}), 400
         if not ok:
             return jsonify({"success": False, "error": "Could not save it"}), 500
         return jsonify({"success": True, "id": profile_id,

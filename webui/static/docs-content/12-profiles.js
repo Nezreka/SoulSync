@@ -224,7 +224,7 @@ Every browser or phone signed in as a profile is tracked. **Where you are signed
             body: `
 Quality is set per kind of title, in the Movies and TV shows categories:
 
-- **Allowed quality profiles**: the quality profiles they may pick. Only profiles marked for that kind (or for both) are offered. Mark a profile **Used for** Movies, TV or Both under Settings > Quality.
+- **Allowed quality profiles**: the quality profiles they may pick. Only profiles marked for that kind (or for both) are offered. Mark a profile **Used for** Movies, TV, Anime or Both under Settings > Quality. Anime asks are offered Anime, TV and Both profiles; a TV show never gets an Anime one.
 - **Default quality profile**: what a request gets when they don't pick
 - **Needs my OK**: profiles that always come to you first, even for someone who downloads right away. In the global policy, **4K always asks** covers every 4K profile, later ones too.
 
