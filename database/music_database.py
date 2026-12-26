@@ -5798,10 +5798,14 @@ class MusicDatabase:
         the only index on the filter was profile_id, so every call read each
         pool row in full (track json and all, ~300MB on a 227k-row pool) to
         get at release_date: 6.9s live, 25s cold (Nov 4 2026). this one covers
-        the query. after the profile migrations, which add profile_id."""
+        DECADE_COUNTS_SQL, which asks what a decade's mix asks (#3061). after
+        the profile migrations, which add profile_id."""
         try:
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_discovery_pool_profile_release "
-                           "ON discovery_pool (profile_id, release_date)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_discovery_pool_decades ON discovery_pool "
+                           "(profile_id, source, release_date, artist_name, "
+                           "spotify_track_id, itunes_track_id, deezer_track_id)")
+            # the one before it knew the year and not the source
+            cursor.execute("DROP INDEX IF EXISTS idx_discovery_pool_profile_release")
             # a stray from testing that index against a dev server that reloads
             # on edits (Nov 4 2026); a no-op everywhere else
             cursor.execute("DROP INDEX IF EXISTS idx_x_rel")

@@ -1294,7 +1294,7 @@ export function DiscoverPage() {
             id={id}
             title={t('discover.page.decadesTitle', { defaultValue: 'Decades' })}
             subtitle={t('discover.page.decadesSubtitle', {
-              defaultValue: 'The sound of every era in your collection',
+              defaultValue: 'Songs you don’t have yet, from every era',
             })}
             mixes={decadeMixesHydrated}
             loaded={true}
