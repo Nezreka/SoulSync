@@ -27,6 +27,11 @@ pub fn normalize_ascii(text: &str) -> Option<String> {
     Some(result)
 }
 
+#[pyfunction]
+pub fn normalize_batch(py: Python<'_>, texts: Vec<String>) -> Vec<Option<String>> {
+    py.detach(|| texts.iter().map(|s| normalize_ascii(s)).collect())
+}
+
 // At 200 characters SequenceMatcher may suppress popular elements.
 // Keep those strings in Python and bound the work per comparison.
 const LIMIT: usize = 200;

@@ -30,6 +30,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from core import acceleration
+
 FEATURE_VERSION = 3
 # where the measures a person can hear sit in the fingerprint (fingerprint()
 # below lists them in this order): what a sound mix is named after. onsets a
@@ -223,16 +225,19 @@ def tempo(y: np.ndarray, sr: int) -> Tuple[Optional[float], float]:
     if ac[0] <= 0:
         return None, 0.0
     ac = ac / ac[0]
-    lags = np.arange(ac.size, dtype=np.float64)
-    with np.errstate(divide="ignore"):
-        bpms = 60.0 * fps / lags
-    ok = (bpms >= 50) & (bpms <= 220)
-    # a gentle prior: most music sits near 120, a little either way
-    prior = np.exp(-0.5 * (np.log2(np.where(ok, bpms, 120.0) / 120.0) / 1.0) ** 2)
-    score = np.where(ok, ac * prior, -np.inf)
-    lag = int(np.argmax(score))
-    if not np.isfinite(score[lag]) or ac[lag] <= 0:
-        return None, 0.0
+    rank = getattr(acceleration.native, "tempo_lag", None)
+    lag = rank(ac.tolist(), fps) if rank is not None else None
+    if lag is None:
+        lags = np.arange(ac.size, dtype=np.float64)
+        with np.errstate(divide="ignore"):
+            bpms = 60.0 * fps / lags
+        ok = (bpms >= 50) & (bpms <= 220)
+        # a gentle prior: most music sits near 120, a little either way
+        prior = np.exp(-0.5 * (np.log2(np.where(ok, bpms, 120.0) / 120.0) / 1.0) ** 2)
+        score = np.where(ok, ac * prior, -np.inf)
+        lag = int(np.argmax(score))
+        if not np.isfinite(score[lag]) or ac[lag] <= 0:
+            return None, 0.0
     # refine between frames (parabola through the peak)
     if 1 <= lag < ac.size - 1:
         a, b, c = ac[lag - 1], ac[lag], ac[lag + 1]
@@ -272,6 +277,11 @@ def chroma_of(slices: List[np.ndarray], sr: int) -> np.ndarray:
 
 def key_of(chroma: np.ndarray) -> Tuple[str, float]:
     """(key like 'F#m', confidence 0..1)"""
+    if isinstance(chroma, np.ndarray) and chroma.dtype in (np.float32, np.float64):
+        result = acceleration.key_scores(chroma, (_KK_MAJ, _KK_MIN, _TKP_MAJ, _TKP_MIN))
+        if result is not None:
+            index, confidence = result
+            return _NOTES[index // 2] + ("m" if index % 2 else ""), confidence
     scores = []
     for root in range(12):
         rot = np.roll(chroma, -root)
@@ -337,25 +347,29 @@ def fingerprint(slices: List[np.ndarray], sr: int, bpm: Optional[float], conf: f
     S = np.abs(librosa.stft(y, n_fft=2048, hop_length=512))
     power = S ** 2
     mel = librosa.feature.melspectrogram(S=power, sr=sr, n_mels=64)
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
+    sub = power[freqs < 80].sum() / max(power.sum(), 1e-9)
+    del power  # drop the power spectrum before contrast and bandwidth allocate
     mel_db = librosa.power_to_db(mel)
     mfcc = librosa.feature.mfcc(S=mel_db, n_mfcc=20)
     delta = librosa.feature.delta(mfcc)
     contrast = librosa.feature.spectral_contrast(S=S, sr=sr)
-    centroid = librosa.feature.spectral_centroid(S=S, sr=sr)[0] / (sr / 2)
+    centroid_hz = librosa.feature.spectral_centroid(S=S, sr=sr)
+    centroid = centroid_hz[0] / (sr / 2)
     rolloff = librosa.feature.spectral_rolloff(S=S, sr=sr)[0] / (sr / 2)
     flat = librosa.feature.spectral_flatness(S=S)[0]
-    bw = librosa.feature.spectral_bandwidth(S=S, sr=sr)[0] / (sr / 2)
+    bw = librosa.feature.spectral_bandwidth(S=S, sr=sr, centroid=centroid_hz)[0] / (sr / 2)
     zcr = librosa.feature.zero_crossing_rate(y, hop_length=512)[0]
     rms = librosa.feature.rms(S=S)[0]
+    del S
     # the spectrum's shape: 16 mel bands' share of the energy
     bands = np.array_split(mel, 16, axis=0)
     band_e = np.array([b.sum() for b in bands])
     band_share = np.log10(band_e / max(band_e.sum(), 1e-9) + 1e-6)
-    freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
-    sub = power[freqs < 80].sum() / max(power.sum(), 1e-9)
     # drums against everything else
     harm, perc = _hpss(mel, 17)  # on 64 bands: 16x cheaper
-    perc_share = float((perc ** 2).sum() / max((harm ** 2).sum() + (perc ** 2).sum(), 1e-9))
+    perc_energy = (perc ** 2).sum()
+    perc_share = float(perc_energy / max((harm ** 2).sum() + perc_energy, 1e-9))
     onset = librosa.onset.onset_strength(S=mel_db, sr=sr)
     fps = sr / 512.0
     rhythm = _rhythm_pattern(onset, fps)

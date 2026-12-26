@@ -297,6 +297,24 @@ class MusicMatchingEngine:
         writer._keep_in_words = '@*'
         return writer
 
+    def normalize_many(self, texts):
+        """Normalize a sequence in order, preserving the Unicode and search rules."""
+        batch = getattr(acceleration.native, "normalize_batch", None)
+        if batch is None or self._keep_in_words or not isinstance(texts, (tuple, list)) or len(texts) < 16:
+            return [self.normalize_string(t) for t in texts]
+        out = []
+        for at in range(0, len(texts), 128):
+            part = texts[at:at + 128]
+            try:
+                values = batch(part)
+            except (TypeError, UnicodeEncodeError):
+                values = [None] * len(part)
+            for i, value in enumerate(values):
+                if value is None:
+                    values[i] = self.normalize_string(part[i])
+            out.extend(values)
+        return out
+
     def normalize_string(self, text: str) -> str:
         """
         Normalizes string by handling common stylizations, converting to ASCII,
@@ -1439,7 +1457,7 @@ class MusicMatchingEngine:
             slskd_track.artist_unreadable = False   # said again below, for this artist
         # Normalize the Spotify track info once for efficiency
         spotify_title_norm = self.normalize_string(spotify_track.name)
-        spotify_artists_norm = [self.normalize_string(a) for a in spotify_track.artists]
+        spotify_artists_norm = self.normalize_many(spotify_track.artists)
 
         # --- Source Type ---
         is_youtube = slskd_track.username == 'youtube'
@@ -1520,7 +1538,7 @@ class MusicMatchingEngine:
         # carries it, so without this the artist was nowhere to be found.
         if is_youtube and getattr(slskd_track, 'artist', None):
             _artist_segments.append(slskd_track.artist)
-        _artist_segments_norm = [self.normalize_string(s) for s in _artist_segments if s.strip()]
+        _artist_segments_norm = self.normalize_many([s for s in _artist_segments if s.strip()])
         # #2392: a folder filed under the kana spelling ('ぬぬぬぬ') never matches the
         # romanized metadata artist ('nunununu'). Add a romanized copy of each kana-only
         # segment, and do the same for a kana-only metadata artist. Anything with kanji
