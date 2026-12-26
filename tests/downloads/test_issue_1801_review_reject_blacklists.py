@@ -95,7 +95,7 @@ def _review_delete(db, tmp_path, monkeypatch, *, source, filename, peer=None):
         db.record_track_download(str(f), 'soulseek', peer, filename,
                                  track_title='Seville', track_artist='Sami Kaur')
     monkeypatch.setattr(ver, 'get_database', lambda: db)
-    monkeypatch.setattr(ver, '_resolve_history_audio_path', lambda row: str(f))
+    monkeypatch.setattr(ver, '_resolve_recorded_audio_path', lambda row: str(f))
     with Flask(__name__).app_context():
         resp = ver.delete_verification_item.__wrapped__(history_id)
     assert not f.exists()
@@ -169,7 +169,7 @@ def _wrong_song(db, tmp_path, monkeypatch, **history):
         source_artist='Lil Jon', verification_status='unverified', **history)
     monkeypatch.setattr(ver, 'get_database', lambda: db)
     monkeypatch.setattr(ver, 'get_current_profile_id', lambda: 1)
-    monkeypatch.setattr(ver, '_resolve_history_audio_path', lambda row: str(f))
+    monkeypatch.setattr(ver, '_resolve_recorded_audio_path', lambda row: str(f))
     with Flask(__name__).app_context():
         resp = ver.wrong_song_verification_item.__wrapped__(history_id)
     resp, status = resp if isinstance(resp, tuple) else (resp, 200)

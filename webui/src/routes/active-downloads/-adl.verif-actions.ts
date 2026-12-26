@@ -169,7 +169,12 @@ export async function unverifiedDelete(historyId: string, onDone: () => void): P
   try {
     const data = await verificationDelete(historyId);
     if (data.success) {
-      toast('File deleted', 'success');
+      toast(
+        data.file_deleted === false
+          ? 'The file was already gone, so only the review entry was removed'
+          : 'File deleted',
+        'success',
+      );
       onDone();
     } else toast(data.error || 'Delete failed', 'error');
   } catch (error) {
