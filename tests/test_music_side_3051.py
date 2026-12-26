@@ -201,10 +201,12 @@ def test_every_action_belongs_somewhere():
     assert not music_side.ACTIONS & music_side.SHARED_ACTIONS
 
 
-def test_its_automations_pause_and_the_servers_dont(db, music_off):
+def test_its_automations_pause_and_the_servers_dont(db, music_off, monkeypatch):
     engine = web_server.automation_engine
     if engine is None:
         pytest.skip('no engine here')
+    # it has the database of the test that started the server first
+    monkeypatch.setattr(engine, 'db', db)
     assert engine.feature_paused({'action_type': 'process_wishlist'}) == 'music is off on this server'
     assert engine.feature_paused({'action_type': 'backup_database'}) is None
     assert engine.feature_paused({'action_type': 'video_scan_library'}) is None
