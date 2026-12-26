@@ -44,6 +44,7 @@ from core.imports.file_integrity import (
     expected_duration_for_check,
     probe_decoded_duration,
     ran_longer_than_tolerance,
+    ran_shorter_than_tolerance,
     resolve_duration_tolerance,
 )
 from core.imports.filename import extract_track_number_from_filename
@@ -1736,6 +1737,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             # the normal tolerance. AcoustID not knowing it on top of that
             # points to another recording (a live take), see #2870 below
             context['_ran_longer_than_tolerance'] = ran_longer_than_tolerance(integrity.checks)
+            context['_ran_shorter_than_tolerance'] = ran_shorter_than_tolerance(integrity.checks)
 
         # Audio-completeness guard — runs right where the length is verified,
         # BEFORE the AcoustID/quality gates, so a truncated file (container
@@ -2068,20 +2070,23 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         # confirm is another version more often than not (a
                         # live take of the album track): it tries the next
                         # candidate, as require-verified would. each signal
-                        # alone still lets the file in
+                        # alone still lets the file in. the same for a shorter
+                        # one that got in because it ends on silence (#3028)
+                        _runs_longer = context.get('_ran_longer_than_tolerance') is True
                         _longer_unconfirmed = (
                             raw_result == 'skip' and not _skip_as_fail
-                            and context.get('_ran_longer_than_tolerance') is True
+                            and (_runs_longer or context.get('_ran_shorter_than_tolerance') is True)
                             and _resolve_context_quality_profile(context).get(
                                 'reject_unconfirmed_longer', True) is not False
                         )
                         if _longer_unconfirmed:
                             verification_msg = (
-                                f"runs longer than expected and AcoustID could not confirm it, "
+                                f"runs {'longer' if _runs_longer else 'shorter'} than expected "
+                                f"and AcoustID could not confirm it, "
                                 f"likely another version ({verification_msg})"
                             )
                             context['_acoustid_message'] = verification_msg
-                            logger.warning("[AcoustID] Longer and unconfirmed, SKIP treated as FAIL: %s",
+                            logger.warning("[AcoustID] Another length and unconfirmed, SKIP treated as FAIL: %s",
                                            verification_msg)
                             _skip_as_fail = True
                         if _skip_as_fail and not _longer_unconfirmed:

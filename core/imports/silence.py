@@ -141,6 +141,35 @@ def detect_mostly_silent(
     return is_mostly_silent_reason(stderr, total_duration_s, threshold=threshold)
 
 
+_SILENCE_EVENT_RE = re.compile(r"silence_(start|end):\s*(-?[0-9]+(?:\.[0-9]+)?)")
+
+
+def silence_at_the_end(file_path: str, *, noise_db: int = DEFAULT_NOISE_DB,
+                       min_silence_s: float = 1.0) -> float:
+    """Seconds of silence the file ends on: 0.0 when it stops in the middle of
+    a sound, or when nothing can be said."""
+    total_s = _probe_duration_s(file_path)
+    if not total_s:
+        return 0.0
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-i", file_path, "-map", "0:a:0",
+             "-af", f"silencedetect=noise={noise_db}dB:d={min_silence_s}", "-f", "null", "-"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120)
+    except (subprocess.SubprocessError, OSError) as exc:
+        logger.debug("the end of %s couldn't be checked: %s", file_path, exc)
+        return 0.0
+    events = _SILENCE_EVENT_RE.findall((proc.stderr or b"").decode("utf-8", errors="replace"))
+    starts = [float(at) for kind, at in events if kind == "start"]
+    if not starts:
+        return 0.0
+    # ffmpeg closes a silence that runs to the end at the end, or not at all
+    kind, at = events[-1]
+    if kind == "end" and total_s - float(at) > 0.25:
+        return 0.0
+    return max(0.0, total_s - starts[-1])
+
+
 # ── Truncation: real decoded duration vs container duration ────────────────
 
 def measured_duration_from_astats(astats_stderr: str, sample_rate: int) -> Optional[float]:

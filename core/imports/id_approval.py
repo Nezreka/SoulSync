@@ -78,6 +78,8 @@ def judge_unknown(context: Dict[str, Any], path: str) -> Dict[str, Any]:
         return {"ok": False, "reason": "AcoustID has an entry, or never answered"}
     if context.get("_ran_longer_than_tolerance") is True:
         return {"ok": False, "reason": "the file runs longer than the song"}
+    if context.get("_ran_shorter_than_tolerance") is True:
+        return {"ok": False, "reason": "the file is shorter than the song"}
     read = read_embedded_tags(path)
     if not read.get("available"):
         return {"ok": False, "reason": "the file's tags couldn't be read"}
