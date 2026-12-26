@@ -267,6 +267,11 @@ def test_a_lookup_that_fails_never_decides():
     ("A feat. B", ["marker"]), ("A x B", ["marker"]), ("A × B", ["marker"]),
     ("A, B", ["comma"]), ("A & B", ["amp"]), ("A and B", ["amp"]), ("A + B", ["amp"]),
     ("Lil Nas X", []), ("A X B", []), ("A, & B", ["comma"]),
+    # inside brackets nothing cuts, outside of them everything does (#3042)
+    ("A (B x C)", []), ("A [B feat. C]", []), ("A (B, C & D)", []), ("A（B × C）", []),
+    ("A (B x C) x D", ["marker"]), ("A (B) x C (D)", ["marker"]), ("A (B [C; D]; E); F", ["hard"]),
+    # a bracket without its partner protects nothing
+    ("A (B x C", ["marker"]), ("A) x B", ["marker"]), ("A (B x C [D; E]", ["marker"]),
 ])
 def test_each_separator_has_its_strength(credit, kinds):
     assert [kind for kind, _raw in tokens(credit)[1]] == kinds
@@ -668,6 +673,8 @@ def test_a_hostile_library_cuts_no_word_joined_band(band):
     ("MAN WITH A MISSION", ["MAN WITH A MISSION"]),
     ("Bear vs. Shark", ["Bear vs. Shark"]),
     ("Tyler, The Creator feat. Kali Uchis", ["Tyler, The Creator", "Kali Uchis"]),
+    ("Storyteller (GAiA x cosMo@Bousou P)", ["Storyteller (GAiA x cosMo@Bousou P)"]),
+    ("Name (A feat. B) feat. C", ["Name (A feat. B)", "C"]),
     # an x never makes a piece that holds a comma (Nezreka's 4th review, 2)
     ("Marshmello, SOB x RBE", ["Marshmello, SOB x RBE"]),
     ("Zhu, partywithray, Truth x Lies", ["Zhu, partywithray, Truth x Lies"]),
