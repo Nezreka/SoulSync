@@ -59,6 +59,7 @@ describe('what the bands do', () => {
     expect(peakDb(two)).toBeGreaterThan(11);
     expect(peakDb([two[0], { ...two[1], on: false }])).toBeCloseTo(6, 1);
     expect(peakDb([band('peak', 1000, -6, 1)])).toBeCloseTo(0, 1);
+    expect(peakDb([band('peak', 1015, 12, 20)])).toBeCloseTo(12, 1);
   });
 });
 

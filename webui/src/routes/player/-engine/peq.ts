@@ -130,10 +130,14 @@ export function tones(count: number): number[] {
 
 const PEAK_TONES = tones(240);
 
-/** the most any tone is turned up: what the preamp has to give back */
+/**
+ * the most any tone is turned up: what the preamp has to give back. a narrow
+ * band can sit between two of the tones, so its own is asked for too
+ */
 export function peakDb(filters: readonly EqFilter[]): number {
   let most = 0;
-  for (const hz of PEAK_TONES) most = Math.max(most, responseDb(filters, hz));
+  const own = filters.filter((f) => f.on).map((f) => clamp(f.freq, 20, 20000));
+  for (const hz of [...PEAK_TONES, ...own]) most = Math.max(most, responseDb(filters, hz));
   return most;
 }
 

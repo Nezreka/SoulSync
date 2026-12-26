@@ -284,7 +284,8 @@ def test_every_player_route_declares_its_access():
            or "/guide/schedule" in r.rule or r.rule.endswith("/guide/seasons/config")
            or "/guide/reminders" in r.rule or "/parties" in r.rule
            or "/downloads" in r.rule or "/admin/users" in r.rule or r.rule.endswith("/player/setup")
-           or "/commercials" in r.rule or "/issues" in r.rule or "/notifications" in r.rule]
+           or "/commercials" in r.rule or "/issues" in r.rule or "/notifications" in r.rule
+           or "/eq-curves" in r.rule or r.rule.endswith("/headphones")]
     music = [r for r in rules if r.rule.endswith("/music-channels") or r.rule.endswith("/music/listening")]
     discover = [r for r in rules if "/discover-playlists" in r.rule]
     playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track")
@@ -293,8 +294,9 @@ def test_every_player_route_declares_its_access():
     # library includes POST /playable (#2525): which owned titles can play here
     # and the guide's holiday channels, made from the titles this profile sees
     # playlists includes pinning one and putting them in your own order
-    # own includes the watchlist sync's 8 (#2845), and when those channels are on (2)
-    assert len(own) == 83 and len(library) == 17 and len(music) == 2 and len(playlists) == 10
+    # own includes the watchlist sync's 8 (#2845), when those channels are on (2),
+    # and the equalizer's curves and headphones (3, #3059)
+    assert len(own) == 86 and len(library) == 17 and len(music) == 2 and len(playlists) == 10
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 3
     for rule in discover:
