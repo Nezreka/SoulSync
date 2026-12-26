@@ -570,6 +570,43 @@ def _aggregate_group_stats(requested_id: int, per_member: Dict[int, Dict[str, An
     return aggregate
 
 
+#: a catalogue the player fetched is asked for again after this long
+PLAYER_LISTING_DAYS = 7
+
+
+def player_listing_due(database, artist_id: int) -> bool:
+    """May the player's artist page fetch this artist's catalogue now?
+
+    A first walk files nothing as a new release, so anybody's may be the first.
+    After that a watched artist's new releases have to be found by the watch
+    (the refresh job, Update Discography): a walk that doesn't wish for them
+    files them as known, and they would never be downloaded.
+    """
+    from core.library2.artist_settings import watching_profile_ids
+
+    due = False
+    group = _resolve_group(database, artist_id)
+    with closing(database._get_connection()) as conn:
+        for member_id in group:
+            row = conn.execute(
+                """SELECT a.monitored, a.discography_synced_at AS synced,
+                          a.discography_synced_at < datetime('now', ?) AS old,
+                          EXISTS(SELECT 1 FROM lib2_album_artists aa
+                                   JOIN lib2_albums al ON al.id = aa.album_id
+                                  WHERE aa.artist_id = a.id AND al.origin = 'discography') AS listed
+                     FROM lib2_artists a WHERE a.id = ?""",
+                (f"-{PLAYER_LISTING_DAYS} days", member_id)).fetchone()
+            if row is None:
+                continue
+            if row["synced"] is None and not row["listed"]:
+                due = True
+            elif row["monitored"] or watching_profile_ids(conn, member_id):
+                return False
+            elif row["synced"] is None or row["old"]:
+                due = True
+    return due
+
+
 def expand_artist_discography(database, artist_id: int) -> Dict[str, Any]:
     """Fetch and persist one artist catalog under the shared sync boundary.
 
@@ -1470,5 +1507,6 @@ __all__ = [
     "approve_release",
     "auto_monitor_releases",
     "expand_artist_discography",
+    "player_listing_due",
     "refresh_artist_discography",
 ]

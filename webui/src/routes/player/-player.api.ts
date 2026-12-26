@@ -280,6 +280,21 @@ export const artistQuery = (id: number) =>
     staleTime: 2 * MINUTE,
   });
 
+/** an artist's own page: with the releases that aren't in the library, when
+ *  this profile plays those. the server fetches the list in the background */
+export const artistPageQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['player', 'music', 'artist', id, 'page'],
+    queryFn: async () =>
+      (
+        await apiClient
+          .get(`library/v2/artists/${id}`, { searchParams: { resolve: 1 } })
+          .json<{ artist?: LibArtistDetail }>()
+      ).artist ?? null,
+    staleTime: 2 * MINUTE,
+    refetchInterval: (query) => (query.state.data?.listing?.status === 'pending' ? 2000 : false),
+  });
+
 export const albumQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'music', 'album', id],

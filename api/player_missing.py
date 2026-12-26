@@ -55,6 +55,16 @@ def _clips_only() -> bool:
     return hide_explicit_profile() or (enforcing() and not can(None, "music.search"))
 
 
+def lists_unowned() -> bool:
+    """an artist's page shows this listener the releases nobody has here too:
+    they play them, and may hear whole songs. never a visitor or a clean profile"""
+    from core.player import settings
+    from database.player_database import get_player_database
+    if int(getattr(g, "profile_id", None) or 0) < 0 or _clips_only():
+        return False
+    return bool(settings.get(get_player_database(), get_current_profile_id())["play_missing_songs"])
+
+
 def _own_logins():
     """the server's own logins, or None when this listener may not use them"""
     from core.player.own_login import SETTING

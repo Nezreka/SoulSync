@@ -9,9 +9,9 @@ import type { PlayItem } from '../../-engine/types';
 import type { Share } from '../../-player.types';
 
 import { remoteImage } from '../../-lib/images';
-import { albumItems, bookItem, episodeItems, movieItem } from '../../-lib/play-items';
+import { bookItem, episodeItems, movieItem } from '../../-lib/play-items';
 import { youtubeVideoHref } from '../../-lib/rails';
-import { albumQuery, booksQuery, movieDetailQuery, showDetailQuery } from '../../-player.api';
+import { booksQuery, movieDetailQuery, showDetailQuery } from '../../-player.api';
 import { usePlayTitle } from '../playback/play-title';
 import { playItems } from '../playback/use-player';
 
@@ -92,8 +92,7 @@ export function usePlayShare() {
         return true;
       }
       case 'album': {
-        const album = await queryClient.fetchQuery(albumQuery(Number(s.item_id)));
-        const queue = album ? albumItems(album) : [];
+        const { items: queue } = await fetchAlbumQueue(queryClient, Number(s.item_id));
         if (queue.length) playItems(queue);
         return queue.length > 0;
       }

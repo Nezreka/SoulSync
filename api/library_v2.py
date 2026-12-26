@@ -604,6 +604,10 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 and entry.get("origin") == "discography"
                 and not entry.get("monitored"))
 
+    def _is_listed_only(entry: Any) -> bool:
+        """A release a provider lists and nobody has a song of here."""
+        return entry.get("origin") == "discography" and not entry.get("tracks_present")
+
     def _profile() -> int:
         try:
             return int(profile_id_getter()) if profile_id_getter else 1
@@ -2759,11 +2763,25 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @_route("/api/library/v2/artists/<int:artist_id>")
     @device_playback
     def lib2_get_artist(artist_id):
+        """One artist with their releases. ``?resolve=1``: for a player's page.
+        The releases nobody has here come along when this listener plays songs
+        that aren't in the library (``listing.status`` "ready", or "pending"
+        while the artist's catalogue is fetched: ask again). "off": only what
+        is in the library."""
         from core.library2 import queries as Q
+        listing = None
+        if request.args.get("resolve") == "1":
+            listing = _artist_listing(artist_id)
         with closing(_conn()) as conn:
             data = Q.get_artist(conn, artist_id)
         if data is None:
             return _fail("Artist not found", 404)
+        if listing:
+            data["listing"] = {"status": listing}
+            for kind in ("albums", "eps", "singles", "appears_on"):
+                data[kind] = [e for e in data[kind] if not _is_listed_only(e) or (
+                    listing != "off" and kind != "appears_on"
+                    and e.get("release_lead_id") in (None, e["id"]))]
         _apply_artwork_urls(data, "artist")
         for entry in data.get("albums", []) + data.get("eps", []) + data.get("singles", []) + data.get("appears_on", []):
             _apply_artwork_urls(entry, "album",
@@ -2877,10 +2895,58 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
 
     _tracklist_resolves: set = set()
     _tracklist_resolves_lock = threading.Lock()
+    # the catalogues players' artist pages asked for: being fetched, and when
+    # each last ended. two at a time, someone flipping through artists starts many
+    _artist_listings: set = set()
+    _artist_listed: dict = {}
+    _artist_listings_lock = threading.Lock()
+    _artist_listing_slots = threading.BoundedSemaphore(2)
 
     def _tracklist_resolve_pending(album_id: int) -> bool:
         with _tracklist_resolves_lock:
             return int(album_id) in _tracklist_resolves
+
+    def _artist_listing(artist_id: int) -> str:
+        """Where a player's page is with an artist's full catalogue: "off",
+        "pending" or "ready". Starts the fetch when it is due; it only lists
+        releases, nothing is monitored or wished for."""
+        from api.player_missing import lists_unowned
+        from core.library2.discography import player_listing_due
+        artist_id = int(artist_id)
+        try:
+            if not lists_unowned():
+                return "off"
+            with _artist_listings_lock:
+                if artist_id in _artist_listings:
+                    return "pending"
+                # a provider that had nothing is not asked again by every poll
+                if time.monotonic() - _artist_listed.get(artist_id, float("-inf")) < 3600:
+                    return "ready"
+            if not player_listing_due(get_database(), artist_id):
+                return "ready"
+            with _artist_listings_lock:
+                if artist_id in _artist_listings:
+                    return "pending"
+                _artist_listings.add(artist_id)
+        except Exception as e:  # noqa: BLE001 - the page shows what's in the library
+            logger.warning("artist listing check failed (%s): %s", artist_id, e)
+            return "off"
+
+        def _run() -> None:
+            try:
+                from core.library2.discography import expand_artist_discography
+                with _artist_listing_slots:
+                    expand_artist_discography(get_database(), artist_id)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("artist listing failed (%s): %s", artist_id, e)
+            finally:
+                with _artist_listings_lock:
+                    _artist_listings.discard(artist_id)
+                    _artist_listed[artist_id] = time.monotonic()
+
+        threading.Thread(target=carrying_scope(_run), name=f"lib2-listing-{artist_id}",
+                         daemon=True).start()
+        return "pending"
 
     def _schedule_tracklist_resolve(album_id: int) -> None:
         """Resolve one album's provider tracklist in the background.
