@@ -629,9 +629,14 @@ def _sweep(db, now: float) -> None:
         if not os.path.exists(pull["path"]):
             shutil.rmtree(home, ignore_errors=True)
             _set(db, pull["ref"], path="")
+    # this runs every round (30 s): look first, so a round with nothing to
+    # clear never asks for the write lock
+    where = f"moved_at < ? AND path = '' AND state IN ({','.join('?' * len(OVER))})"
+    args = (now - KEEP, *OVER)
     with db._get_connection() as conn:
-        conn.execute(f"DELETE FROM friend_pulls WHERE moved_at < ? AND path = '' "  # noqa: S608
-                     f"AND state IN ({','.join('?' * len(OVER))})", (now - KEEP, *OVER))
+        if conn.execute(f"SELECT 1 FROM friend_pulls WHERE {where} LIMIT 1", args).fetchone() is None:  # noqa: S608
+            return
+        conn.execute(f"DELETE FROM friend_pulls WHERE {where}", args)  # noqa: S608
         conn.commit()
 
 
