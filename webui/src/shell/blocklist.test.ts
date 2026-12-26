@@ -169,6 +169,7 @@ describe('the window contract', () => {
       '_mlmSelectSource',
       '_mlmSourceDebounce',
       '_updateSidebarLibraryBreadcrumb',
+      'approveQuarantined',
       'blockFromSearch',
       'bootSidebarWeather',
       'clearArtistDetailPageState',
