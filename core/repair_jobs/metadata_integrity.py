@@ -108,7 +108,8 @@ class MetadataIntegrityJob(RepairJob):
                                           for c in found["changes"]), "warning")
             if not scope_findings_only(context):
                 asked = integrity.ask_for_artists(conn, sorted({subject["artist_id"] for subject in subjects
-                                                                if subject["artist_id"]}))
+                                                                if subject["artist_id"]}),
+                                                  lambda: context.check_stop() or context.wait_if_paused())
                 conn.commit()
                 if asked and context.report_progress:
                     context.report_progress(log_line=f"{asked} artists are looked at again by their sources: "

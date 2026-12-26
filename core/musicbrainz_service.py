@@ -1405,8 +1405,11 @@ class MusicBrainzService:
 
         # Check cache first
         cached = self._check_cache('recording', track_name, cache_artist_name)
-        if (cached and not _is_pre_feat_fix_miss(cached, track_name)
-                and not _another_length(cached.get('metadata'), duration_ms)):
+        # the answer for the single, and this is the album cut. the cache has no
+        # room for both, so finding nothing here must not take that answer away
+        of_another_cut = bool(cached and cached.get('musicbrainz_id')
+                              and _another_length(cached.get('metadata'), duration_ms))
+        if cached and not _is_pre_feat_fix_miss(cached, track_name) and not of_another_cut:
             logger.debug(f"Cache hit for recording '{track_name}'")
             cached_metadata = cached.get('metadata')
             return {
@@ -1519,7 +1522,7 @@ class MusicBrainzService:
                     logger.info(f"Low confidence match for recording '{track_name}' (best: {best_confidence})")
                 else:
                     logger.info(f"No MusicBrainz results for recording '{track_name}'")
-                if not isrc_lookup_failed:
+                if not isrc_lookup_failed and not of_another_cut:
                     self._save_to_cache('recording', track_name, cache_artist_name, None,
                                         _feat_miss_metadata(track_name), best_confidence)
                 return None
@@ -1547,7 +1550,7 @@ class MusicBrainzService:
                 }
             else:
                 logger.info(f"Low confidence match for recording '{track_name}' (best: {best_confidence})")
-                if not isrc_lookup_failed:
+                if not isrc_lookup_failed and not of_another_cut:
                     self._save_to_cache('recording', track_name, cache_artist_name, None,
                                         _feat_miss_metadata(track_name), best_confidence)
                 return None

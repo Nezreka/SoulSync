@@ -315,6 +315,12 @@ def _store_artist(worker: Any, artist_id: Any, name: str, page_id: str, read: Ca
         worker.stats["errors"] += 1
 
 
+#: all songs of an artist are read to weigh a page, 2.5 s for 2600 of them, and
+#: that is while a worker writes. an artist with more than this many waits for
+#: Metadata Check, which does the same without holding anybody up
+WEIGHED_AT_ONCE = 300
+
+
 def heard_of_artist(conn, track_id: Any, service: str, artists: Any) -> None:
     """A song of ours was matched, and the source says by whom it is. One song
     doesn't decide which page is an artist's, the last one matched used to: when
@@ -328,6 +334,9 @@ def heard_of_artist(conn, track_id: Any, service: str, artists: Any) -> None:
             (track_id, track_id)).fetchall():
         stored = stored_provider_id(conn, "artist", artist_id, service)
         if any(str(one["id"]) != stored and names_agree(one["name"], name) for one in artists):
+            if conn.execute("SELECT 1 FROM lib2_tracks t JOIN lib2_albums al ON al.id=t.album_id"
+                            " WHERE al.primary_artist_id=? LIMIT 1 OFFSET ?", (artist_id, WEIGHED_AT_ONCE)).fetchone():
+                continue
             held = whose_artist.held_artist(conn, artist_id, service)
             if held is not None and whose_artist.rivals(held):
                 ask_again(conn, "artist", artist_id, service)

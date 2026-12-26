@@ -27,7 +27,7 @@ The rules are in docs/library-v2-data-flow.md, "Is this really it?".
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional
 
 from core.library2 import field_history
 from core.library2.whose import HeldSong, answers, held_song, its_recording, number, vouches
@@ -46,14 +46,35 @@ MASS = 100
 
 # ── an artist ────────────────────────────────────────────────────────────────
 
-def ask_for_artists(conn: Any, artist_ids: Iterable[int]) -> int:
-    """have the pages looked at that may be a namesake's. does not commit"""
-    from core.library2.whose_artist import doubtful
+#: so many artists wait at a source at once because of this. a worker takes the
+#: artists first, and Spotify's has 500 questions a day: a big library that sent
+#: all of its artists would get nothing else from it for two weeks
+AT_ONCE, AT_ONCE_SPOTIFY = 500, 100
+
+
+def ask_for_artists(conn: Any, artist_ids: Iterable[int], stop: Callable[[], bool] = lambda: False) -> int:
+    """have the pages looked at that may be a namesake's: the ones a song speaks
+    against first, then the ones not looked at for the longest. the rest is for
+    the next runs. does not commit"""
+    from core.library2.whose_artist import doubts
     from core.library2.worker_support import ask_again
-    asked = [(artist_id, service) for artist_id in artist_ids for service in doubtful(conn, artist_id)]
-    for artist_id, service in asked:
-        ask_again(conn, "artist", artist_id, service)
-    return len({artist_id for artist_id, _service in asked})
+    found: Dict[str, List[Any]] = {}
+    for artist_id in artist_ids:
+        if stop():
+            return 0
+        for service, against in doubts(conn, artist_id).items():
+            asked = conn.execute("SELECT last_attempted_at FROM lib2_provider_attempts WHERE entity_type='artist'"
+                                 " AND entity_id=? AND service=?", (artist_id, service)).fetchone()
+            found.setdefault(service, []).append((asked is not None, not against, asked and str(asked[0]), artist_id))
+    sent = set()
+    for service, artists in found.items():
+        # the ones that wait already come first, and take their place
+        for asked, _calm, _when, artist_id in sorted(artists, key=lambda one: (one[0], one[1], one[2] or "", one[3]))[
+                :AT_ONCE_SPOTIFY if service == "spotify" else AT_ONCE]:
+            if asked:
+                ask_again(conn, "artist", artist_id, service)
+                sent.add(artist_id)
+    return len(sent)
 
 
 # ── a song ───────────────────────────────────────────────────────────────────

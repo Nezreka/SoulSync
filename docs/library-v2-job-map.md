@@ -478,6 +478,9 @@ An artist who may be matched to a namesake's page is no finding: the library
 can't tell by itself. When nothing speaks for the page, or our songs name
 another one, the artist goes back to that source's worker, which compares what
 is on the pages and corrects the match (data-flow doc, "Is this really it?").
+At most 500 artists wait at a source at once because of this, 100 at Spotify,
+the ones a song speaks against first. A big library gets through over some days
+and new music is still looked up in between.
 
 For the time before the history was kept, read a database backup in first:
 `POST /api/library/v2/metadata-history/adopt-backup {"filename": "..."}` with

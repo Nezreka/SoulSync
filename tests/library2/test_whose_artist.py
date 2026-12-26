@@ -337,6 +337,74 @@ def test_the_metadata_check_sends_the_doubtful_ones_back(db):
         assert integrity.ask_for_artists(conn, [doubtful, sure]) == 0       # looked at once is enough
 
 
+def test_a_big_library_doesnt_send_all_its_artists_at_once(db, monkeypatch):
+    """a worker takes the artists first. all of them at once, and nothing new
+    is looked up for days"""
+    monkeypatch.setattr(integrity, "AT_ONCE", 2)
+    monkeypatch.setattr(integrity, "AT_ONCE_SPOTIFY", 1)
+    with closing(db._get_connection()) as conn:
+        many = [_library(conn, "Glasshouse", name=f"Kestrel {n}", deezer=str(n), spotify=f"s{n}")[0] for n in range(5)]
+        against, songs = _library(conn, "Harbour", "Pier", name="Amalia Reis", deezer="50")
+        for number, artist in enumerate((*many, against)):
+            for service in ("deezer", "spotify"):
+                record_attempt(conn, entity_type="artist", entity_id=artist, service=service, status="matched")
+            conn.execute("UPDATE lib2_provider_attempts SET last_attempted_at=? WHERE entity_type='artist' AND entity_id=?",
+                         (f"2026-01-0{9 - number} 00:00:00", artist))
+        for track in songs:
+            _matched(conn, track, "77", name="Amalia Reis")
+        record_attempt(conn, entity_type="artist", entity_id=against, service="deezer", status="matched")
+        everybody = [*many, against]
+
+        def waiting(service):
+            return [artist for artist in everybody if _asked_again(conn, artist, service)]
+        integrity.ask_for_artists(conn, everybody)
+        # something speaks against the one, the other wasn't looked at for the longest
+        assert waiting("deezer") == [many[4], against] and waiting("spotify") == [many[4]]
+        # nobody looked yet: they keep their places, and nobody else is sent
+        assert integrity.ask_for_artists(conn, everybody) == 0
+        assert waiting("deezer") == [many[4], against]
+
+
+def test_a_stopped_check_sends_nobody(db):
+    with closing(db._get_connection()) as conn:
+        artist, _ = _library(conn, "Glasshouse", deezer="1")
+        record_attempt(conn, entity_type="artist", entity_id=artist, service="deezer", status="matched")
+        assert integrity.ask_for_artists(conn, [artist], stop=lambda: True) == 0 and not _asked_again(conn, artist)
+
+
+def test_an_artist_with_very_many_songs_is_not_weighed_while_a_worker_writes(db, monkeypatch):
+    from core.library2 import worker_support
+    monkeypatch.setattr(worker_support, "WEIGHED_AT_ONCE", 1)
+    with closing(db._get_connection()) as conn:
+        artist, songs = _library(conn, "Glasshouse", "Low Tide", deezer="1")
+        record_attempt(conn, entity_type="artist", entity_id=artist, service="deezer", status="matched")
+        for track in songs:
+            _matched(conn, track, "77")
+        assert rivals(held_artist(conn, artist, "deezer")) and not _asked_again(conn, artist)
+        assert integrity.ask_for_artists(conn, [artist]) == 1       # the check finds them
+
+
+def test_what_a_source_lists_is_looked_up_by_source_and_name(db):
+    """by the name alone it walked every cached album: 0.7 s an artist"""
+    with closing(db._get_connection()) as conn:
+        artist, _ = _library(conn, *OWN, deezer="1", spotify="sp1")
+        for service, title, page in (("deezer", "Glasshouse", "1"), ("deezer", "Arena", "2"), ("spotify", "Pier", "sp1"),
+                                     ("itunes", "Harbour", "1")):
+            conn.execute("INSERT INTO metadata_cache_entities(source, entity_type, entity_id, name, artist_name,"
+                         " artist_id, raw_json) VALUES(?,'album',?,?,'KESTREL',?,'{}')",
+                         (service, f"{service}{title}", title, page))
+        asked = []
+        conn.set_trace_callback(asked.append)
+        from core.library2.whose_artist import _listed
+        listed = _listed(conn, artist, "Kestrel", {"deezer": "1", "spotify": "sp1"})
+        conn.set_trace_callback(None)
+        assert listed == {"deezer": {"Glasshouse"}, "spotify": {"Pier"}}
+        question = next(sql for sql in asked if "metadata_cache_entities" in sql)
+        plan = " ".join(str(row[3]) for row in conn.execute("EXPLAIN QUERY PLAN " + question))
+        assert "entity_type=? AND source=? AND" in plan, plan
+        assert _listed(conn, artist, "Kestrel", {}) == {}
+
+
 def test_the_artist_step_of_a_worker(db):
     with closing(db._get_connection()) as conn:
         artist, _ = _library(conn, *OWN, deezer="1")

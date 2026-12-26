@@ -230,6 +230,22 @@ def test_a_kept_answer_is_held_to_the_file_too(service):
     service.mb_client.search_recording.assert_not_called()
 
 
+def test_finding_no_long_cut_leaves_the_answer_for_the_short_one(service):
+    """one place in the cache for both: a miss for the album cut must not have
+    the single "not found" for a month"""
+    service._check_cache.return_value = {"musicbrainz_id": WRONG_RECORDING, "confidence": 100,
+                                         "metadata": {"length": 209000}}
+    service.mb_client.search_recording.return_value = _candidates()[:1]
+    service.mb_client.search_recording_by_artist_mbid.return_value = []
+    assert service.match_recording("Mammoth", "Mammoth", duration_ms=400_000) is None
+    assert service._save_to_cache.call_args_list == []
+    # with nothing in it a miss is kept as before
+    service._check_cache.return_value = None
+    assert service.match_recording("Mammoth", "Mammoth", duration_ms=400_000) is None
+    assert [call.args[:4] for call in service._save_to_cache.call_args_list if call.args[0] == "recording"] == [
+        ("recording", "Mammoth", "Mammoth", None)]
+
+
 def test_j_pinned_pass_trusts_the_arid_query(service):
     # The artist-pinned retry is NOT identity-gated: `arid:<mbid>` already
     # constrained the artist server-side, so a credit whose MBIDs disagree

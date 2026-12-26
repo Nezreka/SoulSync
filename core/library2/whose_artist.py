@@ -175,10 +175,15 @@ def _listed(conn: Any, artist_id: int, name: str, ids: Mapping[str, str]) -> Dic
         for service in ids:
             if its.get(service):
                 lists[service].add(title)
+    # by the index over type, source and LOWER(artist_name). asked by the name
+    # alone the planner takes that index too, but only its first column, and
+    # walks every cached album there is (0.7 s an artist with 8.6 million rows)
+    sources = sorted(ids)
     for service, title, page in cached(
-            conn, "SELECT source, name, artist_id FROM metadata_cache_entities"
-                  " WHERE artist_name=? COLLATE NOCASE AND entity_type='album'", (name,)):
-        if ids.get(service) and str(page or "") == ids[service]:
+            conn, "SELECT source, name, artist_id FROM metadata_cache_entities WHERE entity_type='album'"
+                  f" AND source IN ({','.join('?' * len(sources))}) AND LOWER(artist_name)=LOWER(?)",
+            (*sources, name)) if sources else ():
+        if str(page or "") == ids[service]:
             lists[service].add(title)
     return lists
 
@@ -261,13 +266,14 @@ def unsure(held: HeldArtist) -> bool:
                                   and held.stored not in held.weighed and held.service in CAN_LIST)
 
 
-def doubtful(conn: Any, artist_id: Any) -> List[str]:
-    """the sources whose page of an artist is worth a look"""
+def doubts(conn: Any, artist_id: Any) -> Dict[str, bool]:
+    """the sources whose page of an artist is worth a look -> does a song of
+    ours speak against it? otherwise nothing ever spoke for it"""
     row = conn.execute("SELECT name, external_ids, spotify_id, musicbrainz_id FROM lib2_artists WHERE id=?",
                        (artist_id,)).fetchone()
     said = songs_name(conn, int(artist_id), str(row[0] or "")) if row else {}
-    return [service for service in (_ids(row) if row else ())
-            if unsure(held_artist(conn, artist_id, service, said))]
+    held = [held_artist(conn, artist_id, service, said) for service in (_ids(row) if row else ())]
+    return {one.service: bool(rivals(one)) for one in held if unsure(one)}
 
 
 def speaks_for(held: HeldArtist, page: Page) -> Set[str]:
@@ -351,5 +357,5 @@ def remember(conn: Any, held: HeldArtist, pages: Iterable[Page]) -> None:
           None if page.titles is None else len(page.titles)) for page in pages])
 
 
-__all__ = ["CAN_LIST", "HeldArtist", "Page", "also_known", "can_refuse", "clearly", "close_call", "doubtful", "held_artist", "of_a_name",
+__all__ = ["CAN_LIST", "HeldArtist", "Page", "also_known", "can_refuse", "clearly", "close_call", "doubts", "held_artist", "of_a_name",
            "remember", "rivals", "songs_name", "speaks_for", "unsure", "which_page"]
