@@ -144,12 +144,14 @@ def test_navidrome_post_scan_runs_the_identity_repair_as_one_call(monkeypatch):
     from core.library import navidrome_identity as ni
     c = _classes()['navidrome'].__new__(_classes()['navidrome'])
     seen = {}
-    monkeypatch.setattr(ni, 'has_same_path_duplicates', lambda db: True)
+    # a pair whose old id Navidrome no longer has: the whole inventory is read
+    monkeypatch.setattr(ni, 'same_path_pairs', lambda db: {'/f': ['a', 'b']})
+    monkeypatch.setattr(ni, 'read_songs', lambda client, ids: ({'b': {}}, ['a']))
     monkeypatch.setattr(ni, 'read_inventory', lambda client: {'inv': client})
     monkeypatch.setattr(ni, 'repair_rekeyed_tracks', lambda db, songs: seen.setdefault('args', (db, songs)) and 2)
     assert c.post_scan('db') is True
     assert seen['args'] == ('db', {'inv': c})
-    monkeypatch.setattr(ni, 'has_same_path_duplicates', lambda db: False)
+    monkeypatch.setattr(ni, 'same_path_pairs', lambda db: {})
     monkeypatch.setattr(ni, 'read_inventory', lambda client: (_ for _ in ()).throw(AssertionError('no fetch without duplicates')))
     assert c.post_scan('db') is True
     assert c.post_scan(None) is False

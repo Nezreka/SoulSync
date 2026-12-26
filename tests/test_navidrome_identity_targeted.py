@@ -1,0 +1,163 @@
+"""The post-scan identity repair and playlist writes on a library too large to
+read whole: the ids that matter are asked about one by one, and only an
+explicit "not found" from Navidrome counts as gone."""
+from types import SimpleNamespace
+
+import pytest
+
+import core.library.navidrome_identity as identity
+from core.library.navidrome_identity import (
+    IdentityError, repair_if_needed, same_path_pairs)
+from core.navidrome_client import NavidromeClient
+from tests.test_navidrome_identity import _old_db
+
+
+def _pair_db(with_index=True, extra_stale=False):
+    """Track 1 ('old') and track 2 ('new') share one file, the way the sync
+    files a reissued id beside the one it replaced."""
+    db = _old_db()
+    conn = db._get_connection()
+    if with_index:
+        conn.execute("CREATE INDEX idx_lib2_track_files_path ON lib2_track_files(path)")
+    conn.execute("INSERT INTO lib2_tracks(id,title,duration,server_source,server_id)"
+                 " VALUES(2,'Song',180000,'navidrome','new')")
+    conn.execute("INSERT INTO lib2_track_files(track_id,path) VALUES(2,'/song')")
+    conn.execute("INSERT INTO lib2_media_server_mappings(entity_type,entity_id,server_source,server_id)"
+                 " VALUES('track',2,'navidrome','new')")
+    if extra_stale:
+        # an unrelated mapping Navidrome does not have either: a partial
+        # answer must never touch it
+        conn.execute("INSERT INTO lib2_tracks(id,title,duration,server_source,server_id)"
+                     " VALUES(3,'Other',200000,'navidrome','lonely')")
+        conn.execute("INSERT INTO lib2_track_files(track_id,path) VALUES(3,'/other')")
+        conn.execute("INSERT INTO lib2_media_server_mappings(entity_type,entity_id,server_source,server_id)"
+                     " VALUES('track',3,'navidrome','lonely')")
+    conn.commit()
+    return db, conn
+
+
+def _client(live, *, inventory='small', unclear=()):
+    client = NavidromeClient.__new__(NavidromeClient)
+    calls = []
+
+    def request(endpoint, params=None, timeout=None):
+        calls.append((endpoint, dict(params or {})))
+        if endpoint == 'getScanStatus':
+            return {'scanStatus': {'scanning': False, 'count': 7}}
+        if endpoint == 'getSong':
+            sid = params['id']
+            if sid in unclear:
+                client.last_api_error = 'request failed: read timed out'
+                return None
+            if sid in live:
+                client.last_api_error = None
+                return {'song': live[sid]}
+            client.last_api_error = 'Song not found'
+            return None
+        if endpoint == 'search3':
+            if params.get('query'):
+                hits = [s for s in live.values() if s['title'] == params['query']]
+                return {'searchResult3': {'song': hits}}
+            if inventory == 'large':
+                raise AssertionError('a too-large library is not paged here')
+            return {'searchResult3': {'song': [] if params['songOffset'] else list(live.values())}}
+        raise AssertionError(endpoint)
+    client._make_request = request
+    return client, calls
+
+
+def _mapped(conn):
+    return sorted((r[0], r[1]) for r in conn.execute(
+        "SELECT entity_id, server_id FROM lib2_media_server_mappings"))
+
+
+def test_pairs_are_read_off_the_path_index_and_without_it():
+    for with_index in (True, False):
+        db, _ = _pair_db(with_index=with_index)
+        assert same_path_pairs(db) == {'/song': ['new', 'old']}
+
+
+def test_both_ids_live_is_nothing_to_repair_and_no_inventory():
+    db, conn = _pair_db()
+    client, calls = _client({'old': {'id': 'old', 'title': 'Song', 'path': '/song'},
+                             'new': {'id': 'new', 'title': 'Song', 'path': '/song2'}})
+    assert repair_if_needed(db, client) == 0
+    assert [c for c in calls if c[0] == 'search3'] == []
+    assert sorted(c[1]['id'] for c in calls if c[0] == 'getSong') == ['new', 'old']
+    assert _mapped(conn) == [(1, 'old'), (2, 'new')]
+
+
+def test_a_gone_id_is_repaired_from_the_whole_inventory_when_it_fits():
+    db, conn = _pair_db()
+    client, calls = _client({'new': {'id': 'new', 'title': 'Song', 'path': '/song'}})
+    assert repair_if_needed(db, client) == 1
+    assert any(c[0] == 'search3' for c in calls)
+    assert _mapped(conn) == [(2, 'new')]
+
+
+def test_a_gone_id_on_a_library_too_large_is_repaired_from_its_pair(monkeypatch):
+    db, conn = _pair_db(extra_stale=True)
+    client, _ = _client({'new': {'id': 'new', 'title': 'Song', 'path': '/song'}},
+                        inventory='large')
+
+    def too_large(client, **_k):
+        raise identity.InventoryTooLarge('Navidrome inventory timed out; no changes made')
+    monkeypatch.setattr(identity, 'read_inventory', too_large)
+    assert repair_if_needed(db, client) == 1
+    # the pair's dead mapping went; the unrelated one stays untouched
+    assert _mapped(conn) == [(2, 'new'), (3, 'lonely')]
+
+
+def test_an_unclear_answer_changes_nothing():
+    db, conn = _pair_db()
+    client, calls = _client({'new': {'id': 'new', 'title': 'Song', 'path': '/song'}},
+                            unclear=('old',))
+    with pytest.raises(IdentityError):
+        repair_if_needed(db, client)
+    assert not any(c[0] == 'search3' for c in calls)
+    assert _mapped(conn) == [(1, 'old'), (2, 'new')]
+
+
+def _writer(monkeypatch, live):
+    import database.music_database as database
+    client, calls = _client(live, inventory='large')
+    client.ensure_connection = lambda: True
+    client.music_folder_id = None
+    client.get_playlists_by_name = lambda name: [SimpleNamespace(id='pl')]
+    db = _old_db()
+    monkeypatch.setattr(database, 'get_database', lambda: db)
+
+    def too_large(client, **_k):
+        raise identity.InventoryTooLarge('Navidrome inventory timed out; no changes made')
+    monkeypatch.setattr(identity, 'read_inventory', too_large)
+    current = ['extra']
+    inner = client._make_request
+
+    def request(endpoint, params=None, timeout=None):
+        if endpoint == 'getPlaylist':
+            return {'playlist': {'entry': [{'id': sid} for sid in current]}}
+        if endpoint == 'updatePlaylist':
+            current.extend(params.get('songIdToAdd', []))
+            return {'status': 'ok'}
+        return inner(endpoint, params, timeout)
+    client._make_request = request
+    return client, current
+
+
+def test_a_playlist_write_on_a_large_library_finds_a_rekeyed_song_by_title(monkeypatch):
+    client, current = _writer(monkeypatch, {
+        'extra': {'id': 'extra', 'title': 'Extra', 'path': '/extra'},
+        'fresh': {'id': 'fresh', 'title': 'Song', 'path': '/song'}})
+    assert client.append_to_playlist('P', [SimpleNamespace(ratingKey='old')])
+    assert current == ['extra', 'fresh']
+
+
+def test_partial_evidence_never_records_a_song_as_dead(monkeypatch):
+    client, current = _writer(monkeypatch, {
+        'extra': {'id': 'extra', 'title': 'Extra', 'path': '/extra'},
+        'keep': {'id': 'keep', 'title': 'Keep', 'path': '/keep'}})
+    assert client.append_to_playlist(
+        'P', [SimpleNamespace(ratingKey='keep'), SimpleNamespace(ratingKey='old')])
+    assert current == ['extra', 'keep']
+    # 'old' has no candidate in what was asked, which is not proof it is gone
+    assert client._last_validated_write_skipped == []

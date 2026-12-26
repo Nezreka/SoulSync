@@ -11,6 +11,12 @@ class IdentityError(RuntimeError):
     pass
 
 
+class InventoryTooLarge(IdentityError):
+    """The whole-library read cannot finish: more songs than it can page
+    through in its time budget or its safety cap. Not a fault of the
+    server; callers fall back to asking about the songs they care about."""
+
+
 def _path(value):
     return posixpath.normpath(str(value).replace('\\', '/')) if value else ''
 
@@ -49,7 +55,7 @@ def read_inventory(client, page_size=500, scan_wait=0):
     while offset < 1000000:
         params = dict(query='', artistCount=0, albumCount=0, songCount=page_size, songOffset=offset)
         if time.monotonic() > deadline:
-            raise IdentityError('Navidrome inventory timed out; no changes made')
+            raise InventoryTooLarge('Navidrome inventory timed out; no changes made')
         # Whole server: a selected folder must not make other live IDs look obsolete.
         response = _request(client, 'search3', params)
         result = (response or {}).get('searchResult3')
@@ -69,7 +75,48 @@ def read_inventory(client, page_size=500, scan_wait=0):
             return songs
         # Keep paging even after a short page: servers may cap the requested size.
         offset += len(page)
-    raise IdentityError('Navidrome inventory exceeded its safety limit')
+    raise InventoryTooLarge('Navidrome inventory exceeded its safety limit')
+
+
+# More ids than this in one targeted lookup is not a rekey but something
+# bigger; leave it alone rather than send thousands of requests.
+_LOOKUP_LIMIT = 2000
+
+
+def _get_song(client, sid):
+    """The live song for one id, None when Navidrome says it does not have
+    it. Anything short of an explicit "not found" (a timeout, a refused
+    login, an unreadable answer) is no evidence at all and raises: the
+    callers only ever act on proof that an id is gone."""
+    response = _request(client, 'getSong', {'id': sid})
+    song = (response or {}).get('song')
+    if isinstance(song, dict) and str(song.get('id') or '') == str(sid):
+        return song
+    if response is None and 'not found' in str(getattr(client, 'last_api_error', '') or '').lower():
+        return None
+    raise IdentityError(f'Navidrome gave no clear answer for song {sid}; no changes made')
+
+
+def read_songs(client, ids, scan_wait=0):
+    """The live songs among ``ids``, one getSong each, and the ids Navidrome
+    says it does not have. The same fence as read_inventory: the library
+    must be idle before and unchanged after, or nothing is returned."""
+    ids = list(dict.fromkeys(str(i) for i in ids if i))
+    if not ids:
+        return {}, []
+    if len(ids) > _LOOKUP_LIMIT:
+        raise IdentityError(f'{len(ids)} Navidrome songs to check one by one; no changes made')
+    before = _scan_stamp(client, wait=scan_wait)
+    songs, gone = {}, []
+    for sid in ids:
+        song = _get_song(client, sid)
+        if song is None:
+            gone.append(sid)
+        else:
+            songs[sid] = song
+    if _scan_stamp(client) != before:
+        raise IdentityError('Navidrome library changed while checking its songs')
+    return songs, gone
 
 
 def _tail(path):
@@ -161,7 +208,7 @@ _TRACK_BY_SERVER_ID = """
 """
 
 
-def resolve_tracks(tracks, songs, db, skipped=None, ambiguous=None):
+def resolve_tracks(tracks, songs, db, skipped=None, ambiguous=None, complete=True):
     """live navidrome tracks for these ids. an id we can't safely resolve is
     left out instead of sinking the whole write (#1715): one deleted song
     used to block every other track on the playlist. nothing resolving at
@@ -173,7 +220,10 @@ def resolve_tracks(tracks, songs, db, skipped=None, ambiguous=None):
     file, so the song is gone from the server. ``ambiguous`` gets the ones
     a rekey might explain but cannot prove (several live candidates, or
     the one candidate is a different recording): uncertainty, not
-    deletion, and callers must not treat them as missing."""
+    deletion, and callers must not treat them as missing.
+
+    ``complete=False``: ``songs`` is partial evidence (a library too large
+    to read whole), so no candidate proves nothing and the id is ambiguous."""
     from core.navidrome_client import NavidromeTrack
     paths = _by_path(songs)
     resolved = []
@@ -199,7 +249,7 @@ def resolve_tracks(tracks, songs, db, skipped=None, ambiguous=None):
             candidates = _rekey_candidates(same_file, old, paths, songs) if old else []
             if len(candidates) == 1 and _same_recording(old, songs[candidates[0]]):
                 sid = candidates[0]
-            elif not candidates:
+            elif not candidates and complete:
                 unresolved.append(sid)
                 continue
             else:
@@ -217,7 +267,7 @@ def resolve_tracks(tracks, songs, db, skipped=None, ambiguous=None):
     return resolved
 
 
-def repair_rekeyed_tracks(db, songs):
+def repair_rekeyed_tracks(db, songs, server_ids=None):
     """Re-point Navidrome song ids that the server has reissued.
 
     Upstream merges two rows of the legacy ``tracks`` table here, because there
@@ -236,9 +286,14 @@ def repair_rekeyed_tracks(db, songs):
     """
     paths = _by_path(songs)
     repaired = 0
+    # ``server_ids``: only these mappings (the ids of same-file pairs, with
+    # ``songs`` holding just their live answers), for a library too large to
+    # read whole. Every other mapping is left alone: an id missing from a
+    # partial ``songs`` proves nothing.
+    only = sorted({str(i) for i in server_ids}) if server_ids is not None else None
     with db._get_connection() as conn:
         conn.execute('BEGIN IMMEDIATE')
-        rows = conn.execute("""
+        rows = conn.execute(("""
             SELECT m.id AS mapping_id, m.server_id AS server_id,
                    t.id AS track_id, t.title AS title, t.duration AS duration,
                    (SELECT f.path FROM lib2_track_files f
@@ -249,7 +304,8 @@ def repair_rekeyed_tracks(db, songs):
               FROM lib2_media_server_mappings m
               JOIN lib2_tracks t ON t.id = m.entity_id
              WHERE m.entity_type='track' AND m.server_source='navidrome'
-        """).fetchall()
+        """ + (f" AND m.server_id IN ({','.join('?' * len(only))})" if only else '')),
+            tuple(only or ())).fetchall() if only is None or only else []
         live_ids = {str(r['server_id']) for r in rows if str(r['server_id']) in songs}
         # one pass, not a query per stale row (upstream): the Navidrome ids
         # filed for each local file
@@ -313,36 +369,131 @@ def repair_rekeyed_tracks(db, songs):
 _active_write = ContextVar('navidrome_validated_write', default=None)
 
 
+# Paths shared by two or more active files, read off the path index (one
+# ordered walk, ~12 s on 1.2M files), and only then the Navidrome mappings of
+# those few files. Grouping every mapped file by path from the mapping side
+# sorted the whole library in a temp b-tree on each library update: 80 s on
+# average, 327 s at worst, before the precheck could say "nothing to do".
+_SAME_PATH_PAIRS = """
+    WITH shared AS (
+        SELECT f.path FROM lib2_track_files f INDEXED BY idx_lib2_track_files_path
+         WHERE f.path IS NOT NULL AND f.path <> ''
+           AND COALESCE(f.file_state, 'active') = 'active'
+         GROUP BY f.path
+        HAVING COUNT(DISTINCT f.track_id) > 1
+    )
+    SELECT f.path AS path, m.entity_id AS track_id, m.server_id AS server_id
+      FROM shared
+      JOIN lib2_track_files f
+        ON f.path = shared.path AND COALESCE(f.file_state, 'active') = 'active'
+      JOIN lib2_media_server_mappings m
+        ON m.entity_type = 'track' AND m.entity_id = f.track_id
+       AND m.server_source = 'navidrome'
+"""
+
+
+def same_path_pairs(db):
+    """{path: [navidrome server ids]} for every live file that two or more
+    Navidrome-mapped catalogue tracks share: where a rekey shows up, the sync
+    files the reissued id beside the one it replaced."""
+    with db._get_connection() as conn:
+        try:
+            rows = conn.execute(_SAME_PATH_PAIRS).fetchall()
+        except Exception as exc:  # noqa: BLE001
+            if 'no such index' not in str(exc):
+                raise
+            # a catalogue without the path index (an older schema, a test
+            # fixture): the same question without the hint
+            rows = conn.execute(_SAME_PATH_PAIRS.replace(
+                'INDEXED BY idx_lib2_track_files_path', '')).fetchall()
+    tracks = defaultdict(dict)
+    for row in rows:
+        path, track_id, server_id = (row['path'], row['track_id'], row['server_id']) \
+            if hasattr(row, 'keys') else tuple(row)
+        tracks[path][track_id] = str(server_id)
+    return {path: sorted(ids.values()) for path, ids in tracks.items() if len(ids) > 1}
+
+
 def has_same_path_duplicates(db):
     """Whether any two Navidrome rows share a file path, the only case the
     rekey repair has work for. The one place that knows which table holds
     the server's rows: a catalogue with a different layout changes this
-    query and nothing else.
-
-    Library v2: a rekey shows up as two Navidrome-mapped catalogue rows for
-    one file, the sync files the reissued id beside the one it replaced."""
-    with db._get_connection() as conn:
-        return conn.execute("""
-            SELECT 1
-              FROM lib2_media_server_mappings m
-              JOIN lib2_track_files f
-                ON f.track_id = m.entity_id
-               AND COALESCE(f.file_state, 'active') = 'active'
-             WHERE m.entity_type='track' AND m.server_source='navidrome'
-               AND f.path IS NOT NULL AND TRIM(f.path) <> ''
-             GROUP BY f.path
-            HAVING COUNT(DISTINCT m.entity_id) > 1
-             LIMIT 1
-        """).fetchone() is not None
+    query and nothing else."""
+    return bool(same_path_pairs(db))
 
 
 def repair_if_needed(db, client):
-    """The post-scan repair as one call: no inventory fetch unless same-path
-    duplicates need investigation, then merge the rekeyed rows. Returns the
-    number of rows merged (0 when nothing was needed)."""
-    if not has_same_path_duplicates(db):
+    """The post-scan repair as one call. Returns the number of rows merged
+    (0 when nothing was needed).
+
+    Only the ids of same-path pairs can have been reissued, so those are
+    asked about one by one first: when Navidrome still has every one of
+    them (the usual case: one file filed under two tracks) there is nothing
+    to repair, and no inventory is read. A gone id is repaired from the
+    complete inventory as before; a library too large to read whole is
+    repaired from the pairs' own live songs, the evidence a rekey leaves."""
+    pairs = same_path_pairs(db)
+    if not pairs:
         return 0
-    return repair_rekeyed_tracks(db, read_inventory(client))
+    ids = sorted({sid for group in pairs.values() for sid in group})
+    songs, gone = read_songs(client, ids)
+    if not gone:
+        return 0
+    try:
+        return repair_rekeyed_tracks(db, read_inventory(client))
+    except InventoryTooLarge:
+        return repair_rekeyed_tracks(db, songs, server_ids=ids)
+
+
+def _songs_for_write(client, db, wanted, current):
+    """Live song evidence for a playlist write, and whether it is complete.
+
+    The complete inventory, as before, when the library can be read whole.
+    When it is too large for that: the playlist's own entries, one getSong
+    for each wanted id it does not hold, and for an id Navidrome says it
+    does not have, its same-file siblings and the songs sharing its title.
+    That evidence is partial, so an id with no candidate in it is unproven,
+    not dead (the second value is False)."""
+    try:
+        return read_inventory(client, scan_wait=PLAYLIST_WRITE_SCAN_WAIT), True
+    except InventoryTooLarge:
+        pass
+    missing = [sid for sid in wanted if sid not in current]
+    songs, gone = read_songs(client, missing, scan_wait=PLAYLIST_WRITE_SCAN_WAIT)
+    songs.update(current)
+    if not gone:
+        return songs, True
+    extra = set()
+    titles = set()
+    with db._get_connection() as conn:
+        for sid in gone:
+            row = conn.execute(_TRACK_BY_SERVER_ID, (sid, sid)).fetchone()
+            if not row:
+                continue
+            row = dict(row)
+            if row.get('title'):
+                titles.add(str(row['title']))
+            if row.get('file_path'):
+                extra.update(str(r[0]) for r in conn.execute(
+                    "SELECT m.server_id FROM lib2_media_server_mappings m "
+                    "JOIN lib2_track_files f ON f.track_id = m.entity_id "
+                    "WHERE m.entity_type='track' AND m.server_source='navidrome' "
+                    "AND f.path=? AND COALESCE(f.file_state, 'active')='active' "
+                    "AND m.server_id<>?", (row['file_path'], sid)))
+    siblings, _ = read_songs(client, sorted(extra - set(songs)))
+    songs.update(siblings)
+    for title in sorted(titles):
+        response = _request(client, 'search3', dict(
+            query=title, artistCount=0, albumCount=0, songCount=100))
+        result = (response or {}).get('searchResult3')
+        if not isinstance(result, dict):
+            raise IdentityError('Navidrome title search failed; no changes made')
+        wanted_title = ' '.join(title.casefold().split())
+        for song in result.get('song', []) or []:
+            if (isinstance(song, dict) and song.get('id')
+                    and ' '.join(str(song.get('title') or '').casefold().split()) == wanted_title):
+                songs.setdefault(str(song['id']), song)
+    return songs, False
 
 
 def validated_playlist_write(method):
@@ -394,9 +545,15 @@ def validated_playlist_write(method):
                           or (t.get('id', '') if isinstance(t, dict) else '')) for t in tracks}
             # An unchanged/subset playlist already supplies live song evidence.
             # Only new or stale IDs require a complete catalogue read.
-            songs = (current if wanted <= current.keys()
-                     else read_inventory(client, scan_wait=PLAYLIST_WRITE_SCAN_WAIT))
-            tracks = resolve_tracks(tracks, songs, get_database(), skipped, ambiguous)
+            complete = True
+            if wanted <= current.keys():
+                songs = current
+            else:
+                songs, complete = _songs_for_write(client, get_database(), wanted, current)
+            # ``complete`` only when it is not: the plain call stays the one
+            # every caller and test double already knows
+            tracks = resolve_tracks(tracks, songs, get_database(), skipped, ambiguous,
+                                    **({} if complete else {'complete': False}))
             # Hand the proven-dead drops to the caller (#1754): a track
             # navidrome no longer has is not on the playlist and not in
             # the library, and the sync layer treats it as missing
